@@ -825,6 +825,12 @@
           auto cxx = cxxToC.find(base);
           if (cxx != cxxToC.end())
             base = cxx->second;
+          // MSVC's intrin0.h (Visual Studio 2017's, opus's celt/ecintrin.h where _MSC_VER >= 1910) is the part of
+          // intrin.h that its own headers include, _BitScanReverse's declaration among it: imported as intrin.h,
+          // which declares all of it on each target (clang's intrin0.h is MSVC's alone: elsewhere it includes the
+          // next one, which MinGW-w64 has none of, and off Windows the import of intrin.h takes immintrin.h).
+          if (base == "intrin0.h")
+            base = "intrin.h";
           // C libraries the game uses, by their include path prefix.
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
           // game compiles in its own .cpp files.)

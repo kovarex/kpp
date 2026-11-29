@@ -2116,6 +2116,15 @@ rules come as the libraries need them; ogg needed three:
     none of them bare (SocketAddress's `.u.Byte` is a member), so its conversion should not change, which
     convert.cmd is to check on Windows. Test: cppinput `c_scoped_library_in_every_configuration.c`, with a
     new form of cppinput.ps1, `NAME.uses\LIB\`, a scoped library the case uses.
+  - MSVC's intrin0.h (celt's ecintrin.h includes it where `_MSC_VER >= 1910`, Visual Studio 2017's
+    part of intrin.h with _BitScanReverse's declaration): the converter dropped it as a header it did not
+    know, so Windows' build of ec_bsr said "'_BitScanReverse' is not declared", which a check of the
+    converted opus for Windows on Linux found (`--target windows-gnu`, llvm-mingw). It imports intrin.h for
+    it, every platform's as an include of intrin.h is (clang's intrin0.h is MSVC's alone, and MinGW-w64 has
+    none). The nine converted
+    libraries and vorbis convert as before; opus's c-imports.kpp gains the import. Test: cppinput
+    `c_msvc_intrin0_header/` (converted for both platforms and merged; with the import left out, its
+    windows-gnu build fails as opus's did).
   - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
     clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
     __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which
@@ -2441,7 +2450,8 @@ applications, every frame duration, SILK, hybrid and CELT, FEC with lost packets
 along the way. It also runs the mode and bandwidth switches, the repacketizer, multistream (the surround
 families), projection (ambisonics), damaged and random packets, and the calls the API refuses. On Linux
 (clang 19, the game's sources of 895f5a5b), the C build (-O2) and the converted one, in debug and in
-release, print the same 264 lines.
+release, print the same 264 lines. So does a third build, its driver left C and linked with the converted
+opus as opusfile's C is, which calls opus's variadic ctls through C's call: the game's own boundary.
 
 The C build runs 93.8% of opus's lines (llvm-cov, 17,799 of 18,974), and every function but six that
 opus's float build never calls:
@@ -2454,10 +2464,21 @@ opus's float build never calls:
 Nine bugs planted in the converted opus, one at a time, each make its output differ from C's: a constant of
 celt's band energies, silk's quantization offset, the tonality analysis, the multistream decoder's 16-bit
 output, the repacketizer's padding (three: the count of 255s, the last byte and opus_packet_pad's move), the
-pitch analysis and celt's concealment of a lost packet. Still to run on Windows:
+pitch analysis and celt's concealment of a lost packet.
+
+Built for Windows on Linux (`--target windows-gnu`, llvm-mingw), the converted opus and its harness compile
+and link in debug and in release, with the intrin0.h import above and the unused pass's two marks on
+Windows' OPUS_GNUC_PREREQ (`[[maybe_unused]]`, which convert.cmd's unused pass writes on Windows too).
+vorbis's conversion passes the same check. Neither harness ran for Windows: Wine does not start on the
+Linux machine of the check.
+
+The swap is on wube/kpp-factorio's branch claude/project-thread-6qpo9g, as vorbis's: the converted files in
+libraries/opus, and build.kpp using them instead of the C library (opusfile keeps opus's C headers). On
+Linux the game links with it and its tests pass but for the two IPv6 ones (9,586 tests). Still to run on
+Windows:
 - harness.cmd opus;
-- then the swap (its converted files in libraries/opus, as vorbis's), the unit tests and the 45 menu maps in
-  debug and release, and opus in c-libraries.cmd's list.
+- then the unit tests and the 45 menu maps in debug and release with the swap, and opus in
+  c-libraries.cmd's list.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
