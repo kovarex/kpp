@@ -1,0 +1,2 @@
+# inlines.h uses the macros of sigproc.h, which includes it after defining them.
+inlines.h sigproc.h

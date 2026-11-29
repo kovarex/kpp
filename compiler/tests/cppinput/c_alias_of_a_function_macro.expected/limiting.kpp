@@ -1,0 +1,5 @@
+// macro written out at its uses: LIMITING_H
+
+/* As opus's SigProc_FIX.h names silk_LIMIT: `#define silk_LIMIT_32 silk_LIMIT`, called with arguments, which
+   the preprocessor rescans as silk_LIMIT's. The converter wrote the name out alone, a call of LIMIT, which no
+   kpp function is. */

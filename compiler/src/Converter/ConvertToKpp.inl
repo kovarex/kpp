@@ -672,6 +672,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
              .first;
     return it->second;
   };
+  // A C header that its includers give another header's macros first (includer-headers.txt: HEADER PROVIDER):
+  // the provider's macros, and those of the headers it reaches, are the header's too, in its code as in its #if
+  // lines (opus's Inlines.h, which SigProc_FIX.h includes after its macros, calls silk_RSHIFT, silk_SMULWB, ...,
+  // and includes no header).
+  auto includerProvider = [&](size_t k) -> size_t
+  {
+    if (!configuration || !inputs[k].c)
+      return SIZE_MAX;
+    auto ih = configuration->impl->cIncluderHeaders.find(inputs[k].path.filename().string());
+    if (ih == configuration->impl->cIncluderHeaders.end())
+      return SIZE_MAX;
+    for (size_t p = 0; p < inputs.size(); ++p)
+      if (p != k && inputs[p].path.filename().string() == ih->second)
+        return p;
+    return SIZE_MAX;
+  };
   // The string and name macros an input sees: all of its own (TestLuaTerritory.cpp #undefs its
   // NINE_CHUNKS at the end) and those the headers it reaches leave defined (the first to define a
   // name gives its text).
@@ -690,6 +706,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         visit(inc);
     };
     visit(k);
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX)
+      visit(provider);
     return out;
   };
   auto visibleMacros = [&](size_t k)
@@ -709,6 +727,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
     };
     visit(k);
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX && seen.insert(provider).second)
+    {
+      visit(provider);
+      if (const MacroMap& m = macrosOf(provider); !m.empty())
+        out.push_back(&m);
+    }
     std::set<std::string> directories;
     for (size_t h : seen)
       for (const std::string& name : externalIncludes[h])

@@ -2090,6 +2090,22 @@ rules come as the libraries need them; ogg needed three:
     `c_platform_macro_in_a_macro/`, a case converted for Windows and for Linux and merged
     (`NAME.platforms`, a new form of cppinput.ps1): the previous merge wrote Windows' statement for both,
     and the program returned 1 on Linux.
+  - Three C forms the converted code did not build with:
+    - A comparison whose right side shifts, written without spaces (pitch.c's `for (i=1;i<len>>1;i++)`,
+      mdct.c's `i<(N4+1)>>1`): kpp reads `name<...>` as a template-id, so `a < b >> c` is an error
+      (design.md 22), and the converter writes the right side in parentheses. It did so only after a `<`
+      with space before it, as C++ writes an operator and not a template-id's `<`; in C every such `<` is
+      a comparison. Test `c_comparison_with_a_shift_unspaced.c`.
+    - An object-like macro naming a function-like one, called (SigProc_FIX.h's `#define silk_LIMIT_32
+      silk_LIMIT`, `silk_LIMIT_32(r_Q10, -(31 << 10), 30 << 10)`): C rescans the name with the arguments
+      after it, and the converter wrote the name out alone, a call of silk_LIMIT, which no kpp function is.
+      It is now that macro's use, through an alias of an alias too. Test `c_alias_of_a_function_macro/`.
+    - A header that uses its includer's macros and includes no header (silk's Inlines.h calls silk_RSHIFT,
+      silk_SMULWB and the other macros SigProc_FIX.h defines before including it): its conversion knew
+      none of them. includer-headers.txt (`Inlines.h SigProc_FIX.h`), which gave a header its provider's
+      macros for its #if lines (minizip's crypt.h), gives them for its code too. Test
+      `c_header_using_its_includers_macros/` (its `.overrides\includer-headers.txt`).
+    The nine converted libraries convert as before with the three.
   - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
     clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
     __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which

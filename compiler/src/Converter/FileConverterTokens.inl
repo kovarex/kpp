@@ -2558,20 +2558,63 @@
       }
     }
 
+    // C: an object-like macro whose body names a function-like macro, used with `(` after it, is a use of
+    // that macro, as the preprocessor rescans the name with the arguments after it (opus's SigProc_FIX.h
+    // `#define silk_LIMIT_32 silk_LIMIT`, called `silk_LIMIT_32(r_Q10, -(31 << 10), 30 << 10)`): written out
+    // alone, it left a call of silk_LIMIT, which kpp has no function of. Through an alias of an alias too.
+    const LocalMacro* aliasedFunctionMacroAt(uint32_t i)
+    {
+      if (!in.c || localMacros.empty() || toks[i].getKind() != TokenKind::Identifier || i + 1 >= toks.size() || !toks[i + 1].is(P::LParen) ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+        return nullptr;
+      std::string name(spelling(i));
+      for (int hop = 0; hop < 8; ++hop) // (a cycle of names ends here)
+      {
+        const std::string* body = cOwnObjectAt(name, toks[i].offset);
+        if (!body)
+          if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(macro->first, toks[i].offset))
+            body = &macro->second;
+        if (!body)
+          return nullptr;
+        std::string target = *body;
+        for (size_t c = target.find("/*"); c != std::string::npos; c = target.find("/*", c))
+        {
+          size_t e = target.find("*/", c + 2);
+          target.erase(c, e == std::string::npos ? std::string::npos : e + 2 - c);
+        }
+        if (size_t c = target.find("//"); c != std::string::npos)
+          target.erase(c);
+        size_t a = target.find_first_not_of(" \t\r\n"), b = target.find_last_not_of(" \t\r\n");
+        if (a == std::string::npos)
+          return nullptr;
+        target = target.substr(a, b - a + 1);
+        if (!(isalpha((unsigned char)target[0]) || target[0] == '_'))
+          return nullptr;
+        for (char c : target)
+          if (!(isalnum((unsigned char)c) || c == '_'))
+            return nullptr;
+        if (const LocalMacro* lm = localMacroAt(target, toks[i].offset))
+          return lm;
+        name = target;
+      }
+      return nullptr;
+    }
+
     // `a < b >> c`, C++'s `a < (b >> c)`: kpp reads `name<... >` after an identifier as a template-id
     // (design.md 22), so `x < source->width >> (mip + 1)` was `x<source->width>` compared with
     // `(mip + 1)`, a silent wrong answer (Atlas's mipmaps, stb_image's vertical flip; C++'s own parse
     // here made the same template-id). Where a `<` after a name, `)` or `]`, with space before it,
     // has a `>>` at its level before what ends a relational operator's right side (`;`, `,`, `)`, `?`,
     // `&&`, a `<` or `>` ...), that right side is written in parentheses: a template-id's inner `<` or `,` ends the
-    // scan first (`Vector<Vector<i32>>`), and one whose argument shifts stays C++ in them.
+    // scan first (`Vector<Vector<i32>>`), and one whose argument shifts stays C++ in them. C has no template-ids:
+    // its every such `<` is a comparison, written with space or not (opus's `for (i=1;i<len>>1;i++)`).
     void parenthesizeShiftsAfterLess()
     {
       std::set<uint32_t> wrappedArguments; // (by their first token: one `<` before another wraps them once)
       for (uint32_t op = 1; op + 1 < toks.size(); ++op)
       {
         // (a `<` with space before it, as an operator is written: a template-id's is not, `V<V<i32>>`)
-        if (!toks[op].is(P::Less) || toks[op].offset == toks[op - 1].offset + toks[op - 1].length ||
+        if (!toks[op].is(P::Less) || (!in.c && toks[op].offset == toks[op - 1].offset + toks[op - 1].length) ||
             !(toks[op - 1].getKind() == TokenKind::Identifier || toks[op - 1].is(P::RParen) || toks[op - 1].is(P::RBracket)))
           continue;
         bool shift = false;
@@ -2654,7 +2697,7 @@
         if (after < text.size() && text[after] == ' ')
           replace(after, 1, " ("); // (`x < (w >> 1)`)
         else
-          insert(after, " (");
+          insert(after, toks[op].offset == toks[op - 1].offset + toks[op - 1].length ? "(" : " ("); // (C's `i<(len>>1)` as it was spaced)
         insert(toks[end - 1].offset + toks[end - 1].length, ")");
         counts.add("right sides of < with a >> written in parentheses");
       }
@@ -2983,7 +3026,7 @@
         // know no scopes (the constant the conversion makes of UTF8_BULLET is inside StringUtil's
         // namespace), and only literals concatenate (`"\n" UTF8_BULLET " "`).
         if (in.c && cWrittenOutMacros && cWrittenOutMacros->count("*") && t.getKind() == TokenKind::Identifier && !(i > 0 && toks[i - 1].is(P::ColonColon)) &&
-            !cNamedConstant(std::string(spelling(i))))
+            !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
           if (const std::string* own = cOwnObjectAt(std::string(spelling(i)), t.offset))
           {
             // C: this file's own macro in force here (one of several definitions of the name);
@@ -3003,7 +3046,7 @@
         if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() &&
             !(i > 0 && (((toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow)) && !in.c) || toks[i - 1].is(P::ColonColon))))
           if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
-              !cNamedConstant(macro->first))
+              !cNamedConstant(macro->first) && !aliasedFunctionMacroAt(i))
           {
             std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : scopedQualified(macro->second);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
@@ -3068,7 +3111,8 @@
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           // (a known macro's spelling stands for every platform's: SDL_stdinc.h's alloca is
           // `__builtin_alloca` on Linux and `_alloca` on Windows, `__builtin_alloca` on both)
-          if (auto alias = headerAliases->find(std::string(spelling(i))); alias != headerAliases->end() && !knownMacros.count(alias->first))
+          if (auto alias = headerAliases->find(std::string(spelling(i)));
+              alias != headerAliases->end() && !knownMacros.count(alias->first) && !aliasedFunctionMacroAt(i))
           {
             replace(t.offset, t.length, scopedQualified(alias->second));
             counts.add("C header alias macros expanded");
@@ -3077,6 +3121,8 @@
         if (t.getKind() == TokenKind::Identifier && toks[i + 1].is(P::LParen) && !localMacros.empty())
         {
           const LocalMacro* lm = localMacroAt(std::string(spelling(i)), t.offset);
+          if (!lm)
+            lm = aliasedFunctionMacroAt(i);
           if (lm)
           {
             // The arguments: token ranges between top-level commas, up to the matching ')'.

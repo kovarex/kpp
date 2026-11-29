@@ -259,10 +259,12 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
             impl->cPrivateNames.insert(line.substr(a, b - a + 1));
         }
       }
-    // Headers whose #if lines test a macro of a header they do not include, which each of their
-    // includers includes before them, `HEADER PROVIDER` a line by file name: minizip's crypt.h tests
-    // zlib.h's ZLIB_VERNUM (`#if ZLIB_VERNUM < 0x1270`, its own z_crc_t), and crypt.c, unzip.c and
-    // zip.c include zlib.h first. The header is configured with what the provider leaves defined.
+    // Headers whose #if lines test a macro of a header they do not include, or whose code uses one, which
+    // each of their includers includes before them, `HEADER PROVIDER` a line by file name: minizip's crypt.h
+    // tests zlib.h's ZLIB_VERNUM (`#if ZLIB_VERNUM < 0x1270`, its own z_crc_t), and crypt.c, unzip.c and
+    // zip.c include zlib.h first; opus's Inlines.h calls SigProc_FIX.h's macros, which SigProc_FIX.h defines
+    // before including it. The header is configured with what the provider leaves defined, and its code
+    // expands the provider's macros (convertToKpp's includerProvider).
     if (!overridesDir.empty())
       if (FILE* f = fopen((overridesDir / "includer-headers.txt").string().c_str(), "rb"))
       {
