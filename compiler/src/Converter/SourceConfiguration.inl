@@ -210,7 +210,7 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
     else if (cMacros && cMacros->empty.count(name) && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
       blank(i, end, ""); // (C: FAR, ZEXPORT)
     else if (auto storage = cMacros ? cMacros->storage.find(name) : decltype(cMacros->storage.end()){};
-             cMacros && storage != cMacros->storage.end() && !call)
+             cMacros && storage != cMacros->storage.end() && !call && !cMacros->keyword.count(name)) // (STIN: a keyword's token)
     {
       // C: `MEM_STATIC` is `static inline`: the parse reads the words that fit in the name's place
       // (`static`), the conversion writes them all

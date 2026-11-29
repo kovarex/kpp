@@ -135,8 +135,9 @@
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
           writePrivate(d);
-        if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && isHeader() &&
-            !cGivenHeader)
+        bool sharedStatic = in.c && namespaceScope && cSharedStatics && cSharedStatics->count(cDeclName(d)); // (vorbisenc.c's _map_nominal)
+        if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) &&
+            ((isHeader() && !cGivenHeader) || sharedStatic))
         {
           // `static` at namespace scope in a header gives every C++ file that includes it a copy
           // of its own; in kpp a header and its source are one file and a `static` name stays in
@@ -158,7 +159,7 @@
               while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
                 ++end;
               remove(toks[k].offset, end - toks[k].offset);
-              counts.add("static dropped from a header declaration");
+              counts.add(sharedStatic ? "C statics a header the file includes names, the program's (static dropped)" : "static dropped from a header declaration");
               break;
             }
           }

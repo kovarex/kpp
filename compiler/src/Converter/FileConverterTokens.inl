@@ -2703,7 +2703,15 @@
         const Token& t = toks[i];
         if (in.c && t.getKind() == TokenKind::Keyword && spelling(i) != keywordSpelling(Kw(t.id)))
         {
-          // A C macro of one keyword (zutil.h's `local`, static): the keyword.
+          // A C macro of one keyword (zutil.h's `local`, static): the keyword. One of storage words that
+          // the parse read as its first (vorbis's STIN, `static __inline`): all of them.
+          auto storage = cMacros ? cMacros->storage.find(std::string(spelling(i))) : decltype(cMacros->storage.end()){};
+          if (cMacros && storage != cMacros->storage.end())
+          {
+            replace(t.offset, t.length, storage->second);
+            counts.add("C macros of storage words written as them");
+            continue;
+          }
           replace(t.offset, t.length, std::string(keywordSpelling(Kw(t.id))));
           counts.add("C macros of one keyword written as it");
           continue;

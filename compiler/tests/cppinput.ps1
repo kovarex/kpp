@@ -2,7 +2,9 @@
 # alone, with no parse error; its kpp is NAME.expected.kpp, and it builds and runs, returning 0. The C++
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # NAME.c is C, converted as the game's C libraries are (--c-sources): its kpp is NAME.expected.kpp, and the
-# program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A case with a
+# program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A directory NAME\ is a C
+# library of several files (a .c file and the headers it includes, each a file of its own in kpp): the files the
+# conversion writes are those of NAME.expected\, each as it is there, and they build and run. A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of
 # that file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
@@ -14,17 +16,21 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $work = (Resolve-Path $work).Path
 $KppExe = (Resolve-Path $KppExe).Path
 $failed = @()
-$cases = @(Get-ChildItem "$PSScriptRoot\cppinput" -File | Where-Object { $_.Extension -eq '.cpp' -or $_.Extension -eq '.c' } | Sort-Object Name)
+$cases = @(Get-ChildItem "$PSScriptRoot\cppinput" | Where-Object {
+    ($_.PSIsContainer -and -not $_.Name.EndsWith('.expected')) -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
+  Sort-Object Name)
 foreach ($case in $cases)
 {
-  $name = $case.BaseName
-  $c = $case.Extension -eq '.c'
+  $library = $case.PSIsContainer
+  $name = if ($library) { $case.Name } else { $case.BaseName }
+  $c = $library -or $case.Extension -eq '.c'
   $in = Join-Path $work "$name\in"
   New-Item -ItemType Directory -Force $in | Out-Null
-  Copy-Item $case.FullName $in
+  if ($library) { Copy-Item "$($case.FullName)\*" $in -Recurse }
+  else { Copy-Item $case.FullName $in }
   $out = Join-Path $work "$name\out"
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
-  if ($c) { $log = & $KppExe --no-std --quiet --c-sources --convert $out --ext .c $in 2>&1 | Out-String }
+  if ($c) { $log = & $KppExe --no-std --quiet --c-sources --convert $out --ext .c,.h $in 2>&1 | Out-String }
   else { $log = & $KppExe --no-std --quiet --convert $out --ext .cpp $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
@@ -36,12 +42,26 @@ foreach ($case in $cases)
     continue
   }
   if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { $failed += "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())"; continue }
-  $converted = Join-Path $out "in\$name.kpp"
-  if (-not (Test-Path $converted)) { $failed += "${name}: no $name.kpp written"; continue }
-  $expected = Join-Path $PSScriptRoot "cppinput\$name.expected.kpp"
-  $got = (Get-Content -Raw $converted) -replace "`r`n", "`n"
-  if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected.kpp (the conversion wrote $converted)"; continue }
-  if ($got -ne ((Get-Content -Raw $expected) -replace "`r`n", "`n")) { $failed += "${name}: the conversion differs from $name.expected.kpp (written to $converted)"; continue }
+  if ($library)
+  {
+    $converted = Join-Path $out 'in'
+    $expected = Join-Path $PSScriptRoot "cppinput\$name.expected"
+    if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected\ (the conversion wrote $converted)"; continue }
+    $wrote = @(Get-ChildItem $converted -Recurse -File -Filter *.kpp | ForEach-Object { $_.FullName.Substring($converted.Length + 1) } | Sort-Object)
+    $want = @(Get-ChildItem $expected -Recurse -File | ForEach-Object { $_.FullName.Substring($expected.Length + 1) } | Sort-Object)
+    if (($wrote -join ', ') -ne ($want -join ', ')) { $failed += "${name}: the conversion wrote $($wrote -join ', '), where $name.expected\ has $($want -join ', ')"; continue }
+    $differs = @($want | Where-Object { ((Get-Content -Raw (Join-Path $converted $_)) -replace "`r`n", "`n") -ne ((Get-Content -Raw (Join-Path $expected $_)) -replace "`r`n", "`n") })
+    if ($differs.Count) { $failed += "${name}: the conversion differs from $name.expected\ in $($differs -join ', ') (written to $converted)"; continue }
+  }
+  else
+  {
+    $converted = Join-Path $out "in\$name.kpp"
+    if (-not (Test-Path $converted)) { $failed += "${name}: no $name.kpp written"; continue }
+    $expected = Join-Path $PSScriptRoot "cppinput\$name.expected.kpp"
+    $got = (Get-Content -Raw $converted) -replace "`r`n", "`n"
+    if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected.kpp (the conversion wrote $converted)"; continue }
+    if ($got -ne ((Get-Content -Raw $expected) -replace "`r`n", "`n")) { $failed += "${name}: the conversion differs from $name.expected.kpp (written to $converted)"; continue }
+  }
   $ErrorActionPreference = 'Continue'
   # (--no-server: a compile server per case stayed idle for an hour after each gate, 41 of them, 2026-11-23)
   if ($c) { $run = & $KppExe --quiet --no-server --run (Join-Path $out 'in') 2>&1 | Out-String }

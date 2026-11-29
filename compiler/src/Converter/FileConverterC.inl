@@ -198,11 +198,14 @@
             return static_cast<FunctionDecl*>(name->resolved)->returnType;
           if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX)
           {
-            // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`)
+            // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`, or the file's own)
             std::string called(symbols.name(name->name.parts[0].symbol));
             if (headerAliases)
               if (auto alias = headerAliases->find(called); alias != headerAliases->end())
                 called = alias->second;
+            if (callee->token < toks.size() && cWrittenOutMacros && cWrittenOutMacros->count("*"))
+              if (const std::string* own = cOwnObjectAt(called, toks[callee->token].offset))
+                called = cExpandedObject(*own, toks[callee->token].offset);
             if (cReturnsVoidPointer(called))
               return &voidPointer;
           }
@@ -849,12 +852,112 @@
       return innermost && innermost->classBody;
     }
     // value converted to target as C converts it on assignment: a void* to an object pointer
-    // gets the cast kpp needs.
+    // gets the cast kpp needs, and so does an integer division for a floating target.
     void cConvert(Expr* value, Type* target)
     {
-      if (!value || !target || !cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
+      if (!value || !target)
+        return;
+      if (cIntegerDivisionToFloating(value, target))
+        return;
+      if (!cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
         return;
       cCast(value, cSpelling(target));
+    }
+    // The text of the C macro constant name in force at offset, its macros written out (a header's,
+    // codec_internal.h's `#define PACKETBLOBS 15`, or the file's own), or nothing.
+    std::optional<std::string> cMacroTextAt(const std::string& name, uint32_t offset)
+    {
+      if (const std::string* own = cWrittenOutMacros && cWrittenOutMacros->count("*") ? cOwnObjectAt(name, offset) : nullptr)
+        return cExpandedObject(*own, offset);
+      if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
+        return cExpandedObject(macro->second, offset);
+      return std::nullopt;
+    }
+    // An integer division whose value goes to a floating target (bitrate.c's `bm->avgfloat=PACKETBLOBS/2;`,
+    // 15/2 into a double): C converts the truncated quotient, which kpp asks the code to say it means
+    // (`double(a / b)`), so the conversion is written, `(double)(15/2)`. Not a division of constants that
+    // divide exactly, which truncates nothing (`3600/2`). Whether it wrote the cast.
+    bool cIntegerDivisionToFloating(Expr* value, Type* target)
+    {
+      CArithmetic to = cArithmeticOfType(target);
+      if (to != CArithmetic::Float && to != CArithmetic::Double)
+        return false;
+      Expr* bare = value;
+      while (bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (bare->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(bare)->isKeyword || P(static_cast<BinaryExpr*>(bare)->op) != P::Slash)
+        return false;
+      auto* division = static_cast<BinaryExpr*>(bare);
+      std::optional<long long> dividend, divisor;
+      if (cOperandArithmetic(division->lhs, &dividend) != CArithmetic::Integer || cOperandArithmetic(division->rhs, &divisor) != CArithmetic::Integer)
+        return false;
+      if (dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
+        return false;
+      cWriteCast(value, cSpelling(target), "integer divisions converted to a floating type, as C converts them (C)");
+      return true;
+    }
+    // The data members a braced initializer of the struct or union c gives values to in order (a union's
+    // first), or false where this does not follow it (an anonymous struct or union among them).
+    bool cInitializedMembers(ClassDecl* c, std::vector<Type*>& out) const
+    {
+      for (Decl* m : c->members)
+      {
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty())
+          return false; // (C11's anonymous member, or the unnamed type of a declarator)
+        if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+          continue; // (a type defined in it, an unnamed bit-field: no value)
+        out.push_back(static_cast<VariableDecl*>(m)->type);
+        if (c->keyword == Kw::union_)
+          break;
+      }
+      return true;
+    }
+    static ClassDecl* cClassOf(Type* t)
+    {
+      if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved || static_cast<NamedType*>(t)->resolved->kind != NodeKind::ClassDecl)
+        return nullptr;
+      return static_cast<ClassDecl*>(static_cast<NamedType*>(t)->resolved);
+    }
+    // A braced initializer of an object of type target: C converts each value to its member's or element's
+    // type as on assignment, and kpp's brace initialization, as C++'s, refuses one that narrows
+    // ([dcl.init.list] 7), a floating value for an integer, which gets the cast that says it is meant
+    // (vorbis's psych_44.h's `{99.}` of an `int coupling_pkHz[PACKETBLOBS]`: `(int)99.`). Followed while each
+    // aggregate has braces of its own: C's brace elision (values that run on into an aggregate's members),
+    // designators and the types this does not know are not, and kpp's error stays for what is there.
+    void cBracedInitializer(BraceInitExpr* braces, Type* target)
+    {
+      if (!braces->designators.empty())
+        return;
+      Type* t = cWithoutQualifiers(cUnaliased(target));
+      if (!t)
+        return;
+      std::vector<Type*> types;
+      if (t->kind == NodeKind::ArrayType)
+        types.assign(braces->args.size(), static_cast<ArrayType*>(t)->element);
+      else if (ClassDecl* c = cClassOf(t))
+      {
+        if (!cInitializedMembers(c, types))
+          return;
+      }
+      else
+        types.assign(1, target); // (a scalar's braces: `int x = {99.}`)
+      for (size_t a = 0; a < braces->args.size() && a < types.size(); ++a)
+      {
+        Expr* value = braces->args[a];
+        if (value->kind == NodeKind::BraceInitExpr)
+        {
+          cBracedInitializer(static_cast<BraceInitExpr*>(value), types[a]);
+          continue;
+        }
+        Type* member = cWithoutQualifiers(cUnaliased(types[a]));
+        if (!member || member->kind == NodeKind::ArrayType || cClassOf(member))
+          return; // (brace elision, or a string for a char array: not followed)
+        CArithmetic from = cArithmeticOf(value);
+        if (cArithmeticOfType(types[a]) == CArithmetic::Integer && (from == CArithmetic::Float || from == CArithmetic::Double))
+          cWriteCast(value, cSpelling(types[a]), "floating values in an integer's braces converted, as C converts them (C)");
+        else
+          cConvert(value, types[a]);
+      }
     }
     // The typed pointer parameters of the C library's functions that C code passes a void* (the
     // converter does not read the C library's headers): by function, by argument index.
@@ -879,21 +982,68 @@
       auto it = table.find(function);
       return it == table.end() ? nullptr : &it->second;
     }
-    // value, a void*, cast to the object pointer type spelled.
-    void cCast(Expr* value, const std::string& spelled)
+    // A type's spelling with the C macros it names written out as their uses at offset are (convertTokens):
+    // the type of mdct.c's `DATA_TYPE *T=_ogg_malloc(...)` is spelled DATA_TYPE, mdct.h's `#define DATA_TYPE
+    // float`, which the declaration writes as float and kpp does not know.
+    std::string cMacrosWrittenOut(const std::string& spelled, uint32_t offset)
     {
-      if (spelled.empty())
+      std::string out;
+      for (size_t k = 0; k < spelled.size();)
+      {
+        size_t e = k;
+        while (e < spelled.size() && isIdentChar(spelled[e]))
+          ++e;
+        if (e == k || isdigit((unsigned char)spelled[k]))
+        {
+          out += e == k ? spelled.substr(k++, 1) : spelled.substr(k, e - k);
+          k = std::max(k, e);
+          continue;
+        }
+        std::string word = spelled.substr(k, e - k);
+        bool qualified = (k >= 2 && spelled.compare(k - 2, 2, "::") == 0) || spelled.compare(e, 2, "::") == 0;
+        k = e;
+        if (!qualified && !cNamedConstant(word))
+        {
+          if (const std::string* own = cWrittenOutMacros && cWrittenOutMacros->count("*") ? cOwnObjectAt(word, offset) : nullptr)
+          {
+            out += rescanMacros(cExpandedObject(*own, offset), offset);
+            continue;
+          }
+          if (auto macro = objectMacros.find(word); macro != objectMacros.end() && macroHoldsAt(word, offset))
+          {
+            out += rescanMacros(cExpandedObject(macro->second, offset), offset);
+            continue;
+          }
+        }
+        out += word;
+      }
+      return out;
+    }
+    // value, a void*, cast to the object pointer type spelled.
+    void cCast(Expr* value, const std::string& typeSpelled) { cWriteCast(value, typeSpelled, "void* converted to object pointers with a cast (C)"); }
+    // value cast to the type spelled, the macros it names written out (`(T)value`, or `(T)(value)` where the
+    // cast would take less than all of it), counted as label.
+    void cWriteCast(Expr* value, const std::string& typeSpelled, const char* label)
+    {
+      if (typeSpelled.empty())
         return;
       Expr* bare = value;
       while (bare->kind == NodeKind::ParenExpr)
         bare = static_cast<ParenExpr*>(bare)->inner;
       uint32_t first = cFirstToken(value);
+      std::string spelled = cMacrosWrittenOut(typeSpelled, toks[first].offset);
       bool postfix = bare->kind == NodeKind::NameExpr || bare->kind == NodeKind::MemberExpr || bare->kind == NodeKind::CallExpr ||
-                     bare->kind == NodeKind::IndexExpr || value->kind == NodeKind::ParenExpr;
-      cInsertBefore(toks[first].offset, "(" + spelled + ")" + (postfix ? "" : "("));
+                     bare->kind == NodeKind::IndexExpr || bare->kind == NodeKind::LiteralExpr || value->kind == NodeKind::ParenExpr;
+      std::string cast = "(" + spelled + ")" + (postfix ? "" : "(");
+      // (a value that starts with a local macro's use: before its expansion, which would cancel it)
+      if (toks[first].getKind() == TokenKind::Identifier && first + 1 < toks.size() && toks[first + 1].is(P::LParen) &&
+          localMacroAt(std::string(spelling(first)), toks[first].offset))
+        cBeforeMacroUse[toks[first].offset] += cast;
+      else
+        cInsertBefore(toks[first].offset, cast);
       if (!postfix)
         insert(cExpressionEnd(first), ")");
-      counts.add("void* converted to object pointers with a cast (C)");
+      counts.add(label);
     }
     // The arithmetic type of a C expression, as far as a call of C's math functions needs it.
     enum class CArithmetic { Unknown, Integer, Float, Double };
@@ -1042,6 +1192,100 @@
         }
         default: return CArithmetic::Unknown;
       }
+    }
+    // The arithmetic type of a C constant's text by its spelling, a number (signed, in parentheses) as a
+    // literal's, and an integer's value (value); Unknown for any other text.
+    static CArithmetic cArithmeticOfText(std::string_view s, std::optional<long long>* value = nullptr)
+    {
+      auto trim = [](std::string_view& v)
+      {
+        while (!v.empty() && isspace((unsigned char)v.front()))
+          v.remove_prefix(1);
+        while (!v.empty() && isspace((unsigned char)v.back()))
+          v.remove_suffix(1);
+      };
+      trim(s);
+      while (s.size() >= 2 && s.front() == '(' && s.back() == ')')
+      {
+        size_t close = 0;
+        for (int depth = 0; close < s.size(); ++close)
+          if (s[close] == '(')
+            ++depth;
+          else if (s[close] == ')' && --depth == 0)
+            break;
+        if (close + 1 != s.size())
+          break; // (`(a)+(b)`: not one parenthesized whole)
+        s = s.substr(1, s.size() - 2);
+        trim(s);
+      }
+      bool negative = !s.empty() && s[0] == '-';
+      if (!s.empty() && (s[0] == '-' || s[0] == '+'))
+      {
+        s.remove_prefix(1);
+        trim(s);
+      }
+      if (s.empty() || !(isdigit((unsigned char)s[0]) || (s[0] == '.' && s.size() > 1 && isdigit((unsigned char)s[1]))))
+        return CArithmetic::Unknown;
+      bool hex = s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+      for (size_t k = 0; k < s.size(); ++k)
+        if (!(isalnum((unsigned char)s[k]) || s[k] == '.' ||
+              ((s[k] == '+' || s[k] == '-') && k > 0 && (hex ? s[k - 1] == 'p' || s[k - 1] == 'P' : s[k - 1] == 'e' || s[k - 1] == 'E'))))
+          return CArithmetic::Unknown;
+      if (s.find('.') != std::string_view::npos || (hex ? s.find_first_of("pP") : s.find_first_of("eE")) != std::string_view::npos)
+        return !hex && (s.back() == 'f' || s.back() == 'F') ? CArithmetic::Float : CArithmetic::Double;
+      if (value)
+      {
+        unsigned long long v = strtoull(std::string(s).c_str(), nullptr, 0); // (wrapping, as cOperandArithmetic's)
+        *value = (long long)(negative ? 0ULL - v : v);
+      }
+      return CArithmetic::Integer;
+    }
+    // The arithmetic type of an operand of a division, and its value where it is a known integer constant:
+    // a number, a macro constant of one (the parse reads PACKETBLOBS as a name it does not know), or
+    // arithmetic of them (`(PACKETBLOBS + 1) / 2`). The value wraps, as unsigned arithmetic: it only says
+    // whether a division is exact.
+    CArithmetic cOperandArithmetic(Expr* e, std::optional<long long>* value)
+    {
+      Expr* bare = e;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return CArithmetic::Unknown;
+      if (bare->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(bare)->literalKind == TokenKind::Number && bare->token < toks.size())
+        return cArithmeticOfText(spelling(bare->token), value);
+      if (bare->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(bare)->resolved && bare->token < toks.size() &&
+          static_cast<NameExpr*>(bare)->name.parts.size() == 1 && static_cast<NameExpr*>(bare)->name.parts[0].symbol != UINT32_MAX)
+        if (std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(static_cast<NameExpr*>(bare)->name.parts[0].symbol)), toks[bare->token].offset))
+          return cArithmeticOfText(*text, value);
+      if (bare->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(bare)->isKeyword &&
+          (P(static_cast<UnaryExpr*>(bare)->op) == P::Minus || P(static_cast<UnaryExpr*>(bare)->op) == P::Plus))
+      {
+        std::optional<long long> operand;
+        CArithmetic a = cOperandArithmetic(static_cast<UnaryExpr*>(bare)->operand, &operand);
+        if (value && operand)
+          *value = P(static_cast<UnaryExpr*>(bare)->op) == P::Minus ? (long long)(0ULL - (unsigned long long)*operand) : *operand;
+        return a;
+      }
+      if (bare->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(bare)->isKeyword)
+      {
+        auto* b = static_cast<BinaryExpr*>(bare);
+        P op = P(b->op);
+        if (op == P::Plus || op == P::Minus || op == P::Star || op == P::Slash || op == P::Percent)
+        {
+          std::optional<long long> l, r;
+          CArithmetic a = cUsualArithmetic(cOperandArithmetic(b->lhs, &l), cOperandArithmetic(b->rhs, &r));
+          if (value && a == CArithmetic::Integer && l && r)
+          {
+            unsigned long long ul = (unsigned long long)*l, ur = (unsigned long long)*r;
+            if (op == P::Plus || op == P::Minus || op == P::Star)
+              *value = (long long)(op == P::Plus ? ul + ur : op == P::Minus ? ul - ur : ul * ur);
+            else if (*r != 0 && !(*l == std::numeric_limits<long long>::min() && *r == -1))
+              *value = op == P::Slash ? *l / *r : *l % *r;
+          }
+          return a;
+        }
+      }
+      return cArithmeticOf(e);
     }
     // C's math functions (math.h, C99), by the indexes of their double parameters. C converts an
     // argument there to double (`acos(x)` of a float x is acos((double)x), a double result); kpp's C
@@ -1322,7 +1566,9 @@
         return;
       auto* v = static_cast<VariableDecl*>(d);
       cWalkExpr(v->init);
-      if (!v->bracedInit)
+      if (v->init && v->init->kind == NodeKind::BraceInitExpr)
+        cBracedInitializer(static_cast<BraceInitExpr*>(v->init), v->type);
+      else if (!v->bracedInit)
         cConvert(v->init, v->type);
     }
     void cWalkStmt(Stmt* s, FunctionDecl* function)

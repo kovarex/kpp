@@ -2024,6 +2024,38 @@ rules come as the libraries need them; ogg needed three:
   only, and the Linux C build defines a few of them (glibc's unistd.h, locale.h and fcntl.h: trio's
   _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, `__STDC_IEC_559__`, `__STDC_ISO_10646__`; zlib's
   O_CLOEXEC and O_NONBLOCK; minizip's _LFS64_LARGEFILE), where the Linux conversion takes the other branch.
+- What vorbis needed (2026-11-29). Each of these made its conversion fail to compile:
+  - A macro of storage words whose name is shorter than its first word: os.h's `#define STIN static
+    __inline` (`static __inline__` with GCC's predefines). The parse reads a storage macro's words in the
+    name's place, and STIN has no room for `static`. Such a name is read as its first word, and the
+    conversion writes all its words (mdct.c's butterflies were `static inline extern "C"`). Test
+    `c_storage_macro_shorter_than_its_word.c`.
+  - A void* converted to an object pointer whose type a macro spells (mdct.c's `DATA_TYPE
+    *T=_ogg_malloc(...)`): the cast spelled the type as the declaration does, `(DATA_TYPE*)`, a name kpp
+    does not have. The cast has the macros written out, `(float*)`. A file's own macro that names malloc
+    is read as malloc, as a header's is. Test `c_void_pointer_cast_through_a_type_macro.c`.
+  - A floating constant in braces that initialize an integer (psych_44.h's `{99.}` for an int array):
+    C converts it, and a kpp brace initializer does not narrow. The conversion writes the conversion C
+    makes, `(int)99.`, through nested braces, arrays, structs and a union's first member. Designated and
+    elided braces are left as they are, where kpp's narrowing error remains. Test
+    `c_floating_value_in_an_integers_braces.c`.
+  - An integer division converted to a floating type (bitrate.c's `bm->avgfloat=PACKETBLOBS/2;`, 15/2
+    into a double): kpp asks for the truncation to be said. The conversion writes the conversion C makes,
+    `(double)(PACKETBLOBS/2)`, at an initialization, an assignment, a return, a call's argument and in
+    braces. Its operands are judged as numbers, macro constants of a number and arithmetic of them; a
+    division of constants that divides exactly truncates nothing and is left. Test
+    `c_integer_division_into_a_double.c`.
+  - A .c file's static that a header it includes names: vorbisenc.c defines `_map_nominal`, and
+    modes/residue_44.h's tables point to it. In C the header is part of the .c file's text, and in kpp it
+    is a file of its own, where the .c file's private names are not seen. Such a static is the
+    program's, its `static` dropped, as a header's own statics are. Test `c_static_named_by_its_header/`,
+    cppinput's first case of several files: a directory, the files the conversion writes in
+    `c_static_named_by_its_header.expected/`.
+  - window.c defines `const float *_vorbis_window_get(int)`, and window.h declares `float *`. C compiles
+    each in its own file. In kpp they are one file, where the two are overloads ("ambiguous"). A source
+    edit gives the definition the header's type (`c-libraries/vorbis/source-edits.txt`).
+
+  None of these changes another converted library: the eight convert as before.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

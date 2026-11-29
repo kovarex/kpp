@@ -1644,6 +1644,9 @@
     // two declarations)
     const std::set<std::string>* cPrivate = nullptr;
     std::set<uint32_t> cPrivateAt;
+    // C: this .c file's statics that a header it includes names (vorbisenc.c's _map_nominal in its
+    // modes/residue_44.h): the program's names, their `static` gone, as a header's statics' is
+    const std::set<std::string>* cSharedStatics = nullptr;
     // C++: the declarations of an `extern "C" {` block written private (xxhash's `static void* XXH_malloc`), which
     // the block closes before and opens again after (a private declaration is no extern "C" one)
     std::set<const Decl*> privateInExternC;

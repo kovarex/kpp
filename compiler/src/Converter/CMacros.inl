@@ -228,6 +228,11 @@ namespace
           for (const std::string& w : found)
             joined += (joined.empty() ? "" : " ") + w;
           out.storage[name] = joined;
+          // (a name shorter than its first word, vorbis's `#define STIN static __inline`, leaves the parse no
+          // room to read that word in its place: the parse reads the name as the word, as a macro of one
+          // keyword, and the conversion writes all the words, convertTokens)
+          if (name.size() < found[0].size())
+            out.keyword[name] = found[0];
         }
       }
     }

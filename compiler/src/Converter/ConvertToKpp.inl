@@ -533,6 +533,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // such a type. A C header given alone (a header-only library's implementation, stb_truetype.h):
   // its statics (its fallback packer's stbrp_init_target); its types may be its C interface's.
   std::map<const ConvertInput*, std::set<std::string>> cPrivate;
+  // And the statics of a .c file that a header it includes names (vorbisenc.c's _map_nominal, which its
+  // modes/residue_44.h's tables point to): in C the header is part of the .c file's text; in kpp it is a
+  // file of its own, which a private name would not reach. They are the program's.
+  std::map<const ConvertInput*, std::set<std::string>> cSharedStatics;
   {
     auto declName = [&](Decl* d) -> std::string
     {
@@ -582,11 +586,32 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         continue;
       std::set<std::string>& own = cPrivate[&in];
       std::set<std::string> types;
+      // (the names the headers it reaches spell, not after `.` or `->`)
+      std::set<std::string> namedByHeaders;
+      if (!given)
+      {
+        std::set<size_t> seen;
+        std::function<void(size_t)> visit = [&](size_t h)
+        {
+          if (!seen.insert(h).second)
+            return;
+          if (h != i && inputs[h].c && inputs[h].tokens)
+          {
+            const std::vector<Token>& tokens = *inputs[h].tokens;
+            for (size_t t = 0; t < tokens.size(); ++t)
+              if (tokens[t].getKind() == TokenKind::Identifier && !(t > 0 && (tokens[t - 1].is(P::Dot) || tokens[t - 1].is(P::Arrow))))
+                namedByHeaders.insert(std::string(inputs[h].text.substr(tokens[t].offset, tokens[t].length)));
+          }
+          for (size_t inc : includedInputs[h])
+            visit(inc);
+        };
+        visit(i);
+      }
       for (Decl* d : in.parsed->decls)
       {
         std::string name = declName(d);
         if ((d->flags & DF_Static) && (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && !name.empty())
-          own.insert(name);
+          (namedByHeaders.count(name) ? cSharedStatics[&in] : own).insert(name);
         else if (!given && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl ||
                             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
         {
@@ -1076,6 +1101,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cStaticRenames = &renames->second;
     if (auto own = cPrivate.find(&in); own != cPrivate.end())
       fc.cPrivate = &own->second;
+    if (auto shared = cSharedStatics.find(&in); shared != cSharedStatics.end())
+      fc.cSharedStatics = &shared->second;
     fc.cConfiguredImports = &cConfiguredImports;
     fc.cWrittenOutMacros = &cWrittenOutMacros;
     fc.cScopeHeaders = &cScopeHeaders;
