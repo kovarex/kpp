@@ -1,0 +1,25 @@
+// spec: a struct deriving from a polymorphic class through a base declared after it is an error as one through a base declared before it (design.md "struct and class"): whether the base is polymorphic is read from the bases' scopes, not from what the walk of the base's own declaration has found yet; until 2026-11-29 a struct walked before its base's base clause was accepted, silently
+// kpp: --struct-rule
+// error: struct_deriving_through_a_base_declared_later_is_error.kpp:4: error: struct Point derives from Shape, a polymorphic class (a struct is a public value type, design.md "struct and class"): make it a class
+struct Point : Shape
+{
+  i32 x = 0;
+};
+
+class Shape : public Drawable
+{
+public:
+  i32 layer = 0;
+};
+
+class Drawable
+{
+public:
+  virtual i32 draw() { return 1; }
+};
+
+i32 main()
+{
+  Point p;
+  return p.x;
+}

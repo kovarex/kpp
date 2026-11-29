@@ -1,0 +1,59 @@
+// spec: a requirement converts an object, reference or pointer of a derived class to its base, and names a member of a base through the derived class, only where that base is accessible ([class.access.base] 4 to 6, [expr.prim.req.general] 5): through a protected base, std::isAssignable, an assignment, a call taking the base by reference or by pointer, and a member of the base named through the derived class are invalid outside the derived class, so false; they are valid in its members and friends and in a class deriving from it, and through a public base or a public using-declaration
+// found: Unreal Engine's Core (2026-11-29): CompactBinaryTest's `static_assert(!std::isAssignable<FCbFieldView, const FCbObjectView&>, "Invalid assignment for FCbFieldView")`, FCbObjectView deriving from FCbFieldView through a protected base: 2 failed static assertions, kpp answering true
+class Base
+{
+public:
+  i32 get() const { return this.x; }
+
+  i32 x = 1;
+};
+
+class Shielded : protected Base
+{
+public:
+  static bool assignsInside() { return requires(Base& b, const Shielded& s) { b = s; }; }
+
+  friend bool friendAssigns();
+};
+
+class Deeper : public Shielded
+{
+public:
+  static bool assignsBelow() { return requires(Base& b, const Shielded& s) { b = s; }; }
+};
+
+class Opened : protected Base
+{
+public:
+  using Base::x;
+};
+
+class Plain : public Base
+{
+};
+
+private i32 take(const Base& b) { return b.x; }
+private i32 takePointer(const Base* b) { return b->x; }
+
+template<typename T>
+constexpr bool assigns = requires(Base& b, const T& t) { b = t; };
+template<typename T>
+constexpr bool passes = requires(const T& t) { take(t); };
+template<typename T>
+constexpr bool passesPointer = requires(const T* t) { takePointer(t); };
+template<typename T>
+constexpr bool readsX = requires(const T& t) { t.x; };
+template<typename T>
+constexpr bool callsGet = requires(const T& t) { t.get(); };
+
+bool friendAssigns() { return requires(Base& b, const Shielded& s) { b = s; }; }
+
+i32 main()
+{
+  std::println(std::isAssignable<Base&, const Shielded&>, " ", assigns<Shielded>, " ", passes<Shielded>, " ", passesPointer<Shielded>, " ",
+               readsX<Shielded>, " ", callsGet<Shielded>);
+  std::println(std::isAssignable<Base&, const Plain&>, " ", assigns<Plain>, " ", passes<Plain>, " ", passesPointer<Plain>, " ", readsX<Plain>,
+               " ", callsGet<Plain>, " ", readsX<Opened>, " ", callsGet<Opened>);
+  std::println(Shielded::assignsInside(), " ", Deeper::assignsBelow(), " ", friendAssigns());
+  return 0;
+}

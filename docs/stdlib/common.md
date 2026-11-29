@@ -184,7 +184,10 @@ volatile elements is volatile, a reference is not), isObject (no reference, func
 enumeration, pointer, member pointer, nullptr), isEmpty (a class with no data member, no virtual function and only
 empty bases; a closure without captures) and isDefaultConstructible (isConstructible<T>; kpp keeps a class's implicit
 default constructor beside its others, design.md 29), and the transformation RemoveAllExtents (std::remove_all_extents_t:
-every array level's element). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
+every array level's element). Since 2026-11-29 isAggregate (std::is_aggregate_v, C++20's [dcl.init.aggr] 1: an array, or
+a class or union with no constructor declared or inherited, no private or protected data member, no virtual function of
+its own or of a base and no private or protected base; a struct with constructors is none, though it keeps its
+member-wise construction, design.md 30). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
 type with `::value`, for conjunction and disjunction), isAssignable and IsAssignable (std::is_assignable_v and
 std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a requires-expression), InvokeResult
 (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and

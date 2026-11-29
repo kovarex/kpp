@@ -295,6 +295,32 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     chosen = nullptr;
     ambiguous = false;
   }
+  // A value of a class derived from it, the class declaring no copy or move constructor: the implicit one takes the value
+  // by a derived-to-base conversion, a standard conversion, better than the user-defined conversion a declared constructor
+  // takes it by ([over.ics.rank] 2.1), so null, the copy or move, which constructInto makes of the value's base part. Until
+  // 2026-11-29 the declared one: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit
+  // Value(const FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
+  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). The class's own type is constructInto's
+  // copy already.
+  if ((chosen || ambiguous) && argTypes.size() == 1 && argTypes[0])
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
+        a != p && a->kind == TyKind::Class && !types.isDependent(a) && isBaseClass(p, a))
+    {
+      SpecialMembers declared = specialMembersOf(def, p);
+      auto byUserConversion = [&](FunctionDecl* f)
+      {
+        if (!f->templateParams.empty() || f->params.empty())
+          return false;
+        const Ty* param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
+        return param && param->isKnown() && !types.isDependent(param) && conversionRank(argTypes[0], param) >= 4;
+      };
+      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor &&
+          (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), byUserConversion) : byUserConversion(chosen)))
+      {
+        chosen = nullptr;
+        ambiguous = false;
+      }
+    }
   if (ambiguousOut)
     *ambiguousOut = ambiguous;
   if (chosen && inheritedFrom)
@@ -662,9 +688,20 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   std::vector<const Ty*> members;
   if (!directBases(p, def, members))
     return 2;
+  size_t bases = members.size();
+  std::vector<VariableDecl*> fields; // (beside members, from its bases' count on)
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+    {
       members.push_back(declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0));
+      fields.push_back(static_cast<VariableDecl*>(m));
+    }
+  // A member no element reaches (a brace elision takes more elements, never fewer) is initialized by its initializer, else
+  // from `{}` ([dcl.init.aggr] 5.2), which initializes no reference: `{}` for a `struct { void*& p; }` is none (until
+  // 2026-11-29 it was, and `requires { take<T>({}); }` held).
+  for (size_t i = std::max(elems.size(), bases); i < members.size(); ++i)
+    if (members[i] && members[i]->isReference() && !fields[i - bases]->init)
+      return NotViable;
   auto elisionMayFill = [&](const Ty* member)
   {
     member = member ? types.unqualified(types.stripRef(member)) : nullptr;
@@ -701,8 +738,12 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
       if (!d.find(param) && !param->defaultArg && (!param->isPack || i + 1 < f->templateParams.size()))
         return false;
     }
-    // Its constraint too: Vector's `template<InputIt> Vector(InputIt, InputIt) requires
-    // (!isIntegral<InputIt>)` takes no `{1, 2}`.
+    // Its constraint too, with the defaults of the parameters left (until 2026-11-29 without them: one that names
+    // a default held): Vector's `template<InputIt> Vector(InputIt, InputIt) requires (!isIntegral<InputIt>)` takes
+    // no `{1, 2}`.
+    if (!fillDefaultTemplateArgs(f, d))
+      return false;
+    bindUndeducedPacksEmpty(f, d);
     if (!constraintsHold(f, d))
       return false;
     ft = substitute(ft, d);
@@ -712,12 +753,26 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size(); ++i)
   {
     const Ty* pt = ft->args[i];
+    if (pt && pt->kind != TyKind::Pack && !f->templateParams.empty() && dependsOn(pt, f->templateParams))
+      return false; // (`Tup(Tup<Others...>&&)` given `{"abc"}`: a parameter deduction did not make takes nothing)
     if (!pt || !pt->isKnown() || types.isDependent(pt) || pt->kind == TyKind::Pack)
       continue;
     if (conversionRank(argTypes[i], pt, depth + 1) >= NotViable)
       return false;
   }
   return true;
+}
+
+auto GlobalScope::Impl::bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s) -> void
+{
+  // A pack the arguments do not deduce is empty ([temp.arg.explicit] 4): `template<typename... Others> implicit
+  // Tup(Tup<Others...>&& other)` given a `const char*` deduces none, and its parameter is Tup<>&&, which a `const char*`
+  // does not convert to. Until 2026-11-29 the parameter stayed Tup<Others...>&&, whose rank is "not known", so every
+  // argument converted to every Tup (Unreal's TTuple from another tuple: TMap<FString, V>::Add(L"key") was ambiguous
+  // between Add(FString&&) and Add(TTuple<FString, V>&&), and isConvertible of anything to a TTuple was true).
+  for (Decl* p : f->templateParams)
+    if (static_cast<TemplateParamDecl*>(p)->isPack && !s.find(p))
+      s.pairs.push_back({p, types.pack({})});
 }
 
 auto GlobalScope::Impl::isConstObject(const Ty* t) -> bool
@@ -1066,6 +1121,12 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
             }
             if (undeduced)
               continue;
+            // The ones it leaves take their defaults, which the constraint may name (`template<typename R, typename U =
+            // RemoveCv<RemoveReference<R>>> requires(Fits<U>)`, Unreal's TArrayView from a range): until 2026-11-29 it was
+            // checked without them, held, and every argument converted.
+            if (!fillDefaultTemplateArgs(f, d))
+              continue;
+            bindUndeducedPacksEmpty(f, d);
           }
           if (explicitWhenDeduced && isExplicit(f, &d))
             continue;
@@ -1081,6 +1142,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
               continue;
             pt = pt->args[0];
           }
+          if (!f->templateParams.empty() && pt && dependsOn(pt, f->templateParams))
+            continue; // (a parameter deduction did not make: no conversion, never "unknown, so it converts")
           if (pt && types.stripRef(pt)->kind == TyKind::Class && types.unqualified(types.stripRef(pt)) == types.unqualified(ownerTy))
             continue; // The copy constructor is not a conversion (ReverseIterator<const T> from ReverseIterator<T> is).
           // (its argument by a standard conversion only: no second user-defined one, [over.best.ics] 4)
@@ -2275,9 +2338,9 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
 
 auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner) -> VariableDecl*
 {
-  if (!p || !p->isType || !p->valueType || p->valueType->kind != NodeKind::NamedType || !owner)
+  NamedType* named = p ? constraintWritten(p) : nullptr;
+  if (!named || !owner)
     return nullptr;
-  auto* named = static_cast<NamedType*>(p->valueType);
   Decl* d = named->resolved;
   if (!d)
   {
@@ -2288,6 +2351,14 @@ auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner
   return conceptOf(d);
 }
 
+auto GlobalScope::Impl::constraintWritten(const TemplateParamDecl* p) -> NamedType*
+{
+  if (p->isType)
+    return p->valueType && p->valueType->kind == NodeKind::NamedType ? static_cast<NamedType*>(p->valueType) : nullptr;
+  // `template<C auto V>`: C<decltype(V)>, the immediately-declared constraint for the type deduced for V ([temp.param] 4)
+  return p->valueType && p->valueType->kind == NodeKind::AutoType ? static_cast<AutoType*>(p->valueType)->constraint : nullptr;
+}
+
 auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, const Subst& s, int depth) -> std::optional<bool>
 {
   VariableDecl* concept_ = typeConstraintOf(p, owner);
@@ -2296,13 +2367,19 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   const Ty* t = s.find(p);
   if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
     return std::nullopt;
+  if (!p->isType && !p->isPack)
+  {
+    if (t->kind != TyKind::Value || !t->inner)
+      return std::nullopt;
+    t = t->inner; // (the value's type: decltype(V))
+  }
   // The arguments written after the concept's name (`SameAs<U> T`: U), under s; the parameter's
   // own argument comes first.
   LocalStack own;
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx{lexicalScopeOf(owner), &own, &s, owner->file ? owner->file->tokens : nullptr, owner->file ? owner->file->text : std::string_view()};
   std::vector<const Ty*> rest;
-  const NamePart& part = static_cast<NamedType*>(p->valueType)->name.last();
+  const NamePart& part = constraintWritten(p)->name.last();
   size_t n = concept_->templateParams.size();
   for (Node* written : part.templateArgs)
   {
@@ -2323,6 +2400,12 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
     elements.push_back(t);
   for (const Ty* e : elements)
   {
+    if (!p->isType && p->isPack)
+    {
+      if (!e || e->kind != TyKind::Value || !e->inner)
+        return std::nullopt;
+      e = e->inner; // (`template<C auto... Vs>`: each value's type)
+    }
     std::vector<const Ty*> given{e};
     given.insert(given.end(), rest.begin(), rest.end());
     std::optional<bool> v = conceptHolds(concept_, given, depth + 1);
@@ -2828,7 +2911,9 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
     return true;
   if (a->kind != TyKind::Class || !a->decl || p->kind != TyKind::Class)
     return false;
-  return a->decl == p->decl || isBaseScope(classScopeOf(p), classScopeOf(a));
+  // (a base the scopes do not link, an instance's that a template parameter names: `Iter<Field>` of `template<class T> class
+  // Iter : public T` given to `Buffer<T>` derives from Buffer<View> through Field; until 2026-11-29 no candidate)
+  return a->decl == p->decl || isBaseScope(classScopeOf(p), classScopeOf(a)) || isBaseClass(p, a);
 }
 
 auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
@@ -2842,7 +2927,13 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
     if (Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), nullptr, 0); l.scope)
       return l.scope;
   }
-  return lexicalScopeOf(f);
+  // A file with private names sees the global scope through its own (lexicalScopeOf), where a declaration not private
+  // itself is the global scope's: one function with another file's declaration of it (until 2026-11-29 two, whose
+  // calls were "ambiguous": Unreal's ReportCrash, declared in ExceptionHandling.h and defined beside private helpers).
+  Scope* lexical = lexicalScopeOf(f);
+  if (lexical && lexical->privateTo && !f->filePrivate && lexical->parent)
+    return lexical->parent;
+  return lexical;
 }
 
 auto GlobalScope::Impl::checkCFunctionTypes() -> void

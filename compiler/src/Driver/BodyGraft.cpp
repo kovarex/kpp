@@ -1064,6 +1064,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     for (const DeclaredFunction* d : added)
       if (where == d->f)
         return why = "an added function has a cast to rewrite", false;
+  // A class an elaborated type specifier declares (`class Cache* getCache();`, ParsedFile::elaboratedNames) is the whole
+  // index's to declare, where the program declares none: a declaration added or taken out in a file that has one is built whole.
+  if (!old.elaboratedNames.empty() || !out.parsed->elaboratedNames.empty())
+    return why = "a declaration added or taken out beside an elaborated type specifier, which may declare a class", false;
   // A private one's name is in its file's private scope, which only a whole index makes (a name
   // made private or global is one of these: removed as the one, added as the other).
   for (const DeclaredFunction* d : added)
@@ -1107,6 +1111,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         return why = "a removed class is a top-level one of a scoped library", false;
       if (!kept.global->declaredOnlyBy(d->container, d->c->name.last().symbol, removedSet))
         return why = "a removed class's name is declared elsewhere in its namespace too", false;
+      if (kept.global->namedByElaborated(d->c->name.last().symbol))
+        return why = "a removed class's name is an elaborated type specifier's, which may declare it then", false;
       out.removedClasses.push_back({d->c, d->container});
     }
     std::unordered_set<uint32_t> addedNames;

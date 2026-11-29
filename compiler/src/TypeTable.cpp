@@ -639,6 +639,31 @@ namespace
     const BoundParams* outer;
   };
 
+  // A class that the body of a template declares as written (a function template's, a member function's of a class
+  // template, defined in the class or out of it), not the copy an instance's body has, whose classes have that instance's
+  // arguments: its members may name the template's parameters, which the template's own walk leaves unbound, so it is
+  // dependent, as in C++ ([temp.dep.type] 9). Until 2026-11-29 it was not: the walk of the template took `Array<Local>`
+  // for an instance, walked its members, and a requires clause given Local could not be evaluated (Unreal's
+  // GenerateClusterCenters, whose FClusterMovedHereToMakeCompile holds a TVector<T>: DestructItems' clause).
+  bool declaredInTemplateBody(const Decl* d)
+  {
+    bool inFunction = false;
+    for (const Decl* p = d->parent; p; p = p->parent)
+    {
+      if (p->kind == NodeKind::FunctionDecl)
+      {
+        if (p->attributes & ATTR_InstanceCopy)
+          return false;
+        inFunction = true;
+      }
+      else if (p->kind == NodeKind::NamespaceDecl)
+        return false; // (no template encloses a namespace)
+      if (inFunction && !p->templateParams.empty())
+        return true;
+    }
+    return false;
+  }
+
   bool dependent(const Ty* t, const BoundParams* bound)
   {
     if (!t)
@@ -670,6 +695,8 @@ namespace
       case TyKind::Function: case TyKind::Class: case TyKind::Enum: case TyKind::Pack: case TyKind::Member:
         if (t->kind == TyKind::Function && t->decl)
           return true; // `noexcept(N)`
+        if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && declaredInTemplateBody(t->decl))
+          return true;
         if (dependent(t->inner, bound))
           return true;
         for (const Ty* a : t->args)

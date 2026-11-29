@@ -1,0 +1,35 @@
+// spec: a converting constructor template's parameter pack that its argument does not deduce is empty ([temp.arg.explicit] 4): `template<typename... Others> implicit Tup(Tup<Others...>&& other)` given a `const char*` has the parameter Tup<>&&, which the argument does not convert to, so it makes no conversion (isConvertible, a function's argument), and a braced element is no Tup through it; one that deduces the pack (`Tup<>`, `Tup<char>` for a Tup<i32>) does
+// found converting Unreal Engine's Core: TTuple's constructor from another tuple made every argument convert to every TTuple, its parameter left TTuple<OtherTypes...>&&, whose rank was not known, so TMap<FString, FCVarTracker>::Add(L"PluginCVars_LowPriority") was "ambiguous" between Add(FString&&) and Add(TTuple<FString, FCVarTracker>&&) (2 errors), and isConvertible of anything to a TTuple was true (a silent wrong answer)
+template<typename... Ts>
+struct Tup
+{
+  Tup() = default;
+
+  template<typename... Others>
+  implicit Tup(Tup<Others...>&& other) : size(i32(sizeof...(Others)))
+  {
+    (void)other;
+  }
+
+  i32 size = -1;
+};
+
+struct Name
+{
+  implicit Name(const char* text) : text(text) {}
+
+  const char* text = nullptr;
+};
+
+i32 add(Name&&) { return 1; }
+i32 add(Tup<Name, i32>&&) { return 2; }
+i32 addAll(std::InitializerList<Tup<i32>> list) { return 10 + list.begin()->size; }
+i32 addAll(std::InitializerList<Name> list) { return 20 + i32(list.size()); }
+
+int main()
+{
+  std::println(std::isConvertible<const char(&)[4], Tup<i32, f64>>, " ", std::isConvertible<Tup<>, Tup<i32>>, " ", std::isConvertible<Tup<i32>, Tup<i32, f64>>);
+  std::println(add("abc"), " ", add(Tup<Name, i32>(Tup<>())));
+  std::println(addAll({{"abc"}}), " ", addAll({Tup<i32>(Tup<char>())}));
+  return 0;
+}

@@ -1,0 +1,13 @@
+// The declarations whose elaborated type specifiers declare Cache, Store::Entry and Handle, which
+// elaborated_type_specifier_declares_the_class.kpp names plainly.
+class Cache* getCache();
+
+namespace Store
+{
+  struct Entry* first(struct Entry* after);
+}
+
+struct Holder
+{
+  class Handle* handle = nullptr;
+};

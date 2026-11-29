@@ -1,0 +1,19 @@
+// spec: a function declared in one file and defined in another beside that file's `private` names (design.md 15) is one function: the definition is the global scope's, as the declaration is, so a call of it from either file takes it, never "ambiguous" between the two
+// found converting Unreal Engine's Core: ReportCrash, declared in ExceptionHandling.h and defined in WindowsPlatformCrashContext.cpp beside the file's private helpers, was two functions, and its call "ambiguous" (1 error)
+private i32 calls = 0;
+
+private i32 bump() { return ++calls; }
+
+i32 report(i32 code)
+{
+  bump();
+  return code * 10 + calls;
+}
+
+int main()
+{
+  i32 here = report(4);
+  i32 there = reportTwice(5);
+  std::println(here, " ", there);
+  return 0;
+}

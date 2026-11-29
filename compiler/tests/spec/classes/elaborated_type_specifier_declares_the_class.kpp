@@ -1,0 +1,33 @@
+// spec: an elaborated type specifier that names no class the program declares (`class Cache* getCache();`) declares the class, in the namespace around the declaration ([basic.scope.pdecl] 7), as any declaration of the program is, every file's: the plain name names it in another file's definition of the function (one function) and anywhere else, a class no file defines is opaque, and one in a class's member or a template argument declares it in the namespace too; one that names a class lookup finds (`struct Point*` in namespace Geo, Point global) declares none; clang prints the same
+// found converting Unreal Engine's Core: CoreMisc.h's `class FDerivedDataCacheInterface* GetDerivedDataCache();`, which CoreMisc.cpp defines as `FDerivedDataCacheInterface* GetDerivedDataCache()`, Core declaring the class nowhere else: "'FDerivedDataCacheInterface' is not declared" (6 errors), and the call "ambiguous" between the two (1 error)
+struct Point
+{
+  i32 x = 1;
+};
+
+namespace Geo
+{
+  i32 px(struct Point* p) { return p->x; }
+}
+
+template<typename T> struct Box
+{
+  T* p = nullptr;
+};
+
+using TagBox = Box<class Tag>;
+
+Cache* getCache() { return nullptr; }
+Store::Entry* Store::first(Store::Entry* after) { return after; }
+Tag* tagOf(TagBox& b) { return b.p; }
+
+int main()
+{
+  Holder holder;
+  Handle* h = holder.handle;
+  Cache* c = getCache();
+  Point point;
+  TagBox box;
+  std::println(c == nullptr, " ", h == nullptr, " ", Store::first(nullptr) == nullptr, " ", Geo::px(&point), " ", tagOf(box) == nullptr);
+  return 0;
+}

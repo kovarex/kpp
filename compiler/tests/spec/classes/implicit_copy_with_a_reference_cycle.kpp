@@ -1,0 +1,35 @@
+// spec: a class's implicit copy calls its members' own copy constructors whichever class the program copies first, also when a member's class refers back to it: a reference member is an address and decides nothing about how the class holding it is copied
+// factorio: the game's IR changed from one build of the same source to the next, so unchanged modules were compiled again: TransportBelt's, Loader's and LaneSplitter's getItemInsertionSpecification had a noalias result slot in one build and not in the next. ItemInsertionSpecification refers to a TransportLineConnector, which refers to its TransportBeltConnectable: codegen followed reference members as members by value and took a class's answer as true while still working it out, so the class it was asked about first decided the others'. Here Outer was copied bitwise once Holder had been copied: Counted's copy constructor ran once, not twice
+i32 copies = 0;
+
+class Counted
+{
+public:
+  Counted(const Counted&) { ++copies; }
+};
+
+class Holder
+{
+public:
+  Holder(Outer& outer) : outer(outer) {}
+
+  Counted counted;
+  Outer& outer;
+};
+
+class Outer
+{
+public:
+  Outer() : holder(this) {}
+
+  Holder holder;
+};
+
+i32 main()
+{
+  Outer a;
+  Holder h = a.holder; // (Holder first: Outer's answer was taken while Holder's was being worked out)
+  Outer b = a;
+  std::println(copies, " ", &h.outer == &a, " ", &b.holder.outer == &a);
+  return 0;
+}

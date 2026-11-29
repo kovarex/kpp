@@ -1386,10 +1386,12 @@ namespace
       {
         bool typename_ = accept(Kw::typename_);
         bool elaborated = false;
+        Kw key = Kw::class_;
         if (at(Kw::class_) || at(Kw::struct_) || at(Kw::union_) || at(Kw::enum_))
         {
           // Elaborated type specifier `struct X`.
           elaborated = !at(Kw::enum_);
+          key = at(Kw::struct_) ? Kw::struct_ : at(Kw::union_) ? Kw::union_ : Kw::class_;
           advance();
           accept(Kw::class_); // enum class
           accept(Kw::struct_);
@@ -1411,6 +1413,10 @@ namespace
           return nullptr;
         }
         type = n;
+        // (the class it declares where none is found, outside a function body: GlobalScope::finishIndex)
+        if (elaborated && !isC() && !insideFunction() && n->name.parts.size() == 1 && !n->name.global && !n->name.typeQualifier &&
+            !n->name.parts[0].hasTemplateArgs)
+          out.elaboratedNames.push_back({n, currentParent, key});
         if (!typename_ && !elaborated && at(Kw::auto_))
         {
           // `Integral auto`, `SameAs<int> auto` (C++20's constrained placeholder): the concept on the
@@ -3623,10 +3629,14 @@ namespace
         f->isTemplate = true;
       }
       const NamePart& last = d.name.last();
-      if (last.special == 1) f->flags |= DF_Destructor;
+      // A friend declaration of another class's constructor, destructor or conversion function (`friend
+      // Minimal::Minimal(const Name&);`) names that class's member and declares none of the class it is in (until
+      // 2026-11-29 it was taken for one: Unreal's FName had FMinimalName's constructor for its copy constructor).
+      const bool member = !(f->flags & DF_Friend);
+      if (last.special == 1) f->flags |= member ? DF_Destructor : 0;
       else if (last.special == 2) f->flags |= DF_Operator;
-      else if (last.special == 3) f->flags |= DF_Conversion;
-      else if (!returnType) f->flags |= DF_Constructor;
+      else if (last.special == 3) f->flags |= member ? DF_Conversion : 0;
+      else if (!returnType && member) f->flags |= DF_Constructor;
       (void)scope;
       bool functionTry = accept(Kw::try_);
       // Constructor initializers.
@@ -7821,6 +7831,12 @@ namespace
               {
                 advance();
                 s->type = t;
+                // (a name here, or under subscripts, `sizeof(nums[1])`, may be a variable's: NamedType::sizeofOperand)
+                Type* named = t;
+                while (named->kind == NodeKind::ArrayType && static_cast<ArrayType*>(named)->element)
+                  named = static_cast<ArrayType*>(named)->element;
+                if (named->kind == NodeKind::NamedType)
+                  static_cast<NamedType*>(named)->sizeofOperand = true;
                 return s;
               }
               restore(save);

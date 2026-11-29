@@ -1,0 +1,79 @@
+// spec: a class that the body of a template declares (a member function's of a class template, defined in the class or out of it, a function template's), whose members name the template's parameters, is a dependent type there, as in C++ ([temp.dep.type] 9): a requires clause given it (`sizeof(E) > 0 && std::isTriviallyDestructible<E>`) is decided for each instance's own class, which has the instance's arguments, not in the walk of the template itself, where its size is unknown; clang prints the same
+// found converting Unreal Engine's Core: TVector<T>::GenerateClusterCenters declares `struct FClusterMovedHereToMakeCompile { TVector<T> ClusterPosAccum; int32 ClusterSize; };` and a TArray of it, whose destructor calls DestructItems: "the requires clause of DestructItems cannot be evaluated for ElementType = FClusterMovedHereToMakeCompile, SizeType = int32" (2 errors, one per overload)
+template<typename T>
+struct Vec
+{
+  T x = 0;
+};
+
+class Tracked
+{
+public:
+  ~Tracked() { Tracked::destroyed += 1; }
+
+  static i32 destroyed = 0;
+};
+
+template<typename E, typename S>
+  requires (sizeof(E) > 0 && std::isTriviallyDestructible<E>)
+i32 destroyItems(E* items, S count)
+{
+  (void)items;
+  (void)count;
+  return 1;
+}
+
+template<typename E, typename S>
+  requires (sizeof(E) > 0 && !std::isTriviallyDestructible<E>)
+i32 destroyItems(E* items, S count)
+{
+  for (S i = 0; i < count; ++i)
+    items[i].~E();
+  return 2;
+}
+
+template<typename T>
+struct Holder
+{
+  static i32 inClass()
+  {
+    struct Local
+    {
+      Vec<T> accum;
+      i32 size = 0;
+    };
+    Local local;
+    return destroyItems(&local, 0) * 100 + i32(sizeof(Local));
+  }
+
+  static i32 outOfLine();
+};
+
+template<typename T>
+i32 Holder<T>::outOfLine()
+{
+  struct Owning
+  {
+    Vec<T> accum;
+    Tracked tracked;
+  };
+  Owning owning;
+  return destroyItems(&owning, 0) * 100 + i32(sizeof(Owning));
+}
+
+template<typename T>
+i32 freeFunction()
+{
+  struct Local
+  {
+    Vec<T> accum;
+  };
+  Local local;
+  return destroyItems(&local, 0) * 100 + i32(sizeof(Local));
+}
+
+int main()
+{
+  std::println(Holder<f64>::inClass(), " ", Holder<i8>::outOfLine(), " ", freeFunction<f32>());
+  return 0;
+}

@@ -1,0 +1,58 @@
+// spec: a construction of a base from its derived class's object, where a constructor of the base takes a class that the derived one converts to by a user-defined conversion (`FieldView(const Value&)`, a Value made from a `const FieldView&`), is the copy constructor's, at run time and at compile time: its derived-to-base binding is a standard conversion, better than a user-defined one ([over.ics.rank] 2.1), so std::isConstructible through a protected base, which the copy cannot reach, is false, and through a public base the object is copied; clang prints the same
+// found converting Unreal Engine's Core: CompactBinaryTest's `!std::isConstructible<FCbFieldView, const FCbObjectView&>` (FCbObjectView : protected FCbFieldView; `FCbFieldView(const FCbValue&)`, an FCbValue implicitly made from a `const FCbFieldView&`) failed: the trait chose among the declared constructors, where the implicit copy constructor is none, and took the one taking an FCbValue (2 static assertions failed)
+class FieldView;
+
+class Value
+{
+public:
+  Value() = default;
+  implicit Value(const FieldView& view);
+
+  i32 bits = 0;
+};
+
+class FieldView
+{
+public:
+  FieldView() = default;
+  FieldView(const void* data) { (void)data; }
+  FieldView(const Value& value) : v(value.bits + 100) {}
+
+  i32 v = 0;
+};
+
+Value::Value(const FieldView& view) : bits(view.v) {}
+
+class ObjectView : protected FieldView
+{
+public:
+  using FieldView::FieldView;
+};
+
+class PublicView : public FieldView
+{
+};
+
+i32 bit(bool b) { return b ? 1 : 0; }
+
+i32 copies()
+{
+  PublicView open;
+  open.v = 7;
+  FieldView copied(open);
+  FieldView listed{open};
+  return copied.v * 100 + listed.v * 10 + FieldView(open).v / 7;
+}
+
+constexpr i32 COPIES = copies();
+
+int main()
+{
+  Value value;
+  value.bits = 3;
+  FieldView converted(value);
+  std::println(copies(), " ", COPIES, " ", converted.v, " ", bit(std::isConstructible<FieldView, const ObjectView&>),
+               bit(std::isConstructible<FieldView, ObjectView&&>), bit(std::isConstructible<FieldView, const PublicView&>),
+               bit(std::isConstructible<FieldView, const Value&>));
+  return 0;
+}

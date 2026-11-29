@@ -1,0 +1,76 @@
+// spec: a brace list of an SSE vector (__m128, __m128d, __m128i) gives its lanes in order and zeroes the rest, as clang's vector literal and MSVC's union do: `__m128 v = {x};` is (x, 0, 0, 0), `__m128{}` is all zero and `__m128{x, y, z, w}` is each lane, in a local, a direct-list-initialization, a functional cast, a return, a member initializer, an assignment and a global; one value of the vector's own type is a copy
+// found converting Unreal Engine's Core: `return VectorRegister4Float { X, Y, Z, W };` (MakeVectorRegisterFloatConstant) was "codegen does not support the expression kind BraceInitExpr", and a list of one value was a splat, (x, x, x, x), a silent wrong answer
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+class Holder
+{
+public:
+  Holder(float x) : v{x} {}
+
+  __m128 v;
+};
+
+__m128 single = {1.5f};
+__m128 full = {1.0f, 2.0f, 3.0f, 4.0f};
+
+__m128 one(float x) { return {x}; }
+__m128 four(float x) { return {x, x + 1.0f, x + 2.0f, x + 3.0f}; }
+__m128 cast(float x) { return __m128{x}; }
+__m128 castFour(float x) { return __m128{x, 2.0f, 3.0f, 4.0f}; }
+__m128 none() { return __m128{}; }
+__m128d pair(double x) { return __m128d{x}; }
+__m128i ints(i32 x) { return __m128i{x, x + 1}; }
+
+void show(const char* name, __m128 v)
+{
+  float o[4];
+  _mm_storeu_ps(o, v);
+  std::println(name, " ", o[0], " ", o[1], " ", o[2], " ", o[3]);
+}
+
+void showDoubles(const char* name, __m128d v)
+{
+  double o[2];
+  _mm_storeu_pd(o, v);
+  std::println(name, " ", o[0], " ", o[1]);
+}
+
+void showInts(const char* name, __m128i v)
+{
+  i32 o[4];
+  _mm_storeu_si128((__m128i*)o, v);
+  std::println(name, " ", o[0], " ", o[1], " ", o[2], " ", o[3]);
+}
+
+int main()
+{
+  float x = 7.0f;
+  __m128 local = {x};
+  show("local", local);
+  __m128 direct{x};
+  show("direct", direct);
+  __m128 three = {x, 2.0f, 3.0f};
+  show("three", three);
+  __m128 empty = {};
+  show("empty", empty);
+  show("one", one(x));
+  show("four", four(x));
+  show("cast", cast(x));
+  show("castFour", castFour(x));
+  show("none", none());
+  Holder holder(x);
+  show("member", holder.v);
+  __m128 assigned = full;
+  assigned = {x, 8.0f};
+  show("assigned", assigned);
+  show("single", single);
+  show("full", full);
+  __m128 copy = {full};
+  show("copy", copy);
+  showDoubles("pair", pair(2.5));
+  showInts("ints", ints(5));
+  __m128i seven = {7};
+  showInts("seven", seven);
+  return 0;
+}

@@ -178,10 +178,41 @@ public:
           return v;
       return nullptr;
     };
+    // A base's initializer, or the constructor delegated to: each argument is taken as the chosen constructor's parameter
+    // takes it (a base built member by member: as its member or base does), as a call's are; where that is not known here,
+    // as a class's construction elsewhere takes its arguments (FunctionalCastExpr below). `FDurationTimer(this.TimerData)`
+    // given `FDurationTimer(f64& accumulator)` binds the member and reads nothing (until 2026-11-29 every argument was read
+    // there, "the member TimerData is read before it is initialized", Unreal's FScopedABTimer); given `Base(int v)` it reads
+    // it. The base is matched by its class's name; one named otherwise (an alias) is not known here.
+    const Ty* self = this->w.impl.selfType(cls);
+    std::vector<const Ty*> bases;
+    if (!self || !this->w.impl.directBases(self, cls, bases))
+      bases.clear();
+    auto initialized = [&](const FunctionDecl::CtorInit& init) -> const Ty*
+    {
+      if (init.member.empty())
+        return nullptr;
+      uint32_t named = init.member.last().symbol;
+      if (!cls->name.empty() && cls->name.last().symbol == named)
+        return self; // (the constructor delegated to)
+      for (const Ty* b : bases)
+        if (const Ty* u = b ? this->w.types.unqualified(b) : nullptr; u && u->kind == TyKind::Class && u->decl &&
+            u->decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(u->decl)->name.empty() &&
+            static_cast<ClassDecl*>(u->decl)->name.last().symbol == named)
+          return u;
+      return nullptr;
+    };
     for (const FunctionDecl::CtorInit& init : f->ctorInits)
       if (!fieldOf(init))
-        for (Expr* a : init.args)
-          this->expr(a, flow); // (a base's, or the constructor delegated to)
+      {
+        const Ty* made = initialized(init);
+        std::vector<const Ty*> targets = made ? this->elementTargets(made, init.args, {}) : std::vector<const Ty*>();
+        bool built = this->constructs(made);
+        this->arguments(init.args, [&](size_t i)
+        {
+          return i < targets.size() && targets[i] ? takenBy(targets[i]) : built ? Taken::Written : Taken::Read;
+        }, flow);
+      }
     for (VariableDecl* v : fields)
     {
       this->initializingMember = v;

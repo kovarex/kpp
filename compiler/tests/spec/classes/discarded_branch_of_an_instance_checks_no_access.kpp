@@ -1,0 +1,46 @@
+// spec: the branch of an if constexpr that an instance of a template does not take is not checked there, its access neither ([stmt.if] 2): `this.elements.num()` in the branch Set<false> discards, num a protected member of Sparse's base that Sparse's `public: using CountedBase::num;` makes public, is no error there; the template's own walk checks it, and the instance that takes the branch
+// found: Unreal Engine's Core (2026-11-29): TSet::TryReplaceExisting's `if constexpr (!KeyFuncs::bAllowDuplicateKeys)` branch, discarded in a multimap's TSet, was "TSparseArrayBase::Num is protected, named in TSet::TryReplaceExisting", 2 errors
+class CountedBase
+{
+protected:
+  i32 num() const { return this.count; }
+  void drop() { --this.count; }
+
+  i32 count = 0;
+};
+
+class Sparse : public CountedBase
+{
+public:
+  using CountedBase::num;
+  using CountedBase::drop;
+
+  void add() { ++this.count; }
+};
+
+template<bool Unique>
+class Set
+{
+public:
+  i32 add()
+  {
+    this.elements.add();
+    if constexpr (Unique)
+      if (this.elements.num() > 1)
+        this.elements.drop();
+    return this.elements.num();
+  }
+
+private:
+  Sparse elements;
+};
+
+i32 main()
+{
+  Set<false> multi;
+  Set<true> unique;
+  multi.add();
+  unique.add();
+  std::println(multi.add(), " ", unique.add());
+  return 0;
+}

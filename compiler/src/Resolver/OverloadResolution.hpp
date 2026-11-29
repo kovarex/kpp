@@ -78,6 +78,9 @@
   // its template's deduction, and each converts to its parameter (one not known is taken as
   // converting).
   bool constructorTakes(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst& s, int depth);
+  // Binds each of f's own template parameter packs s does not have to an empty pack, as C++ deduces one the arguments
+  // leave ([temp.arg.explicit] 4).
+  void bindUndeducedPacksEmpty(FunctionDecl* f, Subst& s);
 
   // Rank of converting an argument of type `arg` to a parameter of type `param`: 0 exact,
   // 1 qualification, 2 promotion, 3 standard conversion, 4 user-defined, NotViable.
@@ -243,9 +246,11 @@
   std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
-  // `template<SameAs<U> T>`), or null (an unconstrained one, or the type of a constant parameter:
-  // `template<Mode::Type M>`).
+  // `template<SameAs<U> T>`, a constant one's placeholder `template<SmallInt auto V>`), or null (an
+  // unconstrained one, or the type of a constant parameter: `template<Mode::Type M>`).
   VariableDecl* typeConstraintOf(const TemplateParamDecl* p, Decl* owner);
+  // The concept's name as written there (the placeholder's for a constant parameter), or null.
+  static NamedType* constraintWritten(const TemplateParamDecl* p);
 
   // Whether p's type-constraint holds for its argument under s ([temp.param] 4: `C<T, X...>` for
   // `template<C<X...> T>`; for a constrained pack, each element's): true for an unconstrained p,

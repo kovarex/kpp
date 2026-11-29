@@ -1,0 +1,50 @@
+// spec: a function template's return type that names a member of the class `decltype(D)` gives, D an `auto` constant parameter given a class object (`template<auto D> decltype(D)::PayloadType get()`), is that member under the call's arguments ([temp.inst] 1): `get<NotFound{7}>()` is an i64, so it initializes an `auto`, prints, and a requirement calling it holds, for a free function and a member template; a parameter of another class gives that class's member; clang's output
+// found: beside Unreal Engine's Core (2026-11-29), while adding `template<C auto V>` for UnifiedError's `const decltype(Declaration)::PayloadType* GetErrorContext() const`: the generic return type was `auto`'s member, no type, and the call kept it, so `auto x = get<NotFound{7}>();` was "a local of unknown type" and `requires { get<D>(); }` was false (a silent wrong answer)
+struct NotFound
+{
+  using PayloadType = i64;
+
+  i32 code = 0;
+};
+
+struct Timeout
+{
+  using PayloadType = f64;
+
+  i32 code = 0;
+};
+
+template<auto D>
+decltype(D)::PayloadType get()
+{
+  return decltype(D)::PayloadType(D.code) * 2;
+}
+
+class Error
+{
+public:
+  template<auto D>
+  decltype(D)::PayloadType contextOf() const
+  {
+    return decltype(D)::PayloadType(D.code + this.base);
+  }
+
+  i32 base = 5;
+};
+
+template<auto D>
+constexpr bool getTakes = requires { get<D>(); };
+template<auto D>
+constexpr bool contextTakes = requires(const Error& e) { e.contextOf<D>(); };
+
+i32 main()
+{
+  Error error;
+  auto notFound = get<NotFound{7}>();
+  auto timeout = get<Timeout{3}>();
+  auto context = error.contextOf<NotFound{7}>();
+  std::println(notFound, " ", timeout, " ", context, " ", error.contextOf<Timeout{1}>());
+  std::println(std::isSame<decltype(notFound), i64>, " ", std::isSame<decltype(timeout), f64>, " ", std::isSame<decltype(context), i64>);
+  std::println(getTakes<NotFound{7}>, " ", contextTakes<NotFound{7}>, " ", contextTakes<Timeout{1}>, " ", getTakes<7>);
+  return 0;
+}

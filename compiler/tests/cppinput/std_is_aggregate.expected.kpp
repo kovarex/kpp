@@ -1,0 +1,21 @@
+// cppinput: std::isAggregate, which Unreal's Core asks in IsImplicitlyConstructible.h, converts to the library's std::isAggregate,
+// where it was written without std:: and was undeclared
+
+struct FTwoFieldAggregate
+{
+  void* Ptr;
+  bool bFlag;
+};
+
+struct FTwoArgConstructor
+{
+  FTwoArgConstructor(void*, bool);
+};
+
+template <typename T, typename... ArgTypes>
+constexpr bool OnlyEmptyList = !std::isAggregate<T> || sizeof...(ArgTypes) == 0;
+
+i32 main()
+{
+  return OnlyEmptyList<FTwoFieldAggregate> && !OnlyEmptyList<FTwoFieldAggregate, void*> && OnlyEmptyList<FTwoArgConstructor, void*, bool> ? 0 : 1;
+}

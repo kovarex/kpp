@@ -1,0 +1,54 @@
+// spec: a parameter `Buffer<T>` deduces T from an argument whose class derives from a Buffer instance through a base that a template parameter names (`template<typename T> class Iter : public T`, Iter<Field> with Field : Buffer<View>), as from any base ([temp.deduct.call] 4.3): by value, by reference, and through a constructor template that a class inherits; clang prints the same
+// found converting Unreal Engine's Core: CompactBinaryTest's `std::isConstructible<FCbField, const FCbFieldView&, const FCbFieldIterator&>` (TCbBuffer's `template<OtherViewType> TCbBuffer(const ViewType&, TCbBuffer<OtherViewType>)`, which FCbField inherits, given an iterator that derives from TCbFieldIterator<FCbField>, itself `: public FieldType`) was false: deducedClassFits asked the class scopes whether the argument's class derives from the parameter's template, and the scopes do not link a base that a template parameter names (6 of the test's static assertions failed; a call was "a call that did not resolve yet")
+struct View
+{
+  i32 v = 0;
+};
+
+template<typename ViewType>
+class Buffer : public ViewType
+{
+public:
+  Buffer() = default;
+  Buffer(const ViewType& value, i32 outer) : ViewType(value), outer(outer) {}
+
+  template<typename OtherViewType>
+  Buffer(const ViewType& value, Buffer<OtherViewType> from) : ViewType(value), outer(from.outer + 10) {}
+
+  i32 outer = 0;
+};
+
+class Field : public Buffer<View>
+{
+public:
+  using Buffer::Buffer;
+};
+
+template<typename FieldType>
+class Iter : public FieldType
+{
+};
+
+class FieldIter : public Iter<Field>
+{
+};
+
+template<typename T>
+i32 byValue(Buffer<T> b) { return b.outer; }
+template<typename T>
+i32 byReference(const Buffer<T>& b) { return b.outer + 1; }
+
+i32 bit(bool b) { return b ? 1 : 0; }
+
+int main()
+{
+  FieldIter it;
+  it.outer = 5;
+  View view;
+  Field made(view, it);
+  std::println(byValue(it), " ", byReference(it), " ", byReference(Iter<Field>()), " ", made.outer, " ",
+               bit(std::isConstructible<Field, const View&, const FieldIter&>),
+               bit(std::isConstructible<Field, const View&, FieldIter&&>),
+               bit(std::isConstructible<Buffer<View>, const View&, const Iter<Field>&>));
+  return 0;
+}

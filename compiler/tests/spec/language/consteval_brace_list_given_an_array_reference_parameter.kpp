@@ -1,0 +1,47 @@
+// spec: a brace list given to a constructor or function that takes an array by reference (`template<typename C, i32 N> Set(const C (&chars)[N])`) chooses and deduces at compile time as at run time: the array binds the list exactly ([over.ics.list] 9), better than a constructor taking an aggregate the list also initializes (a user-defined conversion), and C and N come from the list's elements and length ([temp.deduct.call] 1); clang prints the same
+// found converting Unreal Engine's Core: StructuredLog's `static constexpr FAsciiSet GValidLogFieldPath = GValidLogFieldName | FAsciiSet({GFieldPathDelimiter, '[', ']', '\0'});` was no constant, and `FAsciiSet({'a', 'b'})`, which FAsciiSet's InitData (an aggregate of two u64) also takes, made the InitData one at compile time only: the interpreter ranked a brace list by its first element alone
+class Set
+{
+public:
+  template<typename C, i32 N>
+  constexpr implicit Set(const C (&chars)[N]) : lo(u64(N) * 1000), hi(u64(chars[0])) {}
+
+  struct InitData
+  {
+    u64 lo = 0;
+    u64 hi = 0;
+  };
+
+  implicit constexpr Set(InitData data) : lo(data.lo), hi(data.hi) {}
+
+  u64 lo;
+  u64 hi;
+};
+
+template<typename C, i32 N>
+constexpr i32 count(const C (&chars)[N])
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < N; ++i)
+    sum += i32(chars[i]);
+  return sum * 10 + N;
+}
+
+private constexpr char DELIMITER = '/';
+private constexpr Set TWO = Set({'a', 'b'});
+private constexpr Set FOUR = Set({DELIMITER, '[', ']', '\0'});
+private constexpr Set FROM_DATA = Set(Set::InitData{3, 4});
+private constexpr i32 COUNTED = count({DELIMITER, 'b'});
+
+static_assert(TWO.lo == 2000 && TWO.hi == 97, "two");
+static_assert(FOUR.lo == 4000 && FOUR.hi == 47, "four");
+static_assert(COUNTED == 1452, "counted");
+
+i32 main()
+{
+  Set two = Set({'a', 'b'});
+  Set four = Set({DELIMITER, '[', ']', '\0'});
+  std::println(TWO.lo, " ", TWO.hi, " ", FOUR.lo, " ", FOUR.hi, " ", FROM_DATA.lo, " ", COUNTED);
+  std::println(two.lo, " ", two.hi, " ", four.lo, " ", four.hi, " ", count({'a', 'b'}));
+  return 0;
+}

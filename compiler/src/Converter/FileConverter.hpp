@@ -57,10 +57,15 @@
 
   // The classes a program's types name, by their qualified names, and the last names of the types the resolver
   // left unresolved (convertToKpp; a declaration of a class defined nowhere goes when neither names it).
+  // typeNames: the last names of the types it declares or its types name (a class, an alias, a typedef, an
+  // enumeration), valueNames of the variables and enumerators it declares and what its expressions name (a function
+  // too): a macro whose body is a name of the first and none of the second is a type's other name (an alias, never a
+  // constant: FileConverter's isTypeName).
   struct ProgramNames
   {
     std::set<std::string> classes;
     std::set<uint32_t> unresolved;
+    std::set<std::string> typeNames, valueNames;
   };
 
   struct FileConverter

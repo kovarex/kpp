@@ -1,0 +1,24 @@
+// spec: an alias, a typedef, a function's result, a cast's target and a new-expression's type that name a variable are errors, never the variable's type, which only sizeof's operand reads (design.md 22); until 2026-11-29 they silently took the variable's type
+// error: type_naming_a_variable_is_error.kpp:11: error: 'forAlias' is a variable, not a type: an alias names a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:12: error: 'forTypedef' is a variable, not a type: an alias names a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:13: error: 'forResult' is a variable, not a type: a function's result is a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:14: error: 'forResult' is a variable, not a type: a function's result is a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:18: error: 'forNew' is a variable, not a type: new makes an object of a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:19: error: 'forCast' is a variable, not a type: a cast's target is a type (design.md 22)
+// error: type_naming_a_variable_is_error.kpp:20: error: 'forCast' is a variable, not a type: a cast's target is a type (design.md 22)
+struct Point { i32 x = 3; };
+Point forAlias, forTypedef, forResult, forNew, forCast;
+using Alias = forAlias;
+typedef forTypedef Typedef;
+forResult make() { return Point(); }
+auto makeLater() -> forResult { return Point(); }
+
+i32 main()
+{
+  Point* p = new forNew();
+  Point c = static_cast<forCast>(Point());
+  Point d = (forCast)c;
+  std::println(p->x, c.x, d.x, sizeof(forCast));
+  delete p;
+  return 0;
+}

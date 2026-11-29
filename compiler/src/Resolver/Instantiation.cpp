@@ -1280,6 +1280,10 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
       continue;
     Subst d;
     deduceCall(g, ft, argTypes, d);
+    // What deduction leaves takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`): until
+    // 2026-11-29 such a guide was no candidate, and `G g(1)` took the constructor's G<i32, i32>.
+    if (!fillDefaultTemplateArgs(g, d))
+      continue;
     bool all = true;
     for (Decl* p : g->templateParams)
       all = all && d.find(p);
@@ -1470,6 +1474,11 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     std::vector<const Ty*> args;
     if (!argumentsFrom(d, args))
       continue;
+    // The constructor's own parameters deduction leaves take their defaults, which its constraint may name (until
+    // 2026-11-29 it was checked without them and held: `Wrap w(2.5, 7)` took a constructor that takes no double).
+    if (!fillDefaultTemplateArgs(ctor, d))
+      continue;
+    bindUndeducedPacksEmpty(ctor, d); // (`template<typename... Others> Tup(Tup<Others...>&&)` given a `const char*`: Tup<>&&)
     // `Box b = 5;`: an explicit constructor's guide is no candidate of a copy-initialization ([over.match.class.deduct]
     // 3; an unmarked one's too, design.md "Explicit by default", rule 5). (After the
     // class's defaults are in d: an explicit(cond) may read them.)
@@ -1620,6 +1629,22 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       }
       std::vector<const Ty*> args;
       Span<Decl*> params = noPrimary ? Span<Decl*>{} : effectiveParams(def);
+      // The arguments of the class around the code, which its own name (its injected name, `This`, a base's found in it)
+      // and a class nested in it take: in a pack expansion's pattern its packs whole (ctx.wholePacks), as C++'s injected
+      // class name has them expanded already, never the element of an expansion around it. Until 2026-11-29
+      // `static_cast<const Holder&>(this).get<Is>()...` in `template<u32... Is, typename... Ts> struct Holder<Seq<Is...>,
+      // Ts...>` named Holder<0, i32>, a class of one element (Unreal's UE::Zip: its elements' types were unknown).
+      Subst wholeOwn;
+      const Subst* own = ctx.subst;
+      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      {
+        wholeOwn = *ctx.subst;
+        for (Subst::Pair& q : wholeOwn.pairs)
+          if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isPack)
+            if (const Ty* whole = ctx.wholePacks->find(q.param))
+              q.type = whole;
+        own = &wholeOwn;
+      }
       if (!lastPart.hasTemplateArgs && !params.empty() && l.found == Found::Member && l.foundIn && l.foundIn == def->ownScope &&
           depth < 32)
       {
@@ -1631,8 +1656,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (cls && cls != l.foundIn && cls->owner)
         {
           const Ty* self = selfType(cls->owner);
-          if (self && ctx.subst)
-            self = substitute(self, *ctx.subst);
+          if (self && own)
+            self = substitute(self, *own);
           if (const Ty* base = self ? instantiationOfBase(self, cls, l.foundIn, depth + 1) : nullptr; base && base != self)
             return base;
         }
@@ -1643,7 +1668,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // binds none: a mention in the template), then the ones written, its own.
       size_t enclosing = noPrimary ? 0 : enclosingParamCount(def);
       for (size_t i = 0; i < enclosing; ++i)
-        args.push_back(ctx.subst && ctx.subst->find(params[i]) ? ctx.subst->find(params[i]) : types.param(params[i]));
+        args.push_back(own && own->find(params[i]) ? own->find(params[i]) : types.param(params[i]));
       if (lastPart.templateArgs.size() == 1 && lastPart.symbol == functionSymbolId())
       {
         // The library's `Function<R(Args...)>`: the compiler takes the signature apart, the
@@ -1712,12 +1737,12 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
                 static_cast<ClassDecl*>(s->owner)->name.last().symbol == lastPart.symbol && lexicalScopeOf(s->owner) == lexicalScopeOf(def))
             {
               const Ty* self = selfType(s->owner);
-              return self && ctx.subst ? substitute(self, *ctx.subst) : self;
+              return self && own ? substitute(self, *own) : self;
             }
         // Injected class name inside its own template, or a dependent mention: keep parameters.
         args.clear();
         for (Decl* p : params)
-          args.push_back(ctx.subst && ctx.subst->find(p) ? ctx.subst->find(p) : types.param(p));
+          args.push_back(own && own->find(p) ? own->find(p) : types.param(p));
       }
       normalizeValueArgs(params, args, def, depth);
       if (enclosing)
@@ -1954,8 +1979,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         return convertType(static_cast<UsingAliasDecl*>(n->resolved)->type, ctx, depth + 1);
       // `sizeof(prefixes)` with prefixes a local array: the parser read a type, the walk found a
       // variable, so this is the variable's type (C++ reads `sizeof(name)` by what the name is;
-      // template arguments that name constants never get here).
-      if (n->resolved && (n->resolved->kind == NodeKind::ParamDecl || (n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef))))
+      // template arguments that name constants never get here). Only there: anywhere else a variable's
+      // name is no type (the walk's error), and `resolved` is what the walk of the name's own declaration
+      // wrote, which another thread asks for before or after it (a base clause's `CHAINABLE_OBJ`, a `const
+      // auto` of a class: until 2026-11-29 the class or no base, OpenTTD's Squirrel by the thread count).
+      if (n->sizeofOperand && n->resolved &&
+          (n->resolved->kind == NodeKind::ParamDecl || (n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef))))
         if (const Ty* vt = declaredTypeOf(n->resolved, ctx.subst, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
@@ -1964,6 +1993,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // Under an instantiation the qualifier's arguments are known: `Pick<1, A, B>::Type` with
       // A = int finds the member in the specialisation those arguments pick.
       Lookup l = lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      // `Lock Lock(&x);`: the initializer the parser makes, `Lock(&x)`, shares the declaration's type, and from there the
+      // name finds the local, declared before its initializer ([basic.scope.pdecl] 1): the type is the declaration's
+      // (until 2026-11-29 a variable's name read as its type, which came out the same).
+      if (l.found == Found::Local && l.decl && l.decl->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(l.decl)->type == t)
+        return declaredTypeOf(l.decl, ctx.subst, depth + 1);
       // `using ThrowOnError = NamedBool<class ThrowOnError>;` (SpriteBank): an elaborated `class X`
       // names a class, never a type alias of the name (C++ looks it up before the alias is declared,
       // and an alias it found would be ill-formed). Found, the alias was its own argument: an endless
@@ -2049,8 +2083,15 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               target = target->parent;
             // `StrongTypedef<double, class ScaleTag, PositiveDoubleValidator>`: the elaborated
             // type specifier declares the class ScaleTag in the namespace, as C++ has it.
+            // (a file's private names' scope is no namespace of its own to it: the one the index declares such a class in, with
+            // the program's other declarations of the name, declareElaborated)
             if (n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs)
-              return types.classType(getOrCreateTag(target, sym), {});
+            {
+              Scope* in = target;
+              while (in->parent && in->privateTo)
+                in = in->parent;
+              return types.classType(getOrCreateTag(in, sym), {});
+            }
             ClassDecl* draft = getOrCreateDraft(target, sym);
             // The arguments live until the type is interned: a span into a vector destroyed
             // earlier read freed memory, which other threads' allocations overwrote (the
@@ -2217,7 +2258,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         Type* inner = a;
         for (; inner && inner->kind == NodeKind::ArrayType && levels < 8; ++levels)
           inner = static_cast<ArrayType*>(inner)->element;
-        Decl* r = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner)->resolved : nullptr;
+        auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
+        Decl* r = named && named->sizeofOperand ? named->resolved : nullptr; // (as above: an operand of sizeof alone)
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         {
           const Ty* e = declaredTypeOf(r, ctx.subst, depth + 1);
@@ -3393,6 +3435,11 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
       auto* named = static_cast<NamedType*>(n);
       if (typeTraitPart(named->name, scope, locals, depth + 1))
         return true; // `RemoveReference<T>&&` (std::move's result): the trait of the deduced T, not T
+      // `decltype(D)::PayloadType` of a `template<auto D>`: a member of the class the decltype gives under the arguments,
+      // which the generic type cannot name, `auto` having no members (until 2026-11-29 the call's type was unknown, so a
+      // requirement calling it was false, silently)
+      if (named->name.typeQualifier && astNeedsArguments(named->name.typeQualifier, scope, locals, depth + 1))
+        return true;
       bool hasArgs = false;
       for (const NamePart& part : named->name.parts)
         for (Node* arg : part.templateArgs)
@@ -3842,6 +3889,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
   LocalStack own;
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
@@ -3854,6 +3902,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     if (!t || !t->isKnown() || namesMissingMember(t))
       return false;
     s.pairs.push_back({d, t});
+    defaulted.push_back(d);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
@@ -3865,21 +3914,35 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType)
       concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type);
   if (concrete)
-    for (Decl* d : f->templateParams)
+    for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
+      Decl* d = f->templateParams[i];
       auto* p = static_cast<TemplateParamDecl*>(d);
       if (p->isType || !p->valueType || !p->innerParams.empty() || !s.find(d))
         continue;
-      TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+      // Under the arguments of the parameters before it, as C++ scopes a parameter's type, never under its own value or a
+      // later constant's: a default the loop above made has its parameter's generic type, and a decltype in the type is typed
+      // anew only under arguments all known. Where that generic type was dependent (the type a walk left on the decltype),
+      // `decltype(std::declval<H>().pimpl)*` stayed the generic walk's and formed for any H: until 2026-11-29 a template was a
+      // candidate for an argument without the member (Unreal's FTaskBase::AddPrerequisites "ambiguous" for a TArray of events,
+      // and a derived class's call took it over the base's non-template overload, a silent wrong answer).
+      Subst before;
+      for (const Subst::Pair& q : s.pairs)
+        if ((q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType) ||
+            std::find(f->templateParams.begin() + i, f->templateParams.end(), q.param) == f->templateParams.end())
+          before.pairs.push_back(q);
+      TypeContext ctx{lexicalScopeOf(f), &own, &before, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
       const Ty* t = convertType(p->valueType, ctx, 0);
       if (!t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
       // (a default made before its parameter's type was known, `std::EnableIf<...>* = nullptr`: its value of the type the
       // arguments give, which names the instance; until 2026-11-22 of the parameter's generic type, unknown, and the
-      // call's instance was "the function template f without its argument")
+      // call's instance was "the function template f without its argument". A default made here always takes it: the
+      // generic type its value was made with is the one a walk left on a decltype, which the threads' order decides.)
+      bool madeHere = std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
       for (Subst::Pair& q : s.pairs)
         if (q.param == d && q.type && q.type->kind == TyKind::Value && !q.type->decl && !q.type->isObjectValue() &&
-            (!q.type->inner || !q.type->inner->isKnown() || types.isDependent(q.type->inner) || mentionsUnknown(q.type->inner)) &&
+            (madeHere || !q.type->inner || !q.type->inner->isKnown() || types.isDependent(q.type->inner) || mentionsUnknown(q.type->inner)) &&
             types.stripRef(t)->kind != TyKind::Float && !types.isDependent(t))
           q.type = types.valueType(t, q.type->value);
     }

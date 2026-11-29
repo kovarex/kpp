@@ -1,0 +1,55 @@
+// spec: a braced list of a pack's expansion in a requirement (`takesU<T>({std::declval<Args>()...})`) initializes the parameter from the expansion's elements, each by its own type, as a list written out does ([temp.variadic] 5, [over.ics.list], [expr.prim.req.simple]): a constructor or an aggregate member that does not take one, or more elements than either takes, is no call, and an empty pack is the list `{}`; clang prints the same
+// found converting Unreal Engine's Core: TIsImplicitlyConstructible (`requires { TakesU<T>({ std::declval<ArgTypes>()... }); }`) held for a constructor taking (void*, bool) given (const void*, bool), as for anything a pack's expansion gave a list, where the list written out was checked: braceListType gave such a list no elements, which overload resolution takes for a list whose elements it cannot rank yet (2 of IsImplicitlyConstructibleTests' static assertions failed)
+struct TwoArg
+{
+  TwoArg(void* p, bool b)
+  {
+    (void)p;
+    (void)b;
+  }
+};
+
+struct Fields
+{
+  void* p = nullptr;
+  bool b = false;
+};
+
+struct Counted
+{
+  Counted() = delete;
+  Counted(i32 n) : n(n) {}
+
+  i32 n = 0;
+};
+
+struct Zeroed
+{
+  i32 n = 0;
+};
+
+template<typename U>
+void takesU(U&& u) { (void)u; }
+
+void takeTwo(TwoArg&& t) { (void)t; }
+
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename... Args>
+constexpr bool twoFromList = requires { takeTwo({std::declval<Args>()...}); };
+template<typename... Args>
+constexpr bool twoFromParameters = requires(Args... args) { takeTwo({args...}); };
+template<typename... Args>
+constexpr bool twoWithTrue = requires { takeTwo({std::declval<Args>()..., true}); };
+
+i32 bit(bool b) { return b ? 1 : 0; }
+
+int main()
+{
+  std::println(bit(fromList<TwoArg, void*, bool>), bit(fromList<TwoArg, const void*, bool>),
+               bit(fromList<TwoArg, void*, bool, bool>), " ", bit(twoFromList<void*, bool>), bit(twoFromList<const void*, bool>),
+               " ", bit(twoFromParameters<void*, bool>), bit(twoFromParameters<const void*, bool>), " ", bit(twoWithTrue<void*>),
+               bit(twoWithTrue<const void*>), " ", bit(fromList<Fields, void*, bool>), bit(fromList<Fields, const void*, bool>),
+               bit(fromList<Fields, void*, bool, bool>), " ", bit(fromList<Counted>), bit(fromList<Zeroed>));
+  return 0;
+}

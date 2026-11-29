@@ -188,6 +188,12 @@
   // body: cleared with the evaluation, as a compile server's next build may put another body at the
   // same address.
   static std::unordered_map<const Stmt*, VariableDecl*>& constNamedReturns();
+  // The class layouts an evaluation computed (constSizeOf, constAlignOf), by type: a class nested in others' layouts
+  // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
+  // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
+  // the evaluation, as a compile server's next build may put another type at the same address.
+  static std::unordered_map<const Ty*, int64_t>& constClassSizes();
+  static std::unordered_map<const Ty*, int64_t>& constClassAligns();
   template<class Evaluate>
   std::optional<ConstValue> constOutermost(Evaluate&& evaluate, int depth)
   {
@@ -203,6 +209,8 @@
     constAllocations().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
+    constClassSizes().clear();
+    constClassAligns().clear();
     constFailedAt() = ConstWhere{};
     std::optional<ConstValue> v;
     {
@@ -224,6 +232,8 @@
     constHeap().clear();
     constAllocations().clear();
     constGlobalValues().clear();
+    constClassSizes().clear();
+    constClassAligns().clear();
     if (v)
       if (const ConstStorage* escaped = constHeldStorage(*v))
       {
@@ -383,6 +393,8 @@
   // A call the evaluator cannot run, the reason kept (why): the function has no body it sees (a C
   // function: `printf`, `puts`; one declared and defined nowhere in the program).
   std::optional<ConstValue> constNoBody(FunctionDecl* f);
+  // A call of an SSE operation (an _mm_ name), which the code generator builds by its name: no constant, the reason kept.
+  std::optional<ConstValue> constSseOperation(std::string_view name);
   // Whether a function's body is one the evaluator runs: a block, or a function-try-block's try.
   static bool constRunnableBody(const Stmt* body) { return body && (body->kind == NodeKind::BlockStmt || body->kind == NodeKind::TryStmt); }
 
@@ -702,6 +714,12 @@
   std::optional<ConstValue> constFromBraceList(const ConstValue& list, const Ty* t, int depth, const Span<Expr*>* written = nullptr,
                                                const std::vector<std::optional<ConstPlace>>* places = nullptr,
                                                const std::vector<uint8_t>* categories = nullptr, const ConstPlace* target = nullptr);
+
+  // An SSE vector's value made of these values (`__m128{x, y, z, w}`, `return {x};`, design.md "Compile-time
+  // evaluation"): an Object of the vector type whose parts are its lanes, each value converted to the lane's
+  // type and the rest zero, as the code generator's vectorFromList builds one at run time; one value that is a
+  // vector of the type is that vector. More values than lanes, or a lane of no scalar, is no constant.
+  std::optional<ConstValue> constVectorFrom(const Ty* u, const std::vector<ConstValue>& values, int depth);
 
   // An InitializerList<E> of these elements: a constant array of them converted to E (what the
   // brace list makes) and the list's two fields, a pointer to its first element and the count

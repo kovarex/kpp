@@ -1,0 +1,26 @@
+// spec: a class's base that names a variable is an error, never the variable's type (design.md 22: only sizeof's operand reads a variable's name as its type); until 2026-11-29 the class got the variable's type as its base, or no base, by which thread had walked the variable's file first
+// found in OpenTTD's Squirrel (2026-11-29): `#define CHAINABLE_OBJ SQCollectable` converted to `const auto CHAINABLE_OBJ = SQCollectable;`, then `class SQDelegable : public CHAINABLE_OBJ`, whose members' errors changed with the thread count
+// error: base_naming_a_variable_is_error.kpp:15: error: 'shared' is a variable, not a type: a class's base is a class (design.md 22)
+struct Collectable
+{
+  i32 marks = 1;
+};
+
+Collectable shared;
+
+class Delegable : public Collectable
+{
+};
+
+class Table : public shared
+{
+};
+
+i32 main()
+{
+  Delegable d;
+  Table t;
+  (void)t;
+  std::println(d.marks);
+  return 0;
+}

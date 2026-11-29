@@ -78,6 +78,51 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
   localTypesOfOutOfLine.clear();
 }
 
+auto GlobalScope::Impl::declareElaborated(ParsedFile& file, const ParsedFile::ElaboratedName& e) -> void
+{
+  uint32_t symbol = e.type->name.parts[0].symbol;
+  if (symbol == UINT32_MAX)
+    return;
+  elaboratedSymbols.insert(symbol);
+  // Looked up from where it is written (a class's scope, a namespace's, the file's), declared in the namespace around it.
+  Scope* top = file.libraryNamespace && file.libraryNamespace->ownScope ? file.libraryNamespace->ownScope : &root;
+  Scope* from = nullptr;
+  NamespaceDecl* around = nullptr;
+  for (Decl* d = e.where; d && !around; d = d->parent)
+  {
+    if (d->kind == NodeKind::FunctionDecl)
+      return; // (in a function: its block's, which the walk declares)
+    if (!from && d->ownScope && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::NamespaceDecl))
+      from = d->ownScope;
+    if (d->kind == NodeKind::NamespaceDecl)
+      around = static_cast<NamespaceDecl*>(d);
+  }
+  Scope* target = around ? around->ownScope : top;
+  if (!from)
+    from = file.privateScope ? file.privateScope : top;
+  if (!target)
+    return;
+  // A class, an enumeration, a namespace or a template parameter of the name is what it names. An alias is none (convertType:
+  // `using ThrowOnError = NamedBool<class ThrowOnError>;` in a class names the namespace's class), unless it is the
+  // namespace's own, where C++ has the class and the alias clash.
+  Lookup l = lookupTypeName(e.type, from, nullptr, 0, nullptr);
+  bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
+  if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target)))
+    return;
+  if (const std::vector<Entry>* entries = target->find(symbol); entries && !entries->empty())
+    return; // (a function or a variable of the name in that namespace: left to the walk, as before)
+  auto* c = file.arena.make<ClassDecl>();
+  c->kind = NodeKind::ClassDecl;
+  c->token = e.type->token;
+  c->endToken = e.type->token + 1;
+  c->file = &file;
+  c->keyword = e.keyword;
+  c->parent = around ? static_cast<Decl*>(around) : file.libraryNamespace;
+  c->name.parts = Span<NamePart>{e.type->name.parts.data, 1};
+  indexDecl(c, target);
+  adoptTag(target, symbol, c);
+}
+
 auto GlobalScope::Impl::absentName(const Decl* d) -> uint32_t
 {
   switch (d->kind)

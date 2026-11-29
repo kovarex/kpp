@@ -1,0 +1,62 @@
+// spec: of an `auto` template parameter, values of two types are two arguments ([temp.type] 2.1), so a variable template has two objects and a function template two instances for them, however equal their numbers: `counter<u8(3)>`, `counter<i64(3)>` and `counter<3>` are three variables, `sizeOf<u8(3)>` and `sizeOf<i64(3)>` two constants a reference binds to, `&bytes<u8(3)>` and `&bytes<i64(3)>` two functions; an enumerator, a named constant, a `const auto` parameter, a default argument and a pack the same; clang's output
+// found: beside Unreal Engine's Core (2026-11-29), while adding `template<C auto V>`: the code generator gave the constant argument of a variable template, and of a function template whose address is taken, its parameter's type, an int for `auto`, so the IR had one object `sizeOf<3>`, one `counter<3>` and one function `bytes<3>` for each group (a silent wrong answer: both references to sizeOf read 1, the three counters were one variable, both functions returned 4); an enumerator given to a variable template was "an argument of counter that is not a type or a constant", a constant's name given to an addressed function template "emitting the function template bytes without its argument V"
+enum class Color : u8
+{
+  Red,
+  Green
+};
+
+template<auto V>
+constexpr i32 sizeOf = i32(sizeof(V));
+
+template<auto V>
+i32 counter = 0;
+
+template<auto V>
+i32 bytes()
+{
+  return i32(sizeof(V));
+}
+
+template<const auto V>
+constexpr i32 constSize = i32(sizeof(V));
+
+template<auto V = u8(7)>
+constexpr i32 defaultSize = i32(sizeof(V));
+
+template<auto... Vs>
+constexpr i32 total = i32((sizeof(Vs) + ... + 0));
+
+i32 main()
+{
+  const i32& smallSize = sizeOf<u8(3)>;
+  const i32& largeSize = sizeOf<i64(3)>;
+  i32& small = counter<u8(3)>;
+  i32& large = counter<i64(3)>;
+  i32& plain = counter<3>;
+  small += 1;
+  large += 10;
+  plain += 100;
+  i32& red = counter<Color::Red>;
+  i32& zero = counter<0>;
+  i32& no = counter<false>;
+  red += 1000;
+  zero += 10000;
+  no += 100000;
+  constexpr u8 three = 3;
+  auto smallBytes = &bytes<u8(3)>;
+  auto largeBytes = &bytes<i64(3)>;
+  auto redBytes = &bytes<Color::Red>;
+  auto namedBytes = &bytes<three>;
+  const i32& named = constSize<three>;
+  const i32& written = constSize<i64(3)>;
+  const i32& defaulted = defaultSize<>;
+  const i32& given = defaultSize<3>;
+  const i32& sum = total<u8(1), i64(2), 3>;
+  std::println(sizeOf<u8(3)>, " ", sizeOf<i64(3)>, " ", smallSize, " ", largeSize, " ", &smallSize == &largeSize);
+  std::println(counter<u8(3)>, " ", counter<i64(3)>, " ", counter<3>, " ", &small == &plain);
+  std::println(counter<Color::Red>, " ", counter<0>, " ", counter<false>, " ", &red == &zero, " ", &zero == &no);
+  std::println(smallBytes(), " ", largeBytes(), " ", redBytes(), " ", namedBytes(), " ", smallBytes == largeBytes);
+  std::println(named, " ", written, " ", defaulted, " ", given, " ", sum);
+  return 0;
+}

@@ -78,7 +78,23 @@
   // where it is written ([expr.prim.req.general] 5, [temp.deduct] 8): a requirement naming a private
   // member from elsewhere is an invalid expression, and the requires-expression false
   // (LuaBinder<T>'s `requires() { &T::luaIndex; }` with LuaDebugAdapter's luaIndex private).
+  // It also converts a derived class's object, reference or pointer to a base only where that base is accessible
+  // (convertsOnlyToAccessibleBases): `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's
+  // FCbFieldView a protected base.
   bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self);
+
+  // Whether base, a base class of derived, is accessible from the code of fn in the classes of context ([class.access.base]
+  // 4): through a public path; else from a member or friend of derived, of a class between them or of a class deriving from
+  // one of them, taken as accessible without following the accesses along the path (4.2 to 4.4 would). Not known (an
+  // instance not made, a class without a definition): accessible.
+  bool baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // Class t itself, or the base of it (followed through its bases) whose class cls is; null when none is found.
+  const Ty* baseOfClass(const Ty* t, Decl* cls, int depth = 0);
+  // Whether node n of a typed requirement converts a derived class's object, reference or pointer to a base only where that
+  // base is accessible (baseAccessibleAt), C++ checking it where the requirement is written ([class.access.base] 4 to 6,
+  // [conv.ptr] 3, [dcl.init.ref] 5): an argument given to a parameter of the base's class, the right side of a class's
+  // assignment, the object an operator or member of a base is called on or named through.
+  bool convertsOnlyToAccessibleBases(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its

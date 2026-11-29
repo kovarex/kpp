@@ -1,0 +1,48 @@
+// spec: std::isConvertible<From, To> of a class to its own class or a public base by value is the copy or move construction that declval's value chooses ([meta.rel] 5, [dcl.init.general] 16.6.2): none when the constructor chosen is deleted or private, and a user-declared copy constructor leaves no move constructor; a move-only class converts from an rvalue and not from an lvalue or a const one; clang prints the same
+// found converting Unreal Engine's Core: IsImplicitlyConstructibleTests asks TIsImplicitlyConstructible_V<FNotCopyable, FNotCopyable>, which is std::is_convertible_v, and that held: isConvertible ranked a class to itself as the identity whatever its constructors (2 of the tests' static assertions failed), though isMoveConstructible of it was false
+struct NotCopyable
+{
+  NotCopyable(const NotCopyable&) = delete;
+};
+
+struct NotCopyableButDefault
+{
+  NotCopyableButDefault() = default;
+  NotCopyableButDefault(const NotCopyableButDefault&) = delete;
+};
+
+struct MoveOnly
+{
+  MoveOnly() = default;
+  MoveOnly(MoveOnly&&) = default;
+};
+
+class Hidden
+{
+public:
+  Hidden() = default;
+
+private:
+  Hidden(const Hidden&) = default;
+};
+
+struct Plain
+{
+  i32 x = 0;
+};
+
+struct Derived : Plain
+{
+};
+
+template<typename From, typename To>
+i32 converts() { return std::isConvertible<From, To> ? 1 : 0; }
+
+int main()
+{
+  std::println(converts<NotCopyable, NotCopyable>(), converts<NotCopyableButDefault, NotCopyableButDefault>(), " ",
+               converts<MoveOnly, MoveOnly>(), converts<MoveOnly&, MoveOnly>(), converts<const MoveOnly, MoveOnly>(), " ",
+               converts<Hidden, Hidden>(), " ", converts<Plain, Plain>(), converts<const Plain&, Plain>(),
+               converts<Derived, Plain>(), converts<Derived&, Plain>(), " ", converts<NotCopyable&, const NotCopyable&>());
+  return 0;
+}

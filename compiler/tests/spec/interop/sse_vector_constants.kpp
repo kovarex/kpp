@@ -1,0 +1,77 @@
+// spec: an SSE vector value (__m128, __m128d, __m128i) is a constant (design.md "Compile-time evaluation"): made from a brace list or a functional cast, passed to, returned from and held by constexpr functions and constructors, a constexpr global's value is constant data, which a global built at startup before it in its file reads (as C++'s constant initialization); its lanes are the brace list's, the rest zero; no _mm_ operation is evaluated (they have no kpp body)
+// found converting Unreal Engine's Core: UnrealMathVectorConstants.h's 81 GlobalVectorConstants and 3 in VectorRegister.h, made by MakeVectorRegisterFloatConstant and its kin, were "the constexpr variable FloatOne is no constant"
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+struct ConstInit {};
+
+struct alignas(16) Double4
+{
+  Double4() = default;
+  constexpr Double4(__m128d xy, __m128d zw, ConstInit) : xy(xy), zw(zw) {}
+
+  __m128d xy;
+  __m128d zw;
+};
+
+constexpr __m128 makeFloats(float x, float y, float z, float w) { return __m128{x, y, z, w}; }
+constexpr __m128d makeDoubles(double x, double y) { return {x, y}; }
+constexpr Double4 makeDouble4(double x, double y, double z, double w) { return Double4(makeDoubles(x, y), makeDoubles(z, w), ConstInit{}); }
+constexpr __m128i makeInts(i32 x, i32 y, i32 z, i32 w) { return __m128i{x, y, z, w}; }
+
+float firstLane(__m128 v)
+{
+  float o[4];
+  _mm_storeu_ps(o, v);
+  return o[0];
+}
+
+float early = firstLane(Constants::half); // built at startup, before Constants::half in this file: constant data is there
+
+namespace Constants
+{
+  inline constexpr __m128 half = makeFloats(0.5f, 0.5f, 0.5f, 0.5f);
+  inline constexpr __m128 signs = makeFloats(-1.0f, 1.0f, -1.0f, 1.0f);
+  inline constexpr __m128 pair = {1.0f, 2.0f};
+  inline constexpr __m128 zero = __m128{};
+  inline constexpr Double4 doubleOne = makeDouble4(1.0, 2.0, 3.0, 4.0);
+  inline constexpr __m128i intMask = makeInts(-1, 0, -1, 0);
+  inline constexpr __m128d degToRad = makeDoubles(3.141592653589793 / 180.0, 180.0 / 3.141592653589793);
+}
+
+void show(const char* name, __m128 v)
+{
+  float o[4];
+  _mm_storeu_ps(o, v);
+  std::println(name, " ", o[0], " ", o[1], " ", o[2], " ", o[3]);
+}
+
+void showDoubles(const char* name, __m128d v)
+{
+  double o[2];
+  _mm_storeu_pd(o, v);
+  std::println(name, " ", o[0], " ", o[1]);
+}
+
+void showInts(const char* name, __m128i v)
+{
+  i32 o[4];
+  _mm_storeu_si128((__m128i*)o, v);
+  std::println(name, " ", o[0], " ", o[1], " ", o[2], " ", o[3]);
+}
+
+int main()
+{
+  std::println("early ", early);
+  show("half", Constants::half);
+  show("signs", Constants::signs);
+  show("pair", Constants::pair);
+  show("zero", Constants::zero);
+  showDoubles("doubleOne.xy", Constants::doubleOne.xy);
+  showDoubles("doubleOne.zw", Constants::doubleOne.zw);
+  showInts("intMask", Constants::intMask);
+  showDoubles("degToRad", Constants::degToRad);
+  constexpr __m128 local = makeFloats(4.0f, 3.0f, 2.0f, 1.0f);
+  show("local", _mm_mul_ps(local, Constants::signs));
+  return 0;
+}

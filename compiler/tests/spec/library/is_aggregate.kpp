@@ -1,0 +1,136 @@
+// spec: std::isAggregate<T> is std::is_aggregate_v<T> ([dcl.init.aggr] 1, C++20): an array, or a class or union with no constructor declared or inherited, no private or protected data member, no virtual function of its own or of a base and no private or protected base; cv-qualifiers are ignored, and a reference, a scalar, an enumeration, void and a closure are none. A struct with constructors is none, though it keeps its member-wise construction (design.md 30); std::Array is one, std::String, std::Pair and a class template's instance with a constructor are not; a constant, in a template too; clang prints the same
+// found converting Unreal Engine's Core: TIsImplicitlyConstructible (IsImplicitlyConstructible.h) asks `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`, which the library did not have: "'is_aggregate_v' is not declared" and 23 static assertions of IsImplicitlyConstructibleTests "whose condition the compiler cannot evaluate yet"
+struct Plain
+{
+  i32 x = 0;
+  f64 y = 0;
+};
+
+struct Empty
+{
+};
+
+struct WithConstructor
+{
+  WithConstructor(i32 v) : x(v) {}
+
+  i32 x = 0;
+};
+
+struct Defaulted
+{
+  Defaulted() = default;
+
+  i32 x = 0;
+};
+
+struct NotCopyable
+{
+  NotCopyable(const NotCopyable&) = delete;
+};
+
+class Private
+{
+public:
+  i32 get() const { return this.x; }
+
+private:
+  i32 x = 0;
+};
+
+class Protected
+{
+public:
+  i32 get() const { return this.x; }
+
+protected:
+  i32 x = 0;
+};
+
+class AllPublic
+{
+public:
+  i32 twice() const { return this.x * 2; }
+
+  static i32 count = 0;
+  i32 x = 0;
+};
+
+struct Derived : Plain
+{
+  i32 z = 0;
+};
+
+class PrivateBase : private Plain
+{
+public:
+  i32 w = 0;
+};
+
+class Poly
+{
+public:
+  virtual void f() {}
+};
+
+class DerivedPoly : public Poly
+{
+};
+
+struct Inherits : WithConstructor
+{
+  using WithConstructor::WithConstructor;
+};
+
+struct RefMember
+{
+  i32& r;
+};
+
+union Number
+{
+  i32 i;
+  f32 f;
+};
+
+template<typename T>
+struct Box
+{
+  T value;
+};
+
+template<typename T>
+struct Made
+{
+  Made(T v) : value(v) {}
+
+  T value;
+};
+
+enum class Mode
+{
+  A,
+  B
+};
+
+template<typename T, typename... Args>
+constexpr bool fromListOnlyEmpty = !std::isAggregate<T> || sizeof...(Args) == 0;
+
+static_assert(std::isAggregate<Plain> && !std::isAggregate<WithConstructor> && std::isAggregate<const Plain>);
+static_assert(fromListOnlyEmpty<Plain> && !fromListOnlyEmpty<Plain, i32> && fromListOnlyEmpty<WithConstructor, i32>);
+
+template<typename T>
+i32 agg() { return std::isAggregate<T> ? 1 : 0; }
+
+int main()
+{
+  auto lambda = [](i32 v) { return v; };
+  std::println(agg<Plain>(), " ", agg<Empty>(), " ", agg<WithConstructor>(), " ", agg<Defaulted>(), " ", agg<NotCopyable>(), " ",
+               agg<Private>(), " ", agg<Protected>(), " ", agg<AllPublic>(), " ", agg<Derived>(), " ", agg<PrivateBase>(), " ",
+               agg<Poly>(), " ", agg<DerivedPoly>(), " ", agg<Inherits>(), " ", agg<RefMember>(), " ", agg<Number>(), " ",
+               agg<decltype(lambda)>());
+  std::println(agg<i32[3]>(), " ", agg<WithConstructor[2]>(), " ", agg<i32>(), " ", agg<Plain*>(), " ", agg<Plain&>(), " ",
+               agg<const Plain>(), " ", agg<Mode>(), " ", agg<Box<i32>>(), " ", agg<Made<i32>>(), " ",
+               agg<std::Array<i32, 3>>(), " ", agg<std::String>(), " ", agg<std::Pair<i32, i32>>(), " ", agg<void>());
+  return lambda(0);
+}

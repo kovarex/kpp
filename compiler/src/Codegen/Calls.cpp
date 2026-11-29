@@ -1598,11 +1598,43 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
   return convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
 }
 
+auto codegen::Emitter::vectorFromList(Span<Expr*> values, const Ty* t, Node* at) -> Value
+{
+  t = types.unqualified(types.stripRef(t));
+  // (until 2026-11-29 one value was converted as the vector, a splat: `__m128 v = {x};` was (x, x, x, x),
+  // where C++ has (x, 0, 0, 0); more values were unsupported)
+  if (values.size() == 1 && values[0]->kind != NodeKind::BraceInitExpr && values[0]->ty && values[0]->ty->isKnown())
+  {
+    const Ty* given = types.unqualified(types.stripRef(values[0]->ty));
+    if (given->kind == TyKind::Vector || isClass(given))
+      return convert(rvalue(values[0]), t, at, true);
+  }
+  for (Expr* value : values)
+    if (isPackExpansion(value))
+      unsupported(at, "a pack expansion in the brace list of " + types.toString(t, &symbols));
+  if (!t->inner || values.size() > t->count)
+    fail(at, "a brace list of " + std::to_string(values.size()) + " values for " + types.toString(t, &symbols) + ", which has " +
+                 std::to_string(t->count) + " lanes");
+  std::string vector = "zeroinitializer";
+  for (size_t i = 0; i < values.size(); ++i)
+  {
+    Value lane = values[i]->kind == NodeKind::BraceInitExpr ? braceScalar(static_cast<BraceInitExpr*>(values[i]), t->inner, at)
+                                                            : convert(rvalue(values[i]), t->inner, at);
+    std::string next = newTemp();
+    fn += "  " + next + " = insertelement " + llType(t, at) + " " + vector + ", " + llType(t->inner, at) + " " + lane.text + ", i32 " +
+          std::to_string(i) + "\n";
+    vector = next;
+  }
+  return {vector, t};
+}
+
 auto codegen::Emitter::braceScalar(BraceInitExpr* list, const Ty* t, Node* at) -> Value
 {
   t = types.unqualified(types.stripRef(t));
   if (!t->isKnown() || isAggregate(t))
     unsupported(at, "a brace list as a value of " + types.toString(t, &symbols));
+  if (t->kind == TyKind::Vector && list->designators.empty())
+    return vectorFromList(list->args, t, at);
   if (list->designators.empty() && enumConstructs(t, list->args))
     return constructedEnum(t, list->args, at); // `return {};`, `f({})`, `d = {}`: a kpp enum's constructor (kovarex, 2026-11-11)
   if (list->args.empty())

@@ -10,6 +10,9 @@ struct NamedType : Type
   QualifiedName name;
   bool typename_ = false;
   bool elaborated = false; // written `class X` / `struct X` / `union X`: declares X where nothing named X is visible
+  // The operand of sizeof or alignof, `sizeof(prefixes)`, or the name under its subscripts, `sizeof(nums[1])`: C++ reads
+  // it by what the name is, so a variable's name is the variable there (convertType), and nowhere else.
+  bool sizeofOperand = false;
   Decl* resolved = nullptr;
 };
 struct BuiltinType : Type { Kw keyword; uint8_t longCount = 0; bool isUnsigned = false, isSigned = false; };

@@ -1,0 +1,35 @@
+// spec: a local named like its type and direct-initialized (`Ptr Ptr(&x);`, `Guard Guard(&x);`, `Box<i32> Box(7);`, a local class's `Local Local(9);`) is made with its declaration's type: the initializer `T(args)` shares the declaration's type, which names what is around ([basic.scope.pdecl] 1), never the local; clang prints the same
+// until 2026-11-29 this came out right because a variable's name read as a type gave the variable's type (design.md 22)
+struct Lock
+{
+  Lock(i32* counter) : counter(counter) {}
+
+  i32* counter;
+};
+
+using Ptr = i32*;
+typedef Lock Guard;
+
+template<class T> struct Box
+{
+  Box(T value) : value(value) {}
+
+  T value;
+};
+
+i32 main()
+{
+  i32 x = 5;
+  Ptr Ptr(&x);
+  Guard Guard(&x);
+  Box<i32> Box(7);
+  struct Local
+  {
+    Local(i32 v) : v(v) {}
+
+    i32 v;
+  };
+  Local Local(9);
+  std::println(*Ptr, " ", *Guard.counter, " ", Box.value, " ", Local.v);
+  return 0;
+}

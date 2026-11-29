@@ -1,0 +1,15 @@
+// spec: a member named through a class that is only declared (no definition in the program), on an object (`handle->count`, `handle->close()`) or by the class's name (`Handle::open()`), is an error, as for C++'s incomplete type: the class has no member to name
+// found converting Unreal Engine's Core: Archive.cpp's `CookingTarget()->GetZlibReplacementFormat()` and MemoryImage.cpp's `TargetPlatform->IniPlatformName()`, ITargetPlatform a class of another module that Core only declares, said nothing (codegen's "is no data member" only of a data member, where it emitted the code), nor CoreMisc.cpp's `ITargetPlatformManagerModule::Get()` once the elaborated type specifier that names that class declared it
+// error: member_of_declared_only_class_is_an_error.kpp:11: error: Handle is only declared (no definition in the program): it has no member 'count'
+// error: member_of_declared_only_class_is_an_error.kpp:12: error: Handle is only declared (no definition in the program): it has no member 'close'
+// error: member_of_declared_only_class_is_an_error.kpp:13: error: Handle is only declared (no definition in the program): it has no member 'open'
+struct Handle;
+Handle* lookUp() { return nullptr; }
+int main()
+{
+  Handle* handle = lookUp();
+  i32 n = handle->count;
+  handle->close();
+  Handle::open();
+  return n;
+}

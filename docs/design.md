@@ -23,8 +23,17 @@ that differ from C++, for a reader who knows it, are in
   A class that is declared but never defined in the program (a C interface's handle type, a
   converted forward declaration) is an opaque class: a pointer to it is passed, stored, compared
   and cast like any pointer (a cast between it and another class pointer reinterprets, never
-  adjusts), and only a use that needs its layout (an object of it, its size, arithmetic on such a
-  pointer) is an error (2026-10-31; spec classes/pointer_to_declared_only_class_is_opaque).
+  adjusts), and only a use that needs its definition (an object of it, its size, arithmetic on such
+  a pointer, a member of it) is an error (2026-10-31; spec classes/pointer_to_declared_only_class_is_opaque;
+  a member, which was taken without one until 2026-11-29: spec
+  classes/member_of_declared_only_class_is_an_error).
+  An elaborated type specifier (`class Cache*`) names the class its lookup finds; where it finds
+  none, it declares the class in the namespace around the declaration, as C++ does
+  ([basic.scope.pdecl] 7), a declaration of the program like any other: `class Cache* getCache();`
+  in one file and `Cache* getCache() { ... }` in another are one function, and Cache is opaque
+  unless a file defines it. Its lookup sees the whole program, so a class declared after it or in
+  another file is the one it names; in a function body it is the walk's, as before (2026-11-29;
+  spec classes/elaborated_type_specifier_declares_the_class).
 - **Order-independent.** Declaration order does not matter (except runtime static
   initialization order within a file). Circular dependencies that cannot be resolved
   (e.g. type A contains B by value and B contains A) are reported as errors.
@@ -136,8 +145,11 @@ builds win less unless machine code is cached per function.
   Integral` is Integral<decltype((t.size()))>) and a nested requirement (`requires sizeof(T) <= 2;`)
   must evaluate to true (2026-11-06: the first was skipped, the second only type-checked;
   templates/requires_compound_and_nested_requirements). A constrained placeholder parameter
-  (`Integral auto x`) is its invented template parameter's type-constraint; one anywhere else (a
-  variable's, a result's) is an error until it is checked (templates/constrained_auto_parameter,
+  (`Integral auto x`) is its invented template parameter's type-constraint; a constant template
+  parameter's (`template<Small auto V>`, a pack's too) is checked against the type of its argument,
+  `Small<decltype(V)>` ([temp.param] 4), as a type parameter's against its own (2026-11-29, Unreal's
+  UnifiedError; templates/constrained_auto_template_parameter); one anywhere else (a variable's, a
+  result's) is an error until it is checked (templates/constrained_auto_parameter,
   templates/constrained_auto_variable_is_not_supported_yet).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,
@@ -1801,7 +1813,15 @@ each arguments, linkonce, from a constant initializer; one built at startup is a
 walk swaps `2[a]` into `a[2]`, IndexExpr::indexFirst keeps the left operand first
 (expressions/subscript_takes_the_pointer_on_either_side). A character literal of two to four characters
 is an int (language/multicharacter_literals). `_mm_srli_si128` and `_mm_slli_si128` take the
-instruction's byte as their count, zero from 16 on (interop/sse_byte_shift_past_the_register).
+instruction's byte as their count, zero from 16 on (interop/sse_byte_shift_past_the_register). A brace
+list of an SSE vector gives its lanes in order and zeroes the rest, as clang's vector literal and MSVC's
+union do: `__m128 v = {x};` is (x, 0, 0, 0), in a local, a functional cast, a return, a member
+initializer, an assignment and a global; one value of a vector, or of a class converting to one, is
+that vector (2026-11-29: a list of one value was a splat, (x, x, x, x), a silent wrong answer, and one
+of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More values than lanes are an
+error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
+MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
+element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
@@ -3018,6 +3038,22 @@ name lookup" (kovarex, 2026-11-04).
   first. With `a` a variable it is an error ("'a' is a variable, not a type"), never a product whose
   value is dropped; `a b;` the same (before this a variable's name used as a type silently meant
   its type, the reading that only sizeof's operand has).
+- **A variable's name is no type anywhere** (2026-11-29). Where a type is written, a name that finds a
+  variable or a parameter is an error naming the place: a class's base ("a class's base is a class"),
+  an alias or a typedef, a function's result, a cast's target, a new-expression's type, as a
+  declaration's above. Only sizeof's and alignof's operand reads it as the variable (`sizeof(prefixes)`,
+  `sizeof(nums[1])`): the parser marks that operand (NamedType::sizeofOperand), and nothing else turns a
+  variable into its type. Before, every type naming a variable silently meant the variable's type, as
+  far as the walk of the variable's own file had got, so the answer depended on the order of the
+  threads: OpenTTD's Squirrel, converted, had `const auto CHAINABLE_OBJ = SQCollectable;` and `class
+  SQDelegable : public CHAINABLE_OBJ`, whose base was SQCollectable or none, and whose members' errors
+  changed with the thread count. The converter writes a macro whose body is a type's name (a name the
+  program declares or names as a type and never as a value) as an alias, `using CHAINABLE_OBJ =
+  SQCollectable;`. The declaration's own initializer, which the parser makes of `T x(args)` and which
+  shares its type, keeps the declaration's type (`Lock Lock(&x);`: the name there finds the local,
+  declared before its initializer, [basic.scope.pdecl] 1). Whether a base makes a class polymorphic
+  (the struct rule) is read from the bases' scopes, so a struct walked before its base's base clause is
+  checked the same.
 - **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a
   declarator only group: `int (*twice)(int)`, `int (&row)[4]`; `int (x);` is the expression
   `int(x)`.
@@ -3065,9 +3101,12 @@ name lookup" (kovarex, 2026-11-04).
   or a template name's: `f(*(p))(x);`, `row(*p)[0] = v;` are calls.
 
 Specs: language/statement_type_star_name_is_declaration, statement_variable_star_name_is_error,
-functional_cast_statement_is_expression, chained_comparison_is_error,
-template_arguments_by_the_token_after, most_vexing_parse_by_scope,
-namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call.
+base_naming_a_variable_is_error, type_naming_a_variable_is_error,
+local_named_like_its_type_direct_initialized, functional_cast_statement_is_expression,
+chained_comparison_is_error, template_arguments_by_the_token_after, most_vexing_parse_by_scope,
+namespace_scope_parentheses_declare_a_function, call_of_a_call_stays_a_call;
+classes/struct_deriving_through_a_base_declared_later_is_error; tests/cppinput
+macro_naming_a_class_is_an_alias.
 
 Default arguments add up over a function's declarations in one file, as in C++ ([dcl.fct.default] 4),
 with a difference that order independence makes: each declaration has them all, so a call before the
@@ -3861,6 +3900,10 @@ Found with it: a braced functional cast's designators were dropped at compile ti
 was 4, run time 0, for any aggregate), spec expressions/designated_functional_cast_in_constant. Braced construction of a
 class with constructors that none takes (`Loaded b{3, 4};`) is still codegen's error, not the checker's, as before.
 
+std::isAggregate (std::is_aggregate_v, 2026-11-29) keeps C++'s answer: a struct with constructors is no aggregate, though
+it keeps its member-wise construction, since the code that asks is converted C++, which means C++'s aggregate (Unreal
+Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`). Spec library/is_aggregate.
+
 ### 31. A struct has an implicit `==` (decided 2026-11-21, built)
 kovarex, 2026-11-21, after the study "Default == and <=> for kpp structs" (Claude Doc): "do only == implicit and not with
 references or pointers". A struct (the keyword, as design.md 30: no typed union, closure or imported C struct) that
@@ -4370,6 +4413,21 @@ in the function emitting the call (its emission again takes it back). `--access-
 the notes of the uses friends allow and the counts. A conversion's resolve of the C++ does not check
 (its friends, and the quirks of reading C++ above). Specs classes/access_violation_is_error and
 constructor_access_warnings (now errors); the access test of run_tests prints them as errors.
+
+**Bases that are not public, in requirements (2026-11-29, Unreal's CompactBinaryTest).** A requirement
+(a requires-expression, so a concept and std::isAssignable, and an expression a template's signature
+tests in a decltype) converts an object, reference or pointer of a derived class to its base, and names a
+member of a base through the derived class, only where that base is accessible ([class.access.base] 4
+to 6), else it is invalid and the requirement false, as C++ answers: through a protected base,
+`std::isAssignable<FCbFieldView, const FCbObjectView&>`, `take(derived)` of a `const Base&` and
+`derived.x` of Base's public x were true until then (silent wrong answers of traits the code branches
+on). Accessible: through a public path (publicBaseOf); from a member or friend of the derived class, of
+a class between it and the base or of a class deriving from one of them, taken as accessible without
+following the accesses along the path; a member the derived class makes public by a using-declaration.
+A class's assignment that a requirement's probe did not record is its class's own operator= where every
+one it declares takes its class alone (an implicit one too). Plain code still accepts such a conversion
+or member use (accepting what C++ refuses, as before): checking it there is a front-end change over the
+whole game, left for a thread that can convert it. Spec classes/requirement_reaches_a_base_only_where_it_is_accessible.
 
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 
@@ -4994,6 +5052,23 @@ String::find runs too: `memchr` and `strcmp` over chars as `memcmp` (2026-11-05)
 literal or an array binds a reference to an array (`const char (&)[4]`, `const int (&)[3]` given an
 int[3], a forwarding `T&&`), so `Map<int, String>::emplace(2, "two")` is a constant (spec
 language/consteval_string_literal_binds_array_reference).
+
+*SSE vectors (decided by kovarex, 2026-11-29).* An SSE vector value (`__m128`, `__m128d`, `__m128i`) is a
+constant: an object of the vector type holding its lanes, made from a brace list or a functional cast
+(`__m128{x, y, z, w}`, `__m128d{}`, `return {x, y};` in a function returning one), the list's values in
+order converted to the lane's type and the rest zero, as at run time ("Smaller rules of C++"); a vector of
+the type given alone is that vector. Constexpr functions and constructors pass, return and hold one, and a
+`constexpr` global of one is constant data (`<4 x float> <float 1.0, ...>`), which a global built at startup
+before it in its file reads, as C++'s constant initialization has it (spec interop/sse_vector_constants). No
+`_mm_` operation runs at compile time: the code generator builds them by their names, and MSVC's and clang
+19's intrinsics are not constexpr either; a constant that needs one is "no constant: a call to _mm_set1_ps,
+an SSE operation, which has no body to run at compile time" (spec
+interop/sse_operation_in_a_constant_is_error). Unreal Engine's Core has 84 such constants
+(UnrealMathVectorConstants.h's GlobalVectorConstants and 3 in VectorRegister.h, made by
+MakeVectorRegisterFloatConstant and its kin), which were "the constexpr variable FloatOne is no constant".
+kovarex chose this over the other two ways: building them at startup as `const` globals, which a global
+built earlier in another file would have read as zeros, and arithmetic on the lanes at compile time as well
+(`+ - * / & | ^`, `v[i]`, which clang allows), which waits until a program needs it.
 
 The three questions were answered with the proposals on 2026-10-29 (the go-ahead came while
 kovarex was away; his to revise): any function with a body may run at compile time, `constexpr`

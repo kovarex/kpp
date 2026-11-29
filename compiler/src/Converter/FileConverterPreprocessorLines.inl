@@ -155,6 +155,19 @@
           return false;
       return any;
     }
+    // Whether a macro's body is a type's name: a name, or a qualified one, whose last part the program declares or
+    // names as a type and never as a value (ProgramNames::typeNames, valueNames).
+    bool isTypeName(const std::string& body) const
+    {
+      if (!programNames || body.empty() || !(isalpha((unsigned char)body[0]) || body[0] == '_'))
+        return false;
+      bool plain = std::all_of(body.begin(), body.end(), [](char c) { return isalnum((unsigned char)c) || c == '_'; });
+      if (!plain && !isQualifiedName(body))
+        return false;
+      size_t colon = body.rfind(':');
+      std::string last = colon == std::string::npos ? body : body.substr(colon + 1);
+      return programNames->typeNames.count(last) && !programNames->valueNames.count(last);
+    }
     // An interface header's own names (its functions, types and enumerators: zlib.h's deflateInit_,
     // z_stream), which its function-like macros may name; and its string constants (ZLIB_VERSION).
     std::set<std::string> cScopeDeclaredNames;
@@ -498,7 +511,12 @@
           // bit2mask(WHITE0BIT, WHITE1BIT)`).
           if (!localMacros.empty())
             body = rescanMacros(body, offset);
-          counts.add("macro to constant");
+          // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
+          // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
+          // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.
+          bool alias = quotes == 0 && isTypeName(body);
+          std::string declared = (alias ? "using " : "const auto ") + name + " = " + body + ";";
+          counts.add(alias ? "macro naming a type to alias" : "macro to constant");
           std::string indent = line.substr(0, line.find('#'));
           // In a class's definition (StackWalker's `#define MAX_MODULE_NAME32 255` among its
           // members) the constant is the class's, not a data member of each object.
@@ -516,7 +534,7 @@
                 outermost = &r;
             size_t lineStart = text.rfind('\n', outermost->begin);
             lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
-            cInsertBefore(uint32_t(lineStart), "const auto " + name + " = " + body + ";\n");
+            cInsertBefore(uint32_t(lineStart), declared + "\n");
             counts.add("C macros defined in a struct written before it");
             return std::string();
           }
@@ -527,13 +545,13 @@
             if (braceDepthAt(offset) == 0)
             {
               counts.add("macro constants of a source file written private");
-              return indent + "private const auto " + name + " = " + body + ";" + trailing;
+              return indent + "private " + declared + trailing;
             }
             // (in an `extern "C" {` block, where no declaration is private: before the block, Codec.cpp's LZ4)
             if (uint32_t externAt = outermostExternCAt(offset); externAt != UINT32_MAX)
             {
               size_t lineStart = text.rfind('\n', toks[externAt].offset);
-              std::string constant = "private const auto " + name + " = " + body + ";" + trailing;
+              std::string constant = "private " + declared + trailing;
               if (lineStart == std::string_view::npos)
                 insert(0, constant + "\n");
               else
@@ -556,7 +574,7 @@
             if (uint32_t start = definitions == 1 ? topLevelFunctionStartAt(offset) : UINT32_MAX; start != UINT32_MAX)
             {
               size_t lineStart = text.rfind('\n', start);
-              std::string constant = "private const auto " + name + " = " + body + ";" + trailing;
+              std::string constant = "private " + declared + trailing;
               if (lineStart == std::string_view::npos)
                 insert(0, constant + "\n");
               else
@@ -565,7 +583,7 @@
               return std::string();
             }
           }
-          return indent + (innermost && innermost->classBody ? "static constexpr auto " : "const auto ") + name + " = " + body + ";" + trailing;
+          return indent + (innermost && innermost->classBody && !alias ? "static constexpr auto " + name + " = " + body + ";" : declared) + trailing;
         }
       }
       todo(offset, "macro " + name + (functionLike ? "(...)" : "") + " kept as a comment");

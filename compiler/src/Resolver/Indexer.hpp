@@ -21,6 +21,11 @@
 
   void indexDecl(Decl* d, Scope* scope);
 
+  // `class Cache* getCache();` (ParsedFile::elaboratedNames): where the lookup where it is written finds no class of the
+  // name, the class it declares, in the namespace around the declaration ([basic.scope.pdecl] 7): a declaration only, so
+  // an opaque class unless the program defines it. finishIndex, once every name is indexed.
+  void declareElaborated(ParsedFile& file, const ParsedFile::ElaboratedName& e);
+
   // Classes and enums declared in a function body get their scopes as nested ones do, but their
   // names stay out of the enclosing scope: the function's locals carry them (declareLocal). The
   // scope's parent is the function's, its class for a member function (finishIndex moves an

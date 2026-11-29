@@ -1,0 +1,64 @@
+// spec: a constructor template's constraint is checked with the defaults of the template parameters its arguments do not deduce (`template<typename R, typename U = std::RemoveCv<std::RemoveReference<R>>> requires(Fits<U, Box<E>>::Value)`), as C++ fills them before the constraint ([temp.deduct] 5): an argument converts through it (isConvertible, a function's argument), an InitializerList's braced element is built by it and class template argument deduction takes it only where the constraint holds for them
+// found converting Unreal Engine's Core: TArrayView's constructors from a range are such templates, and their constraint held for every argument, so FindFirstOfAnyChar and FindLastOfAnyChar of a TStringView<UTF8CHAR>, with a TArrayView<const ANSICHAR> and a TArrayView<const UTF8CHAR> overload each, were "ambiguous" (4 errors); isConvertible of anything to a View here was true, and `Wrap w(2.5, 7)` deduced Wrap<int32> from the constructor that takes no double, its e 2 (silent wrong answers)
+template<typename T, typename E>
+struct Fits
+{
+  static constexpr bool Value = std::isSame<T, E>;
+};
+
+template<typename E>
+struct Box
+{
+  E* data = nullptr;
+};
+
+template<typename E>
+struct View
+{
+  View() = default;
+
+  template<typename R, typename U = std::RemoveCv<std::RemoveReference<R>>>
+    requires(Fits<U, Box<E>>::Value)
+  implicit View(R&& r) : size(i32(sizeof(E)))
+  {
+    (void)r;
+  }
+
+  i32 size = 0;
+};
+
+i32 pick(View<char>) { return 1; }
+i32 pick(View<char8_t>) { return 2; }
+i32 pick(View<i32>) { return 4; }
+i32 takeAll(std::InitializerList<View<char>> v) { return 10 + v.begin()->size; }
+i32 takeAll(std::InitializerList<View<i32>> v) { return 20 + v.begin()->size; }
+
+template<typename E>
+struct Wrap
+{
+  template<typename R, typename U = std::RemoveCv<std::RemoveReference<R>>>
+    requires(std::isIntegral<U>)
+  Wrap(R&& r, E e) : e(e), which(1)
+  {
+    (void)r;
+  }
+
+  Wrap(E e, f64 x) : e(e), which(2) { (void)x; }
+
+  E e;
+  i32 which = 0;
+};
+
+int main()
+{
+  Box<char8_t> b;
+  const Box<i32> c;
+  std::println(std::isConvertible<Box<char8_t>&, View<char>>, " ", std::isConvertible<Box<char8_t>&, View<char8_t>>, " ",
+               std::isConvertible<f64, View<char>>, " ", std::isConvertible<const Box<i32>&, View<i32>>);
+  std::println(pick(b), " ", pick(c));
+  std::println(takeAll({{c}}), " ", takeAll({{Box<char>{}}}));
+  Wrap w(2.5, 7);
+  Wrap v(7, 2.5f);
+  std::println(w.e, " ", w.which, " ", sizeof(w.e), " / ", v.e, " ", v.which, " ", sizeof(v.e));
+  return 0;
+}

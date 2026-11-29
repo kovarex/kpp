@@ -1,0 +1,43 @@
+// spec: a braced list that leaves a reference member of an aggregate without a value, the member having no initializer of its own, initializes no object of it ([dcl.init.aggr] 5.2: a member no element initializes is initialized from `{}`, which binds no reference), so a requirement that passes such a list (`takesU<T>({})`) is not met; a member's initializer, or an element for each reference, makes it one; clang prints the same
+// found converting Unreal Engine's Core: TIsImplicitlyConstructible_V<FSingleRefFieldAggregate> (`requires { TakesU<T>({ std::declval<ArgTypes>()... }); }` of no ArgTypes) held, as overload resolution took the aggregate's members left out of a list for initialized whatever they are (2 of IsImplicitlyConstructibleTests' static assertions failed)
+i32 global = 0;
+
+struct OneRef
+{
+  void*& p;
+};
+
+struct TwoRefs
+{
+  void*& p;
+  bool& b;
+};
+
+struct RefWithInitializer
+{
+  i32& r = global;
+};
+
+struct ValueThenRef
+{
+  i32 n = 0;
+  i32& r;
+};
+
+template<typename U>
+void takesU(U&& u) { (void)u; }
+
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool fromEmpty = requires { takesU<T>({}); };
+
+i32 bit(bool b) { return b ? 1 : 0; }
+
+int main()
+{
+  std::println(bit(fromEmpty<OneRef>), bit(fromList<OneRef, void*&>), " ", bit(fromList<TwoRefs>), bit(fromList<TwoRefs, void*&>),
+               bit(fromList<TwoRefs, void*&, bool&>), " ", bit(fromEmpty<RefWithInitializer>), " ", bit(fromEmpty<ValueThenRef>),
+               bit(fromList<ValueThenRef, i32>), bit(fromList<ValueThenRef, i32, i32&>));
+  return 0;
+}

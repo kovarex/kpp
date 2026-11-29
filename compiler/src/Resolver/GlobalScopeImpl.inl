@@ -38,6 +38,8 @@
   std::vector<std::pair<FunctionDecl*, Scope*>> objectCandidates; // `T five(a, m);`: an object when a and m are variables (finishIndex).
   std::vector<ParsedFile*> castFiles; // files with `(name) op x` candidates (ParsedFile::castCandidates), for finishIndex
   std::vector<ParsedFile*> splitDefaultFiles; // files with ParsedFile::splitDefaults, for finishIndex
+  std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
+  std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
   std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): sortEntries, decided by finishIndex
   std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions by name, in every namespace: sortEntries, compared by finishIndex
 
@@ -330,6 +332,15 @@
     std::lock_guard lock(shard.mutex);
     auto [it, inserted] = shard.map.emplace(key, raw);
     return it->second; // If another thread beat us, theirs.
+  }
+
+  // The class the index declared for an elaborated type specifier (declareElaborated), the one getOrCreateTag gives for
+  // its namespace and name too.
+  void adoptTag(Scope* scope, uint32_t symbol, ClassDecl* c)
+  {
+    DraftShard& shard = tagShards[symbol % draftShardCount];
+    std::lock_guard lock(shard.mutex);
+    shard.map.emplace(DraftKey{scope, symbol}, c);
   }
 
   ClassDecl* getOrCreateDraft(Scope* scope, uint32_t symbol)

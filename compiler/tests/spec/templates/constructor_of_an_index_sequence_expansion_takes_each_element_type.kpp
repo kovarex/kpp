@@ -1,0 +1,56 @@
+// spec: a constructor called with an expansion of a template parameter pack (`Mixed(std::get<Is>(t)...)`, the index-sequence idiom) is chosen by each element's own type ([temp.variadic] 5, [over.match.ctor]): of a Tuple<i32, f64> Mixed(i32, f64) over Mixed(f64, f64), and of `"abc", two` the constructor taking a pointer and a count, though one taking a count and a char is declared before it, as std::Pair's piecewise constructor builds a String; clang prints the same
+// found 2026-11-29, under the fix for Unreal Engine's UE::Zip (spec templates/pack_expansion_expands_only_the_packs_its_pattern_names), which made std::Pair's piecewise constructor take String(ContainerSize, char) for ("abc", 2): the code generator gave every argument the pattern's type, the type of the walk's last element, so `Mixed(std::get<Is>(t)...)` took Mixed(f64, f64), 2 where C++ has 1 (a silent wrong answer), and `T(std::get<Is>(std::move(t))...)` of ("abc", two) Text(u64, char), which the code generator refused
+class Mixed
+{
+public:
+  Mixed(f64 a, f64 b) : which(2)
+  {
+    (void)a;
+    (void)b;
+  }
+
+  Mixed(i32 a, f64 b) : which(1)
+  {
+    (void)a;
+    (void)b;
+  }
+
+  i32 which = 0;
+};
+
+class Text
+{
+public:
+  Text(u64 count, char c) : how("repeated"), size(count) { (void)c; }
+  Text(const char* text, u64 count) : how("counted"), size(count) { (void)text; }
+
+  std::String how;
+  u64 size = 0;
+};
+
+template<typename T, typename... Args, i32... Is>
+T make(std::Tuple<Args...>& t, std::IndexSequence<Is...>)
+{
+  return T(std::get<Is>(std::move(t))...);
+}
+
+template<i32... Is>
+i32 whichOf(std::IndexSequence<Is...>)
+{
+  std::Tuple<i32, f64> t(1, 2.5);
+  Mixed m(std::get<Is>(t)...);
+  return m.which;
+}
+
+int main()
+{
+  std::Tuple<i32, f64> numbers(1, 2.5);
+  i32 two = 2;
+  auto text = std::forwardAsTuple("abc", two);
+  Text made = make<Text>(text, std::MakeIndexSequence<2>());
+  std::Pair<std::String, i32> pair(std::piecewiseConstruct, std::forwardAsTuple("abc", two), std::forwardAsTuple(6));
+  i32 which = make<Mixed>(numbers, std::MakeIndexSequence<2>()).which;
+  std::println(which, " ", whichOf(std::MakeIndexSequence<2>()), " ", made.how, " ", made.size, " ", pair.first, " ",
+               pair.second);
+  return 0;
+}

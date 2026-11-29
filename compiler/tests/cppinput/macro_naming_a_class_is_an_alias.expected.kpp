@@ -1,0 +1,22 @@
+// Squirrel's sqobject.h: `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable objects. A macro whose body
+// names a type is that type's other name, an alias: written a constant, the class's base was a variable.
+class Collectable
+{
+public:
+  virtual ~Collectable() {}
+  i32 marks = 1;
+};
+
+private using CHAINABLE_OBJ = Collectable;
+
+class Delegable : public CHAINABLE_OBJ
+{
+public:
+  i32 delegates = 2;
+};
+
+i32 main()
+{
+  Delegable d;
+  return d.marks + d.delegates == 3 ? 0 : 1;
+}

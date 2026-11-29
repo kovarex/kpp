@@ -256,8 +256,15 @@
     Value objectsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);
 
     // A brace list as a value of a type that is no class (`x = {}`, `return {};`, an argument `{}`):
-    // empty, the type's zero (value initialization); one value, that value converted.
+    // empty, the type's zero (value initialization); one value, that value converted; an SSE vector's,
+    // its lanes (vectorFromList).
     Value braceScalar(BraceInitExpr* list, const Ty* t, Node* at);
+
+    // An SSE vector made of a brace list's values (`__m128 v = {x};`, `__m128{x, y, z, w}`, `return {x};`):
+    // its lanes in order, each value converted to the lane's type, the rest zero, as clang's vector
+    // literal and MSVC's union give; one value that is a vector, or a class converting to one, is that
+    // vector (a copy). More values than lanes are an error (the checker's first).
+    Value vectorFromList(Span<Expr*> values, const Ty* t, Node* at);
 
     // Whether e is the literal 0, a null pointer constant.
     static bool nullPointerConstant(Expr* e);

@@ -944,6 +944,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (in.parsed && !in.parsed->isImported)
       forEachNode(in.parsed->decls, [&](Node* n)
       {
+        // (what the program declares: a class, an enumeration, an alias or a typedef a type's name, a variable or an
+        // enumerator a value's, as an expression's name below)
+        const QualifiedName* declared = n->kind == NodeKind::ClassDecl  ? &static_cast<ClassDecl*>(n)->name
+                                        : n->kind == NodeKind::EnumDecl ? &static_cast<EnumDecl*>(n)->name
+                                        : n->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(n)->name
+                                                                            : nullptr;
+        if (declared && !declared->empty() && declared->last().symbol != UINT32_MAX)
+          (n->kind == NodeKind::VariableDecl && !(static_cast<Decl*>(n)->flags & DF_Typedef) ? programNames.valueNames : programNames.typeNames)
+            .insert(std::string(symbols.name(declared->last().symbol)));
+        if (n->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(n)->name != UINT32_MAX)
+          programNames.typeNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
+        if (n->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(n)->name != UINT32_MAX)
+          programNames.valueNames.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(n)->name)));
+        if (n->kind == NodeKind::NameExpr)
+        {
+          // (what an expression's name is, a value: a macro body of that name is no type's)
+          auto* e = static_cast<NameExpr*>(n);
+          Decl* r = e->resolved;
+          if (r && !e->name.empty() && e->name.last().symbol != UINT32_MAX &&
+              ((r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef)) || r->kind == NodeKind::FunctionDecl ||
+               r->kind == NodeKind::EnumeratorDecl || r->kind == NodeKind::ParamDecl))
+            programNames.valueNames.insert(std::string(symbols.name(e->name.last().symbol)));
+          return;
+        }
         if (n->kind != NodeKind::NamedType)
           return;
         auto* t = static_cast<NamedType*>(n);
@@ -951,6 +975,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           programNames.classes.insert(global.qualifiedName(t->resolved));
         else if (!t->resolved && !t->name.empty() && t->name.last().symbol != UINT32_MAX)
           programNames.unresolved.insert(t->name.last().symbol);
+        if (Decl* r = t->resolved; r && !t->name.empty() && t->name.last().symbol != UINT32_MAX &&
+                                   (r->kind == NodeKind::ClassDecl || r->kind == NodeKind::UsingAliasDecl || r->kind == NodeKind::EnumDecl ||
+                                    (r->kind == NodeKind::VariableDecl && (r->flags & DF_Typedef))))
+          programNames.typeNames.insert(std::string(symbols.name(t->name.last().symbol)));
       });
   std::set<std::string> macroClasses = collectMacroClasses(inputs);
   std::string bitfieldMacro = collectBitfieldMacro(inputs);

@@ -2,6 +2,7 @@
 // and linked: runCodegen; its declarations in ModuleCompile.hpp (Driver.hpp). A translation unit of
 // its own since 2026-11-05 (main.cpp split, stage 2), moved without a change.
 #include "Driver.hpp"
+#include "NameHash.hpp"
 #include <filesystem>
 
 namespace driver
@@ -613,10 +614,10 @@ void runCodegen(Build& build)
       text += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
     if (brokenAsm && std::to_string(k) == brokenAsm)
       text += "\nmodule asm \"kpp_no_such_instruction\"\n";
-    // A module whose text (and optimisation level) did not change keeps its object file.
-    uint64_t h = 1469598103934665603ull;
-    for (unsigned char c : text)
-      h = (h ^ c) * 1099511628211ull;
+    // A module whose text (and optimisation level) did not change keeps its object file. The text is hashed sixteen
+    // bytes a step (NameHash): FNV-1a a byte at a time took 1.37 s of CPU over the game's 32 Linux debug modules
+    // (1,324 MB, one thread), NameHash 0.32 s (2026-11-29). What follows it is a few bytes: FNV.
+    uint64_t h = NameHash::hash(text.data(), text.size());
     for (const char* c = level; *c; ++c)
       h = (h ^ (unsigned char)*c) * 1099511628211ull;
     for (unsigned char c : options.clangFlags)

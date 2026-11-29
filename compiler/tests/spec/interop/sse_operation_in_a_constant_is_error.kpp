@@ -1,0 +1,19 @@
+// spec: no _mm_ operation runs at compile time (design.md "Compile-time evaluation": the code generator builds them, they have no kpp body), so a constexpr variable made by one is no constant and says which call stopped it, as in C++, whose intrinsics (MSVC's, clang 19's) are not constexpr; a brace list's vector is (sse_vector_constants)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_operation_in_a_constant_is_error.kpp:9: error: the constexpr variable set is no constant: a call to _mm_set1_ps, an SSE operation, which has no body to run at compile time
+// error: sse_operation_in_a_constant_is_error.kpp:10: error: the constexpr variable sum is no constant: a call to _mm_add_ps, an SSE operation, which has no body to run at compile time
+// error: sse_operation_in_a_constant_is_error.kpp:14: error: the constexpr variable twice is no constant: a call to _mm_mul_ps, an SSE operation, which has no body to run at compile time
+extern "C" import "intrin.h";
+
+constexpr __m128 one = {1.0f, 1.0f, 1.0f, 1.0f};
+constexpr __m128 set = _mm_set1_ps(1.0f);
+constexpr __m128 sum = _mm_add_ps(one, one);
+
+constexpr __m128 doubled(__m128 v) { return _mm_mul_ps(v, __m128{2.0f, 2.0f, 2.0f, 2.0f}); }
+
+constexpr __m128 twice = doubled(one);
+
+int main()
+{
+  return 0;
+}

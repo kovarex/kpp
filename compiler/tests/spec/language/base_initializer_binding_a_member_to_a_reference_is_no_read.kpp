@@ -1,0 +1,47 @@
+// spec: a base's initializer, and the constructor delegated to, take each argument as the chosen constructor's parameter takes it, as a call does: a member bound to a reference (`Timer(this.total)` given `Timer(i64& accumulator)`) is no read of it, though the bases are initialized before the members ([class.base.init] 13, [basic.life] 7); one taken by value or by const reference is read (language/member_read_before_its_initialization_is_error)
+// found: Unreal Engine's Core (2026-11-29): FScopedABTimer() : FDurationTimer(TimerData), TimerData(0) with FDurationTimer(double& AccumulatorIn) was "the member TimerData is read before it is initialized: the bases are initialized before the members", and so ScopedTimers' FScopedDurationTimeLogger
+class Timer
+{
+public:
+  Timer(i64& accumulator) : accumulator(&accumulator) {}
+
+  void add(i64 ticks) { *this.accumulator += ticks; }
+
+private:
+  i64* accumulator = nullptr;
+};
+
+class ScopedTimer : public Timer
+{
+public:
+  ScopedTimer() : Timer(this.total), total(0) {}
+
+  i64 total;
+};
+
+class Tally
+{
+public:
+  Tally(i32& counted, i32 step) : counted(&counted), step(step) {}
+  Tally() : Tally(this.own, 3) {}
+
+  void count() { *this.counted += this.step; }
+
+  i32 own = 4;
+
+private:
+  i32* counted = nullptr;
+  i32 step = 0;
+};
+
+i32 main()
+{
+  ScopedTimer timer;
+  timer.add(15);
+  timer.add(27);
+  Tally tally;
+  tally.count();
+  tally.count();
+  std::println(timer.total, " ", tally.own);
+  return 0;
+}

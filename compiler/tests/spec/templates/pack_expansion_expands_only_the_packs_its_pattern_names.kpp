@@ -1,0 +1,58 @@
+// spec: a pack expansion expands the packs its pattern names and no other ([temp.variadic] 5), and the class's own name in a pattern is the instance, its packs whole: in `sum(pick(Tup<Ts...>{}, Is)...)` the pattern names Is, so `Tup<Ts...>` is the whole pack's in every element and the overload taking Tup<i32, f32> is chosen; `static_cast<const Holder&>(this).get<Is>()...` and `sizeof(Holder)` in a pattern name the instance Holder<Seq<0, 1>, i32, f32>, at run time and at compile time; clang prints the same
+// found converting Unreal Engine's Core: UE::Zip's element, `this.Iterators.ApplyAfter(...)` calling `static_cast<const TTupleBase&>(this).Get<Indices>()...`, typed the class as one element of its packs (TTupleBase<0, ...>), so a zipped element's type was unknown and ZipTests' 6 static assertions failed. Every pack of the expansion's length was bound to its element, one the pattern does not name too, which chose `pick` for one element's Tup<i32>, then sum(i8, i8) where C++ calls sum(i64, i64): 1 printed for 2000000000001 (a silent wrong answer)
+template <typename... Ts>
+struct Tup
+{
+};
+
+template <u32... Is>
+struct Seq
+{
+};
+
+template <typename T, u32 I>
+struct Element
+{
+  T value;
+};
+
+template <u32 I, typename T>
+const T& elementOf(const Element<T, I>& e) { return e.value; }
+
+i64 pick(Tup<i32, f32>, u32 i) { return 1000000000000 + i64(i); }
+
+template <typename T>
+i8 pick(T, u32 i) { return i8(i); }
+
+i64 sum(i8, i8) { return 1; }
+i64 sum(i64 a, i64 b) { return a + b; }
+i64 total(i64 a, i64 b) { return a * 100 + b; }
+
+template <typename S, typename... Ts>
+struct Holder;
+
+template <u32... Is, typename... Ts>
+struct Holder<Seq<Is...>, Ts...> : Element<Ts, Is>...
+{
+  template <u32 I>
+  decltype(auto) get() const { return elementOf<I>(static_cast<const Holder&>(this)); }
+
+  template <typename F>
+  decltype(auto) apply(F f) const { return f(static_cast<const Holder&>(this).get<Is>()...); }
+
+  static i64 picks() { return sum(pick(Tup<Ts...>{}, Is)...); }
+  static constexpr i64 sizes() { return total(i64(sizeof(Holder) + Is)...); }
+};
+
+int main()
+{
+  using H = Holder<Seq<0, 1>, i32, f32>;
+  H h;
+  h.Element<i32, 0>::value = 4;
+  h.Element<f32, 1>::value = 2.5f;
+  auto total = h.apply([](const auto&... xs) { return (xs + ...); });
+  static_assert(std::isSame<decltype(total), f32>);
+  static_assert(H::sizes() == 809);
+  std::println(H::picks(), " ", total, " ", H::sizes());
+  return 0;
+}

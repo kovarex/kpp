@@ -1,0 +1,8 @@
+// The declaration of report, which function_declared_in_one_file_and_defined_beside_private_names.kpp defines, and a call of it.
+extern i32 report(i32 code);
+
+i32 reportTwice(i32 code)
+{
+  i32 first = report(code);
+  return first + report(code);
+}

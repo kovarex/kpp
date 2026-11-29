@@ -1,0 +1,52 @@
+// spec: a constant template parameter declared with a constrained placeholder (`template<Small auto V>`) takes an argument whose type satisfies the concept, C<decltype(V)> ([temp.param] 4): its type is deduced from the argument as for `auto`, an argument of another type makes no candidate, a class object (C++20) is checked by its class, and a constrained pack (`template<Small auto... Vs>`) checks each element; a member template declared so is defined out of its class as written
+// found: Unreal Engine's Core (2026-11-29): UnifiedError's `template<CErrorDeclaration auto Declaration> const decltype(Declaration)::PayloadType* GetErrorContext() const;` and its definition were "a constrained placeholder (`Concept auto`) is supported for a function's parameters only yet", 2 errors
+template<typename T>
+concept Small = sizeof(T) <= 2;
+
+template<typename T>
+concept Declaration = requires { typename T::PayloadType; };
+
+struct NotFound
+{
+  using PayloadType = i64;
+
+  i32 code = 0;
+};
+
+class Error
+{
+public:
+  template<Declaration auto D>
+  decltype(D)::PayloadType contextOf() const;
+
+  i32 base = 5;
+};
+
+template<Declaration auto D>
+decltype(D)::PayloadType Error::contextOf() const
+{
+  return decltype(D)::PayloadType(D.code + this.base);
+}
+
+template<Small auto V>
+i32 twice() { return i32(V) * 2; }
+
+template<Small auto... Vs>
+i32 sum() { return (i32(Vs) + ... + 0); }
+
+template<auto V>
+constexpr bool twiceTakes = requires { twice<V>(); };
+template<auto A, auto B>
+constexpr bool sumTakes = requires { sum<A, B>(); };
+template<auto D>
+constexpr bool contextTakes = requires(const Error& e) { e.contextOf<D>(); };
+
+i32 main()
+{
+  Error error;
+  i64 context = error.contextOf<NotFound{7}>();
+  std::println(twice<u8(21)>(), " ", twiceTakes<u8(3)>, " ", twiceTakes<i16(3)>, " ", twiceTakes<i64(3)>);
+  std::println(sum<u8(1), i16(2)>(), " ", sumTakes<u8(1), i16(2)>, " ", sumTakes<u8(1), i64(2)>);
+  std::println(context, " ", contextTakes<NotFound{7}>, " ", contextTakes<7>);
+  return 0;
+}

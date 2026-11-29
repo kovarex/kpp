@@ -195,10 +195,23 @@ inline const Ty* argumentType(const Expr* e, const Ty* t, TypeTable& types)
   return t->isReference() ? t : types.lref(t);
 }
 
+// The pattern a pack's expansion `pattern...` repeats, its parentheses aside; e itself when it is no expansion.
+inline const Expr* expansionPattern(const Expr* e)
+{
+  if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && static_cast<const UnaryExpr*>(e)->postfix &&
+      P(static_cast<const UnaryExpr*>(e)->op) == P::Ellipsis && static_cast<const UnaryExpr*>(e)->operand)
+  {
+    e = static_cast<const UnaryExpr*>(e)->operand;
+    while (e->kind == NodeKind::ParenExpr && static_cast<const ParenExpr*>(e)->inner)
+      e = static_cast<const ParenExpr*>(e)->inner;
+  }
+  return e;
+}
+
 // The type a brace list `{a, b, c}` presents to overload resolution: the brace list type
 // (TypeTable::braceList) of the first element's type, the first of a pack's for `{args...}` (null
-// when the elements are untyped or there is no such class); for `{}`, the empty brace list. Only for ranking and deduction: the
-// expression itself stays untyped, since a brace list also initialises aggregates and calls
+// when the elements are untyped or there is no such class); for `{}`, and `{args...}` of an empty pack, the empty brace list.
+// Only for ranking and deduction: the expression itself stays untyped, since a brace list also initialises aggregates and calls
 // constructors. Each element initialises one of the list's from what it is, so when every
 // element is an lvalue the element type is an lvalue reference: a converting constructor taking
 // `T&` takes them (`implicit BoxRef(Box& b)` for `{a, b}`).
@@ -213,33 +226,55 @@ inline const Ty* braceListType(const Expr* e, Decl* initializerList, TypeTable& 
     return types.emptyBraceList(initializerList);
   if (!b->args[0])
     return nullptr;
-  // (A nested list, `{{a, b}}`, is a brace list itself.)
-  const Ty* first = b->args[0]->kind == NodeKind::BraceInitExpr ? braceListType(b->args[0], initializerList, types) : b->args[0]->ty;
-  if (!first || !first->isKnown())
-    return nullptr;
+  // (A nested list, `{{a, b}}`, is a brace list itself; an expansion of an empty pack, no element.)
+  const Expr* firstElement = nullptr;
+  const Ty* first = nullptr;
+  for (const Expr* a : b->args)
+  {
+    first = !a ? nullptr : a->kind == NodeKind::BraceInitExpr ? braceListType(a, initializerList, types) : a->ty;
+    if (!first || !first->isKnown())
+      return nullptr;
+    if (first->kind == TyKind::Pack && first->args.empty())
+      continue;
+    firstElement = a;
+    break;
+  }
+  if (!firstElement)
+    return types.emptyBraceList(initializerList);
   if (first->kind == TyKind::Pack)
   {
-    if (first->args.empty() || !first->args[0] || !first->args[0]->isKnown())
+    if (!first->args[0] || !first->args[0]->isKnown())
       return nullptr;
     first = first->args[0];
   }
   bool lvalues = types.stripRef(first)->kind != TyKind::Array;
   for (const Expr* a : b->args)
     lvalues = lvalues && a && a->ty && a->ty->kind != TyKind::Pack && isLvalueExpression(a);
-  // Each element as an argument presents it; none when one is not known or is a pack's expansion.
+  // Each element as an argument presents it, and a pack's expansion each of its elements as its pattern is one, as a call's
+  // arguments do; none when one is not known. (Until 2026-11-29 none for a pack's expansion, which overload resolution takes
+  // for elements it cannot rank yet: `requires { takesU<T>({std::declval<Args>()...}); }` held for any constructor of T.)
   std::vector<const Ty*> elements;
+  bool known = true;
   for (const Expr* a : b->args)
   {
-    const Ty* t = a && a->kind == NodeKind::BraceInitExpr ? braceListType(a, initializerList, types)
-                  : a && a->ty && a->ty->isKnown() && a->ty->kind != TyKind::Pack ? argumentType(a, a->ty, types) : nullptr;
-    if (!t)
+    if (a && a->kind != NodeKind::BraceInitExpr && a->ty && a->ty->kind == TyKind::Pack)
     {
-      elements.clear();
-      break;
+      for (const Ty* t : a->ty->args)
+        if (t && t->isKnown())
+          elements.push_back(argumentType(expansionPattern(a), t, types));
+        else
+          known = false;
+      continue;
     }
+    const Ty* t = a && a->kind == NodeKind::BraceInitExpr ? braceListType(a, initializerList, types)
+                  : a && a->ty && a->ty->isKnown() ? argumentType(a, a->ty, types) : nullptr;
+    if (!t)
+      known = false;
     elements.push_back(t);
   }
-  return types.braceList(initializerList, lvalues ? argumentType(b->args[0], first, types) : types.decay(first),
+  if (!known)
+    elements.clear();
+  return types.braceList(initializerList, lvalues ? argumentType(firstElement, first, types) : types.decay(first),
                          Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
@@ -464,6 +499,9 @@ public:
   // Whether every declaration of a name in a namespace (its scope's entries; container null: the global namespace) is one of
   // those given: a class added or removed whole whose name nothing else there declares (a forward declaration, a clash).
   bool declaredOnlyBy(const Decl* container, uint32_t symbol, const std::unordered_set<const Decl*>& decls);
+  // Whether an elaborated type specifier outside a function body names the symbol (`class Cache* getCache();`), which may
+  // declare the class (finishIndex): a class of the name taken out is a change a build from scratch decides.
+  bool namedByElaborated(uint32_t symbol) const;
   // What read a name (by symbol) or a declaration's declared type: the files of the walks that did
   // (to walk again), the declarations whose declared types did (forgotten here, with what they
   // cached, and followed: what read those types is found too); false when an instance, a class

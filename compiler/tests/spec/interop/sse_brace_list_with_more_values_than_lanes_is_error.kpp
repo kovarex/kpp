@@ -1,0 +1,38 @@
+// spec: a brace list of more values than an SSE vector has lanes is an error, as clang's "excess elements in vector initializer": kpp's __m128i has 4 lanes of int32, where MSVC's union takes 16 chars (its m128i_i8) and clang's vector 2 int64; and a lane's value narrowed to the lane's type is refused as an element's is ([dcl.init.list] 7)
+// found converting Unreal Engine's Core: MakeVectorRegisterIntConstant, expanded with MSVC's defines, fills a __m128i from 16 chars (sse_brace_list_fills_lanes_in_order has the lists that are right)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_brace_list_with_more_values_than_lanes_is_error.kpp:13: error: a brace list of 16 values for __m128i, which has 4 lanes of int32
+// error: sse_brace_list_with_more_values_than_lanes_is_error.kpp:18: error: a brace list of 5 values for __m128, which has 4 lanes of float
+// error: sse_brace_list_with_more_values_than_lanes_is_error.kpp:22: error: a brace initialization narrows
+// error: sse_brace_list_with_more_values_than_lanes_is_error.kpp:26: error: a brace list of 3 values for __m128d, which has 2 lanes of double
+extern "C" import "intrin.h";
+
+__m128i bytes(i32 x)
+{
+  return {static_cast<char>(x), static_cast<char>(x >> 8), static_cast<char>(x >> 16), static_cast<char>(x >> 24),
+          static_cast<char>(x), static_cast<char>(x >> 8), static_cast<char>(x >> 16), static_cast<char>(x >> 24),
+          static_cast<char>(x), static_cast<char>(x >> 8), static_cast<char>(x >> 16), static_cast<char>(x >> 24),
+          static_cast<char>(x), static_cast<char>(x >> 8), static_cast<char>(x >> 16), static_cast<char>(x >> 24)};
+}
+
+__m128 five(float x) { return __m128{x, x, x, x, x}; }
+
+__m128 narrowed(double d)
+{
+  __m128 v = {d, 1.0f, 2.0f, 3.0f};
+  return v;
+}
+
+__m128d three(double d) { return __m128d{d, d, d}; }
+
+int main()
+{
+  float lanes[4];
+  _mm_storeu_ps(lanes, five(1.0f));
+  _mm_storeu_ps(lanes, narrowed(2.0));
+  double pair[2];
+  _mm_storeu_pd(pair, three(3.0));
+  i32 ints[4];
+  _mm_storeu_si128((__m128i*)ints, bytes(4));
+  return 0;
+}

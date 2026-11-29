@@ -51,8 +51,8 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       // `checkArray<16>`: a constant argument, its parameter's type.
       Decl* param = i < f->templateParams.size() ? f->templateParams[i] : nullptr;
       std::optional<int64_t> v = evalConst(static_cast<Expr*>(arg));
-      if (v)
-        t = types.valueType(valueParamType(param), *v);
+      if (const Ty* of = v ? valueParamType(param, arg, typingContext(), currentArgs ? *currentArgs : none) : nullptr)
+        t = types.valueType(of, *v);
       else
       {
         // `&call<&Obj::weight>`, `&viaTyped<double, &Obj::weight>`: a function or a member as the argument, the value an
@@ -62,6 +62,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
           unsupported(e, "a constant argument the compiler could not evaluate in the address of a function template");
       }
     }
+    else if (Decl* param = f->templateParams.empty() ? nullptr : f->templateParams[std::min(i, f->templateParams.size() - 1)];
+             arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
+      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none); // `&bytes<Color::Red>`: a name the parser read as a type
     else
       t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
     if (packLast && i + 1 >= f->templateParams.size())
@@ -1006,6 +1009,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (t->kind == TyKind::Array) // (arrayTemporary makes one for a reference to an array, an aggregate's reference member and a pointer parameter: isArrayBraces)
         unsupported(e, "a temporary array (`" + types.toString(t, &symbols) + "{...}`) other than for a reference to an array or a pointer parameter");
+      if (t->kind == TyKind::Vector && c->braced)
+      {
+        // `__m128{x, y, z, w}`, `__m128{}`: the lanes (vectorFromList), as a brace list gives them.
+        Span<Expr*> values = c->args.size() == 1 && c->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(c->args[0])->args : c->args;
+        return vectorFromList(values, t, e);
+      }
       // A kpp enum's constructor (kovarex, 2026-11-11): `Dir()`, `Dir{}`, `Dir(1, 2)`, `Dir d(input);`; `Dir(2)` stays its conversion.
       if (Span<Expr*> values = c->braced && c->args.size() == 1 && c->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(c->args[0])->args : c->args;
           enumConstructs(t, values))

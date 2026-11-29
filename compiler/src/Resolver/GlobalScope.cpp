@@ -108,6 +108,11 @@ void GlobalScope::indexFile(ParsedFile& file)
     std::lock_guard lock(impl->deferredMutex);
     impl->splitDefaultFiles.push_back(&file);
   }
+  if (!file.elaboratedNames.empty())
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->elaboratedFiles.push_back(&file);
+  }
 }
 
 void GlobalScope::finishIndex()
@@ -237,6 +242,19 @@ void GlobalScope::finishIndex()
   });
   for (Scope* s : withUsings)
     impl->ensureUsing(s, 0);
+  // `class Cache* getCache();` where the program declares no class Cache: the class the elaborated type specifier declares, in
+  // the namespace around the declaration ([basic.scope.pdecl] 7), which a plain `Cache` names in any file (the definition
+  // `Cache* getCache()` the same function). Here, in declaration order, with every name indexed and the using directives
+  // resolved, so that a class declared anywhere is found instead.
+  std::stable_sort(impl->elaboratedFiles.begin(), impl->elaboratedFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
+  for (ParsedFile* file : impl->elaboratedFiles)
+  {
+    FileOfLookups ofFile(file);
+    Impl::TokenScope tokenScope(file->tokens, file->text);
+    for (const ParsedFile::ElaboratedName& e : file->elaboratedNames)
+      impl->declareElaborated(*file, e);
+  }
+  impl->elaboratedFiles.clear();
   impl->breakBaseCycles(seen);
   // Deduction guides, by the class template each names: a function (template) of the guide's
   // parameters returning the class it gives, for class template argument deduction to try.
@@ -3486,6 +3504,8 @@ bool GlobalScope::declaredOnlyBy(const Decl* container, uint32_t symbol, const s
       return false;
   return true;
 }
+
+bool GlobalScope::namedByElaborated(uint32_t symbol) const { return impl->elaboratedSymbols.count(symbol) != 0; }
 
 std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const Decl*>& decls)
 {

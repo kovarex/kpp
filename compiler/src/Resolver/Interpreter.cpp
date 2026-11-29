@@ -625,7 +625,9 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
     }
     case TyKind::MemberPointer:
       return v->isMemberPointer() ? std::optional<ConstValue>(ConstValue::address(u, *v->target, ConstValue::Kind::MemberPointer)) : std::nullopt;
-    case TyKind::Function: case TyKind::Void: case TyKind::Vector:
+    case TyKind::Vector: // an SSE vector of this type (constVectorFrom's)
+      return constIsObjectOf(*v, u) ? v : std::nullopt;
+    case TyKind::Function: case TyKind::Void:
       return std::nullopt;
     case TyKind::Pointer: case TyKind::Nullptr:
       return constPointerTo(*v, u);
@@ -841,6 +843,18 @@ auto GlobalScope::Impl::constNamedReturns() -> std::unordered_map<const Stmt*, V
   return candidates;
 }
 
+auto GlobalScope::Impl::constClassSizes() -> std::unordered_map<const Ty*, int64_t>&
+{
+  static thread_local std::unordered_map<const Ty*, int64_t> sizes;
+  return sizes;
+}
+
+auto GlobalScope::Impl::constClassAligns() -> std::unordered_map<const Ty*, int64_t>&
+{
+  static thread_local std::unordered_map<const Ty*, int64_t> aligns;
+  return aligns;
+}
+
 auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
   if (!e || depth > 512)
@@ -1018,6 +1032,19 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         if (!noValue && !constArguments(f->args, ctx, depth, values))
           return std::nullopt;
         return constEnumConstruct(t, values, depth + 1);
+      }
+      if (t && types.unqualified(t)->kind == TyKind::Vector)
+      {
+        // `__m128{x, y, z, w}`, `__m128{}`: the lanes, the rest zero (constVectorFrom); `__m128(v)` of a vector of the
+        // type, that vector (a scalar's, a splat or a reinterpretation at run time, is no constant).
+        bool list = f->braced || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr);
+        Span<Expr*> values = f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(f->args[0])->args : f->args;
+        std::vector<ConstValue> given;
+        if (!constArguments(values, ctx, depth, given))
+          return std::nullopt;
+        if (!list && (given.size() != 1 || !constIsObjectOf(given[0], types.unqualified(t))))
+          return std::nullopt;
+        return constVectorFrom(t, given, depth + 1);
       }
       if (noValue)
         return constConverted(ConstValue::integer(0), t); // `int()`, `T{}`: zero
@@ -1783,6 +1810,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
           q.type = bound->args[k];
     TypeContext ectx = ctx;
     ectx.subst = one.empty() ? nullptr : &one;
+    ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst; // (the class's own name in the pattern: its packs whole)
     size_t mark = ctx.env ? ctx.env->size() : 0;
     const Ty* elementType = nullptr;
     for (size_t i : valuePacks)
@@ -2087,6 +2115,10 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     {
       Expr* a = !expansions && i < c->args.size() ? c->args[i] : nullptr;
       const Ty* argTy = a && !boundWithoutDecl(a) ? typeOfSignatureExpression(a, actx) : nullptr;
+      // (A brace list as the walk deduces from it, each element's type: `count({'a', 'b'})` of a `const C (&)[N]` is C char,
+      // N 2, [temp.deduct.call] 1; until 2026-11-29 it deduced nothing here, so the call was no constant.)
+      if (a && a->kind == NodeKind::BraceInitExpr)
+        argTy = braceListType(a, initializerListDecl(), types);
       if ((!argTy || !argTy->isKnown() || types.isDependent(argTy)) && values[i].type && !values[i].type->isBraceList())
         argTy = values[i].type;
       // A lambda written as the argument: its closure's type, as the walk typed it (typing it again
@@ -2412,7 +2444,12 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       return constEnumConstruct(made, values, depth + 1);
     }
   if (!d)
+  {
+    // (an SSE operation a C header leaves to the compiler: the walk leaves its name undeclared, the code generator's)
+    if (callee->name.parts.size() == 1 && callee->name.parts[0].symbol != UINT32_MAX)
+      return constSseOperation(symbols.name(callee->name.parts[0].symbol));
     return std::nullopt;
+  }
   if (d->kind == NodeKind::ClassDecl && c->args.empty())
   {
     // `is_optional<T>()`: a zero-arg constructor of a type-trait struct used as bool.
@@ -2563,6 +2600,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       bound.pairs.push_back({f->templateParams[0], e});
     return constIntrinsic(which, f, values, &bound, depth);
   }
+  // An SSE operation is the code generator's by its name, whatever body a C header gives it (clang's inline ones).
+  if (((f->file && f->file->isImported) || (f->flags & DF_ExternC)) && !f->name.empty() && symbols.name(functionSymbol(f->name)).starts_with("_mm_"))
+    return constSseOperation(symbols.name(functionSymbol(f->name)));
   if (FunctionDecl* def = constDefinition(f); !def || !constRunnableBody(def->body))
     return constNoBody(f);
   std::vector<ConstValue> values;
@@ -3109,6 +3149,15 @@ auto GlobalScope::Impl::constPlaceMember(const Ty* t, uint32_t symbol, size_t ar
     if (!found || bool(c->flags & DF_Const) != writable)
       found = c;
   return found;
+}
+
+auto GlobalScope::Impl::constSseOperation(std::string_view name) -> std::optional<ConstValue>
+{
+  // `_mm_set1_ps(1.0f)`: the code generator builds an SSE operation by its name (SseBuiltins), so none runs at compile
+  // time (design.md "Compile-time evaluation"), as C++'s intrinsics are not constexpr (MSVC's, clang 19's).
+  if (constWhy().empty() && name.starts_with("_mm_"))
+    constWhy() = "a call to " + std::string(name) + ", an SSE operation, which has no body to run at compile time";
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::constNoBody(FunctionDecl* f) -> std::optional<ConstValue>
@@ -4206,6 +4255,8 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
     return constEnumConstruct(t, {}, depth + 1); // a kpp enum's default constructor makes it (kovarex, 2026-11-11), never the zero
   if (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer)
     return zero ? constConverted(ConstValue::integer(0), t) : std::optional<ConstValue>(ConstValue::unset(t));
+  if (t->kind == TyKind::Vector)
+    return zero ? constVectorFrom(t, {}, depth + 1) : std::optional<ConstValue>(ConstValue::unset(t)); // `__m128{}`: its lanes zero
   if (t->kind == TyKind::Array)
   {
     if (t->count == 0)
@@ -4742,6 +4793,14 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
       return converted(*value);
     return constConvertTo(value, u, depth);
   }
+  if (u && u->kind == TyKind::Vector && init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->designators.empty())
+  {
+    // `__m128 v = {x, y};`, `return {x};`: the lanes, the rest zero (constVectorFrom).
+    std::vector<ConstValue> given;
+    if (!constArguments(static_cast<BraceInitExpr*>(init)->args, ctx, depth, given))
+      return std::nullopt;
+    return constVectorFrom(u, given, depth + 1);
+  }
   std::optional<ConstValue> v = constInitValue(init, ctx, depth, u);
   if (v && u && v->isObject() && v->type && !v->type->isBraceList() && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class &&
       (u->isArithmetic() || u->kind == TyKind::Enum || u->kind == TyKind::Pointer))
@@ -5260,6 +5319,15 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     if (Expr* a = (*written)[i]; a && a->ty && a->ty->isKnown() && !types.isDependent(a->ty) && !mentionsUnknown(a->ty) && !constIsExpansion(a) &&
                                  byCategory(types.unqualified(types.stripRef(a->ty))))
       typed[i] = argumentType(a, a->ty, types);
+    else if (a && a->kind == NodeKind::BraceInitExpr)
+    {
+      // A brace list as codegen presents it, each element's type (braceListType): the value's type is its first element's
+      // alone, which overload resolution takes for elements it cannot rank yet, so `Set({'a', 'b'})` chose Set(InitData),
+      // InitData an aggregate of two u64, over `template<typename C, i32 N> Set(const C (&chars)[N])` at compile time only
+      // (until 2026-11-29: a silent wrong answer, Unreal's FAsciiSet).
+      if (const Ty* list = braceListType(a, initializerListDecl(), types))
+        typed[i] = list;
+    }
   // (Else by the categories constArguments gave: `new (node) E(forward<Args>(args)...)`, Map's node.)
   if (!typedWritten && categories && categories->size() == args.size())
     for (size_t i = 0; i < typed.size(); ++i)
@@ -5307,6 +5375,12 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     ctor = chooseConstructor(t, all, nullptr, &inheritedFrom, implicitOnly, &ambiguous);
     chosenTypes = all;
   }
+  // A value of a class derived from t that no constructor t declares takes as well as its implicit copy or move
+  // constructor does (chooseConstructor's null): its t part, a copy (slicing), as codegen copies it (until 2026-11-29 no
+  // constant where a class declares constructors).
+  if (!ctor && !ambiguous && !inheritedFrom && args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList())
+    if (std::optional<std::vector<size_t>> base = constBasePath(args[0].type, t, depth + 1); base && !base->empty())
+      return constPart(args[0], *base);
   if (!ctor && !ambiguous && !inheritedFrom && memberwiseBesideConstructors(layout->decl) && !args.empty() &&
       memberwiseTakes(t, layout->decl, chosenTypes))
     return memberwise(); // a struct's members take what no constructor it declares does (design.md 30)
@@ -5408,6 +5482,8 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
     }
     return ConstValue::object(u->count ? u : types.array(u->inner, uint32_t(count)), std::move(parts));
   }
+  if (u->kind == TyKind::Vector)
+    return constVectorFrom(u, elements, depth + 1); // `return {x, y};` of an SSE vector: its lanes, the rest zero
   if (elements.empty())
     return constEmpty(u, true, depth + 1); // `{}`: value-initialized
   if (u->kind == TyKind::Class)
@@ -5422,6 +5498,24 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
                           categories && categories->size() == elements.size() ? categories : nullptr);
   }
   return elements.size() == 1 && !constIsBraceList(elements[0]) ? constAsDeclared(elements[0], t) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constVectorFrom(const Ty* u, const std::vector<ConstValue>& values, int depth) -> std::optional<ConstValue>
+{
+  u = types.unqualified(types.stripRef(u));
+  if (values.size() == 1 && constIsObjectOf(values[0], u))
+    return values[0]; // `__m128 b{a}`: a copy
+  if (u->kind != TyKind::Vector || !u->inner || values.size() > u->count || depth > maxNestedLevels)
+    return std::nullopt;
+  std::vector<ConstValue> lanes;
+  for (size_t i = 0; i < u->count; ++i)
+  {
+    std::optional<ConstValue> lane = i < values.size() ? constConvertTo(values[i], u->inner, depth + 1) : constConverted(ConstValue::integer(0), u->inner);
+    if (!lane || !lane->isScalar())
+      return std::nullopt;
+    lanes.push_back(*lane);
+  }
+  return ConstValue::object(u, std::move(lanes));
 }
 
 auto GlobalScope::Impl::constInitializerList(const Ty* u, const std::vector<ConstValue>& elements, int depth) -> std::optional<ConstValue>
@@ -7285,6 +7379,8 @@ auto GlobalScope::Impl::constRawObject(const Ty* t, bool zero, int depth) -> std
     return std::nullopt;
   if (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer)
     return zero ? constConverted(ConstValue::integer(0), t) : std::optional<ConstValue>(ConstValue::unset(t));
+  if (t->kind == TyKind::Vector)
+    return zero ? constVectorFrom(t, {}, depth + 1) : std::optional<ConstValue>(ConstValue::unset(t));
   if (t->kind == TyKind::Array)
   {
     if (t->count == 0)

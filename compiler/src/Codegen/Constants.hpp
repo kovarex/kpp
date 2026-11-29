@@ -14,8 +14,10 @@
     // `(Name)` where Name is a type: a C-style cast the parser could not tell from a parenthesis.
     bool isParenthesizedTypeName(Expr* e);
 
-    // The type of a constant template parameter's values (`int N`), int when not written.
-    const Ty* valueParamType(Decl* param);
+    // The type of a constant template parameter's values (`int N`), int when not written. A placeholder's (`auto V`,
+    // `const auto V`, `Integral auto V`) is the type of arg, read in context under args, as an instantiation takes it
+    // (GlobalScope::templateArgumentIn); null when that is not known.
+    const Ty* valueParamType(Decl* param, Node* arg, Decl* context, const TemplateArgs& args);
 
     // The arguments of a variable template's use (`canBuild<String, const char*>`): the written
     // ones, read where the use is written (a function, or another variable template's

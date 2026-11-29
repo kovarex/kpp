@@ -795,12 +795,21 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
             AllowArgumentsByType byType(true);
             own = chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguousOwn);
           }
-          // (a constructor of its own that takes the derived object as itself, a template's say, takes it however derived)
-          if (own && !(own->templateParams.empty() && own->params.size() >= 1 && selfParameter(own->params[0], static_cast<ClassDecl*>(def))))
+          // (a constructor of its own that takes the derived object as itself, a template's say, takes it however derived;
+          // one that takes it by a user-defined conversion loses to the copy or move constructor, whose derived-to-base
+          // binding is a standard conversion ([over.ics.rank] 2.1), so the base must be public: until 2026-11-29 Unreal's
+          // FCbFieldView, whose `FCbFieldView(const FCbValue&)` takes an FCbValue made from a `const FCbFieldView&`, was
+          // constructible from an FCbObjectView, its derived class through a protected base)
+          bool selfOwn = own && own->templateParams.empty() && own->params.size() >= 1 && selfParameter(own->params[0], static_cast<ClassDecl*>(def));
+          bool byUserConversion = false;
+          if (own && !selfOwn && own->templateParams.empty() && !own->params.empty())
+            if (const Ty* p = declaredTypeOf(own->params[0], s.pairs.empty() ? nullptr : &s, 0); p && p->isKnown() && !types.isDependent(p))
+              byUserConversion = conversionRank(args[0], p) >= 4;
+          if (own && !selfOwn && !byUserConversion)
             return true;
           if (!*reached)
             return false;
-          if (own)
+          if (own && !byUserConversion)
             return true;
           return constructibleFromSelf(t, args[0]->kind != TyKind::LRef && !types.stripRef(args[0])->isConst, TraitForm::Plain);
         }
@@ -901,6 +910,43 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   }
   if (name == "isDefaultConstructible")
     return one() ? traitValue("isConstructible", {one()}) : std::nullopt;
+  // std::is_aggregate_v ([dcl.init.aggr] 1, C++20): an array, or a class or union with no constructor declared or inherited
+  // (`using Base::Base;`), no private or protected data member, no virtual function of its own or of a base and no private
+  // or protected base (kpp has no virtual one); cv-qualifiers aside. A closure and a typed union are none. A struct with
+  // constructors is none, though it keeps its member-wise construction (design.md 30): C++'s answer, which converted code asks
+  // (Unreal Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`).
+  if (name == "isAggregate")
+  {
+    const Ty* t = one();
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+    const Ty* u = types.unqualified(t);
+    if (u->kind == TyKind::Array)
+      return true;
+    if (u->kind != TyKind::Class)
+      return false;
+    ClassDecl* def = classDefinition(u);
+    if (!def)
+      return std::nullopt;
+    if (def->isTypedUnion || def->isClosure)
+      return false;
+    auto hidden = [&](Access access) { return access == Access::Private || access == Access::Protected || (access == Access::Default && def->keyword == Kw::class_); };
+    for (Decl* m : membersRead(def))
+    {
+      if ((m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor)) ||
+          (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), def)))
+        return false;
+      bool data = (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+                  (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition);
+      if (data && hidden(m->access))
+        return false;
+    }
+    for (const ClassDecl::Base& b : def->bases)
+      if (b.isVirtual || hidden(b.access))
+        return false;
+    std::optional<bool> polymorphic = polymorphicClass(u);
+    return polymorphic ? std::optional<bool>(!*polymorphic) : std::nullopt;
+  }
   if (name == "isTriviallyDestructible") return one() ? triviallyDestructible(one()) : std::nullopt;
   if (name == "destructorMayThrow") return one() ? destructorMayThrowUncached(one()) : std::nullopt; // (no trait of the language: destructorMayThrow's cache)
   // (These three define a variable, which is also destroyed: a destructor of its own is no trivial
@@ -942,6 +988,20 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       if (f->kind == TyKind::Class && t->kind == TyKind::Class && f != t && !types.isDependent(f) && !types.isDependent(t) && isBaseClass(t, f))
         if (std::optional<bool> reached = publicBaseOf(f, t, 0); !reached || !*reached)
           return reached;
+    }
+    // A class's object to its own class or a base by value: the copy or move construction that declval's value chooses
+    // ([dcl.init.general] 16.6.2), none when that constructor is deleted or private: isConvertible<NotCopyable, NotCopyable>
+    // (its copy constructor deleted, which leaves it no move constructor) held until 2026-11-29, the conversion ranked as the
+    // identity whatever the constructors.
+    if (to->kind == TyKind::Class && !to->isBraceList())
+    {
+      const Ty* f = types.unqualified(types.stripRef(from));
+      const Ty* t = types.unqualified(to);
+      if (f->kind == TyKind::Class && !f->isBraceList() && (f == t || isBaseClass(t, f)))
+      {
+        bool lvalue = from->kind == TyKind::LRef;
+        return constructibleFromSelf(types.qualified(t, types.stripRef(from)->isConst, false), !lvalue, TraitForm::Plain);
+      }
     }
     return conversionRank(from, to) < NotViable;
   }
@@ -1045,7 +1105,7 @@ auto GlobalScope::Impl::isBoolTraitName(uint32_t symbol) -> bool
          n == "isTriviallyMoveConstructible" || n == "isMoveAssignable" || n == "isCopyAssignable" || n == "isNothrowMoveAssignable" ||
          n == "isTriviallyMoveAssignable" || n == "isMemberPointer" || n == "isMemberFunctionPointer" || n == "isMemberObjectPointer" ||
          n == "isInvocable" || n == "isInvocableR" || n == "isLvalueReference" || n == "isRvalueReference" || n == "isVolatile" ||
-         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible";
+         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate";
 }
 
 auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
@@ -1287,7 +1347,8 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(types.unqualified(of)) : Subst{};
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty())
+    // (a friend declaration, `friend Minimal& Minimal::operator=(const Name&);`, declares no member)
+    if (m->kind != NodeKind::FunctionDecl || !m->templateParams.empty() || (m->flags & DF_Friend))
       continue;
     auto* f = static_cast<FunctionDecl*>(m);
     // (until 2026-11-22 the last one declared of each kind, whatever its constraint: TOptional<FText>'s deleted

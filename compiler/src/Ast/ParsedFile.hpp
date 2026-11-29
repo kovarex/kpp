@@ -77,6 +77,16 @@ struct ParsedFile
   // Declarations that hold only some of a function's default arguments: a default before a parameter
   // without one, or any on an out-of-line definition (GlobalScope::mergeDefaultArguments).
   std::vector<FunctionDecl*> splitDefaults;
+  // `class Cache* getCache();`, `Box<class Tag>`, outside a function body: an elaborated type specifier of one name, with the
+  // declaration it is written in (the parser's currentParent) and its key. Where lookup finds no class of the name it
+  // declares one, in the namespace around the declaration ([basic.scope.pdecl] 7; GlobalScope::finishIndex).
+  struct ElaboratedName
+  {
+    NamedType* type;
+    Decl* where;
+    Kw keyword;
+  };
+  std::vector<ElaboratedName> elaboratedNames;
   // `template struct Registry<int>;`: the class an explicit instantiation names, with the
   // declaration it is written in. It declares nothing; the class's static data members are built
   // at startup (GlobalScope::explicitInstantiationsOf).

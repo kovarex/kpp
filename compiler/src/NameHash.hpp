@@ -3,9 +3,10 @@
 // hash of a string takes it a byte at a time (MSVC's FNV-1a), and codegen's keys are long, readable names
 // (`@"FlatMap<...>::operator()(...)"`, hundreds of bytes). It was 6.6% of the front end's and codegen's time on
 // one thread, 15% of module assembly's (docs/codegen-speed.md, section 8).
-// NameHash takes sixteen bytes a step with one 64 x 64 -> 128 bit multiplication. Its value is this process's
-// own: it orders nothing that is written and places no function in a module (those keep std::hash and FNV,
-// whose values the output depends on).
+// NameHash takes sixteen bytes a step with one 64 x 64 -> 128 bit multiplication. Its value orders nothing that
+// is written and places no function in a module (those keep std::hash and FNV, whose values the output depends
+// on). The driver's hash files hold it (unchangedObject: a module text's hash), so a change to it builds every
+// object once more.
 #include <cstdint>
 #include <cstring>
 #include <functional>

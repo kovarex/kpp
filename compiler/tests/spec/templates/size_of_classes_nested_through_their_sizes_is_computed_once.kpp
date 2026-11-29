@@ -1,0 +1,52 @@
+// spec: the sizes and alignments of classes nested in one another's layouts, each also a template argument of its own member's base (`CompatibleBytes<T> : AlignedBytes<sizeof(T), alignof(T)>`, as Unreal's TTypeCompatibleBytes is), are each computed once in an evaluation: `sizeof(T) > 0` holds in a requires clause 16 levels down, at once; clang prints the same
+// found converting Unreal Engine's Core: a class's layout was computed again for each sizeof and alignof of each class around it, three to four times the work with each level (8 levels: 0.5 s; 10: 7 s; 16: "the requires clause of sized cannot be evaluated"), and kpp's check of Core on 4 threads ran more than 80 minutes without ending (148 s with each layout computed once)
+template<usize Size, usize Align>
+struct AlignedBytes
+{
+  alignas(Align) u8 pad[Size];
+};
+
+template<typename T>
+struct CompatibleBytes : AlignedBytes<sizeof(T), alignof(T)>
+{
+};
+
+template<typename T>
+struct Node
+{
+  CompatibleBytes<T> held;
+  T other;
+  i32 count = 0;
+};
+
+template<typename T>
+  requires(sizeof(T) > 0)
+i32 sized(T* p)
+{
+  return p ? 2 : 1;
+}
+
+using Level0 = i32;
+using Level1 = Node<Level0>;
+using Level2 = Node<Level1>;
+using Level3 = Node<Level2>;
+using Level4 = Node<Level3>;
+using Level5 = Node<Level4>;
+using Level6 = Node<Level5>;
+using Level7 = Node<Level6>;
+using Level8 = Node<Level7>;
+using Level9 = Node<Level8>;
+using Level10 = Node<Level9>;
+using Level11 = Node<Level10>;
+using Level12 = Node<Level11>;
+using Level13 = Node<Level12>;
+using Level14 = Node<Level13>;
+using Level15 = Node<Level14>;
+using Level16 = Node<Level15>;
+
+int main()
+{
+  Level16* deep = nullptr;
+  std::println(sized(deep), " ", sizeof(Level16), " ", alignof(Level16));
+  return 0;
+}

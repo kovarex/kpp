@@ -1,0 +1,53 @@
+// spec: a constexpr local of a class type without an initializer, made by its default constructor (`constexpr FieldView() = default;` and its members' default member initializers, or a constructor's initializers), is a constant that static assertions and constant expressions read, as one at namespace scope is, in a function template too; clang prints the same
+// found converting Unreal Engine's Core: CompactBinaryTest's `constexpr FCbFieldView DefaultField;` and `static_assert(!DefaultField.HasName(), "Error in HasName()")` was "a static assertion whose condition the compiler cannot evaluate yet" (4 of them): a function's local without an initializer was no constant
+enum class FieldError : u8
+{
+  None,
+  TypeError,
+};
+
+class FieldView
+{
+public:
+  constexpr FieldView() = default;
+
+  constexpr bool hasName() const { return this.flags != 0; }
+  constexpr bool hasError() const { return this.error != FieldError::None; }
+  constexpr FieldError getError() const { return this.error; }
+  constexpr i32 size() const { return this.nameLength + 1; }
+
+private:
+  u8 flags = 0;
+  FieldError error = FieldError::None;
+  i32 nameLength = 0;
+};
+
+class Counted
+{
+public:
+  constexpr Counted() : count(3) {}
+
+  i32 count = 0;
+};
+
+template<typename T>
+i32 sizeOfDefault()
+{
+  constexpr T made;
+  static_assert(made.size() == 1);
+  return made.size();
+}
+
+int main()
+{
+  constexpr FieldView field;
+  static_assert(!field.hasName(), "Error in hasName()");
+  static_assert(!field.hasError(), "Error in hasError()");
+  static_assert(field.getError() == FieldError::None, "Error in getError()");
+  constexpr Counted counted;
+  static_assert(counted.count == 3);
+  constexpr i32 size = field.size() + 1;
+  i32 sizes[size] = {};
+  std::println(sizeOfDefault<FieldView>(), " ", counted.count, " ", std::size(sizes));
+  return 0;
+}

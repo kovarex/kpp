@@ -332,6 +332,25 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       }
       return allZero ? std::string("zeroinitializer") : out + "]";
     }
+    case TyKind::Vector:
+    {
+      // An SSE vector's lanes (the interpreter's constVectorFrom): `<4 x float> <float 1.0, ...>`.
+      if (unset)
+        return std::string("zeroinitializer");
+      if (v.kind != ConstValue::Kind::Object || !v.parts || !t->inner || v.parts->size() != t->count)
+        return std::nullopt;
+      std::string lane = llType(t->inner, at), out = "<";
+      bool allZero = true;
+      for (size_t i = 0; i < v.parts->size(); ++i)
+      {
+        std::optional<std::string> e = constantText((*v.parts)[i], t->inner, at, depth + 1);
+        if (!e)
+          return std::nullopt;
+        allZero = allZero && zeroText(*e);
+        out += (i ? ", " : "") + lane + " " + *e;
+      }
+      return allZero ? std::string("zeroinitializer") : out + ">";
+    }
     case TyKind::Class:
       return classConstant(v, t, at, depth);
     default:

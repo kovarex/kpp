@@ -1,0 +1,45 @@
+// spec: a function template whose defaulted constant parameter's type names a member through decltype (`decltype(std::declval<H>().pimpl)* = nullptr`) is no candidate for an argument without that member ([temp.deduct] 8), in an instance of another template as anywhere: the parameter's type is typed under the arguments of the parameters before it, never under its own default, whose value the parameter's generic type made; clang prints the same
+// found converting Unreal Engine's Core: FTaskBase::AddPrerequisites, called in TTask::Launch with a TArray of events, was "ambiguous" between the overload for a task handle (`decltype(std::declval<HigherLevelTaskType>().Pimpl)* = nullptr`) and the one for a collection (1 error): the default's value had the type a walk had left on the decltype, which was dependent, so the parameter's type, typed under that value too, was the generic walk's and formed for any argument. A derived class's call took the handle overload over the base's non-template one (a silent wrong answer).
+struct Handle
+{
+  i32* pimpl = nullptr;
+};
+
+template<typename T> struct Array
+{
+  T* data = nullptr;
+  T* begin() const { return this.data; }
+};
+
+struct Base
+{
+  i32 v = 0;
+};
+
+struct Derived : Base
+{
+};
+
+struct Task
+{
+  i32 add(Base&) { return 0; }
+
+  template<typename H, decltype(std::declval<H>().pimpl)* = nullptr>
+  i32 add(const H&) { return 1; }
+
+  template<typename C, decltype(std::declval<C>().begin())* = nullptr>
+  i32 add(const C&) { return 2; }
+};
+
+template<typename C> i32 launch(Task& task, C&& c) { return task.add(std::forward<C>(c)); }
+
+int main()
+{
+  Task task;
+  Derived derived;
+  Handle handle;
+  Array<Handle> handles;
+  std::println(launch(task, derived), " ", launch(task, handle), " ", launch(task, handles));
+  std::println(task.add(derived), " ", task.add(handle), " ", task.add(handles));
+  return 0;
+}

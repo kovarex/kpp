@@ -84,12 +84,20 @@ auto codegen::Emitter::argTypesOf(Span<Expr*> args) -> std::vector<const Ty*>
           out.push_back(argumentType(a, element, types));
         continue;
       }
-      // `values[I]...` over a template parameter pack: the pattern's type, once per element.
+      // `values[I]...`, `get<Is>(tuple)...` over a template parameter pack: each element's own type, as the walk typed the
+      // expansion for this instantiation, else as the pattern is typed for each element (forEachPackElement, as a call's
+      // arguments are). Until 2026-11-29 the pattern's type once per element, which is the type of the walk's last element:
+      // `Mixed(std::get<Is>(t)...)` of a Tuple<i32, f64> took Mixed(f64, f64) over Mixed(i32, f64) (a silent wrong answer:
+      // 2 where C++ has 1), and of `"abc", 2` String(ContainerSize, char), which the code generator then refused.
       if (Decl* valuePack = !param && currentArgs ? typePackIn(pattern) : nullptr)
         if (const Ty* bound = boundPack(valuePack); bound && bound->kind == TyKind::Pack)
         {
-          for (size_t i = 0; i < bound->args.size(); ++i)
-            out.push_back(argumentType(pattern, pattern->ty, types));
+          if (a->ty && a->ty->kind == TyKind::Pack && a->ty->args.size() == bound->args.size() &&
+              std::all_of(a->ty->args.begin(), a->ty->args.end(), [&](const Ty* e) { return e && e->isKnown() && !types.isDependent(e); }))
+            for (const Ty* element : a->ty->args)
+              out.push_back(argumentType(pattern, element, types));
+          else
+            forEachPackElement(pattern, a, [&](size_t) { out.push_back(pattern->ty ? argumentType(pattern, pattern->ty, types) : nullptr); });
           continue;
         }
     }
@@ -1266,6 +1274,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
         storeZero(ft, fieldAddr, at); // (what the values leave out)
         initializeArrayElements(fieldAddr, ft, init->args, at);
       }
+      else if (ft->kind == TyKind::Vector && init->braced)
+        store(vectorFromList(init->args, ft, at), fieldAddr, ft, at); // `v{x}`: the lanes, the rest zero
       else if (values == 1)
         forEachExpanded(init->args, at, [&](Expr* one)
         {
@@ -3544,6 +3554,12 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
   // A direct-list-initialization's (`float x{object};`, not a copy-initialization) takes an explicit conversion
   // function to t too, as a direct-initialization does ([over.match.conv] 1.1; until 2026-11-08 only the implicit ones).
   bool directList = false;
+  if (init && init->kind == NodeKind::BraceInitExpr && t->kind == TyKind::Vector && static_cast<BraceInitExpr*>(init)->designators.empty())
+  {
+    // `__m128 v = {x};`, `__m128 v{x, y};`: the lanes (vectorFromList), not one value as the vector.
+    store(vectorFromList(static_cast<BraceInitExpr*>(init)->args, t, at), addr, t, at);
+    return;
+  }
   if (init && init->kind == NodeKind::BraceInitExpr && !isClass(t) && t->kind != TyKind::Array)
     if (auto* list = static_cast<BraceInitExpr*>(init); list->args.size() == 1 && list->designators.empty() &&
                                                         list->args[0]->kind != NodeKind::BraceInitExpr)
@@ -3883,7 +3899,7 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
   noteLayout(key);
   if (auto it = bitwiseRelocation.find(key); it != bitwiseRelocation.end())
     return it->second;
-  bitwiseRelocation[key] = true; // (a member pointing back at its class is no member by value)
+  bitwiseRelocation[key] = true; // (a guard: no class holds itself by value, and a reference member is not followed)
   ClassDecl* c = classDef(key->decl, at);
   bool bitwise = !c->isTypedUnion;
   if (bitwise)
@@ -3904,8 +3920,12 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
   {
     const StructInfo& info = structFor(key, at);
     std::vector<const Ty*> fields = info.fieldTypes;
+    // A reference member is an address, whatever it refers to. Followed as a member by value until 2026-11-29, it led
+    // back to a class whose answer was still being worked out, taken as true: whichever class an emitter was asked about
+    // first decided the others' answers, and a class holding a member with a copy constructor of its own was copied
+    // bitwise (spec classes/implicit_copy_with_a_reference_cycle; the game's IR changed from one build to the next).
     for (const Ty* f : fields)
-      if (!relocatesBitwise(f, at, depth + 1))
+      if (!f->isReference() && !relocatesBitwise(f, at, depth + 1))
         bitwise = false;
   }
   bitwiseRelocation[key] = bitwise;
@@ -3923,7 +3943,7 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
   noteLayout(key);
   if (auto it = bitwiseAssignment.find(key); it != bitwiseAssignment.end())
     return it->second;
-  bitwiseAssignment[key] = true; // (a member pointing back at its class is no member by value)
+  bitwiseAssignment[key] = true; // (a guard: no class holds itself by value, and a reference member is not followed)
   ClassDecl* c = classDef(key->decl, at);
   bool bitwise = !c->isTypedUnion;
   if (bitwise)
@@ -3948,7 +3968,7 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
     const StructInfo& info = structFor(key, at);
     std::vector<const Ty*> fields = info.fieldTypes;
     for (const Ty* f : fields)
-      if (!assignsBitwise(f, at, depth + 1))
+      if (!f->isReference() && !assignsBitwise(f, at, depth + 1)) // (as relocatesBitwise: a reference member is an address)
         bitwise = false;
   }
   bitwiseAssignment[key] = bitwise;

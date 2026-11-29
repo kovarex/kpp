@@ -1,0 +1,61 @@
+// spec: a friend declaration of another class's constructor, destructor, conversion function or assignment operator (`friend Minimal::Minimal(const Name&);`) declares no member of the class it is in: the class keeps its implicit copy and move constructors, its triviality and its implicit assignment, converts to nothing by it, and the friend reaches its private members; clang prints the same
+// found converting Unreal Engine's Core: FName's private `friend FMinimalName::FMinimalName(const FName& Name);` was taken for FName's copy constructor, so std::isCopyConstructible<FName> was false (TVariant's static assertion in OutputDeviceRedirector), and `FName copy(name)` called it, "Name::Minimal is used, but no definition of it was found"
+class Name;
+
+class Minimal
+{
+public:
+  Minimal(const Name& name);
+  ~Minimal() {}
+
+  implicit operator i32() const { return this.id; }
+  Minimal& operator=(const Name& name);
+
+  i32 id = 0;
+};
+
+class Name
+{
+public:
+  constexpr Name() {}
+  Name(i32 id) : id(id) {}
+
+  i32 get() const { return this.id; }
+
+private:
+  friend Minimal::Minimal(const Name& name);
+  friend Minimal::~Minimal();
+  friend Minimal::operator i32() const;
+  friend Minimal& Minimal::operator=(const Name& name);
+
+  i32 id = 0;
+};
+
+Minimal::Minimal(const Name& name) : id(name.id + 1000) {}
+
+Minimal& Minimal::operator=(const Name& name)
+{
+  this.id = name.id + 2000;
+  return this;
+}
+
+static_assert(std::isCopyConstructible<Name>, "copyable");
+static_assert(std::isMoveConstructible<Name>, "movable");
+static_assert(std::isConstructible<Name, const Name&>, "from const Name&");
+static_assert(std::isTriviallyCopyable<Name>, "trivially copyable");
+static_assert(std::isTriviallyDestructible<Name>, "trivially destructible");
+static_assert(std::isCopyAssignable<Name>, "copy assignable");
+static_assert(!std::isConvertible<Name, i32>, "no conversion to i32");
+
+i32 main()
+{
+  Name a(5);
+  Name b(a);
+  Name c = a;
+  Name d = std::move(a);
+  Minimal m(a);
+  Minimal n(b);
+  n = c;
+  std::println(b.get(), " ", c.get(), " ", d.get(), " ", m.id, " ", i32(n));
+  return 0;
+}

@@ -574,7 +574,10 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       for (char ch : cast)
         if (!(isalnum((unsigned char)ch) || ch == '_' || ch == ' '))
           word = false;
-      if (word && cast.find(' ') == std::string::npos)
+      // (not a parenthesised constant: winbase.h's `#define WAIT_OBJECT_0 ((STATUS_WAIT_0 ) + 0 )` is no cast, its type
+      // the sum's; until kpp 0.2.1831 the constant's name as a type read as the constant's type)
+      bool constant = candidates.count(cast) && !typeWords.count(cast) && !typedefs.count(cast);
+      if (word && cast.find(' ') == std::string::npos && !constant)
         type = cast;
     }
     else if (quotes == 2)
@@ -1296,7 +1299,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 15\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 16\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

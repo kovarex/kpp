@@ -1,0 +1,56 @@
+// spec: a member of a base that a class template's arguments give (`template<typename P> class Direct : public P`, a base of `P::Extras`, a base of the instance a class derives from), named on the implicit object through a base's name (`P::get()`, `Super::get()` with `using Super = Mid<P>;`, `super::get()`, a data member `Super::x`), is const in a const member function and takes the overload *this's const-ness chooses in each instance, as a written base's does (classes/implicit_this_chooses_const_overload)
+// found converting Unreal Engine's Core: TDelegate's const GetDelegateInstanceProtected calls Super::GetDelegateInstanceProtected() of TDelegateBase, a base reached through UserPolicy::FDelegateExtras: the instance's call had no object, so the const and the non-const overload were "ambiguous"; a data member read so in a const member function bound a non-const reference (a silent wrong answer)
+struct Base
+{
+  i32 get() { return 1; }
+  i32 get() const { return 2; }
+
+  i32 x = 1;
+};
+
+struct Policy
+{
+  using Extras = Base;
+};
+
+i32 which(i32&) { return 1; }
+i32 which(const i32&) { return 2; }
+
+template<typename P>
+class Mid : public P::Extras
+{
+};
+
+template<typename P>
+class Top : public Mid<P>
+{
+public:
+  using Super = Mid<P>;
+
+  i32 fromMutable() { return 100 * Super::get() + 10 * which(Super::x) + Mid<P>::get(); }
+  i32 fromConst() const { return 100 * Super::get() + 10 * which(Super::x) + Mid<P>::get(); }
+};
+
+template<typename P>
+class Direct : public P
+{
+public:
+  i32 fromMutable() { return 10 * P::get() + which(P::x) + 0 * super::get(); }
+  i32 fromConst() const { return 10 * super::get() + which(P::x); }
+};
+
+class Concrete : public Direct<Base>
+{
+public:
+  i32 fromMutable() { return 10 * Base::get() + which(Base::x); }
+  i32 fromConst() const { return 10 * Base::get() + which(Base::x); }
+};
+
+int main()
+{
+  Top<Policy> t;
+  Direct<Base> d;
+  Concrete c;
+  std::println(t.fromMutable(), " ", t.fromConst(), " ", d.fromMutable(), " ", d.fromConst(), " ", c.fromMutable(), " ", c.fromConst());
+  return 0;
+}

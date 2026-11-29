@@ -1,0 +1,30 @@
+// spec: a deduction guide's template parameter that its arguments do not deduce takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`), as a function template's does ([temp.deduct] 5), and the guide is a candidate; one whose default does not form is none
+// found beside a constructor template's defaulted parameters (templates/constraint_naming_a_defaulted_parameter_of_a_constructor_template): such a guide was never a candidate, so `G g(1)` took the constructor's G<int32, int32> where C++ has G<int, double> (a silent wrong answer)
+template<typename T, typename A = i32>
+struct G
+{
+  G(T t) : t(t) {}
+
+  T t;
+  A a;
+};
+
+template<typename T, typename U = f64> G(T) -> G<T, U>;
+
+template<typename T>
+struct H
+{
+  H(T t) : t(t) {}
+
+  T t;
+};
+
+template<typename T, typename U = typename T::Missing> H(T) -> H<U>;
+
+int main()
+{
+  G g(1);
+  H h(2);
+  std::println(sizeof(g.a), " ", sizeof(h.t));
+  return 0;
+}
