@@ -1,0 +1,4 @@
+# The library of build.kpp whose flags the harness's C build compiles implementation.c with: kpp-native, whose
+# header_only.c compiled sdf.h before its conversion (harness.cmd links none of kpp-native.lib:
+# implementation.c is its part of it).
+kpp-native

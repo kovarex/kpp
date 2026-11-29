@@ -14,7 +14,10 @@ rem It is built twice:
 rem - with the C or C++ library as the game links it today: CONVERSION\build\clib\NAME.lib, which
 rem   `kpp factorio` builds in the factorio-in-kpp checkout CONVERSION (FACTORIO_IN_KPP unless
 rem   given), clang-cl with the library's own flags (so it runs before the library's swap: after it,
-rem   build.kpp builds no NAME.lib);
+rem   build.kpp builds no NAME.lib); a header-only one the game compiles into another (sdf, in
+rem   kpp-native's header_only.c) has no .lib of its own: its c-libraries\NAME\implementation.c, that
+rem   part of the other, is compiled beside the driver with the flags of the library its clib.txt
+rem   names, and that library's .lib is not linked;
 rem - converted by kpp --convert together with the library's sources (FACTORIO\libraries\NAME),
 rem   and compiled by kpp. A C library has a directory c-libraries\NAME: it is converted by C's
 rem   rules (--c-sources), with c-libraries\NAME as the conversion's overrides (its
@@ -45,6 +48,13 @@ set CLIB=%NAME%
 if exist c-libraries\%NAME%\clib.txt for /f "usebackq eol=# delims=" %%n in ("c-libraries\%NAME%\clib.txt") do set CLIB=%%n
 set CLIBRARY=%CONVERSION%\build\clib\%CLIB%.lib
 if not exist "%CLIBRARY%" (echo %CLIBRARY% is missing: build it with `kpp factorio` in %CONVERSION%& exit /b 2)
+rem (a header-only library compiled into another: its implementation.c in place of the other's .lib)
+set CIMPL=
+set CLIBLINK="%CLIBRARY%"
+if exist c-libraries\%NAME%\implementation.c (
+  set CIMPL=c-libraries\%NAME%\implementation.c
+  set CLIBLINK=
+)
 set OUT=kpp\harness\%NAME%
 set CMODE=
 set CINC=
@@ -92,7 +102,7 @@ set /p FLAGS=<"%CONVERSION%\build\clib\%CLIB%\flags.txt"
 set FLAGS=%FLAGS:/c =%
 rem (a driver in C: the library's C++ standard flag is no C one)
 if /i "%DRIVER:~-2%"==".c" set FLAGS=%FLAGS:/std:c++20=%
-"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% %CSRCS% "%CLIBRARY%" %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
+"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% %CIMPL% %CSRCS% %CLIBLINK% %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
 rem (the C files both builds compile, as the objects the kpp build links)
 if not defined CSRCS goto :cSourcesCompiled
 mkdir %OUT%\cobj

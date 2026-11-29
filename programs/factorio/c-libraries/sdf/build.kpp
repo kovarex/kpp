@@ -1,0 +1,10 @@
+// sdf, Mikko Mononen's signed distance field generator, converted to kpp from Factorio's libraries/sdf by kpp's
+// programs/factorio/convert.cmd (C's rules, kpp --c-sources), which copies this file beside it. A scoped
+// library (design.md 16): the game writes its names sdf::sdfBuildDistanceFieldNoAlloc; its C functions keep
+// their C names. Rooted at its own directory, whose C header the game's --ext .kpp leaves out.
+void build(Project& project)
+{
+  Library& sdf = project.library("sdf");
+  sdf.version = "1.0.0"; // (sdf.h names none)
+  sdf.root(".");
+}

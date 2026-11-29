@@ -2588,6 +2588,48 @@ linux-arm64 too, where they find nothing more):
   sysroot, and clang then reads the host's x86-64 glibc headers (`bits/libc-header-start.h` not found); a
   clang that adds the sysroot was used. A Windows host has no such headers to read.
 
+**sdf converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is the first of the
+header-only C libraries the game compiled into kpp-native's header_only.c (in Factorio's C++, inside its own .cpp
+files): Mikko Mononen's signed distance field generator, which the game runs on a sprite's alpha
+(AtlasBuilder's generate_sdf: sdfBuildDistanceFieldNoAlloc at radius 8, in a margin of 8 empty pixels). A scoped
+library (interface.txt: sdf.h; the game writes `sdf::sdfBuildDistanceFieldNoAlloc`), its `c-libraries\sdf` needs
+no undefined.txt. Its three macro constants are constants of its scope; SDF_BIG, `1e+37f`, is a TODO of the report,
+as the converter takes no literal with an exponent's sign for a constant (nothing but sdf.h uses it, where its use
+is written out). Such a library has no .lib of its own, so harness.cmd now builds one with an
+`implementation.c` (header_only.c's part of it: `#define SDF_IMPLEMENTATION` and the header) beside the driver,
+with the flags of the library its clib.txt names (kpp-native), and links none of that library's .lib.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report, and the nullptr and
+unused passes find nothing (for linux-arm64 too). Its harness (`harness/sdf.c`) draws its own images with integers
+alone (each pixel's coverage counted on 8 by 8 subsamples): discs, rings, boxes, edges at an angle, triangles,
+strokes, hairlines, a sprite in the game's margin, full pixels beside empty ones (the generator's special case),
+noise, a ramp, solid images and a tile whose gradient nearly cancels, at sizes from 1 by 1 to 256 by 256. It gives
+each to the three functions, at radii from 0.5 to 64, with rows longer than the image and in place, and prints a
+hash of the output with the bytes around it and of sdfBuildDistanceFieldNoAlloc's scratch memory (each pixel's
+squared distance and nearest point). On Linux (clang 19), the C build (-O2) and the converted one, in debug and in
+release, print the same 7,709 lines. The C build runs all 240 of sdf.h's lines and every branch but two:
+`gy < 0.000f` after gy's fabsf, and malloc's failure.
+
+Nine of eleven bugs planted in the converted sdf, one at a time, make its output differ from C's:
+- the slack, the number of passes and the left neighbour's comparison;
+- the special case, the gradient's normalization and the nearest point's sign;
+- the borders and the output's scale;
+- sdf__edgedf's sqrt taken in float, which shows only in the scratch memory's hash (149 lines).
+
+The other two change a float's last bit where no byte of the output shows it: a comparison with `1.0f-a1` in
+place of `1.0-a1`, and sdfCoverageToDistanceField's sqrt in float. Factorio's C++ compiles sdf.h as C++, in
+BitmapUtil.cpp, where its two `sqrt` of a float take <cmath>'s float overload if the headers before it declare one
+(not checked here); header_only.c compiled it as C, and the conversion keeps C's double, the kpp game's.
+
+Built for Windows (`--target windows-gnu`, llvm-mingw) and for linux-arm64 (the focal sysroot), the converted sdf
+and its harness compile and link in debug and in release; neither ran. The swap is on wube/kpp-factorio's branch
+claude/project-thread-6qpo9g: libraries/sdf with build.kpp, the game's use of it, header_only.c without sdf's part
+and BitmapUtil's call qualified. On Linux the game links with it and its tests pass but for the two IPv6 ones
+(9,586 tests; none of them builds a distance field). Still to run on Windows:
+- harness.cmd sdf (its C build takes kpp-native's flags.txt, which every checkout's build writes);
+- then the unit tests and the 45 menu maps in debug and release with the swap. For sdf in c-libraries.cmd's
+  list, programs\factorio\native\header_only.c loses sdf's part, as the game's did.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);
