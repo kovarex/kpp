@@ -2671,6 +2671,70 @@ ones (none of them packs a sprite). Still to run on Windows:
   list, c-libraries.cmd and convert.cmd read its directory.txt (CLIBSRC_NAME, CLIBINC, and the converted files
   at libraries\imgui), and programs\factorio\native\header_only.c loses its part.
 
+**jc_voronoi converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is Mathias
+Westerdahl's Voronoi diagram generator 0.3, header-only, from which the game picks the connections it draws
+between a logistic network's roboports and to one about to be placed (Triangulation: of a cell's neighbors, those
+whose Voronoi regions share an edge, kept in LogisticCell's `edges` for rendering, not as game state).
+Factorio's copy is C++ (it rounds the bounds with std::floor and std::ceil), which kpp-native's jc_voronoi.cpp
+compiled with Triangulation.cpp's configuration. The conversion reads it as C (`c-libraries\jc_voronoi`):
+- defines.txt: the implementation, JCV_REAL_TYPE double, fabs and sqrt, and kppMathAtan2 for JCV_ATAN2: the
+  game's deterministic Math::atan2, which Triangulation defines for C and the library declares in a hand-written
+  file (`added\libraries\jc_voronoi\kppMathAtan2.kpp`);
+- source-edits.txt: std::floor and std::ceil written as C's floor and ceil (of a double, the same functions), and
+  the game's distance, a function-like macro, which defines.txt does not give: the larger of the two magnitudes,
+  defined before the library's Euclidean fallback;
+- undefined.txt: `__cplusplus` (the C++ build's, which jc_voronoi.h tests for its declarations' `extern "C"` and
+  for MSVC C's `inline`), and the fallback JCV_PI, a float (3.14159274f), which the conversion keeps a float: the
+  angle the edges are sorted by adds 2 * JCV_PI in float's precision.
+
+A scoped library (interface.txt: jc_voronoi.h; the game writes `jc_voronoi::jcv_diagram_generate`), its C
+functions keep C's names. Its structs keep `#pragma pack(push, 1)` as `[[packed]]` (jcv_site is 28 bytes,
+jcv_diagram 60). Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report; the
+nullptr pass writes 37 literal 0s as nullptr, and the unused pass finds nothing (for linux-arm64 too).
+
+Its harness (`harness/jc_voronoi.c`, with a copy of the game's atan2) builds the diagrams of:
+- one to three points, collinear points, squares (four points on a circle) and grids of them, staggered too, as
+  roboports are placed, at negative and at large map positions;
+- random map positions, from 5 to 5,000, clustered, transposed, with duplicates, on lines and in four clusters,
+  and a cell beside, inside and on a grid (the game's preview);
+- arbitrary doubles, points in a rectangle, outside it and on its border, and 400 small diagrams of 3 to 8 points;
+- a diagram generated again before it was freed.
+
+Each is built through jcv_diagram_generate_useralloc (its blocks filled with a pattern, their sizes logged) and
+through jcv_diagram_generate (the game's call). The harness prints the public structs' sizes and offsets, and
+for each diagram every edge (its sites' indices, its ends and its line) and every site's edges in their order
+(neighbor, ends, angle), the doubles as their bits (a hash for more than 40 points). On Linux (clang 19), the
+C++ build (-O2) and the converted one, in debug and in release, print the same 6,125 lines. The C++ build runs
+829 of jc_voronoi.h's 840 lines. The other 11 are unreachable: the edge pool, which nothing fills; a block of
+more than 16 KB; two half edges whose sites are at one point (duplicates are removed first); popping or peeking
+an empty queue.
+
+Sixteen of eighteen bugs planted in the converted jc_voronoi, one at a time, change its output or stop it (an
+assert, a crash, or a loop that the memory cap ends):
+- JCV_PI as a double, jcv_site not packed, the sort's x order, the distance as the smaller magnitude;
+- an edge's line divided by the other difference, the clipping's two rejections, which side of a half edge a
+  point is, atan2's arguments swapped, the angle's wrap at 0, the edges' sort on ties, an edge's ends not flipped;
+- a corner gap's test, the bounds' floor as ceil, the margin, the first two points' duplicate kept.
+
+The other two do not: the event queue's tie-break by `>=` (two events at one place, in the other order), and the
+parallel test's threshold in double precision (no determinant falls between float's 0.00001 and double's).
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted jc_voronoi and its harness compile and link in
+debug and in release; neither ran. kpp-native's C++ compiled for linux-arm64 with the flags kpp gives the C
+libraries (-O2; this sysroot has no C++ headers, so the host's stood in) has 19 fused multiply-adds (16 fmadd, 3
+fmsub; 16 at -O0) in the functions that place the edges: clang contracts by default (-ffp-contract=on), and
+x86-64's baseline has no FMA. kpp's build of the conversion has none (-ffp-contract=off, design.md 2), so the
+game's triangulation on arm64 now rounds as x86-64's does (it decides only which connections are drawn).
+
+The swap is on wube/kpp-factorio's branch: libraries/jc_voronoi with build.kpp, the game's use of it, kpp-native
+without jc_voronoi.cpp and include/kpp_jc_voronoi.h, src/c-imports.kpp without its import, and Triangulation's
+types and calls qualified (`jc_voronoi::jcv_point`). On Linux the game's debug build links with it, and its 9,586
+tests pass but for the two that open IPv6 sockets, which that machine has none of; the Roboport suite's 63 tests
+generate 229 diagrams and check each roboport's edges against its neighbors. Still to run on Windows:
+- harness.cmd jc_voronoi (it compiles implementation.cpp on its own, with all of kpp-native's flags);
+- the unit tests and the 45 menu maps in debug and release with the swap. For jc_voronoi in c-libraries.cmd's
+  list, programs\factorio\native loses jc_voronoi.cpp and include\kpp_jc_voronoi.h, as the game's did.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

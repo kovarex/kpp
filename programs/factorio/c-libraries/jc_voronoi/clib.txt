@@ -1,0 +1,4 @@
+# The library of build.kpp whose flags the harness's C build compiles implementation.cpp with: kpp-native, whose
+# jc_voronoi.cpp compiled jc_voronoi.h before its conversion (harness.cmd links none of kpp-native.lib:
+# implementation.cpp is its part of it).
+kpp-native
