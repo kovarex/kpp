@@ -2958,6 +2958,13 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
       continue;
     if (!holds && (!arg || !arg->isKnown() || types.isDependent(arg) || Impl::mentionsUnknown(arg)))
       continue;
+    // In a requirement's probe the name does not form, so the requirement is not satisfied ([temp.names] 8, [expr.prim.req]
+    // 2: `requires { Box<T>{}; }` is false for a T that Box's constraint refuses); until 2026-11-29 an error there too.
+    if (probing)
+    {
+      ++probeErrors;
+      return;
+    }
     std::string param(symbols.name(tp->name));
     std::string named = types.toString(shown, &symbols);
     std::string concept_name = concept_->name.empty() ? std::string("its concept") : impl.debugName(concept_->name.last().symbol);
@@ -2977,6 +2984,11 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
   for (const auto& pair : s.pairs)
     if (!holds && (!pair.type || !pair.type->isKnown() || types.isDependent(pair.type) || Impl::mentionsUnknown(pair.type)))
       return;
+  if (probing)
+  {
+    ++probeErrors; // (a requirement naming it is not satisfied, as above)
+    return;
+  }
   std::string named = types.toString(shown, &symbols);
   impl.reportCheckerError(file, t->token, holds ? named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " is not satisfied"
                                                 : named + ": the requires clause of " + impl.debugName(klass->name.last().symbol) + " cannot be evaluated");
@@ -3682,14 +3694,22 @@ auto GlobalScope::Impl::Walker::objectThisError(Expr* e) -> void
         repair(d->operand);
       }
       return;
-    case NodeKind::NewExpr: // `new (this) T`: the place is an address
-      for (Expr*& place : static_cast<NewExpr*>(e)->placement)
+    case NodeKind::NewExpr: // `new (this) T`: the place is an address, unless an operator new takes the object there (C++'s
+    {                       // `new (*this) T`, Unreal's TChunkedArray: classes/placement_new_gives_the_object_to_an_operator_new_taking_it)
+      Span<Expr*> placement = static_cast<NewExpr*>(e)->placement;
+      for (size_t i = 0; i < placement.size(); ++i)
+      {
+        Expr*& place = placement[i];
+        if (isObjectThis(place) && impl.allocationTakesAnObject(i + 1))
+          continue;
         if (!repeated(place, place->token, "this is a reference (the object): write `&this`, not `this`") && isObjectThis(place))
         {
           fail(place->token, "this is a reference (the object): write `&this`, not `this`");
           repair(place);
         }
+      }
       return;
+    }
     default:
       return;
   }
@@ -4828,6 +4848,8 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
 {
   n->allocator = nullptr;
   n->deallocator = nullptr;
+  n->allocatorArgs = {};
+  n->deallocatorArgs = {};
   n->sizedDeallocation = false;
   n->alignedAllocation = false;
   n->alignedDeallocation = false;
@@ -4928,6 +4950,7 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
     argTypes.push_back(a);
   bool ambiguous = false;
   FunctionDecl* f = nullptr;
+  std::vector<const Ty*> chosenFor = argTypes; // (the argument types f was chosen for: the aligned form's with the alignment)
   // (a placement form aligned to more than 16 bytes: the program's with its alignment after the size first, Unreal's
   // `operator new(size_t, std::align_val_t, FMemStackBase&, int32)`; the usual aligned one is not built, codegen's refusal)
   if (const Ty* alignTy = !array && !n->placement.empty() && newExtended(t) ? alignValType() : nullptr)
@@ -4939,6 +4962,7 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
     {
       f = g;
       n->alignedAllocation = true;
+      chosenFor = alignedTypes;
     }
     ambiguous = false;
   }
@@ -4955,10 +4979,30 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
     reportHere(n->token, std::string(ambiguous ? "more than one" : "no") + " global " + (array ? "operator new[]" : "operator new") + " takes (" + with + ")");
     return;
   }
+  // A template (Unreal's `template <typename T, uint32 N, typename A> void* operator new(size_t, TChunkedArray<T, N, A>&)`,
+  // which TChunkedArray's `new (this) T(item)` calls): its arguments deduced from the size and the placement arguments, as a
+  // call's are, and its instance checked; in a template's own walk, where they depend on its parameters, each instance's walk
+  // decides (classes/placement_new_gives_the_object_to_an_operator_new_taking_it)
+  Subst allocatorSubst;
   if (!f->templateParams.empty())
   {
-    reportHere(n->token, "a global operator new that is a template is not supported yet");
-    return;
+    impl.deduceCall(f, impl.declaredTypeOf(f, nullptr, 0), chosenFor, allocatorSubst);
+    impl.fillDefaultTemplateArgs(f, allocatorSubst);
+    std::vector<const Ty*> deduced;
+    for (Decl* p : f->templateParams)
+    {
+      const Ty* a = allocatorSubst.find(p);
+      if (a && a->isKnown() && types.isDependent(a))
+        return;
+      if (!a || !a->isKnown() || a->kind == TyKind::Pack)
+      {
+        reportHere(n->token, std::string("the template arguments of the global ") + (array ? "operator new[]" : "operator new") + " it calls could not be deduced");
+        return;
+      }
+      deduced.push_back(a);
+    }
+    n->allocatorArgs = Span<const Ty*>{impl.instanceArena().array(deduced.data(), deduced.size()), uint32_t(deduced.size())};
+    instantiateFunction(f, allocatorSubst, false, nullptr);
   }
   n->allocator = f;
   if (n->placement.empty())
@@ -4974,21 +5018,55 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
       all.push_back(c.decl);
   else
     all.push_back(d.decl);
+  // (f's parameter types, its instance's when it is a template)
+  std::vector<const Ty*> fParams;
+  for (Decl* p : f->params)
+  {
+    const Ty* pt = impl.declaredTypeOf(p, nullptr, 0);
+    fParams.push_back(pt && !allocatorSubst.pairs.empty() ? impl.substitute(pt, allocatorSubst) : pt);
+  }
   for (Decl* c : all)
   {
     if (!c || c->kind != NodeKind::FunctionDecl || impl.replacedAllocation(static_cast<FunctionDecl*>(c)))
       continue;
     auto* g = static_cast<FunctionDecl*>(c);
-    if (g->params.size() != f->params.size() || !g->templateParams.empty())
+    if (g->params.size() != f->params.size())
       continue;
+    Subst s;
+    std::vector<const Ty*> deduced;
+    if (!g->templateParams.empty())
+    {
+      // A template matches when the deduction of its arguments from f's parameter types gives them all, and its parameter
+      // types after the first are then f's ([temp.deduct.decl] 1, [expr.new] 24: Unreal's delegates' operator new and
+      // operator delete of a `const TWriteLockedDelegateAllocation<ThreadSafetyMode>&`).
+      const Ty* gTy = impl.declaredTypeOf(g, nullptr, 0);
+      if (!gTy || gTy->kind != TyKind::Function || gTy->args.empty())
+        continue;
+      std::vector<const Ty*> from = fParams;
+      from[0] = gTy->args[0];
+      impl.deduceCall(g, gTy, from, s);
+      impl.fillDefaultTemplateArgs(g, s);
+      for (Decl* p : g->templateParams)
+        if (const Ty* a = s.find(p); a && a->isKnown() && !types.isDependent(a) && a->kind != TyKind::Pack)
+          deduced.push_back(a);
+      if (deduced.size() != g->templateParams.size())
+        continue;
+    }
     bool same = true;
     for (size_t i = 1; i < f->params.size() && same; ++i)
-      same = impl.declaredTypeOf(f->params[i], nullptr, 0) == impl.declaredTypeOf(g->params[i], nullptr, 0);
-    if (same)
     {
-      n->deallocator = g;
-      return;
+      const Ty* gt = impl.declaredTypeOf(g->params[i], nullptr, 0);
+      same = (gt && !s.pairs.empty() ? impl.substitute(gt, s) : gt) == fParams[i];
     }
+    if (!same)
+      continue;
+    n->deallocator = g;
+    if (!deduced.empty())
+    {
+      n->deallocatorArgs = Span<const Ty*>{impl.instanceArena().array(deduced.data(), deduced.size()), uint32_t(deduced.size())};
+      instantiateFunction(g, s, false, nullptr);
+    }
+    return;
   }
 }
 
@@ -9201,7 +9279,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (const Ty* asType = typeOf(&written); asType && asType->isKnown())
           t = asType;
       }
-      if (impl.isUndeducedClassTemplate(t))
+      if (impl.isUndeducedClassTemplate(t) && Impl::deducesClassArgs(l, n->name.last()))
         if (const Ty* deduced = impl.deduceClassArgs(t, argTypesOf(c->args)))
         {
           record(n, deduced);
@@ -9759,6 +9837,10 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         Lookup look;
         if (!impl.lookupInScope(s, symbol, look, 0))
           continue;
+        // (a namespace's `using ::operator==;`: the functions it names, Unreal's UEOps; until 2026-11-29 none, and the
+        // declaration hid the global ones, so another namespace's viable operator was called: language/
+        // using_declaration_of_global_functions_in_a_namespace)
+        look = impl.withNamespaceUsings(look, 0);
         if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
           add(look);
         break;
@@ -11399,6 +11481,7 @@ auto GlobalScope::Impl::Walker::freeRangeFunction(const Ty* range, uint32_t symb
       Lookup look;
       if (!impl.lookupInScope(s, symbol, look, 0))
         continue;
+      look = impl.withNamespaceUsings(look, 0); // (`using ::begin;`: the functions it names)
       if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
       {
         bool ambiguous = false;
@@ -12943,7 +13026,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       // be the class's own, which means the instance.)
       bool defaultInitialized = !v->init && !(v->flags & (DF_Extern | DF_Typedef)) && !inGenericTemplate() &&
                                 !(v->parent && v->parent->kind == NodeKind::ClassDecl && !(v->flags & DF_Static));
-      if ((v->init || defaultInitialized) && !probesSharedNodes() && impl.isUndeducedClassTemplate(declared))
+      if ((v->init || defaultInitialized) && !probesSharedNodes() && impl.isUndeducedClassTemplate(declared) &&
+          impl.deducesClassArgs(v->type, scope, &locals, activeSubst, 0))
       {
         // `ScopedSetter guard(x, true)`: the class's arguments from a constructor (CTAD);
         // `Array names = {a, b}`: from an aggregate's members; `Duration budget =
@@ -14454,7 +14538,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* wholeArray = array ? t : nullptr;
       if (array)
         t = t->inner;
-      else if (impl.isUndeducedClassTemplate(t))
+      else if (impl.isUndeducedClassTemplate(t) && impl.deducesClassArgs(n->type, scope, &locals, activeSubst, 0))
       {
         // `new DeleteHelper(old.release())`: the class's arguments from a constructor (CTAD); `new Pair{a, b}`:
         // from what the braces hold, or an aggregate's members.
@@ -14731,7 +14815,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         t = types.decay(operand); // auto(x)
       if (c->args.size() == 1 && !c->braced)
         t = probedCast(t, operand); // `bool(instance)` in a requirement
-      if (impl.isUndeducedClassTemplate(t))
+      if (impl.isUndeducedClassTemplate(t) && impl.deducesClassArgs(c->type, scope, &locals, activeSubst, 0))
       {
         // `Pair(a, b)`, `Span(p, n)`, `Pair{a, b}` in an expression: the class's arguments from a
         // constructor, or from an aggregate's members (CTAD).

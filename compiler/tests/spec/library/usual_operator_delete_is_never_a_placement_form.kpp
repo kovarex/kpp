@@ -1,0 +1,64 @@
+// spec: the usual operator delete that gives a block back is `operator delete(void*)` or `operator delete(void*, size_t)`, never a placement form of two parameters ([basic.stc.dynamic.deallocation] 3, [expr.delete] 10): the global one of a program that replaces the sized operator delete and declares a placement one before it, and a class's own, which a virtual destructor's delete calls; clang's and gcc's output
+// found: Unreal Engine's Core (2026-11-29): its global placement forms `operator delete(void*, const FSparseArrayAllocationInfo&)` and `operator delete(void*, const FPrivateDelegateAllocation&)`; in a program that also replaces the sized operator delete (Unreal's module boilerplate does), the first operator delete of two parameters was called with the size, so `delete item` crashed, silently
+class Pool
+{
+public:
+  i32 returned = 0;
+  u8 storage[64];
+};
+
+void* operator new(usize, Pool& pool)
+{
+  return &pool.storage[0];
+}
+
+void operator delete(void*, Pool& pool)
+{
+  pool.returned++;
+}
+
+void operator delete(void* p, usize size)
+{
+  std::println("sized ", size);
+  std::free(p);
+}
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+
+  void* operator new(usize size) { return std::malloc(size); }
+  void operator delete(void*, Pool& pool) { pool.returned += 10; }
+  void operator delete(void* p, usize size)
+  {
+    std::println("shape's sized ", size);
+    std::free(p);
+  }
+
+  i64 side = 1;
+};
+
+class Square : public Shape
+{
+public:
+  i64 more = 2;
+};
+
+struct Item
+{
+  i64 value = 0;
+};
+
+i32 main()
+{
+  Pool pool;
+  Item* item = new Item;
+  delete item;
+  Shape* shape = new Square;
+  delete shape;
+  Square* square = new Square;
+  delete square;
+  std::println("returned ", pool.returned);
+  return 0;
+}

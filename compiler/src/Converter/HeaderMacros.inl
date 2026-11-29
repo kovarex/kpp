@@ -7,7 +7,9 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
                                                                                        std::map<std::string, std::string>* objects = nullptr,
                                                                                        std::map<std::string, std::string>* definedObjects = nullptr,
                                                                                        const std::set<std::string>* functionMacroNames = nullptr,
-                                                                                       const std::set<std::string>* writtenOut = nullptr)
+                                                                                       const std::set<std::string>* writtenOut = nullptr,
+                                                                                       std::set<std::string>* values = nullptr,
+                                                                                       std::set<std::string>* definedValues = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   for (const std::filesystem::path& path : paths)
@@ -91,6 +93,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           macros.erase(line.substr(n, e - n));
           if (objects)
             objects->erase(line.substr(n, e - n));
+          if (values)
+            values->erase(line.substr(n, e - n));
         }
         continue;
       }
@@ -113,6 +117,15 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           std::string body = line.substr(nameEnd);
           size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+          // A value (`#define UE_INV_SQRT_2 (0.7071f)`, `#define COUNT 4`, `-1`): no type starts with a digit, a
+          // parenthesis or an operator, so a declaration given it in parentheses is an object (objectOfMacroArguments).
+          if (!body.empty() && (values || definedValues) && (isdigit((unsigned char)body[0]) || strchr("(-+~!'\".", body[0])))
+          {
+            if (values)
+              values->insert(line.substr(p, nameEnd - p));
+            if (definedValues)
+              definedValues->insert(line.substr(p, nameEnd - p));
+          }
           static const std::set<std::string> keywords = {"extern", "static", "const", "volatile", "inline", "void", "char", "short", "int", "long",
                                                          "float", "double", "signed", "unsigned", "struct", "union", "enum", "typedef", "register"};
           bool identifier = !body.empty() && (isalpha((unsigned char)body[0]) || body[0] == '_');

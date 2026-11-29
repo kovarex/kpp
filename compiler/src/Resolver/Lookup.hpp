@@ -72,6 +72,11 @@
   // of the name, as C++ does ([basic.lookup.elab]).
   Lookup lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
                         const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
+  // Whether type, as written, holds the node t: itself, or within it (a template's argument, a pointer's pointee, ...).
+  static bool typeHolds(const Node* type, const Node* t, int depth);
+  // Whether lookup l of the name t found a data member from within that member's own declared type (`OnUpdateFunc*
+  // OnUpdateFunc`, `Box<Value> Value`), which names what is around its class instead (lookupTypeName).
+  static bool ownMemberOfItsType(const Lookup& l, const NamedType* t);
 
   // The nearest namespace enclosing both a and b (the global one at worst).
   static Scope* enclosingBoth(Scope* a, Scope* b);

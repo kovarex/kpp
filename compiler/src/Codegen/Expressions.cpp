@@ -1335,7 +1335,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         std::vector<std::string> leading{"i64 " + std::to_string(sizeOf(t, e))};
         if (n->alignedAllocation)
           leading.push_back("i64 " + std::to_string(alignOf(t, e)));
-        r = callFunction(n->allocator, in ? global.classArgsOf(in) : TemplateArgs{}, in, "", "", n->placement, e, "", leading, &placed).text;
+        r = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, e), in, "", "", n->placement, e, "", leading, &placed).text;
       }
       else if (n->placement.size() == 1)
       {
@@ -1378,7 +1378,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           std::vector<std::string> extra = placed;
           if (n->placement.empty() ? n->alignedDeallocation : n->alignedAllocation)
             extra.insert(extra.begin(), "i64 " + std::to_string(alignOf(t, e)));
-          allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? std::to_string(sizeOf(t, e)) : "", t, r, extra, e);
+          allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? std::to_string(sizeOf(t, e)) : "", t, r, extra, e,
+                                                 n->deallocatorArgs);
         }
         else if (programAllocationFunctions())
           allocation.freeCall = globalFreeCall(r, std::to_string(sizeOf(t, e)), false, e);
@@ -1556,17 +1557,30 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
   }
 }
 
-auto codegen::Emitter::deallocationCall(FunctionDecl* f, const std::string& size, const Ty* t, const std::string& block, const std::vector<std::string>& extra, Node* at) -> std::string
+auto codegen::Emitter::deallocationCall(FunctionDecl* f, const std::string& size, const Ty* t, const std::string& block, const std::vector<std::string>& extra, Node* at,
+                                        Span<const Ty*> own) -> std::string
 {
   const Ty* in = global.owningClass(f) ? declaringClass(t, f, at) : nullptr;
   if (global.owningClass(f) && !in)
     unsupported(at, "the operator delete chosen for a class that does not declare it");
-  std::string text = "void " + useFunction(f, in ? global.classArgsOf(in) : TemplateArgs{}, in, at) + "(ptr " + block;
+  std::string text = "void " + useFunction(f, allocationArgs(f, in, own, at), in, at) + "(ptr " + block;
   if (!size.empty())
     text += ", i64 " + size;
   for (const std::string& x : extra)
     text += ", " + x;
   return text + ")";
+}
+
+auto codegen::Emitter::allocationArgs(FunctionDecl* f, const Ty* in, Span<const Ty*> own, Node* at) -> TemplateArgs
+{
+  TemplateArgs args = in ? global.classArgsOf(in) : TemplateArgs{};
+  if (f->templateParams.empty())
+    return args;
+  if (own.size() != f->templateParams.size()) // (a class's own template, which the type checker refuses)
+    unsupported(at, "a call of " + qualifiedName(f) + " whose template arguments the type checker did not deduce");
+  for (size_t i = 0; i < own.size(); ++i)
+    args.pairs.push_back({f->templateParams[i], withCurrentArgs(own[i])});
+  return args;
 }
 
 auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& sized, Node* at, int depth) -> FunctionDecl*
@@ -1580,6 +1594,13 @@ auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& 
   FunctionDecl* unsized = nullptr;
   FunctionDecl* withSize = nullptr;
   bool declared = false;
+  // (whether f's second parameter is the size: `operator delete(void*, size_t)`, the usual sized form)
+  auto takesSize = [&](FunctionDecl* f, const Ty* in)
+  {
+    const Ty* fnTy = global.typeOfDeclIn(f, global.classArgsOf(in));
+    return fnTy && fnTy->kind == TyKind::Function && fnTy->args.size() == 2 && fnTy->args[1] &&
+           types.unqualified(types.stripRef(fnTy->args[1])) == types.sizeType();
+  };
   for (Decl* m : c->members)
   {
     if (m->kind != NodeKind::FunctionDecl)
@@ -1604,10 +1625,12 @@ auto codegen::Emitter::classDeallocation(const Ty* cls, const Ty*& owner, bool& 
         unsupported(at, "the delete of " + types.toString(key, &symbols) + " through its virtual destructor, by its operator delete taking std::align_val_t");
       continue;
     }
+    if (!f->templateParams.empty())
+      continue; // (a template is no usual deallocation function, [basic.stc.dynamic.deallocation] 3)
     if (f->params.size() == 1 && !unsized)
       unsized = f;
-    else if (f->params.size() == 2 && !withSize)
-      withSize = f;
+    else if (f->params.size() == 2 && !withSize && takesSize(f, key))
+      withSize = f; // (never a placement form of two parameters: library/usual_operator_delete_is_never_a_placement_form)
   }
   if (declared)
   {
@@ -2002,7 +2025,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, n) : nullptr;
     if (global.owningClass(n->allocator) && !in)
       unsupported(n, "the operator new[] chosen for a class that does not declare it");
-    block = callFunction(n->allocator, in ? global.classArgsOf(in) : TemplateArgs{}, in, "", "", n->placement, n, "", {"i64 " + total}, &placed).text;
+    block = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, n), in, "", "", n->placement, n, "", {"i64 " + total}, &placed).text;
   }
   else
   {
@@ -2028,7 +2051,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   allocation.unwindOnly = true;
   allocation.freeMemory = true;
   if (n->deallocator)
-    allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? total : "", t, block, placed, n);
+    allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? total : "", t, block, placed, n, n->deallocatorArgs);
   else if (programAllocationFunctions() && n->placement.empty())
     allocation.freeCall = globalFreeCall(block, cookie ? total : "", true, n);
   bool released = !n->allocator || n->deallocator || n->placement.empty(); // (a placement form without its operator delete[] gives nothing back)

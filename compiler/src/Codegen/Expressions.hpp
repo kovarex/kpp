@@ -161,7 +161,14 @@
     // the type checker chose for an object of class t (DeleteExpr::deallocator, NewExpr::deallocator),
     // on the block at block: with its size after it (an i64's text) when size is not empty, then
     // extra (a placement form's arguments, as its operator new took them). t: the class.
-    std::string deallocationCall(FunctionDecl* f, const std::string& size, const Ty* t, const std::string& block, const std::vector<std::string>& extra, Node* at);
+    // own: f's own template arguments, when it is a global template (NewExpr::deallocatorArgs).
+    std::string deallocationCall(FunctionDecl* f, const std::string& size, const Ty* t, const std::string& block, const std::vector<std::string>& extra, Node* at,
+                                 Span<const Ty*> own = {});
+
+    // The template arguments of the allocation or deallocation function f of a new-expression: the class's when f is a
+    // member of class in, then f's own when it is a template, which the type checker deduced (NewExpr::allocatorArgs, a
+    // global operator new's: Unreal's TChunkedArray's).
+    TemplateArgs allocationArgs(FunctionDecl* f, const Ty* in, Span<const Ty*> own, Node* at);
 
     // The usual operator delete of class cls, as a delete-expression's lookup finds it ([expr.delete]
     // 10, [class.free]): the class's own, else its bases' (one of them; two is an error), its

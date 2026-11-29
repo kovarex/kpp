@@ -2004,6 +2004,29 @@
           }
       return false;
     }
+    // A struct that stays one: its `private:` and `protected:` labels, which only friend declarations follow (a friend is
+    // no member, and no access applies to it), go, as kpp refuses any in a struct ("a struct's members are all public").
+    // Unreal's FDataDrivenPlatformInfo, `private: friend struct FDataDrivenPlatformInfoRegistry;`.
+    void dropStructAccessLabels(ClassDecl* c)
+    {
+      uint32_t k = c->token;
+      while (k < toks.size() && k < c->endToken && !toks[k].is(P::LBrace))
+        ++k;
+      int depth = 0;
+      for (; k < toks.size() && k < c->endToken; ++k)
+      {
+        if (toks[k].is(P::LBrace))
+          ++depth;
+        else if (toks[k].is(P::RBrace) && --depth == 0)
+          break;
+        else if (depth == 1 && (toks[k].is(Kw::private_) || toks[k].is(Kw::protected_)) && k + 1 < toks.size() && toks[k + 1].is(P::Colon))
+        {
+          removeWholeLine(toks[k].offset, endOffset(k + 1));
+          counts.add("access labels of structs followed by friends only removed");
+        }
+      }
+    }
+
     void structAsClass(ClassDecl* c)
     {
       if (in.c || c->keyword != Kw::struct_ || !c->isDefinition || c->isClosure || (c->flags & DF_Friend))
@@ -2021,7 +2044,10 @@
       }
       bool isVirtual = declaresVirtualFunction(c);
       if (!privateMember && !privateBase && !isVirtual && !polymorphicBase)
+      {
+        dropStructAccessLabels(c);
         return;
+      }
       // The keyword, after any `template<...>`.
       uint32_t k = c->token;
       while (k < toks.size() && !toks[k].is(Kw::struct_) && !toks[k].is(P::LBrace))

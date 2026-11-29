@@ -663,12 +663,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, MacroMap> ownMacros; // a header's macros it leaves defined, read once
   std::map<size_t, std::map<std::string, std::string>> ownObjects; // and its string and name macros
   std::map<size_t, std::map<std::string, std::string>> definedObjects; // every string or name macro it defines
+  std::map<size_t, std::set<std::string>> ownValues, definedValues;  // and its macros that are values, left defined and all
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
     if (it == ownMacros.end())
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
-                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros))
+                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k]))
              .first;
     return it->second;
   };
@@ -708,6 +709,24 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     visit(k);
     if (size_t provider = includerProvider(k); provider != SIZE_MAX)
       visit(provider);
+    return out;
+  };
+  // The value macros an input sees, as visibleObjectMacros gives the string and name ones.
+  auto visibleValueMacros = [&](size_t k)
+  {
+    std::set<std::string> out;
+    std::set<size_t> seen;
+    std::function<void(size_t)> visit = [&](size_t h)
+    {
+      if (!seen.insert(h).second)
+        return;
+      macrosOf(h);
+      for (const std::string& name : h == k ? definedValues[h] : ownValues[h])
+        out.insert(name);
+      for (size_t inc : includedInputs[h])
+        visit(inc);
+    };
+    visit(k);
     return out;
   };
   auto visibleMacros = [&](size_t k)
@@ -1216,6 +1235,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       fc.includedMacros = visibleMacros(ip->second);
       fc.objectMacros = visibleObjectMacros(ip->second);
+      if (!in.c)
+        fc.valueMacros = visibleValueMacros(ip->second);
       // The converter's own rewrite of a name stands over a header's definition of it, which may
       // differ by configuration: AlwaysInline.hpp's ALWAYS_INLINE is nothing in DEBUG and
       // __forceinline in Release, [[forceinline]] in both (design.md 12).

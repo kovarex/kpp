@@ -620,7 +620,59 @@ auto GlobalScope::Impl::lookupTypeName(const NamedType* t, Scope* context, const
       l.foundIn = l.scope;
       return l;
     }
-  return lookupQualified(t->name, context, locals, depth, subst, elementPacks, elementIndex); // (`typename IsRef<Ts>::Type` in a pattern)
+  Lookup l = lookupQualified(t->name, context, locals, depth, subst, elementPacks, elementIndex); // (`typename IsRef<Ts>::Type` in a pattern)
+  // A data member named like its type (`OnUpdateFunc* OnUpdateFunc = nullptr;`, `Box<Value> Value;`): its own type names
+  // what is around its class, as a local's does (C++'s point of declaration, after the declarator, [basic.scope.pdecl] 1,
+  // as clang and MSVC read it; gcc refuses it, -Wchanges-meaning). Anywhere else in the class the name is the member.
+  // Until 2026-11-29 "'OnUpdateFunc' is a variable, not a type" (Unreal's TraceLog; language/member_named_like_its_type).
+  if (ownMemberOfItsType(l, t))
+    return lookupQualified(t->name, l.decl->parent->ownScope->parent, locals, depth + 1, subst, elementPacks, elementIndex);
+  return l;
+}
+
+auto GlobalScope::Impl::ownMemberOfItsType(const Lookup& l, const NamedType* t) -> bool
+{
+  return l.found == Found::Member && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef) && t->name.parts.size() == 1 &&
+         !t->name.global && l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl && l.decl->parent->ownScope &&
+         typeHolds(static_cast<const VariableDecl*>(l.decl)->type, t, 0);
+}
+
+// Whether type, as written, holds the node t: itself, or within it (a template's argument, a pointer's pointee, ...).
+auto GlobalScope::Impl::typeHolds(const Node* type, const Node* t, int depth) -> bool
+{
+  if (!type || depth > 64)
+    return false;
+  if (type == t)
+    return true;
+  switch (type->kind)
+  {
+    case NodeKind::NamedType:
+      for (const NamePart& part : static_cast<const NamedType*>(type)->name.parts)
+        for (const Node* arg : part.templateArgs)
+          if (typeHolds(arg, t, depth + 1))
+            return true;
+      return false;
+    case NodeKind::PointerType: return typeHolds(static_cast<const PointerType*>(type)->pointee, t, depth + 1);
+    case NodeKind::LRefType: return typeHolds(static_cast<const LRefType*>(type)->referenced, t, depth + 1);
+    case NodeKind::RRefType: return typeHolds(static_cast<const RRefType*>(type)->referenced, t, depth + 1);
+    case NodeKind::ConstType: return typeHolds(static_cast<const ConstType*>(type)->inner, t, depth + 1);
+    case NodeKind::ArrayType: return typeHolds(static_cast<const ArrayType*>(type)->element, t, depth + 1);
+    case NodeKind::PackType: return typeHolds(static_cast<const PackType*>(type)->pattern, t, depth + 1);
+    case NodeKind::MemberPointerType:
+      return typeHolds(static_cast<const MemberPointerType*>(type)->classType, t, depth + 1) || typeHolds(static_cast<const MemberPointerType*>(type)->pointee, t, depth + 1);
+    case NodeKind::FunctionType:
+    {
+      auto* f = static_cast<const FunctionType*>(type);
+      if (typeHolds(f->result, t, depth + 1))
+        return true;
+      for (const Decl* p : f->params)
+        if (p && p->kind == NodeKind::ParamDecl && typeHolds(static_cast<const ParamDecl*>(p)->type, t, depth + 1))
+          return true;
+      return false;
+    }
+    default:
+      return false;
+  }
 }
 
 auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly) -> Lookup

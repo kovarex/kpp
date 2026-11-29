@@ -576,10 +576,12 @@ inline std::string withOneLiners(const std::string& input)
       continue;
     // The configurations' `if constexpr (!config::finalRelease)` (convertMerge's, for an #if group)
     // around one short statement: without braces, the statement on the next line, indented, as
-    // Factorio writes an if's one statement (kovarex 2026-11-11); not before an `else`.
+    // Factorio writes an if's one statement (kovarex 2026-11-11); not before an `else`. Not a lone
+    // `;` (a macro that expands to nothing, Unreal's `TSAN_AFTER(&Tail->NextNode);`): an if's body
+    // `;` is the error "does nothing", and the `;` goes as an if's block's does, the braces staying.
     if (i > 0 && !out.empty() && inBody[i - 1] && !inside[i - 1] && trimmed(lines[i - 1]) == trimmed(code[i - 1]) &&
         trimmed(code[i - 1]).substr(0, 14) == "if constexpr (" && endsWith(trimmed(code[i - 1]), ")") && trimmed(lines[i]) == "{" &&
-        i + 2 < lines.size() && trimmed(lines[i + 2]) == "}" && !inside[i + 2] && shortStatement(i + 1) &&
+        i + 2 < lines.size() && trimmed(lines[i + 2]) == "}" && !inside[i + 2] && shortStatement(i + 1) && trimmed(code[i + 1]) != ";" &&
         !(i + 3 < lines.size() && startsWithKeyword(trimmed(code[i + 3]), {"else"})))
     {
       std::string head = out.back();

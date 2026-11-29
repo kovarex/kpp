@@ -937,6 +937,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
       Lookup look;
       if (!impl->lookupInScope(s, symbol, look, 0))
         continue;
+      look = impl->withNamespaceUsings(look, 0); // (a namespace's `using ::operator==;`: the functions it names)
       if (look.decl && look.decl->kind == NodeKind::FunctionDecl)
         add(look);
       break;

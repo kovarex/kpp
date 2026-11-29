@@ -1,0 +1,31 @@
+// cppinput: a namespace-scope object given in parentheses only macros whose body is a value (Unreal's
+// `template<> const FVector2f FVector2f::Unit45Deg(UE_INV_SQRT_2, UE_INV_SQRT_2);`, UE_INV_SQRT_2 a
+// `(0.707...f)`): C++ preprocesses it into an object, and the conversion makes the macros constants, where kpp
+// reads `T f(a)` at namespace scope as a function ("'UE_INV_SQRT_2' is a variable, not a type"); it is
+// written as an object. A macro naming a type stays a parameter's type.
+private const auto INV_SQRT_2 = (0.70710678118654752440084436210485f);
+private const auto HALF = 0.5f;
+private const auto COUNT = 3;
+// macro written out at its uses: NUMBER
+
+template <typename T>
+struct Vec2
+{
+    T x, y;
+    Vec2(T inX, T inY) : x(inX), y(inY) {}
+    static const Vec2<T> unit45;
+};
+
+struct Grid
+{
+    i32 columns, rows;
+    Grid(i32 c, i32 r) : columns(c), rows(r) {}
+};
+
+template<> const Vec2<f32> Vec2<f32>::unit45{INV_SQRT_2, INV_SQRT_2};
+const Vec2<f64> half{HALF, HALF};
+const Grid grid{COUNT, COUNT};
+i32 twice(i32);
+
+i32 twice(i32 value) { return value * 2; }
+i32 main() { return Vec2<f32>::unit45.x > 0.7f && half.y == 0.5 && grid.rows == 3 && twice(2) == 4 ? 0 : 1; }

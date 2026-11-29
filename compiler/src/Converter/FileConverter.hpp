@@ -1773,6 +1773,9 @@
     // and those whose body is a qualified name everywhere (`#define vkCreateInstance
     // VulkanImpl::CreateInstanceWrapper`: Vulkan through the function pointers the game loads).
     std::map<std::string, std::string> objectMacros;
+    // The object-like macros of this file and the headers it reaches whose body is a value (`#define UE_INV_SQRT_2
+    // (0.7071f)`, a constant in the conversion): a declaration given one in parentheses is an object.
+    std::set<std::string> valueMacros;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;

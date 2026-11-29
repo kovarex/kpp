@@ -192,6 +192,12 @@
   // `ScopedSetter guard(x, true)`: a class template named without arguments is typed as its own
   // parameters (what typeOfTypeDecl gives for the primary); the arguments come from a constructor.
   bool isUndeducedClassTemplate(const Ty* t);
+  // Whether the type written as `written`, typed as such a class template, asks for its arguments to be deduced (CTAD):
+  // the template's name alone does; the class's own name inside it (its injected class name, `This`), which is the
+  // current instance, and a name with arguments written (`Vec2<T>`) do not ([temp.local] 1, [dcl.type.class.deduct] 1).
+  // The second form takes the name's lookup and its last part as written.
+  bool deducesClassArgs(Type* written, Scope* scope, const LocalStack* locals, const Subst* subst, int depth);
+  static bool deducesClassArgs(const Lookup& l, const NamePart& last);
   // Whether a function's parameters can take this many arguments (defaults and a pack counted).
   static bool takesArgumentCount(const FunctionDecl* f, size_t count);
 

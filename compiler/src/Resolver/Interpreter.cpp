@@ -1659,6 +1659,12 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   if (n->name.parts.size() > 1 && l.decl && l.decl->kind == NodeKind::EnumeratorDecl)
     if (Subst qs = qualifierSubst(n->name, ctx, 1, l.foundIn); !qs.pairs.empty())
       return constValueOfDecl(l.decl, ctx, 0, &qs);
+  // `SIZE_TO_POOL_INDEX_NUM` alone in a class derived from an instance of a class template: the base's static member under
+  // that instance's arguments, as `This::SIZE_TO_POOL_INDEX_NUM` is (until 2026-11-29 no constant, the base template's
+  // parameters unbound: Unreal's FMallocBinned3, `static uint8 MemSizeToPoolIndex[SIZE_TO_POOL_INDEX_NUM];`)
+  if (n->name.parts.size() == 1 && !n->name.typeQualifier && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
+    if (Subst bs = baseSubstForUnqualified(l, ctx, 1); !bs.pairs.empty())
+      return memberConstant(l.decl, ctx, bs);
   // A name the context cannot see (a for constexpr variable in `int buffer[i + 1]`, a function's
   // local where the code generator asks without the function's locals): the declaration the
   // type checker bound where the name is written.
@@ -3052,7 +3058,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
       Lookup look;
       if (!lookupInScope(s, symbol, look, 0))
         continue;
-      add(look);
+      add(withNamespaceUsings(look, 0)); // (a namespace's `using ::operator==;`: the functions it names)
       break;
     }
   if (friends.decl)

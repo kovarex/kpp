@@ -1142,7 +1142,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth) -> std::optional<int64_t>
+auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit) -> std::optional<int64_t>
 {
   if (!alignment)
     return 1;
@@ -1175,9 +1175,12 @@ auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, cons
     }
   }
   std::optional<ConstValue> v = constValue(alignment, ctx2, depth + 1);
-  if (!v || v->kind != ConstValue::Kind::Int || v->i <= 0)
+  if (!v || v->kind != ConstValue::Kind::Int || v->i < 0 || (v->i == 0 && limit))
     return std::nullopt;
-  return v->i;
+  // alignas(0) has no effect, as clang and gcc take it (C++11's [dcl.align] 2 said so): Unreal's lock-free lists'
+  // `alignas(TPaddingForCacheContention) TDoublePtr Head;` of a list without padding. Until 2026-11-29 no constant: the
+  // size of every class holding one was unknown ("the bound of the array GAllocatorStorage is no constant").
+  return v->i == 0 ? 1 : v->i;
 }
 
 auto GlobalScope::Impl::typedUnionOfAlternative(Decl* m) -> ClassDecl*
@@ -1197,7 +1200,7 @@ auto GlobalScope::Impl::constBoxedAlternative(ClassDecl* u, const Ty* altTy, con
 {
   if (!u->inlineLimit)
     return false;
-  std::optional<int64_t> limit = constDeclaredAlign(u, u->inlineLimit, sp, depth);
+  std::optional<int64_t> limit = constDeclaredAlign(u, u->inlineLimit, sp, depth, true);
   std::optional<int64_t> size = altTy && altTy->isKnown() && !types.isDependent(altTy) ? constSizeOf(altTy, depth + 1) : std::nullopt;
   if (!limit || !size)
     return std::nullopt;

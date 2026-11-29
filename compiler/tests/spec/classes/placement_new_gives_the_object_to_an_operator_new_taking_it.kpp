@@ -1,0 +1,74 @@
+// spec: `new (this) T` gives the object to an operator new that takes it by reference, C++'s `new (*this) T`: a global one, and a global template whose arguments are deduced from the object's type, an instance of a class template, with the placement operator delete matching it, a template too, called when the constructor throws ([expr.new] 24, [temp.deduct.decl] 1); `this` is the address where no operator new takes the object there (language/this_reference_address_uses_is_error); clang's and gcc's output
+// found: Unreal Engine's Core (2026-11-29): TChunkedArray's `new(*this) ElementType(Item)` through `template <typename T, uint32 TargetBytesPerChunk, typename AllocatorType> void* operator new(size_t, TChunkedArray<T, TargetBytesPerChunk, AllocatorType>&)`, converted as `new(this) ElementType(Item)`: "this is a reference (the object): write `&this`, not `this`", and then "a global operator new that is a template is not supported yet"
+class Pool
+{
+public:
+  i32 take() { return this.used++; }
+  i32* emplace(i32 value) { return new (this) i32(value); }
+
+  i32 slots[4] = {0, 0, 0, 0};
+  i32 used = 0;
+};
+
+void* operator new(usize, Pool& pool)
+{
+  return &pool.slots[pool.take()];
+}
+
+struct Item
+{
+  Item(i64 value) : value(value)
+  {
+    if (value < 0)
+      throw i32(value);
+  }
+
+  i64 value = 0;
+};
+
+template<typename T, i32 N>
+class Chunked
+{
+public:
+  i32 take() { return this.used++; }
+  T* emplace(i64 value) { return new (this) T(value); }
+
+  alignas(T) u8 storage[sizeof(T) * N];
+  i32 used = 0;
+  i32 returned = 0;
+};
+
+template<typename T, i32 N>
+void* operator new(usize size, Chunked<T, N>& chunked)
+{
+  return &chunked.storage[size * usize(chunked.take())];
+}
+
+template<typename T, i32 N>
+void operator delete(void*, Chunked<T, N>& chunked)
+{
+  chunked.used--;
+  chunked.returned++;
+}
+
+i32 main()
+{
+  Pool pool;
+  pool.emplace(5);
+  i32* seven = pool.emplace(7);
+  Chunked<Item, 4> chunked;
+  Item* nine = chunked.emplace(9);
+  i32 caught = 0;
+  try
+  {
+    chunked.emplace(-1);
+  }
+  catch (i32 x)
+  {
+    caught = x;
+  }
+  Item* ten = chunked.emplace(10);
+  std::println(pool.used, " ", pool.slots[0], " ", *seven, " ", nine->value, " ", ten->value, " ", ten == nine + 1, " ", chunked.used, " ",
+               chunked.returned, " ", caught);
+  return 0;
+}

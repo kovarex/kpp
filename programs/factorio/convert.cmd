@@ -293,8 +293,9 @@ if exist kpp\src\Util xcopy /s /y /q /i kpp\src\Util kpp\Util >nul
 set CINC=%CINC% --this-reference
 rem Unused names are errors (kovarex, 2026-11-11; design.md 7, item 8): a local, a parameter nothing uses gets
 rem [[maybe_unused]] where kpp's --unused-checks finds it, in kpp\ and in the checkout, in each configuration and
-rem platform the this pass builds (..\..\tools\unused\fix.py; it fails on a place it cannot mark, and lists a
-rem lambda's capture nothing uses, for a hand). None is in Factorio's own code: they are the C libraries'
+rem platform the this pass builds (..\..\tools\unused\fix.py; it fails on a place it cannot mark; a private field
+rem gets [[maybe_unused]] too, a lambda's capture nothing uses `(void)x;` in its body). None is in Factorio's own
+rem code: they are the C libraries'
 rem (minizip, trio, StackWalker, Lua) and what the conversion leaves (testAssertFailed's column, a lambda only
 rem an __except used, macros folded into literals, a [[maybe_unused]] lost when a definition is merged).
 set STEP=the unused pass

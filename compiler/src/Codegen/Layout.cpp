@@ -163,6 +163,8 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   currentFile = owner && owner->file ? owner->file : currentFile;
   std::optional<int64_t> v = evalConst(alignment);
   currentFile = saved;
+  if (v && *v == 0)
+    return 1; // alignas(0) has no effect (the resolver's constDeclaredAlign)
   if (!v || *v <= 0 || (*v & (*v - 1)))
     unsupported(at, "the alignment of " + what + ", which is not a constant power of two");
   return uint64_t(*v);

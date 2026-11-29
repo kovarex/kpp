@@ -1,0 +1,36 @@
+// spec: a requirement that names a class template's specialization whose arguments do not satisfy its constraints is not satisfied, the substitution failing ([temp.names] 8, [expr.prim.req] 2), so it is false, not an error: `requires { Box<T>{}; }` with Box's `template<Small T>` is false for an i64 and true for a u8, and so for a constrained constant parameter (`template<Small auto V>`) and a requires clause; named outside a requirement it stays an error (templates/class_template_constraint_is_checked); clang's and gcc's output
+// found: beside Unreal Engine's Core (2026-11-29), while adding `template<C auto V>`: "Box<int64>: T = int64 does not satisfy Small" and "Clause<int32>: the requires clause of Clause is not satisfied", errors where C++ answers false
+template<typename T>
+concept Small = sizeof(T) <= 2;
+
+template<Small T>
+struct Box
+{
+  T value;
+};
+
+template<Small auto V>
+struct Constant
+{
+  i32 get() const { return i32(V); }
+};
+
+template<typename T>
+  requires (sizeof(T) <= 2)
+struct Clause
+{
+  T value;
+};
+
+template<typename T>
+constexpr bool boxTakes = requires { Box<T>{}; };
+template<auto V>
+constexpr bool constantTakes = requires { Constant<V>{}; };
+template<typename T>
+constexpr bool clauseTakes = requires { typename Clause<T>; };
+
+i32 main()
+{
+  std::println(boxTakes<u8>, " ", boxTakes<i64>, " ", constantTakes<u8(3)>, " ", constantTakes<i64(3)>, " ", clauseTakes<i16>, " ", clauseTakes<i32>);
+  return 0;
+}

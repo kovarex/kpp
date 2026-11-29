@@ -1,0 +1,56 @@
+// spec: the name of a class template whose last parameter is a pack, written alone in the template (its injected class name, and `This`), is the instance whose body it is, the pack's elements its arguments as when they are written ([temp.local] 1): `std::isSame<Row, Row<T, Ts...>>` is true in Row<i32, Pair, u8> and in Row<i32>, a `const Row*` takes `&this`, and `const_cast<Row*>(&this)` reaches the members `this` does (a base sized by the pack's elements); clang's output
+// found: beside Unreal Engine's Core (2026-11-29): TVariant's `const_cast<TVariant*>(&this)->TryGet<U>()` reached a TVariantStorage whose static assertions were "a condition the compiler cannot evaluate yet" (FCbAttachment's TVariant, 2 errors), and `std::isSame` through the name was false, silently
+struct Pair
+{
+  i64 first = 0;
+  i64 second = 0;
+};
+
+template<typename... Ts>
+struct Sizes
+{
+  static constexpr usize largest()
+  {
+    constexpr usize sizes[] = {sizeof(Ts)...};
+    usize most = 0;
+    for (usize size : sizes)
+      if (size > most)
+        most = size;
+    return most;
+  }
+
+  static constexpr usize value = This::largest();
+  static_assert(This::value > 0, "the largest size is above 0");
+
+  alignas(8) u8 bytes[value];
+};
+
+template<typename... Ts>
+Sizes<Ts...>& sizesOf(Row<Ts...>& row) { return *(Sizes<Ts...>*)(&row); }
+
+template<typename T, typename... Ts>
+class Row : private Sizes<T, Ts...>
+{
+public:
+  static constexpr bool injectedIsInstance = std::isSame<Row, Row<T, Ts...>>;
+  static constexpr bool thisIsInstance = std::isSame<This, Row<T, Ts...>>;
+
+  bool sameObject() const
+  {
+    const Row* self = &this;
+    return self == &this;
+  }
+
+  usize storage() const { return const_cast<Row*>(&this)->storageSize(); }
+
+private:
+  usize storageSize() { return sizeof(sizesOf(this).bytes); }
+};
+
+i32 main()
+{
+  Row<i32, Pair, u8> row;
+  std::println(Row<i32, Pair, u8>::injectedIsInstance, " ", Row<i32, Pair, u8>::thisIsInstance, " ", Row<i32>::injectedIsInstance, " ", Row<i32>::thisIsInstance);
+  std::println(row.sameObject(), " ", row.storage(), " ", sizeof(row));
+  return 0;
+}

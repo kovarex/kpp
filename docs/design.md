@@ -3051,7 +3051,11 @@ name lookup" (kovarex, 2026-11-04).
   program declares or names as a type and never as a value) as an alias, `using CHAINABLE_OBJ =
   SQCollectable;`. The declaration's own initializer, which the parser makes of `T x(args)` and which
   shares its type, keeps the declaration's type (`Lock Lock(&x);`: the name there finds the local,
-  declared before its initializer, [basic.scope.pdecl] 1). Whether a base makes a class polymorphic
+  declared before its initializer, [basic.scope.pdecl] 1). A data member's own type names what is
+  around its class in the same way (`OnUpdateFunc* OnUpdateFunc = nullptr;`, `Box<Value> Value;`, as
+  clang and MSVC read it; gcc refuses it, -Wchanges-meaning, as [basic.scope.class] makes it
+  ill-formed, no diagnostic required; 2026-11-29, Unreal's TraceLog); anywhere else in the class the
+  name is the member, in a declaration before it too. Whether a base makes a class polymorphic
   (the struct rule) is read from the bases' scopes, so a struct walked before its base's base clause is
   checked the same.
 - **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a

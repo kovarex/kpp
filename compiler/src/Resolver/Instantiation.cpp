@@ -617,6 +617,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     }
     // `Array<char, bufferSize>`: a bare name is a type to the parser; it may be a constant.
     Lookup l = lookupQualified(an, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+    if (ownMemberOfItsType(l, static_cast<NamedType*>(arg))) // (`Box<Value> Value;`: the Value around the class, lookupTypeName)
+      l = lookupQualified(an, l.decl->parent->ownScope->parent, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
     if (!l.decl && an.parts.size() == 1)
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::FunctionDecl)
         l.decl = r; // `Flag<sign>` with a local constant, where the context has no locals: what the walk found
@@ -1249,6 +1251,28 @@ auto GlobalScope::Impl::isUndeducedClassTemplate(const Ty* t) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::deducesClassArgs(const Lookup& l, const NamePart& last) -> bool
+{
+  // (In a member of Vec2, `Vec2<T>(1, 0)` and `Vec2(0, 1)` are Vec2<T>: until 2026-11-29 a template's own walk deduced
+  // Vec2<int32> from the arguments, and that instance was checked, Unreal's TVector2<int32> and TVector4<int32> failing
+  // their static assertions. The injected class name is found as a member of the class it names, as `This` is.)
+  return !last.hasTemplateArgs && !(l.found == Found::Member && l.foundIn && l.decl && l.foundIn->owner == l.decl);
+}
+
+auto GlobalScope::Impl::deducesClassArgs(Type* written, Scope* scope, const LocalStack* locals, const Subst* subst, int depth) -> bool
+{
+  while (written && written->kind == NodeKind::ConstType)
+    written = static_cast<ConstType*>(written)->inner;
+  if (!written || written->kind != NodeKind::NamedType)
+    return true;
+  const QualifiedName& name = static_cast<NamedType*>(written)->name;
+  if (name.empty() || name.typeQualifier)
+    return true;
+  if (name.last().hasTemplateArgs)
+    return false;
+  return deducesClassArgs(lookupQualified(name, scope, locals, depth + 1, subst), name.last());
+}
+
 auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) -> bool
 {
   size_t required = 0;
@@ -1739,10 +1763,24 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
               const Ty* self = selfType(s->owner);
               return self && own ? substitute(self, *own) : self;
             }
-        // Injected class name inside its own template, or a dependent mention: keep parameters.
+        // Injected class name inside its own template, or a dependent mention: keep parameters. A pack bound to its elements
+        // gives them, as the instance's own type has them (substitute splices them; a pack before another parameter stays one
+        // argument there, and here). Until 2026-11-29 `Row` in Row<i32, f64, u8> was Row<i32, [f64, u8]>, another type
+        // printed alike: `std::isSame<Row, Row<T, Ts...>>` and `std::isSame<This, Row<T, Ts...>>` were false, silently,
+        // `const Row* self = &this;` did not convert, and Unreal's TVariant's `const_cast<TVariant*>(&this)->TryGet<U>()`
+        // reached a storage whose sizes were no constants.
         args.clear();
+        bool packPerArgument = false;
+        for (size_t i = 0; i + 1 < params.size(); ++i)
+          packPerArgument = packPerArgument || static_cast<TemplateParamDecl*>(params[i])->isPack;
         for (Decl* p : params)
-          args.push_back(own && own->find(p) ? own->find(p) : types.param(p));
+        {
+          const Ty* a = own && own->find(p) ? own->find(p) : types.param(p);
+          if (!packPerArgument && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
+            args.insert(args.end(), a->args.begin(), a->args.end());
+          else
+            args.push_back(a);
+        }
       }
       normalizeValueArgs(params, args, def, depth);
       if (enclosing)
@@ -2902,7 +2940,8 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // `static constexpr Array accessors = {&S::a, &S::b};` used before the walk reaches the
       // initializer (by a member function written above it): the class's arguments from the
       // initializer (CTAD), as the walk deduces a local's.
-      if (v->init && isUndeducedClassTemplate(t) && !(v->parent && v->parent->kind == NodeKind::FunctionDecl))
+      if (v->init && isUndeducedClassTemplate(t) && !(v->parent && v->parent->kind == NodeKind::FunctionDecl) &&
+          deducesClassArgs(v->type, ctx.scope, ctx.locals, ctx.subst, depth))
         if (const Ty* deduced = deducedFromInitializer(t, v, ctx))
           t = t->isConst || t->isVolatile ? types.qualified(deduced, t->isConst, t->isVolatile) : deduced; // (`const Box g{1};` is a const Box<int>)
       // A constexpr variable is const (`decltype(COUNT)` is `const int`), an array of them of

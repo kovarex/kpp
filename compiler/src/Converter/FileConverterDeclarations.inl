@@ -704,17 +704,34 @@
     // it into an object, and so is it written.
     bool objectOfMacroArguments(FunctionDecl* f)
     {
-      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty() || objectMacros.empty())
+      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty() || (objectMacros.empty() && valueMacros.empty()))
         return false;
       // (one value is enough: a literal is no parameter's type; the other names, BUILD_VERSION, are
-      // then values too)
+      // then values too. A macro whose body is a value, which the conversion makes a constant, as well:
+      // Unreal's `const FVector2f FVector2f::Unit45Deg(UE_INV_SQRT_2, UE_INV_SQRT_2);`)
+      // (a macro that names a type is a parameter's type: `#define NUMBER int`, `int twice(NUMBER);`, which was
+      // written `i32 twice = i32;` until 2026-11-29)
+      auto namesType = [&](const std::string& body)
+      {
+        static const std::set<std::string> typeWords = {"void",     "bool",    "char",  "char8_t", "char16_t", "char32_t", "wchar_t",
+                                                        "short",    "int",     "long",  "signed",  "unsigned", "float",    "double",
+                                                        "auto",     "const",   "volatile", "struct", "class",  "enum",     "union",
+                                                        "typename", "decltype"};
+        size_t end = body.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+        return typeWords.count(body.substr(0, end)) || isTypeName(body);
+      };
       bool value = false;
       for (Expr* a : f->objectArgs)
         if (a->kind == NodeKind::NameExpr && a->token < toks.size())
-          if (auto macro = objectMacros.find(std::string(spelling(a->token)));
+        {
+          std::string name(spelling(a->token));
+          if (auto macro = objectMacros.find(name);
               macro != objectMacros.end() && macroHoldsAt(macro->first, toks[a->token].offset) && !isQualifiedName(macro->second) &&
-              !isAliasMacro(macro->first, macro->second))
+              !isAliasMacro(macro->first, macro->second) && !namesType(macro->second))
             value = true;
+          if (valueMacros.count(name) && macroHoldsAt(name, toks[a->token].offset))
+            value = true;
+        }
       if (!value)
         return false;
       directInitialization(f->returnType, f->name, f->token, f->endToken, f->token, f->objectArgs.size());

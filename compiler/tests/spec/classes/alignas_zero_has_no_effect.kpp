@@ -1,0 +1,29 @@
+// spec: alignas(0) has no effect, as clang and gcc take it (C++11's [dcl.align] 2 said so): a member's `alignas(Padding)` in a template whose Padding is 0, and a class's `alignas(N)` with N 0, leave the natural alignment, in the sizes the compiler computes (an array's bound, a static assertion) and in the layout; one of 64 or 16 aligns as before; clang's and gcc's output
+// found: Unreal Engine's Core (2026-11-29): the lock-free lists' `alignas(TPaddingForCacheContention) TDoublePtr Head;` in a list without padding, so `uint8 GAllocatorStorage[sizeof(FAllocatorType)]` was "the bound of the array GAllocatorStorage is no constant", and in a build "codegen does not support the alignment of the member head, which is not a constant power of two yet"
+template<i32 Padding>
+struct Root
+{
+  alignas(Padding) i64 head = 0;
+  u8 flag = 0;
+};
+
+template<i32 N>
+struct alignas(N) Block
+{
+  i32 value = 0;
+};
+
+u8 storage[sizeof(Root<0>)];
+static_assert(sizeof(Root<0>) == 16 && alignof(Root<0>) == 8, "the natural layout");
+static_assert(sizeof(Block<0>) == 4 && alignof(Block<0>) == 4, "the natural layout");
+
+i32 main()
+{
+  Root<0> root;
+  root.flag = 1;
+  Block<0> block;
+  block.value = 7;
+  std::println(sizeof(storage), " ", alignof(Root<0>), " ", sizeof(Root<64>), " ", alignof(Root<64>), " ", sizeof(Block<0>), " ", alignof(Block<0>), " ",
+               alignof(Block<16>), " ", i32(root.flag) + block.value);
+  return 0;
+}

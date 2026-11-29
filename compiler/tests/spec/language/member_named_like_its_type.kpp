@@ -1,0 +1,60 @@
+// spec: a data member named like its type (`OnUpdate* OnUpdate = nullptr;`, `Counter Counter;`, `Box<Value> Value;`) has the type of that name around its class, as a local named like its type has (language/local_named_like_its_type): C++'s point of declaration, after the declarator ([basic.scope.pdecl] 1), as clang and MSVC read it (gcc refuses it, -Wchanges-meaning: [basic.scope.class] makes it ill-formed, no diagnostic required); everywhere else in the class, its member functions too, the name is the member; in a class template too; clang's output
+// found: Unreal Engine's Core (2026-11-29): TraceLog's FInitializeDesc, `OnUpdateFunc* OnUpdateFunc = nullptr;` and three more like it: "'OnUpdateFunc' is a variable, not a type"
+using OnUpdate = void(i32);
+
+struct Counter
+{
+  i32 value = 0;
+};
+
+struct Value
+{
+  i32 value = 0;
+};
+
+template<typename T>
+struct Box
+{
+  T held;
+};
+
+struct Desc
+{
+  void update(i32 by)
+  {
+    this.Counter.value += by;
+    this.Value.held.value += 2 * by;
+    if (this.OnUpdate)
+      this.OnUpdate(this.Counter.value);
+  }
+
+  OnUpdate* OnUpdate = nullptr;
+  Counter Counter;
+  Box<Value> Value;
+};
+
+template<typename T>
+struct Holder
+{
+  Counter* Counter = nullptr;
+  T other = T();
+};
+
+i32 seen = 0;
+
+void record(i32 value)
+{
+  seen = value;
+}
+
+i32 main()
+{
+  Desc desc;
+  desc.OnUpdate = record;
+  desc.update(3);
+  desc.update(4);
+  Holder<i64> holder;
+  holder.Counter = &desc.Counter;
+  std::println(seen, " ", desc.Counter.value, " ", desc.Value.held.value, " ", holder.Counter->value, " ", sizeof(Desc));
+  return 0;
+}

@@ -1,0 +1,25 @@
+// cppinput: a struct whose `private:` only friend declarations follow (Unreal's FDataDrivenPlatformInfo, `private: friend
+// struct FDataDrivenPlatformInfoRegistry;`) stays a struct, the label gone: no access applies to a friend, and kpp refuses
+// any label but `public:` in a struct
+struct Info
+{
+  i32 value = 3;
+
+  friend class Registry;
+};
+
+class Registry
+{
+public:
+  i32 read(const Info& info) const { return info.value + this->extra; }
+
+private:
+  i32 extra = 4;
+};
+
+i32 main()
+{
+  Info info;
+  Registry registry;
+  return registry.read(info) == 7 ? 0 : 1;
+}

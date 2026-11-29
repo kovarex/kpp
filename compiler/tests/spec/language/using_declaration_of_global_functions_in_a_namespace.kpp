@@ -1,0 +1,90 @@
+// spec: a namespace's using-declarations of global functions, `using ::operator==;` (Unreal's form for its UEOps) and `using ::begin;`, make them candidates wherever the namespace is searched: argument-dependent lookup of its classes from namespace other calls the global operator== template, which takes two lib::Id exactly, over other's operator==(const Loose&, const Loose&), which takes them by a conversion (`false true`), at compile time too (`false`); lib::inner's `id == code` finds it in the enclosing lib, its requires clause taking the operands reversed (`true false`); and a range for over a lib::Bag in other calls the global begin and end (`6`)
+// found in Unreal Engine's Core (2026-11-29): UnifiedError.h's `using ::operator==;` beside UEOps.h's operator== template, and CoreErrorTypes.cpp's `Error == UE::Core::CancellationError` was "no operator== between const FError and const FErrorDeclaration_CancellationError": a using-declaration hid the global functions and named none of them, so where another namespace had a viable one, that one was called (kpp printed `true true` and `true` where clang and gcc print `false true` and `false`)
+namespace lib
+{
+  class Id
+  {
+  public:
+    Id(i32 v) : v(v) {}
+
+    bool same(const Id& other) const { return this.v == other.v; }
+
+    i32 v = 0;
+  };
+
+  class Code
+  {
+  public:
+    Code(i32 code) : code(code) {}
+
+    bool same(const Id& id) const { return this.code == id.v; }
+
+    i32 code = 0;
+  };
+
+  class Bag
+  {
+  public:
+    i32 items[3] = {1, 2, 3};
+  };
+}
+
+template<typename L, typename R>
+concept Same = requires(const L& l, const R& r) { l.same(r); };
+
+template<typename L, typename R>
+  requires Same<L, R> || Same<R, L>
+bool operator==(const L& l, const R& r)
+{
+  if constexpr (Same<L, R>)
+    return l.same(r);
+  return r.same(l);
+}
+
+const i32* begin(const lib::Bag& bag) { return bag.items; }
+const i32* end(const lib::Bag& bag) { return bag.items + 3; }
+
+namespace lib
+{
+  using ::operator==;
+  using ::begin;
+  using ::end;
+
+  namespace inner
+  {
+    bool isCode(const Id& id, const Code& code) { return id == code; }
+  }
+}
+
+namespace other
+{
+  class Loose
+  {
+  public:
+    implicit Loose(const lib::Id&) {}
+  };
+
+  bool operator==(const Loose&, const Loose&) { return true; }
+  const i32* begin(const Loose&) { return nullptr; }
+  const i32* end(const Loose&) { return nullptr; }
+
+  bool equal(const lib::Id& a, const lib::Id& b) { return a == b; }
+
+  constexpr bool FIVE_IS_SIX = lib::Id(5) == lib::Id(6);
+
+  i32 sum(const lib::Bag& bag)
+  {
+    i32 total = 0;
+    for (i32 item : bag)
+      total += item;
+    return total;
+  }
+}
+
+i32 main()
+{
+  std::println(other::equal(lib::Id(1), lib::Id(2)), " ", other::equal(lib::Id(3), lib::Id(3)), " ", other::FIVE_IS_SIX);
+  std::println(lib::inner::isCode(lib::Id(4), lib::Code(4)), " ", lib::inner::isCode(lib::Id(4), lib::Code(5)));
+  std::println(other::sum(lib::Bag()));
+  return 0;
+}

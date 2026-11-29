@@ -1,0 +1,68 @@
+// spec: in a class template's members its own name alone (its injected class name, and `This`) is the current instance, and its name with arguments written is the instance they name, never a class whose arguments are deduced from a call's ([temp.local] 1, [dcl.type.class.deduct] 1): `Vec2<T>(1, 0)`, `Vec2(0, 1)`, `Vec2<T>{1, 1}`, `new Vec2<T>(2, 2)`, `Vec2<T> v(3, 3);`, `This(4, 4)`, `Vec2(1, 0)` in an out-of-line member and a static member's `Vec2(5, 5)` make Vec2<T> of the int arguments, and no Vec2<int32>, whose static assertion would fail; the template's name elsewhere is still deduced (`Duo(1, 2.5)`); clang's and gcc's output
+// found: Unreal Engine's Core (2026-11-29): TVector2's `static TVector2<T> UnitX() { return TVector2<T>(1, 0); }` and TVector4's `Axis1 = TVector4(1, 0, 0);` in FindBestAxisVectors3, "static assertion failed: "T must be floating point" (in TVector2<int32>)" and TVector4<int32>'s, made by the template's own check
+template<typename T>
+struct Vec2
+{
+  static_assert(std::isFloatingPoint<T>, "T must be floating point");
+
+  Vec2() {}
+  Vec2(T x, T y) : x(x), y(y) {}
+
+  static Vec2<T> unitX() { return Vec2<T>(1, 0); }
+  static Vec2 unitY() { return Vec2(0, 1); }
+  static Vec2 ones() { return Vec2<T>{1, 1}; }
+
+  static Vec2 twos()
+  {
+    Vec2<T>* made = new Vec2<T>(2, 2);
+    Vec2 copy = *made;
+    delete made;
+    return copy;
+  }
+
+  static Vec2 threes()
+  {
+    Vec2<T> v(3, 3);
+    return v;
+  }
+
+  static Vec2 fours() { return This(4, 4); }
+  Vec2 axis() const;
+
+  static const Vec2 diagonal = Vec2(5, 5);
+
+  T x = 0;
+  T y = 0;
+};
+
+template<typename T>
+Vec2<T> Vec2<T>::axis() const
+{
+  if (this.x > this.y)
+    return Vec2(1, 0);
+  return Vec2(0, 1);
+}
+
+template<typename A, typename B>
+struct Duo
+{
+  Duo(A first, B second) : first(first), second(second) {}
+
+  A first;
+  B second;
+};
+
+i32 main()
+{
+  Vec2<f64> a = Vec2<f64>::unitX();
+  Vec2<f64> b = Vec2<f64>::unitY();
+  Vec2<f64> c = Vec2<f64>::ones();
+  Vec2<f32> d = Vec2<f32>::twos();
+  Vec2<f32> e = Vec2<f32>::threes();
+  Vec2<f64> f = Vec2<f64>::fours();
+  Vec2<f64> g = Vec2<f64>(0.5, 2.5).axis();
+  auto duo = Duo(1, 2.5);
+  std::println(a.x, " ", a.y, " ", b.x, " ", b.y, " ", c.x, " ", d.y, " ", e.x, " ", f.y, " ", g.x, " ", g.y);
+  std::println(duo.first + 1, " ", duo.second * 2, " ", std::isSame<decltype(duo), Duo<i32, f64>>, " ", Vec2<f64>::diagonal.x, " ", Vec2<f32>::diagonal.y);
+  return 0;
+}

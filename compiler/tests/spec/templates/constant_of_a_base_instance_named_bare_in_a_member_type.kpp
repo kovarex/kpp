@@ -1,0 +1,38 @@
+// spec: a static constant or an enumerator of a base that is an instance of a class template, named bare in a data member's type in the derived class (an array bound, where a bare name is the member, design.md 23c), is the base's under that instance's arguments, as `This::SIZE` is; in a class template's member too, its base an instance of another; clang's and gcc's output
+// found: Unreal Engine's Core (2026-11-29): FMallocBinned3 : TMallocBinnedCommon<FMallocBinned3, ..., 14336>, `static uint8 MemSizeToPoolIndex[SIZE_TO_POOL_INDEX_NUM];`, whose bound the base declares as `1 + (This::MAX_SMALL_POOL_SIZE >> UE_MBC_BIN_SIZE_SHIFT)`: "the bound of the array MemSizeToPoolIndex is no constant"
+const auto SHIFT = 4;
+
+template<typename Derived, i32 NumPools, i32 MaxSmallPoolSize>
+class Common
+{
+public:
+  enum { POOLS = NumPools };
+  static constexpr i32 MAX_SMALL_POOL_SIZE = MaxSmallPoolSize;
+
+protected:
+  static constexpr i32 SIZE_TO_POOL_INDEX_NUM = 1 + (This::MAX_SMALL_POOL_SIZE >> SHIFT);
+};
+
+class Binned : public Common<Binned, 48, 14336>
+{
+public:
+  static u8 memSizeToPoolIndex[SIZE_TO_POOL_INDEX_NUM];
+  u16 pools[POOLS];
+  i32 total[SIZE_TO_POOL_INDEX_NUM + POOLS];
+};
+
+template<typename T>
+class Small : public Common<Small<i32>, 2, 64>
+{
+public:
+  T items[SIZE_TO_POOL_INDEX_NUM];
+};
+
+i32 main()
+{
+  Binned binned;
+  Small<i64> small;
+  std::println(sizeof(Binned::memSizeToPoolIndex), " ", sizeof(binned.pools) / sizeof(u16), " ", sizeof(binned.total) / sizeof(i32), " ",
+               sizeof(small.items) / sizeof(i64));
+  return 0;
+}

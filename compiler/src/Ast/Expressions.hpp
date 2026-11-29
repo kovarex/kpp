@@ -79,6 +79,10 @@ struct NewExpr : Expr
   bool alignedDeallocation = false;
   FunctionDecl* allocator = nullptr;
   FunctionDecl* deallocator = nullptr;
+  // A global operator new that is a template, and the placement operator delete matching it: their template arguments, in
+  // their parameters' order (the type checker's deduction, Walker::chooseGlobalAllocation)
+  Span<const Ty*> allocatorArgs;
+  Span<const Ty*> deallocatorArgs;
 };
 // deallocator: the class's own operator delete the type checker chose (null: free).
 // alignedDeallocation: it takes std::align_val_t last (an object aligned to more than 16 bytes, [expr.delete] 10).
