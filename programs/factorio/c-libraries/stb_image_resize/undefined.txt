@@ -1,0 +1,20 @@
+# The #if names this library's conversion takes as undefined, which nothing it reads defines; any other is an error
+# (kpp --convert). Each is undefined in the C build too: neither header_only.c nor kpp-native's flags define them.
+STB_IMAGE_RESIZE_STATIC
+STBIR_DEBUG_OVERWRITE_TEST
+STBIR_NON_IEEE_FLOAT
+STBIR_NO_ALPHA_EPSILON
+STBIR_SATURATE_INT
+# (the implementation's own spelling of the one above, at its encoders: undefined too)
+STBIR__SATURATE_INT
+__cplusplus
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to the
+# headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these first,
+# a C runtime's neither: it takes the library's value, as the conversion does.
+STBIRDEF
+STBIR_ASSERT
+STBIR_DEFAULT_FILTER_UPSAMPLE
+STBIR_DEFAULT_FILTER_DOWNSAMPLE
+STBIR_PROGRESS_REPORT
+STBIR_MAX_CHANNELS
+STBIR_ALPHA_EPSILON

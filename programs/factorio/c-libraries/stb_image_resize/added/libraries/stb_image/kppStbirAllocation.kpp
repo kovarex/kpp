@@ -1,0 +1,5 @@
+// The allocator the game's stb_image_resize calls (defines.txt's STBIR_MALLOC and STBIR_FREE, as kpp-native's
+// header_only.c defined them): the game's stbirCustomMalloc and stbirCustomFree (a temporary buffer when there is a
+// context), which the game's BitmapUtil defines for C under these names.
+extern "C" void* kppStbirMalloc(size_t size, void* context);
+extern "C" void kppStbirFree(void* pointer, void* context);

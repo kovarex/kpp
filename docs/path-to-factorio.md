@@ -2668,8 +2668,9 @@ without its two forward declarations. On Linux the game links with it and its te
 ones (none of them packs a sprite). Still to run on Windows:
 - harness.cmd stb_rect_pack;
 - the unit tests and the 45 menu maps in debug and release with the swap. For stb_rect_pack in c-libraries.cmd's
-  list, c-libraries.cmd and convert.cmd read its directory.txt (CLIBSRC_NAME, CLIBINC, and the converted files
-  at libraries\imgui), and programs\factorio\native\header_only.c loses its part.
+  list, c-libraries.cmd and convert.cmd read its directory.txt (CLIBSRC_NAME, CLIBINC) and write the conversion
+  to libraries\stb_rect_pack, where the game has it (not libraries\imgui, imgui's), and
+  programs\factorio\native\header_only.c loses its part.
 
 **jc_voronoi converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is Mathias
 Westerdahl's Voronoi diagram generator 0.3, header-only, from which the game picks the connections it draws
@@ -2734,6 +2735,98 @@ generate 229 diagrams and check each roboport's edges against its neighbors. Sti
 - harness.cmd jc_voronoi (it compiles implementation.cpp on its own, with all of kpp-native's flags);
 - the unit tests and the 45 menu maps in debug and release with the swap. For jc_voronoi in c-libraries.cmd's
   list, programs\factorio\native loses jc_voronoi.cpp and include\kpp_jc_voronoi.h, as the game's did.
+
+**stb_image_resize converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is Jorge L
+Rodriguez's image resizer 0.96 (stb), header-only, through which the game scales a sprite's alpha before its
+signed distance field (AtlasBuilder: one channel, by the sprite's pre-scale, into an image with a margin of 8,
+from its scratch memory) and the loading screen's company logo (four channels): BitmapUtil::imageResize calls
+stbir_resize_uint8_generic, linear, with no alpha channel, clamped edges and the default filters (Catmull-Rom up,
+Mitchell down). kpp-native's header_only.c compiled it with BitmapUtil.cpp's configuration. Factorio's copy is
+libraries\stb_image\stb_image_resize.h, so `c-libraries\stb_image_resize` has a directory.txt (stb_image); the
+game has the conversion at libraries/stb_image_resize, a library of its own. The conversion reads it as C:
+- defines.txt: the implementation, and kppStbirMalloc and kppStbirFree for STBIR_MALLOC and STBIR_FREE (names, so
+  the calls keep their arguments): the game's stbirCustomMalloc and stbirCustomFree, which BitmapUtil defines for
+  C and the library declares in a hand-written file (`added\libraries\stb_image\kppStbirAllocation.kpp`);
+- source-edits.txt: its inline (MSVC's `__forceinline`, none elsewhere) and its unused parameters' casts (MSVC's
+  `(void)(v)`, `(void)sizeof(v)` elsewhere) made one text for every compiler. Without them the merge keeps the
+  whole implementation twice, Windows' and Linux's and FreeBSD's (4,281 lines, differing in those words alone),
+  and a harness on Linux runs only the second; with them it is one (2,305 lines);
+- undefined.txt: STB_IMAGE_RESIZE_STATIC, its debug and option switches (STBIR_DEBUG_OVERWRITE_TEST,
+  STBIR_NON_IEEE_FLOAT, STBIR_NO_ALPHA_EPSILON, STBIR_SATURATE_INT, STBIR__SATURATE_INT), `__cplusplus`, and the
+  fallbacks the C build took (STBIRDEF, STBIR_ASSERT, the default filters, STBIR_PROGRESS_REPORT,
+  STBIR_MAX_CHANNELS, STBIR_ALPHA_EPSILON).
+
+A scoped library (interface.txt: stb_image_resize.h; the game writes
+`stb_image_resize::stbir_resize_uint8_generic`), its C functions keep C's names. Converted for Windows, Linux and
+FreeBSD and merged, it has no problem in the merge's report, and the nullptr and unused passes find nothing (for
+linux-arm64 too).
+
+Its harness (`harness/stb_image_resize.c`, which defines the allocator as the game does) resizes:
+- the game's two ways, at its sizes and scales: a sprite's alpha into a framed image from the scratch memory
+  AtlasBuilder sizes, and the logo through malloc;
+- every data type (8, 16 and 32 bits, float) in both color spaces, with 1 to 5, 8 and 64 channels, with no alpha
+  channel and with one, first or last, with each of its flags;
+- with each filter and edge mode on each axis, up, down, at the same size and mixed; at subpixel scales and
+  offsets, from regions, with rows longer than the image in the input and the output; through the easy and medium
+  APIs;
+- with a context one byte too small (the allocation fails) and an alpha channel past the channels (refused), and
+  in 1,500 random small configurations.
+
+For each call it prints the result, the memory asked for and a hash of the output with the bytes around it and in
+its rows' padding (none may change), a small output in full. On Linux (clang 19), the C build (-O2, its asserts
+on) and the converted one, in debug and in release, print the same 5,481 lines. The C build runs 1,322 of
+stb_image_resize.h's 1,358 lines. The other 36:
+- the zero filter's support, which nothing calls;
+- the edge's branches that a pixel within the margin never takes (the returns marked NOTREACHED, a reflection past
+  twice the image);
+- the switches' defaults for an unknown edge, type or color space, and refusals that an assert comes to first
+  (channels, filters, memory);
+- the ring buffer's reset when its last scanline is popped, which neither loop reaches, and a break at the
+  coefficients' width in the normalization.
+
+The library's own checks of its coefficients are asserts. The game's C build compiled them out (kpp builds the C
+libraries with NDEBUG); the conversion keeps them as kpp's assert, as every converted library keeps C's
+(Factorio's C++ debug build has them too), so kpp's debug build stops where one fails. They fail at many sizes
+(from 1 to 48 pixels each way):
+- the box filter where the sizes' ratio is not whole;
+- the triangle downsampling where it is not whole;
+- Catmull-Rom downsampling by 7 or more;
+- at subpixel offsets (a coefficient's sum outside 0.9 to 1.1, or a zero inside a filter's range).
+
+The harness keeps to the configurations they pass (for Catmull-Rom, downsampling by less than 6). They never fail
+for the game's call: its default filters pass every check on each axis from 1 to 2,048 pixels at scales from 0.05
+to 1.5 (478,804 calls). Where the image is no larger than the filter's margin, a reflected edge reads past the
+image (it reflects -n, which may be past the other end). The harness reflects only larger images, and the game
+clamps.
+
+Twenty-three of twenty-four bugs planted in the converted stb_image_resize, one at a time, change its output (or
+stop the debug build at the library's asserts):
+- the sRGB table's index and mantissa bits, the sRGB curve's linear slope, Catmull-Rom's and Mitchell's constants;
+- the reflected and wrapped edges, the zero edge's last row, the center's shift, a region's shift axis, the
+  default vertical filter;
+- the alpha epsilon, a negative alpha's reciprocal, 8-bit rounding, 16-bit sRGB's scale, the normalization's
+  scale, sRGB's alpha flag, the table of the channels in the color space;
+- the ring buffer's spare entry, the decode buffer's margin, a fourth channel's index in the horizontal and the
+  vertical resampler, the memory asked for.
+
+The other one, the reciprocal of a zero alpha as 1 instead of 0, cannot change an output: where alpha is 0 the
+colors were multiplied by it.
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted stb_image_resize and its harness compile and
+link in debug and in release; neither ran. kpp-native's C compiled for linux-arm64 with the flags kpp gives the C
+libraries has 112 fused multiply-adds (66 fmadd, 43 fmla, 1 fmsub, 2 fnmsub) in the resamplers, the filters and
+the encoder. kpp's builds of the conversion have none, so on arm64 the resized sprites now round as x86-64's do.
+
+The swap is on wube/kpp-factorio's branch: libraries/stb_image_resize with build.kpp, the game's use of it,
+header_only.c without its part, src/c-imports.kpp without its import, and BitmapUtil's call qualified
+(`stb_image_resize::stbir_resize_uint8_generic`). On Linux the game's debug build links with it, and its 9,586
+tests pass but for the two that open IPv6 sockets. Still to run on Windows:
+- harness.cmd stb_image_resize;
+- the unit tests and the 45 menu maps in debug and release with the swap (the menus load the sprites whose
+  distance fields follow the resize). For stb_image_resize in c-libraries.cmd's list, c-libraries.cmd and
+  convert.cmd read its directory.txt and write the conversion to libraries\stb_image_resize,
+  programs\factorio\native\header_only.c loses its part, and overrides\src\Graphics\BitmapUtil.kpp's comment names
+  the library.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);

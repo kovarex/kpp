@@ -1,0 +1,10 @@
+// stb_image_resize, Jorge L Rodriguez's image resizer, converted to kpp from Factorio's
+// libraries/stb_image/stb_image_resize.h by kpp's programs/factorio/convert.cmd (C's rules, kpp --c-sources), which
+// copies this file beside it. A scoped library (design.md 16): the game writes its names
+// stb_image_resize::stbir_resize_uint8_generic; its C functions keep their C names. Rooted at its own directory.
+void build(Project& project)
+{
+  Library& stbImageResize = project.library("stb_image_resize");
+  stbImageResize.version = "0.96.0"; // (stb_image_resize.h's v0.96)
+  stbImageResize.root(".");
+}
