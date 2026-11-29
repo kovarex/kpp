@@ -1,0 +1,14 @@
+# The #if names this library's conversion takes as undefined, which nothing it reads defines; any other is an error
+# (kpp --convert). Each is undefined in the C build too, but STB_DXT_STATIC (defines.txt): neither header_only.c
+# nor kpp-native's flags define the others.
+STB_DXT_STATIC
+STB_DXT_USE_ROUNDING_BIAS
+# (the implementation's misspelling of STBD_FABS at the include of math.h, which it includes either way)
+STBI_FABS
+__cplusplus
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to the
+# headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these first,
+# a C runtime's neither: it takes the library's value, as the conversion does.
+STBD_ABS
+STBD_FABS
+STBD_MEMSET

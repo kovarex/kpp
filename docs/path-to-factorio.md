@@ -2828,6 +2828,94 @@ tests pass but for the two that open IPv6 sockets. Still to run on Windows:
   programs\factorio\native\header_only.c loses its part, and overrides\src\Graphics\BitmapUtil.kpp's comment names
   the library.
 
+**stb_dxt converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is stb_dxt 1.08b,
+Fabian Giesen's DXT compressor as Sean Barrett ported it to C, header-only. The game compresses the sprites it
+loads into BC1, BC3, BC4 and BC5 with DXTCompression, its own compressor, SSE where it has it, which calls
+stb_dxt's internals, static in stb_dxt.h ("stb_dxt's internals" below): stb__InitDXT and the single-color tables
+it fills, stb__OMatch5 and stb__OMatch6, and stb__CompressAlphaBlock for BC4 and BC5, on every processor;
+stb__MatchColorsBlock and stb__DitherBlock where it dithers; and without SSE, stb__EvalColors,
+stb__OptimizeColorsBlock and stb__RefineBlock too. kpp-native's header_only.c compiled it and gave those C names
+of their own (kpp_stb__*). Factorio's copy is libraries\stb_image\stb_dxt.h (directory.txt: stb_image); the game
+has the conversion at libraries/stb_dxt. The conversion reads it as C (`c-libraries\stb_dxt`):
+- defines.txt: the implementation (not header_only.c's STB_DXT_STATIC, which made the functions that file's own);
+- source-edits.txt: the seven internals and the two tables the game uses made the library's (not static), so the
+  game writes `stb_dxt::stb__OptimizeColorsBlock` and `stb_dxt::stb__OMatch5`;
+- undefined.txt: STB_DXT_STATIC, STB_DXT_USE_ROUNDING_BIAS, `__cplusplus`, STBI_FABS (the implementation's
+  misspelling of STBD_FABS at its include of math.h, which it includes either way), and the fallbacks the C build
+  took (STBD_ABS, STBD_FABS, STBD_MEMSET).
+
+implementation.c, harness.cmd's C side, compiles stb_dxt.h as header_only.c did, with the internals under the
+conversion's names. Two changes to the converter's C mode, each with a cppinput case:
+- the game's C++ names for stb_dxt's internals (knownMacros: stb__InitDXT is kpp_stb__InitDXT, ...) are no longer
+  written in a C file, such as stb_dxt.h converted: there they are the library's own
+  (`c_keeps_its_names_that_the_game_renames`);
+- in C, a file's prototype of a scoped library's function and its extern declaration of the library's variable,
+  with no body or initializer and not static (the harness's of the internals), declare the library's: they are
+  removed and the uses qualified, as a C++ redeclaration of a library's name already was
+  (`c_own_declarations_of_a_scoped_librarys_names`).
+
+With them, the other 15 libraries of c-libraries convert byte for byte as before (their CONVERSION.md differs in
+the output's path alone), and stb_dxt's conversion in the internals' names alone. A scoped library (interface.txt:
+stb_dxt.h), its C functions keep C's names. Converted for Windows, Linux and FreeBSD and merged, it has no problem
+in the merge's report; the nullptr pass writes 2 literal 0s as nullptr (the extreme colors' pointers), and the
+unused pass finds nothing (for windows-gnu and linux-arm64 too).
+
+Its harness (`harness/stb_dxt.c`) prints the tables before and after stb__InitDXT, and calls:
+- each internal on its own, on 2,000 to 4,000 blocks of each of 13 kinds (noise, a constant color, one whose alpha
+  alone varies, two colors, a gradient, near a constant, grays, one channel, a palette, extremes, a sprite's edge,
+  steps, colors across the gray axis), with endpoints from the block as the compressor finds them, at random and
+  equal, and masks of four kinds; stb__EvalColors for every endpoint against its complement, every second endpoint
+  for two first ones and 200,000 pairs at random; stb__CompressAlphaBlock at strides 1 to 4 on eight kinds of
+  alpha;
+- the library's three functions in each mode on the same kinds of blocks;
+- the game's compressor without SSE (DXTCompression's other branch, as it has it) on five sprites it draws at
+  seven sizes, into BC1, BC3 (dithered in high quality too), BC4 and BC5, with borders of 0 to 2 pixels and the
+  padding of BitmapUtil's copyAnd4x4BlockCompressWithDuplicatedBorder.
+
+It prints a few results of each in full and the rest as hashes. On Linux (clang 19), the C build (-O2) and the
+converted one, in debug and in release, print the same 1,446 lines. The C build runs all of stb_dxt.h's 359 lines
+and takes each of its 126 branches; at -O0 it prints the same, and AddressSanitizer and MemorySanitizer find
+nothing. UndefinedBehaviorSanitizer finds left shifts of negative values in the dithered match and a mask shifted
+past int's range (`lmask << (y*8)`): C leaves them undefined, and kpp (C++20's rules) defines them as clang's C
+build computes them.
+
+All 36 bugs planted in the converted stb_dxt, one at a time, change its output:
+- the 8-bit multiply's rounding, a 16-bit color's green mask, the interpolation's weights and the fourth color;
+- the single-color tables' tolerance, tie-break, quantization offset and 6-bit expansion;
+- dithering's weight and green table, the match's half point, its tie at c0, and its dithered scale, error and row
+  shift;
+- the mean's rounding, the covariance, the power iteration's count, the luma fallback's threshold and green
+  weight, the axis's scale, the extremes' tie, the clamp's upper bound;
+- the refinement's singular test, its average's rounding, weights, green scale and rounding, and its count;
+- the constant block's and the swapped endpoints' masks, the alpha bias, first value and index swap, DXT5's alpha
+  channel and BC5's second channel.
+
+The thirteenth kind of block came from the luma fallback's green weight, which the first twelve missed:
+stb__OptimizeColorsBlock falls back to luma weights where its power iteration finds no axis, which near a constant
+color, the only other blocks that reach it, no change of a weight by one reorders. Colors in the plane across the
+gray axis, in pairs about a middle color and with equal ranges, make the ranges where the iteration starts the
+covariance's null vector, so the fallback orders colors that differ by up to 48.
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted stb_dxt and its harness compile and link in
+debug and in release; neither ran. header_only.c's stb_dxt compiled for linux-arm64 with the flags kpp gives the C
+libraries has 27 fused multiply-adds (24 in stb__OptimizeColorsBlock's covariance and power iteration, 3 in
+stb__RefineBlock). kpp's builds of the conversion have none, so on arm64, where the game compresses with these
+internals alone, they round as on x86-64.
+
+The swap is on wube/kpp-factorio's branch: libraries/stb_dxt with build.kpp, the game's use of it,
+DXTCompression's calls and tables qualified (`stb_dxt::stb__CompressAlphaBlock`, `stb_dxt::stb__OMatch5`),
+BitmapUtil's mode the game's own constant (`DXTCompression::STB::STB_DXT_NORMAL`, 0 as the import's macro was),
+kpp-native without header_only.c, whose last part stb_dxt was, and include/kpp_stb_dxt.h, and src/c-imports.kpp
+without its import. On Linux the game's debug build links with it, and its 9,586 tests pass but for the two that
+open IPv6 sockets; four of TestBitmapUtil's compress images into BC3 and BC4, there with SSE, through the
+library's tables (a constant block) and stb__CompressAlphaBlock (BC4). Still to run on Windows:
+- harness.cmd stb_dxt;
+- the unit tests and the 45 menu maps in debug and release with the swap. For stb_dxt in c-libraries.cmd's list,
+  c-libraries.cmd and convert.cmd read its directory.txt and write the conversion to libraries\stb_dxt,
+  programs\factorio\native loses header_only.c and include\kpp_stb_dxt.h, and the converter loses its knownMacros
+  entries for the internals and its import of kpp_stb_dxt.h for `<stb_image/stb_dxt.h>`, so that the game's C++
+  names are the library's.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);
@@ -2858,6 +2946,8 @@ the headers' C would be:
   and stb__OMatch6 tables, ...). native/header_only.c builds stb_dxt and gives those it calls C
   names (kpp_stb__*, the tables through pointers to them), `native/include/kpp_stb_dxt.h` declares
   them, and the converter imports that header for `<stb_image/stb_dxt.h>` and writes the names.
+  On wube/kpp-factorio's branch stb_dxt is a scoped library of its own ("stb_dxt converts" above), whose
+  names they are (`stb_dxt::stb__InitDXT`), and kpp-native has neither file.
 - **The UCRT's handlers.** CrashHandler installs set_terminate and _set_new_handler, which eh.h
   and new.h (C++ headers) declare and ucrtbase exports under C's names:
   `overrides/src/Util/CrashHandler.kpp` declares them. They reach what runs on the C runtime only:
