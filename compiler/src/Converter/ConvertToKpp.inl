@@ -351,12 +351,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // from the text, those in dropped #if branches too, so no header that may be included goes.
   // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
+  // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows: none of its #if
+  // lines reach the conversion.)
   convertErrors = 0;
   if (configuration && configuration->impl->cBuild)
   {
     std::map<std::string, std::string> unknown; // name -> where first
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (inputs[k].c && configuration->impl->results[k])
+      if (inputs[k].c && configuration->impl->results[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
       {
         const Preprocessed& p = *configuration->impl->results[k];
         for (size_t n = 0; n < p.noteNames.size() && n < p.notes.size(); ++n)
@@ -369,8 +371,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
     for (const auto& [name, where] : unknown)
     {
-      fprintf(stderr, "%s: error: an #if tests %s, which nothing the conversion reads defines and the library's undefined.txt does not list\n",
-              where.c_str(), name.c_str());
+      auto fallback = configuration->impl->cFallbacks.find(name);
+      if (fallback != configuration->impl->cFallbacks.end())
+        fprintf(stderr,
+                "%s: error: an #if tests %s, which only a fallback defines (%s, a #define taken only while %s is undefined), and the "
+                "library's undefined.txt does not list: the C build takes a fallback only where no header it reads, a C runtime's too, "
+                "defines the name first\n",
+                where.c_str(), name.c_str(), fallback->second.c_str(), name.c_str());
+      else
+        fprintf(stderr, "%s: error: an #if tests %s, which nothing the conversion reads defines and the library's undefined.txt does not list\n",
+                where.c_str(), name.c_str());
       ++convertErrors;
     }
   }

@@ -108,6 +108,25 @@
         ++p;
         return 0;
       }
+      // clang's __has_attribute(X) and __has_builtin(X), where the table has them (C: cLibraryDefines):
+      // clangFeatures' answer, and another X noted as a name nothing defines.
+      if ((name == "__has_attribute" || name == "__has_builtin") && table.count(name))
+      {
+        skipSpace();
+        if (p < s.size() && s[p] == '(')
+        {
+          size_t close = s.find(')', p);
+          std::string argument = s.substr(p + 1, (close == std::string::npos ? s.size() : close) - p - 1);
+          p = close == std::string::npos ? s.size() : close + 1;
+          size_t a = argument.find_first_not_of(" \t"), b = argument.find_last_not_of(" \t");
+          std::string query = name + "(" + (a == std::string::npos ? std::string() : argument.substr(a, b - a + 1)) + ")";
+          if (clangFeatures.count(query))
+            return 1;
+          if (undefined && unexpected(query))
+            undefined->insert(query);
+          return 0;
+        }
+      }
       return symbol(name);
     }
     // Whether the operator op comes next (and not a longer one it starts: `<` is not `<<` or `<=`,

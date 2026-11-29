@@ -73,3 +73,41 @@ unix
 # Linux's: its #if chains reach these where Windows' stop at _WIN32 or _MSC_VER (undefined there too)
 _LONGLONG
 _LONG_LONG
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+TRIO_BSD
+TRIO_C99
+TRIO_DEPRECATED
+TRIO_EXTENSION
+TRIO_FEATURE_BINARY
+TRIO_FEATURE_ERRNO
+TRIO_FEATURE_FIXED_SIZE
+TRIO_FEATURE_FLOAT
+TRIO_FEATURE_HEXFLOAT
+TRIO_FEATURE_INTMAX_T
+TRIO_FEATURE_LONGDOUBLE
+TRIO_FEATURE_POSITIONAL
+TRIO_FEATURE_PTRDIFF_T
+TRIO_FEATURE_QUAD
+TRIO_FEATURE_QUOTE
+TRIO_FEATURE_ROUNDING
+TRIO_FEATURE_SIZE_T
+TRIO_FEATURE_SIZE_T_UPPER
+TRIO_FEATURE_STICKY
+TRIO_FEATURE_USER_DEFINED
+TRIO_FEATURE_VARSIZE
+TRIO_FEATURE_WIDECHAR
+TRIO_FREE
+TRIO_GNU
+TRIO_MALLOC
+TRIO_MICROSOFT
+TRIO_MISC
+TRIO_PRIVATE_NAN
+TRIO_PRIVATE_STRING
+TRIO_REALLOC
+TRIO_UNIX98
+USE_LONGLONG
+# FALSE: trio includes no windows.h (whose minwindef.h has one)
+FALSE

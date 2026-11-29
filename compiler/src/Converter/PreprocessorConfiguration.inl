@@ -355,12 +355,35 @@
              {"FLT_MIN_EXP", "(-125)"}, {"DBL_MIN_EXP", "(-1021)"}, {"LDBL_MIN_EXP", "(-16381)"}, {"FLT_MAX_10_EXP", "38"},
              {"DBL_MAX_10_EXP", "308"}, {"LDBL_MAX_10_EXP", "4932"},
              {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
-             {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""}})
+             {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
+             // the C runtime's that a library's fallback tests (trio.c's `#if !defined(MB_LEN_MAX)` after its
+             // `#include <limits.h>`, which decides its multibyte format scan, and `!defined(DECIMAL_DIG)` after
+             // float.h's): glibc's limits.h and float.h (DECIMAL_DIG is clang's __DECIMAL_DIG__, x87's 21)
+             {"MB_LEN_MAX", "16"}, {"DECIMAL_DIG", "21"},
+             // and clang's own function-like tests (zstd's `#ifndef __has_attribute`, whose fallback is for
+             // other compilers), which IfEval answers for the names the libraries ask about (clangFeatures)
+             {"__has_attribute", ""}, {"__has_builtin", ""}})
         d[name] = body;
-      if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values)
+      if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values; its limits.h's 6, for UTF-8's 31 bits)
         for (const auto& [name, body] : std::map<std::string, std::string>{
-               {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}})
+               {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}, {"MB_LEN_MAX", "6"}})
           d[name] = body;
+      // The predefines file is clang's for C++20, strict: a .c file is compiled as GNU C (gnu17, no -std),
+      // whose clang has no __STRICT_ANSI__ (trio.c's `defined(TRIO_COMPILER_GCC) && !defined(__STRICT_ANSI__)`,
+      // its long long), C's inline and GNU's unix and linux (minizip's ioapi.c's `#if defined unix`), and none
+      // of C++'s feature names.
+      for (auto it = d.begin(); it != d.end();)
+        if (it->first.rfind("__cpp_", 0) == 0)
+          it = d.erase(it);
+        else
+          ++it;
+      for (const char* name : {"__STRICT_ANSI__", "__GNUC_GNU_INLINE__", "__GXX_EXPERIMENTAL_CXX0X__", "__STDCPP_THREADS__",
+                               "__CLANG_ATOMIC_CHAR8_T_LOCK_FREE", "__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "__private_extern__"})
+        d.erase(name);
+      d["__GNUC_STDC_INLINE__"] = "1";
+      d["unix"] = "1";
+      if (convertPlatform == "linux")
+        d["linux"] = "1";
       return d;
     }
     std::map<std::string, std::string> d = fastDebugDefines;
@@ -382,7 +405,8 @@
            {"__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__"}, {"__CHAR_BIT__", "8"}, {"__SIZEOF_POINTER__", "8"}, {"__SIZEOF_LONG__", "4"},
            {"__SIZEOF_LONG_LONG__", "8"}, {"__SIZEOF_INT__", "4"}, {"__SIZEOF_SIZE_T__", "8"}, {"_MSC_VER", "1951"},
            // (trio's triodef.h knows C89 by _MSC_EXTENSIONS: clang-cl does not define __STDC__)
-           {"INVALID_HANDLE_VALUE", "((HANDLE)(LONG_PTR)-1)"}, // (handleapi.h: minizip's iowin32.c defines it if it is not)
+           // (handleapi.h's and winbase.h's: minizip's iowin32.c defines them if they are not)
+           {"INVALID_HANDLE_VALUE", "((HANDLE)(LONG_PTR)-1)"}, {"INVALID_SET_FILE_POINTER", "((DWORD)-1)"},
            // float.h's, which trionan.c tests (`(FLT_RADIX == 2) && (DBL_MAX_EXP == 1024) && (DBL_MANT_DIG ==
            // 53)`: TRIO_IEEE_754, without which a negative zero printed as 0), MSVC's long double a double
            {"FLT_RADIX", "2"}, {"FLT_MANT_DIG", "24"}, {"DBL_MANT_DIG", "53"}, {"LDBL_MANT_DIG", "53"}, {"FLT_DIG", "6"},
@@ -393,7 +417,13 @@
            // defined(fpclassify)` takes C99's fpclassify and signbit); their bodies are no #if values
            {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
            {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
-           {"_MSC_EXTENSIONS", "1"}, {"_MSC_FULL_VER", "195136260"}, {"_MT", "1"}, {"_INTEGRAL_MAX_BITS", "64"}, {"__STDC_NO_THREADS__", "1"}})
+           {"_MSC_EXTENSIONS", "1"}, {"_MSC_FULL_VER", "195136260"}, {"_MT", "1"}, {"_INTEGRAL_MAX_BITS", "64"}, {"__STDC_NO_THREADS__", "1"},
+           // the C runtime's that a library's fallback tests (zlib's and trio's `#ifndef NULL`, trio.c's
+           // `#if !defined(MB_LEN_MAX)` and `!defined(DECIMAL_DIG)`): vcruntime.h's C NULL, MSVC's limits.h,
+           // UCRT's float.h (DBL_DECIMAL_DIG)
+           {"NULL", "((void *)0)"}, {"MB_LEN_MAX", "5"}, {"DECIMAL_DIG", "17"},
+           // and clang's own function-like tests, as on Linux
+           {"__has_attribute", ""}, {"__has_builtin", ""}})
       d[name] = body;
     return d;
   }
@@ -453,6 +483,12 @@
   // The standard headers `__has_include(<...>)` finds: the ones the game asks about, all in MSVC's
   // library (the experimental one is deprecated there, still present).
   const std::set<std::string> availableHeaders = {"filesystem", "experimental/filesystem", "optional", "variant", "string_view"};
+  // What clang (the C libraries' compiler: clang-cl on Windows, clang elsewhere) answers true for its
+  // `__has_attribute(X)` and `__has_builtin(X)`, which the C mode defines (cLibraryDefines): the ones the
+  // libraries ask about (zstd's compiler.h and mem.h). IfEval answers another one 0 and notes it, an
+  // error unless the library's undefined.txt lists it as written (`__has_builtin(__builtin_expect)`).
+  const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
+                                               "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)"};
 
   // Object-like macros by name, with their bodies (empty for `#define NAME`).
   using MacroTable = std::map<std::string, std::string>;

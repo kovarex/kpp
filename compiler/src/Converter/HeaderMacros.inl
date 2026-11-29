@@ -325,10 +325,152 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   impl->roots = roots;
   impl->results.resize(paths.size());
   impl->state.assign(paths.size(), 0);
+  // C: a name whose every #define is a fallback is no name the library defines, which would make its
+  // tests' answer the library's own: a header the conversion does not read may define it first
+  // (`#ifndef M_PI` `#define M_PI ...`, which math.h answers), so its tests are decisions
+  // (undefined.txt; preprocessText).
+  std::map<std::string, std::string> fallbacks; // name -> the first fallback's file:line
+  // t's #define lines (not those in comments: a comment's `#define X` defines nothing), each with whether it
+  // is a fallback: in an #if group taken only while the name is undefined, at any depth (`#ifndef X`; an
+  // #if or #elif with `!defined(X)` anywhere in it, as trio's `#if defined(PREDEF_STANDARD_C99) &&
+  // !defined(isascii)`; an #elif or #else after one testing `defined(X)`). It may call more #defines
+  // fallbacks than C would, never fewer: each costs a decision.
+  struct Define
+  {
+    std::string name;
+    size_t line = 0;
+    bool fallback = false;
+  };
+  auto cDefines = [](std::string_view t)
+  {
+    std::vector<Define> found;
+    size_t lines = 1, counted = 0; // (the line of offset `counted`)
+    struct Group
+    {
+      std::set<std::string> undefinedHere, definedBefore;
+    };
+    std::vector<Group> groups;
+    // (the names expr tests by `defined X` or `defined(X)`: after a `!`, or not)
+    auto tested = [](const std::string& expr, bool negated)
+    {
+      std::set<std::string> names;
+      for (size_t at = expr.find("defined"); at != std::string::npos; at = expr.find("defined", at + 7))
+      {
+        if ((at > 0 && isIdentChar(expr[at - 1])) || (at + 7 < expr.size() && isIdentChar(expr[at + 7])))
+          continue;
+        size_t b = at;
+        while (b > 0 && (expr[b - 1] == ' ' || expr[b - 1] == '\t' || expr[b - 1] == '('))
+          --b;
+        if ((b > 0 && expr[b - 1] == '!') != negated)
+          continue;
+        size_t n = at + 7;
+        while (n < expr.size() && (expr[n] == ' ' || expr[n] == '\t' || expr[n] == '('))
+          ++n;
+        size_t e = n;
+        while (e < expr.size() && isIdentChar(expr[e]))
+          ++e;
+        if (e > n)
+          names.insert(expr.substr(n, e - n));
+      }
+      return names;
+    };
+    auto firstWord = [](const std::string& rest)
+    {
+      size_t n = rest.find_first_not_of(" \t");
+      if (n == std::string::npos)
+        return std::string();
+      size_t e = n;
+      while (e < rest.size() && isIdentChar(rest[e]))
+        ++e;
+      return rest.substr(n, e - n);
+    };
+    bool inComment = false;
+    for (size_t pos = 0; pos < t.size();)
+    {
+      // a logical line, as preprocessText reads it
+      size_t start = pos, end = t.find('\n', pos);
+      if (end == std::string_view::npos)
+        end = t.size();
+      while (end < t.size())
+      {
+        size_t last = end;
+        while (last > start && (t[last - 1] == '\r' || t[last - 1] == ' '))
+          --last;
+        if (last <= start || t[last - 1] != '\\')
+          break;
+        end = t.find('\n', end + 1);
+        if (end == std::string_view::npos)
+          end = t.size();
+      }
+      pos = end + 1;
+      bool commentAtStart = inComment;
+      inComment = blockCommentOpenAfter(t.substr(start, end - start), inComment);
+      size_t p = start == 0 ? byteOrderMarkLength(t) : start;
+      while (p < end && (t[p] == ' ' || t[p] == '\t'))
+        ++p;
+      if (commentAtStart || p >= end || t[p] != '#')
+        continue;
+      size_t hashAt = p++;
+      while (p < end && (t[p] == ' ' || t[p] == '\t'))
+        ++p;
+      size_t ws = p;
+      while (p < end && isalpha((unsigned char)t[p]))
+        ++p;
+      std::string word(t.substr(ws, p - ws));
+      std::string rest(t.substr(p, end - p));
+      if (size_t c = rest.find("//"); c != std::string::npos)
+        rest = rest.substr(0, c);
+      if (size_t c = rest.find("/*"); c != std::string::npos)
+        rest = rest.substr(0, c);
+      for (char& ch : rest)
+        if (ch == '\\' || ch == '\r' || ch == '\n')
+          ch = ' ';
+      if (word == "ifndef")
+        groups.push_back({{firstWord(rest)}, {}});
+      else if (word == "ifdef")
+        groups.push_back({{}, {firstWord(rest)}});
+      else if (word == "if")
+        groups.push_back({tested(rest, true), tested(rest, false)});
+      else if (word == "elif" && !groups.empty())
+      {
+        Group& g = groups.back();
+        g.undefinedHere = tested(rest, true);
+        g.undefinedHere.insert(g.definedBefore.begin(), g.definedBefore.end());
+        for (const std::string& name : tested(rest, false))
+          g.definedBefore.insert(name);
+      }
+      else if (word == "else" && !groups.empty())
+        groups.back().undefinedHere = groups.back().definedBefore;
+      else if (word == "endif" && !groups.empty())
+        groups.pop_back();
+      else if (word == "define")
+      {
+        std::string name = firstWord(rest);
+        if (name.empty())
+          continue;
+        bool fallback = false;
+        for (const Group& g : groups)
+          fallback = fallback || g.undefinedHere.count(name) != 0;
+        lines += std::count(t.begin() + counted, t.begin() + hashAt, '\n');
+        counted = hashAt;
+        found.push_back({name, lines, fallback});
+      }
+    }
+    return found;
+  };
   for (size_t i = 0; i < paths.size(); ++i)
   {
     impl->byPath[pathKeyOf(paths[i])] = i;
     std::string_view t = texts[i];
+    if (cSources)
+    {
+      for (const Define& d : cDefines(t))
+        if (d.fallback)
+          fallbacks.emplace(d.name, paths[i].string() + ":" + std::to_string(d.line));
+        else
+          impl->defines.insert(d.name);
+      continue;
+    }
     for (size_t at = t.find("define"); at != std::string_view::npos; at = t.find("define", at + 6))
     {
       size_t hash = at;
@@ -346,6 +488,9 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         impl->defines.insert(std::string(t.substr(n, e - n)));
     }
   }
+  for (const auto& [name, where] : fallbacks)
+    if (!impl->defines.count(name))
+      impl->cFallbacks.emplace(name, where);
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
   if (cSources)

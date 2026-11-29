@@ -333,7 +333,7 @@ struct SourceConfiguration::Impl
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, &cLibraryBase).configured;
+    }, &defines, &cLibraryBase, cBuild).configured;
   }
 
   // The file a `#include` in file i names, among the configured ones: next to file i, or under a
@@ -388,7 +388,7 @@ struct SourceConfiguration::Impl
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, base));
+    }, &defines, base, cBuild));
     results[i] = std::move(result);
     state[i] = 2;
     return results[i].get();
@@ -416,7 +416,8 @@ struct SourceConfiguration::Impl
   std::map<std::string, size_t> byPath; // pathKeyOf -> index
   std::vector<std::unique_ptr<Preprocessed>> results;
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done
-  std::set<std::string> defines; // every name a `#define` of some file names, in any branch
+  std::set<std::string> defines; // every name a `#define` of some file names, in any branch (C: not one only a fallback defines)
+  std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 
 // The function-like macros the C headers at paths define (in the branches their #if lines select, as

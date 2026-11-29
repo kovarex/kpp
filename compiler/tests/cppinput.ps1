@@ -2,7 +2,9 @@
 # alone, with no parse error; its kpp is NAME.expected.kpp, and it builds and runs, returning 0. The C++
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # NAME.c is C, converted as the game's C libraries are (--c-sources): its kpp is NAME.expected.kpp, and the
-# program is the converted directory, the C headers' imports (c-imports.kpp) beside it.
+# program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A case with a
+# NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of
+# that file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
@@ -25,6 +27,14 @@ foreach ($case in $cases)
   if ($c) { $log = & $KppExe --no-std --quiet --c-sources --convert $out --ext .c $in 2>&1 | Out-String }
   else { $log = & $KppExe --no-std --quiet --convert $out --ext .cpp $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
+  $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
+  if (Test-Path $expectedErrors)
+  {
+    if ($LASTEXITCODE -eq 0) { $failed += "${name}: the conversion succeeded, where $name.expected-errors.txt expects it to fail"; continue }
+    $missing = @(Get-Content $expectedErrors | Where-Object { $_ -and -not $_.StartsWith('#') -and -not $log.Contains($_) })
+    if ($missing.Count) { $failed += "${name}: the conversion's errors lack: $($missing -join ' | ') (it wrote: $($log.Trim()))" }
+    continue
+  }
   if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { $failed += "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())"; continue }
   $converted = Join-Path $out "in\$name.kpp"
   if (-not (Test-Path $converted)) { $failed += "${name}: no $name.kpp written"; continue }

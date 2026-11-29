@@ -25,13 +25,30 @@
     std::vector<Blank> blanked;
   };
 
+  // math.h's constants, POSIX's M_ names: glibc's and FreeBSD's math.h define them in their default
+  // (GNU) mode, Windows' with _USE_MATH_DEFINES, which the game's build defines (fromSource). The C
+  // mode's `#include <math.h>` defines them (preprocessText): vorbis's os.h tests `#ifndef M_PI`
+  // after including math.h, and its own `#define M_PI (3.1415926536f)` is a float, which no C build
+  // of the game takes. (glibc's spellings; Windows' have more digits for some, each the same double.)
+  const MacroTable mathHeaderConstants = {
+    {"M_E", "2.7182818284590452354"}, {"M_LOG2E", "1.4426950408889634074"}, {"M_LOG10E", "0.43429448190325182765"},
+    {"M_LN2", "0.69314718055994530942"}, {"M_LN10", "2.30258509299404568402"}, {"M_PI", "3.14159265358979323846"},
+    {"M_PI_2", "1.57079632679489661923"}, {"M_PI_4", "0.78539816339744830962"}, {"M_1_PI", "0.31830988618379067154"},
+    {"M_2_PI", "0.63661977236758134308"}, {"M_2_SQRTPI", "1.12837916709551257390"}, {"M_SQRT2", "1.41421356237309504880"},
+    {"M_SQRT1_2", "0.70710678118654752440"}};
+
   // Walks a file's preprocessor lines under the configuration: `#if` and its relatives choose the
   // lines that stay, an active `#define` or `#undef` changes what later lines see, and an active
   // `#include` of a converted file adds what that file leaves defined (`included` gives it, or null
   // for any other header). A `#ifndef X` followed by `#define X` is an include guard, not a test.
   // `known`: the names the converted files define anywhere, which no TODO calls unexpected.
+  // `c`: a C library's file (--c-sources), where `#include <math.h>` defines its constants
+  // (mathHeaderConstants) and only a `#define X` of nothing or of 1 makes its `#ifndef X` a guard: one
+  // of a value (`#ifndef M_PI` `#define M_PI (3.1415926536f)`) is a fallback, which the C build takes
+  // where no header it reads defines the name first, so its test stays a test (convertToKpp's error
+  // unless undefined.txt lists the name).
   Preprocessed preprocessText(std::string_view text, const std::function<const Preprocessed*(const std::string&)>& included,
-                              const std::set<std::string>* known = nullptr, const MacroTable* base = nullptr)
+                              const std::set<std::string>* known = nullptr, const MacroTable* base = nullptr, bool c = false)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -201,7 +218,8 @@
         {
           std::string name = rest.substr(n, e - n);
           std::string body;
-          if (e >= rest.size() || rest[e] != '(')
+          bool functionLike = e < rest.size() && rest[e] == '(';
+          if (!functionLike)
           {
             size_t a = rest.find_first_not_of(" \t", e), b = rest.find_last_not_of(" \t");
             body = a == std::string::npos ? std::string() : rest.substr(a, b - a + 1);
@@ -209,7 +227,8 @@
           // A function-like macro is defined for `defined()` too; its body is no #if value.
           table[name] = body;
           out.undefined.erase(name);
-          if (name == pendingGuard && pendingNote != SIZE_MAX && pendingNote < out.notes.size())
+          bool guard = !c || (!functionLike && (body.empty() || body == "1"));
+          if (guard && name == pendingGuard && pendingNote != SIZE_MAX && pendingNote < out.notes.size())
           {
             out.notes.erase(out.notes.begin() + pendingNote);
             out.noteNames.erase(out.noteNames.begin() + pendingNote);
@@ -227,13 +246,19 @@
         size_t open = rest.find_first_of("<\"");
         size_t close = open == std::string::npos ? open : rest.find_first_of(">\"", open + 1);
         if (close != std::string::npos)
-          if (const Preprocessed* header = included(rest.substr(open + 1, close - open - 1)))
+        {
+          std::string name = rest.substr(open + 1, close - open - 1);
+          if (const Preprocessed* header = included(name))
           {
             for (const auto& [name, body] : header->defined)
               table[name] = body;
             for (const std::string& name : header->undefined)
               table.erase(name);
           }
+          else if (c && name == "math.h" && (convertPlatform != "windows" || table.count("_USE_MATH_DEFINES")))
+            for (const auto& [constant, value] : mathHeaderConstants)
+              table[constant] = value;
+        }
       }
     }
     if (!active && dropStart != SIZE_MAX)

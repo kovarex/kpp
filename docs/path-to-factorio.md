@@ -1998,6 +1998,32 @@ rules come as the libraries need them; ogg needed three:
   cast to double, a double literal or a math call that returns a double stays. A macro named like a
   math function (vorbis's os.h makes rint `floor((x)+0.5f)` on Windows) takes its argument as it is.
   Test: `compiler/tests/cppinput/c_math_functions_take_doubles.c`.
+- A library's fallback is a decision (2026-11-29). A `#define X` in an #if group taken only while X is
+  undefined (after `#ifndef X`, `!defined(X)` anywhere in an #if or #elif, an #elif or #else after
+  `defined(X)`, at any depth) is a fallback: the C build takes it only where no header it reads, a C
+  runtime's too, has defined X first. The converter reads no C runtime header, so it took every one. Two
+  of them no C build takes: vorbis's os.h `#ifndef M_PI` `#define M_PI (3.1415926536f)`, a float where
+  math.h's is a double, and trio's `#if defined(PREDEF_STANDARD_C99) && !defined(isascii)` `#define
+  isascii(x) ((x) & 0x7F)`, true of the bytes 0x81 to 0xff: the game's converted trio scans `"42\xC3"
+  "7"` as 4207, C as 42 (the game calls no trio scanf). A name only fallbacks define is now none the
+  conversion defines, so each #if that tests it while it is undefined is an error unless the library's
+  `undefined.txt` lists it, each name checked with clang's `-dM` of every source file (no C build defines
+  it first: the library's value is C's). The C runtime's names those fallbacks test are the C mode's
+  now: math.h's 13 M_ constants at `#include <math.h>` (on Windows with _USE_MATH_DEFINES, which the
+  game's build defines), and NULL, MB_LEN_MAX (Windows 5, Linux 16, FreeBSD 6), DECIMAL_DIG,
+  INVALID_SET_FILE_POINTER and clang's `__has_attribute` and `__has_builtin` (true for the few the
+  libraries ask that clang has). trio's isascii is a source edit (`c-libraries/trio/source-edits.txt`:
+  ctype.h's test, the same on every platform); with MB_LEN_MAX its multibyte format parsing is in, as in
+  every C build. The C mode reads defines from directive lines only (a comment's `#define X` made X a
+  name the library defines), and off Windows a .c file has GNU C's predefines, as the C build (gnu17):
+  it had clang's for C++20, `__STRICT_ANSI__` without `unix` or `linux` (trio's trio_longlong_t was
+  `long long` only on Windows; now on every platform, as in C). Of the eight converted libraries only
+  trio's code changes. Tests: `compiler/tests/cppinput/c_fallback_after_math_h.c` (the old conversion
+  returned 2: M_SQRT1_2 was a float) and `c_fallbacks_are_decisions.c`, which the converter refuses
+  (`NAME.expected-errors.txt`). Still open: the libraries' `undefined.txt` were checked against clang-cl
+  only, and the Linux C build defines a few of them (glibc's unistd.h, locale.h and fcntl.h: trio's
+  _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, `__STDC_IEC_559__`, `__STDC_ISO_10646__`; zlib's
+  O_CLOEXEC and O_NONBLOCK; minizip's _LFS64_LARGEFILE), where the Linux conversion takes the other branch.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -2262,7 +2288,8 @@ WINAPI_FAMILY_PARTITION, which C answers the same. And so that the next library 
 C does not: a C library's `#if` name that nothing the conversion reads defines is an error now
 (kpp exits 1), unless its `c-libraries\NAME\undefined.txt` lists it: the names that check found
 undefined in the C build, and the few it defines whose every `#if` was read and is answered the same
-(the header-only libraries' `__cplusplus`, their `extern "C"` wrappers). B's 4a797289 took
+(the header-only libraries' `__cplusplus`, their `extern "C"` wrappers). A name only the library's
+fallbacks define counts as one nothing defines (2026-11-29, the C mode's rules above). B's 4a797289 took
 `interop/c_math_classification_macros` (fpclassify, FP_NORMAL and FP_SUBNORMAL through the import).
 
 **trio is converted.** Its harness is byte-identical (2,278 lines, the negative zero too). In the game
