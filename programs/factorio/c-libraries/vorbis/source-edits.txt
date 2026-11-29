@@ -118,3 +118,17 @@
 -   return vwin[n];
 + float *_vorbis_window_get(int n){
 +   return (float *)vwin[n];
+
+# Linux arm64's build (c-libraries\vorbis\arm64.txt) takes os.h's default vorbis_ftoi, `floor(f+.5)`, where
+# x86-64's is SSE2's cvtsd2si, and makes vorbis_fpu_setround and vorbis_fpu_restore macros of nothing, where
+# x86-64's are functions that do nothing: vorbisfile.c's calls of them differ outside any #if, which the
+# processors' merge cannot meet. The default's are functions that do nothing too.
+
+@ libraries/vorbis/src/os.h: the default vorbis_fpu_setround and vorbis_fpu_restore are functions, as x86-64's
+- #  define vorbis_fpu_setround(vorbis_fpu_control) {}
+- #  define vorbis_fpu_restore(vorbis_fpu_control) {}
++ static __inline void vorbis_fpu_setround(vorbis_fpu_control *fpu){
++ }
++
++ static __inline void vorbis_fpu_restore(vorbis_fpu_control fpu){
++ }

@@ -1,0 +1,5 @@
+# vorbis's Linux arm64 code differs from its x86-64 code: os.h's vorbis_ftoi is SSE2's cvtsd2si on x86-64 and
+# its default, floor(f+.5), on arm64 (source-edits.txt makes the default's vorbis_fpu_setround and
+# vorbis_fpu_restore functions, as x86-64's). So convert.cmd converts vorbis for Linux arm64 too
+# (linux-arm64-predefines.txt), and makes that conversion one with Linux x86-64's by config::arch before the
+# platforms' merges. (harness.cmd converts for Windows alone.)

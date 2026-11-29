@@ -3,4 +3,3 @@
 // their code. In the include order of the files (a Windows header may need another before it).
 
 extern "C" import "limits.h";
-extern "C" import "intrin.h";

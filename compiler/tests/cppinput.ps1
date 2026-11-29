@@ -8,7 +8,9 @@
 # is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A C case with a
 # NAME.platforms file is converted for Windows and for Linux (programs\factorio\linux-predefines.txt) with
 # marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
-# NAME.expected\ has the merged files, which build and run on the platform the test runs on. A case with
+# NAME.expected\ has the merged files, which build and run on the platform the test runs on; with a NAME.arm64 file,
+# it is converted for Linux arm64 too (linux-arm64-predefines.txt), and that conversion made one with Linux's by
+# config::arch before the platforms' merge, as convert.cmd does for a C library with an arm64.txt. A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
 # with --library-root LIB. A case with a NAME.expected-errors.txt is one the converter refuses: its conversion
@@ -57,7 +59,16 @@ foreach ($case in $cases)
     $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\programs\factorio\linux-predefines.txt'))
     $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h $in 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h $in 2>&1 | Out-String }
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" "$out-linux" "$out-both" Windows Linux 2>&1 | Out-String }
+    # (Linux arm64's too, made one with Linux x86-64's by config::arch: the Linux side of the platforms' merge)
+    $linuxOut = "$out-linux"
+    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.arm64")))
+    {
+      $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\programs\factorio\linux-arm64-predefines.txt'))
+      $log += & $KppExe --no-std --quiet --c-sources --convert-marks @arm64 @overridesOption @usesOption --convert "$out-linux-arm64" --ext .c,.h $in 2>&1 | Out-String
+      if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | Out-String }
+      $linuxOut = "$out-linux-both"
+    }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows Linux 2>&1 | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
   }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }

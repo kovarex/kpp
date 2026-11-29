@@ -100,6 +100,16 @@ DLL_EXPORT
 __GNUC_MINOR__
 __LP64__
 __STDC__
+# Linux arm64's only (its conversion, arm64.txt): x86-64's predefines, which the x86-64 builds have and its build
+# has not (linux-arm64-predefines.txt), and _M_IX86, MSVC's 32-bit x86, no build of the game's. Its float_cast.h
+# chain, which x86-64's builds end at __SSE__ or _M_X64, reaches HAVE_LRINTF and HAVE_LRINT, which only a
+# config.h defines (the game's opus has none): float2int is the last fallback, floor(.5+flt). arch.h's
+# `defined(__x86_64__) || defined(__LP64__)` is 1 there by __LP64__, as on x86-64.
+HAVE_LRINT
+HAVE_LRINTF
+_M_IX86
+__SSE__
+__x86_64__
 # Names a C build defines whose every #if is answered the same without them. glibc's stdint.h defines
 # _STDINT_H on Linux, which opus_types.h tests after `defined(__STDC__) && __STDC__ &&
 # __STDC_VERSION__ >= 199901L ||`, true on Linux and FreeBSD (gnu17), and behind `defined(__GNUC__) &&`,

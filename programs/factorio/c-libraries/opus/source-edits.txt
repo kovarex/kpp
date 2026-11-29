@@ -30,3 +30,14 @@
 - #  include <crtdbg.h>      /* ASSERTE() */
 - #  define silk_assert(COND)   _ASSERTE(COND)
 + #  define silk_assert(COND)
+
+# Linux arm64's build (c-libraries\opus\arm64.txt) has no SSE, and the game's opus no config.h with HAVE_LRINTF,
+# so float_cast.h's float2int is its last fallback there, a macro, where x86-64's is a function (cvtss2si): the
+# calls differ outside any #if, which the processors' merge cannot meet. The fallback is a function of the same
+# signature, as x86-64's: each of opus's calls passes a float (FLOAT2INT16's x, silk_float2int's x,
+# silk_float2short_array's in[k], analysis.c's d2_angle and d2_angle2), which the macro's floor(.5+flt) took as
+# it is, so its value is the macro's.
+
+@ libraries/opus/celt/float_cast.h: float2int's fallback is a function, as x86-64's float2int is
+-         #define float2int(flt) ((int)(floor(.5+flt)))
++         static OPUS_INLINE opus_int32 float2int(float flt) {return (int)(floor(.5+flt));}

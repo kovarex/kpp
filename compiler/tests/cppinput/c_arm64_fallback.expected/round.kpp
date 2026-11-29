@@ -1,0 +1,20 @@
+// macro written out at its uses: ROUND_H
+
+/* x rounded to the nearest integer, as opus's float2int: SSE's conversion where GCC or clang has SSE (x86-64 Linux)
+   and in MSVC's x64 build, which intrin.h declares it for, and C's floor elsewhere (Linux arm64). */
+if constexpr (config::platform == Platform::Windows)
+{
+  __inline int to_int(float x) { return _mm_cvt_ss2si(_mm_set_ss(x)); }
+}
+
+if constexpr (config::platform == Platform::Linux)
+{
+  if constexpr (config::arch == Arch::X86_64)
+  {
+    __inline int to_int(float x) { return _mm_cvt_ss2si(_mm_set_ss(x)); }
+  }
+  if constexpr (config::arch == Arch::Arm64)
+  {
+    __inline int to_int(float x) { return (int)floor(.5 + x); }
+  }
+}

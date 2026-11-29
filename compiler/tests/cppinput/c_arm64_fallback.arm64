@@ -1,0 +1,6 @@
+# Converted for Linux arm64 too (programs\factorio\linux-arm64-predefines.txt), and that conversion made one with
+# Linux x86-64's by config::arch before the platforms' merge, as convert.cmd does for a C library whose
+# c-libraries\NAME\arm64.txt says its arm64 code differs (vorbis's and opus's SSE conversions): x86-64's to_int is
+# SSE's cvtss2si, arm64's the fallback, floor(.5 + x). Windows' imports intrin.h, which the merges write in
+# c-imports-x86.kpp, x86-64's alone. Built and run where the test runs (x86-64): the merged code's Linux arm64 side
+# is checked by a build for linux-arm64 (kpp --target linux-arm64), not here.

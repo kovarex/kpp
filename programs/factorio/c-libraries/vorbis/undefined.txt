@@ -36,6 +36,10 @@ __HAIKU__
 __MACH__
 __MACOS__
 __TMS320C6X__
+# Linux arm64's only (its conversion, arm64.txt): x86-64's predefine, which its build has not
+# (linux-arm64-predefines.txt): os.h's vorbis_ftoi is SSE2's cvtsd2si on x86-64 and its default, floor(f+.5),
+# there.
+__x86_64__
 # Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
 # the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
 # first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's

@@ -2144,6 +2144,23 @@ rules come as the libraries need them; ogg needed three:
   The eight converted libraries, vorbis and opus convert as before. Test: cppinput
   `c_scoped_library_names_in_macros/` (its `.uses\widening\`, the scoped library, and
   `.overrides\c-headers.txt`); the previous converter's output does not build.
+- What Linux arm64 needed (2026-11-29): the game builds for Linux arm64 (wube/kpp-factorio #56, its SSE code's
+  scalar side chosen by config::arch), and vorbis's and opus's conversions had x86's code alone. Two steps:
+  - the import of intrin.h, x86's alone (kpp refuses it for another processor: design.md, "Stage 7, AArch64"),
+    is no longer every platform's in the platforms' merge: the merge writes it in `c-imports-x86.kpp`, which
+    requires x86-64, as the game's hand-made zstd and stb_image files are. Test: cppinput
+    `c_msvc_intrin0_header/` (its expected files); the previous converter wrote the import in c-imports.kpp,
+    which an arm64 build imports too (clang's immintrin.h: "This header is only meant to be used on x86 and
+    x64 architecture");
+  - a library whose arm64 code differs, `c-libraries\NAME\arm64.txt`, is converted for Linux arm64 too
+    (`linux-arm64-predefines.txt`, clang 19's predefines for aarch64-linux-gnu), and convert.cmd makes that
+    conversion one with Linux x86-64's by config::arch (`--convert-merge-platform L LA LX "config::arch ==
+    Arch::X86_64" "config::arch == Arch::Arm64"`) before the platforms' merges. Its names that only x86-64
+    defines go in its undefined.txt. Where the two processors' code differs outside an #if (a macro on one
+    side, a function on the other), a source edit makes the two the same kind. Test: cppinput
+    `c_arm64_fallback/` with its `.arm64` file (cppinput.ps1 converts such a case for Linux arm64 too and
+    merges as convert.cmd does): SSE's cvtss2si on x86-64, floor's fallback on arm64. The merging is the
+    platforms' merge's, unchanged; the previous converter fails the case only for intrin.h.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -2542,6 +2559,34 @@ compile and link in debug and in release; the harness did not run there. Still t
 - harness.cmd opusfile, on a checkout from before opus's swap, whose build still has opus.lib (links.txt);
 - then the unit tests and the 45 menu maps in debug and release with the swap, and opusfile in
   c-libraries.cmd's list.
+
+**vorbis, opus and opusfile on Linux arm64** (2026-11-29). The game builds for Linux arm64, and the first
+conversions of vorbis and opus had x86-64's code alone: vorbis's os.h converts SSE2's cvtsd2si
+(vorbis_ftoi), opus's float_cast.h SSE's cvtss2si (float2int), and opus's and opusfile's c-imports.kpp
+imported intrin.h. Built for linux-arm64, opus and opusfile stopped at immintrin.h's `#error`, and vorbis at
+"codegen does not support the x86 intrinsic _mm_load_sd for aarch64-unknown-linux-gnu". With "What Linux
+arm64 needed" above and `c-libraries\vorbis` and `c-libraries\opus`'s arm64.txt, undefined.txt (arm64's
+names) and source-edits.txt (os.h's default vorbis_fpu_setround and vorbis_fpu_restore are functions, and
+float_cast.h's last float2int; each of opus's calls passes a float, so the function's value is the macro's),
+Linux's code is x86-64's under `config::arch == Arch::X86_64` and C's own fallback under
+`config::arch == Arch::Arm64` (`floor(f+.5)`, `floor(.5+flt)`; the game's opus has no config.h, so no
+HAVE_LRINTF). Windows' and FreeBSD's code is as before, and opusfile's differs only by the import. The merge
+of the merged Linux text with FreeBSD's writes x86-64's code once per platform (vorbis's os.kpp).
+
+Checked on Linux (clang 19, the game's sources of 895f5a5b), after the nullptr and unused passes (run here for
+linux-arm64 too, where they find nothing more):
+- on x86-64 the three harnesses print C's output as before (vorbis 5,832 lines, opus 264, opusfile 980), in
+  debug and in release;
+- arm64's code on x86-64: the merged files with their two arch conditions swapped, built for x86-64 Linux,
+  against C's sources with float_cast.h's and os.h's x86 branches off (`#if 0` at float_cast.h:65 and
+  os.h:148), as an arm64 C build takes them. The fallbacks round a half up where SSE's conversions round it
+  to even, so that C build's output differs from x86-64's in 777 of vorbis's lines, 166 of opus's and 91 of
+  opusfile's; the converted code prints it byte for byte, in debug and in release;
+- for linux-arm64 (`--target linux-arm64`, a focal arm64 sysroot), the three harnesses with the merged
+  libraries compile and link in debug and in release. None ran: no arm64 machine or emulator was used.
+  On a Linux host, kpp compiles its exception personality (Driver/Runtime.cpp) for aarch64 without the
+  sysroot, and clang then reads the host's x86-64 glibc headers (`bits/libc-header-start.h` not found); a
+  clang that adds the sysroot was used. A Windows host has no such headers to read.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
