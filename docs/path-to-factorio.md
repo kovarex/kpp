@@ -1981,7 +1981,23 @@ rules come as the libraries need them; ogg needed three:
   results. A C library function that returns void* (malloc, realloc, memchr...) is known by name,
   also through a header's name macro (ogg's `#define _ogg_malloc malloc`).
 - Every function a C file defines without `static` gets `extern "C"`. The C code that calls it by
-  its C name links to it: vorbis, opusfile and sdl-mixer call ogg's functions.
+  its C name links to it: vorbis, opusfile and sdl-mixer call ogg's functions. `main` keeps kpp's
+  linkage (2026-11-29): the program's entry calls it, and kpp has no `extern "C"` main.
+- C's math functions keep C's meaning (2026-11-29). A call stays bare (C's function, through the
+  math.h import), and each argument of a double parameter that is not a double already gets
+  `(double)`, as C converts it: `sqrt((double)(dx*dx + dy*dy))`. kpp's library has C++'s float
+  overloads besides: std::sqrt's, and clib's acos, fma, fdim, scalbn... beside C's functions, where a
+  bare call finds them. A float argument would take them: a float result, rounded where C's is a
+  double, or a float's range (scalbn of a float to 2^200 is infinite). Until then the C mode wrote
+  `std::sqrt(x)`: stb_truetype's `(float)(sqrt(a) + sqrt(b) + sqrt(c))` summed floats, and its
+  `acos(-sqrt(-27/p3) * q / 2)` took float sqrt and acos, where fontstash.cpp's C++ build on Windows
+  has only the double functions (`<math.h>` has no C++ overloads since Visual Studio 2015, `<cmath>`
+  does). The game's fonts have no cubic curves and the game calls no stbtt_GetGlyphSDF, so neither ran.
+  The converted file's own calls are typed by their declarations (a double argument stays as it is);
+  in a macro's expansion (STBTT_sqrt, vorbis's toBARK) the argument is judged by its text, and only a
+  cast to double, a double literal or a math call that returns a double stays. A macro named like a
+  math function (vorbis's os.h makes rint `floor((x)+0.5f)` on Windows) takes its argument as it is.
+  Test: `compiler/tests/cppinput/c_math_functions_take_doubles.c`.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

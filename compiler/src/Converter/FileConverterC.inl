@@ -895,6 +895,351 @@
         insert(cExpressionEnd(first), ")");
       counts.add("void* converted to object pointers with a cast (C)");
     }
+    // The arithmetic type of a C expression, as far as a call of C's math functions needs it.
+    enum class CArithmetic { Unknown, Integer, Float, Double };
+    CArithmetic cArithmeticOfType(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t)
+        return CArithmetic::Unknown;
+      if (t->kind == NodeKind::NamedType)
+      {
+        Decl* d = static_cast<NamedType*>(t)->resolved;
+        return d && d->kind == NodeKind::EnumDecl ? CArithmetic::Integer : CArithmetic::Unknown;
+      }
+      if (t->kind != NodeKind::BuiltinType)
+        return CArithmetic::Unknown;
+      switch (static_cast<BuiltinType*>(t)->keyword)
+      {
+        case Kw::float_: return CArithmetic::Float;
+        case Kw::double_: return CArithmetic::Double; // long double too: a double in kpp
+        case Kw::int_:
+        case Kw::char_:
+        case Kw::short_:
+        case Kw::long_:
+        case Kw::signed_:
+        case Kw::unsigned_:
+        case Kw::bool_:
+        case Kw::wchar_t_: return CArithmetic::Integer;
+        default: return CArithmetic::Unknown;
+      }
+    }
+    // The type C's usual arithmetic conversions give two operands.
+    static CArithmetic cUsualArithmetic(CArithmetic a, CArithmetic b)
+    {
+      if (a == CArithmetic::Double || b == CArithmetic::Double)
+        return CArithmetic::Double;
+      if (a == CArithmetic::Unknown || b == CArithmetic::Unknown)
+        return CArithmetic::Unknown;
+      return a == CArithmetic::Float || b == CArithmetic::Float ? CArithmetic::Float : CArithmetic::Integer;
+    }
+    CArithmetic cArithmeticOf(Expr* e)
+    {
+      if (!e)
+        return CArithmetic::Unknown;
+      switch (e->kind)
+      {
+        case NodeKind::ParenExpr: return cArithmeticOf(static_cast<ParenExpr*>(e)->inner);
+        case NodeKind::LiteralExpr:
+        {
+          auto* literal = static_cast<LiteralExpr*>(e);
+          if (literal->literalKind == TokenKind::Char)
+            return CArithmetic::Integer;
+          if (literal->literalKind != TokenKind::Number || e->token >= toks.size())
+            return CArithmetic::Unknown;
+          std::string_view s = spelling(e->token);
+          bool hex = s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+          bool floating = s.find('.') != std::string_view::npos || (hex ? s.find_first_of("pP") : s.find_first_of("eE")) != std::string_view::npos;
+          if (!floating)
+            return CArithmetic::Integer;
+          return !hex && (s.back() == 'f' || s.back() == 'F') ? CArithmetic::Float : CArithmetic::Double;
+        }
+        case NodeKind::CallExpr:
+        {
+          Expr* callee = static_cast<CallExpr*>(e)->callee;
+          while (callee->kind == NodeKind::ParenExpr)
+            callee = static_cast<ParenExpr*>(callee)->inner;
+          if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
+              static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
+          {
+            // C's math functions, which the converter does not read the headers of: a double, a float of the `f` ones
+            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
+            bool single = name.size() > 1 && name.back() == 'f' && cMathDoubleParameters(name.substr(0, name.size() - 1));
+            if (single || cMathDoubleParameters(name))
+              return cMathReturnsInteger(single ? name.substr(0, name.size() - 1) : name) ? CArithmetic::Integer
+                     : single                                                            ? CArithmetic::Float
+                                                                                         : CArithmetic::Double;
+          }
+          return cArithmeticOfType(cTypeOf(e));
+        }
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(e);
+          if (name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl)
+            return CArithmetic::Integer;
+          return cArithmeticOfType(cTypeOf(e));
+        }
+        case NodeKind::MemberExpr:
+        case NodeKind::IndexExpr:
+        case NodeKind::CastExpr: return cArithmeticOfType(cTypeOf(e));
+        case NodeKind::SizeofExpr: return CArithmetic::Integer;
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(e);
+          if (u->isKeyword)
+            return CArithmetic::Unknown;
+          switch (P(u->op))
+          {
+            case P::Minus:
+            case P::Plus:
+            case P::PlusPlus:
+            case P::MinusMinus:
+              return cArithmeticOf(u->operand); // (integer promotion keeps an integer an integer, a float a float)
+            case P::Bang:
+            case P::Tilde: return CArithmetic::Integer;
+            case P::Star: return cArithmeticOfType(cTypeOf(e));
+            default: return CArithmetic::Unknown;
+          }
+        }
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(e);
+          if (b->isKeyword)
+            return CArithmetic::Unknown;
+          switch (P(b->op))
+          {
+            case P::Plus:
+            case P::Minus:
+            case P::Star:
+            case P::Slash: return cUsualArithmetic(cArithmeticOf(b->lhs), cArithmeticOf(b->rhs));
+            case P::Assign:
+            case P::PlusAssign:
+            case P::MinusAssign:
+            case P::StarAssign:
+            case P::SlashAssign: return cArithmeticOf(b->lhs);
+            case P::Comma: return cArithmeticOf(b->rhs);
+            case P::Percent:
+            case P::Shl:
+            case P::Shr:
+            case P::Amp:
+            case P::Pipe:
+            case P::Caret:
+            case P::Less:
+            case P::Greater:
+            case P::LessEq:
+            case P::GreaterEq:
+            case P::EqEq:
+            case P::NotEq:
+            case P::AndAnd:
+            case P::OrOr: return CArithmetic::Integer;
+            default: return CArithmetic::Unknown;
+          }
+        }
+        case NodeKind::ConditionalExpr:
+        {
+          auto* c = static_cast<ConditionalExpr*>(e);
+          return c->then ? cUsualArithmetic(cArithmeticOf(c->then), cArithmeticOf(c->else_)) : CArithmetic::Unknown;
+        }
+        default: return CArithmetic::Unknown;
+      }
+    }
+    // C's math functions (math.h, C99), by the indexes of their double parameters. C converts an
+    // argument there to double (`acos(x)` of a float x is acos((double)x), a double result); kpp's C
+    // library declares C++'s float overloads beside some of them where a bare call finds them
+    // (clib/CMath.kpp's acos, hypot, rint...: <cmath>'s, for C++ code), so a float argument would
+    // take the float one, its float result.
+    static const std::vector<int>* cMathDoubleParameters(std::string_view function)
+    {
+      static const std::vector<int> first = {0}, firstTwo = {0, 1}, all = {0, 1, 2};
+      static const std::set<std::string_view> two = {"atan2", "copysign", "fdim", "fmax", "fmin", "fmod", "hypot", "nextafter", "pow", "remainder", "remquo"};
+      static const std::set<std::string_view> one = {
+        "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "floor",
+        "frexp", "ilogb", "ldexp", "lgamma", "llrint", "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nearbyint",
+        "nexttoward", "rint", "round", "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc"};
+      if (function == "fma")
+        return &all;
+      return two.count(function) ? &firstTwo : one.count(function) ? &first : nullptr;
+    }
+    // (C's math functions that return an integer: the others return a double, their `f` ones a float)
+    static bool cMathReturnsInteger(std::string_view function)
+    {
+      return function == "ilogb" || function == "lrint" || function == "lround" || function == "llrint" || function == "llround";
+    }
+    // A call of C's math functions: each double parameter's argument that is not a double already is
+    // converted to one, as C converts it (see cMathDoubleParameters).
+    void cMathArguments(CallExpr* call, std::string_view function)
+    {
+      const std::vector<int>* doubles = cMathDoubleParameters(function);
+      if (!doubles)
+        return;
+      for (int index : *doubles)
+      {
+        if (size_t(index) >= call->args.size() || cArithmeticOf(call->args[index]) == CArithmetic::Double)
+          continue;
+        Expr* value = call->args[index];
+        Expr* bare = value;
+        while (bare->kind == NodeKind::ParenExpr)
+          bare = static_cast<ParenExpr*>(bare)->inner;
+        uint32_t first = cFirstToken(value);
+        bool postfix = bare->kind == NodeKind::NameExpr || bare->kind == NodeKind::MemberExpr || bare->kind == NodeKind::CallExpr ||
+                       bare->kind == NodeKind::IndexExpr || bare->kind == NodeKind::LiteralExpr || value->kind == NodeKind::ParenExpr;
+        std::string cast = std::string("(double)") + (postfix ? "" : "(");
+        // (an argument that starts with a local macro's use, `acos(HALF(c) * 0.5f)`: before its expansion)
+        if (toks[first].getKind() == TokenKind::Identifier && first + 1 < toks.size() && toks[first + 1].is(P::LParen) &&
+            localMacroAt(std::string(spelling(first)), toks[first].offset))
+          cBeforeMacroUse[toks[first].offset] += cast;
+        else
+          cInsertBefore(toks[first].offset, cast);
+        if (!postfix)
+          insert(cExpressionEnd(first), ")");
+        counts.add("arguments of C's math functions converted to double, as C converts them (C)");
+      }
+    }
+    // Whether the text of a C expression is a double by its spelling: a cast to double (of its first
+    // operand, which makes an arithmetic expression a double), a double literal, or a call of C's math
+    // functions that return one.
+    static bool cDoubleText(std::string_view s)
+    {
+      while (!s.empty() && isspace((unsigned char)s.front()))
+        s.remove_prefix(1);
+      while (!s.empty() && isspace((unsigned char)s.back()))
+        s.remove_suffix(1);
+      if (s.starts_with("(double)"))
+        return true;
+      std::string_view unsigned_ = !s.empty() && (s[0] == '-' || s[0] == '+') ? s.substr(1) : s; // (a literal's sign)
+      bool number = !unsigned_.empty() && (isdigit((unsigned char)unsigned_[0]) || (unsigned_[0] == '.' && unsigned_.size() > 1 && isdigit((unsigned char)unsigned_[1])));
+      if (number)
+        s = unsigned_;
+      for (size_t k = 0; number && k < s.size(); ++k)
+        number = isalnum((unsigned char)s[k]) || s[k] == '.' || ((s[k] == '+' || s[k] == '-') && k > 0 && (s[k - 1] == 'e' || s[k - 1] == 'E'));
+      if (number && !(s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')))
+        return (s.find('.') != std::string_view::npos || s.find_first_of("eE") != std::string_view::npos) && s.back() != 'f' && s.back() != 'F';
+      size_t name = 0;
+      while (name < s.size() && (isalnum((unsigned char)s[name]) || s[name] == '_'))
+        ++name;
+      std::string_view called = s.substr(0, name);
+      if (name == 0 || name >= s.size() || s[name] != '(' || s.back() != ')' || !cMathDoubleParameters(called) || cMathReturnsInteger(called))
+        return false;
+      int depth = 0;
+      for (size_t k = name; k < s.size(); ++k)
+        if (s[k] == '(')
+          ++depth;
+        else if (s[k] == ')' && --depth == 0)
+          return k + 1 == s.size(); // (the whole text is the one call)
+      return false;
+    }
+    // The calls of C's math functions in a macro's expansion (stb_truetype's STBTT_sqrt(x), vorbis's
+    // toBARK(n)), whose arguments the parse never typed: each double parameter's argument converted
+    // to double, as C converts it, unless its text is a double already (cDoubleText). The direct
+    // calls are typed: cMathArguments.
+    std::string cMathArgumentsInText(const std::string& text) const
+    {
+      std::vector<std::pair<size_t, std::string>> inserts;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t j = i + 1;
+          while (j < text.size() && text[j] != c)
+            j += text[j] == '\\' ? 2 : 1;
+          i = std::min(j + 1, text.size());
+          continue;
+        }
+        if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))
+        {
+          size_t j = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+          i = j == std::string::npos ? text.size() : text[i + 1] == '/' ? j : j + 2;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < text.size() && isIdentChar(text[j]))
+          ++j;
+        size_t before = i == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", i - 1);
+        bool member = before != std::string::npos && (text[before] == '.' || text[before] == ':' || (text[before] == '>' && before > 0 && text[before - 1] == '-'));
+        size_t open = text.find_first_not_of(" \t\r\n", j);
+        const std::vector<int>* doubles = !member && open != std::string::npos && text[open] == '(' ? cMathDoubleParameters(std::string_view(text).substr(i, j - i)) : nullptr;
+        i = j;
+        if (!doubles)
+          continue;
+        std::vector<std::pair<size_t, size_t>> args;
+        size_t k = open + 1, argStart = k;
+        bool closed = false;
+        for (int depth = 0; k < text.size(); ++k)
+        {
+          char ch = text[k];
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
+            for (++k; k < text.size() && text[k] != ch; ++k)
+              k += text[k] == '\\';
+          else if (ch == '(' || ch == '[' || ch == '{')
+            ++depth;
+          else if (ch == ')' || ch == ']' || ch == '}')
+          {
+            if (depth == 0)
+            {
+              closed = ch == ')';
+              break;
+            }
+            --depth;
+          }
+          else if (ch == ',' && depth == 0)
+          {
+            args.push_back({argStart, k});
+            argStart = k + 1;
+          }
+        }
+        if (!closed)
+          continue;
+        args.push_back({argStart, k});
+        for (int index : *doubles)
+        {
+          if (size_t(index) >= args.size())
+            continue;
+          auto [b, e] = args[index];
+          while (b < e && isspace((unsigned char)text[b]))
+            ++b;
+          while (e > b && isspace((unsigned char)text[e - 1]))
+            --e;
+          std::string_view arg = std::string_view(text).substr(b, e - b);
+          if (arg.empty() || cDoubleText(arg))
+            continue;
+          // (a name or a parenthesized whole takes the cast as it is; anything else in parentheses)
+          bool whole = std::all_of(arg.begin(), arg.end(), [](char ch) { return isIdentChar(ch); });
+          if (!whole && arg.front() == '(')
+          {
+            int depth = 0;
+            size_t close = 0;
+            for (; close < arg.size(); ++close)
+              if (arg[close] == '(')
+                ++depth;
+              else if (arg[close] == ')' && --depth == 0)
+                break;
+            whole = close + 1 == arg.size();
+          }
+          inserts.push_back({b, whole ? "(double)" : "(double)("});
+          if (!whole)
+            inserts.push_back({e, ")"});
+        }
+      }
+      if (inserts.empty())
+        return text;
+      std::stable_sort(inserts.begin(), inserts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      std::string out;
+      size_t pos = 0;
+      for (const auto& [at, s] : inserts)
+      {
+        out.append(text, pos, at - pos);
+        out += s;
+        pos = at;
+      }
+      out.append(text, pos, std::string::npos);
+      return out;
+    }
     void cWalkExprs(Span<Expr*> es)
     {
       for (Expr* e : es)
@@ -917,10 +1262,16 @@
             callee = static_cast<ParenExpr*>(callee)->inner;
           if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
+          {
             if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol)))
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
                   cCast(call->args[index], spelled);
+            // (not a macro of the name: vorbis's os.h makes rint `floor((x)+0.5f)` on Windows, its argument as it is)
+            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
+            if (callee->token < toks.size() && !localMacroAt(std::string(name), toks[callee->token].offset))
+              cMathArguments(call, name);
+          }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
           {
@@ -1143,6 +1494,14 @@
               counts.add("C++ overloads of the interface's functions kept kpp's linkage");
               written = true;
             }
+          // The program's main (a C program's, or a library's test driver): kpp's linkage, as the
+          // program's entry calls it and kpp has no extern "C" main.
+          if (f->name.parts.size() == 1 && !f->parent && f->name.parts[0].symbol != UINT32_MAX &&
+              (symbols.name(f->name.parts[0].symbol) == "main" || symbols.name(f->name.parts[0].symbol) == "wmain") && !written)
+          {
+            counts.add("main kept kpp's linkage");
+            written = true;
+          }
           if (!(d->flags & DF_Static) && !written && toks[d->token].is(Kw::extern_))
           {
             cReplace(toks[d->token].offset, toks[d->token].length, "extern \"C\""); // (`extern int f(...) {...}`, minizip's)

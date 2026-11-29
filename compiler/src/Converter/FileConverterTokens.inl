@@ -805,7 +805,7 @@
           break;
         result = std::move(next);
       }
-      return result;
+      return in.c ? cMathArgumentsInText(result) : result;
     }
 
     // The names of a scoped library in text that never was tokens, qualified as convertTokens
@@ -3284,10 +3284,11 @@
                         toks[i - 1].is(Kw::int_) || toks[i - 1].is(Kw::float_) || toks[i - 1].is(Kw::double_) || toks[i - 1].is(Kw::long_))))
         {
           // `abs(x)` after <cmath>, written bare: the library's overloads, std::abs of a double. Bare in kpp it would
-          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16).
+          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16). C's call is C's
+          // (sqrt of a float is the double function, not std::sqrt's float overload): bare (cMathArguments).
           static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
                                                            "sin", "cos", "atan2", "lround", "nextafter"};
-          if (cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset))
+          if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset))
           {
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");

@@ -835,6 +835,9 @@
     // the stream, so the rewrites of code apply in them too (a renamed alias, a chrono literal,
     // this->: TestLatencyCarWhiteBox's `CHECK_EQUAL(State(...), ...)`, TestUDPSocket's
     // `CHECK(wait_for(50ms))`).
+    // What goes before a local macro use's expansion, by the use's offset: a cast of the argument it starts
+    // (cMathArguments), which an insertion there would not survive (the use's replacement cancels the edits inside it).
+    std::map<uint32_t, std::string> cBeforeMacroUse;
     struct LocalMacroUse
     {
       uint32_t begin, end; // the use, from the name to the closing parenthesis
@@ -1116,6 +1119,9 @@
                 std::string id = in.path.filename().string() + ":@" + std::to_string(use.begin);
                 expansion = "/*kpp:if " + id + "*/" + expansion + "/*kpp:endif " + id + "*/";
               }
+              // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
+              if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
+                expansion = before->second + expansion;
               edits.push_back({use.begin, end - use.begin, expansion});
             }
           std::stable_sort(edits.begin(), edits.end(), byOffset);
@@ -1311,7 +1317,8 @@
     }
 
     // C's <math.h> classifications, macros C writes bare (Lua's .c files, converted as C++ too), are the library's
-    // functions (std::isnan: core/Math.kpp); so are C's math functions a macro's text calls, which the token pass does not see.
+    // functions (std::isnan: core/Math.kpp). C's math functions stay C's, bare: std::sqrt is C++'s overloads, a float
+    // one for a float (cMathArgumentsInText).
     std::string cMathNames(const std::string& text)
     {
       std::string out;
@@ -1348,17 +1355,15 @@
         std::string word = text.substr(i, j - i);
         bool member = !out.empty() && (out.back() == '.' || out.back() == ':' || (out.back() == '>' && out.size() > 1 && out[out.size() - 2] == '-'));
         size_t after = text.find_first_not_of(" \t", j);
-        // (a macro's text writes the rest: stb_truetype's STBTT_sqrt; not a declaration's name, after its type)
-        static const std::set<std::string> math = {"isnan", "isinf", "isfinite", "signbit", "abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt",
-                                                   "pow", "fmod", "exp", "log", "sin", "cos", "atan2", "lround", "nextafter"};
+        // (not a declaration's name, after its type)
+        static const std::set<std::string> math = {"isnan", "isinf", "isfinite", "signbit"};
         size_t last = out.find_last_not_of(" \t");
         size_t wordStart = last;
         while (wordStart != std::string::npos && wordStart > 0 && isIdentChar(out[wordStart - 1]))
           --wordStart;
         bool declared = last != std::string::npos && isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
                         out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0;
-        bool classification = word == "isnan" || word == "isinf" || word == "isfinite" || word == "signbit";
-        if (!member && !declared && after != std::string::npos && text[after] == '(' && math.count(word) && (classification || in.c))
+        if (!member && !declared && after != std::string::npos && text[after] == '(' && math.count(word))
           out += "std::";
         out += word;
         i = j;

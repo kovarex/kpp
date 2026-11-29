@@ -2840,7 +2840,9 @@ one (a library template's `hashOf(key)` finds a program's global `hashOf(Key)`).
 The converter's step (C, 2026-11-09): the converted game writes `std::` for what the library declares, the built-in traits too
 (`std::isSame<T, U>`); what clib/ alone declares stays `::malloc`; `std::remove` is the algorithm (all 22 of the game's calls). C's
 `NAN`, `INFINITY` and `HUGE_VAL` are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`, macros C writes
-bare, are written `std::isnan`. The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
+bare, are written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
+converted to double as C converts it (2026-11-29): `std::sqrt` is C++'s overloads, a float for a float (path-to-factorio.md, the
+converter's C mode). The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
 The renames had cost more than the name: a definition starting with a renamed class lost the mark that moves its body into its class, so
 those bodies now move, as all others did (`src/Graphics/TextDrawSection.kpp`'s drawSection, 182 lines).
 
