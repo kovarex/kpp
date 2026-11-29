@@ -156,13 +156,14 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           if (!isStringLiterals(body) && objects)
             if (std::string literals = stringMacroText(body, *objects, macros); !literals.empty())
               body = literals;
-          if (!isStringLiterals(body) && !isQualifiedName(body) && isSplicedMacroBody(body) && objects)
+          if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
+              objects)
             body = splicedMacroText(body, *objects);
           // One that calls a function (callsFunction) is written out too.
           if (functionMacroNames && objects && !isStringLiterals(body) && callsFunction(body, *functionMacroNames))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
-          if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) ||
+          if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)))

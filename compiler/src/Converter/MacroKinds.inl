@@ -62,6 +62,20 @@
     return parts >= 2;
   }
 
+  // Whether an object-like macro's body starts an insertion into a stream that a qualified name names (open-vcdiff's
+  // logging.h, `#define VCD_ERROR std::cerr << "ERROR: "`, used as `VCD_ERROR << "bad size " << size << VCD_ENDL;`):
+  // no value but the start of each use's expression, which the conversion writes out at its uses, as the preprocessor
+  // did (a constant of it would be the stream after one insertion, written once).
+  bool isStreamInsertionBody(const std::string& body)
+  {
+    size_t a = body.find_first_not_of(" \t");
+    size_t shift = body.find("<<");
+    if (a == std::string::npos || shift == std::string::npos || shift <= a || body.compare(shift, 3, "<<=") == 0)
+      return false;
+    size_t b = body.find_last_not_of(" \t", shift - 1);
+    return b != std::string::npos && b >= a && isQualifiedName(body.substr(a, b - a + 1));
+  }
+
   // The text of a macro body made of string literals, string macros (in objects) and calls of
   // function-like macros (in macros) that give string literals, expanded: luaconf.h's
   // `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`. Empty when the body is
