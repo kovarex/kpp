@@ -1,0 +1,1 @@
+extern "C" counting_int counting_next(counting_int value) { return value + COUNTING_STEP; }

@@ -1,0 +1,12 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: counting_next
+
+when (config::platform == Platform::Windows) typedef int counting_int;
+when (config::platform != Platform::Windows) typedef int counting_int;
+
+if constexpr (config::platform == Platform::Windows)
+{
+  // macro written out at its uses: COUNTING_EXPORT
+}
+const auto COUNTING_START = 40;
+const auto COUNTING_STEP = 2;

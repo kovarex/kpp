@@ -8,9 +8,11 @@
 # is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A C case with a
 # NAME.platforms file is converted for Windows and for Linux (programs\factorio\linux-predefines.txt) with
 # marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
-# NAME.expected\ has the merged files, which build and run on the platform the test runs on. A case with a
-# NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of
-# that file (a part of an error message; `#` starts a comment line).
+# NAME.expected\ has the merged files, which build and run on the platform the test runs on. A case with
+# NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
+# (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
+# with --library-root LIB. A case with a NAME.expected-errors.txt is one the converter refuses: its conversion
+# fails, and its output has each line of that file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
@@ -21,7 +23,7 @@ $work = (Resolve-Path $work).Path
 $KppExe = (Resolve-Path $KppExe).Path
 $failed = @()
 $cases = @(Get-ChildItem "$PSScriptRoot\cppinput" | Where-Object {
-    ($_.PSIsContainer -and -not $_.Name.EndsWith('.expected') -and -not $_.Name.EndsWith('.overrides')) -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
+    ($_.PSIsContainer -and -not $_.Name.EndsWith('.expected') -and -not $_.Name.EndsWith('.overrides') -and -not $_.Name.EndsWith('.uses')) -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
   Sort-Object Name)
 foreach ($case in $cases)
 {
@@ -36,18 +38,30 @@ foreach ($case in $cases)
   $overrides = Join-Path $PSScriptRoot "cppinput\$name.overrides"
   $overridesOption = @()
   if (Test-Path $overrides) { $overridesOption = @('--overrides', $overrides) }
+  # (the scoped libraries it uses: converted with each one's names, built with each one's files)
+  $usesOption = @()
+  $rootsOption = @()
+  $uses = Join-Path $PSScriptRoot "cppinput\$name.uses"
+  if (Test-Path $uses)
+  {
+    foreach ($used in @(Get-ChildItem $uses -Directory | Sort-Object Name))
+    {
+      $usesOption += @('--convert-library', $used.Name, $used.FullName)
+      $rootsOption += @('--library-root', $used.Name, $used.FullName)
+    }
+  }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
   if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
   {
     # (each platform's conversion, then the merges, each step only after the one before it succeeded)
     $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\programs\factorio\linux-predefines.txt'))
-    $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption --convert "$out-windows" --ext .c,.h $in 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption --convert "$out-linux" --ext .c,.h $in 2>&1 | Out-String }
+    $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h $in 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h $in 2>&1 | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" "$out-linux" "$out-both" Windows Linux 2>&1 | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
   }
-  elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
-  else { $log = & $KppExe --no-std --quiet --convert $out --ext .cpp $in 2>&1 | Out-String }
+  elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
+  else { $log = & $KppExe --no-std --quiet @usesOption --convert $out --ext .cpp $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
   if (Test-Path $expectedErrors)
@@ -80,8 +94,8 @@ foreach ($case in $cases)
   }
   $ErrorActionPreference = 'Continue'
   # (--no-server: a compile server per case stayed idle for an hour after each gate, 41 of them, 2026-11-23)
-  if ($c) { $run = & $KppExe --quiet --no-server --run (Join-Path $out 'in') 2>&1 | Out-String }
-  else { $run = & $KppExe --this-pointer --quiet --no-server --run $converted 2>&1 | Out-String }
+  if ($c) { $run = & $KppExe --quiet --no-server @rootsOption --run (Join-Path $out 'in') 2>&1 | Out-String }
+  else { $run = & $KppExe --this-pointer --quiet --no-server @rootsOption --run $converted 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { $failed += "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }
 }

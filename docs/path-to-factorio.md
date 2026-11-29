@@ -2106,6 +2106,16 @@ rules come as the libraries need them; ogg needed three:
       macros for its #if lines (minizip's crypt.h), gives them for its code too. Test
       `c_header_using_its_includers_macros/` (its `.overrides\includer-headers.txt`).
     The nine converted libraries convert as before with the three.
+  - A user's uses of the names a library declares for one configuration (found by the harness's driver,
+    converted with `--convert-library opus`): opus_int32 and the other types of opus_types.kpp, which the
+    merge declares by a `when` for each platform, and OPUS_SET_APPLICATION_REQUEST, the declaration after
+    opus_defines.kpp's `if constexpr` blocks, stayed bare (`'opus_int32' is not declared`). The converter
+    read a library's interface for its names with no configuration, so each was an error to it whose
+    recovery lost the declarations; it reads it in format mode now, every configuration's declarations.
+    stb_image's interface gains 53 names and zlib's 3 (Byte, z_longlong, z_off64_t); the converted game has
+    none of them bare (SocketAddress's `.u.Byte` is a member), so its conversion should not change, which
+    convert.cmd is to check on Windows. Test: cppinput `c_scoped_library_in_every_configuration.c`, with a
+    new form of cppinput.ps1, `NAME.uses\LIB\`, a scoped library the case uses.
   - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
     clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
     __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which
