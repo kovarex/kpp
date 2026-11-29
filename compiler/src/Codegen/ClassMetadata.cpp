@@ -3883,7 +3883,7 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
   noteLayout(key);
   if (auto it = bitwiseRelocation.find(key); it != bitwiseRelocation.end())
     return it->second;
-  bitwiseRelocation[key] = true; // (a member pointing back at its class is no member by value)
+  bitwiseRelocation[key] = true; // (a guard: no class holds itself by value, and a reference member is not followed)
   ClassDecl* c = classDef(key->decl, at);
   bool bitwise = !c->isTypedUnion;
   if (bitwise)
@@ -3904,8 +3904,12 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
   {
     const StructInfo& info = structFor(key, at);
     std::vector<const Ty*> fields = info.fieldTypes;
+    // A reference member is an address, whatever it refers to. Followed as a member by value until 2026-11-29, it led
+    // back to a class whose answer was still being worked out, taken as true: whichever class an emitter was asked about
+    // first decided the others' answers, and a class holding a member with a copy constructor of its own was copied
+    // bitwise (spec classes/implicit_copy_with_a_reference_cycle; the game's IR changed from one build to the next).
     for (const Ty* f : fields)
-      if (!relocatesBitwise(f, at, depth + 1))
+      if (!f->isReference() && !relocatesBitwise(f, at, depth + 1))
         bitwise = false;
   }
   bitwiseRelocation[key] = bitwise;
@@ -3923,7 +3927,7 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
   noteLayout(key);
   if (auto it = bitwiseAssignment.find(key); it != bitwiseAssignment.end())
     return it->second;
-  bitwiseAssignment[key] = true; // (a member pointing back at its class is no member by value)
+  bitwiseAssignment[key] = true; // (a guard: no class holds itself by value, and a reference member is not followed)
   ClassDecl* c = classDef(key->decl, at);
   bool bitwise = !c->isTypedUnion;
   if (bitwise)
@@ -3948,7 +3952,7 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
     const StructInfo& info = structFor(key, at);
     std::vector<const Ty*> fields = info.fieldTypes;
     for (const Ty* f : fields)
-      if (!assignsBitwise(f, at, depth + 1))
+      if (!f->isReference() && !assignsBitwise(f, at, depth + 1)) // (as relocatesBitwise: a reference member is an address)
         bitwise = false;
   }
   bitwiseAssignment[key] = bitwise;
