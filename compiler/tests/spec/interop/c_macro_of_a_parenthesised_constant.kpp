@@ -1,0 +1,9 @@
+// spec: an imported C macro that adds a number to another macro's constant in parentheses (`((ZZ_STATUS_WAIT_0 ) + 0 )`) is a constant of the sum's type, never one of a type named by the constant (`0 130 4 4`)
+// found by kpp-factorio's Windows release build (2026-11-29, kpp 0.2.1831): winbase.h's WAIT_OBJECT_0 was "a global of unknown type" once a constant's name no longer read as its type
+extern "C" import "c_macro_of_a_parenthesised_constant.h";
+
+int main()
+{
+  std::println(ZZ_WAIT_OBJECT_0, " ", ZZ_WAIT_ABANDONED_0, " ", sizeof(ZZ_WAIT_OBJECT_0), " ", sizeof(ZZ_WAIT_ABANDONED_0));
+  return 0;
+}
