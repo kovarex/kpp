@@ -2630,6 +2630,47 @@ and BitmapUtil's call qualified. On Linux the game links with it and its tests p
 - then the unit tests and the 45 menu maps in debug and release with the swap. For sdf in c-libraries.cmd's
   list, programs\factorio\native\header_only.c loses sdf's part, as the game's did.
 
+**stb_rect_pack converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is stb_rect_pack
+0.10, header-only, which the game packs the sprites it compresses with (TextureProcessor: a staging texture's
+blocks, one rectangle at a time). Factorio's copy is imgui's, libraries\imgui\stb_rect_pack.h, so its
+`c-libraries\stb_rect_pack` has a directory.txt naming the directory of its sources where it is not the library's
+name (harness.cmd reads it; convert.cmd and c-libraries.cmd do not yet, for no listed library has one). A scoped
+library (interface.txt: stb_rect_pack.h; the game writes `stb_rect_pack::stbrp_pack_rects`), its C functions keep
+C's names: nothing clashes with them, as imgui's own copy is static to imgui_draw.cpp and stb_truetype's fallback
+packer is fontstash's private names. Factorio's TextureProcessor.cpp made it static to itself (STBRP_STATIC);
+header_only.c compiled it extern, and so does the conversion. undefined.txt: STBRP_LARGE_RECTS, STBRP_STATIC,
+`__cplusplus`, the fallbacks STBRP_ASSERT and STBRP_SORT (assert and qsort, C's), and `_DEBUG`, which only a
+debug C runtime defines: kpp-native's is /MT, so the C build never ran its checks of the skyline, which assert
+alone. STBRP__NOTUSED, `(void)(v)` for MSVC and `(void)sizeof(v)` for the others, is written as one
+`if constexpr` of config::platform.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report, and the nullptr
+and unused passes find nothing (for linux-arm64 too). Its harness (`harness/stb_rect_pack.c`) packs the game's
+way (one rectangle of a sprite's size in blocks at a time, into targets of the game's shapes, a new target when
+one does not fit), batches with each heuristic, fewer nodes than the target's width (widths rounded up) and
+running out of nodes allowed, and rectangles of no width or height, larger than the target, as large as it and
+many of one size (whose order C's qsort decides, in both builds). It prints where each rectangle went and the
+skyline after each call (each node's place and which node it is) and the free list's length. On Linux (clang
+19), the C build (-O2) and the converted one, in debug and in release, print the same 1,628 lines. The C build
+runs 205 of stb_rect_pack.h's 215 lines; the other 10 are rect_width_compare, which nothing calls, and the
+default of stbrp_setup_heuristic's switch, which no context reaches.
+
+Nine of ten bugs planted in the converted stb_rect_pack, one at a time, make its output differ from C's:
+- the sort's second key, the unsort and the empty rectangles' test;
+- the waste's sum, the quantized width, bottom-left's comparison and best fit's height test;
+- the skyline's sentinel, and the stitch of the skyline after a placement (in debug its asserts stop it).
+
+The tenth, best fit's tie-break by `xpos <= best_x`, picks the same place. Built for Windows (windows-gnu) and
+for linux-arm64, the converted stb_rect_pack and its harness compile and link in debug and in release; neither
+ran. The swap is on wube/kpp-factorio's branch: libraries/stb_rect_pack with build.kpp, the game's use of it,
+header_only.c without its part, and TextureProcessor's types and calls qualified (`stb_rect_pack::stbrp_node`)
+without its two forward declarations. On Linux the game links with it and its tests pass but for the two IPv6
+ones (none of them packs a sprite). Still to run on Windows:
+- harness.cmd stb_rect_pack;
+- the unit tests and the 45 menu maps in debug and release with the swap. For stb_rect_pack in c-libraries.cmd's
+  list, c-libraries.cmd and convert.cmd read its directory.txt (CLIBSRC_NAME, CLIBINC, and the converted files
+  at libraries\imgui), and programs\factorio\native\header_only.c loses its part.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

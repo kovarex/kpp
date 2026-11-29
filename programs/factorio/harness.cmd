@@ -18,9 +18,10 @@ rem   build.kpp builds no NAME.lib); a header-only one the game compiles into an
 rem   kpp-native's header_only.c) has no .lib of its own: its c-libraries\NAME\implementation.c, that
 rem   part of the other, is compiled beside the driver with the flags of the library its clib.txt
 rem   names, and that library's .lib is not linked;
-rem - converted by kpp --convert together with the library's sources (FACTORIO\libraries\NAME),
-rem   and compiled by kpp. A C library has a directory c-libraries\NAME: it is converted by C's
-rem   rules (--c-sources), with c-libraries\NAME as the conversion's overrides (its
+rem - converted by kpp --convert together with the library's sources (FACTORIO\libraries\NAME, or
+rem   the directory c-libraries\NAME\directory.txt names, stb_rect_pack's imgui), and compiled by
+rem   kpp. A C library has a directory c-libraries\NAME: it is converted by C's rules
+rem   (--c-sources), with c-libraries\NAME as the conversion's overrides (its
 rem   expand-macros.txt names the headers whose macros the converted code expands), and its headers
 rem   stay C imports, found in the directories c-libraries\NAME\includes.txt names (below
 rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, parsed with it (zlib.h for
@@ -56,6 +57,10 @@ if exist c-libraries\%NAME%\implementation.c (
   set CLIBLINK=
 )
 set OUT=kpp\harness\%NAME%
+rem (the directory of its sources below FACTORIO\libraries: NAME, or its directory.txt's where the game's
+rem copy is another library's, stb_rect_pack's imgui; a list of sources is converted below its name)
+set CDIR=%NAME%
+if exist c-libraries\%NAME%\directory.txt for /f "usebackq eol=# delims=" %%d in ("c-libraries\%NAME%\directory.txt") do set CDIR=%%d
 set CMODE=
 set CINC=
 set CLINC=
@@ -66,20 +71,20 @@ if exist c-libraries\%NAME%\links.txt for /f "usebackq eol=# delims=" %%i in ("c
 if exist c-libraries\%NAME%\inputs.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\inputs.txt") do call set CINPUTS=%%CINPUTS%% "%FACTORIO%\libraries\%%i"
 if exist c-libraries\%NAME% set CMODE=--c-sources --overrides c-libraries\%NAME%
 rem (the library's sources: its directory, or the files its sources.txt names, stb_image's two headers)
-set CSOURCES=%FACTORIO%\libraries\%NAME%
+set CSOURCES=%FACTORIO%\libraries\%CDIR%
 if exist c-libraries\%NAME%\sources.txt set CSOURCES=
-if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%NAME%\%%i"
+if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%CDIR%\%%i"
 rem (less the files its exclude.txt names, as the game's build leaves them out: vorbis's barkmel.c, a program)
 set CEXCLUDE=
-if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%NAME%\%%i"
+if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%CDIR%\%%i"
 rem (C files both builds compile, below FACTORIO\libraries, its c-sources.txt: a library it calls that the game
 rem no longer builds as C, vorbis's ogg; the kpp build links their objects, compiled with the library's flags)
 set CSRCS=
 set CSRCOBJS=
 if exist c-libraries\%NAME%\c-sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\c-sources.txt") do call set CSRCS=%%CSRCS%% "%FACTORIO%\libraries\%%i"& call set CSRCOBJS=%%CSRCOBJS%% --lib "%OUT%\cobj\%%~ni.obj"
 rem (and the conversion's own headers: the configured imports c-headers.txt names, kpp_*.h)
-if exist c-libraries\%NAME% set CINC=%CINC% --cinclude %OUT%\converted\%NAME%
-if exist c-libraries\%NAME%\includes.txt for /f "usebackq delims=" %%i in ("c-libraries\%NAME%\includes.txt") do call set CINC=%%CINC%% --cinclude "%FACTORIO%\libraries\%NAME%\%%i"& call set CLINC=%%CLINC%% /I"%CONVERSION%\libraries\%NAME%\%%i"
+if exist c-libraries\%NAME% set CINC=%CINC% --cinclude %OUT%\converted\%CDIR%
+if exist c-libraries\%NAME%\includes.txt for /f "usebackq delims=" %%i in ("c-libraries\%NAME%\includes.txt") do call set CINC=%%CINC%% --cinclude "%FACTORIO%\libraries\%CDIR%\%%i"& call set CLINC=%%CLINC%% /I"%CONVERSION%\libraries\%CDIR%\%%i"
 if exist %OUT% rd /s /q %OUT%
 mkdir %OUT%\driver
 
@@ -131,9 +136,9 @@ if exist c-libraries\%NAME%\links.txt for /f "usebackq eol=# delims=" %%i in ("c
 %KPP% --no-std --quiet %CMODE% %USED% --convert %OUT%\library --ext .c,.h,.hpp %CSOURCES% %CEXCLUDE% %CINPUTS% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 rem (the hand-written files the library adds, written at their path below Factorio's repository,
 rem libraries\NAME\: beside its converted ones, which a list of sources puts at NAME\, stb_image's)
-if exist %OUT%\library\libraries\%NAME% xcopy /s /y /q %OUT%\library\libraries\%NAME% %OUT%\library\%NAME%\ >nul
-%KPP% --no-std --quiet --c-sources %USED% --convert-library %NAME% %OUT%\library\%NAME% --convert %OUT%\converted --ext .cpp,.c %OUT%\driver >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%NAME% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+if exist %OUT%\library\libraries\%CDIR% xcopy /s /y /q %OUT%\library\libraries\%CDIR% %OUT%\library\%CDIR%\ >nul
+%KPP% --no-std --quiet --c-sources %USED% --convert-library %NAME% %OUT%\library\%CDIR% --convert %OUT%\converted --ext .cpp,.c %OUT%\driver >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :useLibrary
 rem (less the files its exclude.txt names, as for the library itself: opus's opus_compare.c, a program with its own main)
