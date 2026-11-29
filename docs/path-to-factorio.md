@@ -2070,7 +2070,7 @@ rules come as the libraries need them; ogg needed three:
   release); its files keep kpp's linkage there until zstd's next conversion. Test
   `c_interface_function_passing_a_struct_by_value/`, cppinput's first case with overrides of its own
   (`c_interface_function_passing_a_struct_by_value.overrides/interface.txt`).
-- What opus needs (2026-11-29, under way):
+- What opus needed (2026-11-29):
   - Include guards written `#if !defined(X)` then `# define X (1)` (celt's entcode.h, entdec.h, entenc.h,
     ecintrin.h and mfrngcod.h). The conversion took each for a fallback, a question undefined.txt must
     answer: its guard rule knew only `#ifndef X` with a #define of nothing or of 1. An #if of
@@ -2424,6 +2424,40 @@ Still to run on Windows:
 - harness.cmd vorbis (its exclude.txt and c-sources.txt steps have not run there yet);
 - then the unit tests and the 45 menu maps in debug and release with the swap, and vorbis in
   c-libraries.cmd's list.
+
+**opus converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is opus 1.4, a
+scoped library whose C functions keep C's names (interface.txt: opus.h, opus_defines.h, opus_types.h,
+opus_multistream.h and opus_projection.h): the game's one caller is opusfile, which is C. It needed the
+converter's rules in "What opus needed" above, and its own decisions in `c-libraries\opus`:
+- defines.txt: USE_ALLOCA and OPUS_BUILD, as the game's build has them;
+- exclude.txt: src\opus_compare.c, opus's comparison tool, a program with its own main;
+- includer-headers.txt: `Inlines.h SigProc_FIX.h`;
+- undefined.txt (103 names) and source-edits.txt (two), as "What opus needed" says.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report. The game's
+data has no .opus file, so its harness (`harness/opus.c`) makes its own sound, with integers alone. It runs
+the encoder and both decoders over about 200 configurations: each rate, mono and stereo, the three
+applications, every frame duration, SILK, hybrid and CELT, FEC with lost packets, DTX and settings changed
+along the way. It also runs the mode and bandwidth switches, the repacketizer, multistream (the surround
+families), projection (ambisonics), damaged and random packets, and the calls the API refuses. On Linux
+(clang 19, the game's sources of 895f5a5b), the C build (-O2) and the converted one, in debug and in
+release, print the same 264 lines.
+
+The C build runs 93.8% of opus's lines (llvm-cov, 17,799 of 18,974), and every function but six that
+opus's float build never calls:
+- silk_regularize_correlations_FLP, silk_residual_energy_covar_FLP and silk_LPC_inverse_pred_gain_FLP,
+  which nothing calls;
+- silk_biquad_alt_stride2_c, which only the fixed-point build calls;
+- opus_ifft_c, which only opus's own tests call;
+- opus_alloc_scratch, which USE_ALLOCA leaves unused.
+
+Nine bugs planted in the converted opus, one at a time, each make its output differ from C's: a constant of
+celt's band energies, silk's quantization offset, the tonality analysis, the multistream decoder's 16-bit
+output, the repacketizer's padding (three: the count of 255s, the last byte and opus_packet_pad's move), the
+pitch analysis and celt's concealment of a lost packet. Still to run on Windows:
+- harness.cmd opus;
+- then the swap (its converted files in libraries/opus, as vorbis's), the unit tests and the 45 menu maps in
+  debug and release, and opus in c-libraries.cmd's list.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);

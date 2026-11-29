@@ -1,0 +1,6 @@
+# The headers C code includes: opusfile's, and the game's through it.
+opus.h
+opus_defines.h
+opus_types.h
+opus_multistream.h
+opus_projection.h

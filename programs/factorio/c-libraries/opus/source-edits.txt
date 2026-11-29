@@ -1,0 +1,32 @@
+# Hand edits of opus's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). Each makes Windows' code Linux's where the two mean the same, so that the
+# platforms' merge meets them: the converter writes a macro's use out, and opus's code differed at its uses,
+# outside any #if.
+
+# opus_types.h makes opus_int8, opus_uint8, opus_int64 and opus_uint64 macros of their types (`#define opus_int8
+# signed char`), and its stdint.h branch, Linux's and FreeBSD's (C99), typedefs of stdint.h's types, where its
+# MSVC branch, Windows', leaves them macros: Windows' uses were `signed char`, `long long`... and Linux's the
+# names. Windows' are typedefs too, of the macros' types: the same types in C.
+
+@ libraries/opus/include/opus_types.h: Windows' opus_int8, opus_uint8, opus_int64 and opus_uint64 are typedefs, as Linux's
+-      /* MSVC/Borland */
+-      typedef __int32 opus_int32;
++      /* MSVC/Borland */
++ #  undef opus_int64
++ #  undef opus_int8
++ #  undef opus_uint64
++ #  undef opus_uint8
++      typedef signed char opus_int8;
++      typedef unsigned char opus_uint8;
++      typedef long long opus_int64;
++      typedef unsigned long long opus_uint64;
++      typedef __int32 opus_int32;
+
+# silk_assert is crtdbg.h's _ASSERTE on Windows, `((void)0)` without _DEBUG (UCRT's crtdbg.h), which the C
+# libraries' build never defines (NDEBUG and /MT in every configuration), and the empty macro elsewhere (without
+# ENABLE_ASSERTIONS): it checks nothing on any platform. Windows' is the empty macro too.
+
+@ libraries/opus/silk/typedef.h: silk_assert is the empty macro on Windows too, as _ASSERTE is without _DEBUG
+- #  include <crtdbg.h>      /* ASSERTE() */
+- #  define silk_assert(COND)   _ASSERTE(COND)
++ #  define silk_assert(COND)

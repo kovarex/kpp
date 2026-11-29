@@ -1,0 +1,2 @@
+# A program of its own, with a main.
+src\opus_compare.c
