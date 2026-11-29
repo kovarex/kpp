@@ -2131,6 +2131,19 @@ rules come as the libraries need them; ogg needed three:
     mean the same in C: opus_types.h's opus_int8, opus_uint8, opus_int64 and opus_uint64 are typedefs on
     Windows too (they were macros of their types, written out at 50 uses), and silk_assert is the empty
     macro (crtdbg.h's _ASSERTE is `((void)0)` without _DEBUG, which the C libraries' build never defines).
+- What opusfile needed (2026-11-29): its scoped library's names inside its own macros. opusfile uses opus,
+  converted with `--convert-library opus`, and two of its macro uses kept or broke opus's names:
+  - an object macro's body written out in a function-like macro's argument (opusfile.c's
+    `OP_MIN(2*chunk_size,OP_CHUNK_SIZE_MAX)`, with `#define OP_CHUNK_SIZE_MAX (1024*(opus_int32)1024)`): an
+    argument is written with its rewrites as they are, and the body written out in it had not been qualified
+    (`'opus_int32' is not declared`). It is now, as code is;
+  - a type macro of the library in an argument (`OP_UNLIKELY(pos!=(opus_int64)_initial_bytes)`, with
+    Windows' `#define opus_int64 long long`: opusfile's conversion reads opus's headers without opus's
+    source edits): the argument was qualified, `opus::opus_int64`, and the rescan of the expansion then wrote
+    the macro out after the qualifier, `(opus::long long)`. A name after `::` is no macro's use in C.
+  The eight converted libraries, vorbis and opus convert as before. Test: cppinput
+  `c_scoped_library_names_in_macros/` (its `.uses\widening\`, the scoped library, and
+  `.overrides\c-headers.txt`); the previous converter's output does not build.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

@@ -1,0 +1,3 @@
+# widening's interface, parsed with the file and not written: widening is a scoped library, its names written
+# widening::widening_int (--convert-library).
+widening.h

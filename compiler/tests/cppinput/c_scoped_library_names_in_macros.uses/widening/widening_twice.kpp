@@ -1,0 +1,1 @@
+extern "C" widening_int widening_twice(widening_int value) { return 2 * value; }

@@ -559,6 +559,15 @@
             while (j < result.size() && isIdentChar(result[j]))
               ++j;
             std::string name = result.substr(i, j - i);
+            // C: a name after `::` is a scoped library's, qualified by the conversion (design.md 16), never a macro's use:
+            // opus_types.h's `#define opus_int64 long long` (Windows') in opusfile's `OP_UNLIKELY(pos!=(opus_int64)x)`,
+            // whose argument was written `opus::opus_int64`, was written out after the qualifier, `(opus::long long)`.
+            if (in.c && i >= 2 && result[i - 1] == ':' && result[i - 2] == ':')
+            {
+              next += name;
+              i = j;
+              continue;
+            }
             if (name == "assert" && j < result.size() && result[j] == '(' && expressionPosition(next))
             {
               size_t close = closingParen(result, j);
@@ -3031,8 +3040,11 @@
           {
             // C: this file's own macro in force here (one of several definitions of the name);
             // marked, as a macro's use is (--convert-marks: zlib's z_off64_t, `__int64` on Windows
-            // and `long long` on Linux, is a group the platforms' merge chooses between)
-            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset);
+            // and `long long` on Linux, is a group the platforms' merge chooses between). A scoped
+            // library's names in it are qualified as in code (design.md 16): opusfile's
+            // `#define OP_CHUNK_SIZE_MAX (1024*(opus_int32)1024)`, in an argument of its OP_MIN, which
+            // takes its arguments' rewrites as they are, kept `opus_int32` bare.
+            std::string written = qualifyScopedNames(rescanMacros(cExpandedObject(*own, t.offset), t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
@@ -3048,7 +3060,7 @@
           if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
               !cNamedConstant(macro->first) && !aliasedFunctionMacroAt(i))
           {
-            std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : scopedQualified(macro->second);
+            std::string written = in.c ? qualifyScopedNames(rescanMacros(cExpandedObject(macro->second, t.offset), t.offset)) : scopedQualified(macro->second);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
