@@ -4,7 +4,8 @@
 # NAME.c is C, converted as the game's C libraries are (--c-sources): its kpp is NAME.expected.kpp, and the
 # program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A directory NAME\ is a C
 # library of several files (a .c file and the headers it includes, each a file of its own in kpp): the files the
-# conversion writes are those of NAME.expected\, each as it is there, and they build and run. A case with a
+# conversion writes are those of NAME.expected\, each as it is there, and they build and run. A case's NAME.overrides\
+# is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of
 # that file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
@@ -17,7 +18,7 @@ $work = (Resolve-Path $work).Path
 $KppExe = (Resolve-Path $KppExe).Path
 $failed = @()
 $cases = @(Get-ChildItem "$PSScriptRoot\cppinput" | Where-Object {
-    ($_.PSIsContainer -and -not $_.Name.EndsWith('.expected')) -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
+    ($_.PSIsContainer -and -not $_.Name.EndsWith('.expected') -and -not $_.Name.EndsWith('.overrides')) -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
   Sort-Object Name)
 foreach ($case in $cases)
 {
@@ -29,8 +30,11 @@ foreach ($case in $cases)
   if ($library) { Copy-Item "$($case.FullName)\*" $in -Recurse }
   else { Copy-Item $case.FullName $in }
   $out = Join-Path $work "$name\out"
+  $overrides = Join-Path $PSScriptRoot "cppinput\$name.overrides"
+  $overridesOption = @()
+  if (Test-Path $overrides) { $overridesOption = @('--overrides', $overrides) }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
-  if ($c) { $log = & $KppExe --no-std --quiet --c-sources --convert $out --ext .c,.h $in 2>&1 | Out-String }
+  if ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
   else { $log = & $KppExe --no-std --quiet --convert $out --ext .cpp $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"

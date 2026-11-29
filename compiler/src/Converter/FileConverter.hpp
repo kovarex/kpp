@@ -1633,6 +1633,7 @@
     const std::set<std::string>* siblingIncludes = nullptr;
     const std::set<std::string>* cInterfaceHeaders = nullptr; // overrides/c-headers.txt: included, imported
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
+    const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too
     bool cGivenHeader = false; // C: a header given alone, which holds a header-only library's implementation (stb_truetype.h)
     // C: a header given alone that c-headers.txt keeps as C, which the program imports (fontstash.h):

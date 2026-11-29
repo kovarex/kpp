@@ -2057,6 +2057,20 @@ rules come as the libraries need them; ogg needed three:
 
   None of these changes another converted library: the eight convert as before.
 
+  The game's link on Linux found one more (kpp-factorio's `scripts/ci/kpp-ci.sh`, with the converted
+  vorbis): vorbisfile.h's ov_open_callbacks and ov_test_callbacks take `ov_callbacks` by value, and the
+  conversion had left them kpp's linkage, so sdl-mixer's decoder_vorbis.c, which is C, found neither
+  (`undefined symbol: ov_open_callbacks`). A function passing a struct by value kept kpp's linkage unless
+  a header of c-headers.txt declared it, and a scoped library's interface (interface.txt) counted for
+  nothing. It counts now: such a function has C's linkage, and takes the struct as its target's C passes it
+  (interop/c_callable_structs_by_value). zstd's conversion changes by the same rule, as the only other
+  library: 26 functions zstd.h and zdict.h declare get `extern "C"` (ZSTD_getParams,
+  ZSTD_createCCtx_advanced, ZDICT_finalizeDictionary...), which only zstd's own files call. With those 26
+  lines, wube/kpp-factorio's zstd prints C's output in zstd's harness on Linux (183 lines, debug and
+  release); its files keep kpp's linkage there until zstd's next conversion. Test
+  `c_interface_function_passing_a_struct_by_value/`, cppinput's first case with overrides of its own
+  (`c_interface_function_passing_a_struct_by_value.overrides/interface.txt`).
+
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
@@ -2346,10 +2360,18 @@ Its includes.txt also names ogg's header directories, which the converted files 
 (`harness/vorbis.c`) runs the encoder at several qualities and bitrates. It then reads every .ogg file
 of data\ through vorbisfile, as SDL_mixer reads it, with seeks and with damaged and cut streams. On
 Linux (clang 19, the game's sources of 895f5a5b, 4,543 .ogg files), both builds print the same 5,832
-lines, in debug and in release. Still to run on Windows:
+lines, in debug and in release. So does a third build, its driver left C and linked with the converted
+vorbis as sdl-mixer's C is: the game's own boundary, which the converted driver does not cross.
+
+The swap is on wube/kpp-factorio's branch claude/project-thread-6qpo9g: the converted files in
+libraries/vorbis, and build.kpp using them instead of the C library. On Linux the game links with it
+(`kpp-ci.sh --configurations debug --targets factorio-test --sysroot /`, this machine's headers) and its
+tests pass but for two that open IPv6 sockets, which that machine has none of (9,586 tests,
+TCPSocket.TCPSocketLogic and UDPSocket.UDPSocketLogic: "Address family not supported by protocol").
+Still to run on Windows:
 - harness.cmd vorbis (its exclude.txt and c-sources.txt steps have not run there yet);
-- then the swap, with the unit tests and the 45 menu maps: c-libraries.cmd's list, and wube/kpp-factorio's
-  build.kpp using the converted vorbis instead of the C library.
+- then the unit tests and the 45 menu maps in debug and release with the swap, and vorbis in
+  c-libraries.cmd's list.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);

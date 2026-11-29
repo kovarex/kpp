@@ -1690,7 +1690,10 @@
           bool written = d->token >= 2 && toks[d->token - 1].getKind() == TokenKind::String && toks[d->token - 2].is(Kw::extern_);
           // A function that takes or returns a struct by value, which no interface header of the
           // library declares (cover.c's COVER_computeEpochs): the converted files are its only
-          // callers, and it keeps kpp's linkage (kpp's C-callable functions pass no struct values).
+          // callers, and it keeps kpp's linkage. One an interface declares, a scoped library's too
+          // (interface.txt), has C linkage, since C code calls it (sdl-mixer's decoder_vorbis.c calls
+          // vorbisfile.h's ov_open_callbacks, which takes ov_callbacks by value): a C-callable function
+          // defined in kpp takes and returns structs as its target's C does (interop/c_callable_structs_by_value).
           auto byValue = [&](Type* t)
           {
             t = cWithoutQualifiers(cUnaliased(t));
@@ -1702,7 +1705,8 @@
           for (Decl* param : f->params)
             structValue = structValue || (param->kind == NodeKind::ParamDecl && byValue(static_cast<ParamDecl*>(param)->type));
           if (structValue && !f->name.empty() && f->name.last().symbol != UINT32_MAX &&
-              !(cInterfaceNames && cInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))))
+              !(cInterfaceNames && cInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))) &&
+              !(cScopeInterfaceNames && cScopeInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))))
           {
             counts.add("C functions passing structs by value the interface does not declare kept kpp's linkage");
             written = true;

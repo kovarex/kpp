@@ -644,6 +644,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             !(givenCHeaders.count(size_t(&in - inputs.data())) && static_cast<FunctionDecl*>(d)->body) &&
             static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX)
           cInterfaceNames[std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol))].insert(static_cast<FunctionDecl*>(d)->params.size());
+  // The functions a scoped library's interface declares (interface.txt's headers, converted into its
+  // scope): C code that includes those headers calls them by their C names (sdl-mixer's decoder_vorbis.c
+  // calls vorbisfile.h's ov_open_callbacks), so they have C linkage where they pass a struct by value too.
+  std::set<std::string> cScopeInterfaceNames;
+  auto scopeInterfaceFunctions = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && !static_cast<FunctionDecl*>(d)->name.empty() &&
+          static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX)
+        cScopeInterfaceNames.insert(std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol)));
+      else if (d->kind == NodeKind::NamespaceDecl) // (an `extern "C" { ... }` around them)
+        self(self, static_cast<NamespaceDecl*>(d)->decls);
+  };
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && in.c && cScopeHeaders.count(in.path.filename().string()))
+      scopeInterfaceFunctions(scopeInterfaceFunctions, in.parsed->decls);
   std::map<size_t, MacroMap> ownMacros; // a header's macros it leaves defined, read once
   std::map<size_t, std::map<std::string, std::string>> ownObjects; // and its string and name macros
   std::map<size_t, std::map<std::string, std::string>> definedObjects; // every string or name macro it defines
@@ -1092,6 +1108,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     FileConverter fc(in, global, symbols);
     fc.cInterfaceHeaders = &cInterfaceHeaders;
     fc.cInterfaceNames = &cInterfaceNames;
+    fc.cScopeInterfaceNames = &cScopeInterfaceNames;
     fc.cGivenHeader = givenCHeaders.count(size_t(&in - inputs.data())) > 0;
     if (!interfaceText.empty())
       fc.cInterfaceText = &interfaceText;
