@@ -1084,7 +1084,17 @@ namespace
     {
       if (text.compare(i, 2, "//") == 0)
         i = std::min(text.find('\n', i), text.size());
-      else if (text.compare(i, 2, "/*") == 0 && text.compare(i, 6, "/*kpp:") != 0)
+      else if (text.compare(i, 6, "/*kpp:") == 0)
+      {
+        // (a mark is kept, whole: read a character at a time, its `*/` and a `*` after it, `int/*kpp:endif
+        // X*/*)`, opened a comment that took the code up to the next mark's end, opus's `_alloca(` in one
+        // platform's text and `alloca(` in the other's, which then compared the same)
+        size_t e = text.find("*/", i + 2);
+        e = e == std::string::npos ? text.size() : e + 2;
+        out.append(text, i, e - i);
+        i = e;
+      }
+      else if (text.compare(i, 2, "/*") == 0)
       {
         size_t e = text.find("*/", i + 2);
         i = e == std::string::npos ? text.size() : e + 2;

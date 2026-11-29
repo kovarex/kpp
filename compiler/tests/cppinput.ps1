@@ -5,7 +5,10 @@
 # program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A directory NAME\ is a C
 # library of several files (a .c file and the headers it includes, each a file of its own in kpp): the files the
 # conversion writes are those of NAME.expected\, each as it is there, and they build and run. A case's NAME.overrides\
-# is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A case with a
+# is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A C case with a
+# NAME.platforms file is converted for Windows and for Linux (programs\factorio\linux-predefines.txt) with
+# marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
+# NAME.expected\ has the merged files, which build and run on the platform the test runs on. A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of
 # that file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
@@ -34,7 +37,16 @@ foreach ($case in $cases)
   $overridesOption = @()
   if (Test-Path $overrides) { $overridesOption = @('--overrides', $overrides) }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
-  if ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
+  if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
+  {
+    # (each platform's conversion, then the merges, each step only after the one before it succeeded)
+    $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\programs\factorio\linux-predefines.txt'))
+    $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption --convert "$out-windows" --ext .c,.h $in 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption --convert "$out-linux" --ext .c,.h $in 2>&1 | Out-String }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" "$out-linux" "$out-both" Windows Linux 2>&1 | Out-String }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
+  }
+  elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
   else { $log = & $KppExe --no-std --quiet --convert $out --ext .cpp $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"

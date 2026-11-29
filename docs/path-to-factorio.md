@@ -2079,6 +2079,23 @@ rules come as the libraries need them; ogg needed three:
     !defined(TRIO_C99)` `# define TRIO_C99 1` `#endif` with code after, hold no file and stay questions.
     The nine converted libraries convert as before. Tests `c_include_guard_written_as_if_not_defined/`
     and `c_fallbacks_are_decisions.c`'s STEP.
+  - A silent wrong answer of the platforms' merge (--convert-merge-platform). Two texts whose code is the
+    same are one, Windows'; the check reads the code without comments but keeps the marks, and it read a
+    mark a character at a time. A mark's `*/` with a `*` after it (a macro's use of a type before a cast's
+    star, `(/*kpp:if X*/int/*kpp:endif X*/*)`) opened a comment there that hid the code up to the next
+    mark's end. opus's ALLOC, `_alloca` on Windows and `alloca` elsewhere, took its type as a macro (opus_int),
+    so encode_pulses.c's calls compared the same, and Linux's conversion got Windows' `_alloca`, which its
+    build named undeclared. A mark is now read whole. The nine converted libraries convert as before; the
+    game's conversion (convert.cmd) is to be checked on Windows. Test: cppinput
+    `c_platform_macro_in_a_macro/`, a case converted for Windows and for Linux and merged
+    (`NAME.platforms`, a new form of cppinput.ps1): the previous merge wrote Windows' statement for both,
+    and the program returned 1 on Linux.
+  - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
+    clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
+    __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which
+    mean the same in C: opus_types.h's opus_int8, opus_uint8, opus_int64 and opus_uint64 are typedefs on
+    Windows too (they were macros of their types, written out at 50 uses), and silk_assert is the empty
+    macro (crtdbg.h's _ASSERTE is `((void)0)` without _DEBUG, which the C libraries' build never defines).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
