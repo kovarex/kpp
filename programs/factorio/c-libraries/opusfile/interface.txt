@@ -1,0 +1,2 @@
+# The header C code includes: sdl-mixer's decoder_opus.c's.
+opusfile.h

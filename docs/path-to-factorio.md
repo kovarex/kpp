@@ -2493,6 +2493,56 @@ Windows:
 - then the unit tests and the 45 menu maps in debug and release with the swap, and opus in
   c-libraries.cmd's list.
 
+**opusfile converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is opusfile
+0.12 (its files' copyright years end at 2020; none names a version), a scoped library whose C functions keep
+C's names (interface.txt: opusfile.h): the game's one caller is sdl-mixer's decoder_opus.c, which is C. It
+uses opus, its sibling (uses.txt), whose names it writes qualified (`opus::opus_multistream_decode_float`),
+and ogg's C. The game's opusfile has no OP_ENABLE_HTTP: http.c is its file: URLs alone, and wincerts.c is
+empty. It needed the converter's rule in "What opusfile needed" above, and its own `c-libraries\opusfile`:
+- inputs.txt and c-headers.txt: ogg's and opus's headers, parsed and not written (opusfile tests
+  `#if defined(OPUS_SET_GAIN)`);
+- undefined.txt: its 35 #if names;
+- links.txt: the C opus, which the harness's C build links and its kpp build replaces with the converted
+  one; c-sources.txt: ogg's, as vorbis's. harness.cmd's conversion of a used library now leaves out the
+  files its exclude.txt names too (opus's opus_compare.c, which has a main).
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report. The nullptr
+pass finds no literal 0, and the unused pass marks the two parameters of Windows' OP_GNUC_PREREQ, as
+opus's. The game's data has no Ogg Opus file, so its harness (`harness/opusfile.c`) makes 48 with ogg and
+opus: mono to 7.1, chained, beside another logical stream, with granules that wrap, jump or start late,
+empty links, cut, damaged and reordered pages and broken headers. It reads each as SDL_mixer does
+(op_open_callbacks, op_test_callbacks) and from memory, with each read function, seeks by sample and by
+byte, each gain with dither and without, and a decode callback. It also runs the tags and picture
+parsers, opus_head_parse and op_test, and reads the chained file from disk through opusfile's stdio
+functions and file: URLs. On Linux (clang 19, the game's sources of 895f5a5b), the C build (-O2) and the
+converted one, in debug and in release, print the same 980 lines. So does a third build, its driver left C
+and linked with the converted opusfile and opus, as sdl-mixer's C is. The C build runs 96.9% of opusfile's
+lines (llvm-cov, 2,923 of 3,018) and every function but op_fdopen, which takes a file descriptor.
+
+Eleven bugs planted in the converted opusfile, one at a time, each make its output differ from C's:
+- the head's version check and the tags' comment count check;
+- a gain tag's sign, the tag names' case and the track gain;
+- the granules' arithmetic and a seek's discard count;
+- the dither's random numbers and the rounding without dither;
+- the memory stream's seek from the end and a URL escape's hex digit.
+
+Three of these needed cases added to the harness: heads of family 0 at each version and length, a tags packet
+of empty comments, and a file: URL with escapes. opusfile's op_unescape_url_component writes an escape's
+character in place of its % and keeps the two digits after it, so `harness-%4F%6b.opus` names
+`harness-O4Fk6b.opus`, which the harness writes for it. That is one of four quirks of opusfile's own that both
+builds share:
+- the unescaping;
+- a seekable file whose first link is empty skips the next link's sound;
+- a read at a last link that is empty returns -632, as op_decode_clear resets od_buffer_size but not
+  od_buffer_pos;
+- op_test_memory leaks 24 bytes when op_test_open fails.
+
+Built for Windows on Linux (`--target windows-gnu`, llvm-mingw), the converted opusfile and its harness
+compile and link in debug and in release; the harness did not run there. Still to run on Windows:
+- harness.cmd opusfile, on a checkout from before opus's swap, whose build still has opus.lib (links.txt);
+- then the unit tests and the 45 menu maps in debug and release with the swap, and opusfile in
+  c-libraries.cmd's list.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

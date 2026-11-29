@@ -126,7 +126,10 @@ if exist %OUT%\library\libraries\%NAME% xcopy /s /y /q %OUT%\library\libraries\%
 %KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%NAME% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :useLibrary
-%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %FACTORIO%\libraries\%1 >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+rem (less the files its exclude.txt names, as for the library itself: opus's opus_compare.c, a program with its own main)
+set UEXCLUDE=
+if exist c-libraries\%1\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\exclude.txt") do call set UEXCLUDE=%%UEXCLUDE%% --exclude "%FACTORIO%\libraries\%1\%%i"
+%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %FACTORIO%\libraries\%1 %UEXCLUDE% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 set USED=%USED% --convert-library %1 %OUT%\library\%1
 set USEDROOTS=%USEDROOTS% --library-root %1 %OUT%\library\%1
 goto :eof

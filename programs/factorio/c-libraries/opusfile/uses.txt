@@ -1,0 +1,3 @@
+# The scoped libraries opusfile uses (design.md 16): its conversion writes their names qualified
+# (opus::opus_multistream_decoder_ctl, kpp's --convert-library), and its build.kpp uses them.
+opus
