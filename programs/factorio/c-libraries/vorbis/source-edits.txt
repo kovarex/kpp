@@ -1,0 +1,120 @@
+# Hand edits of vorbis's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). os.h makes rint vorbis's macro on Windows, `floor((x)+0.5f)`, and leaves C's
+# function elsewhere: the platforms' code differs at each of its 25 calls, outside any #if, which the platforms'
+# merge cannot meet. vorbis_rint is a macro on every platform, each platform's own: the converter marks a macro's
+# uses, and the merge chooses between them by config::platform. Each platform keeps what its C build does
+# (2.5f is 3 on Windows and 2 elsewhere).
+
+@ libraries/vorbis/src/os.h: vorbis_rint is Windows' macro of rint
+- #  define rint(x)   (floor((x)+0.5f))
+- #  define NO_FLOAT_MATH_LIB
++ #  define vorbis_rint(x)   (floor((x)+0.5f))
++ #  define NO_FLOAT_MATH_LIB
+
+@ libraries/vorbis/src/os.h: and C's rint elsewhere
+- #ifndef FAST_HYPOT
+- #  define FAST_HYPOT hypot
+- #endif
++ #ifndef FAST_HYPOT
++ #  define FAST_HYPOT hypot
++ #endif
++
++ #ifndef vorbis_rint
++ #  define vorbis_rint(x) rint(x)
++ #endif
+
+@ libraries/vorbis/src/mdct.c: rint's call through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+@ libraries/vorbis/src/lsp.c: rint's calls through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+@ libraries/vorbis/src/psy.c: rint's calls through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+@ libraries/vorbis/src/psy.c: rint's calls through vorbis_rint (os.h)
+- = rint(
++ = vorbis_rint(
+
+@ libraries/vorbis/src/psy.c: rint's calls through vorbis_rint (os.h)
+- -rint(
++ -vorbis_rint(
+
+@ libraries/vorbis/src/bitrate.c: rint's calls through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+@ libraries/vorbis/src/bitrate.c: rint's calls through vorbis_rint (os.h)
+- = rint(
++ = vorbis_rint(
+
+@ libraries/vorbis/src/sharedbook.c: rint's calls through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+@ libraries/vorbis/src/sharedbook.c: rint's calls through vorbis_rint (os.h)
+- )rint(
++ )vorbis_rint(
+
+@ libraries/vorbis/src/vorbisfile.c: rint's calls through vorbis_rint (os.h)
+- return(rint(br
++ return(vorbis_rint(br
+
+@ libraries/vorbis/src/vorbisfile.c: rint's calls through vorbis_rint (os.h)
+- return(rint((vf
++ return(vorbis_rint((vf
+
+@ libraries/vorbis/src/floor1.c: rint's calls through vorbis_rint (os.h)
+- =rint(
++ =vorbis_rint(
+
+# min and max: os.h's are fallbacks (`#ifndef min`), which Windows' C build does not take: UCRT's stdlib.h,
+# which envelope.c and psy.c include before os.h, defines C's min and max (`(((a) < (b)) ? (a) : (b))`, not
+# os.h's `((x)>(y)?(y):(x))`: the other of two equal values, and of a NaN). vorbis_min and vorbis_max are each
+# platform's, as vorbis_rint.
+
+@ libraries/vorbis/src/os.h: vorbis_min and vorbis_max are UCRT's min and max on Windows, os.h's elsewhere
+- #ifndef min
+- #  define min(x,y)  ((x)>(y)?(y):(x))
+- #endif
+-
+- #ifndef max
+- #  define max(x,y)  ((x)<(y)?(y):(x))
+- #endif
++ #ifdef _WIN32
++ #  define vorbis_min(a,b) (((a) < (b)) ? (a) : (b))
++ #  define vorbis_max(a,b) (((a) > (b)) ? (a) : (b))
++ #else
++ #  define vorbis_min(x,y)  ((x)>(y)?(y):(x))
++ #  define vorbis_max(x,y)  ((x)<(y)?(y):(x))
++ #endif
+
+@ libraries/vorbis/src/envelope.c: min's and max's calls through vorbis_min and vorbis_max (os.h)
+- =max(
++ =vorbis_max(
+
+@ libraries/vorbis/src/envelope.c: min's and max's calls through vorbis_min and vorbis_max (os.h)
+- =min(
++ =vorbis_min(
+
+@ libraries/vorbis/src/psy.c: min's and max's calls through vorbis_min and vorbis_max (os.h)
+- =max(
++ =vorbis_max(
+
+@ libraries/vorbis/src/psy.c: min's and max's calls through vorbis_min and vorbis_max (os.h)
+- =min(
++ =vorbis_min(
+
+# window.c defines `const float *_vorbis_window_get(int n)`, and window.h, which window.c does not include,
+# declares it `float *`: C compiles each in its own file, and block.c's callers take the header's float*. In kpp a
+# header and its source are one file (window.kpp), where the two are overloads ("the call of _vorbis_window_get
+# is ambiguous"). The definition is the header's, the pointer C's callers have (they only read the window).
+
+@ libraries/vorbis/src/window.c: _vorbis_window_get as window.h declares it, as block.c calls it
+- const float *_vorbis_window_get(int n){
+-   return vwin[n];
++ float *_vorbis_window_get(int n){
++   return (float *)vwin[n];

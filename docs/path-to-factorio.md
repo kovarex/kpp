@@ -2333,6 +2333,24 @@ uses had bound to Lua's type, of the same layout). With ogg, zlib, glad, zstd, m
 trio converted, the unit tests pass 9,501/9,501 with their CRCs checked against C++ Debug's, and the
 45 menu maps match, in debug and in release.
 
+**vorbis converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is a scoped
+library whose C functions keep C's names: the game's one caller is sdl-mixer's decoder_vorbis.c, which is
+C. It needed the converter's rules in "What vorbis needed" above, and two new files in `c-libraries\NAME`:
+- `exclude.txt`: the library's files its conversion leaves out, as the game's build does. vorbis's is
+  barkmel.c, a program with its own main (c-libraries.cmd's CLIBEX_NAME, harness.cmd).
+- `c-sources.txt`: C files both of the harness's builds compile, below FACTORIO\libraries. vorbis's are
+  ogg's, which vorbis calls and the game no longer builds as C. harness.cmd compiles them with the
+  driver, and links their objects into the kpp build.
+
+Its includes.txt also names ogg's header directories, which the converted files import. Its harness
+(`harness/vorbis.c`) runs the encoder at several qualities and bitrates. It then reads every .ogg file
+of data\ through vorbisfile, as SDL_mixer reads it, with seeks and with damaged and cut streams. On
+Linux (clang 19, the game's sources of 895f5a5b, 4,543 .ogg files), both builds print the same 5,832
+lines, in debug and in release. Still to run on Windows:
+- harness.cmd vorbis (its exclude.txt and c-sources.txt steps have not run there yet);
+- then the swap, with the unit tests and the 45 menu maps: c-libraries.cmd's list, and wube/kpp-factorio's
+  build.kpp using the converted vorbis instead of the C library.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

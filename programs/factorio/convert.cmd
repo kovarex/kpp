@@ -76,10 +76,10 @@ set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines freebsd-prede
 for %%d in (clib clib-w clib-l clib-f clib-p clib-b) do if exist kpp\%%d rd /s /q kpp\%%d
 for %%l in (%CLIBRARIES%) do (
   call :libraryUses %%l
-  call %KPP% --no-std --quiet --c-sources --convert-marks --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-w\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+  call %KPP% --no-std --quiet --c-sources --convert-marks --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-w\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
   if "%CONVERT_LINUX%"=="0" (xcopy /s /y /q /i kpp\clib-w\%%l kpp\clib-b\%%l >nul) else (
-    call %KPP% --no-std --quiet --c-sources --convert-marks %LINUXCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-l\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
-    call %KPP% --no-std --quiet --c-sources --convert-marks %FREEBSDCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-f\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+    call %KPP% --no-std --quiet --c-sources --convert-marks %LINUXCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-l\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+    call %KPP% --no-std --quiet --c-sources --convert-marks %FREEBSDCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-f\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
     %KPP% --convert-merge-platform kpp\clib-l\%%l kpp\clib-f\%%l kpp\clib-p\%%l Linux FreeBSD > kpp\clib-p-%%l.log 2>&1 || goto :clibmergefailed
     %KPP% --convert-merge-platform kpp\clib-w\%%l kpp\clib-p\%%l kpp\clib-b\%%l Windows Linux,FreeBSD > kpp\clib-b-%%l.log 2>&1 || goto :clibmergefailed
   )

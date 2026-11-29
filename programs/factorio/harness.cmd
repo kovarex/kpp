@@ -59,6 +59,14 @@ rem (the library's sources: its directory, or the files its sources.txt names, s
 set CSOURCES=%FACTORIO%\libraries\%NAME%
 if exist c-libraries\%NAME%\sources.txt set CSOURCES=
 if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%NAME%\%%i"
+rem (less the files its exclude.txt names, as the game's build leaves them out: vorbis's barkmel.c, a program)
+set CEXCLUDE=
+if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%NAME%\%%i"
+rem (C files both builds compile, below FACTORIO\libraries, its c-sources.txt: a library it calls that the game
+rem no longer builds as C, vorbis's ogg; the kpp build links their objects, compiled with the library's flags)
+set CSRCS=
+set CSRCOBJS=
+if exist c-libraries\%NAME%\c-sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\c-sources.txt") do call set CSRCS=%%CSRCS%% "%FACTORIO%\libraries\%%i"& call set CSRCOBJS=%%CSRCOBJS%% --lib "%OUT%\cobj\%%~ni.obj"
 rem (and the conversion's own headers: the configured imports c-headers.txt names, kpp_*.h)
 if exist c-libraries\%NAME% set CINC=%CINC% --cinclude %OUT%\converted\%NAME%
 if exist c-libraries\%NAME%\includes.txt for /f "usebackq delims=" %%i in ("c-libraries\%NAME%\includes.txt") do call set CINC=%%CINC%% --cinclude "%FACTORIO%\libraries\%NAME%\%%i"& call set CLINC=%%CLINC%% /I"%CONVERSION%\libraries\%NAME%\%%i"
@@ -84,7 +92,12 @@ set /p FLAGS=<"%CONVERSION%\build\clib\%CLIB%\flags.txt"
 set FLAGS=%FLAGS:/c =%
 rem (a driver in C: the library's C++ standard flag is no C one)
 if /i "%DRIVER:~-2%"==".c" set FLAGS=%FLAGS:/std:c++20=%
-"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% "%CLIBRARY%" %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
+"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% %CSRCS% "%CLIBRARY%" %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
+rem (the C files both builds compile, as the objects the kpp build links)
+if not defined CSRCS goto :cSourcesCompiled
+mkdir %OUT%\cobj
+"%CLANGCL%" %FLAGS% /c /I"%CONVERSION%\libraries" %CLINC% /Fo%OUT%\cobj\ %CSRCS% > %OUT%\cobj-build.txt 2>&1 || (type %OUT%\cobj-build.txt& exit /b 1)
+:cSourcesCompiled
 
 rem The kpp build: the driver and the library converted together, then compiled. A scoped library
 rem (c-libraries\NAME\interface.txt, design.md 16) is converted on its own, as convert.cmd converts it
@@ -92,8 +105,8 @@ rem for the game, and the driver with --convert-library, which writes its uses q
 rem the library is compiled as the library NAME (--library-root), the driver as the program.
 copy /y %DRIVER% %OUT%\driver\ > nul
 if exist c-libraries\%NAME%\interface.txt goto :scoped
-%KPP% --no-std --quiet %CMODE% --convert %OUT%\converted --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% %CINPUTS% > %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+%KPP% --no-std --quiet %CMODE% --convert %OUT%\converted --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% %CEXCLUDE% %CINPUTS% > %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :scoped
 rem (the scoped libraries it uses, c-libraries\NAME\uses.txt, minizip's zlib: each converted on its own
@@ -105,12 +118,12 @@ type nul > %OUT%\convert.txt
 if exist c-libraries\%NAME%\uses.txt for /f "usebackq eol=# delims=" %%u in ("c-libraries\%NAME%\uses.txt") do call :useLibrary %%u || exit /b 1
 set KLINKS=
 if exist c-libraries\%NAME%\links.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\links.txt") do call :linkUnlessUsed %%i
-%KPP% --no-std --quiet %CMODE% %USED% --convert %OUT%\library --ext .c,.h,.hpp %CSOURCES% %CINPUTS% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+%KPP% --no-std --quiet %CMODE% %USED% --convert %OUT%\library --ext .c,.h,.hpp %CSOURCES% %CEXCLUDE% %CINPUTS% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 rem (the hand-written files the library adds, written at their path below Factorio's repository,
 rem libraries\NAME\: beside its converted ones, which a list of sources puts at NAME\, stb_image's)
 if exist %OUT%\library\libraries\%NAME% xcopy /s /y /q %OUT%\library\libraries\%NAME% %OUT%\library\%NAME%\ >nul
 %KPP% --no-std --quiet --c-sources %USED% --convert-library %NAME% %OUT%\library\%NAME% --convert %OUT%\converted --ext .cpp,.c %OUT%\driver >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %USEDROOTS% --library-root %NAME% %OUT%\library\%NAME% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%NAME% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :useLibrary
 %KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %FACTORIO%\libraries\%1 >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
