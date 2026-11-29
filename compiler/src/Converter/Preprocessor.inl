@@ -43,7 +43,8 @@
   // for any other header). A `#ifndef X` followed by `#define X` is an include guard, not a test.
   // `known`: the names the converted files define anywhere, which no TODO calls unexpected.
   // `c`: a C library's file (--c-sources), where `#include <math.h>` defines its constants
-  // (mathHeaderConstants) and only a `#define X` of nothing or of 1 makes its `#ifndef X` a guard: one
+  // (mathHeaderConstants) and only a `#define X` of nothing, of 1 or of (1) makes its `#ifndef X` (or an `#if`
+  // of `!defined(X)` alone that holds the rest of the file) a guard: one
   // of a value (`#ifndef M_PI` `#define M_PI (3.1415926536f)`) is a fallback, which the C build takes
   // where no header it reads defines the name first, so its test stays a test (convertToKpp's error
   // unless undefined.txt lists the name).
@@ -69,6 +70,7 @@
     size_t dropStart = SIZE_MAX;
     std::string guard; // the symbol of a #ifndef that the next directive may define, as a guard
     size_t guardNote = SIZE_MAX;
+    bool guardHoldsRest = false; // (C: its #if holds the rest of the file, where a #define of (1) is a guard too)
     auto setActive = [&](bool now, size_t at)
     {
       if (active && !now)
@@ -95,6 +97,85 @@
       }
       return value;
     };
+    // C: the offsets of the #if lines at the file's top level whose #endif ends the file (only comments after
+    // it), the groups that hold the rest of the file. An #if of `!defined(X)` alone is a guard only there (opus's entcode.h
+    // includes its headers, then `#if !defined(_entcode_H)` `# define _entcode_H (1)` to its end), where
+    // trio's `#if !defined(TRIO_C99)` `# define TRIO_C99 1` `#endif` is a fallback, a question of its own.
+    std::set<size_t> holdRestOfFile;
+    if (c)
+    {
+      struct Directive
+      {
+        size_t from, to; // its logical line
+        int kind;        // +1 an #if, -1 an #endif, 0 any other
+      };
+      std::vector<Directive> directives;
+      bool commentOpen = false;
+      for (size_t at = 0; at < text.size();)
+      {
+        size_t from = at, to = text.find('\n', at);
+        if (to == std::string_view::npos)
+          to = text.size();
+        while (to < text.size())
+        {
+          size_t last = to;
+          while (last > from && (text[last - 1] == '\r' || text[last - 1] == ' '))
+            --last;
+          if (last <= from || text[last - 1] != '\\')
+            break;
+          to = text.find('\n', to + 1);
+          if (to == std::string_view::npos)
+            to = text.size();
+        }
+        at = to + 1;
+        bool commentAtStart = commentOpen;
+        commentOpen = blockCommentOpenAfter(text.substr(from, to - from), commentOpen);
+        size_t p = from == 0 ? byteOrderMarkLength(text) : from;
+        while (p < to && (text[p] == ' ' || text[p] == '\t'))
+          ++p;
+        if (commentAtStart || p >= to || text[p] != '#')
+          continue;
+        ++p;
+        while (p < to && (text[p] == ' ' || text[p] == '\t'))
+          ++p;
+        size_t w = p;
+        while (p < to && isalpha((unsigned char)text[p]))
+          ++p;
+        std::string_view word = text.substr(w, p - w);
+        directives.push_back({from, to, word == "if" || word == "ifdef" || word == "ifndef" ? 1 : word == "endif" ? -1 : 0});
+      }
+      // (whether only whitespace and comments follow offset at)
+      auto onlyCommentsAfter = [&](size_t at)
+      {
+        while (at < text.size())
+          if (text[at] == ' ' || text[at] == '\t' || text[at] == '\r' || text[at] == '\n')
+            ++at;
+          else if (text.compare(at, 2, "/*") == 0)
+          {
+            size_t close = text.find("*/", at + 2);
+            if (close == std::string_view::npos)
+              return true;
+            at = close + 2;
+          }
+          else if (text.compare(at, 2, "//") == 0)
+          {
+            size_t eol = text.find('\n', at);
+            at = eol == std::string_view::npos ? text.size() : eol;
+          }
+          else
+            return false;
+        return true;
+      };
+      int depth = 0;
+      size_t open = SIZE_MAX;
+      for (size_t k = 0; k < directives.size(); ++k)
+      {
+        if (directives[k].kind == 1 && depth++ == 0)
+          open = directives[k].from;
+        else if (directives[k].kind == -1 && depth > 0 && --depth == 0 && k + 1 == directives.size() && onlyCommentsAfter(directives[k].to))
+          holdRestOfFile.insert(open);
+      }
+    }
     size_t pos = 0;
     // Whether a block comment is open where the line starts: its `#` lines are comment, as C removes
     // comments before it reads directives (TestSpellcheck.cpp comments out a test body with its
@@ -154,11 +235,51 @@
             break;
         return sym;
       };
+      // X, where the #if expression r is `!defined(X)` or `!defined X` and nothing else; else empty.
+      auto negatedDefinedAlone = [](const std::string& r)
+      {
+        size_t i = 0;
+        auto skip = [&]
+        {
+          while (i < r.size() && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n'))
+            ++i;
+        };
+        skip();
+        if (i >= r.size() || r[i] != '!')
+          return std::string();
+        ++i;
+        skip();
+        if (r.compare(i, 7, "defined") != 0 || (i + 7 < r.size() && isIdentChar(r[i + 7])))
+          return std::string();
+        i += 7;
+        skip();
+        bool parenthesized = i < r.size() && r[i] == '(';
+        if (parenthesized)
+        {
+          ++i;
+          skip();
+        }
+        size_t n = i;
+        while (i < r.size() && isIdentChar(r[i]))
+          ++i;
+        std::string sym = r.substr(n, i - n);
+        skip();
+        if (parenthesized)
+        {
+          if (i >= r.size() || r[i] != ')')
+            return std::string();
+          ++i;
+          skip();
+        }
+        return i == r.size() && !sym.empty() ? sym : std::string();
+      };
       std::string directive = "#" + word + rest;
       while (!directive.empty() && directive.back() == ' ')
         directive.pop_back();
       std::string pendingGuard = std::move(guard);
       size_t pendingNote = guardNote;
+      bool pendingHoldsRest = guardHoldsRest;
+      guardHoldsRest = false;
       guard.clear();
       guardNote = SIZE_MAX;
       if (word == "if" || word == "ifdef" || word == "ifndef")
@@ -167,7 +288,18 @@
         if (active)
         {
           if (word == "if")
+          {
+            size_t notesBefore = out.notes.size();
             value = evaluate(rest, uint32_t(start), directive);
+            // C: an #if of `!defined(X)` alone that holds the rest of the file is `#ifndef X` written otherwise,
+            // a guard if the next directive defines X so (holdRestOfFile).
+            if (std::string sym = c && holdRestOfFile.count(start) ? negatedDefinedAlone(rest) : std::string(); !sym.empty())
+            {
+              guard = sym;
+              guardNote = out.notes.size() > notesBefore ? notesBefore : SIZE_MAX;
+              guardHoldsRest = true;
+            }
+          }
           else
           {
             std::string sym = firstWord(rest);
@@ -227,7 +359,7 @@
           // A function-like macro is defined for `defined()` too; its body is no #if value.
           table[name] = body;
           out.undefined.erase(name);
-          bool guard = !c || (!functionLike && (body.empty() || body == "1"));
+          bool guard = !c || (!functionLike && (body.empty() || body == "1" || (pendingHoldsRest && body == "(1)")));
           if (guard && name == pendingGuard && pendingNote != SIZE_MAX && pendingNote < out.notes.size())
           {
             out.notes.erase(out.notes.begin() + pendingNote);

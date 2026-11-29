@@ -23,9 +23,16 @@
 #  endif
 #endif
 
+/* An option's default as trio writes its own (`#if !defined(TRIO_C99)` `# define TRIO_C99 1`): a fallback,
+   though its #endif is the file's last directive. An #if of `!defined(X)` alone is a guard only when it holds
+   the rest of the file (opus's entcode.h; c_include_guard_written_as_if_not_defined). */
+#if !defined(STEP)
+# define STEP 1
+#endif
+
 int main(void)
 {
   char buffer[BUFFER_SIZE];
-  buffer[0] = (char)VERBOSITY;
+  buffer[0] = (char)(VERBOSITY * STEP);
   return isascii(buffer[0]) ? 0 : 1;
 }

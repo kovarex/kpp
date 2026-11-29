@@ -2070,6 +2070,15 @@ rules come as the libraries need them; ogg needed three:
   release); its files keep kpp's linkage there until zstd's next conversion. Test
   `c_interface_function_passing_a_struct_by_value/`, cppinput's first case with overrides of its own
   (`c_interface_function_passing_a_struct_by_value.overrides/interface.txt`).
+- What opus needs (2026-11-29, under way):
+  - Include guards written `#if !defined(X)` then `# define X (1)` (celt's entcode.h, entdec.h, entenc.h,
+    ecintrin.h and mfrngcod.h). The conversion took each for a fallback, a question undefined.txt must
+    answer: its guard rule knew only `#ifndef X` with a #define of nothing or of 1. An #if of
+    `!defined(X)` alone is a guard too when its group holds the rest of the file (its #endif ends the file,
+    only comments after it), with a #define of nothing, 1 or (1). trio's option defaults, `#if
+    !defined(TRIO_C99)` `# define TRIO_C99 1` `#endif` with code after, hold no file and stay questions.
+    The nine converted libraries convert as before. Tests `c_include_guard_written_as_if_not_defined/`
+    and `c_fallbacks_are_decisions.c`'s STEP.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

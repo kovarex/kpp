@@ -4,3 +4,4 @@
 error: an #if tests BUFFER_SIZE, which only a fallback defines
 error: an #if tests VERBOSITY, which only a fallback defines
 error: an #if tests isascii, which only a fallback defines
+error: an #if tests STEP, which only a fallback defines
