@@ -13,8 +13,12 @@
   // class declared, not defined (`struct unz_file_info64_s;`), or an alias (`using unzFile = void*;`,
   // `using unz_file_info64 = unz_file_info64_s;`) of a name the library has, as C++ code writes them so
   // as not to include the library's header. They are the library's own (C++ allows a typedef again
-  // only of the same type), so they go and the uses are qualified (FileConverter::convertDecls).
-  bool redeclaresScoped(Decl* d, const SymbolTable& symbols, const std::map<std::string, std::string>& names)
+  // only of the same type), so they go and the uses are qualified (FileConverter::convertDecls). In C
+  // (`c`), so do a function's prototype and a variable's extern declaration, with no body and no
+  // initializer and not static, which C writes for another file's (stb_dxt's harness for the library's
+  // internals that the game's compressor calls, stb__InitDXT, stb__OMatch5): C has one function or
+  // object of a name, the library's.
+  bool redeclaresScoped(Decl* d, const SymbolTable& symbols, const std::map<std::string, std::string>& names, bool c = false)
   {
     std::string name;
     if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition && static_cast<ClassDecl*>(d)->name.parts.size() == 1 &&
@@ -25,6 +29,18 @@
     else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1 &&
              static_cast<VariableDecl*>(d)->name.last().symbol != UINT32_MAX)
       name = symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol);
+    else if (c && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static))
+    {
+      auto* function = static_cast<FunctionDecl*>(d);
+      if (!function->body && function->name.parts.size() == 1 && function->name.last().symbol != UINT32_MAX)
+        name = symbols.name(function->name.last().symbol);
+    }
+    else if (c && d->kind == NodeKind::VariableDecl && (d->flags & DF_Extern) && !(d->flags & DF_Static))
+    {
+      auto* variable = static_cast<VariableDecl*>(d);
+      if (!variable->init && variable->name.parts.size() == 1 && variable->name.last().symbol != UINT32_MAX)
+        name = symbols.name(variable->name.last().symbol);
+    }
     return !name.empty() && names.count(name);
   }
 
@@ -547,7 +563,7 @@
     bool isScopeHeader() const { return in.c && cScopeHeaders && cScopeHeaders->count(in.path.filename().string()); }
     bool redeclaresScopedName(Decl* d) const
     {
-      return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames);
+      return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames, in.c);
     }
     // A macro whose uses in the code write its name: this file's constant, or one an interface header
     // made. (Inside another macro's expansion an interface constant is its value, as the preprocessor

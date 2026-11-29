@@ -481,6 +481,12 @@
     {"M_LN2", "0.69314718055994530942"}, {"M_LN10", "2.30258509299404568402"}, {"M_E", "2.71828182845904523536"},
     // Tracy profiling macros (stripped)
     {"ZoneScoped", ""}, {"ZoneScopedN", ""}, {"ZoneNamedN", ""}};
+  // The names above that are the game's C++ names for another library's own: stb_dxt's internals, which the game's
+  // C++ reaches through native/header_only.c's C names. A C file keeps them (FileConverterTokens.inl): converted as
+  // a C library (c-libraries\stb_dxt), stb_dxt.h defines them, and they are the library's names.
+  const std::set<std::string> knownMacrosOfTheGamesCpp = {
+    "stb__InitDXT",     "stb__EvalColors",         "stb__DitherBlock", "stb__MatchColorsBlock", "stb__OptimizeColorsBlock",
+    "stb__RefineBlock", "stb__CompressAlphaBlock", "stb__OMatch5",     "stb__OMatch6"};
   // `MACRO(arg)` becomes the text with $1 standing for the argument (`toCStr(x)` is `toStr(x).c_str()`).
   // The game's Log macros become calls of Logging's functions with the use's file and line, as
   // Log.hpp defines them for this configuration: ENABLE_DEBUG_LOG is defined by no file, so

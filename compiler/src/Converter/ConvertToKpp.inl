@@ -100,7 +100,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.parsed && !scopedHeaders.count(in.path.filename().string()))
         for (Decl* d : in.parsed->decls)
         {
-          if (redeclaresScoped(d, symbols, scopedLibraryNames))
+          if (redeclaresScoped(d, symbols, scopedLibraryNames, in.c))
             continue; // (the library's, removed where the file is converted)
           const QualifiedName* name = d->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(d)->name
                                       : d->kind == NodeKind::ClassDecl  ? &static_cast<ClassDecl*>(d)->name

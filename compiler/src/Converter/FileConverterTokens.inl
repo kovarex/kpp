@@ -773,7 +773,8 @@
             }
             // The object-like names the converter rewrites (SDL_PRIs64 in a LOG_GRAPHICS_DEBUG
             // argument, FAR, ...), which the token-level rewrite does not see inside the expansion.
-            if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '('))
+            if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '(') &&
+                                                     !(in.c && knownMacrosOfTheGamesCpp.count(name)))
             {
               next += km->second;
               changed = true;
@@ -3776,7 +3777,8 @@
         {
           std::string name(spelling(i));
           auto km = knownMacros.find(name);
-          if (km != knownMacros.end())
+          // (a C file keeps a name that only the game's C++ writes otherwise: stb_dxt's own, converted as C)
+          if (km != knownMacros.end() && !(in.c && knownMacrosOfTheGamesCpp.count(name)))
           {
             if (km->second.empty() && toks[i + 1].is(P::LParen) && (name == "FORMAT_ATTR" || name == "TAG_FORMAT_ATTR"))
             {
