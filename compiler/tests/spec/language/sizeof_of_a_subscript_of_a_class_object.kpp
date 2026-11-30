@@ -1,0 +1,22 @@
+// spec: sizeof of a subscript of a class object, which the parser reads as an array type of the variable's name (`sizeof(channels[0])`): the size of what its operator[] returns, as C++ reads the operand by what the name is (an array's or a pointer's element is sizeof_of_names')
+// pending: codegen does not support this sizeof yet: the type of `channels[0]` is the built-in subscript's element, which a class has none of. Found in imgui's conversion, imgui_draw.cpp's `sizeof(_Channels[0])` of an ImVector (2026-11-30; the converter now writes `this->_Channels`, an expression)
+template<typename T>
+struct Vec
+{
+  T* data = nullptr;
+  T& operator[](i32 i) { return this.data[i]; }
+  const T& operator[](i32 i) const { return this.data[i]; }
+};
+struct Channel
+{
+  i32 commands = 0;
+  i64 indexes = 0;
+};
+i32 main()
+{
+  Vec<Channel> channels;
+  const Vec<i16> shorts;
+  std::Vector<f64> values;
+  std::println(sizeof(channels[0]), " ", sizeof(shorts[3]), " ", sizeof(values[1]), " ", sizeof channels[0]);
+  return 0;
+}
