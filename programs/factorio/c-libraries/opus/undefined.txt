@@ -113,8 +113,9 @@ __x86_64__
 # Names a C build defines whose every #if is answered the same without them. glibc's stdint.h defines
 # _STDINT_H on Linux, which opus_types.h tests after `defined(__STDC__) && __STDC__ &&
 # __STDC_VERSION__ >= 199901L ||`, true on Linux and FreeBSD (gnu17), and behind `defined(__GNUC__) &&`,
-# false on Windows. Every C build defines __OPTIMIZE__ (clang's /O2 and -O2), which opus_decoder.c tests
-# only to print a #pragma message, a line the conversion removes.
+# false on Windows. The C build defines __OPTIMIZE__ in release and final (-O2) and not in debug (-O0 after it,
+# CLibraryBuild.cpp's libraryFlags), and the conversion is one for all three: opus_decoder.c tests it only to
+# print a #pragma message, a line the conversion removes, so every configuration's code is the same.
 _STDINT_H
 __OPTIMIZE__
 # Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to

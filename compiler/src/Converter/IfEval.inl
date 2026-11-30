@@ -14,7 +14,10 @@
   // value it has then is a guess, which C's preprocessor would not make. So is a value the compilers
   // differ on or reject where it is computed (guess): a character constant past 0x7f, a division by 0,
   // a shift by 64 or more or by a negative count. An operand that && || or ?: does not evaluate is read
-  // as C reads it, its syntax, but not computed (skipping).
+  // as C reads it, its syntax, but not computed (skipping). A C library's file (c) is read as clang reads it
+  // for the library's build: the names of an operand not evaluated are not collected (their values do not
+  // count), clang's __LINE__, __FILE__ and the like are unread, and __has_include(<H>) is what the library's
+  // system headers say of H (SystemHeaders), unread where they say nothing.
   struct IfEval
   {
     // A value as C's #if has it, the bits of an intmax_t, or of a uintmax_t when u: a constant with a u
@@ -34,6 +37,10 @@
         unread = true;
     }
     bool unexpected(const std::string& name) const { return !undefinedOnPurpose.count(name) && !(known && known->count(name)); }
+    // Whether a name nothing defines is collected here: in C, not in an operand that is not evaluated, whose
+    // value does not count (`defined(SDL_PLATFORM_LINUX) || defined(__GLIBC__)` on Linux), where such a name is
+    // an error unless the library's undefined.txt lists it; C++'s TODO names them all.
+    bool noted() const { return undefined && (!c || !skipping); }
     void skipSpace()
     {
       while (p < s.size() && isspace((unsigned char)s[p]))
@@ -44,8 +51,14 @@
       auto it = table.find(name);
       if (it == table.end())
       {
-        if (undefined && unexpected(name))
+        if (noted() && unexpected(name))
           undefined->insert(name);
+        return Value{};
+      }
+      // (C: clang's __LINE__, __FILE__ and the like, defined, whose values are no #if value it computes)
+      if (c && clangValueMacros.count(name))
+      {
+        guess();
         return Value{};
       }
       if (isFunctionMacroEntry(it->second))
@@ -71,6 +84,8 @@
       inner.outer = this;
       inner.macro = name;
       inner.skipping = skipping;
+      inner.system = system;
+      inner.c = c;
       Value v = inner.expression();
       if (!inner.readToEnd())
         unread = true;
@@ -164,7 +179,7 @@
     {
       if (table.count(name))
         return true;
-      if (undefined && unexpected(name))
+      if (noted() && unexpected(name))
         undefined->insert(name);
       return false;
     }
@@ -247,6 +262,15 @@
         }
         std::string header = s.substr(open + 1, close - open - 1);
         p = paren + 1;
+        // (C: the library's system headers' answer, a header that does not compile alone found too, as clang finds
+        // it; and none, a guess, for a header they do not name or without them)
+        if (c)
+        {
+          if (system && (system->found.count(header) || system->failing.count(header) || system->missing.count(header)))
+            return truth(!system->missing.count(header));
+          guess();
+          return Value{};
+        }
         return truth(availableHeaders.count(header) != 0);
       }
       if (name.empty())
@@ -281,7 +305,7 @@
           std::string query = name + "(" + (a == std::string::npos ? std::string() : argument.substr(a, b - a + 1)) + ")";
           if (table.count(name) && clangFeatures.count(query))
             return truth(true);
-          if (undefined && unexpected(query))
+          if (noted() && unexpected(query))
             undefined->insert(query);
           return Value{};
         }
@@ -569,5 +593,7 @@
     bool skipping = false;         // in an operand that && || or ?: does not evaluate (guess)
     const IfEval* outer = nullptr; // the expression whose macro this one is the body of (nested)
     std::string macro;             // that object-like macro's name
+    bool c = false;                        // a C library's file (--c-sources), read as clang reads it (preprocessText)
+    const SystemHeaders* system = nullptr; // and the library's system headers, which answer __has_include
   };
 

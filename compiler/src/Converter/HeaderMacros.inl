@@ -217,6 +217,24 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);
     impl->cBuild = true;
     impl->cDefines = cLibraryDefines();
+    // The library's system headers as its C build finds them on this platform (SystemHeaders): Linux arm64's
+    // its own (system-macros-linux-arm64.txt, where the predefines are aarch64's). With them, clang's
+    // __has_include is defined, and they answer it; without, it is undefined, which the library's undefined.txt
+    // then says of a test of it. Their macros were made with the library's flags: cDefines, with its defines.txt.
+    if (!overridesDir.empty())
+    {
+      std::string name = "system-macros-" + convertPlatform + (convertPredefines.count("__aarch64__") ? "-arm64" : "") + ".txt", text;
+      if (readFile(overridesDir / name, text))
+      {
+        std::string error;
+        impl->cSystem = readSystemHeaders(text, error);
+        if (!error.empty())
+          impl->cDefineErrors.push_back(name + ", " + error);
+        impl->cSystem->file = name;
+        impl->cSystem->context = &impl->cDefines;
+        impl->cDefines["__has_include"] = "";
+      }
+    }
     impl->cLibraryBase = impl->cDefines;
     // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them, and one of some
     // platforms only after their names and a colon, as define(NAME, Platform::Linux) gives it (`linux freebsd:

@@ -2191,6 +2191,56 @@ rules come as the libraries need them; ogg needed three:
     `c_arm64_fallback/` with its `.arm64` file (cppinput.ps1 converts such a case for Linux arm64 too and
     merges as convert.cmd does): SSE's cvtss2si on x86-64, floor's fallback on arm64. The merging is the
     platforms' merge's, unchanged; the previous converter fails the case only for intrin.h.
+- A library's system headers (2026-11-30). The converter reads no system header, so a library's #if of what one
+  defines was an error unless its `undefined.txt` listed the name, which then answered undefined, on every platform:
+  SDL3's headers choose by inttypes.h's PRIu32 (SDL_stdinc.h's SDL_PRIu32), glibc's endian.h (SDL_endian.h's byte
+  order) and `__has_include(<stdbool.h>)`. `c-libraries/NAME/system-macros-PLATFORM.txt` (windows, linux, freebsd;
+  `system-macros-linux-arm64.txt` for Linux arm64) holds them now, as the library's C build finds them:
+  - `programs/factorio/system-macros.py NAME PLATFORM --factorio DIR --flags FILE` writes it where the platform's
+    headers are. FILE is the flags.txt a release build of the game writes beside the library's objects
+    (`build\clib\NAME\flags.txt`, `build\clib-linux\...`, `build\clib-freebsd\...`; CLibraryBuild.cpp): the
+    library's flags as kpp compiles it (-O2, Factorio's global defines, its own, its include directories, the target
+    and its sysroot or MSVC) and the clang that compiles it. For each system header the library's files include or
+    ask about, the file has clang's -dM of the header alone with those flags, the names the library's #if lines test
+    and its #define lines use (and the names their bodies use). `missing <H>` names a header the build does not
+    find, `failing <H>` one it finds that does not compile alone (clang's arm_neon.h and arm64intr.h off ARM).
+  - `depends NAME ...` after a header names the library's macros that change what the header defines (its #if
+    lines test them): the script defines each before the header as the library does and compares the -dM of the
+    two. windows.h's NTDDI_VERSION follows _WIN32_WINNT, which the game's build defines 0x0601.
+  - `optimization NAME ...` names what the header defines otherwise at -O0 than at -O2: the C libraries are -O2 in
+    release and final and -O0 in debug (CLibraryBuild.cpp's libraryFlags puts /Od or -O0 after /O2), and a
+    library's conversion is one for all three. Such a name is left undefined.
+  - The converter: an #include that is no file of the library defines the header's macros from that line on, and
+    `__has_include(<H>)` is 1 for a header the build finds (a failing one too, as clang finds it) and 0 for a
+    missing one. An #include of a missing header ("the build takes no branch that includes it"), of a failing one,
+    or of one whose `depends` macro the library has made otherwise than the build's flags leave it (the predefines,
+    the global defines and defines.txt) is an error, and so is `__has_include` of a header the file does not name.
+    Without the file, `__has_include` is undefined (glad.c asks `#ifdef __has_include` first, and its
+    undefined.txt lists it), and an #if of `__has_include(<H>)` is an error.
+  - __OPTIMIZE__ and __NO_INLINE__: the C mode defined __OPTIMIZE__ for every configuration, as -O2 does. It
+    defines neither now, and an #if that tests one, or a header's `optimization` name, is an error unless the
+    library's undefined.txt lists it, where each configuration's answer makes the same code (opus_decoder.c's
+    #pragma message, which the conversion removes). SDL_assert.h's SDL_ASSERT_LEVEL is 2 under __GNUC__ without
+    __OPTIMIZE__ (Linux and FreeBSD debug) and 1 with it: SDL3 needs a decision there, or a conversion per
+    configuration.
+  - clang's own macros, which no -dM prints and `#ifdef` finds, are defined: `__has_attribute`, `__has_builtin`,
+    `__has_feature` and the other feature tests, and __FILE__, __LINE__, __COUNTER__ and the like, whose values the
+    converter does not compute (an #if of one is an error). A name in an operand C does not evaluate
+    (`defined(_WIN32) || defined(__GLIBC__)` on Windows) is no question to undefined.txt. clangFeatures has SDL3's
+    queries: the overflow builtins, the traps, the atomic fences, `__has_attribute(__fallthrough__)` and
+    `__has_feature(attribute_analyzer_noreturn)`, each 1 on the four targets.
+  No library has its files yet. The 16 converted C libraries' merged conversions are byte-identical; each
+  platform's differs only by two marks in zlib's deflate.c, whose `#if defined(__has_feature)` is taken now, as in
+  clang, and whose `__has_feature(memory_sanitizer)` is 0, which zlib's undefined.txt lists as written. re2's,
+  imgui's and open-vcdiff's 27 conversions (three platforms, three configurations) are byte-identical. Tests:
+  cppinput `c_system_header_macros/` (Windows and Linux, merged: PRIu32 before and after inttypes.h, endian.h's
+  byte order on Linux, glibc's name in an operand not evaluated on Windows, arm_neon.h found though failing,
+  clang's macros) and `c_system_header_errors.c` (six errors). The previous converter refuses the first and
+  converts the second without an error and without two of its declarations that the build has (windows10 and
+  numbered). Owed on PRACOVNA: each library's files, from its release build's flags.txt for windows, linux and
+  freebsd (and Linux arm64 for those with arm64.txt), then convert.cmd. With the Linux files, the headers' names of
+  the "Still open" item above (trio's _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, zlib's O_CLOEXEC and
+  O_NONBLOCK, minizip's _LFS64_LARGEFILE) take the build's branches.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -2225,6 +2275,9 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 - `inputs.txt`: other libraries' interfaces it uses, parsed with it. minizip parses zlib.h.
 - `links.txt`: the C libraries both of the harness's builds link. minizip's harness uses the C
   zlib, so the two builds differ only in minizip.
+- `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
+  (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
+  build's flags.txt (2026-11-30, "A library's system headers" above).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C
@@ -2238,8 +2291,9 @@ The converter's C mode grew with them:
   the first 0x1A byte.
 
   The configuration does not read system headers, so the C runtime's limits and open flags the
-  libraries test are listed with the predefines. Reading them from the headers is the better fix,
-  together with item 9 below.
+  libraries test are listed with the predefines. A library's `system-macros-PLATFORM.txt` gives them from
+  the headers (2026-11-30, "A library's system headers" above); the list can go once every converted library
+  has its files.
 - **Macros the parse sees through:** those that are nothing (`FAR`, `ZEXPORT`), one keyword
   (`local`, `ZEXTERN`), their argument (`OF`, `TRIO_PROTO_SCANF`), nothing with their arguments
   (`Assert`, `Tracev`), their other arguments in parentheses (trio's K&R `TRIO_ARGS2`) or a pointer

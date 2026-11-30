@@ -74,10 +74,12 @@ __WIN32__
 __aarch64__
 __acorn
 __cplusplus
-__has_feature
 __riscos
 atarist
 pyr
+# clang's answer to deflate.c's `#if defined(__has_feature)` `#  if __has_feature(memory_sanitizer)`: 0, as the build
+# does not sanitize (clang's feature tests are its own, which kpp's converter answers for the queries it knows).
+__has_feature(memory_sanitizer)
 # Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
 # the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
 # first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's

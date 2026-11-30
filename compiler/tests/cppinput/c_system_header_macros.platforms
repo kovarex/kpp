@@ -1,0 +1,4 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1), each with its system headers
+# (c_system_header_macros.overrides\system-macros-windows.txt and -linux.txt, as system-macros.py writes them, cut to
+# what main.c asks): PRIu32 after inttypes.h on both, the byte order from endian.h on Linux, which Windows' build
+# does not find, glibc's __GLIBC__ on Linux; arm_neon.h found on both, compiling on neither.

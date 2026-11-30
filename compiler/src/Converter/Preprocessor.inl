@@ -61,6 +61,7 @@
     std::vector<std::pair<uint32_t, std::string>> notes; // the #if lines that test a symbol nothing defines, with a TODO text
     std::vector<std::set<std::string>> noteNames;        // and those symbols, a set per note
     std::vector<std::pair<uint32_t, std::string>> unread; // the #if lines the evaluator did not read to their end (IfEval::unread)
+    std::vector<std::pair<uint32_t, std::string>> systemErrors; // C: the #include lines of system headers the converter does not know so (SystemHeaders)
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::vector<Blank> blanked;
@@ -88,9 +89,11 @@
   // of `!defined(X)` alone that holds the rest of the file) a guard: one
   // of a value (`#ifndef M_PI` `#define M_PI (3.1415926536f)`) is a fallback, which the C build takes
   // where no header it reads defines the name first, so its test stays a test (convertToKpp's error
-  // unless undefined.txt lists the name).
+  // unless undefined.txt lists the name). `system`: the library's system headers (C: overrides/system-macros-PLATFORM.txt),
+  // whose #include defines what the header defines in its C build, and which answer __has_include.
   Preprocessed preprocessText(std::string_view text, const std::function<const Preprocessed*(const std::string&)>& included,
-                              const std::set<std::string>* known = nullptr, const MacroTable* base = nullptr, bool c = false)
+                              const std::set<std::string>* known = nullptr, const MacroTable* base = nullptr, bool c = false,
+                              const SystemHeaders* system = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -127,6 +130,8 @@
     {
       std::set<std::string> undefined;
       IfEval e{expr, table, &undefined, known};
+      e.c = c;
+      e.system = system;
       bool value = e.expression().v != 0;
       if (!e.readToEnd())
         out.unread.push_back({at, line});
@@ -440,9 +445,50 @@
             for (const std::string& name : header->undefined)
               table.erase(name);
           }
-          else if (c && name == "math.h" && (convertPlatform != "windows" || table.count("_USE_MATH_DEFINES")))
-            for (const auto& [constant, value] : mathHeaderConstants)
-              table[constant] = value;
+          else
+          {
+            // (C: a system header defines its macros, as the library's C build finds it on this platform. One it
+            // does not find is an error: the build takes no branch that includes it; so is one that does not compile
+            // alone, whose macros the converter does not know. So is one whose macros depend on a macro of the
+            // library's that is not here as the build's flags leave it, where they were made: the header's #if
+            // lines test it, and the value the library gives it changes what the header defines.)
+            std::string spelled = rest.substr(open, close - open + 1);
+            if (system && system->missing.count(name))
+              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which the library's C build does not find on this platform (" +
+                                                               system->file + "): the build takes no branch that includes it"});
+            else if (system && system->failing.count(name))
+              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which does not compile alone with the library's flags on this platform (" +
+                                                               system->file + "), so the converter does not know what it defines"});
+            else if (system)
+              if (auto found = system->found.find(name); found != system->found.end())
+              {
+                const MacroTable& context = system->context ? *system->context : baseDefines;
+                auto shown = [](const MacroTable& macros, MacroTable::const_iterator at)
+                {
+                  return at == macros.end() ? std::string("undefined")
+                         : at->second.empty() ? std::string("defined")
+                         : isFunctionMacroEntry(at->second) ? std::string("a function-like macro")
+                                                            : "`" + at->second + "`";
+                };
+                for (const std::string& dependency : found->second.depends)
+                {
+                  auto here = table.find(dependency);
+                  auto built = context.find(dependency);
+                  bool defined = here != table.end(), inContext = built != context.end();
+                  if (defined != inContext || (defined && here->second != built->second))
+                    out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", whose macros " + system->file + " has where " + dependency +
+                                                                     " is " + shown(context, built) + ", as the build's flags leave it, and the library has it " +
+                                                                     shown(table, here) + " here, which changes what the header defines (its #if lines test it)"});
+                }
+                for (const auto& [macro, body] : found->second.macros)
+                  table[macro] = body;
+                for (const std::string& macro : found->second.optimization)
+                  table.erase(macro);
+              }
+            if (c && name == "math.h" && (convertPlatform != "windows" || table.count("_USE_MATH_DEFINES")))
+              for (const auto& [constant, value] : mathHeaderConstants)
+                table[constant] = value;
+          }
         }
       }
     }

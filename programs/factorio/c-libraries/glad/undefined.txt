@@ -13,6 +13,10 @@ __SCITECH_SNAP__
 __SCO__
 __USLC__
 __cplusplus
+# clang's __has_include, which the conversion defines only with the library's system headers (system-macros-PLATFORM.txt,
+# their answers): undefined without them, glad.c's `#ifdef __has_include` `#if __has_include(<winapifamily.h>)` is
+# its `#elif _MSC_VER >= 1700 && !_USING_V110_SDK71_`, whose HAVE_WINAPIFAMILY is the C build's (the Windows SDK has
+# winapifamily.h).
 __has_include
 # Linux's: its #if chains reach these where Windows' stop at _WIN32 or _MSC_VER (undefined there too)
 __ANDROID__

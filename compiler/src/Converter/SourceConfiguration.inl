@@ -333,7 +333,7 @@ struct SourceConfiguration::Impl
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, &cLibraryBase, cBuild).configured;
+    }, &defines, &cLibraryBase, cBuild, systemHeaders()).configured;
   }
 
   // The file a `#include` in file i names, among the configured ones: next to file i, or under a
@@ -388,7 +388,7 @@ struct SourceConfiguration::Impl
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, base, cBuild));
+    }, &defines, base, cBuild, systemHeaders()));
     results[i] = std::move(result);
     state[i] = 2;
     return results[i].get();
@@ -411,6 +411,8 @@ struct SourceConfiguration::Impl
   std::map<std::string, std::string> cIncluderHeaders; // includer-headers.txt: a header, by file name -> the header its includers include first
   MacroTable cLibraryBase;                         // cDefines without the library's defines.txt: how the program's imports see its headers
   std::set<std::string> cKnownUndefined;           // undefined.txt: the #if names the library's C build leaves undefined
+  std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C build finds them
+  const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;
   std::vector<std::filesystem::path> roots;

@@ -408,6 +408,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                 "library's undefined.txt does not list: the C build takes a fallback only where no header it reads, a C runtime's too, "
                 "defines the name first\n",
                 where.c_str(), name.c_str(), fallback->second.c_str(), name.c_str());
+      else if (cOptimizationMacros.count(name) || (configuration->impl->cSystem && configuration->impl->cSystem->optimization.count(name)))
+        fprintf(stderr,
+                "%s: error: an #if tests %s, %s, and the library's undefined.txt does not list: its conversion is one for every "
+                "configuration\n",
+                where.c_str(), name.c_str(),
+                name == "__OPTIMIZE__"    ? "which the C build defines in release and final (-O2) and not in debug (-O0)"
+                : name == "__NO_INLINE__" ? "which the C build defines in debug (-O0) and not in release and final (-O2)"
+                                          : ("which the library's system headers define otherwise in debug (-O0) than in release and final (-O2) (" +
+                                             configuration->impl->cSystem->file + ")")
+                                              .c_str());
       else
         fprintf(stderr, "%s: error: an #if tests %s, which nothing the conversion reads defines and the library's undefined.txt does not list\n",
                 where.c_str(), name.c_str());
@@ -436,6 +446,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                   "constants to '\\x7f', defined, __has_include(<header>), macros and C's operators, and no division by 0 or "
                   "shift past 63), so its branch would be a guess\n",
                   inputs[k].path.string().c_str(), lineNumber, shown.c_str());
+          ++convertErrors;
+        }
+  // A C library's #include of a system header its C build does not find on the platform, or of one whose macros
+  // depend on a macro the library defines otherwise before it than where they were made (Preprocessed::systemErrors:
+  // its system-macros-PLATFORM.txt, SystemHeaders): the converter does not know what the build's header defines there.
+  if (configuration)
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+        for (const auto& [at, message] : p->systemErrors)
+        {
+          size_t offset = std::min<size_t>(at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, message.c_str());
           ++convertErrors;
         }
   // A library header's macros that have the names of macros the conversion writes by name for the game

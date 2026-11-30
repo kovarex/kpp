@@ -324,12 +324,32 @@
     return variant;
   }
   // The build a C library converted as C (kpp --c-sources) is preprocessed as: factorio-in-kpp's
-  // build.kpp compiles the C libraries with clang-cl as C, release (/O2 /DNDEBUG), with Factorio's
-  // global defines (its fromSource); no C++ and no debug build's names. MSVC's x64 predefines, and
+  // build.kpp compiles the C libraries with clang-cl as C (/O2 /DNDEBUG, /Od after it in a debug build), with
+  // Factorio's global defines (its fromSource); no C++ and no debug build's names. MSVC's x64 predefines, and
   // the C runtime's limits and the open flags the libraries test in #if (limits.h, fcntl.h:
   // gzlib.c's `#ifdef O_BINARY`), which the configuration does not read from the headers. A
   // library's own defines come from its c-libraries\NAME\defines.txt (zlib's verbose=-1).
   std::string functionMacroEntry(const std::string& parameters, const std::string& body); // (below)
+  // What clang defines for a C library's build beyond its -dM predefines, on every platform: its own macros,
+  // which no -dM prints and `#ifdef` finds: its feature tests, which IfEval answers for the queries clangFeatures
+  // has (`__has_include` only with the library's system headers, cSystem, where its answers are), and the file,
+  // line and time ones, whose values no #if computes (IfEval reads them unread).
+  const std::map<std::string, std::string> clangCBuildDefines = {
+    {"__has_attribute", ""},      {"__has_builtin", ""},           {"__has_feature", ""},           {"__has_extension", ""},
+    {"__has_c_attribute", ""},    {"__has_declspec_attribute", ""}, {"__has_warning", ""},           {"__has_include_next", ""},
+    {"__has_embed", ""},          {"__is_identifier", ""},         {"__is_target_arch", ""},        {"__is_target_vendor", ""},
+    {"__is_target_os", ""},       {"__is_target_environment", ""}, {"__has_constexpr_builtin", ""}, {"__FILE__", ""},
+    {"__LINE__", ""},             {"__FILE_NAME__", ""},           {"__COUNTER__", ""},             {"__INCLUDE_LEVEL__", ""},
+    {"__BASE_FILE__", ""},        {"__DATE__", ""},                {"__TIME__", ""},                {"__TIMESTAMP__", ""}};
+  // The predefines that the build's optimization changes: the C libraries are -O2 in release and final and -O0
+  // in debug (CLibraryBuild.cpp's libraryFlags: "debug builds means everything debug"), where clang defines
+  // __NO_INLINE__ for __OPTIMIZE__ (the predefines files are -O0's). A library's conversion is one for every
+  // configuration, so its C mode defines neither, and an #if that tests one is an error unless the library's
+  // undefined.txt lists it, where each configuration's answer makes the same code (opus's #pragma message). Its
+  // system headers' macros that the optimization changes are left undefined so too (SystemHeaders' optimization).
+  const std::set<std::string> cOptimizationMacros = {"__OPTIMIZE__", "__NO_INLINE__"};
+  const std::set<std::string> clangValueMacros = {"__FILE__", "__LINE__", "__FILE_NAME__", "__COUNTER__", "__INCLUDE_LEVEL__",
+                                                  "__BASE_FILE__", "__DATE__", "__TIME__", "__TIMESTAMP__"};
   std::map<std::string, std::string> cLibraryDefines()
   {
     if (convertPlatform != "windows")
@@ -365,6 +385,10 @@
              // other compilers), which IfEval answers for the names the libraries ask about (clangFeatures)
              {"__has_attribute", ""}, {"__has_builtin", ""}})
         d[name] = body;
+      for (const auto& [name, body] : clangCBuildDefines)
+        d[name] = body;
+      for (const std::string& name : cOptimizationMacros)
+        d.erase(name);
       if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values; its limits.h's 6, for UTF-8's 31 bits)
         for (const auto& [name, body] : std::map<std::string, std::string>{
                {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}, {"MB_LEN_MAX", "6"}})
@@ -432,6 +456,10 @@
            {"WINAPI_FAMILY_PARTITION", functionMacroEntry("Partitions", "(Partitions)")}, {"WINAPI_PARTITION_DESKTOP", "1"},
            {"WINAPI_PARTITION_APP", "1"}})
       d[name] = body;
+    for (const auto& [name, body] : clangCBuildDefines)
+      d[name] = body;
+    for (const std::string& name : cOptimizationMacros)
+      d.erase(name);
     return d;
   }
 
@@ -497,8 +525,16 @@
   // `__has_attribute(X)` and `__has_builtin(X)`, which the C mode defines (cLibraryDefines): the ones the
   // libraries ask about (zstd's compiler.h and mem.h). IfEval answers another one 0 and notes it, an
   // error unless the library's undefined.txt lists it as written (`__has_builtin(__builtin_expect)`).
+  // (SDL3's headers ask about the overflow builtins, the traps, the atomic fences, GNU C's fallthrough
+  // attribute and the analyzer's noreturn: each 1 for x86_64-linux-gnu, aarch64-linux-gnu,
+  // x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, clang 19's `-E` of the #if. Its
+  // `__has_builtin(_m_prefetch)` is 0 on each.)
   const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
-                                               "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)"};
+                                               "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)",
+                                               "__has_builtin(__builtin_mul_overflow)", "__has_builtin(__builtin_add_overflow)",
+                                               "__has_builtin(__builtin_debugtrap)", "__has_builtin(__builtin_trap)",
+                                               "__has_builtin(__atomic_signal_fence)", "__has_builtin(__atomic_thread_fence)",
+                                               "__has_attribute(__fallthrough__)", "__has_feature(attribute_analyzer_noreturn)"};
 
   // Macros by name: an object-like one's body (empty for `#define NAME`), a function-like one's
   // functionMacroEntry (the configurations' own function-like names, `__has_attribute` and the math
@@ -514,4 +550,120 @@
     return std::string(1, functionMacroMark) + parameters + functionMacroMark + body;
   }
   bool isFunctionMacroEntry(const std::string& entry) { return !entry.empty() && entry[0] == functionMacroMark; }
+
+  // A C library's system headers as its C build finds them on the platform converted for
+  // (overrides/system-macros-PLATFORM.txt, written by programs/factorio/system-macros.py with the platform's
+  // compiler and sysroot): what an #include of each defines, the macros of the headers it includes too (clang's
+  // -dM of the header alone, with the library's flags), for the names the library's #if lines test, but those
+  // whose value differs at -O0 (a debug build's) and at -O2 (optimization: left undefined, cOptimizationMacros);
+  // the library's macros whose values change them, as the header's own #if lines test them (depends:
+  // system-macros.py defines each as the library does before the header and compares); the headers the build does
+  // not find, and those that do not compile alone. An #include of one defines its macros (preprocessText), an
+  // error where the build does not find it, where it does not compile alone or where a macro it depends on is not
+  // as the build's flags leave it (context), and `__has_include(<H>)` is its answer (IfEval). The converter reads
+  // no system header itself.
+  struct SystemHeaders
+  {
+    struct Header
+    {
+      MacroTable macros;                  // what an #include of it defines
+      std::set<std::string> depends;      // the library's macros that change them: as context has them, or an error
+      std::set<std::string> optimization; // the tested names it defines otherwise at -O0 than at -O2: left undefined
+    };
+    std::map<std::string, Header> found;  // a header as an #include names it
+    std::set<std::string> missing;        // the headers the build does not find
+    std::set<std::string> failing;        // and those it finds that do not compile alone (an #error off their platform)
+    std::set<std::string> optimization;   // the headers' optimization names, all of them (the errors name them so)
+    std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
+    const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
+  };
+
+  // The file's lines: `#include <H>` begins H's macros, `depends NAME ...` names the library's macros they depend
+  // on and `optimization NAME ...` the names they leave undefined, then clang's `#define NAME BODY` and
+  // `#define NAME(P) BODY` lines; `missing <H>` names a header the build does not find, `failing <H>` one it finds
+  // that does not compile alone; `//` begins a comment. Empty on an error, which `error` says.
+  SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
+  {
+    SystemHeaders out;
+    SystemHeaders::Header* section = nullptr;
+    size_t number = 0;
+    for (size_t start = 0; start < text.size();)
+    {
+      size_t e = text.find('\n', start);
+      if (e == std::string::npos)
+        e = text.size();
+      std::string line = text.substr(start, e - start);
+      start = e + 1;
+      ++number;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+        line.pop_back();
+      if (line.empty() || line.rfind("//", 0) == 0)
+        continue;
+      auto header = [](const std::string& rest)
+      {
+        size_t a = rest.find_first_not_of(' ');
+        if (a == std::string::npos || (rest[a] != '<' && rest[a] != '"') || rest.back() != (rest[a] == '<' ? '>' : '"') || rest.size() - a < 3)
+          return std::string();
+        return rest.substr(a + 1, rest.size() - a - 2);
+      };
+      if (line.rfind("#include ", 0) == 0 || line.rfind("missing ", 0) == 0 || line.rfind("failing ", 0) == 0)
+      {
+        std::string spelled = line.substr(line.find(' ') + 1);
+        std::string name = header(spelled);
+        if (name.empty())
+        {
+          error = "line " + std::to_string(number) + ": no header <NAME> or \"NAME\": " + line;
+          return {};
+        }
+        if (out.found.count(name) || out.missing.count(name) || out.failing.count(name))
+        {
+          error = "line " + std::to_string(number) + ": a second line of " + spelled;
+          return {};
+        }
+        section = line[0] == '#' ? &out.found[name] : nullptr;
+        if (line[0] == 'm')
+          out.missing.insert(name);
+        else if (line[0] == 'f')
+          out.failing.insert(name);
+        continue;
+      }
+      bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0;
+      if ((depends || optimization) && section && section->macros.empty())
+      {
+        for (size_t a = line.find(' '); (a = line.find_first_not_of(' ', a)) != std::string::npos;)
+        {
+          size_t b = std::min(line.find(' ', a), line.size());
+          (depends ? section->depends : section->optimization).insert(line.substr(a, b - a));
+          if (optimization)
+            out.optimization.insert(line.substr(a, b - a));
+          a = b;
+        }
+        continue;
+      }
+      if (line.rfind("#define ", 0) != 0 || !section)
+      {
+        error = "line " + std::to_string(number) +
+                (section ? ": neither #include, depends or optimization (before the header's #defines), #define, missing nor failing: "
+                         : ": a #define, depends or optimization before any #include: ") +
+                line;
+        return {};
+      }
+      size_t nameEnd = line.find_first_of(" (", 8);
+      std::string name = line.substr(8, nameEnd == std::string::npos ? std::string::npos : nameEnd - 8);
+      if (nameEnd != std::string::npos && line[nameEnd] == '(')
+      {
+        size_t close = line.find(')', nameEnd);
+        if (close == std::string::npos)
+        {
+          error = "line " + std::to_string(number) + ": a function-like macro without its `)`: " + line;
+          return {};
+        }
+        std::string body = close + 1 < line.size() ? line.substr(close + 2) : std::string();
+        section->macros[name] = functionMacroEntry(line.substr(nameEnd + 1, close - nameEnd - 1), body);
+      }
+      else
+        section->macros[name] = nameEnd == std::string::npos ? std::string() : line.substr(nameEnd + 1);
+    }
+    return out;
+  }
 
