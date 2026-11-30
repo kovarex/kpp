@@ -761,11 +761,15 @@
 
   // A function as a value (`&twice`, `thrice` where a pointer is wanted): its address; a member
   // function that is not static named through its class (`&Calc::mul`) is a pointer to member.
-  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth);
+  // want: the function type a pointer to it is wanted of, when known: a function template named with some of its
+  // arguments (or none) takes the others deduced from want's parameters, as the walk's bindTemplateAddress does, and is
+  // that type's instance or none ([temp.deduct.funcaddr], [over.over]).
+  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr);
 
   // `&x`: the address of what x designates (a variable of static storage, a part of one), of a
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
-  std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth);
+  // want: a function's, as constFunctionAddress's.
+  std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want = nullptr);
 
   // An Address moved by n elements along the array it points into (`second - 1`); nullopt outside
   // the array, one past its end allowed.

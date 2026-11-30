@@ -5912,6 +5912,23 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
       s.pairs.push_back({p, types.pack({})});
     }
   const Ty* instance = impl.declaredTypeOf(f, &s, 0);
+  // `auto`, `decltype(auto)`: the result the instance's body deduces, as a call's (returnTypeOfCall), the instance's own
+  // arguments and its class's its key. Until 2026-11-30 the name was left as typed, codegen's "taking the address of a
+  // function template without all its arguments".
+  if (instance && instance->kind == TyKind::Function && instance->inner && impl.containsAuto(instance->inner))
+  {
+    Subst cls;
+    if (Decl* c = impl.owningClassOf(f))
+      for (Decl* p : Impl::effectiveParams(c))
+        if (const Ty* t = s.find(p))
+          cls.pairs.push_back({p, t});
+    Subst own = cls;
+    for (Decl* p : f->templateParams)
+      if (const Ty* t = s.find(p))
+        own.pairs.push_back({p, t});
+    const Ty* r = instantiateFunction(f, own, true, cls.pairs.empty() ? nullptr : &cls);
+    instance = r && r->isKnown() && !impl.containsAuto(r) ? types.functionLike(instance, r, instance->args) : nullptr;
+  }
   if (!instance || instance->kind != TyKind::Function || !instance->isKnown() || types.isDependent(instance))
     return;
   n->resolved = f;
