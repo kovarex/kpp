@@ -1,0 +1,25 @@
+// spec: a reference declared with auto and given a string literal (`const auto& marker = "INVTEXT";`, `auto& text = "..."`, `auto&& forwarded = "..."`, a global or a local) refers to the literal's array, as a `const T&` parameter deduces it ([dcl.type.auto.deduct] 4, the literal an lvalue of const char[N]): `decltype(local)` is const char(&)[5], sizeof is the array's (a wide one's in its units: 16 bytes on Windows, 32 elsewhere, .linux.expected), a template taking `const T (&)[N]` deduces N from it, and it indexes, prints and decays to a pointer where one is wanted; `auto` alone takes the pointer; clang prints the same
+// found in Unreal Engine's Core (2026-11-30, `inline const auto& InvTextMarker = L"INVTEXT";` and `UE_ARRAY_COUNT(InvTextMarker)`): the reference bound the pointer the literal decays to, so sizeof(local) was a pointer's 8 for C++'s 5, silently, and the array count no call that resolved
+const auto& marker = "INVTEXT";
+const auto& wideMarker = L"INVTEXT";
+
+template<typename T, u32 N>
+char (&countHelper(const T (&)[N]))[N + 1];
+
+usize length(const char* text) { return std::strlen(text); }
+
+i32 main()
+{
+  const auto& local = "Log ";
+  auto& text = "abcdefghij";
+  auto&& forwarded = "xyz";
+  auto decayed = "pointer";
+  static_assert(std::isSame<decltype(local), const char (&)[5]> && std::isSame<decltype(text), const char (&)[11]>);
+  static_assert(std::isSame<decltype(forwarded), const char (&)[4]> && std::isSame<decltype(decayed), const char*>);
+  std::print(sizeof(marker), " ", sizeof(wideMarker), " ", sizeof(local), " ");
+  std::println(sizeof(text), " ", sizeof(forwarded), " ", sizeof(decayed));
+  std::println(sizeof(countHelper(marker)) - 1, " ", sizeof(countHelper(wideMarker)) - 1, " ", sizeof(countHelper(local)) - 1);
+  const char* pointer = text;
+  std::println(local, "|", text[3], "|", pointer + 7, "|", forwarded[2], "|", length(marker));
+  return 0;
+}

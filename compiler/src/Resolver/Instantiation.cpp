@@ -3135,6 +3135,16 @@ auto GlobalScope::Impl::deduceAuto(const Ty* pattern, const Ty* init, const Expr
     return init; // `decltype(auto)`: the expression's decltype, references kept
   if (pattern->kind == TyKind::Auto)
     return pattern->isConst ? types.qualified(types.decay(init), true, false) : types.decay(init);
+  // `const auto& marker = L"INVTEXT";`, `auto&& text = "abc";`: a string literal is an lvalue of its array (const
+  // wchar_t[8]), which a reference binds whole, as a `const T&` parameter deduces T from it ([dcl.type.auto.deduct] 4);
+  // `auto` and `auto*` take the pointer it decays to. Until 2026-11-30 the reference bound that pointer: sizeof(marker) was
+  // a pointer's 8, silently, and Unreal's UE_ARRAY_COUNT(marker) no call. (`const auto&&` is left as it was: C++ binds no
+  // rvalue reference to the literal.)
+  if ((pattern->kind == TyKind::LRef || (pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Auto && !pattern->inner->isConst &&
+                                         !pattern->inner->isVolatile)) &&
+      init->kind == TyKind::Pointer && initExpr)
+    if (const Ty* array = stringLiteralArray(initExpr, init, types))
+      init = types.lref(array);
   auto leaf = [&](const Ty* p) -> const Ty*
   {
     const Ty* base = types.stripRef(init);

@@ -1232,10 +1232,19 @@ auto codegen::Emitter::statement(Stmt* s) -> void
           // bytes were returned as the double.
           const Ty* want = types.unqualified(types.stripRef(currentReturn));
           const Ty* have = r->value->ty && r->value->ty->isKnown() && !types.isDependent(r->value->ty) ? types.unqualified(types.stripRef(r->value->ty)) : nullptr;
-          if (have && want->isKnown() && !types.isDependent(want) && !isAggregate(have) && have != want && llType(have, s) != llType(want, s))
-            fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
-                               ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
-          retText = lvalue(r->value);
+          // `[]() -> decltype(auto) { return L"%lld"; }` (Unreal's CHARTEXT), a const wchar_t(&)[5] result: the literal's own
+          // characters, an lvalue of that array, whose address the value the checker types it with (the pointer it decays
+          // to) is. Until 2026-11-30 an error, "returns a value of type const wchar_t*".
+          const Ty* literal = have && have->kind == TyKind::Pointer && want->kind == TyKind::Array ? stringLiteralArray(r->value, r->value->ty, types) : nullptr;
+          if (literal && types.unqualified(literal) == want)
+            retText = rvalue(r->value).text;
+          else
+          {
+            if (have && want->isKnown() && !types.isDependent(want) && !isAggregate(have) && have != want && llType(have, s) != llType(want, s))
+              fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
+                                 ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
+            retText = lvalue(r->value);
+          }
         }
       }
       else
