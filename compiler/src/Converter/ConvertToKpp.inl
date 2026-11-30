@@ -409,6 +409,103 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       ++convertErrors;
     }
   }
+  // A library header's macros that have the names of macros the conversion writes by name for the game
+  // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
+  // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that
+  // reach it (FileConverter::ownMacro), converted as its other macros are. re2's util/logging.h, whose
+  // `LOG(severity)` streams into a LogMessage (`LOG(ERROR) << "bad " << x`, LOG_ERROR being `LogMessage(__FILE__,
+  // __LINE__)`), where the game's LOG calls Logging::log. FILE is the input whose path ends with it (an entry whose
+  // FILE is no input of this conversion is skipped, as in-place-includes.txt's are); a NAME the conversion does not
+  // write by name, or that FILE does not #define, is an error.
+  std::vector<std::set<std::string>> ownMacrosOf(inputs.size());
+  if (std::string list; !overridesDir.empty() && readFile(overridesDir / "own-macros.txt", list))
+  {
+    std::string listPath = (overridesDir / "own-macros.txt").generic_string();
+    auto lower = [](std::string s)
+    {
+      for (char& c : s)
+        c = char(std::tolower((unsigned char)c));
+      return s;
+    };
+    // (whether a line of the text is `#define NAME`, `# define NAME(`, ...)
+    auto defines = [](std::string_view text, const std::string& name)
+    {
+      for (size_t at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1))
+      {
+        size_t end = at + name.size();
+        if (end < text.size() && (isIdentChar(text[end]) || at == 0 || isIdentChar(text[at - 1])))
+          continue;
+        size_t k = at;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k < 6 || text.compare(k - 6, 6, "define") != 0)
+          continue;
+        k -= 6;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k == 0 || text[k - 1] != '#')
+          continue;
+        --k;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k == 0 || text[k - 1] == '\n')
+          return true;
+      }
+      return false;
+    };
+    int lineNumber = 0;
+    for (size_t pos = 0; pos < list.size();)
+    {
+      size_t end = list.find('\n', pos);
+      if (end == std::string::npos)
+        end = list.size();
+      std::string line = list.substr(pos, end - pos);
+      pos = end + 1;
+      ++lineNumber;
+      size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+      if (a == std::string::npos || line[a] == '#')
+        continue;
+      line = line.substr(a, b - a + 1);
+      size_t colon = line.find(": ");
+      if (colon == std::string::npos || colon == 0 || line.find_first_not_of(" \t", colon + 1) == std::string::npos)
+      {
+        fprintf(stderr, "%s:%d: error: `%s` is not `FILE: NAME NAME ...`\n", listPath.c_str(), lineNumber, line.c_str());
+        ++convertErrors;
+        continue;
+      }
+      std::string file = line.substr(0, colon), suffix = lower("/" + file);
+      size_t header = SIZE_MAX;
+      for (const auto& [key, k] : inputByPath)
+      {
+        std::error_code ec;
+        std::string path = lower("/" + std::filesystem::absolute(inputs[k].path, ec).lexically_normal().generic_string());
+        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+          header = k;
+      }
+      if (header == SIZE_MAX)
+        continue;
+      std::vector<std::string> names;
+      for (size_t at = line.find_first_not_of(" \t", colon + 1); at != std::string::npos; at = line.find_first_not_of(" \t", at))
+      {
+        size_t nameEnd = std::min(line.find_first_of(" \t", at), line.size());
+        names.push_back(line.substr(at, nameEnd - at));
+        at = nameEnd;
+      }
+      for (const std::string& name : names)
+        if (!knownMacros.count(name) && !knownFunctionMacros.count(name) && !argumentMacros.count(name))
+        {
+          fprintf(stderr, "%s:%d: error: %s is no macro the conversion writes by name\n", listPath.c_str(), lineNumber, name.c_str());
+          ++convertErrors;
+        }
+        else if (!defines(inputs[header].text, name))
+        {
+          fprintf(stderr, "%s:%d: error: %s does not #define %s\n", listPath.c_str(), lineNumber, file.c_str(), name.c_str());
+          ++convertErrors;
+        }
+        else
+          ownMacrosOf[header].insert(name);
+    }
+  }
   std::vector<bool> reached(inputs.size(), false);
   {
     std::vector<size_t> work;
@@ -1294,6 +1391,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       fc.includedMacros = visibleMacros(ip->second);
       fc.objectMacros = visibleObjectMacros(ip->second);
+      // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
+      {
+        std::set<size_t> seen;
+        std::function<void(size_t)> visit = [&](size_t h)
+        {
+          if (!seen.insert(h).second)
+            return;
+          fc.ownMacroNames.insert(ownMacrosOf[h].begin(), ownMacrosOf[h].end());
+          for (size_t inc : includedInputs[h])
+            visit(inc);
+        };
+        visit(ip->second);
+      }
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);
       // The converter's own rewrite of a name stands over a header's definition of it, which may
@@ -1301,7 +1411,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // __forceinline in Release, [[forceinline]] in both (design.md 12).
       if (!in.c)
         for (const auto& [name, value] : knownMacros)
-          fc.objectMacros.erase(name);
+          if (!fc.ownMacro(name))
+            fc.objectMacros.erase(name);
       // C: a header holds in the files that include it, with what they define before it (trees.h's
       // tables are D_CODES long, deflate.h's macro, which trees.c includes first).
       if (in.c && fc.isHeader())

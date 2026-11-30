@@ -1,0 +1,9 @@
+# A library header's macros that have the names of the game's macros which the conversion writes by name (kpp
+# --convert, compiler\src\Converter\Preprocessor.inl's knownMacros, knownFunctionMacros and argumentMacros: Log.hpp's
+# LOG, LOG_ERROR, ...): `FILE: NAME NAME ...`, FILE as Factorio's repository names it. They are FILE's own macros, in
+# it and in the files that include it, converted as its other macros are. A NAME the conversion does not write by
+# name, or one FILE does not #define, is an error.
+# re2's logging: LOG(severity) is `LOG_ ## severity.stream()`, a LogMessage of the use's file and line that writes
+# what is streamed into it to stderr (`LOG(ERROR) << "Error parsing '" << pattern << "': " << error`), where the
+# game's LOG(...) calls Logging::log.
+libraries/re2/util/logging.h: LOG LOG_INFO LOG_WARNING LOG_ERROR

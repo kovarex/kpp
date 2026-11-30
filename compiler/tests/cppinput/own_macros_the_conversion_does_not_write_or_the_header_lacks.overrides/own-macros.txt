@@ -1,0 +1,2 @@
+# LOG_WARNING is one the conversion writes, which the header does not define; LOGGED_AT_ALL one it does not write.
+util/logging.h: LOG LOG_INFO LOG_WARNING LOGGED_AT_ALL

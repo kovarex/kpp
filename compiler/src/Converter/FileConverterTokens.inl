@@ -701,7 +701,7 @@
                 continue;
               }
             }
-            auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
+            auto kf = declaresFunction(name) || ownMacro(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
             size_t close = kf != knownFunctionMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
@@ -716,7 +716,7 @@
               i = close + 1;
               continue;
             }
-            auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
+            auto am = declaresFunction(name) || ownMacro(name) ? argumentMacros.end() : argumentMacros.find(name);
             close = am != argumentMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
@@ -774,7 +774,7 @@
             // The object-like names the converter rewrites (SDL_PRIs64 in a LOG_GRAPHICS_DEBUG
             // argument, FAR, ...), which the token-level rewrite does not see inside the expansion.
             if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '(') &&
-                                                     !(in.c && knownMacrosOfTheGamesCpp.count(name)))
+                                                     !(in.c && knownMacrosOfTheGamesCpp.count(name)) && !ownMacro(name))
             {
               next += km->second;
               changed = true;
@@ -3804,7 +3804,7 @@
           std::string name(spelling(i));
           auto km = knownMacros.find(name);
           // (a C file keeps a name that only the game's C++ writes otherwise: stb_dxt's own, converted as C)
-          if (km != knownMacros.end() && !(in.c && knownMacrosOfTheGamesCpp.count(name)))
+          if (km != knownMacros.end() && !(in.c && knownMacrosOfTheGamesCpp.count(name)) && !ownMacro(name))
           {
             if (km->second.empty() && toks[i + 1].is(P::LParen) && (name == "FORMAT_ATTR" || name == "TAG_FORMAT_ATTR"))
             {
@@ -4095,7 +4095,7 @@
               }
             }
           }
-          auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
+          auto am = declaresFunction(name) || ownMacro(name) ? argumentMacros.end() : argumentMacros.find(name);
           if (am != argumentMacros.end() && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
@@ -4130,7 +4130,7 @@
               todo(t.offset, name + " with arguments it does not take: left as written");
             continue;
           }
-          auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
+          auto kf = declaresFunction(name) || ownMacro(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
           if (kf != knownFunctionMacros.end() && toks[i + 1].is(P::LParen))
           {
             int depth = 0;

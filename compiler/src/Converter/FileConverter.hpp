@@ -820,8 +820,8 @@
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
           static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || rewrittenByName.count(name) ||
-              localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
+          if (((knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name)) && !ownMacro(name)) ||
+              rewrittenByName.count(name) || localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;
           m.params = macro.first;
@@ -1708,6 +1708,12 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
+    // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
+    // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands
+    // aside (knownMacros, knownFunctionMacros, argumentMacros).
+    std::set<std::string> ownMacroNames;
+    bool ownMacro(const std::string& name) const { return ownMacroNames.count(name) != 0; }
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a

@@ -1,0 +1,34 @@
+std::String logged;
+
+class LogMessage
+{
+public:
+  LogMessage(const char* severity, i32 line) : severity(severity), line(line) {}
+  ~LogMessage()
+  {
+    logged << std::StringView(this->severity);
+    logged << std::toString(this->line);
+    logged << " ";
+    logged << this->text;
+    logged << "|";
+  }
+  LogMessage& stream() { return *this; }
+  LogMessage& operator<<(const char* s)
+  {
+    this->text << std::StringView(s);
+    return *this;
+  }
+  LogMessage& operator<<(i32 n)
+  {
+    this->text << std::toString(n);
+    return *this;
+  }
+
+private:
+  const char* severity;
+  i32 line;
+  std::String text;
+};
+
+// macro written out at its uses: LOG_INFO
+// macro written out at its uses: LOG_ERROR
