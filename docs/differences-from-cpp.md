@@ -1229,11 +1229,14 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 
 ### `[[no_unique_address]]` works on every target (built)
 
-- **C++:** MSVC ignores it. Itanium also places a repeated empty member inside the class.
+- **C++:** MSVC ignores it, and honours `[[msvc::no_unique_address]]`, which clang and g++ ignore on the
+  other targets. Itanium also places a repeated empty member inside the class.
 - **kpp:** an empty member takes no storage, as an empty base. A member whose class another part of the
   class holds keeps its byte, so some classes are larger than Itanium's. Anywhere but on a non-static
-  data member that is no bit field it is an error.
-- **See:** [design 9][d9]; spec `classes/no_unique_address_empty_member_takes_no_storage`.
+  data member that is no bit field it is an error. `[[msvc::no_unique_address]]` is the same attribute,
+  on every target.
+- **See:** [design 9][d9]; specs `classes/no_unique_address_empty_member_takes_no_storage`,
+  `classes/msvc_no_unique_address_is_no_unique_address`.
 
 ### A pointer to a member of an incomplete class (built)
 

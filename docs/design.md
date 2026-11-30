@@ -1685,7 +1685,11 @@ kpp/test_check_char_pointers_is_error.
   and 16: sizes alone, every address differs. On a class that is not empty the attribute changes
   nothing: a member's padding holds nothing of the class around it, the rule for a base's. Anywhere
   but on a non-static data member that is no bit field it is an error, as clang's. Specs
-  classes/no_unique_address_*.
+  classes/no_unique_address_*. `[[msvc::no_unique_address]]`, MSVC's spelling, which MSVC honours and
+  clang and g++ ignore on the other targets, is the same attribute (2026-11-30: Unreal's
+  UE_NO_UNIQUE_ADDRESS converted for Windows; the parser skipped it, and TAtomicRefCount's empty member
+  took a byte and its padding, 8 bytes for MSVC's 4, silently; spec
+  classes/msvc_no_unique_address_is_no_unique_address).
 - On Windows a class with a vtable pointer of its own lays its bases and members out from their
   largest alignment after it, as MSVC does: `class Over { virtual ~Over(); char c; alignas(16)
   double d; }` has c at 16 and d at 32 (48 bytes), where Itanium's layout (the other targets) puts c

@@ -1,0 +1,51 @@
+// spec: `[[msvc::no_unique_address]]`, MSVC's spelling of the attribute (the one MSVC honours; clang and g++ ignore it elsewhere), is `[[no_unique_address]]`: an empty member takes no storage, on every target, in a constant's layout too; a member that is not empty keeps its storage; clang for x86_64-pc-windows-msvc gives the same sizes
+// unreal: Core's TAtomicRefCount<int32, ERefCountIsQueryable::No> (SharedString asserts it is an int32's size) and TOptional's bIsSet (UE_NO_UNIQUE_ADDRESS, converted for Windows): the parser skipped the attribute, and the member took a byte and its padding, 8 bytes for MSVC's 4, silently
+struct Empty
+{
+};
+
+struct Flag
+{
+  bool set = false;
+};
+
+struct RefCount
+{
+  i32 count = 1;
+  [[msvc::no_unique_address]] Empty deferred;
+};
+
+struct Optional
+{
+  i64 value = 7;
+  [[msvc::no_unique_address]] Empty isSet;
+};
+
+struct Queryable
+{
+  i32 count = 1;
+  [[msvc::no_unique_address]] Flag deferred;
+};
+
+struct First
+{
+  [[msvc::no_unique_address]] Empty tag;
+  i32 count = 2;
+};
+
+template <usize N>
+struct Holder
+{
+  std::Array<u8, N> bytes;
+};
+
+static_assert(sizeof(RefCount) == sizeof(i32));
+
+i32 main()
+{
+  RefCount r;
+  First f;
+  std::println(sizeof(RefCount), " ", sizeof(Optional), " ", sizeof(Queryable), " ", sizeof(First), " ", r.count, " ", f.count, " ",
+               sizeof(Holder<sizeof(RefCount)>));
+  return 0;
+}

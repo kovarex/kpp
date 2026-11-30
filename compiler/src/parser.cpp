@@ -626,8 +626,10 @@ namespace
             else if (a == "noreturn" || a == "__noreturn__" || a == "_Noreturn" ||
                      ((a == "gnu" || a == "__gnu__") && at(P::ColonColon, 1) && atIdent(2) && (spelling(2) == "noreturn" || spelling(2) == "__noreturn__")))
               pendingAttributes |= ATTR_NoReturn; // (C23's spellings and GNU's, a C header's: `[[__noreturn__]]`, `[[gnu::noreturn]]`)
-            else if (a == "no_unique_address")
-              pendingAttributes |= ATTR_NoUniqueAddress;
+            else if (a == "no_unique_address" ||
+                     (a == "msvc" && at(P::ColonColon, 1) && atIdent(2) && spelling(2) == "no_unique_address"))
+              pendingAttributes |= ATTR_NoUniqueAddress; // (MSVC's spelling, the one MSVC honours: Unreal's UE_NO_UNIQUE_ADDRESS
+                                                         // converted for Windows; skipped until 2026-11-30, its member took storage)
             else if (a == "maybe_unused" || a == "__maybe_unused__")
               pendingAttributes |= ATTR_MaybeUnused;
             else if (a == "__kpp_startup")
