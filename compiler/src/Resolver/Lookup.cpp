@@ -1433,7 +1433,8 @@ static void decltypesIn(Node* n, std::vector<Type*>& out, int depth = 0, bool qu
   }
 }
 
-auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth) -> bool
+auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                                       const Subst* enclosing) -> bool
 {
   const NamePart& part = c->name.last();
   size_t written = part.templateArgs.size();
@@ -1450,7 +1451,9 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
   bool defaultsLater = !expansion && args.size() > n;
   if (expansion ? args.size() < n - 1 : args.size() != n && !defaultsLater)
     return false;
-  Subst s;
+  // (A member template's specialization may name the enclosing class's parameters, `Pick<T, R>` in Outer<R>: they are the
+  // enclosing instance's arguments, as if deduced already, so that Outer<i32>::Pick<f64, f64> is no Pick<T, R>.)
+  Subst s = enclosing ? *enclosing : Subst{};
   std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
   for (size_t i = 0; i < n; ++i)
   {
@@ -1570,7 +1573,7 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         return false;
       full.push_back(t);
     }
-    appendDefaultPatterns(primary, full, depth);
+    appendDefaultPatterns(primary, full, depth, enclosing);
     if (full.size() != args.size())
       return false;
     for (size_t i = n; i < args.size(); ++i)
@@ -1717,6 +1720,12 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     else
       args.push_back(a);
   }
+  // (A member template's enclosing instance still a template's own: matched once it is known, as a pattern may name its
+  // parameters, `Impl<R, false>` in Outer<R>, and pick another specialization then.)
+  if (enclosing)
+    for (const Subst::Pair& q : enclosing->pairs)
+      if (!q.type || !q.type->isKnown() || types.isDependent(q.type))
+        return nullptr;
   Decl* primary = primaryOf(*l.overloads);
   // `Table<char*>::kind` names the arguments it writes; the instance has the defaults too.
   appendDefaultPatterns(primary, args, depth, enclosing);
@@ -1780,13 +1789,13 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       continue;
     }
     Candidate m{c, {}};
-    if (!matchPatterns(c, primary, args, m.deduced, depth))
+    if (!matchPatterns(c, primary, args, m.deduced, depth, enclosing))
       continue;
     // Its constrained template parameters' constraints, for the deduced arguments ([temp.spec.partial.match]
     // 2: a partial specialisation whose constraints are not satisfied does not match; until 2026-11-06
     // they were never checked: `template<Floating T> struct Traits<T>` matched an int and a class).
     bool satisfied = true;
-    Subst own;
+    Subst own = enclosing ? *enclosing : Subst{};
     for (size_t i = 0; i < c->templateParams.size() && i < m.deduced.size(); ++i)
       own.pairs.push_back({c->templateParams[i], m.deduced[i]});
     for (Decl* tp : c->templateParams)
@@ -1870,6 +1879,19 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         tied->push_back(partials[i].decl);
     }
   Candidate& m = partials[best];
+  // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
+  if (size_t outer = enclosingParamCount(m.decl))
+  {
+    Span<Decl*> params = effectiveParams(m.decl);
+    std::vector<const Ty*> all;
+    for (size_t i = 0; i < outer && i < params.size(); ++i)
+    {
+      const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
+      all.push_back(a ? a : types.param(params[i]));
+    }
+    all.insert(all.end(), m.deduced.begin(), m.deduced.end());
+    return types.classType(m.decl, Span<const Ty*>{all.data(), uint32_t(all.size())});
+  }
   return types.classType(m.decl, Span<const Ty*>{m.deduced.data(), uint32_t(m.deduced.size())});
 }
 
@@ -2056,7 +2078,24 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           if (primary->kind == NodeKind::ClassDecl)
             normalizeValueArgs(primary->templateParams, args, primary, depth + 1);
         }
-      Subst outer = currentTy && currentTy->kind == TyKind::Class ? substFor(currentTy) : Subst{}; // (Wrapper<int>::Pick3<int>: T is int)
+      // A member template's enclosing instance (Wrapper<int>::Pick3<int>: T is int; a base's, for a member template of a base),
+      // or in the enclosing template's own code the instance it is checked for: `Pick<f64, f64>::kind` in a member of Outer<R>,
+      // with `template<typename T> struct Pick<T, R>` beside the primary, is the primary's for Outer<i32>. Until 2026-11-30 its
+      // specializations were matched by their own arguments alone, R deduced as any parameter, so that it was the
+      // specialization's, silently, in both places.
+      Subst outer;
+      if (size_t n = primary ? enclosingParamCount(primary) : 0)
+      {
+        Subst from = currentTy && currentTy->kind == TyKind::Class ? memberSubst(currentTy, step.foundIn, depth) : baseSubstForUnqualified(step, own, depth);
+        Span<Decl*> params = effectiveParams(primary);
+        for (size_t i = 0; i < n && i < params.size(); ++i)
+        {
+          const Ty* a = from.find(params[i]);
+          if (!a && !currentTy && subst)
+            a = subst->find(params[i]);
+          outer.pairs.push_back({params[i], a ? a : types.param(params[i])});
+        }
+      }
       if (const Ty* spec = matchSpecialization(entries, args, depth, nullptr, outer.empty() ? nullptr : &outer))
       {
         step.decl = spec->decl;

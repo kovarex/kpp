@@ -2993,10 +2993,11 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
     if (args.empty())
       return;
     shown = types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
-    for (size_t i = 0; i < def->templateParams.size() && i < args.size(); ++i)
+    Span<Decl*> params = Impl::effectiveParams(def); // (a member template's: the enclosing instance's arguments first)
+    for (size_t i = 0; i < params.size() && i < args.size(); ++i)
     {
-      auto* tp = static_cast<TemplateParamDecl*>(def->templateParams[i]);
-      if (tp->isPack)
+      auto* tp = static_cast<TemplateParamDecl*>(params[i]);
+      if (tp->isPack && i + 1 == params.size()) // (an enclosing template's pack is one argument, a Pack)
       {
         s.pairs.push_back({tp, types.pack(Span<const Ty*>{args.data() + i, uint32_t(args.size() - i)})});
         break;

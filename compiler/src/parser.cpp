@@ -5998,10 +5998,12 @@ namespace
       if (templ.present && !c->name.empty() && c->name.last().hasTemplateArgs)
         c->flags |= DF_Specialization; // `template<typename T> struct Describe<T*>`: a partial specialisation
       numberType(c, c->name.empty());
-      if (!c->templateParams.empty() && !(c->flags & DF_Specialization) && c->name.parts.size() == 1)
+      if (!c->templateParams.empty() && c->name.parts.size() == 1)
       {
         // A class template declared in a class template: its instances are made with the enclosing
-        // template's arguments, then its own (ClassDecl::instanceParams).
+        // template's arguments, then its own (ClassDecl::instanceParams). So is a partial specialization of
+        // one declared there (`template<typename T> struct Impl<T, false>` in Outer<R>), whose own are its
+        // parameters: its members may name R. (Until 2026-11-30 none was made: GlobalScope::Impl::typeOfTypeDecl.)
         Span<Decl*> enclosing;
         for (Decl* p = c->parent; p && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && enclosing.empty(); p = p->parent)
           enclosing = p->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(p)->instanceParams.empty() ? static_cast<ClassDecl*>(p)->instanceParams

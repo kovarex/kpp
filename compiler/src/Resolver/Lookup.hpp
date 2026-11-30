@@ -199,7 +199,9 @@
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
   // argument that is itself a pack parameter (the patterns of another specialisation, when
   // ordering them) matches only a pack expansion. False when c does not match.
-  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth);
+  // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
+  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                     const Subst* enclosing = nullptr);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).

@@ -1826,16 +1826,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
       }
       normalizeValueArgs(params, args, def, depth);
-      if (enclosing)
-      {
-        // Specialisations of a member template would be matched by their own arguments, which
-        // this does not do yet: no class rather than the primary's.
-        if (l.overloads)
-          for (const Entry& e : *l.overloads)
-            if (e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization))
-              return types.unknown();
-      }
-      else if (!params.empty() || noPrimary)
+      if ((!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
       {
         // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
         // arguments, names the template, whose specialisations they may pick (where it is declared).
@@ -1843,13 +1834,21 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
           if (Lookup home; lookupInScope(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
             entries = home;
+        // A member template's specialisations are matched by its own arguments, the enclosing instance's bound to the
+        // enclosing template's parameters: `Outer<i32>::Impl<f64, false>` is `template<typename T> struct Impl<T, false>` of
+        // Outer<R>, T f64 and R i32, whose members may name R. Until 2026-11-30 no class, rather than the primary's (Unreal's
+        // TTaskDelegate, its TTaskDelegateImpl<TCallableType, false>).
+        Subst outer;
+        for (size_t i = 0; i < enclosing && i < args.size(); ++i)
+          outer.pairs.push_back({params[i], args[i]});
+        std::vector<const Ty*> ownArgs(args.begin() + std::min(enclosing, args.size()), args.end());
         // As if asked from the top, whoever asks from how deep (a type nested 20 deep picked the
         // primary template: the match's own bounds counted from the asker's depth); a level as a
         // cached computation is (CachedEvaluation), which bounds a recursion through matches.
         CachedEvaluation level;
         if (!level.ok)
           return types.unknown();
-        if (const Ty* spec = matchSpecialization(entries, args, 1))
+        if (const Ty* spec = matchSpecialization(entries, ownArgs, 1, nullptr, enclosing ? &outer : nullptr))
           return spec; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
         // An argument the checker could not work out (`TAndValue<TIsPODType<T>::Value>` of an `__is_pod` kpp has not, no
         // constant): which of the template's classes it names is not known, so none, never the primary template (until
@@ -4442,7 +4441,17 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
   if (!lookupInScope(lexicalScopeOf(d), name.last().symbol, l, 1) || !l.overloads)
     return classTy;
   std::vector<const Ty*> args(classTy->args.begin(), classTy->args.end());
-  const Ty* spec = matchSpecialization(l, args, 1);
+  // A member template's instance: the enclosing instance's arguments first, bound to the enclosing template's parameters
+  // as its specialisations are matched by its own (typeOfTypeDecl: `Outer<i32>::Impl<f64, false>`).
+  Subst outer;
+  if (size_t enclosing = enclosingParamCount(d))
+  {
+    Span<Decl*> params = effectiveParams(d);
+    for (size_t i = 0; i < enclosing && i < params.size() && i < args.size(); ++i)
+      outer.pairs.push_back({params[i], args[i]});
+    args.erase(args.begin(), args.begin() + std::min(enclosing, args.size()));
+  }
+  const Ty* spec = matchSpecialization(l, args, 1, nullptr, outer.empty() ? nullptr : &outer);
   if (!spec && argsUndecided(args))
     return types.unknown(); // (an argument the checker could not work out: no class, never the primary's, as typeOfTypeDecl)
   const Ty* result = spec ? spec : classTy;
@@ -4466,6 +4475,9 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
   if (!specializationPatterns(c, primary, patterns, depth))
     return out;
   Subst s = substFor(t);
+  // (A member template's specialization: the enclosing instance's arguments first, as the primary's instances have them.)
+  for (size_t i = 0; i < enclosingParamCount(c) && i < t->args.size(); ++i)
+    out.push_back(t->args[i]);
   for (const Ty* p : patterns)
     if (const Ty* sub = substitute(p, s, depth + 1); !spliceIfPack(sub, out))
       out.push_back(sub);
