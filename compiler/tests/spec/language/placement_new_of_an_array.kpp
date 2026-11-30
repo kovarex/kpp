@@ -1,5 +1,4 @@
 // spec: a placement new of an array (`new (space) T[n]`, C++'s placement form, the program declaring no operator new[] of its own) builds its elements in the space it is given and gives a pointer to its start, as C++ does ([expr.new] 16, no cookie, as clang's): each element of a class default-constructed, with a count known only at run time (`+100 +101 +102 true 102`); an element's constructor that throws destroys the elements built, the last first, and frees nothing (`caught 102, built 0`); from a list, the rest default-constructed; an int array value-initialized with `()`, from a list with the rest zero (the 99 written before is gone), or left as it is; clang prints the same
-// pending: codegen does not support placement new of an array. Found converting re2 (2026-11-30): dfa.cc builds a state's arrows with `new (s->next_) std::atomic<State*>[nnext]` and gives its instructions room with `s->inst_ = new (s->next_ + nnext) int[ninst]`, in the block it makes the state in
 int built = 0;
 int failAt = -1;
 class Piece

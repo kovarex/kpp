@@ -1311,11 +1311,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (!t)
         unsupported(e, "new of an unknown type");
       if (n->type && n->type->kind == NodeKind::ArrayType && static_cast<ArrayType*>(n->type)->size)
-      {
-        if (!n->placement.empty() && !n->allocator)
-          unsupported(e, "placement new of an array");
         return {arrayNew(n, t, static_cast<ArrayType*>(n->type)->size), e->ty};
-      }
       std::string r;
       std::vector<std::string> placed; // the placement arguments as a class's operator new took them
       if (n->allocator)
@@ -1979,9 +1975,16 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     fail(n, "new[] of a negative count (" + std::to_string(*known) + ")");
   if (known && uint64_t(*known) < runs.size())
     fail(n, "new[] of " + std::to_string(*known) + " elements given " + std::to_string(runs.size()) + " initializers");
+  // `new (space) T[n]`, C++'s placement form (the program declares no operator new[] that takes the place): the elements
+  // are built in the space given, from its start (no cookie, as clang's: the Itanium ABI has none for that form), and an
+  // element's constructor that throws destroys the elements built and frees nothing (re2's dfa.cc builds a state's
+  // arrows and its instructions so in the block it makes the state in; until 2026-11-30 codegen did not support it).
+  const bool inPlace = !n->placement.empty() && !n->allocator;
+  if (inPlace && n->placement.size() != 1)
+    unsupported(n, "placement new[] with several arguments");
   std::string count = convert(rvalue(sizeExpr), types.sizeType(), n).text;
   std::string stride = "ptrtoint (ptr getelementptr (" + llType(t, n) + ", ptr null, i32 1) to i64)"; // LLVM's own element size
-  uint64_t cookie = arrayCookie(t, n, n->allocator && n->sizedDeallocation);
+  uint64_t cookie = inPlace ? 0 : arrayCookie(t, n, n->allocator && n->sizedDeallocation);
   // A constant count whose block's size would not fit (C++'s ill-formed new-expression, [expr.new]
   // 9), never a size that wrapped: `new int[0x4000000000000001]` asked for 4 bytes.
   if (known && uint64_t(*known) > (uint64_t(INT64_MAX) - cookie) / std::max<uint64_t>(sizeOf(t, n), 1))
@@ -2027,6 +2030,11 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
       unsupported(n, "the operator new[] chosen for a class that does not declare it");
     block = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, n), in, "", "", n->placement, n, "", {"i64 " + total}, &placed).text;
   }
+  else if (inPlace)
+  {
+    Value place = rvalue(n->placement[0]); // any object's place, a const one too (design.md 11)
+    block = convert(place, types.pointer(types.voidType()), n, place.ty && place.ty->kind == TyKind::Pointer).text;
+  }
   else
   {
     block = newTemp();
@@ -2054,7 +2062,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? total : "", t, block, placed, n, n->deallocatorArgs);
   else if (programAllocationFunctions() && n->placement.empty())
     allocation.freeCall = globalFreeCall(block, cookie ? total : "", true, n);
-  bool released = !n->allocator || n->deallocator || n->placement.empty(); // (a placement form without its operator delete[] gives nothing back)
+  bool released = !inPlace && (!n->allocator || n->deallocator || n->placement.empty()); // (a placement form without its operator delete[] gives nothing back)
   if (released)
     statementTemps.push_back(allocation);
   std::string builtSlot = "%v" + std::to_string(temp++);
