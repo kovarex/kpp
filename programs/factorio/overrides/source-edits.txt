@@ -176,6 +176,57 @@
 - #endif  // !NDEBUG
 + #define VCD_DFATAL VCD_ERROR
 
+# imgui_internal.h's ImVec2 and ImVec4 operators, which it declares only for a file that asks for them first
+# (`#define IMGUI_DEFINE_MATH_OPERATORS`, kept from a program whose own vector types convert to ImVec2): every
+# file that includes it asks, imgui.cpp, imgui_draw.cpp and the game's DebugTools.cpp. kpp includes no header,
+# and the operators are the program's, as kpp's imgui interface had them (native\generate_imgui.py).
+@ libraries/imgui/imgui_internal.h: the operators every includer asks for are the program's
+- #ifdef IMGUI_DEFINE_MATH_OPERATORS
+- static inline ImVec2 operator*(const ImVec2& lhs, const float rhs)              { return ImVec2(lhs.x*rhs, lhs.y*rhs); }
++ static inline ImVec2 operator*(const ImVec2& lhs, const float rhs)              { return ImVec2(lhs.x*rhs, lhs.y*rhs); }
+
+@ libraries/imgui/imgui_internal.h: (and the end of their #ifdef)
+- static inline ImVec4 operator*(const ImVec4& lhs, const ImVec4& rhs)            { return ImVec4(lhs.x*rhs.x, lhs.y*rhs.y, lhs.z*rhs.z, lhs.w*rhs.w); }
+- #endif
++ static inline ImVec4 operator*(const ImVec4& lhs, const ImVec4& rhs)            { return ImVec4(lhs.x*rhs.x, lhs.y*rhs.y, lhs.z*rhs.z, lhs.w*rhs.w); }
+
+# imgui's snprintf is C's on every platform: imgui_draw.cpp and imgui_demo.cpp make it MSVC's _snprintf there
+# (`#define snprintf _snprintf` under `#ifdef _MSC_VER`), which leaves a text it cuts short unterminated and
+# returns -1 for it, where C's (the UCRT's, glibc's) terminates it and returns the whole text's length. Their
+# calls: AddFontFromFileTTF's font name (ImFontConfig::Name, 32 characters, which "NotoSansArabic-SemiBold.ttf,
+# 13px" overfills, MSVC's then unterminated) and the demo console's history entry (at most 255 characters in a
+# buffer of 256, never cut short). Windows' use of the macro, a group Linux's conversion has no mark of, is a
+# difference the platforms' merge cannot write.
+@ libraries/imgui/imgui_draw.cpp: snprintf is C's on every platform
+- #define snprintf _snprintf
+
+@ libraries/imgui/imgui_demo.cpp: snprintf is C's on every platform
+- #define snprintf _snprintf
+
+# imgui.cpp's va_copy for Visual Studio before 2013, `#define va_copy(dest, src) (dest = src)` where stdarg.h has
+# none: every C runtime kpp builds with has C99's, which kpp's code generator writes as LLVM's va_copy. The
+# converter's configuration, which reads no stdarg.h, took the fallback, an assignment, which x86-64 Linux's
+# va_list, an array of one __va_list_tag, cannot take.
+@ libraries/imgui/imgui.cpp: va_copy is stdarg.h's on every platform
+- #ifndef va_copy
+- #define va_copy(dest, src) (dest = src)
+- #endif
+
+# imgui's placement new is kpp's: imgui_internal.h's ImNewPlacementDummy, with the global operator new and delete
+# that take one (`new(ImNewPlacementDummy(), ptr) T`, declared so as not to include <new>), gives the place it is
+# given, as kpp's own `new (ptr) T` does. Declared, they are global allocation functions of the program's, with
+# which every new-expression of the game without a class's own calls ::operator new (kpp's docs/design.md,
+# "Allocation functions"), and the new of a type aligned to more than 16 bytes is an error there, not built yet
+# (Map's `new TransportLineManager`, alignas(64)).
+@ libraries/imgui/imgui_internal.h: placement new is kpp's
+- struct ImNewPlacementDummy {};
+- inline void* operator   new(size_t, ImNewPlacementDummy, void* ptr) { return ptr; }
+- inline void  operator   delete(void*, ImNewPlacementDummy, void*)   {} // This is only required so we can use the symetrical new()
+- #define IM_PLACEMENT_NEW(_PTR)              new(ImNewPlacementDummy(), _PTR)
+- #define IM_NEW(_TYPE)                       new(ImNewPlacementDummy(), ImGui::MemAlloc(sizeof(_TYPE))) _TYPE
++ #define IM_PLACEMENT_NEW(_PTR)              new(_PTR)
++ #define IM_NEW(_TYPE)                       new(ImGui::MemAlloc(sizeof(_TYPE))) _TYPE
+
 # kpp's __m128, __m128d and __m128i are clang's vector types on every platform: SSE.hpp's exact operators
 # for them (`operator<(float32x4, __m128)`), which clang's builds need against its built-in vector
 # operators, are every platform's (thread D's ambiguity rule for vectors).
