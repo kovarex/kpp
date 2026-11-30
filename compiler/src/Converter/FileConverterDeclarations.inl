@@ -431,7 +431,10 @@
             if (f->body)
             {
               Decl* owner = global.owningClass(f);
+              bool aroundStatic = inStaticMemberBody; // (a local class's members in a static member function have their object)
+              inStaticMemberBody = owner && (f->flags & DF_Static);
               walkStmt(f->body, owner);
+              inStaticMemberBody = aroundStatic;
             }
             for (const FunctionDecl::CtorInit& init : f->ctorInits)
               for (Expr* a : init.args)

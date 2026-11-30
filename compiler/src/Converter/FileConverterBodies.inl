@@ -969,6 +969,15 @@
         return;
       }
     }
+    // Whether the body walked is a static member function's (its in-class declaration's `static`, which an out-of-line
+    // definition takes): it has no object, so a member it names bare gets no `this->`, a function there being a static one of
+    // the name's overloads, which C++ calls without an object. The name's first declaration, which the walk's NameExpr
+    // resolves to where the call waits for its instance, may be a non-static overload: Unreal's FLogTemplate::FormatTo,
+    // a static member template, calls FormatLocalizedTo, whose const member overload is declared first, and FName's static
+    // IsValidXName another of its overloads. Until 2026-11-30 they got `this->` by that declaration: "codegen does not
+    // support a member used outside a method" (cppinput/static_member_function_calls_its_static_overload_bare).
+    bool inStaticMemberBody = false;
+
     void walkExprs(Span<Expr*> es, Decl* owner)
     {
       for (Expr* e : es)
@@ -999,7 +1008,7 @@
               member = memberNames(owner).count(n->name.parts[0].symbol) != 0; // unresolved, but spelled like a member
             // (A fixture's test body, now parsed as its helper's Run(): the fixture handling writes
             // `this->` there, by text.)
-            if (member && !fixtureBodyAt(n->token))
+            if (member && !fixtureBodyAt(n->token) && !inStaticMemberBody)
             {
               insert(toks[n->token].offset, "this->");
               counts.add("this-> added");
