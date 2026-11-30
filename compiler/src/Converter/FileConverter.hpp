@@ -1086,6 +1086,25 @@
       // By offset; at the same offset the longest first, so that a removal cancels the edits inside it.
       auto byOffset = [](const Edit& a, const Edit& b) { return a.offset != b.offset ? a.offset < b.offset : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
+      // C: an enumeration stepped by ++ or -- (cEnumerationStep), now that the edits inside its operand are known, which
+      // is written twice: `i = (step)(i + 1)`. (Before the local macros: a step in a macro's argument goes with it.)
+      if (!cEnumerationSteps.empty())
+      {
+        for (const CEnumerationStep& step : cEnumerationSteps)
+        {
+          std::string operand = applyEdits(edits, step.operandBegin, step.operandEnd, true);
+          std::string type = step.type.empty() ? "decltype(" + operand + ")" : step.type;
+          std::string assignment = " = (" + type + ")(" + operand + (step.increment ? " + 1)" : " - 1)");
+          if (step.postfix)
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, assignment});
+          else
+          {
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, ""});
+            edits.push_back({step.operandEnd, 0, assignment});
+          }
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
       // is part of that argument. (The uses are in source order: one inside another comes after it.)
@@ -1115,6 +1134,8 @@
                 spellings.push_back(std::string(text.substr(b, e - b)));
               }
               std::string expansion = rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings));
+              if (in.c)
+                expansion = cRenameTagsIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an

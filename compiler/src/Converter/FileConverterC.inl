@@ -85,11 +85,15 @@
         }
         case NodeKind::ConstType:
         {
+          // (a const pointer's const goes after its `*`: `T* const`, where `const T*` is a pointer to const)
           auto* c = static_cast<ConstType*>(t);
           std::string inner = cSpelling(c->inner);
           if (inner.empty())
             return "";
-          return std::string(c->isConst ? "const " : "") + (c->isVolatile ? "volatile " : "") + inner;
+          std::string qualifiers = std::string(c->isConst ? "const " : "") + (c->isVolatile ? "volatile " : "");
+          if (c->inner && c->inner->kind == NodeKind::PointerType)
+            return qualifiers.empty() ? inner : inner + " " + qualifiers.substr(0, qualifiers.size() - 1);
+          return qualifiers + inner;
         }
         default: return "";
       }
@@ -1020,7 +1024,7 @@
         return;
       if (!cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
         return;
-      cCast(value, cSpelling(target));
+      cCast(value, cSpelling(cWithoutQualifiers(target))); // (`T* const p = v;`: a cast to T*, a cast's value has no const)
     }
     // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`), or null.
     EnumDecl* cEnumerationOf(Type* t) const
@@ -1830,6 +1834,64 @@
       else if (!v->bracedInit)
         cConvert(v->init, v->type);
     }
+    // C: an enumeration's value stepped by ++ or -- where the value goes unused, a statement's or a for's step (curl's
+    // `for(i = (enum dupstring)0; i < STRING_LAST; i++)`, http.c's `http->sending++` of a member's anonymous enumeration):
+    // C reads `i = i + 1`, the int converted back to the enumeration as on assignment, which kpp, as C++, refuses ("a value
+    // of type int32 does not convert to the enumeration dupstring without a cast"). Written so, `i = (dupstring)(i + 1)`,
+    // the operand's text with the conversion's edits in it (run(): cEnumerationSteps), the type as cSpelling names it or
+    // decltype of the operand where it has no name. An operand that is a name or a chain of members of one (`a.b`,
+    // `a->b`), so that writing it twice reads the same object; any other stays an error of kpp's.
+    struct CEnumerationStep
+    {
+      uint32_t operandBegin, operandEnd, opBegin, opEnd;
+      bool postfix, increment;
+      std::string type; // (empty: decltype of the operand)
+    };
+    std::vector<CEnumerationStep> cEnumerationSteps;
+    void cEnumerationStep(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e)
+        return;
+      if (e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword && P(static_cast<BinaryExpr*>(e)->op) == P::Comma)
+      {
+        cEnumerationStep(static_cast<BinaryExpr*>(e)->lhs);
+        cEnumerationStep(static_cast<BinaryExpr*>(e)->rhs);
+        return;
+      }
+      if (e->kind != NodeKind::UnaryExpr)
+        return;
+      auto* u = static_cast<UnaryExpr*>(e);
+      if (u->isKeyword || (P(u->op) != P::PlusPlus && P(u->op) != P::MinusMinus))
+        return;
+      std::function<bool(Expr*)> plain = [&](Expr* x)
+      {
+        if (x->kind == NodeKind::NameExpr)
+          return static_cast<NameExpr*>(x)->name.parts.size() == 1;
+        return x->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(x)->member.parts.size() == 1 && plain(static_cast<MemberExpr*>(x)->base);
+      };
+      if (!plain(u->operand))
+        return;
+      Type* type = cTypeOf(u->operand);
+      EnumDecl* enumeration = cEnumerationOf(type);
+      if (!enumeration || enumeration->isClass)
+        return;
+      // The operand's tokens: a name, then `.` or `->` and a name, as many times as there are.
+      uint32_t first = u->postfix ? cFirstToken(u->operand) : u->token + 1, last = first;
+      if (first >= toks.size() || toks[first].getKind() != TokenKind::Identifier)
+        return;
+      while (last + 2 < toks.size() && (toks[last + 1].is(P::Dot) || toks[last + 1].is(P::Arrow)) && toks[last + 2].getKind() == TokenKind::Identifier)
+        last += 2;
+      uint32_t op = u->postfix ? last + 1 : u->token;
+      if (op >= toks.size() || !(toks[op].is(P::PlusPlus) || toks[op].is(P::MinusMinus)) || (!u->postfix && op + 1 != first))
+        return;
+      std::string spelled = enumeration->name.empty() ? std::string() : cSpelling(cWithoutQualifiers(type));
+      if (spelled.rfind("__anon", 0) == 0) // (the parser's name of an anonymous one, which the code cannot name)
+        spelled.clear();
+      cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), bool(u->postfix), P(u->op) == P::PlusPlus, spelled});
+      counts.add("C enumerations stepped by ++ or -- written as C reads them (C)");
+    }
     void cWalkStmt(Stmt* s, FunctionDecl* function)
     {
       if (!s)
@@ -1851,7 +1913,10 @@
           for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
             cWalkStmt(inner, function);
           break;
-        case NodeKind::ExprStmt: cWalkExpr(static_cast<ExprStmt*>(s)->expr); break;
+        case NodeKind::ExprStmt:
+          cWalkExpr(static_cast<ExprStmt*>(s)->expr);
+          cEnumerationStep(static_cast<ExprStmt*>(s)->expr);
+          break;
         case NodeKind::DeclStmt:
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             cWalkVariable(d);
@@ -1871,6 +1936,7 @@
           cWalkStmt(f->init, function);
           walkNode(f->cond);
           cWalkExpr(f->step);
+          cEnumerationStep(f->step);
           cWalkStmt(f->body, function);
           break;
         }
@@ -2054,6 +2120,52 @@
           insert(endOffset(i + 1), "_" + std::string(spelling(i)));
           counts.add("C tags another name of the library has too written with their keyword");
         }
+    }
+    // The same in a macro's body written out at a use (curl's sigpipe.h: `#define SIGPIPE_VARIABLE(x) struct
+    // sigpipe_ignore x`, beside its function sigpipe_ignore), whose words are the #define's, not the use's tokens that
+    // cRenameTags goes through. An argument's tag, renamed there already, has a name no tag has.
+    std::string cRenameTagsIn(const std::string& expansion)
+    {
+      if (!cRenamedTags || cRenamedTags->empty())
+        return expansion;
+      std::string out;
+      std::string keyword; // (the last word, when it is struct, union or enum and only white space followed it)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          keyword.clear();
+          continue;
+        }
+        if (!(isalpha((unsigned char)ch) || ch == '_'))
+        {
+          out += ch;
+          ++i;
+          if (!isspace((unsigned char)ch))
+            keyword.clear();
+          continue;
+        }
+        size_t end = i;
+        while (end < expansion.size() && isIdentChar(expansion[end]))
+          ++end;
+        std::string word = expansion.substr(i, end - i);
+        out += word;
+        if (!keyword.empty() && cRenamedTags->count(word))
+        {
+          out += "_" + keyword;
+          counts.add("C tags another name of the library has too written with their keyword");
+        }
+        keyword = word == "struct" || word == "union" || word == "enum" ? word : std::string();
+        i = end;
+      }
+      return out;
     }
     void convertC(Span<Decl*> decls)
     {
