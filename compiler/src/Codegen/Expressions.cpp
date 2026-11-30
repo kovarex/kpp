@@ -1940,6 +1940,10 @@ auto codegen::Emitter::missingOperator(Node* at, const Ty* cls, const std::strin
   std::string className = qualifiedName(cls->decl);
   if (name == "operator+=" && (global.isLibraryClass(cls, "String") || global.isLibraryClass(cls, "WString")))
     fail(at, className + " has no operator+=: `<<` appends to a " + className + " (docs/stdlib/text.md; design.md 14)");
+  // A range-for's `__begin != __end` (iteratorLoop): the program's error, C++'s too, not a construct to build.
+  if (comparedIterators && at && at->token == comparedIterators->token && name == "operator!=" && comparedEnd)
+    fail(at, "no operator!= between " + types.toString(cls, &symbols) + " and " + types.toString(comparedEnd, &symbols) +
+                 ", a range-for's iterator and its end: it compares them as `__begin != __end` does, by an operator== of the two");
   unsupported(at, className + " has no " + name);
 }
 

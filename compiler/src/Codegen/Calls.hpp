@@ -251,6 +251,9 @@
     // `x OP y` of the objects at a and b, emitted as that expression would be: the class's operator,
     // a free one, or a built-in one through a conversion (a Direction's to its Enum).
     Value comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // The same of objects of two types, ta at a and tb at b, each named as an lvalue of its type, a const one with asConst
+    // (the comparedAt above: both of t, const; a range-for's `__begin != __end`: neither, iteratorLoop).
+    Value comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at);
 
     // a == b for class objects: the class's own operator== unless it is defaulted, else memberwise.
     Value objectsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);

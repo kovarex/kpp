@@ -235,6 +235,10 @@ namespace codegen
     // the compiler's and the name of it passed to the calls (one each per such loop).
     std::deque<VariableDecl> rangeVariables;
     std::deque<NameExpr> rangeNames;
+    // The range-for whose `__begin != __end` is emitted as that expression now (iteratorLoop), and its end's type: no
+    // operator for it is the program's error, which missingOperator says.
+    RangeForStmt* comparedIterators = nullptr;
+    const Ty* comparedEnd = nullptr;
     // The objects a defaulted comparison compares by their own operators (`a.dir < b.dir` for a
     // member with no <=>): a variable of the compiler's for each, names of them, the comparison.
     std::deque<VariableDecl> comparedVariables;

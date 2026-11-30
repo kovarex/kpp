@@ -1,0 +1,36 @@
+// spec: a range-for over iterators that no operator== compares, of their own, free or the other way round, is an error naming the two types, as C++'s `__begin != __end` is (sibling of range_for_iterator_compared_by_a_free_operator)
+// error: range_for_iterator_without_a_comparison_is_error.kpp:32: error: no operator!= between Bare and Bare, a range-for's iterator and its end: it compares them as `__begin != __end` does, by an operator== of the two (in main())
+class Bare
+{
+public:
+  Bare(i32* at) : at(at) {}
+
+  i32& operator*() const { return *this.at; }
+
+  Bare& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+
+private:
+  i32* at = nullptr;
+};
+
+struct Box
+{
+  i32 values[2] = {1, 2};
+
+  Bare begin() { return Bare(&this.values[0]); }
+  Bare end() { return Bare(&this.values[0] + 2); }
+};
+
+int main()
+{
+  Box box;
+  i32 sum = 0;
+  for (i32 v : box)
+    sum += v;
+  std::println(sum);
+  return 0;
+}
