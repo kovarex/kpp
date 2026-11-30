@@ -1,0 +1,51 @@
+// spec: a name written bare in a class template and found in a base class template's scope through the base that does not depend on its parameters (`Common<Both<i32>, 3>` beside `Common<T, 9>`) has that base's arguments in every instance, as an unqualified name's lookup searches no dependent base ([temp.dep] 3): a member class (`Internal::find(b)`, `sizeof(Internal)`) and the base's injected class name (`Common::Internal`) are Common<Both<i32>, 3>'s also where T makes the other base an instance of Common; and a class's using-declaration of a member of its dependent base (`using typename Box<T>::Nested;` beside a base Box<i32>) names that base's member (`Nested(T(4.5)).v`); clang's and gcc's output
+// found: beside Unreal Engine's Core (2026-11-30), while making a nested class name its enclosing class's base's member class: the arguments were those of the first base whose instance reaches the template, the dependent one, so the program printed `13 113 36` for `7 107 12`, and a bare name declared by a using-declaration was looked up in the first base that has it, Box<i32>'s Nested, `4` for `4.5` (silent wrong answers)
+template<class Alloc, i32 N>
+class Common
+{
+public:
+  struct Internal
+  {
+    static i32 find(Alloc& a) { return a.value + N; }
+
+    i32 slots[N];
+  };
+};
+
+template<class T>
+class Both : public Common<T, 9>, public Common<Both<i32>, 3>
+{
+public:
+  static i32 run(Both<i32>& b) { return Internal::find(b); }
+  static i32 injected(Both<i32>& b) { return Common::Internal::find(b) + 100; }
+  static i32 size() { return i32(sizeof(Internal)); }
+
+  i32 value = 4;
+};
+
+template<class T>
+struct Box
+{
+  struct Nested
+  {
+    T v;
+
+    Nested(T x) : v(x) {}
+  };
+};
+
+template<class T>
+struct Boxed : Box<i32>, Box<T>
+{
+  using typename Box<T>::Nested;
+
+  T cast() { return Nested(T(4.5)).v; }
+};
+
+i32 main()
+{
+  Both<i32> b;
+  Boxed<f64> boxed;
+  std::println(Both<Both<i32>>::run(b), " ", Both<Both<i32>>::injected(b), " ", Both<Both<i32>>::size(), " ", boxed.cast());
+  return 0;
+}

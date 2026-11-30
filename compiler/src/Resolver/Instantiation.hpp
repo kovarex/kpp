@@ -45,8 +45,9 @@
 
   // The instantiation of the base class whose scope is `in` that class type t (scope cls)
   // derives from (`Prototype<ItemID>` for ItemPrototype and Prototype's scope), t itself when in
-  // is cls; null when in is no base of it.
-  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth);
+  // is cls; null when in is no base of it. unqualified: through the bases an unqualified name's
+  // lookup in cls searches, none that depends on cls's template parameters.
+  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified = false);
 
   // l, the lookup of symbol in the scope of class type t (t's arguments known), made right for
   // t's bases as its arguments pick them: a member found in a base class template's primary
@@ -114,6 +115,17 @@
   // the iterator a nested class of the base template): that base's substitution, so the name has
   // its arguments; empty when the name was found elsewhere or the base is no template.
   Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth);
+
+  // The instance of class scope `in` that the innermost class around `scope` derives from, as an
+  // unqualified name's lookup reaches it: through no base that depends on the class's template
+  // parameters, and through the base the class's using-declaration of the name (symbol) names. Null
+  // when `in` is that class itself or no base of it; own: the substitution of the code's instance,
+  // which the class's own type takes.
+  const Ty* baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth);
+  // cls's using-declaration of symbol (`using typename TBase<T>::Nested;`), if it has one.
+  UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
+  // The class u's qualifier names (`TBase<T>`) in cls's instance self (`TBase<f64>` in TDerived<f64>).
+  const Ty* usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope* cls, int depth);
 
   // For `Vector<int>::iterator`: the substitution of the instantiation the qualifier names
   // (its innermost part with template arguments), or of the base the member was found in

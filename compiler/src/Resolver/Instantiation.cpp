@@ -179,7 +179,7 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
   return nullptr;
 }
 
-auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth) -> const Ty*
+auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified) -> const Ty*
 {
   if (cls == in)
     return t;
@@ -193,6 +193,12 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
   ParsedFile* file = cls->owner->file;
   TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   for (Type* b : cls->baseTypes)
+  {
+    // An unqualified name's lookup searches no base that depends on the template's parameters
+    // ([temp.dep] 3; ensureBases' baseScopeDependent), whatever that base is in t.
+    if (unqualified && !params.items.empty())
+      if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth + 1); written && types.isDependent(written))
+        continue;
     for (const Ty* bt : baseInstances(b, ctx, depth + 1))
     {
       if (!bt || bt->kind != TyKind::Class || !bt->decl)
@@ -206,6 +212,7 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
       if (const Ty* found = instantiationOfBase(bt, bs, in, depth + 1))
         return found;
     }
+  }
   return nullptr;
 }
 
@@ -452,22 +459,69 @@ auto GlobalScope::Impl::memberSubst(const Ty* t, Scope* foundIn, int depth) -> S
   return substFor(t);
 }
 
-auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth) -> Subst
+auto GlobalScope::Impl::usingDeclarationOf(Scope* cls, uint32_t symbol) -> UsingNameDecl*
 {
-  if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || depth > maxNestedLevels)
-    return {};
-  Scope* cls = ctx.scope;
+  if (symbol != UINT32_MAX)
+    if (const std::vector<Entry>* entries = cls->find(symbol))
+      for (const Entry& e : *entries)
+        if (e.decl && e.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(e.decl)->isEnum)
+          return static_cast<UsingNameDecl*>(e.decl);
+  return nullptr;
+}
+
+auto GlobalScope::Impl::usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope* cls, int depth) -> const Ty*
+{
+  if (u->name.parts.size() < 2 || !cls->owner)
+    return nullptr;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = u->token;
+  written.name = u->name;
+  written.name.parts.count -= 1;
+  Subst args = substFor(self);
+  LocalStack params;
+  for (Decl* p : cls->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  pushEnclosingTemplateParams(cls->owner->parent, params);
+  ParsedFile* file = u->file;
+  const Ty* q = convertType(&written, TypeContext{lexicalScopeOf(u), &params, args.pairs.empty() ? nullptr : &args, file ? file->tokens : nullptr,
+                                                   file ? file->text : std::string_view()}, depth + 1);
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  return q && q->kind == TyKind::Class && q->decl ? q : nullptr;
+}
+
+auto GlobalScope::Impl::baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth) -> const Ty*
+{
+  Scope* cls = scope;
   while (cls && cls->kind != ScopeKind::Class)
     cls = cls->parent;
-  if (!cls || cls == l.foundIn || !cls->owner || cls->baseTypes.empty())
-    return {};
+  if (!cls || cls == in || !cls->owner || cls->baseTypes.empty())
+    return nullptr;
   const Ty* self = selfType(cls->owner);
-  if (self && ctx.subst)
-    self = substitute(self, *ctx.subst);
+  if (self && own)
+    self = substitute(self, *own);
   if (!self || self->kind != TyKind::Class)
+    return nullptr;
+  // The class's own using-declaration of the name (`using typename TBase<T>::Nested;`), which the lookup finds before any
+  // base: the instance its qualifier names under self's arguments, a base that depends on the template's parameters too.
+  if (UsingNameDecl* u = usingDeclarationOf(cls, symbol))
+  {
+    const Ty* named = usingQualifierOf(u, self, cls, depth + 1);
+    Scope* namedScope = named ? classScopeOf(named) : nullptr;
+    const Ty* base = namedScope ? instantiationOfBase(named, namedScope, in, depth + 1) : nullptr;
+    return base != self ? base : nullptr;
+  }
+  const Ty* base = instantiationOfBase(self, cls, in, depth + 1, true);
+  return base != self ? base : nullptr;
+}
+
+auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth) -> Subst
+{
+  if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.decl || depth > maxNestedLevels)
     return {};
-  const Ty* base = instantiationOfBase(self, cls, l.foundIn, depth + 1);
-  if (!base || base == self || types.isDependent(base))
+  uint32_t symbol = l.decl->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(l.decl)->name : absentName(l.decl);
+  const Ty* base = baseInstanceAround(l.foundIn, ctx.scope, ctx.subst, symbol, depth);
+  if (!base || types.isDependent(base))
     return {};
   return substFor(base);
 }
@@ -1730,17 +1784,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       {
         // `using super = TargeterWithOwner;` in a class deriving from TargeterWithOwner<Entity,
         // Robot, 7>: the base's injected class name, found in the base, names that instance.
-        Scope* cls = ctx.scope;
-        while (cls && cls->kind != ScopeKind::Class)
-          cls = cls->parent;
-        if (cls && cls != l.foundIn && cls->owner)
-        {
-          const Ty* self = selfType(cls->owner);
-          if (self && own)
-            self = substitute(self, *own);
-          if (const Ty* base = self ? instantiationOfBase(self, cls, l.foundIn, depth + 1) : nullptr; base && base != self)
-            return base;
-        }
+        if (const Ty* base = baseInstanceAround(l.foundIn, ctx.scope, own, lastPart.symbol, depth))
+          return base;
       }
       // A class template declared in a class template (`IteratorBase<ValueType>` in a member of
       // Heap<ValueType, Tag>): the instance has the enclosing instance's arguments first, as the
