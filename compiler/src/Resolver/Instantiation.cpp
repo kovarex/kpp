@@ -1808,6 +1808,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           return types.unknown();
         if (const Ty* spec = matchSpecialization(entries, args, 1))
           return spec; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
+        // An argument the checker could not work out (`TAndValue<TIsPODType<T>::Value>` of an `__is_pod` kpp has not, no
+        // constant): which of the template's classes it names is not known, so none, never the primary template (until
+        // 2026-11-30 the primary, silently: Unreal's TCallTraits passed a TUniquePtr by value, TAndValue's primary being true).
+        if ((def->attributes & ATTR_Specialized) && argsUndecided(args))
+          return types.unknown();
       }
       if (noPrimary && !argsDependent(args))
         return types.unknown(); // specialisations only, none for these arguments: no class
@@ -2084,6 +2089,13 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           const Ty* q = typeOfTypeDecl(pl.decl, pl, prefix.last(), ctx, depth + 1);
           if (q && q->kind == TyKind::Class && types.isDependent(q))
             return types.dependentMember(q, n->name.last().symbol);
+          // `typename ParamTypeHelper<T, PassByValue>::ParamType` with PassByValue no constant the checker could evaluate
+          // (Unreal's TCallTraits, of an `__is_pod` kpp has not): the member of whichever class the arguments pick, which is
+          // not known, so a member of the primary with those arguments that no lookup enters, for the code generator to name
+          // in its error. (lookupWritten finds nothing; until 2026-11-30 the primary's member, silently.)
+          if (q && !q->isKnown())
+            if (const Ty* undecided = undecidedClass(pl, prefix.last(), ctx, depth + 1))
+              return types.dependentMember(undecided, n->name.last().symbol);
         }
       }
       if (l.found == Found::No && n->name.parts.size() > 1 && !n->name.last().hasTemplateArgs && depth < 64)
@@ -4365,6 +4377,8 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
     return classTy;
   std::vector<const Ty*> args(classTy->args.begin(), classTy->args.end());
   const Ty* spec = matchSpecialization(l, args, 1);
+  if (!spec && argsUndecided(args))
+    return types.unknown(); // (an argument the checker could not work out: no class, never the primary's, as typeOfTypeDecl)
   const Ty* result = spec ? spec : classTy;
   if (known && !evaluation.tripped())
   {

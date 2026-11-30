@@ -2847,6 +2847,7 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
   checkSpecializationTie(t, l);
   if (!inGenericTemplate())
     checkQualifierTies(t->name, t->token); // `S<const long, long*>::Inner x;`
+  checkUndecidedMember(t, l);
   for (const NamePart& part : t->name.parts)
     for (Node* arg : part.templateArgs)
       walkNode(arg);
@@ -2861,13 +2862,36 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   if (!primary || primary->kind != NodeKind::ClassDecl || !(primary->attributes & ATTR_Specialized))
     return;
   std::vector<const Ty*> args;
+  TemplateParamDecl* undecided = nullptr; // (the first value parameter whose argument is no constant the checker could evaluate)
+  std::string why;
   for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
-    const Ty* a = impl.templateArgument(last.templateArgs[i], impl.parameterFor(primary, i), ctx(), 0);
-    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+    auto* p = static_cast<TemplateParamDecl*>(impl.parameterFor(primary, i));
+    Impl::constWhy().clear();
+    const Ty* a = impl.templateArgument(last.templateArgs[i], p, ctx(), 0);
+    if (a && a->isKnown() && types.isDependent(a))
       return;
-    args.push_back(a);
+    if ((!a || !a->isKnown()) && !undecided && p && !p->isType && p->name != UINT32_MAX)
+    {
+      undecided = p;
+      why = Impl::constWhy();
+    }
+    args.push_back(a ? a : types.unknown());
   }
+  if (undecided)
+  {
+    // `Pick<Owner, IsPod<Owner>::Value>::value` with IsPod's Value no constant (an `__is_pod` kpp has not): which of Pick's
+    // classes the arguments pick is not known, so the name names none (typeOfTypeDecl, lookupWritten; until 2026-11-30 the
+    // primary's, silently). (A type argument the checker could not resolve has its own error where it is written.)
+    const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
+    std::string name = impl.debugName(last.symbol);
+    reportCheck(t->token, types.toString(named, &symbols) + ": the argument for " + std::string(symbols.name(undecided->name)) + ", which picks among " +
+                              name + "'s specializations, is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"));
+    return;
+  }
+  for (const Ty* a : args)
+    if (!a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+      return;
   std::vector<ClassDecl*> tied;
   impl.matchSpecialization(l, args, 0, &tied);
   if (tied.size() < 2)
@@ -2884,6 +2908,33 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   }
   const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
   impl.reportCheckerError(file, t->token, "the partial specializations of " + types.toString(named, &symbols) + " are ambiguous: " + between);
+}
+
+auto GlobalScope::Impl::Walker::checkUndecidedMember(NamedType* t, const Lookup& l) -> void
+{
+  if (t->name.parts.size() < 2 || !l.decl || !file || inGenericTemplate() ||
+      !(l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef))))
+    return;
+  const Ty* named = typeOf(t);
+  for (const Ty* q = named ? types.unqualified(named) : nullptr; q && q->kind == TyKind::DependentMember; q = q->inner ? types.unqualified(q->inner) : nullptr)
+  {
+    const Ty* c = q->inner ? types.unqualified(q->inner) : nullptr;
+    if (!c || c->kind != TyKind::Class || !c->decl || c->decl->kind != NodeKind::ClassDecl || !(c->decl->attributes & ATTR_Specialized) ||
+        types.isDependent(c))
+      continue;
+    Span<Decl*> params = c->decl->templateParams;
+    for (size_t i = 0; i < c->args.size() && i < params.size(); ++i)
+      if (!c->args[i] || !c->args[i]->isKnown())
+      {
+        auto* p = static_cast<TemplateParamDecl*>(params[i]);
+        auto* cls = static_cast<ClassDecl*>(c->decl);
+        std::string which = p->name != UINT32_MAX ? "the argument for " + std::string(symbols.name(p->name)) : "argument " + std::to_string(i + 1);
+        std::string name = cls->name.empty() ? std::string("?") : std::string(symbols.name(cls->name.last().symbol));
+        reportCheck(t->token, "the type " + types.toString(named, &symbols) + ": " + which + ", which picks among " + name + "'s specializations, is " +
+                                  (p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"));
+        return;
+      }
+  }
 }
 
 auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, uint32_t token) -> void
@@ -3312,6 +3363,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
           return b; // `uint32_t(x)`
       ++stats.namesUnresolved;
       countUnresolved(e->name, e->token);
+      if (e->name.parts.size() > 1)
+        checkQualifierTies(e->name, e->token); // (`Pick<Owner, IsPod<Owner>::Value>::value`: a qualifier's argument no constant)
       reportUndeclared(e->name, e->token, e);
       return unknown(Why::Name);
     case Found::Local: ++stats.namesLocal; break;

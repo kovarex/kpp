@@ -490,8 +490,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       auto* n = static_cast<NameExpr*>(e);
       Decl* d = n->resolved;
       if (!d)
+      {
+        GlobalScope::clearConstantReason();
         if (std::optional<int64_t> c = evalConst(e)) // a builtin trait used as a value
           return {e->ty && e->ty->kind == TyKind::Bool ? std::string(*c ? "true" : "false") : std::to_string(*c), e->ty};
+        // One the compiler could not evaluate (`std::isSame<P, const Owner&>` with P a member of a class its arguments do not
+        // decide, its template having specializations): an error. Until 2026-11-30 lvalue's temporary for it asked for its
+        // value here again, endlessly: "expression nested too deeply".
+        if (!n->name.parts.empty() && n->name.last().hasTemplateArgs && e->ty && e->ty->kind == TyKind::Bool)
+        {
+          std::string why = GlobalScope::constantReason();
+          fail(e, "the trait " + sym(n->name.last().symbol) + " is no constant the compiler could evaluate" + (why.empty() ? std::string() : ": " + why));
+        }
+      }
       if (d && d->kind == NodeKind::EnumeratorDecl)
         return {std::to_string(enumeratorNamed(static_cast<EnumeratorDecl*>(d), e)), e->ty};
       if (d && d->kind == NodeKind::TemplateParamDecl)

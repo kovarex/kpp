@@ -44,6 +44,22 @@ auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
     case TyKind::Class: return structFor(t, at).name;
     case TyKind::Enum: return llType(enumUnderlying(t), at);
     default:
+      // `ParamTypeHelper<Owner, PassByValue>::ParamType` with PassByValue no constant the checker could evaluate: which of
+      // the template's classes has the member is not known (the resolver's convertType), never the primary's.
+      for (const Ty* q = t; q && q->kind == TyKind::DependentMember; q = q->inner)
+        if (const Ty* c = q->inner; c && c->kind == TyKind::Class && c->decl && (c->decl->attributes & ATTR_Specialized))
+          for (size_t i = 0; i < c->args.size(); ++i)
+            if (!c->args[i] || !c->args[i]->isKnown())
+            {
+              Span<Decl*> params = c->decl->templateParams;
+              auto* p = i < params.size() ? static_cast<TemplateParamDecl*>(params[i]) : nullptr;
+              std::string which = p && p->name != UINT32_MAX ? "the argument for " + sym(p->name) : "argument " + std::to_string(i + 1);
+              std::string name = c->decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(c->decl)->name.empty() ? sym(static_cast<ClassDecl*>(c->decl)->name.last().symbol) : "?";
+              // (said by the checker already where a function's signature names it: Walker::checkUndecidedMember)
+              bool shown = !(at && at->kind == NodeKind::FunctionDecl && global.checkerErrorIn(static_cast<FunctionDecl*>(at)));
+              fail(at, "the type " + types.toString(t, &symbols) + ": " + which + ", which picks among " + name + "'s specializations, is " +
+                           (p && p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"), shown);
+            }
       unsupported(at, "the type " + types.toString(t, &symbols) + (t->kind == TyKind::Pack ? " (a parameter pack)" : t->kind == TyKind::Param ? " (a template parameter)" : "") +
                         (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()));
   }

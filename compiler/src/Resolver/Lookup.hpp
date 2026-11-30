@@ -198,6 +198,9 @@
   bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
 
   bool argsDependent(const std::vector<const Ty*>& args);
+  // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
+  // evaluate) and none is dependent: of a template with specializations, they name no class, never the primary's.
+  bool argsUndecided(const std::vector<const Ty*>& args);
 
   // Among the entries a class template's name resolved to, the specialisation for `args`: a full
   // one whose arguments are exactly `args` (its own class, without arguments), or else the most

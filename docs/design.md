@@ -210,6 +210,14 @@ builds win less unless machine code is cached per function.
   partial specializations that both match and neither more specialized than the other are
   ambiguous, a compile error where the type is named (templates/ambiguous_partial_specializations_are_error;
   the first declared was taken).
+- An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
+  with a value argument that is no constant the compiler could evaluate (a C function's result;
+  Unreal's `__is_pod`, which kpp has not) names none of its classes, since which one the argument
+  picks is not known. That is an error naming the argument where the name is written (a type, a
+  qualifier, an alias of the member a class's instance gives) and the code generator's where it needs
+  such a type (templates/argument_no_constant_picks_no_specialization_is_error). Until then the
+  primary template was taken, silently: Unreal's TCallTraits passed a small class that is no POD by
+  value.
 - Class-type template parameters (2026-11-06, C++20 [temp.param] 6): `template<Fixed F>` takes a
   constant of the class, a named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`, which
   the parser reads as an expression there). The argument is the object's value, its parts (bases,

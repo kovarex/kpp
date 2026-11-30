@@ -479,6 +479,11 @@
     // int*>::v()`, `S<A, B>::Inner::f`): its partial specializations' tie, as checkSpecializationTie
     // checks a type name. A call's callee reached none: it was taken silently, the first declared.
     void checkQualifierTies(const QualifiedName& name, uint32_t token);
+    // `CallTraits<Owner>::Param` whose alias is `typename ParamHelper<T, ByValue>::Param` with ByValue no constant the
+    // checker could evaluate: which of ParamHelper's classes has the member is not known (convertType's dependent member of
+    // the primary), an error where the name is written, naming the argument (the alias's own walk, in the class template,
+    // has no T; the code generator says the same where it needs such a type).
+    void checkUndecidedMember(NamedType* t, const Lookup& l);
 
     // Converts a type written in the current context.
     const Ty* typeOf(Type* t) { return impl.convertType(t, ctx(), 0); }

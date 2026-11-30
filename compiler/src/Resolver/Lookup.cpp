@@ -1620,6 +1620,31 @@ auto GlobalScope::Impl::argsDependent(const std::vector<const Ty*>& args) -> boo
   return false;
 }
 
+auto GlobalScope::Impl::argsUndecided(const std::vector<const Ty*>& args) -> bool
+{
+  bool unknown = false;
+  for (const Ty* a : args)
+    if (!a || !a->isKnown())
+      unknown = true;
+    else if (types.isDependent(a))
+      return false; // (a generic mention, checked as the primary's)
+  return unknown;
+}
+
+auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
+{
+  Decl* primary = l.overloads ? primaryOf(*l.overloads) : l.decl;
+  if (!part.hasTemplateArgs || !primary || primary->kind != NodeKind::ClassDecl || !(primary->attributes & ATTR_Specialized))
+    return nullptr;
+  std::vector<const Ty*> args;
+  for (size_t i = 0; i < part.templateArgs.size(); ++i)
+  {
+    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1);
+    args.push_back(a ? a : types.unknown());
+  }
+  return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
+}
+
 auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied,
                                              const Subst* enclosing) -> const Ty*
 {
@@ -1970,6 +1995,8 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         step.decl = spec->decl;
         step.scope = spec->decl->ownScope;
       }
+      else if (primary && (primary->attributes & ATTR_Specialized) && argsUndecided(args))
+        return {}; // (an argument the checker could not work out: which class it names is not known, never the primary's)
       else if ((step.decl->flags & DF_Specialization) && !argsDependent(args))
       {
         // The name picked a specialisation for its scope, the primary template having no

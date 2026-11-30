@@ -109,6 +109,10 @@
   const Ty* functionArgument(const Lookup& l, Decl* param, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth);
+  // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
+  // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
+  // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.
+  const Ty* undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth);
   // An alias template bound to a template template parameter (a class type whose declaration is the alias, its arguments
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them.
   const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth);
