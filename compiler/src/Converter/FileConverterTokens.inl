@@ -626,6 +626,21 @@
       return one;
     }
 
+    // Whether the statement at offset follows a statement, a block's brace or a label (`;`, `{`, `}` or `:` before
+    // it, past the directives between), so that written as nothing it leaves the statements around it as they were.
+    // Otherwise it is the statement of an if, an else, a loop or a do (`if (c) M(x);`), whose place the statement
+    // after it would take.
+    bool followsStatementOrLabel(uint32_t offset) const
+    {
+      auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
+      while (at != toks.begin() && (at - 1)->getKind() == TokenKind::Directive)
+        --at;
+      if (at == toks.begin())
+        return true;
+      const Token& before = *(at - 1);
+      return before.is(P::Semi) || before.is(P::LBrace) || before.is(P::RBrace) || before.is(P::Colon);
+    }
+
     // useOffset is where the macro is used, for __FILE__ and __LINE__ in known macros' replacements.
     std::string expandMacro(const LocalMacro& m, const std::vector<std::string>& args, uint32_t useOffset, const std::vector<std::string>* spellings = nullptr)
     {

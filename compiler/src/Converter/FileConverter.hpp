@@ -1102,7 +1102,10 @@
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
-              // `else` (`if (a) M(x); else`, where an `if` of its own would take the else).
+              // `else` (`if (a) M(x); else`, where an `if` of its own would take the else). An empty
+              // body is nothing, but `{}` where it is an if's, an else's, a loop's or a do's statement
+              // (opus's `if (OPUS_CHECK_ARRAY(pcm, n)) OPUS_PRINT_INT(n);`), whose place the statement
+              // after it would take; with marks its `;` stays for the merge, which writes that.
               uint32_t end = use.end;
               if (level == 0)
                 if (std::optional<std::string> body = doWhileBody(expansion))
@@ -1113,7 +1116,9 @@
                                   (next + 4 == text.size() || !isIdentChar(text[next + 4]));
                   if (semicolon != std::string_view::npos && text[semicolon] == ';')
                   {
-                    expansion = body->empty() ? std::string(elseNext ? "{}" : "") : oneStatement(*body) && !elseNext ? *body : "{ " + *body + " }";
+                    bool statementOfItsOwn = elseNext || (!convertMarks && !followsStatementOrLabel(use.begin));
+                    expansion = body->empty() ? std::string(statementOfItsOwn ? "{}" : "")
+                                              : oneStatement(*body) && !elseNext ? *body : "{ " + *body + " }";
                     // (one that is nothing in this configuration, the final build's ASSERT_RENDER_THREAD,
                     // keeps its `;` after the marks: the merge writes the other configurations' text
                     // as `if constexpr (!config::finalRelease) { release_assert(...); }`)
