@@ -1,0 +1,32 @@
+// spec: a duration times, divided by or modulo an integer of any type keeps its type and counts in its rep (docs/stdlib/time.md; C++ counts in the common type of the rep and the integer's), and times or divided by a floating-point number of either type counts in double: `u32 * Milliseconds`, `Milliseconds * u64`, `/ u16`, `% u8`, `* i8`, `* 2.5f`; with a factor from 2^31 too (`6000000000 6000000000 15 3 3 -10 12 25 4.5 25 / Milliseconds Milliseconds Seconds Milliseconds Milliseconds Milliseconds Milliseconds double double double`)
+// found by the error for tied operators (2026-11-30): the game's `This::defaultRetryCount * this.retryTimeout`, a u32 times a duration, tied between Duration's operator* for i32, i64 and double; before, kpp took the i32 one, silently, so a factor from 2^31 counted negative (`u32(3000000000) * Milliseconds(2)` was -2589934592 ms)
+template<typename D>
+const char* kind()
+{
+  if constexpr (std::isSame<D, std::Milliseconds>)
+    return "Milliseconds";
+  if constexpr (std::isSame<D, std::Seconds>)
+    return "Seconds";
+  if constexpr (std::isSame<typename D::rep, double>)
+    return "double";
+  return "other";
+}
+int main()
+{
+  u32 big = 3000000000;
+  auto a = big * std::Milliseconds(2);
+  auto b = std::Milliseconds(2) * u64(big);
+  auto c = std::Seconds(3) * u64(5);
+  auto d = std::Milliseconds(7) / u16(2);
+  auto e = std::Milliseconds(7) % u8(4);
+  auto f = std::Milliseconds(5) * i8(-2);
+  auto g = i16(3) * std::Milliseconds(4);
+  auto h = std::Milliseconds(10) * 2.5f;
+  auto i = std::Milliseconds(9) / 2.0;
+  auto j = 2.5 * std::Milliseconds(10);
+  std::println(a.count(), " ", b.count(), " ", c.count(), " ", d.count(), " ", e.count(), " ", f.count(), " ", g.count(), " ", h.count(), " ", i.count(), " ",
+               j.count());
+  std::println(kind<decltype(a)>(), " ", kind<decltype(b)>(), " ", kind<decltype(c)>(), " ", kind<decltype(d)>(), " ", kind<decltype(e)>(), " ",
+               kind<decltype(f)>(), " ", kind<decltype(g)>(), " ", kind<decltype(h)>(), " ", kind<decltype(i)>(), " ", kind<decltype(j)>());
+  return 0;
+}
