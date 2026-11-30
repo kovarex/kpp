@@ -196,6 +196,8 @@
     // While an expansion's pattern is emitted for one element (forEachPackElement): that element's
     // arguments, which an expansion inside the pattern retypes the body back to when it is done.
     const TemplateArgs* elementInEffect = nullptr;
+    // And the statements that expansion retypes per element (elementPath), which an expansion inside it retypes too.
+    const std::vector<Stmt*>* elementPathInEffect = nullptr;
     // While one element of a pack expansion or a `for constexpr` is emitted: how the function is typed for it
     // (retypeForElement's arguments), which a lambda emitted in the middle of it types it for again when an expansion in
     // the lambda's body retyped the function (emitLambda). Until 2026-11-30 such an expansion typed it for the whole
