@@ -783,6 +783,15 @@
           walkNode(i->cond, owner);
           walkStmt(i->then, owner);
           walkStmt(i->else_, owner);
+          // An `if` or an `else` whose statement is an empty one, which kpp takes for a slip (an error, `if (x);`):
+          // `{}`, the same nothing, said. curl's http.c has `if(...) /* continue please */; else { ... }` and a chain of
+          // `else if(...) ;` for the custom headers it leaves out.
+          for (Stmt* branch : {i->then, i->else_})
+            if (branch && branch->kind == NodeKind::EmptyStmt && branch->token < toks.size() && toks[branch->token].is(P::Semi))
+            {
+              replace(toks[branch->token].offset, toks[branch->token].length, "{}");
+              counts.add("empty statements of an if or an else written {}");
+            }
           break;
         }
         case NodeKind::AssertStmt: walkExpr(static_cast<AssertStmt*>(s)->cond, owner); break;
