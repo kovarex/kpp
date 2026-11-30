@@ -1712,7 +1712,7 @@ auto GlobalScope::Impl::constMemberOffset(Expr* e, const TypeContext& ctx, int d
   return offset;
 }
 
-auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form) -> std::optional<ConstValue>
 {
   if (operand && operand->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(operand)->isKeyword && !static_cast<UnaryExpr*>(operand)->postfix &&
       P(static_cast<UnaryExpr*>(operand)->op) == P::Amp && type)
@@ -1723,6 +1723,17 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   if (!v || !type)
     return v;
   const Ty* t = convertType(type, ctx, depth + 1);
+  // `(u32&)f`, `reinterpret_cast<u32&>(f)`: f's bytes read as a u32, as the code generator reads them (a C cast to a reference
+  // to a non-const T where no static_cast makes it, [expr.cast] 4), which no constant expression does ([expr.const] 5.15):
+  // never f's value converted, which it was (1 for a float's 1065353216) until 2026-11-30.
+  if (t && t->isReference() && v->type && v->isScalar() && form != CastForm::Static &&
+      types.unqualified(types.stripRef(t)) != types.unqualified(types.stripRef(v->type)) &&
+      (form == CastForm::Reinterpret || (t->kind == TyKind::LRef && !types.stripRef(t)->isConst)))
+  {
+    if (constWhy().empty())
+      constWhy() = "a cast that reads a value's bytes as another type (`(u32&)f`, `reinterpret_cast<u32&>(f)`), which no constant expression does";
+    return std::nullopt;
+  }
   if (t && t->isReference() && v->type && !v->isScalar())
   {
     // `(T&&)value` (forward, move): the same object, another value category; an array of the

@@ -4996,7 +4996,10 @@ written whoever calls it (language/consteval_lambda_captures); a generic lambda'
 instance of its call operator for the arguments the call deduced, as code generation calls it
 (language/consteval_generic_lambda_call). A reference bound through a cast to a
 reference type, through move() or forward() or a call returning `T&&`, refers to the object too
-(language/consteval_reference_through_cast), and a call whose reference result a reference is bound
+(language/consteval_reference_through_cast); one that reads a value's bytes as another type (`(u32&)f`, a C cast to a
+reference to a non-const T that no static_cast makes, [expr.cast] 4, or `reinterpret_cast<u32&>(f)`) is no constant, as
+in C++ ([expr.const] 5.15), where it was f's value converted, 1 for the bits 1065353216 that code generation reads, until
+2026-11-30 (language/reinterpreting_reference_cast_in_a_constant_is_error). A call whose reference result a reference is bound
 to runs once: a result that refers to a constant (a global's element) is its value, one that refers
 to no object the run holds a place of is no constant, never a second run for a copy
 (language/consteval_reference_call_runs_once). So do `*it` and `*optional` (the class's operator* run on

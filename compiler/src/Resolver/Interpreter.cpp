@@ -1004,11 +1004,12 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       return constArith().literal(l->literalKind, tokenSpelling(text, t, spliced));
     }
     case NodeKind::ParenExpr: return constValue(static_cast<ParenExpr*>(e)->inner, ctx, depth + 1);
-    case NodeKind::CastExpr: return constCastValue(static_cast<CastExpr*>(e)->type, static_cast<CastExpr*>(e)->operand, ctx, depth);
+    case NodeKind::CastExpr: return constCastValue(static_cast<CastExpr*>(e)->type, static_cast<CastExpr*>(e)->operand, ctx, depth, CastForm::C);
     case NodeKind::NamedCastExpr:
       if (static_cast<NamedCastExpr*>(e)->castKind == Kw::dynamic_cast_)
         return constDynamicCast(static_cast<NamedCastExpr*>(e), ctx, depth);
-      return constCastValue(static_cast<NamedCastExpr*>(e)->type, static_cast<NamedCastExpr*>(e)->operand, ctx, depth);
+      return constCastValue(static_cast<NamedCastExpr*>(e)->type, static_cast<NamedCastExpr*>(e)->operand, ctx, depth,
+                            static_cast<NamedCastExpr*>(e)->castKind == Kw::reinterpret_cast_ ? CastForm::Reinterpret : CastForm::Static);
     case NodeKind::FunctionalCastExpr:
     {
       auto* f = static_cast<FunctionalCastExpr*>(e);

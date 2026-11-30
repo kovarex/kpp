@@ -1,0 +1,17 @@
+// spec: a C cast to a reference that reads a value's bytes as another type (`(u32&)f` of a float) and a reinterpret_cast to a reference are no constant expression ([expr.const] 5.15): a constexpr variable whose initializer evaluates one is an error that says so, never the value converted (language/c_style_cast_to_a_reference_of_another_type has the casts at run time, and the one to a reference to const at compile time)
+// error: reinterpreting_reference_cast_in_a_constant_is_error.kpp:10: error: the constexpr variable viaCast is no constant: a cast that reads a value's bytes as another type
+// error: reinterpreting_reference_cast_in_a_constant_is_error.kpp:11: error: the constexpr variable viaReinterpret is no constant: a cast that reads a value's bytes as another type
+// found: looking at Unreal Engine's Core's casts to references (2026-11-30): the evaluator converted the value, so both were 1 where the program's run reads 1065353216
+u32 bitsOf(f32 f) { return (u32&)f; }
+u32 bitsByReinterpretCast(f32 f) { return reinterpret_cast<u32&>(f); }
+
+// both are errors in C++ too (clang: "cast that performs the conversions of a reinterpret_cast is not allowed in a constant
+// expression")
+constexpr u32 viaCast = bitsOf(1.0f);
+constexpr u32 viaReinterpret = bitsByReinterpretCast(1.0f);
+
+int main()
+{
+  std::println(viaCast, " ", viaReinterpret);
+  return 0;
+}

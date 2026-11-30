@@ -955,6 +955,15 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       if (e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
         return load(lvalue(e), e->ty, e); // `(A&&)a` of an array: the array the operand names, as static_cast's below
+      if (e->ty && e->ty->isReference() && referenceCast(e->ty, static_cast<CastExpr*>(e)->operand, e) == ReferenceCast::Reinterprets)
+      {
+        // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
+        // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
+        // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.
+        const Ty* t = types.stripRef(e->ty);
+        std::string addr = lvalue(static_cast<CastExpr*>(e)->operand);
+        return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
+      }
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {

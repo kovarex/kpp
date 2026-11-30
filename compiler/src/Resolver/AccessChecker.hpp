@@ -235,7 +235,10 @@
   // a T, a number; nullopt for any other operand of `&`.
   std::optional<int64_t> constMemberOffset(Expr* e, const TypeContext& ctx, int depth);
 
-  std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth);
+  // A cast's value: a static_cast's, a const_cast's (form Static), a C cast's (form C) or a reinterpret_cast's (form
+  // Reinterpret). One that reads a scalar's bytes as another type is no constant (constWhy says so).
+  enum class CastForm : uint8_t { Static, C, Reinterpret };
+  std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form = CastForm::Static);
 
   // Whether this thread's stack has room for more nested evaluation (a megabyte kept spare). Every
   // thread of the front end has the same large stack (host::compilerStack), so the bounds below

@@ -640,6 +640,46 @@ auto codegen::Emitter::explicitConvert(Value v, const Ty* to, Node* at) -> Value
   return convert(v, to, at, true);
 }
 
+auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> ReferenceCast
+{
+  if (!to || !to->isReference() || !operand || !operand->ty)
+    return ReferenceCast::Same;
+  const Ty* target = types.stripRef(to);
+  const Ty* t = withCurrentArgs(types.unqualified(target));
+  const Ty* u = withCurrentArgs(types.unqualified(types.stripRef(operand->ty)));
+  if (!t || !u || t == u || !t->isKnown() || !u->isKnown() || types.isDependent(t) || types.isDependent(u) ||
+      t->kind == TyKind::Function || u->kind == TyKind::Function)
+    return ReferenceCast::Same;
+  // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
+  // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
+  bool bindsNoTemporary = to->kind == TyKind::LRef && !target->isConst;
+  if (isClass(u))
+  {
+    if (isClass(t))
+    {
+      if (classKey(t) == classKey(u))
+        return ReferenceCast::Same;
+      std::vector<std::pair<std::string, uint32_t>> path;
+      if (basePath(u, t, path, at) || basePath(t, u, path, at))
+        return ReferenceCast::Converts; // a base's part, or the derived object around a base's: the address moves
+    }
+    // `operator TrainStop&()` (a reference to non-const T must be one of it, [dcl.init.ref] 5.1.2), `operator u32()`
+    if (FunctionDecl* op = conversionOperator(operand->ty, target, at, nullptr, true))
+    {
+      const Ty* ft = declType(op);
+      const Ty* result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
+      if (!bindsNoTemporary || (result && result->kind == TyKind::LRef))
+        return ReferenceCast::Converts;
+    }
+    return ReferenceCast::Reinterprets;
+  }
+  if (isClass(t)) // (a constructor of T from x makes the temporary of a reference to const: as before)
+    return bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets : ReferenceCast::Same;
+  if (u->kind == TyKind::Array && t->kind != TyKind::Pointer)
+    return ReferenceCast::Reinterprets; // `(u32&)bytes`: no value of an array converts to a number
+  return bindsNoTemporary ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
+}
+
 auto codegen::Emitter::keepNull(const std::string& original, const std::string& adjusted) -> std::string
 {
   if (adjusted == original)
@@ -1182,10 +1222,13 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     case NodeKind::HeldExpr: return heldAddress(static_cast<HeldExpr*>(e)->holder, e);
     case NodeKind::CastExpr:
     {
-      // `(T&&)value` in forward, `(Base&)derived`: a cast to a reference names the operand
-      // itself; a copy in a temporary would be a dangling reference once returned.
+      // `(T&&)value` in forward, `(u32&)f`: a cast to a reference names the operand itself (or its bytes as a T); a copy in a
+      // temporary would be a dangling reference once returned. A base's or a derived object's part, a conversion operator's
+      // result and a value converted for a reference to const are the cast's value (below), as static_cast's are: the
+      // operand's own address was a B& to the first base of a D (`&(B&)d` read D's A, `(D&)b` a D at B's address) and the
+      // float's bits for `(const u32&)f` (1065353216 for C++'s 1), until 2026-11-30.
       auto* c = static_cast<CastExpr*>(e);
-      if (e->ty && e->ty->isReference())
+      if (e->ty && e->ty->isReference() && referenceCast(e->ty, c->operand, e) != ReferenceCast::Converts)
         return lvalue(c->operand);
       break;
     }
