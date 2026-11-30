@@ -1,0 +1,16 @@
+BracedInitializer true 2
+  1 2 3
+FewerValues true 2
+  7 0 0
+QuietArray true 2
+  1.5 2.5
+ThrowingArray false 2
+  1.5 2.5
+NestedElision true 2
+  1 2 3 6 7
+QuietAfterElision true 2
+  2 0.5
+ThrowingAfterElision false 2
+  2 0.5
+ArrayOfQuiet true 2
+  1.5 2.5

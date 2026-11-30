@@ -4741,7 +4741,10 @@ as the emitted code does, and never takes the erroring path.
   malloc's 16 bytes; `new` of a type aligned to more (2026-11-27, C++17's aligned allocation) takes a block of its
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
-  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error. Until the layout file
+  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error.
+  The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
+  `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
+  allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
   exists the front end ports the code generator's layout for the constants it evaluates (template
   arguments like `AlignedBytes<sizeof(T), alignof(T)>`, array lengths, `if constexpr`, requires clauses):
   Resolver/ByteLayout.cpp, rule for rule Codegen/Layout.cpp's buildStruct, alignPadding and fieldsSize
@@ -6607,7 +6610,7 @@ its IR for every spec snippet (1073) is byte-identical before and after.
   ThinLTO cache is `-cache_path_lto`, and a full LTO link has no partitions (ld64.lld has none). An
   optimized build's DWARF stays in its module objects, which the executable's debug map names, until
   dsymutil (M5) gathers it into a .dSYM. A C library with C++ files links the SDK's libc++ (`-lc++`).
-  Checked against the stand-in SDK's libSystem.tbd, which lists the 54 libSystem functions the four
+  Checked against the stand-in SDK's libSystem.tbd, which lists the 55 libSystem functions the four
   kpp/macos_* programs link, debug and release: specs macos_sdk_checked_before_the_build and
   macos_stdlib_compiles_to_mach_o_objects (arm64), macos_x64_compiles_to_mach_o_objects and
   macos_x64_stdlib_compiles_to_mach_o_objects, now `// target: macos` and `macos-x64` snippets that
