@@ -13228,7 +13228,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       size_t savedDeclaredReturnFrames = declaredReturnFrames;
       if (!autoReturn)
         declaredReturnFrames = returnFrames.size();
+      const std::vector<Stmt*>* path = retypePath;
+      if (path && path->front() != f->body)
+        retypePath = nullptr; // (a function inside the one retyped along a path, a local class's member: its body whole)
       walkStmt(f->body);
+      retypePath = path;
       declaredReturnFrames = savedDeclaredReturnFrames;
       checkFunctionEnd(f, autoReturn, autoReturn ? returnFrames.back() : nullptr); // (bodyOf still f: an instance's errors are its own)
       checkUnusedNames(f);
@@ -15117,7 +15121,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         result = typeOf(l->returnType);
       returnFrames.push_back(nullptr);
       decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
+      // Its body whole, also in a retype along a statement path (retypePath), which is the function's statements alone:
+      // walking only the body's declarations gave the lambda no return type, void, until 2026-11-30 (a `for constexpr`
+      // after `auto f = [&] { return 5; };` that calls f was "a conversion from void to int32").
+      const std::vector<Stmt*>* path = retypePath;
+      retypePath = nullptr;
       walkStmt(l->body);
+      retypePath = path;
       markTextCapture(l, mark);
       const Ty* deduced = returnFrames.back();
       returnFrames.pop_back();

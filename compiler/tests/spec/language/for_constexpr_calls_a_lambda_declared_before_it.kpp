@@ -1,0 +1,16 @@
+// spec: a `for constexpr` that calls a lambda declared before the loop, in a function that is no template: each element's retyping of the loop walks the lambda's body whole, beside the loop's statement path (until 2026-11-30 it walked only the declarations in it, which gave the lambda no return type, void: "codegen does not support a conversion from void to int32")
+i32 twiceEach()
+{
+  i32 base = 5;
+  auto all = [&] { return base; };
+  i32 total = 0;
+  for constexpr (i32 k : {1, 2})
+    total += k * all();
+  return total;
+}
+
+i32 main()
+{
+  std::println(twiceEach());
+  return 0;
+}
