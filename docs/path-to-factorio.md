@@ -2916,6 +2916,108 @@ library's tables (a constant block) and stb__CompressAlphaBlock (BC4). Still to 
   entries for the internals and its import of kpp_stb_dxt.h for `<stb_image/stb_dxt.h>`, so that the game's C++
   names are the library's.
 
+**open-vcdiff converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is open-vcdiff,
+Google's RFC 3284 (VCDIFF) encoder and decoder, in C++. The game applies the updater's patches with its decoder
+(Updater::processDiff calls VCDiffDecoder::Decode) and links no encoder. kpp-native compiled the library as C++
+and gave the game a C function of its own (native/open_vcdiff_c.cpp's kppVcdiffDecode), on which
+overrides/added/src/OpenVcdiff.kpp declared the game's VCDiffDecoder. It is the first C++ library converted as the
+game's code is, not in C mode, and the first beside crc32fast; its directory is `cxx-libraries\open-vcdiff`:
+- sources.txt names the decoder's seven .cc files (addrcache, codetable, decodetable, headerparser, logging,
+  varint_bigendian, vcdecoder). They are given beside the library's directory, whose headers the conversion
+  reads (its --ext has no .cc), so the encoder's six .cc files are not converted. Neither are its 11 headers,
+  which no decoder file includes;
+- uses.txt names zlib, the converted one, whose adler32 checksum.h calls (`zlib::adler32`);
+- c-sources.txt names zlib's adler32.c, for the C++ build's link.
+
+The conversion takes the game's overrides, among them two source edits of logging.h:
+- `std::cerr.flush()` is `fflush(stderr)`: kpp's std::cerr writes to C's stderr and has no flush of its own;
+- VCD_DFATAL is VCD_ERROR in every configuration, as in the library the game linked (build.kpp's fromSource
+  defines NDEBUG and not DEBUG). With DEBUG's text in debug, each of its 27 uses would differ between the
+  configurations, which the merge cannot write as one.
+
+One change to the converter came with it, with a cppinput case (`stream_insertion_macro_written_out_at_its_uses`).
+An object-like macro that is another name for one that starts a stream insertion is written out at its uses, as
+that one is: `#define VCD_DFATAL VCD_ERROR`, where VCD_ERROR is `std::cerr << "ERROR: "`. It stayed a TODO, and its
+27 uses named nothing. The case's other two macros had been LOG_ERROR and LOG_WARNING. Those are the names of the
+game's own logging macros, which the converter knows, so they are now REPORT_ERROR and REPORT_WARNING. With the
+change, the 74 cppinput cases pass, and the 16 libraries of c-libraries convert byte for byte as before.
+
+It was converted for Windows, Linux and FreeBSD in debug, release and final, and merged. Its 13 files have no
+problem in the merge's report. The this pass writes 543 `This::`, all in the library; the explicit-by-default,
+nullptr and unused passes find nothing. With a file that calls it as the game does, it checks with 0 errors for
+Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/open-vcdiff.cpp`) is C++, since the library has no C interface. It writes its deltas itself
+(RFC 3284, with open-vcdiff's SDCH extensions) and decodes each one twice: as the game does, and through the
+streaming decoder in chunks. Its cases are:
+- every opcode of the default code table, and sizes written after it;
+- each address mode (SELF, HERE, the NEAR and SAME caches);
+- copies from the source segment and from the target (overlapping ones too), runs, and instructions of size 0;
+- windows whose source segment is the dictionary's, the target's (VCD_TARGET) or none, one window or many;
+- the standard format and SDCH's (interleaved sections, Adler-32 checksums);
+- custom code tables, valid ones and ones the decoder refuses;
+- headers and windows wrong in each way the decoder checks, each limit at its largest value and one past it,
+  deltas cut at every length, and random damage to valid ones;
+- the decoder's limits, and its calls in the wrong order;
+- deltas between the files of harness/open-vcdiff.inputs, written by a greedy encoder of its own, as the
+  updater's are.
+
+For each case it prints whether the decoding succeeded, the size and a hash of what it decoded, and whether that
+is the target the delta was written for. The library's messages go to stderr, after their case's number, and
+harness.cmd now compares what both builds write there too. That holds for every library, so the C libraries'
+harnesses need a run with it on Windows; of their drivers, only crc32fast's writes to stderr.
+
+On Linux (clang 19), the C++ build (-O2) and the converted one print the same in debug and in release: 12,021
+cases, 12,053 lines, and 33,267 lines on stderr. The C++ build runs 84.9% of the library's 1,538 lines. Leaving
+out the encoder's EncodeAddress and VarintBE's encoding functions (143 lines, which the decoder never calls), it
+runs 93.5% (1,305 of 1,395). Most of the rest are the decoder's checks of its own state (VCD_DFATAL's "Internal
+error: ..."), which no delta reaches. At -O0, AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and
+the build prints the same.
+
+The harness found two things:
+- kpp printed a usize of 2^31 or more as its low 32 bits, as an i32: `std::cerr << size`, where StderrStream's
+  operator<< for i32, i64 and u32 tied and kpp called the first one declared, silently. kovarex/kpp#66 makes such
+  a tie the error C++'s ambiguous operator is, and gives std::cerr its u64 inserter. The numbers above are with
+  #66's kpp; without it, stderr differs in 8 lines.
+- open-vcdiff reads through a null pointer on a delta whose code table has 254 NEAR addresses and no SAME ones.
+  Its first SAME mode, 2 + 254 as an unsigned char, is 0, so every mode is a SAME mode, of a cache it has none
+  of. The harness leaves that case out. It tries 253 and 1, the largest it takes, and 254 and 1, which it refuses.
+
+38 bugs were planted in the converted decoder, one at a time. 37 change its output:
+- the address caches: the NEAR cache's next and first slots, the SAME cache's slot of an address, the HERE, NEAR
+  and SAME modes, the first NEAR mode, a negative address, and the caches' size limits, each alone and together;
+- varints: the overflow check and the digit mask;
+- the code table: an opcode's second instruction, a size read from the stream, the rewind on a size cut short, a
+  mode on an ADD or a RUN, a table's largest mode, and a NOOP's size;
+- windows: a RUN's data byte, a COPY across the source and the target, the checksum's length and range, the
+  window's checksum, the planned target size, the interleaved section's end, the rewind on an instruction's data
+  cut short, the window, file and planned size limits, a chunk's leftover bytes, and checksums and interleaving
+  outside SDCH;
+- the header: the source segment's length, position and end, secondary compression of addresses, and the delta
+  encoding's length.
+
+The 38th bug, `<` for `<=` where a COPY lies wholly in the source segment, copies the same bytes: through the
+split path, all of them from the source and none from the target. Five of the 37 got past the harness at first,
+each at a limit no case reached. Each one's case is in it now:
+- cache sizes of 128 and 127, 255 together;
+- 254 and 1, which the decoder refuses as too many together rather than as too many NEAR addresses;
+- window limits at the longest window's length and one below it;
+- the largest checksum, 0xFFFFFFFF;
+- a NOOP of size 1, as an opcode's first instruction and as its second.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts open-vcdiff with the game. libraries/open-vcdiff
+holds the 13 files in place of the C++ sources, and is one of the game's roots, as crc32fast is. Its cLibrary and
+its link go. src/OpenVcdiff.kpp and kpp-native's open_vcdiff_c.cpp go too, since Updater calls the library's own
+VCDiffDecoder. utils/packager/Main.cpp, which includes the encoder, is not built from that repository.
+
+Still to run on Windows:
+- harness.cmd open-vcdiff, and the other libraries' harnesses with stderr compared;
+- convert.cmd with open-vcdiff's decoder converted with the game. It is given as harness.cmd's cxx path gives it:
+  the seven .cc files beside the library's directory, with zlib. programs\factorio then loses
+  overrides\added\src\OpenVcdiff.kpp and native\open_vcdiff_c.cpp, and native\build.cmd's and
+  link-settings.cmd's open-vcdiff;
+- the unit tests and the 45 menu maps in debug and release with the swap.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

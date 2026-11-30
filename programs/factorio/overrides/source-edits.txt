@@ -163,6 +163,19 @@
 - #if __BYTE_ORDER == __BIG_ENDIAN
 + #if 0 /* kpp: little endian (x86-64) */
 
+@ libraries/open-vcdiff/logging.h: kpp's std::cerr writes to C's stderr and has no flush of its own
+-     std::cerr.flush();
++     fflush(stderr);
+
+@ libraries/open-vcdiff/logging.h: an internal error (VCD_DFATAL: the decoder's checks of its own state, and calls in the wrong order, none of which the game's one call of Decode reaches) is an error, as in the library the game linked in every configuration (build.kpp's fromSource: NDEBUG, no DEBUG); with DEBUG's text in debug, each of its uses would differ between the configurations, which the merge cannot write as one
+- #ifdef DEBUG
+- #define VCD_DFATAL open_vcdiff::g_fatal_error_occurred = true; \
+-                    std::cerr << "FATAL: "
+- #else  // NDEBUG
+- #define VCD_DFATAL VCD_ERROR
+- #endif  // !NDEBUG
++ #define VCD_DFATAL VCD_ERROR
+
 # kpp's __m128, __m128d and __m128i are clang's vector types on every platform: SSE.hpp's exact operators
 # for them (`operator<(float32x4, __m128)`), which clang's builds need against its built-in vector
 # operators, are every platform's (thread D's ambiguity rule for vectors).

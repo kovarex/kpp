@@ -28,9 +28,19 @@ rem   stay C imports, found in the directories c-libraries\NAME\includes.txt nam
 rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, parsed with it (zlib.h for
 rem   minizip), and its links.txt the C libraries both builds link (build\clib\NAME.lib: the C zlib for
 rem   minizip, so that the builds differ in minizip alone).
+rem A C++ library that the game converts with its own code has a directory cxx-libraries\NAME
+rem instead (open-vcdiff; crc32fast needs none): the driver and the files its sources.txt names
+rem (those of FACTORIO\libraries\NAME the game builds, with that directory's headers: open-vcdiff's
+rem decoder) are converted together by the game's rules, as convert.cmd converts the game: below
+rem FACTORIO, with its overrides (source-edits.txt) and the scoped libraries its uses.txt names, each
+rem converted on its own first and a library of the kpp build (open-vcdiff's zlib), and compiled with
+rem --this-pointer, as convert.cmd's passes compile the conversion before its this pass. Its
+rem c-sources.txt names C files below FACTORIO\libraries that only the C++ build compiles: what the
+rem game's C libraries gave the library, which their kpp gives the kpp build (zlib's adler32.c).
 rem Both run on the same inputs, the files under CONVERSION that harness\NAME.inputs names (one
-rem `dir` pattern per line, such as data\*.ogg), and their outputs must be byte-identical.
-rem Everything is written to kpp\harness\NAME. Exit 0 only when the outputs match.
+rem `dir` pattern per line, such as data\*.ogg), and their outputs must be byte-identical, and so
+rem must what they write to stderr (the library's messages: open-vcdiff's).
+rem Everything is written to kpp\harness\NAME. Exit 0 only when both match.
 setlocal
 if "%~1"=="" (echo usage: harness.cmd NAME [CONVERSION]& exit /b 2)
 set NAME=%~1
@@ -75,10 +85,16 @@ set KLINKS=
 if exist c-libraries\%NAME%\links.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\links.txt") do call set CLINKS=%%CLINKS%% "%CONVERSION%\build\clib\%%i.lib"& call set KLINKS=%%KLINKS%% --lib "%CONVERSION%\build\clib\%%i.lib"
 if exist c-libraries\%NAME%\inputs.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\inputs.txt") do call set CINPUTS=%%CINPUTS%% "%FACTORIO%\libraries\%%i"
 if exist c-libraries\%NAME% set CMODE=--c-sources --overrides c-libraries\%NAME%
+rem (a C++ library the game converts with its own code: cxx-libraries\NAME, above)
+set CXX=
+if exist cxx-libraries\%NAME% set CXX=cxx-libraries\%NAME%
 rem (the library's sources: its directory, or the files its sources.txt names, stb_image's two headers)
 set CSOURCES=%FACTORIO%\libraries\%CDIR%
 if exist c-libraries\%NAME%\sources.txt set CSOURCES=
 if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%CDIR%\%%i"
+rem (a C++ library's: its directory, for the headers, and the files its sources.txt names, .cc ones,
+rem which the conversion's --ext does not take from the directory)
+if defined CXX if exist %CXX%\sources.txt for /f "usebackq eol=# delims=" %%i in ("%CXX%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%CDIR%\%%i"
 rem (less the files its exclude.txt names, as the game's build leaves them out: vorbis's barkmel.c, a program)
 set CEXCLUDE=
 if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%CDIR%\%%i"
@@ -119,7 +135,20 @@ if /i not "%CIMPL:~-4%"==".cpp" goto :implementationCompiled
 "%CLANGCL%" %LIBFLAGS% /c /I"%CONVERSION%\libraries" %CLINC% /Fo%OUT%\implementation.obj %CIMPL% > %OUT%\implementation-build.txt 2>&1 || (type %OUT%\implementation-build.txt& exit /b 1)
 set CIMPL=%OUT%\implementation.obj
 :implementationCompiled
-"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% %CIMPL% %CSRCS% %CLIBLINK% %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
+rem (a C++ library's C files, cxx-libraries\NAME\c-sources.txt: compiled as C, without the library's C++
+rem flags, and linked into the C++ build alone)
+set CXXCOBJS=
+if not defined CXX goto :cxxCSourcesCompiled
+if not exist %CXX%\c-sources.txt goto :cxxCSourcesCompiled
+set CXXCSRCS=
+for /f "usebackq eol=# delims=" %%i in ("%CXX%\c-sources.txt") do call set CXXCSRCS=%%CXXCSRCS%% "%FACTORIO%\libraries\%%i"& call set CXXCOBJS=%%CXXCOBJS%% "%OUT%\cxxobj\%%~ni.obj"
+set CXXCFLAGS=%LIBFLAGS:/EHsc=%
+set CXXCFLAGS=%CXXCFLAGS:/std:c++20=%
+set CXXCFLAGS=%CXXCFLAGS:/std:c++17=%
+mkdir %OUT%\cxxobj
+"%CLANGCL%" %CXXCFLAGS% /c /Fo%OUT%\cxxobj\ %CXXCSRCS% > %OUT%\cxxobj-build.txt 2>&1 || (type %OUT%\cxxobj-build.txt& exit /b 1)
+:cxxCSourcesCompiled
+"%CLANGCL%" %FLAGS% /I"%CONVERSION%\libraries" %CLINC% -fuse-ld=lld /Fo%OUT%\ /Fe%OUT%\c.exe %DRIVER% %CIMPL% %CSRCS% %CXXCOBJS% %CLIBLINK% %CLINKS% > %OUT%\c-build.txt 2>&1 || (type %OUT%\c-build.txt& exit /b 1)
 rem (the C files both builds compile, as the objects the kpp build links)
 if not defined CSRCS goto :cSourcesCompiled
 mkdir %OUT%\cobj
@@ -132,8 +161,22 @@ rem for the game, and the driver with --convert-library, which writes its uses q
 rem the library is compiled as the library NAME (--library-root), the driver as the program.
 copy /y %DRIVER% %OUT%\driver\ > nul
 if exist c-libraries\%NAME%\interface.txt goto :scoped
+if defined CXX goto :cxx
 %KPP% --no-std --quiet %CMODE% --convert %OUT%\converted --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% %CEXCLUDE% %CINPUTS% > %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 %KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+goto :run
+:cxx
+rem (a C++ library the game converts with its own code: the driver and the library's files converted
+rem together as convert.cmd converts the game, below FACTORIO, with its overrides and the scoped libraries
+rem uses.txt names, each converted on its own first, written qualified; the conversion compiled with
+rem --this-pointer, as convert.cmd's passes compile it before its this pass, and those libraries as
+rem libraries)
+set USED=
+set USEDROOTS=
+type nul > %OUT%\convert.txt
+if exist %CXX%\uses.txt for /f "usebackq eol=# delims=" %%u in ("%CXX%\uses.txt") do call :useLibrary %%u || exit /b 1
+%KPP% --no-std --quiet --overrides overrides %USED% --convert %OUT%\converted --convert-base %FACTORIO% --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet --this-pointer %USEDROOTS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :scoped
 rem (the scoped libraries it uses, c-libraries\NAME\uses.txt, minizip's zlib: each converted on its own
@@ -178,7 +221,15 @@ if errorlevel 1 (
   exit /b 1
 )
 if not "%CEXIT%"=="%KEXIT%" (echo == %NAME%: the same output, but exit %CEXIT% and %KEXIT%& exit /b 1)
-echo == %NAME%: identical, %LINES% lines (exit %CEXIT%)
+rem (and what they write to stderr: the library's messages, open-vcdiff's after the driver's number of its case)
+fc /b %OUT%\c-errors.txt %OUT%\kpp-errors.txt > nul
+if errorlevel 1 (
+  echo == %NAME%: the same output, but what they write to stderr differs: %OUT%\c-errors.txt, %OUT%\kpp-errors.txt
+  fc /lb10 %OUT%\c-errors.txt %OUT%\kpp-errors.txt
+  exit /b 1
+)
+for /f %%n in ('%SystemRoot%\System32\find.exe /c /v "" ^< %OUT%\c-errors.txt') do set ERRLINES=%%n
+echo == %NAME%: identical, %LINES% lines and %ERRLINES% on stderr (exit %CEXIT%)
 exit /b 0
 
 rem One line of harness\NAME.inputs: its files, a data\ pattern's under DATAROOT.
