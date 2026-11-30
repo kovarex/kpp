@@ -6406,6 +6406,14 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
   if (probing || !file || file->isImported || inGenericTemplate() || !t || !t->isKnown() || types.isDependent(t) || depth > 16 || elements.empty())
     return;
   const Ty* c = types.unqualified(types.stripRef(t));
+  if (c->kind == TyKind::Array && c->inner)
+  {
+    // `void* table[2] = {0, nullptr};`: an element is the array's element (an array or class one, where a brace
+    // elision may begin, is no pointer): a literal 0 for a pointer is no pointer, as below.
+    for (Expr* e : elements)
+      noteZeroNull(e, c->inner);
+    return;
+  }
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || impl.isInitializerList(c))
     return;
   ClassDecl* def = impl.classDefinition(c);
@@ -6446,6 +6454,10 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     const Ty* part = parts[i];
     if (!e || !part || !part->isKnown() || types.isDependent(part))
       return;
+    // `Info info = {0, 4};` for a pointer member: the literal 0 is no pointer (design.md 4), the walk's error at the 0
+    // as an initializer's (until 2026-11-30 code generation's alone, which a function with an earlier error, or a
+    // conversion's nullptr pass checking a program code generation does not reach, never said)
+    noteZeroNull(e, part);
     if (lists && e->kind == NodeKind::BraceInitExpr)
     {
       auto* list = static_cast<BraceInitExpr*>(e);
@@ -6533,6 +6545,7 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
     const Ty* part = impl.declaredTypeOf(member, s.pairs.empty() ? nullptr : &s, 0);
     if (!part || !part->isKnown() || types.isDependent(part) || Impl::mentionsUnknown(part))
       continue;
+    noteZeroNull(e, part); // (`.base = 0` for a pointer member, as an element above)
     if (e->kind == NodeKind::BraceInitExpr)
     {
       checkAggregateList(part, static_cast<BraceInitExpr*>(e), depth + 1);
@@ -13169,6 +13182,11 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // `: f(l2)` for a member `const decltype(l1)& f`.
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
           checkClosureConversion(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0), init.args[0] ? init.args[0]->token : f->token);
+        // `: buffer(0)`, `: link{0}` for a pointer member: the literal 0 is no pointer (design.md 4), as in `u8* buffer = 0;`
+        // (until 2026-11-30 code generation said "an integer 0" at the constructor, which a conversion's nullptr pass
+        // could not rewrite, and in its --zero-null-warnings mode made the null pointer without a word)
+        if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
+          noteZeroNull(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0));
         // `problem("bad ", point)` for a member (or base) constructed with a Text (design.md 14).
         if (!init.braced && !init.isPack && l.decl)
         {

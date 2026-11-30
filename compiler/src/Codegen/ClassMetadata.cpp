@@ -1311,6 +1311,13 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       else if (values == 1)
         forEachExpanded(init->args, at, [&](Expr* one)
         {
+          // `: buffer(0)` for a pointer: the literal 0, the walk's error at the 0 (design.md 4), not
+          // a second one here at the constructor (initializeFrom stores the null C++ makes).
+          if ((ft->kind == TyKind::Pointer || ft->kind == TyKind::MemberPointer) && nullPointerConstant(one))
+          {
+            initializeFrom(fieldAddr, ft, one, at);
+            return;
+          }
           // A member initializer is direct-initialization: a class value converts through an
           // explicit conversion operator too (Pair's `second(forward<U2>(second))` with
           // ParsedNoiseExpression's `explicit operator const NoiseExpression*()`).
@@ -3603,9 +3610,9 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       init = list->args[0];
       directList = context == ConversionContext::Direct && init->ty && init->ty->isKnown() && isClass(types.stripRef(init->ty));
     }
-  // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings),
-  // here where the walk does not see it: a brace list's member (`Heap hh = { 0, 0, 0 };`). Reported
-  // at the 0 itself, the null stored as C++ would.
+  // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings):
+  // a brace list's member (`Heap hh = { 0, 0, 0 };`), which the walk reports too since 2026-11-30
+  // (said once: firstZeroNull). Reported at the 0 itself, the null stored as C++ would.
   if (init && t->kind == TyKind::Pointer && nullPointerConstant(init))
   {
     zeroIsNoPointer(init);
