@@ -76,6 +76,10 @@
 
     // Whether an object of type t is or holds (as a base or a member, at any depth) a `wanted`.
     bool holdsClass(const Ty* t, const Ty* wanted, Node* at);
+    // The layouts the front end's constants took from its port of this one (Resolver/ByteLayout.cpp: a template
+    // argument's sizeof, an array's length, an if constexpr), checked against those this build laid out: a
+    // difference is an error at the class, never a constant silently other than the program's layout.
+    void checkFrontLayouts();
     // The [[no_unique_address]] members of an instance of c that take no storage (buildStruct).
     std::unordered_set<Decl*> overlappingMembers(ClassDecl* c, const Ty* key, const TemplateArgs& args, const std::vector<const Ty*>& baseKeys, Node* at);
 

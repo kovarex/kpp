@@ -1697,6 +1697,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   emitLevels();
+  e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
   publishClassLayouts(sh, global);
   e.finishAssertRuntime();
   e.finishThreadExitRuntime();

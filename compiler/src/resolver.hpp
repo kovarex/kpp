@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -357,6 +358,9 @@ public:
   // The target's C++ ABI is MSVC's (the windows target, not windows-gnu): a pointer to a data member
   // is 4 bytes there (constSizeOf, as the code generator lays it out), 8 in Itanium's.
   void setMsvcAbi(bool msvc);
+  // The target is Windows (windows-gnu too): a class's bit fields are laid out by MSVC's rules where the front end lays
+  // classes out for its constants (as the code generator does), SysV's elsewhere.
+  void setWindowsTarget(bool windows);
   // A conversion's resolve (kpp --convert): both branches of an `if constexpr` in a function that is no
   // template are walked, as C++ checks them (the converter rewrites both); a build walks the taken one.
   void setConverting(bool converting);
@@ -401,6 +405,16 @@ public:
     std::string instance;
   };
   std::vector<LayoutStaticAssert> layoutStaticAsserts();
+  // The layouts constants the front end evaluated took from its own port of the code generator's (a template argument's
+  // sizeof, an array's length, an if constexpr): each class's or closure's size and alignment, and each data member's
+  // offset an offsetof took. The code generator checks them against its layouts (a difference is a compiler error, never
+  // a silent one); taking them clears them, as does a compile server's next walk.
+  struct FrontLayouts
+  {
+    std::vector<std::tuple<const Ty*, int64_t, int64_t>> sizes;      // a type, its size and alignment
+    std::vector<std::tuple<const Ty*, const Decl*, int64_t>> offsets; // a class, its data member and its offset
+  };
+  FrontLayouts takeFrontLayouts();
   // What a failing static_assert says after "static assertion failed": its message, else its condition as written
   // (`sizeof(Big) <= 128`), and a comparison's operand values as a failing check prints them (` (144 <= 128)`), each
   // operand's value from value. No values when an operand is a literal on both sides or a value is no number.

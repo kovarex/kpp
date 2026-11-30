@@ -715,6 +715,21 @@ bool GlobalScope::isDebug() const { return impl->debug; }
 
 void GlobalScope::setMsvcAbi(bool msvc) { impl->msvcAbi = msvc; }
 
+void GlobalScope::setWindowsTarget(bool windows) { impl->windowsTarget = windows; }
+
+GlobalScope::FrontLayouts GlobalScope::takeFrontLayouts()
+{
+  FrontLayouts out;
+  std::lock_guard lock(impl->frontLayoutsMutex);
+  for (const auto& [t, layout] : impl->frontLayouts)
+    out.sizes.emplace_back(t, layout.first, layout.second);
+  for (const auto& [key, offset] : impl->frontOffsets)
+    out.offsets.emplace_back(key.first, key.second, offset);
+  impl->frontLayouts.clear();
+  impl->frontOffsets.clear();
+  return out;
+}
+
 void GlobalScope::setLP64(bool lp64, bool wcharUnsigned)
 {
   impl->cLong64 = lp64;
@@ -2520,6 +2535,12 @@ void GlobalScope::beginRewalk()
   {
     std::lock_guard lock(membersOutsideMutex);
     membersOutsideSink = &impl->membersReadOutside;
+  }
+  {
+    // (what the last build's constants took: a type it named may be gone, and another at its address)
+    std::lock_guard lock(impl->frontLayoutsMutex);
+    impl->frontLayouts.clear();
+    impl->frontOffsets.clear();
   }
   {
     std::lock_guard made(impl->rewalkMadeMutex);

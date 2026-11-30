@@ -4730,8 +4730,20 @@ as the emitted code does, and never takes the erroring path.
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
   one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error. Until the layout file
-  exists the checker's sizes (resolver.cpp, constSizeOf and constAlignOf, for template arguments
-  like `AlignedBytes<sizeof(T), alignof(T)>`) mirror these rules.
+  exists the front end ports the code generator's layout for the constants it evaluates (template
+  arguments like `AlignedBytes<sizeof(T), alignof(T)>`, array lengths, `if constexpr`, requires clauses):
+  Resolver/ByteLayout.cpp, rule for rule Codegen/Layout.cpp's buildStruct, alignPadding and fieldsSize
+  (the vtable pointer, polymorphic bases first, empty bases and [[no_unique_address]] members without
+  storage, bit fields by MSVC's or SysV's rules, #pragma pack, alignas, `when` members, MSVC's push back
+  after a vtable pointer) and a closure's fields from its captures in the code generator's order
+  (closureSlots). A static_assert or a constexpr variable that needs a layout stays the code
+  generator's, with its own. The code generator checks every layout a constant took against its own
+  and reports a difference as a compiler bug at the class (Emitter::checkFrontLayouts), so the two
+  copies of these rules never differ silently: a change to one is made in the other. (2026-11-30;
+  until then the checker had a model of its own with no vtable pointer, a byte for every empty base
+  and [[no_unique_address]] member, a bit field's whole type, every `when` member and no closure:
+  `Holder<sizeof(Virtual)>` had 4 bytes for the program's 16, silently. Spec
+  classes/size_of_a_class_in_a_template_argument_is_its_layout.)
 - Constant data: a constexpr global or static member whose value evaluates is emitted as constant
   data (its value lowered to an LLVM constant) instead of by a startup function.
 - A cache of (declaration, arguments) to value, thread-safe like the instantiation records, so

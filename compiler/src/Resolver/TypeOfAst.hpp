@@ -272,6 +272,17 @@
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
   // GlobalScope::closureValueParts.
   std::optional<std::vector<GlobalScope::ClosurePart>> closureValueParts(const Ty* lambdaTy);
+  // A closure's slots, its fields as the code generator lays them out in its order (Codegen/Lambdas.cpp, captureList):
+  // the explicit captures, then the default ones in the order its body names them, a pack's elements in the pack's place,
+  // `this` last. Each is by value, of its type (with an init-capture's initializer), or by reference, a pointer (type
+  // null). Null where one of them is not known here. closureValueParts is those by value; constClosureLayout their layout.
+  struct ClosureSlot
+  {
+    const Ty* type;
+    Expr* init;
+    bool byRef;
+  };
+  std::optional<std::vector<ClosureSlot>> closureSlots(const Ty* lambdaTy);
   // The closure type t is, or holds as elements of an array, when its lambda has a lambda-capture
   // (`[=]` with nothing to take counts, [expr.prim.lambda.closure] 13: no default constructor, a
   // deleted copy assignment); null otherwise.

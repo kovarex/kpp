@@ -1347,7 +1347,7 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
   if (const ConstHooks* h = constHooks(); h && h->layout)
     return h->layout(t, false); // the code generator's layout, the exact one
   t = types.unqualified(t);
-  if (t->kind == TyKind::Class && exactLayoutOnly)
+  if ((t->kind == TyKind::Class || (t->kind == TyKind::Lambda && t->decl)) && exactLayoutOnly)
   {
     layoutNeeded = true;
     return std::nullopt;
@@ -1381,100 +1381,19 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
         return constSizeOf(u, depth + 1);
       return 4; // default: int-sized
     }
+    case TyKind::Lambda:
+      if (!t->decl)
+        return 8;
+      [[fallthrough]];
     case TyKind::Class:
     {
-      bool keep = constEvaluating() > 0; // (the evaluation's record: constClassSizes)
-      if (keep)
-        if (auto known = constClassSizes().find(t); known != constClassSizes().end())
-          return known->second;
-      Decl* def = t->decl;
-      if (def && !def->ownScope)
-      {
-        Entry e{def, nullptr};
-        if (Scope* s = scopeOfEntry(e, 0))
-          def = s->owner;
-      }
-      if (!def || def->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(def)->isDefinition)
+      // The code generator's layout, ported (byteLayoutOf); the code generator checks it against its own.
+      ByteLayoutScope scope;
+      std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
+      if (!l)
         return std::nullopt;
-      auto* cls = static_cast<ClassDecl*>(def);
-      Subst subst = substFor(t);
-      const Subst* sp = subst.empty() ? nullptr : &subst;
-      bool isUnion = cls->keyword == Kw::union_;
-      int64_t size = 0, align = 1;
-      // Base classes contribute their fields before own members.
-      if (!isUnion)
-        for (const ClassDecl::Base& b : cls->bases)
-        {
-          DeclContext dc;
-          declContextFor(cls, dc);
-          TypeContext ctx2{dc.scope, &dc.params, sp, cls->file ? cls->file->tokens : nullptr,
-                          cls->file ? cls->file->text : std::string_view()};
-          // (a fresh depth for the conversion of a base's or a member's type: the layout's own nesting is no type's, and a
-          // class 22 levels into another's layout (FString in Unreal's TTuple<FString, FConfigSection>) had its allocator's
-          // base past convertType's 40 levels, unknown, so no size: "the requires clause of RelocateConstructItems cannot be
-          // evaluated", for `sizeof(T) > 0`)
-          for (const Ty* bt : baseInstances(b.type, ctx2, 0)) // (a pack of bases: each element)
-          {
-            if (!bt || !bt->isKnown() || types.isDependent(bt))
-              return std::nullopt;
-            auto bs = constSizeOf(bt, depth + 1);
-            auto ba = constAlignOf(bt, depth + 1);
-            if (!bs || !ba) return std::nullopt;
-            size = (size + *ba - 1) / *ba * *ba + *bs;
-            align = std::max(align, *ba);
-          }
-        }
-      for (Decl* m : membersRead(cls))
-      {
-        const Ty* ft = nullptr;
-        if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
-          ft = declaredTypeOf(m, sp, 0);
-        else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() &&
-                 static_cast<ClassDecl*>(m)->isDefinition)
-          // (an anonymous union of a class template's instance: with the instance's arguments, its `T value` a T;
-          // until 2026-11-22 dependent, so the size was none where the walk had not made it already: Unreal's
-          // TOptional<FText> in a requires clause, "the requires clause of DestructItems cannot be evaluated")
-          ft = sp ? substitute(selfType(m), *sp, 0) : types.classType(m, {});
-        else
-          continue;
-        if (!ft || !ft->isKnown() || types.isDependent(ft))
-          return std::nullopt;
-        // An alternative of an `inline(N)` typed union larger than N: its address (design.md 8.5).
-        if (ClassDecl* u = isUnion && m->kind == NodeKind::VariableDecl ? typedUnionOfAlternative(m) : nullptr; u && u->inlineLimit)
-        {
-          std::optional<bool> boxed = constBoxedAlternative(u, ft, sp, depth + 1);
-          if (!boxed)
-            return std::nullopt;
-          if (*boxed)
-            ft = types.pointer(ft);
-        }
-        auto fs = constSizeOf(ft, depth + 1);
-        auto fa = constAlignOf(ft, depth + 1);
-        if (!fs || !fa) return std::nullopt;
-        if (m->kind == NodeKind::VariableDecl) // `alignas(8) unsigned char raw[4];`
-        {
-          auto own = constDeclaredAlign(cls, static_cast<VariableDecl*>(m)->alignment, sp, depth);
-          if (!own) return std::nullopt;
-          fa = std::max(*fa, *own);
-        }
-        if (isUnion)
-        {
-          size = std::max(size, *fs);
-          align = std::max(align, *fa);
-        }
-        else
-        {
-          size = (size + *fa - 1) / *fa * *fa + *fs;
-          align = std::max(align, *fa);
-        }
-      }
-      auto declared = constDeclaredAlign(cls, cls->alignment, sp, depth); // `struct alignas(16) Wide`
-      if (!declared) return std::nullopt;
-      align = std::max(align, *declared);
-      size = (size + align - 1) / align * align;
-      if (keep)
-        constClassSizes().emplace(t, std::max<int64_t>(size, 1));
-      return std::max<int64_t>(size, 1);
+      noteFrontLayout(t, l->size, l->align);
+      return l->size;
     }
     case TyKind::Vector:
     {
@@ -1495,79 +1414,22 @@ auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<in
   t = types.unqualified(t);
   if (t->kind == TyKind::Array)
     return constAlignOf(t->inner, depth + 1);
-  if (t->kind == TyKind::Class && exactLayoutOnly)
+  if ((t->kind == TyKind::Class || (t->kind == TyKind::Lambda && t->decl)) && exactLayoutOnly)
   {
-    layoutNeeded = true; // only the code generator's layout is exact (bit fields, empty bases)
+    layoutNeeded = true; // (a static_assert's or a constexpr variable's: the code generator's, with its own layout)
     return std::nullopt;
   }
-  if (t->kind == TyKind::Class)
+  if (t->kind == TyKind::Class || (t->kind == TyKind::Lambda && t->decl))
   {
-    bool keep = constEvaluating() > 0; // (the evaluation's record: constClassAligns)
-    if (keep)
-      if (auto known = constClassAligns().find(t); known != constClassAligns().end())
-        return known->second;
-    Decl* def = t->decl;
-    if (def && !def->ownScope)
-    {
-      Entry e{def, nullptr};
-      if (Scope* s = scopeOfEntry(e, 0))
-        def = s->owner;
-    }
-    if (!def || def->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(def)->isDefinition)
+    ByteLayoutScope scope;
+    std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
+    if (!l)
       return std::nullopt;
-    auto* cls = static_cast<ClassDecl*>(def);
-    Subst subst = substFor(t);
-    const Subst* sp = subst.empty() ? nullptr : &subst;
-    int64_t align = 1;
-    for (const ClassDecl::Base& b : cls->bases)
-    {
-      DeclContext dc;
-      declContextFor(cls, dc);
-      TypeContext ctx2{dc.scope, &dc.params, sp, cls->file ? cls->file->tokens : nullptr,
-                      cls->file ? cls->file->text : std::string_view()};
-      for (const Ty* bt : baseInstances(b.type, ctx2, 0)) // (a pack of bases: each element; a fresh depth, as constSizeOf's)
-      {
-        if (!bt || !bt->isKnown()) return std::nullopt;
-        auto ba = constAlignOf(bt, depth + 1);
-        if (!ba) return std::nullopt;
-        align = std::max(align, *ba);
-      }
-    }
-    for (Decl* m : membersRead(cls))
-    {
-      const Ty* ft = nullptr;
-      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
-        ft = declaredTypeOf(m, sp, 0);
-      else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() &&
-               static_cast<ClassDecl*>(m)->isDefinition)
-        ft = sp ? substitute(selfType(m), *sp, 0) : types.classType(m, {}); // (as constSizeOf has it)
-      else
-        continue;
-      if (!ft || !ft->isKnown()) return std::nullopt;
-      if (ClassDecl* u = m->kind == NodeKind::VariableDecl ? typedUnionOfAlternative(m) : nullptr; u && u->inlineLimit)
-      {
-        std::optional<bool> boxed = constBoxedAlternative(u, ft, sp, depth + 1); // (its address: design.md 8.5, "inline(N)")
-        if (!boxed)
-          return std::nullopt;
-        if (*boxed)
-          ft = types.pointer(ft);
-      }
-      auto fa = constAlignOf(ft, depth + 1);
-      if (!fa) return std::nullopt;
-      align = std::max(align, *fa);
-      if (m->kind == NodeKind::VariableDecl)
-      {
-        auto own = constDeclaredAlign(cls, static_cast<VariableDecl*>(m)->alignment, sp, depth);
-        if (!own) return std::nullopt;
-        align = std::max(align, *own);
-      }
-    }
-    auto declared = constDeclaredAlign(cls, cls->alignment, sp, depth);
-    if (!declared) return std::nullopt;
-    if (keep)
-      constClassAligns().emplace(t, std::max(align, *declared));
-    return std::max(align, *declared);
+    noteFrontLayout(t, l->size, l->align);
+    return l->align;
   }
+  if (t->kind == TyKind::Lambda)
+    return 8;
   auto s = constSizeOf(t, depth);
   if (!s) return std::nullopt;
   if (t->kind == TyKind::MemberPointer)
@@ -1589,64 +1451,23 @@ auto GlobalScope::Impl::constFieldOffset(const Ty* t, Decl* m, int depth) -> std
     layoutNeeded = true;
     return std::nullopt;
   }
-  Decl* def = t->decl;
-  if (def && !def->ownScope)
-  {
-    Entry e{def, nullptr};
-    if (Scope* s = scopeOfEntry(e, 0))
-      def = s->owner;
-  }
-  if (!def || def->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(def)->isDefinition)
+  // The code generator's layout, ported (byteLayoutOf): a data member's own place, else its place in a base.
+  ByteLayoutScope scope;
+  std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
+  if (!l)
     return std::nullopt;
-  auto* cls = static_cast<ClassDecl*>(def);
-  Subst subst = substFor(t);
-  const Subst* sp = subst.empty() ? nullptr : &subst;
-  bool isUnion = cls->keyword == Kw::union_;
-  int64_t offset = 0;
-  if (!isUnion)
-    for (const ClassDecl::Base& b : cls->bases)
+  for (const auto& [member, offset] : l->members)
+    if (member == m)
     {
-      DeclContext dc;
-      declContextFor(cls, dc);
-      TypeContext ctx2{dc.scope, &dc.params, sp, cls->file ? cls->file->tokens : nullptr, cls->file ? cls->file->text : std::string_view()};
-      for (const Ty* bt : baseInstances(b.type, ctx2, 0)) // (a pack of bases: each element; a fresh depth, as constSizeOf's)
-      {
-        if (!bt || !bt->isKnown() || types.isDependent(bt))
-          return std::nullopt;
-        auto bs = constSizeOf(bt, depth + 1);
-        auto ba = constAlignOf(bt, depth + 1);
-        if (!bs || !ba)
-          return std::nullopt;
-        offset = (offset + *ba - 1) / *ba * *ba;
-        if (std::optional<int64_t> inner = constFieldOffset(bt, m, depth + 1))
-          return offset + *inner;
-        offset += *bs;
-      }
-    }
-  for (Decl* f : membersRead(cls))
-  {
-    if (f->kind != NodeKind::VariableDecl || (f->flags & (DF_Static | DF_Typedef | DF_Friend)))
-      continue; // (an anonymous struct or union member: not walked into here)
-    const Ty* ft = declaredTypeOf(f, sp, depth + 1);
-    if (!ft || !ft->isKnown() || types.isDependent(ft))
-      return std::nullopt;
-    auto fs = constSizeOf(ft, depth + 1);
-    auto fa = constAlignOf(ft, depth + 1);
-    auto own = constDeclaredAlign(cls, static_cast<VariableDecl*>(f)->alignment, sp, depth);
-    if (!fs || !fa || !own)
-      return std::nullopt;
-    int64_t a = std::max(*fa, *own);
-    if (isUnion)
-    {
-      if (f == m)
-        return 0;
-      continue;
-    }
-    offset = (offset + a - 1) / a * a;
-    if (f == m)
+      noteFrontOffset(t, m, offset);
       return offset;
-    offset += *fs;
-  }
+    }
+  for (const auto& [base, offset] : l->bases)
+    if (std::optional<int64_t> inner = constFieldOffset(base, m, depth + 1))
+    {
+      noteFrontOffset(t, m, offset + *inner);
+      return offset + *inner;
+    }
   return std::nullopt;
 }
 

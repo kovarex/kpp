@@ -188,12 +188,12 @@
   // body: cleared with the evaluation, as a compile server's next build may put another body at the
   // same address.
   static std::unordered_map<const Stmt*, VariableDecl*>& constNamedReturns();
-  // The class layouts an evaluation computed (constSizeOf, constAlignOf), by type: a class nested in others' layouts
+  // The class and closure layouts an evaluation computed (byteLayoutOf), by type: a class nested in others' layouts
   // was computed again for each sizeof and alignof of each class around it, three to four times the work with each
   // level of nesting (spec templates/size_of_classes_nested_through_their_sizes_is_computed_once). Begin and end with
-  // the evaluation, as a compile server's next build may put another type at the same address.
-  static std::unordered_map<const Ty*, int64_t>& constClassSizes();
-  static std::unordered_map<const Ty*, int64_t>& constClassAligns();
+  // the evaluation, as a compile server's next build may put another type at the same address; outside one, with the
+  // outermost sizeof, alignof or offsetof (ByteLayoutScope).
+  static std::unordered_map<const Ty*, std::shared_ptr<const ByteLayout>>& byteLayouts();
   template<class Evaluate>
   std::optional<ConstValue> constOutermost(Evaluate&& evaluate, int depth)
   {
@@ -209,8 +209,7 @@
     constAllocations().clear();
     constGlobalValues().clear();
     constNamedReturns().clear();
-    constClassSizes().clear();
-    constClassAligns().clear();
+    byteLayouts().clear();
     constFailedAt() = ConstWhere{};
     std::optional<ConstValue> v;
     {
@@ -232,8 +231,7 @@
     constHeap().clear();
     constAllocations().clear();
     constGlobalValues().clear();
-    constClassSizes().clear();
-    constClassAligns().clear();
+    byteLayouts().clear();
     if (v)
       if (const ConstStorage* escaped = constHeldStorage(*v))
       {

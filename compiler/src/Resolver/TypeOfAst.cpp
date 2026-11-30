@@ -3216,10 +3216,22 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
 
 auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<std::vector<GlobalScope::ClosurePart>>
 {
+  std::optional<std::vector<ClosureSlot>> slots = closureSlots(lambdaTy);
+  if (!slots)
+    return std::nullopt;
+  std::vector<GlobalScope::ClosurePart> out;
+  for (const ClosureSlot& s : *slots)
+    if (!s.byRef)
+      out.push_back({s.type, s.init});
+  return out;
+}
+
+auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::vector<ClosureSlot>>
+{
   LambdaExpr* l = lambdaTy ? lambdaOf(types.unqualified(lambdaTy)) : nullptr;
   if (!l)
     return std::nullopt;
-  std::vector<GlobalScope::ClosurePart> out;
+  std::vector<ClosureSlot> out;
   if (l->captures.empty() && !l->defaultCapture)
     return out;
   // The slots and their types as the code generator's capture list makes them (Codegen/Lambdas.cpp,
@@ -3247,7 +3259,10 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       return;
     bindingsTaken.push_back({d, name});
     if (byRef)
+    {
+      out.push_back({nullptr, nullptr, true});
       return;
+    }
     const Ty* bt = nullptr;
     for (const GlobalScope::BindingUse& b : bindingUses)
       if (!bt && b.object == d && b.name == name && b.type && b.type->isKnown())
@@ -3261,7 +3276,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       known = false;
       return;
     }
-    out.push_back({types.stripRef(bt), nullptr});
+    out.push_back({types.stripRef(bt), nullptr, false});
   };
   auto variable = [&](Decl* d, Expr* init, bool byRef)
   {
@@ -3272,7 +3287,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
     }
     if (!init && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
     {
-      // A parameter pack of the function around: a part per element (typeInInstanceOf).
+      // A parameter pack of the function around: a slot per element (typeInInstanceOf).
       const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr;
       const Ty* pack = s ? declaredTypeOf(d, s, 0) : nullptr;
       if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
@@ -3280,13 +3295,15 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
         known = false;
         return;
       }
-      if (!byRef)
-        for (const Ty* element : pack->args)
-          out.push_back({types.stripRef(element), nullptr});
+      for (const Ty* element : pack->args)
+        out.push_back({byRef ? nullptr : types.stripRef(element), nullptr, byRef});
       return;
     }
     if (byRef)
+    {
+      out.push_back({nullptr, init, true});
       return;
+    }
     const Ty* held = nullptr;
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
       held = types.stripRef(cached);
@@ -3301,8 +3318,9 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       known = false;
       return;
     }
-    out.push_back({held, init});
+    out.push_back({held, init, false});
   };
+  bool thisCaptured = false;
   for (const LambdaCapture& cap : l->captures)
   {
     if (cap.init)
@@ -3311,25 +3329,28 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
         return std::nullopt;
       if (cap.isPack)
       {
-        // `[...w = v * 2]`: a part per element of the pack the pattern expands to.
+        // `[...w = v * 2]`: a slot per element of the pack the pattern expands to.
         const Ty* pack = cap.init->ty ? types.unqualified(cap.init->ty) : nullptr;
         if (!pack || pack->kind != TyKind::Pack)
           pack = declaredTypeOf(cap.decl, nullptr, 0);
         if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
           return std::nullopt;
-        if (!cap.byRef)
-          for (const Ty* element : pack->args)
-          {
-            const Ty* e = types.stripRef(element);
-            out.push_back({e->kind == TyKind::Array ? types.pointer(e->inner) : types.unqualified(e), static_cast<UnaryExpr*>(cap.init)->operand});
-          }
+        for (const Ty* element : pack->args)
+        {
+          const Ty* e = types.stripRef(element);
+          out.push_back({cap.byRef ? nullptr : e->kind == TyKind::Array ? types.pointer(e->inner) : types.unqualified(e),
+                         static_cast<UnaryExpr*>(cap.init)->operand, cap.byRef});
+        }
         continue;
       }
       variable(cap.decl, cap.init, cap.byRef);
       continue;
     }
     if (cap.isThis)
-      continue; // a pointer
+    {
+      thisCaptured = true; // a pointer, the last slot
+      continue;
+    }
     Decl* d = lambdaCaptured(l, cap.symbol, used);
     if (bindingObject(d))
     {
@@ -3342,6 +3363,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
     variable(d, nullptr, cap.byRef);
   }
   if (l->defaultCapture != 0)
+  {
     for (Decl* d : used)
     {
       if (bindingObject(d))
@@ -3356,6 +3378,10 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       variablesTaken.push_back(d);
       variable(d, nullptr, l->defaultCapture == 2);
     }
+    thisCaptured = thisCaptured || usesThis;
+  }
+  if (thisCaptured)
+    out.push_back({nullptr, nullptr, true});
   if (!known)
     return std::nullopt;
   return out;
