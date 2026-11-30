@@ -27,7 +27,10 @@ rem   expand-macros.txt names the headers whose macros the converted code expand
 rem   stay C imports, found in the directories c-libraries\NAME\includes.txt names (below
 rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, parsed with it (zlib.h for
 rem   minizip), and its links.txt the C libraries both builds link (build\clib\NAME.lib: the C zlib for
-rem   minizip, so that the builds differ in minizip alone).
+rem   minizip, so that the builds differ in minizip alone). A scoped library's conversion, with the
+rem   libraries converted for it, goes through convert.cmd's nullptr and unused passes, as a C++
+rem   library's does (:passes): vorbis's floor0_look takes a parameter it does not read, and opus's
+rem   celt_encoder.c compares a pointer with 0.
 rem A C++ library that the game converts with its own code has a directory cxx-libraries\NAME
 rem instead (open-vcdiff, imgui, re2; crc32fast needs none): the driver and the library's sources (the
 rem files its sources.txt names, those of FACTORIO\libraries\NAME the game builds, with that directory's
@@ -187,16 +190,10 @@ set USEDROOTS=
 type nul > %OUT%\convert.txt
 if exist %CXX%\uses.txt for /f "usebackq eol=# delims=" %%u in ("%CXX%\uses.txt") do call :useLibrary %%u || exit /b 1
 %KPP% --no-std --quiet --overrides overrides %USED% --convert %OUT%\converted --convert-base %FACTORIO% --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-rem (convert.cmd's nullptr pass: a build through codegen with --zero-null-warnings, each literal 0 it finds
-rem converting to a pointer written nullptr by fix-null.py, in the conversion and the libraries it uses)
-%KPP% --std ..\..\stdlib --quiet --this-pointer --zero-null-warnings --diagnostic-columns %USEDROOTS% %KSYSLIBS% --emit-llvm %OUT%\zero-null.ll %OUT%\converted > nul 2> %OUT%\zero-null.txt
-if exist %OUT%\zero-null.ll del %OUT%\zero-null.ll
-python -I fix-null.py %OUT%\zero-null.txt %OUT%\converted %OUT%\library || exit /b 1
-rem (convert.cmd's unused pass: a check with --unused-checks, each parameter, local, private field or
-rem capture it finds unused kept by ..\..\tools\unused\fix.py, in the conversion: re2's Round1 and
-rem Round2, Inst::InitNop and the Parse for void take parameters they do not read)
-%KPP% --std ..\..\stdlib --quiet --this-pointer --unused-checks --diagnostic-columns --errors 0 --unresolved 0 %USEDROOTS% %KSYSLIBS% --check %OUT%\converted > nul 2> %OUT%\unused.txt
-python -I ..\..\tools\unused\fix.py %OUT%\converted %OUT%\unused.txt || exit /b 1
+rem (convert.cmd's passes: re2's Round1 and Round2, Inst::InitNop and the Parse for void take parameters they
+rem do not read)
+set PASSARGS=--this-pointer %USEDROOTS% %KSYSLIBS%
+call :passes || exit /b 1
 %KPP% --std ..\..\stdlib --quiet --this-pointer %USEDROOTS% %KSYSLIBS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :scoped
@@ -214,8 +211,21 @@ rem (the hand-written files the library adds, written at their path below Factor
 rem libraries\NAME\: beside its converted ones, which a list of sources puts at NAME\, stb_image's)
 if exist %OUT%\library\libraries\%CDIR% xcopy /s /y /q %OUT%\library\libraries\%CDIR% %OUT%\library\%CDIR%\ >nul
 %KPP% --no-std --quiet --c-sources %USED% --convert-library %NAME% %OUT%\library\%CDIR% --convert %OUT%\converted --ext .cpp,.c %OUT%\driver >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+set PASSARGS=%CINC% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR%
+call :passes || exit /b 1
 %KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
+:passes
+rem (convert.cmd's nullptr pass, a build through codegen with --zero-null-warnings, each literal 0 it finds
+rem converting to a pointer written nullptr by fix-null.py, and its unused pass, a check with --unused-checks,
+rem each parameter, local, private field or capture it finds unused kept by ..\..\tools\unused\fix.py: in
+rem the driver's conversion and in the libraries converted for it, %OUT%\library, compiled with PASSARGS)
+%KPP% --std ..\..\stdlib --quiet --zero-null-warnings --diagnostic-columns %PASSARGS% --emit-llvm %OUT%\zero-null.ll %OUT%\converted > nul 2> %OUT%\zero-null.txt
+if exist %OUT%\zero-null.ll del %OUT%\zero-null.ll
+python -I fix-null.py %OUT%\zero-null.txt %OUT%\converted %OUT%\library || exit /b 1
+%KPP% --std ..\..\stdlib --quiet --unused-checks --diagnostic-columns --errors 0 --unresolved 0 %PASSARGS% --check %OUT%\converted > nul 2> %OUT%\unused.txt
+python -I ..\..\tools\unused\fix.py %OUT% %OUT%\unused.txt || exit /b 1
+goto :eof
 :useLibrary
 rem (its sources as for the library itself: FACTORIO\libraries\NAME, or the files its sources.txt names in
 rem the directory its directory.txt names, converted below that directory's name: imgui's stb_rect_pack.h)
