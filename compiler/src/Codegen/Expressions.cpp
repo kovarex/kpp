@@ -1286,14 +1286,37 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           statementTemps.push_back({slot, t});
         return {slot, t, true};
       }
+      // A scalar beside an SSE vector is given to every lane, as an operator's (vectorLaneOf: a float vector's, where nothing is
+      // lost; interop/sse_vector_conditional_with_a_scalar). An integer vector's would be given to kpp's lanes of int32, not
+      // clang's of int64; MMX's __m64 takes a 64-bit integer's bits, as a conversion does.
+      auto branchValue = [&](Expr* x) -> Value
+      {
+        Value v = rvalue(x);
+        if (t->kind == TyKind::Void)
+          return v;
+        const Ty* vector = types.unqualified(t), *given = v.ty ? types.unqualified(types.stripRef(v.ty)) : nullptr;
+        if (vector->kind != TyKind::Vector || !given || given->kind == TyKind::Vector || vector->count == 1 ||
+            !(given->isArithmetic() || given->kind == TyKind::Enum))
+          return convert(v, t, e, false, ConversionContext::Copy);
+        if (!vector->inner || vector->inner->kind != TyKind::Float)
+        {
+          bool int32Lanes = vector->inner && vector->inner->kind == TyKind::Int && vector->inner->bits == 32 && (vector->count == 4 || vector->count == 8);
+          fail(e, "a conditional of " + types.toString(vector, &symbols) + " and " + types.toString(given, &symbols) +
+                      " is not built: the scalar would be given to every lane of an integer vector" +
+                      (int32Lanes ? ", kpp's " + std::to_string(vector->count) + " of int32 where clang's are " + std::to_string(vector->count / 2) + " of int64"
+                                  : std::string()) +
+                      "; give it a vector of the value (_mm_set1_epi32, _mm_set1_epi64x ...)");
+        }
+        return splatLane(vectorLaneOf(v, x, vector, e), vector, e);
+      };
       size_t temps = statementTemps.size();
       startBlock(tL);
-      Value a = t->kind == TyKind::Void ? rvalue(c->then) : convert(rvalue(c->then), t, e, false, ConversionContext::Copy); // (a branch converts implicitly, [expr.cond] 4)
+      Value a = branchValue(c->then); // (a branch converts implicitly, [expr.cond] 4)
       keepOperandTemps(temps); // `number(isNumber ? strtodouble(String(data, length)) : 0)`: the String exists only when this branch ran
       std::string aEnd = currentBlock;
       emitBranch(jL);
       startBlock(eL);
-      Value b = t->kind == TyKind::Void ? rvalue(c->else_) : convert(rvalue(c->else_), t, e, false, ConversionContext::Copy);
+      Value b = branchValue(c->else_);
       keepOperandTemps(temps);
       std::string bEnd = currentBlock;
       emitBranch(jL);

@@ -580,61 +580,43 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     fn += "  " + result() + " = ptrtoint ptr " + (fk == TyKind::Nullptr ? std::string("null") : v.text) + " to " + toT + "\n";
     return {r, to};
   }
-  // SSE vector to scalar: extract lane 0.
-  // __m128 -> float, __m128d -> double, __m128i -> int32/int64.
-  if (fk == TyKind::Vector && (tk == TyKind::Float || tk == TyKind::Int || tk == TyKind::Char))
-  {
-    if (from->count == 1)
-      oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane, below
-    // If element types differ, bitcast the vector first.
-    const Ty* elemTy = from->inner;
-    if (elemTy && elemTy->kind != tk)
-    {
-      // e.g. <4 x i32> -> double: bitcast <4 x i32> to <2 x double> then extract.
-      // or <4 x float> -> int32: bitcast <4 x float> to <4 x i32> then extract.
-      uint32_t totalBits = from->count * (elemTy->bits ? elemTy->bits : 32);
-      uint32_t newCount = totalBits / to->bits;
-      const Ty* newVec = types.vectorType(to, newCount);
-      std::string t1 = newTemp();
-      fn += "  " + t1 + " = bitcast " + fromT + " " + v.text + " to " + llType(newVec, at) + "\n";
-      fn += "  " + result() + " = extractelement " + llType(newVec, at) + " " + t1 + ", i32 0\n";
-    }
-    else
-    {
-      fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
-    }
-    return {r, to};
-  }
-  // Scalar to SSE vector: splat (broadcast to all lanes).
-  if (tk == TyKind::Vector && (fk == TyKind::Float || fk == TyKind::Int || fk == TyKind::Char || fk == TyKind::Bool))
-  {
-    // MMX's __m64 (one int64) of a 64-bit integer, its bits (oneLaneVectorScalar).
-    if (to->count == 1)
-    {
-      oneLaneVectorScalar(from, to, at);
-      fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
-      return {r, to};
-    }
-    const Ty* elemTy = to->inner;
-    // Convert the scalar to the element type first if needed.
-    Value scalar = (from != elemTy && types.unqualified(from) != types.unqualified(elemTy))
-                    ? convert(v, elemTy, at) : v;
-    std::string t1 = newTemp(), t2 = newTemp();
-    fn += "  " + t1 + " = insertelement " + toT + " undef, " + llType(elemTy, at) + " " + scalar.text + ", i32 0\n";
-    // Shuffle to splat lane 0 to all lanes.
-    std::string mask = "<";
-    for (uint32_t i = 0; i < to->count; ++i)
-      mask += (i ? ", " : "") + std::string("i32 0");
-    mask += ">";
-    fn += "  " + t2 + " = shufflevector " + toT + " " + t1 + ", " + toT + " undef, <" + std::to_string(to->count) + " x i32> " + mask + "\n";
-    return {t2, to};
-  }
-  // Vector to vector bitcast (same total size, different element types).
+  // An SSE vector converts to a vector of its size, by its bits (clang's lax vector conversion, and its cast), to none of
+  // another size, and to or from no scalar, implicitly or by a cast, as clang has it ("cannot initialize a variable of type
+  // 'float' with an lvalue of type '__m128'", "C-style cast from '__m128' to 'float' is not allowed"): a scalar given to every
+  // lane is an operator's (vectorArithmetic) or a conditional's, and MMX's __m64 and a 64-bit integer convert by their bits
+  // (oneLaneVectorScalar). Until 2026-11-30 a vector converted to its lowest lane and a scalar to every lane, implicitly
+  // too, so `c ? 2.0f : v` (typed float) gave v's lowest lane in every lane (interop/sse_vector_and_a_scalar_converted_is_error).
   if (fk == TyKind::Vector && tk == TyKind::Vector)
   {
+    if (sizeOf(from, at) != sizeOf(to, at))
+      fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) +
+                   ", a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, "
+                   "_mm256_castps256_ps128 ...)");
     fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
     return {r, to};
   }
+  if (fk == TyKind::Vector && from->count == 1)
+  {
+    oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane
+    fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
+    return {r, to};
+  }
+  if (tk == TyKind::Vector && to->count == 1)
+  {
+    oneLaneVectorScalar(from, to, at); // MMX's __m64 of a 64-bit integer, its bits
+    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    return {r, to};
+  }
+  auto number = [](TyKind k) { return k == TyKind::Float || k == TyKind::Int || k == TyKind::Char; };
+  if (fk == TyKind::Vector)
+    fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + ", nor by a cast (clang refuses both)" +
+                 (tk == TyKind::Bool ? ": an intrinsic tests its lanes (_mm_movemask_ps, _mm_testz_si128 ...)"
+                  : number(tk)       ? ": an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...)"
+                                     : ""));
+  if (tk == TyKind::Vector)
+    fail(at, "a value of type " + types.toString(from, &symbols) + " does not convert to a vector (" + types.toString(to, &symbols) + "), nor by a cast (clang refuses both)" +
+                 (number(fk) || fk == TyKind::Bool ? ": _mm_set1_ps and the like give every lane a value, a brace list (`" + types.toString(to, &symbols) + "{x}`) the lowest lane"
+                                                   : ""));
   unsupported(at, "a conversion from " + types.toString(from, &symbols) + " to " + types.toString(to, &symbols));
 }
 

@@ -1,0 +1,44 @@
+// spec: a conditional of an SSE vector and a scalar is the vector, the scalar given to every lane, as clang's GCC vectors have it: on either side, a constant the lane holds exactly or a variable whose every value is a lane (sse_vector_operators_lane_by_lane's rule), in a template's instance too; `auto` takes the vector
+// found comparing kpp's vector conversions with clang's: `c ? 2.0f : v` was a float (the then branch's type), so v was its lowest lane, given to every lane where a vector was wanted: 1 1 1 1 for 1 2 4 8, a silent wrong answer; the expected output is clang's for the same program in C++
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m128d v)
+{
+  f64 lanes[2] = {};
+  _mm_storeu_pd(lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+template<typename T>
+T orOne(bool c, T v) { return c ? v : 1; }
+
+int main(i32 argc, char**)
+{
+  bool yes = argc > 0, no = argc > 5;
+  __m128 a = {1.0f, 2.0f, 4.0f, 8.0f};
+  f32 s = 0.5f;
+  print(no ? 2.0f : a);
+  print(yes ? 2.0f : a);
+  print(yes ? a : 3.0f);
+  print(no ? a : 3.0f);
+  print(no ? a : s);
+  print(no ? -1 : a);
+  print(no ? a : 0.25);
+  __m128d d = {1.5, -2.0};
+  i32 k = 7;
+  print(no ? d : k);
+  print(yes ? s : d);
+  print(orOne(no, a));
+  print(orOne(no, d));
+  auto r = no ? 2.0f : a;
+  std::println(sizeof(r));
+  return 0;
+}

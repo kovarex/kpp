@@ -1885,7 +1885,15 @@ answer. An integer vector's other operators, and any with a scalar, are errors: 
 clang's 2 of int64, so `i + j` and `i & 1` would work on other lanes than clang's, and MSVC has no operators on vectors;
 an intrinsic names its lanes (interop/sse_integer_vector_arithmetic_is_error). So are a comparison (clang's is a vector
 of masks, not built), two vector types (clang reads the right one's bits as the left one's lanes), a float vector's
-`% & | ^ << >> ~`, and `++` and `--` (interop/sse_vector_operator_not_built_is_error).
+`% & | ^ << >> ~`, and `++` and `--` (interop/sse_vector_operator_not_built_is_error). A conditional of an SSE
+vector and a scalar is the vector, the scalar given to every lane as an operator's is
+(interop/sse_vector_conditional_with_a_scalar; it was the then branch's type, so `c ? 2.0f : v` was v's lowest lane in
+every lane, a silent wrong answer), and a scalar beside an integer vector is an error. A vector converts to a vector of
+its size by its bits (clang's lax vector conversion, and its cast), to none of another size, and to or from no scalar,
+implicitly or by a cast, as clang has it: an intrinsic gives the lowest lane (`_mm_cvtss_f32`) or a value in every lane
+(`_mm_set1_ps`), and MMX's `__m64` and a 64-bit integer convert by their bits
+(interop/sse_vector_and_a_scalar_converted_is_error; until 2026-11-30 a vector converted to its lowest lane and a scalar
+to every lane, implicitly too).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time

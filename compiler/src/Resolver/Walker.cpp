@@ -14449,6 +14449,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // Two arithmetic or unscoped enumeration operands of two types: the usual arithmetic
       // conversions ([expr.cond]/7.2): `c ? U200 : 0.1f` is a float, `c ? small : -7` an int.
       auto arithmeticOrEnum = [](const Ty* t) { return t->isArithmetic() || (t->kind == TyKind::Enum && !static_cast<EnumDecl*>(t->decl)->isClass); };
+      // An SSE vector and a scalar: the vector, the scalar given to every lane, as clang's GCC vectors have it (the code
+      // generator refuses a scalar that would lose a value, as an operator's). As the then branch's type, `c ? 2.0f : v` was
+      // a float, v's lowest lane (interop/sse_vector_conditional_with_a_scalar).
+      if (const Ty* ua = types.unqualified(a), *ub = types.unqualified(b);
+          (ua->kind == TyKind::Vector) != (ub->kind == TyKind::Vector) && arithmeticOrEnum(ua->kind == TyKind::Vector ? ub : ua))
+        return record(e, ua->kind == TyKind::Vector ? ua : ub);
       if (arithmeticOrEnum(a) && arithmeticOrEnum(b) && types.unqualified(a) != types.unqualified(b))
         return record(e, arithmetic(operandType(c->then, a), operandType(c->else_, b))); // (`no ? u3 : -1`: an int, u3 a bit-field)
       // `on ? "true" : "false"`, `c ? buffer : fallback`, `c ? derived : base`: arrays decay to
