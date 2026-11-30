@@ -329,7 +329,7 @@ struct SourceConfiguration::Impl
   // switches): the configured text, the branches it leaves out blank.
   std::string interfaceConfigured(size_t i)
   {
-    return preprocessText(texts[i], [&](const std::string& name) -> const Preprocessed*
+    return preprocessText(texts[i], [&](const std::string& name, const MacroTable&, const std::set<std::string>&) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
@@ -355,40 +355,77 @@ struct SourceConfiguration::Impl
     return SIZE_MAX;
   }
 
-  const Preprocessed* of(size_t i)
+  // (C: the input whose macros a header's includers give it first, includer-headers.txt, or SIZE_MAX)
+  size_t providerOf(size_t i) const
+  {
+    if (!cBuild)
+      return SIZE_MAX;
+    auto ih = cIncluderHeaders.find(paths[i].filename().string());
+    if (ih == cIncluderHeaders.end())
+      return SIZE_MAX;
+    size_t provider = SIZE_MAX;
+    for (size_t k = 0; k < paths.size(); ++k)
+      if (paths[k].filename().string() == ih->second)
+        provider = k;
+    return provider;
+  }
+
+  // File i preprocessed, once; includerTable, when its includer `includer` is preprocessing an #include of it: the
+  // macros there, and which of them a system header gave.
+  const Preprocessed* of(size_t i, size_t includer = SIZE_MAX, const MacroTable* includerTable = nullptr,
+                         const std::set<std::string>* includerSystem = nullptr)
   {
     if (state[i] == 2)
       return results[i].get();
     if (state[i] == 1)
       return nullptr;
+    // (C: a header its includers give a provider's macros first, includer-headers.txt: configured with them. A
+    // provider that includes the header itself gives the macros it has where it includes it (curl's curl_setup.h,
+    // which includes the configuration, defines its own macros and then includes curl_setup_once.h, which tests
+    // them; opus's SigProc_FIX.h, which defines its macros before including Inlines.h): the header is preprocessed
+    // there, the provider going on with what the header leaves defined. Any other provider gives what it leaves
+    // defined, preprocessed first.)
+    size_t provider = cBuild && cIncluderHeaders.count(paths[i].filename().string()) ? providerOf(i) : SIZE_MAX;
+    if (provider != SIZE_MAX && provider != i && state[provider] == 0)
+    {
+      of(provider);
+      if (state[i] == 2)
+        return results[i].get();
+    }
     state[i] = 1;
-    // (C: a header its includers give a provider's macros first, includer-headers.txt: configured
-    // with them.)
     MacroTable withProvider;
+    std::set<std::string> providerSystem;
     const MacroTable* base = cBuild ? &cDefines : nullptr;
+    const std::set<std::string>* baseSystem = nullptr;
     if (cBuild)
       if (auto ih = cIncluderHeaders.find(paths[i].filename().string()); ih != cIncluderHeaders.end())
       {
-        size_t provider = SIZE_MAX;
-        for (size_t k = 0; k < paths.size(); ++k)
-          if (paths[k].filename().string() == ih->second)
-            provider = k;
-        const Preprocessed* p = provider == SIZE_MAX ? nullptr : of(provider);
-        if (!p)
-          fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(), ih->second.c_str());
-        else
+        if (provider != SIZE_MAX && provider == includer && includerTable)
+        {
+          withProvider = *includerTable;
+          base = &withProvider;
+          baseSystem = includerSystem;
+        }
+        else if (const Preprocessed* p = provider == SIZE_MAX || state[provider] != 2 ? nullptr : results[provider].get())
         {
           withProvider = cDefines;
           for (const auto& [name, body] : p->defined)
             withProvider[name] = body;
           base = &withProvider;
+          providerSystem = p->systemDefined;
+          baseSystem = &providerSystem;
         }
+        else if (provider == SIZE_MAX)
+          fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(), ih->second.c_str());
+        else
+          fprintf(stderr, "convert: %s is included, inside its includer header %s (includer-headers.txt), by %s, before %s gives it its macros\n",
+                  paths[i].string().c_str(), ih->second.c_str(), includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), ih->second.c_str());
       }
-    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name) -> const Preprocessed*
+    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
-      return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, base, cBuild, systemHeaders()));
+      return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
+    }, &defines, base, cBuild, systemHeaders(), baseSystem));
     results[i] = std::move(result);
     state[i] = 2;
     return results[i].get();

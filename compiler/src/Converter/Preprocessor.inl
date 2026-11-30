@@ -64,6 +64,7 @@
     std::vector<std::pair<uint32_t, std::string>> systemErrors; // C: the #include lines of system headers the converter does not know so (SystemHeaders)
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
+    std::set<std::string> systemDefined;                 // C: those of `defined` whose value a system header gave (SystemHeaders)
     std::vector<Blank> blanked;
   };
 
@@ -82,7 +83,9 @@
   // Walks a file's preprocessor lines under the configuration: `#if` and its relatives choose the
   // lines that stay, an active `#define` or `#undef` changes what later lines see, and an active
   // `#include` of a converted file adds what that file leaves defined (`included` gives it, or null
-  // for any other header). A `#ifndef X` followed by `#define X` is an include guard, not a test.
+  // for any other header; it is told the macros as they stand there, and which of them a system header gave, for a
+  // header its includer configures where it includes it: SourceConfiguration's `of`). A `#ifndef X` followed by
+  // `#define X` is an include guard, not a test.
   // `known`: the names the converted files define anywhere, which no TODO calls unexpected.
   // `c`: a C library's file (--c-sources), where `#include <math.h>` defines its constants
   // (mathHeaderConstants) and only a `#define X` of nothing, of 1 or of (1) makes its `#ifndef X` (or an `#if`
@@ -90,15 +93,20 @@
   // of a value (`#ifndef M_PI` `#define M_PI (3.1415926536f)`) is a fallback, which the C build takes
   // where no header it reads defines the name first, so its test stays a test (convertToKpp's error
   // unless undefined.txt lists the name). `system`: the library's system headers (C: overrides/system-macros-PLATFORM.txt),
-  // whose #include defines what the header defines in its C build, and which answer __has_include.
-  Preprocessed preprocessText(std::string_view text, const std::function<const Preprocessed*(const std::string&)>& included,
-                              const std::set<std::string>* known = nullptr, const MacroTable* base = nullptr, bool c = false,
-                              const SystemHeaders* system = nullptr)
+  // whose #include defines what the header defines in its C build, and which answer __has_include. `baseSystem`: the
+  // names of `base` whose value a system header gave (base being the macros where an includer includes the file).
+  using IncludedHeader = std::function<const Preprocessed*(const std::string&, const MacroTable&, const std::set<std::string>&)>;
+  Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
+                              const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
+                              const std::set<std::string>* baseSystem = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
     const MacroTable& baseDefines = base ? *base : buildDefines(); // (C sources: cLibraryDefines)
     MacroTable table = baseDefines;
+    // (C: the names whose value in table a system header gave, not a #define of the library's: a system header whose
+    // macros depend on such a name has the value the C build has there too, the header's own or another's.)
+    std::set<std::string> systemDefined = baseSystem ? *baseSystem : std::set<std::string>();
     auto blank = [&](size_t from, size_t to)
     {
       for (size_t i = from; i < to && i < out.configured.size(); ++i)
@@ -416,6 +424,7 @@
           // A function-like macro's entry has its parameters, for an #if that uses it (`#define
           // __has_feature(x) 0`, `#if __has_feature(memory_sanitizer)`: re2's sparse_array.h).
           table[name] = functionLike ? functionMacroEntry(rest.substr(e + 1, close - e - 1), body) : body;
+          systemDefined.erase(name);
           out.undefined.erase(name);
           bool guard = !c || (!functionLike && (body.empty() || body == "1" || (pendingHoldsRest && body == "(1)")));
           if (guard && name == pendingGuard && pendingNote != SIZE_MAX && pendingNote < out.notes.size())
@@ -428,6 +437,7 @@
       else if (word == "undef")
       {
         std::string sym = firstWord(rest);
+        systemDefined.erase(sym);
         if (table.erase(sym))
           out.undefined.insert(sym);
       }
@@ -438,12 +448,21 @@
         if (close != std::string::npos)
         {
           std::string name = rest.substr(open + 1, close - open - 1);
-          if (const Preprocessed* header = included(name))
+          if (const Preprocessed* header = included(name, table, systemDefined))
           {
             for (const auto& [name, body] : header->defined)
+            {
               table[name] = body;
+              if (header->systemDefined.count(name))
+                systemDefined.insert(name);
+              else
+                systemDefined.erase(name);
+            }
             for (const std::string& name : header->undefined)
+            {
               table.erase(name);
+              systemDefined.erase(name);
+            }
           }
           else
           {
@@ -451,7 +470,10 @@
             // does not find is an error: the build takes no branch that includes it; so is one that does not compile
             // alone, whose macros the converter does not know. So is one whose macros depend on a macro of the
             // library's that is not here as the build's flags leave it, where they were made: the header's #if
-            // lines test it, and the value the library gives it changes what the header defines.)
+            // lines test it, and the value the library gives it changes what the header defines. One a system
+            // header gave is no value of the library's: the C build has it there too, and its header defined it
+            // so (curl's tftp.c includes <arpa/inet.h> after <netinet/in.h>, whose INADDR_LOOPBACK, defined
+            // `#ifndef INADDR_LOOPBACK`, socketpair.c defines too, after its includes).)
             std::string spelled = rest.substr(open, close - open + 1);
             if (system && system->missing.count(name))
               out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which the library's C build does not find on this platform (" +
@@ -472,6 +494,8 @@
                 };
                 for (const std::string& dependency : found->second.depends)
                 {
+                  if (systemDefined.count(dependency))
+                    continue;
                   auto here = table.find(dependency);
                   auto built = context.find(dependency);
                   bool defined = here != table.end(), inContext = built != context.end();
@@ -481,13 +505,22 @@
                                                                      shown(table, here) + " here, which changes what the header defines (its #if lines test it)"});
                 }
                 for (const auto& [macro, body] : found->second.macros)
+                {
                   table[macro] = body;
+                  systemDefined.insert(macro);
+                }
                 for (const std::string& macro : found->second.optimization)
+                {
                   table.erase(macro);
+                  systemDefined.erase(macro);
+                }
               }
             if (c && name == "math.h" && (convertPlatform != "windows" || table.count("_USE_MATH_DEFINES")))
               for (const auto& [constant, value] : mathHeaderConstants)
+              {
                 table[constant] = value;
+                systemDefined.insert(constant);
+              }
           }
         }
       }
@@ -496,7 +529,11 @@
       out.dropped.push_back({uint32_t(dropStart), uint32_t(text.size())});
     for (const auto& [name, body] : table)
       if (auto b = baseDefines.find(name); b == baseDefines.end() || b->second != body)
+      {
         out.defined[name] = body;
+        if (systemDefined.count(name))
+          out.systemDefined.insert(name);
+      }
     for (const auto& [name, body] : baseDefines)
       if (!table.count(name))
         out.undefined.insert(name);

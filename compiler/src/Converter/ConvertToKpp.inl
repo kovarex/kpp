@@ -374,10 +374,41 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // ShaderProgram.hpp (the OpenGL renderer's) names the namespace VertexLayout as a type,
   // ItemStackChangeWatcher.hpp assigns an ItemWithQualityID to an ItemID. The includes are read
   // from the text, those in dropped #if branches too, so no header that may be included goes.
+  std::vector<bool> reached(inputs.size(), false);
+  {
+    std::vector<size_t> work;
+    auto reach = [&](size_t k)
+    {
+      if (!reached[k])
+      {
+        reached[k] = true;
+        work.push_back(k);
+      }
+    };
+    for (const auto& [key, k] : inputByPath)
+    {
+      const std::filesystem::path& path = inputs[k].path;
+      std::string ext = path.extension().string();
+      std::string rel = relativeTo(path, roots);
+      bool built = !fileForOtherPlatform(rel) && !filesNotBuilt.count((path.parent_path().filename() / path.filename()).generic_string());
+      if (((ext == ".cpp" || ext == ".cc" || ext == ".c") && built) || forceIncludedHeaders.count(rel))
+        reach(k);
+    }
+    for (const auto& root : roots)
+      if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end()) // a file given alone (Lua/LuaCPPUtilities.hpp)
+        reach(given->second);
+    while (!work.empty())
+    {
+      size_t k = work.back();
+      work.pop_back();
+      for (size_t included : includedInputs[k])
+        reach(included);
+    }
+  }
   // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
-  // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows: none of its #if
-  // lines reach the conversion.)
+  // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows, nor in a header it does not
+  // reach, curl's config-win32.h off Windows: none of their #if lines reach the conversion.)
   convertErrors = 0;
   if (configuration && configuration->impl->cBuild)
   {
@@ -388,7 +419,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     std::map<std::string, std::string> unknown; // name -> where first
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (inputs[k].c && configuration->impl->results[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (inputs[k].c && configuration->impl->results[k] && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
       {
         const Preprocessed& p = *configuration->impl->results[k];
         for (size_t n = 0; n < p.noteNames.size() && n < p.notes.size(); ++n)
@@ -427,10 +458,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // An #if or #elif the evaluator did not read to its end, or whose value it would guess (IfEval::unread: an operand
   // missing, a token it does not know, text after the expression, a macro whose body is no expression; a character
   // constant past '\x7f', a division by 0, a shift past 63): its branch would be a guess, which C's preprocessor does
-  // not make, so it is an error, in C and C++ alike. (Not in a file this platform's build leaves out, as above.)
+  // not make, so it is an error, in C and C++ alike. (Not in a file this platform's build leaves out or does not
+  // reach, as above.)
   if (configuration)
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
         for (const auto& [at, line] : p->unread)
         {
           size_t offset = std::min<size_t>(at, inputs[k].text.size());
@@ -451,9 +483,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // A C library's #include of a system header its C build does not find on the platform, or of one whose macros
   // depend on a macro the library defines otherwise before it than where they were made (Preprocessed::systemErrors:
   // its system-macros-PLATFORM.txt, SystemHeaders): the converter does not know what the build's header defines there.
+  // (Not in a header this platform's build does not reach: curl's config-win32.h includes <ws2tcpip.h>, which Linux's
+  // build does not find, and Linux's build includes no config-win32.h.)
   if (configuration)
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
         for (const auto& [at, message] : p->systemErrors)
         {
           size_t offset = std::min<size_t>(at, inputs[k].text.size());
@@ -556,37 +590,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
         else
           ownMacrosOf[header].insert(name);
-    }
-  }
-  std::vector<bool> reached(inputs.size(), false);
-  {
-    std::vector<size_t> work;
-    auto reach = [&](size_t k)
-    {
-      if (!reached[k])
-      {
-        reached[k] = true;
-        work.push_back(k);
-      }
-    };
-    for (const auto& [key, k] : inputByPath)
-    {
-      const std::filesystem::path& path = inputs[k].path;
-      std::string ext = path.extension().string();
-      std::string rel = relativeTo(path, roots);
-      bool built = !fileForOtherPlatform(rel) && !filesNotBuilt.count((path.parent_path().filename() / path.filename()).generic_string());
-      if (((ext == ".cpp" || ext == ".cc" || ext == ".c") && built) || forceIncludedHeaders.count(rel))
-        reach(k);
-    }
-    for (const auto& root : roots)
-      if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end()) // a file given alone (Lua/LuaCPPUtilities.hpp)
-        reach(given->second);
-    while (!work.empty())
-    {
-      size_t k = work.back();
-      work.pop_back();
-      for (size_t included : includedInputs[k])
-        reach(included);
     }
   }
   // The macros of the `included` headers, each directory's together, and which directory each

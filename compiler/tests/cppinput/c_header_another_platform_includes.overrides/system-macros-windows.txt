@@ -1,0 +1,4 @@
+// c_header_another_platform_includes's system headers on windows, cut to what the case asks: Windows' headers have no
+// sys/un.h.
+#include <winsock2.h>
+missing <sys/un.h>
