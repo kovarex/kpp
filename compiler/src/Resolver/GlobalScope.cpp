@@ -694,13 +694,14 @@ void GlobalScope::setCodeGenerated(bool generated)
   impl->codeGenerated = generated;
 }
 
-std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at)
+std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self)
 {
   if ((!impl->accessWarnings && !impl->accessErrors) || !ctor || !in || !at || !in->file)
     return {};
   std::vector<Scope*> context;
   impl->accessContext(in, context);
-  std::string denied = impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr);
+  std::string denied =
+    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr, self);
   return impl->accessErrors ? denied : std::string();
 }
 

@@ -23,8 +23,10 @@
     Node* initializerAloneAt = nullptr;
     Decl* initializerAloneOf = nullptr;
     // The class whose implicit construction is being emitted where its object is made (not in a
-    // constructor of its own): the constructors it calls are its to call (--access-warnings).
+    // constructor of its own): the constructors it calls are its to call (--access-warnings). Its
+    // type: the instance, whose bases its arguments choose (checkConstructorAccess's self).
     Decl* implicitConstructionOf = nullptr;
+    const Ty* implicitConstructionTy = nullptr;
     // The closure of the lambda whose body is being emitted, or null: names written in the body
     // are typed from it (the lambda's template parameters, the aliases its body declares), not
     // from the function that happens to emit it (a generic lambda's is the one calling it).

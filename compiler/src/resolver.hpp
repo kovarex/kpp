@@ -328,8 +328,9 @@ public:
   // A constructor codegen calls in the code of `in` (the function or the global's initializer being
   // emitted), at node at: checked as a use of the member it is (the checker does not choose
   // constructors, codegen does). With access errors on, what it denies, the error codegen reports;
-  // else empty (a warning of the report with enableAccessWarnings()).
-  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at);
+  // else empty (a warning of the report with enableAccessWarnings()). self: the class instance the code is in, whose bases
+  // its arguments choose (`class Derived : public P::Extras` calling the base's protected constructor), or null.
+  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self = nullptr);
   // A use of a private or protected member its code may not name is an error (design.md "struct and
   // class": the default, not for a conversion's C++). Before the resolve.
   void enableAccessErrors();
