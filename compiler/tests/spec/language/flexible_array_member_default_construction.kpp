@@ -1,6 +1,5 @@
 // spec: a struct with a flexible array member is default-constructed as its other members say: the array has no elements of its own, so nothing of it is constructed, whatever their type, as clang has it (a local whose members are then set; a placement new over storage with room for elements, each then made in place); isDefaultConstructible holds for such a struct and isTriviallyDefaultConstructible as its other members decide
 // factorio: libraries\re2's re2\dfa.cc (DFA::State's `std::atomic<State*> next_[];`: CachedState looks a state up with a local `State state;` and makes one with `new (space) State` over a block with room for its arrows, each then made with `new (s->next_ + i) std::atomic<State*>(NULL)`)
-// pending: "State has no default constructor: its member 'next' (std::Atomic<State*>[]) has none": the member's array without a length answers no to default construction, as an object of `int[]` does (found converting re2, 2026-11-30)
 extern "C" import "stdlib.h";
 
 struct State

@@ -1870,6 +1870,8 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
     return std::nullopt;
   for (const Ty* part : parts)
   {
+    if (const Ty* au = types.unqualified(part); au->kind == TyKind::Array && au->count == 0)
+      continue; // a flexible array member: no elements of its own to destroy
     std::optional<bool> r = triviallyDestructible(part, depth + 1);
     if (!r || !*r)
       return r;
@@ -2179,6 +2181,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
       return std::nullopt;
     if (mt->isReference())
       return false;
+    if (const Ty* au = types.unqualified(mt); au->kind == TyKind::Array && au->count == 0)
+      continue; // a flexible array member (`std::atomic<State*> next_[];`, re2's DFA::State): no elements of its own to construct, as clang has it
     const Ty* mu = mt;
     while (mu->kind == TyKind::Array)
       mu = mu->inner;
@@ -2236,6 +2240,8 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
   {
     if (part->isReference())
       return false; // a reference member has no default
+    if (const Ty* au = types.unqualified(part); au->kind == TyKind::Array && au->count == 0)
+      continue; // a flexible array member: no elements of its own to construct
     std::optional<bool> r = triviallyDefaultConstructible(part, depth + 1);
     if (!r || !*r)
       return r;

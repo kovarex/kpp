@@ -5994,6 +5994,8 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
     std::string name = "'" + std::string(symbols.name(static_cast<VariableDecl*>(m)->name.last().symbol)) + "'";
     if (mt->isReference())
       return "its member " + name + ", a reference, has no initializer";
+    if (const Ty* au = types.unqualified(mt); au->kind == TyKind::Array && au->count == 0)
+      continue; // a flexible array member: no elements of its own to construct (defaultConstructible)
     const Ty* mu = mt;
     while (mu->kind == TyKind::Array)
       mu = mu->inner;

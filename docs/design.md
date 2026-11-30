@@ -397,7 +397,12 @@ builds win less unless machine code is cached per function.
     union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
     and a value for it in an aggregate's braces (it has no length). Specs
     language/flexible_array_member, flexible_array_member_placement_is_error and
-    flexible_array_member_without_length_is_error.
+    flexible_array_member_without_length_is_error. The struct is default-constructed, and destroyed,
+    as its other members say: the array has no elements of its own, so nothing of it is constructed
+    or destroyed, whatever their type, and isDefaultConstructible, isTriviallyDefaultConstructible and
+    isTriviallyDestructible answer as clang does (2026-11-30, re2's DFA::State, `std::atomic<State*>
+    next_[];`: "State has no default constructor" before; spec
+    language/flexible_array_member_default_construction).
   - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16,
     that lasts until the calling function returns, in a loop or an ended block too. A compile-time
     evaluation that reaches either is no constant. Spec language/alloca.
