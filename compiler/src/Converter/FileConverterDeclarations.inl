@@ -2067,7 +2067,10 @@
     // Whether a base of cls, or one of theirs, declares f's name virtual with the same parameter types and
     // constness: kpp requires `override` there (design.md 23b) and C++ libraries leave it out
     // (cxxopts). A wrong answer is loud either way: `override` of nothing, or an unmarked override, is
-    // the compiler's error.
+    // the compiler's error. A base that is an instance of a class template declares its functions with the
+    // template's parameters (re2's `class Compiler : public Regexp::Walker<Frag>`, whose Walker has `virtual T
+    // PreVisit(Regexp* re, T parent_arg, bool* stop)`): its parameter types are compared as the base clause's
+    // arguments make them, each type parameter written as its argument is (writtenTemplateArguments).
     bool overridesBaseVirtual(FunctionDecl* f, Decl* cls)
     {
       if (f->name.parts.size() != 1 || f->name.parts[0].special != 0)
@@ -2098,14 +2101,18 @@
           }
           Decl* baseDef = global.definitionOf(bt->decl);
           if (baseDef && baseDef->kind == NodeKind::ClassDecl)
+          {
+            std::map<uint32_t, std::string> arguments = writtenTemplateArguments(static_cast<NamedType*>(b.type), baseDef, c->file);
             for (Decl* m : static_cast<ClassDecl*>(baseDef)->members)
               if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)))
               {
                 auto* v = static_cast<FunctionDecl*>(m);
                 if (v->name.parts.size() == 1 && v->name.parts[0].special == 0 && v->name.parts[0].symbol == name &&
-                    v->params.size() == f->params.size() && (v->flags & DF_Const) == (f->flags & DF_Const) && sameParameters(v, f))
+                    v->params.size() == f->params.size() && (v->flags & DF_Const) == (f->flags & DF_Const) &&
+                    sameParameters(v, f, arguments.empty() ? nullptr : &arguments))
                   return true;
               }
+          }
           if (inBases(bt->decl, depth + 1))
             return true;
         }
@@ -2114,10 +2121,77 @@
       return inBases(cls, 0);
     }
 
+    // What each type parameter of a class template stands for in an instance that a base clause names, as the
+    // clause writes its arguments, tokens one space apart as writtenParameterType writes a type: in re2's
+    // `public Regexp::Walker<Frag>`, Walker's T is `Frag`; in `Walker<Regexp*>`, `Regexp *`. The arguments are the
+    // tokens of the base's last `<...>` (an argument's node starts at its operator, a pointer's at its `*`). Empty
+    // when the base names no instance of templ, or its arguments are not at hand (a `>>` closing two lists, more
+    // arguments than parameters). A pack or a constant parameter has no entry: a type written with it matches no
+    // other.
+    std::map<uint32_t, std::string> writtenTemplateArguments(const NamedType* base, Decl* templ, const ParsedFile* file)
+    {
+      const NamePart& last = base->name.last();
+      if (!last.hasTemplateArgs || templ->templateParams.empty() || last.templateArgs.size() > templ->templateParams.size() || !file ||
+          !file->tokens)
+        return {};
+      const std::vector<Token>& ts = *file->tokens;
+      // (the last `<` outside brackets before the `,` or `{` after the base)
+      uint32_t open = UINT32_MAX;
+      int depth = 0;
+      for (uint32_t k = base->token;; ++k)
+      {
+        if (k >= ts.size() || ts[k].getKind() == TokenKind::End || ts[k].is(P::Semi) || ts[k].is(P::Shr))
+          return {};
+        const Token& t = ts[k];
+        if (depth == 0 && (t.is(P::Comma) || t.is(P::LBrace)))
+          break;
+        if (t.is(P::Less) && depth == 0)
+          open = k;
+        if (t.is(P::Less) || t.is(P::LParen) || t.is(P::LBracket))
+          ++depth;
+        else if ((t.is(P::Greater) || t.is(P::RParen) || t.is(P::RBracket)) && --depth < 0)
+          return {};
+      }
+      if (open == UINT32_MAX)
+        return {};
+      std::vector<std::string> texts(1);
+      depth = 0;
+      for (uint32_t k = open + 1;; ++k)
+      {
+        const Token& t = ts[k];
+        if (depth == 0 && t.is(P::Greater))
+          break;
+        if (depth == 0 && t.is(P::Comma))
+        {
+          texts.emplace_back();
+          continue;
+        }
+        if (t.is(P::Less) || t.is(P::LParen) || t.is(P::LBracket))
+          ++depth;
+        else if (t.is(P::Greater) || t.is(P::RParen) || t.is(P::RBracket))
+          --depth;
+        texts.back() += (texts.back().empty() ? "" : " ") + std::string(file->text.substr(t.offset, t.length));
+      }
+      if (texts.size() != last.templateArgs.size())
+        return {};
+      std::map<uint32_t, std::string> out;
+      for (size_t i = 0; i < texts.size(); ++i)
+      {
+        Decl* d = templ->templateParams[i];
+        if (texts[i].empty() || !d || d->kind != NodeKind::TemplateParamDecl)
+          return {};
+        auto* p = static_cast<TemplateParamDecl*>(d);
+        if (p->isType && !p->isPack && p->name != UINT32_MAX)
+          out[p->name] = texts[i];
+      }
+      return out;
+    }
+
     // A parameter's type as its file writes it, one space between tokens, without its name or default
     // value: the tokens between the `(` or `,` before it and the `,`, `=` or `)` after it. Empty when its
-    // tokens are not at hand.
-    static std::string writtenParameterType(const ParamDecl* p)
+    // tokens are not at hand. With arguments (writtenTemplateArguments), a template's parameter is written as
+    // its argument is.
+    static std::string writtenParameterType(const ParamDecl* p, const std::map<uint32_t, std::string>* arguments = nullptr)
     {
       if (!p->file || !p->file->tokens || p->token >= p->file->tokens->size())
         return {};
@@ -2150,16 +2224,20 @@
           return {};
         if (t.getKind() == TokenKind::Identifier && t.id == p->name)
           continue;
-        out += (out.empty() ? "" : " ") + std::string(p->file->text.substr(t.offset, t.length));
+        std::string piece(p->file->text.substr(t.offset, t.length));
+        if (arguments && t.getKind() == TokenKind::Identifier)
+          if (auto a = arguments->find(t.id); a != arguments->end())
+            piece = a->second;
+        out += (out.empty() ? "" : " ") + piece;
       }
       return out;
     }
 
     // Whether two functions take the same parameter types (an overload of another type overrides
     // nothing): the same resolved type, or the same type as written (std::string in cxxopts' class
-    // template and in its base resolve to two types in the conversion). A wrong yes is the compiler's
-    // error, `override` of nothing.
-    bool sameParameters(FunctionDecl* a, FunctionDecl* b)
+    // template and in its base resolve to two types in the conversion), a's with aArguments in place of its
+    // class template's parameters. A wrong yes is the compiler's error, `override` of nothing.
+    bool sameParameters(FunctionDecl* a, FunctionDecl* b, const std::map<uint32_t, std::string>* aArguments = nullptr)
     {
       if (a->params.size() != b->params.size() || ((a->flags ^ b->flags) & DF_Variadic))
         return false;
@@ -2171,7 +2249,7 @@
       {
         if (typed && ta->args[i] && tb->args[i] && ta->args[i]->isKnown() && ta->args[i] == tb->args[i])
           continue;
-        std::string wa = writtenParameterType(static_cast<ParamDecl*>(a->params[i]));
+        std::string wa = writtenParameterType(static_cast<ParamDecl*>(a->params[i]), aArguments);
         if (wa.empty() || wa != writtenParameterType(static_cast<ParamDecl*>(b->params[i])))
           return false;
       }
