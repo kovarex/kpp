@@ -1140,6 +1140,38 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       if (!d || d->kind != NodeKind::VariableDecl)
       {
         std::string name = m->member.empty() ? std::string() : std::string(symbols.name(m->member.last().symbol));
+        if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl && (m->resolved->flags & DF_Static))
+        {
+          // `object.f` of a static member function, not called (Unreal's `Invoke(Accessors.AsType, Field)`): the function, an
+          // lvalue ([expr.ref] 6.3.1) as `Class::f` is, its object evaluated above for what it does; of a class template's
+          // instance or a base's, that instance's, as a call through the object takes it (Operators.cpp).
+          auto* f = static_cast<FunctionDecl*>(m->resolved);
+          if (!f->templateParams.empty())
+            unsupported(e, "a static member function template named through an object without a call (" + name + ")");
+          const Ty* objectTy = canonicalClass(baseTy, e);
+          Decl* owner = global.owningClass(f);
+          // (Of several of the name, the walk gave the first: one the target type does not choose, so none is taken.)
+          if (ClassDecl* def = owner && !f->name.empty() ? classDef(owner, e) : nullptr)
+          {
+            int named = 0;
+            for (Decl* member : def->members)
+              if (member->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(member)->name.empty() &&
+                  static_cast<FunctionDecl*>(member)->name.last().symbol == f->name.last().symbol)
+                ++named;
+            if (named > 1)
+              unsupported(e, "an overloaded static member function named through an object without a call (" + name + ")");
+          }
+          if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
+          {
+            const Ty* qualifier = memberQualifier(m, e);
+            if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
+              objectTy = base;
+            else if (const Ty* base = baseInstantiation(objectTy, owner, e))
+              objectTy = base;
+          }
+          refuseCAddress(f, e);
+          return useFunction(f, calleeArgs(f, objectTy, nullptr, e), objectTy, e);
+        }
         if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
           fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is a member function, not a value: call it", !followsUndeclared(baseTy));
         fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is no data member", !followsUndeclared(baseTy) && !holdsCheckerError(e, 1));

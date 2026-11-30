@@ -1,0 +1,50 @@
+// spec: a static member function named through an object and not called (`a.asType`, `p->asType`) is the function, an lvalue that decays to its pointer or binds to a reference as `Accessors::asType` does ([expr.ref] 6.3.1), its object evaluated; a class template instance's and a base's too; clang prints the same
+// unreal: Core's CompactBinaryTest passes `Accessors.AsType` to Invoke, AsType a static member function of the accessors' struct: "'AsType' of const FCbFieldArrayAccessors is a member function, not a value: call it" (10 errors)
+struct Accessors
+{
+  i32 base = 10;
+
+  static i32 asType(i32 x) { return x * 3; }
+};
+
+template <typename T>
+struct Typed
+{
+  static T twice(T x) { return x * 2; }
+};
+
+struct Derived : Typed<i64>
+{
+};
+
+template <typename F, typename... Args>
+auto call(F&& f, Args&&... args) -> decltype(f(args...))
+{
+  return f(args...);
+}
+
+i32 counter = 0;
+Accessors shared;
+
+Accessors& get()
+{
+  counter += 1;
+  return shared;
+}
+
+i32 main()
+{
+  Accessors a;
+  const Accessors& r = a;
+  Accessors* p = &a;
+  Typed<i32> t;
+  Derived d;
+  i32 (*f)(i32) = a.asType;
+  i64 (*g)(i64) = d.twice;
+  i32 viaReference = call(r.asType, 4);
+  i32 viaPointer = call(p->asType, 5);
+  i32 ofInstance = call(t.twice, 21);
+  i32 evaluated = call(get().asType, 1);
+  std::println(viaReference, " ", f(2), " ", viaPointer, " ", ofInstance, " ", g(8), " ", evaluated, " ", counter);
+  return 0;
+}
