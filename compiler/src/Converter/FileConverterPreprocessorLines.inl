@@ -394,10 +394,12 @@
       // Made of string macros (lua.h's LUA_RELEASE): their literals; another name for a macro
       // written out at its uses (luaconf.h's `#define LUALIB_API LUA_API`, LUA_API being `extern
       // "C"`; open-vcdiff's `#define VCD_DFATAL VCD_ERROR`, VCD_ERROR starting an insertion into
-      // std::cerr): its text.
+      // std::cerr; re2's `#define LOG_QFATAL LOG_FATAL`, LOG_FATAL calling a function, a
+      // LogMessageFatal of the use's file and line, which a constant would make once, as the program
+      // starts, its destructor aborting): its text.
       if (!functionLike && !isStringLiterals(body) && objectMacros.count(name) &&
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name)) ||
-           isStreamInsertionBody(objectMacros.at(name))))
+           isStreamInsertionBody(objectMacros.at(name)) || (functionMacroNames && callsFunction(objectMacros.at(name), *functionMacroNames))))
         body = objectMacros.at(name);
       if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||

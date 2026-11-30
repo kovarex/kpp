@@ -3087,7 +3087,10 @@
           if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
               !cNamedConstant(macro->first) && !aliasedFunctionMacroAt(i))
           {
-            std::string written = in.c ? qualifyScopedNames(rescanMacros(cExpandedObject(macro->second, t.offset), t.offset)) : scopedQualified(macro->second);
+            // (C++: with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
+            // `LogMessageFatal(__FILE__, __LINE__)`)
+            std::string written = in.c ? qualifyScopedNames(rescanMacros(cExpandedObject(macro->second, t.offset), t.offset))
+                                       : scopedQualified(withFileAndLine(macro->second, t.offset));
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
