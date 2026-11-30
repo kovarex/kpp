@@ -4135,6 +4135,31 @@ auto GlobalScope::Impl::Walker::memberOfInstantiatedBases(const Ty* t, Scope* cl
   return result;
 }
 
+auto GlobalScope::Impl::Walker::usingQualifierIn(const UsingNameDecl* u, const Ty* owner) -> const Ty*
+{
+  if (!u || !owner || u->isEnum || u->name.parts.size() < 2)
+    return nullptr;
+  Subst args = impl.substFor(types.unqualified(owner));
+  if (args.empty() || types.isDependent(owner))
+    return nullptr;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = u->token;
+  written.name = u->name;
+  written.name.parts.count -= 1;
+  Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
+  const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
+  std::string_view text = u->file ? u->file->text : std::string_view();
+  const Ty* generic = impl.convertType(&written, TypeContext{scope, nullptr, nullptr, toks, text}, 0);
+  if (!generic || !generic->isKnown() || !types.isDependent(generic))
+    return nullptr; // (the class a lookup without the arguments finds)
+  const Ty* q = impl.convertType(&written, TypeContext{scope, nullptr, &args, toks, text}, 0);
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  if (!q || !q->isKnown() || types.isDependent(q) || (q->kind != TyKind::Class && q->kind != TyKind::Lambda))
+    return nullptr;
+  return q;
+}
+
 auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs) -> std::shared_ptr<std::vector<Entry>>
 {
   auto isUsing = [](Decl* d) { return d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum; };
@@ -4202,12 +4227,21 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
     }
     return false;
   };
+  // The instance whose class declares the using-declarations (t's, or a base's on the way to it), and so the arguments
+  // their qualifiers are read with (usingQualifierIn).
+  const Ty* owner = !t || !cls ? nullptr : l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
   for (const Entry& e : *l.overloads)
   {
     if (!isUsing(e.decl))
       continue;
     std::vector<const Ty*> bases;
-    if (parameterTypes(static_cast<UsingNameDecl*>(e.decl), bases))
+    bool viaArguments = parameterTypes(static_cast<UsingNameDecl*>(e.decl), bases);
+    if (const Ty* q = viaArguments ? nullptr : usingQualifierIn(static_cast<UsingNameDecl*>(e.decl), owner))
+    {
+      bases.push_back(q); // (`using Super::get;` of `using Super = Handler<Mode>;`: the specialization the arguments choose)
+      viaArguments = true;
+    }
+    if (viaArguments)
     {
       uint32_t symbol = impl.functionSymbol(static_cast<UsingNameDecl*>(e.decl)->name);
       for (const Ty* base : bases)
@@ -4363,7 +4397,15 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       const Ty* object = types.unqualified(t);
       if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && (q == object || impl.derivesFrom(object, q)))
         if (Scope* qs = impl.classScopeOf(q))
+        {
           foundInBase = qs == l.foundIn ? q : instantiationOfBase(q, qs, l.foundIn, 0);
+          // A qualifier the instance's arguments decide (`this.Super::get()` with `using Super = Handler<Mode>;`,
+          // `this.Handler<Mode>::get()`) names the class they choose, an explicit or partial specialization of its own:
+          // the lookup without them found another class's member, which is not the instance's (until 2026-11-30 the
+          // first explicit specialization's: Handler<ModeA>'s get called for a Base<ModeB>, silently).
+          if (!foundInBase)
+            return memberOf(q, symbol, nullptr, token, countMissing);
+        }
     }
   }
   else
@@ -4465,6 +4507,11 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   {
     // `using Base::f;` in the class: f means the base's overloads, as members of that base
     // (`using super::front;` with `using super = CompactDeque<T>;`: front's T is CompactDeque's).
+    // A qualifier the instance's arguments decide: the member of the class they choose (`using Super::value;` of an
+    // explicit specialization's data member, until 2026-11-30 the first specialization's, read at its offset).
+    const Ty* owner = !l.foundIn || l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
+    if (const Ty* q = usingQualifierIn(static_cast<UsingNameDecl*>(l.decl), owner))
+      return memberOf(q, symbol, nullptr, token, countMissing);
     Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, l.foundIn ? l.foundIn : cls, nullptr, 0);
     if (target.found != Found::No && target.decl)
     {

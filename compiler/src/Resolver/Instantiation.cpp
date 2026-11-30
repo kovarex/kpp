@@ -1945,6 +1945,20 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // own name has none: until 2026-11-16 "no constructor or deduction guide of Vector deduces its arguments from ()").
         if (lastPart.hasTemplateArgs)
           return typeOfTypeDecl(inner.decl, inner, lastPart, ctx, depth + 1);
+        // `using Super::Scope;` in a class: the type `Super::Scope` names there, as `using Scope = Super::Scope;` has it, a
+        // base's member alias under the arguments the class gives that base, in the instance it is named in. The member's
+        // own declaration alone was its base's parameters unsubstituted (Unreal Engine's TDelegate names its
+        // FReadAccessScope so: "codegen does not support a local of unknown type (ReadScope)", until 2026-11-30).
+        Decl* target = throughUsing(inner.decl, depth + 1); // (`using Super::Scope;` of a base's own `using Base::Scope;`)
+        bool namesType = target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl || target->kind == NodeKind::UsingAliasDecl ||
+                         (target->kind == NodeKind::VariableDecl && (target->flags & DF_Typedef));
+        if (namesType && d->parent && d->parent->kind == NodeKind::ClassDecl && static_cast<UsingNameDecl*>(d)->name.parts.size() > 1)
+        {
+          NamedType written{};
+          written.kind = NodeKind::NamedType;
+          written.name = static_cast<UsingNameDecl*>(d)->name;
+          return convertType(&written, TypeContext{lexicalScopeOf(d), nullptr, ctx.subst}, depth + 1);
+        }
         return typeOfTypeDecl(inner.decl, inner, static_cast<UsingNameDecl*>(d)->name.last(), TypeContext{lexicalScopeOf(d), nullptr, nullptr}, depth + 1);
       }
       return types.unknown();
@@ -2233,13 +2247,15 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         return types.unknown();
       if ((n->name.parts.size() > 1 || n->name.typeQualifier) &&
           (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) ||
+           (l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum) ||
            ((l.decl->kind == NodeKind::ClassDecl || l.decl->kind == NodeKind::EnumDecl) &&
             effectiveParams(l.decl).size() > l.decl->templateParams.size())))
       {
         // `Vector<int>::iterator`: the alias as the instantiation named by the qualifier has it;
         // `Holder<int>::Node`, `Flag<A>::Enum`, `Heap<Node>::IteratorBase<Node>`: the nested class
         // or enum with the enclosing instantiation's arguments; `ItemPrototype::IDType`: the alias
-        // as the base it is declared in has it.
+        // as the base it is declared in has it; `Derived<i64>::Scope` of a `using Super::Scope;`, the
+        // type it names under Derived<i64>'s arguments (until 2026-11-30 its base's parameter).
         const Ty* qualifier = nullptr;
         Subst qs = qualifierSubst(n->name, ctx, depth, l.foundIn, &qualifier);
         if (!qs.empty())

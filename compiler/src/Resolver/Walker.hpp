@@ -599,6 +599,12 @@
     // l has no such mix.
     std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs);
 
+    // The class a using-declaration `using Q::name;` of a class template names Q as in owner, the instance whose class
+    // declares it: Q under owner's arguments where they decide it (an alias `using Super = Handler<Mode>;`, a template-id
+    // `Handler<Mode>`), an explicit or partial specialization they choose too; null where Q depends on none of them
+    // (a lookup without them finds the same class) or is no known class.
+    const Ty* usingQualifierIn(const UsingNameDecl* u, const Ty* owner);
+
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
 
     // True if the class or one of its bases has a base type that could not be resolved.

@@ -1,0 +1,60 @@
+// spec: a class template's using-declaration of a base's member type (`using Super::Scope;`, Super an alias of the base its arguments choose) names that type under the class's arguments, as C++'s `using typename Super::Scope;` does: a local, a result and a braced object of it in a member function, through two classes' using-declarations, and named from outside (`Derived<i64>::Scope`); clang's output for the same program
+// found: Unreal Engine's Core, whose TDelegate names its base's FReadAccessScope so: "codegen does not support a local of unknown type (ReadScope)", 58 errors of its code generation in the cloud; the type was the base's template parameter, unsubstituted, and named from outside or through two using-declarations too
+template <typename T>
+struct Box
+{
+  T value;
+};
+
+template <typename T>
+class Base
+{
+public:
+  using Scope = T;
+  using Holder = Box<T>;
+
+protected:
+  Scope get() const { return Scope(7.5); }
+};
+
+template <typename T>
+class Derived : public Base<T>
+{
+  using Super = Base<T>;
+
+public:
+  using Super::Scope;
+  using Super::Holder;
+
+  Scope run() const
+  {
+    Scope s = this.get();
+    Holder h{s * 2};
+    return s + h.value;
+  }
+};
+
+template <typename T>
+class Top : public Derived<T>
+{
+  using Super = Derived<T>;
+
+public:
+  using Super::Scope;
+
+  Scope twice() const
+  {
+    Scope r = this.run();
+    return r + r;
+  }
+};
+
+int main()
+{
+  Derived<f64> d;
+  Derived<i32> i;
+  Top<f32> t;
+  Derived<i64>::Scope wide = 1;
+  std::println(d.run(), " ", i.run(), " ", t.twice(), " ", sizeof(wide), " ", sizeof(Top<i16>::Scope));
+  return 0;
+}
