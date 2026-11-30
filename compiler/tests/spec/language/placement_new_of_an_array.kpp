@@ -1,0 +1,53 @@
+// spec: a placement new of an array (`new (space) T[n]`, C++'s placement form, the program declaring no operator new[] of its own) builds its elements in the space it is given and gives a pointer to its start, as C++ does ([expr.new] 16, no cookie, as clang's): each element of a class default-constructed, with a count known only at run time (`+100 +101 +102 true 102`); an element's constructor that throws destroys the elements built, the last first, and frees nothing (`caught 102, built 0`); from a list, the rest default-constructed; an int array value-initialized with `()`, from a list with the rest zero (the 99 written before is gone), or left as it is; clang prints the same
+// pending: codegen does not support placement new of an array. Found converting re2 (2026-11-30): dfa.cc builds a state's arrows with `new (s->next_) std::atomic<State*>[nnext]` and gives its instructions room with `s->inst_ = new (s->next_ + nnext) int[ninst]`, in the block it makes the state in
+int built = 0;
+int failAt = -1;
+class Piece
+{
+public:
+  int id;
+  Piece() : Piece(100 + built) {}
+  Piece(int i) : id(i)
+  {
+    if (i == failAt)
+      throw i;
+    std::print("+", this.id, " ");
+    ++built;
+  }
+  ~Piece()
+  {
+    std::print("-", this.id, " ");
+    --built;
+  }
+};
+int main()
+{
+  u64 space[8];
+  int n = 3;
+  Piece* p = new (space) Piece[n];
+  std::println(static_cast<void*>(p) == static_cast<void*>(space), " ", p[2].id);
+  for (int i = n; i-- > 0;)
+    p[i].~Piece();
+  failAt = 102;
+  try
+  {
+    new (space) Piece[4];
+  }
+  catch (int v)
+  {
+    std::println("caught ", v, ", built ", built);
+  }
+  failAt = -1;
+  Piece* listed = new (space) Piece[3]{Piece(7)};
+  std::println(listed[0].id, " ", listed[2].id);
+  for (int i = 3; i-- > 0;)
+    listed[i].~Piece();
+  space[0] = 99;
+  space[5] = 99;
+  int* zeros = new (space) int[4]();
+  int* ints = new (&space[4]) int[4]{7, 8};
+  int* kept = new (&space[6]) int[2];
+  std::println(zeros[0], " ", zeros[3], " ", ints[0], " ", ints[1], " ", ints[2], " ", ints[3], " ",
+               static_cast<void*>(kept) == static_cast<void*>(&space[6]));
+  return 0;
+}
