@@ -1,0 +1,50 @@
+// spec: a member class a class template declares and defines outside it (`template<typename Value> class SparseArray<Value>::IndexValue { ... }`) is each instance's own, with the instance's arguments for the template's parameters: a member of a template of its type, a pointer to one, its members and its functions, and its size
+// pending: codegen does not support the layout of Sparse<double>: the member dense (`Holder<Pair> dense`) has an unknown type yet: the definition outside the class is taken for a member template with parameters of its own. Found converting re2 (2026-11-30): sparse_array.h's SparseArray<Value>::IndexValue, which its dense_ array holds
+template<typename T>
+class Holder
+{
+public:
+  Holder(int n) : items(new T[n]), count(n) {}
+  ~Holder() { delete[] this.items; }
+
+  T* items;
+  int count;
+};
+
+template<typename Value>
+class Sparse
+{
+public:
+  class Pair;
+
+  Sparse(int n) : dense(n) {}
+
+  Pair& at(int i) { return this.dense.items[i]; }
+  Pair* first() { return this.dense.items; }
+
+  Holder<Pair> dense;
+  Pair* last = nullptr;
+};
+
+template<typename Value>
+class Sparse<Value>::Pair
+{
+public:
+  int index() const { return this.index_; }
+  Value doubled() const { return this.value_ * 2; }
+
+  int index_ = 0;
+  Value value_ = Value();
+};
+
+int main()
+{
+  Sparse<double> s(3);
+  s.at(1).index_ = 4;
+  s.at(1).value_ = 2.5;
+  s.last = &s.at(1);
+  Sparse<int> t(2);
+  t.first()->value_ = 21;
+  std::println(s.at(1).index(), " ", s.last->doubled(), " ", t.at(0).doubled(), " ", t.dense.count, " ", sizeof(Sparse<char>::Pair));
+  return 0;
+}
