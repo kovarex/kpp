@@ -41,3 +41,12 @@
 @ libraries/opus/celt/float_cast.h: float2int's fallback is a function, as x86-64's float2int is
 -         #define float2int(flt) ((int)(floor(.5+flt)))
 +         static OPUS_INLINE opus_int32 float2int(float flt) {return (int)(floor(.5+flt));}
+
+# clang compiles the C libraries on every platform, clang-cl on Windows, which has GCC's __builtin_expect but
+# defines no __GNUC__: opus_defines.h's OPUS_GNUC_PREREQ is 0 there, so arch.h's opus_likely and opus_unlikely are
+# the bare condition on Windows and __builtin_expect's hint on Linux and FreeBSD, two texts at each use (vq.c's and
+# A2NLSF.c's), outside any #if. Windows' are the hint too: the same value, which the hint only weighs.
+
+@ libraries/opus/celt/arch.h: opus_likely and opus_unlikely are __builtin_expect's hints on Windows too, which clang-cl has
+- #if OPUS_GNUC_PREREQ(3, 0)
++ #if OPUS_GNUC_PREREQ(3, 0) || defined(__clang__)

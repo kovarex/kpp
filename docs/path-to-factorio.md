@@ -873,6 +873,15 @@ the debug switches the sources keep commented out), gets a TODO saying it was ta
 on this tree there is none. The front end lexes each file with the same branches
 (`SourceConfiguration`, built once from all the inputs), so the two never disagree.
 
+A file's function-like macro is defined too, and an `#if` that calls it has its body with the call's
+arguments, as C's preprocessor expands it; its name without arguments is 0, as in C (2026-11-30, cppinput
+if_of_a_function_like_macro). Before, any such call was 1, whatever the body: re2's sparse_array.h and
+sparse_set.h, `#define __has_feature(x) 0` where the compiler has none, kept their MemorySanitizer branches,
+and opus's and opusfile's GNUC_PREREQ tests took GCC's branches on Windows, where clang-cl defines no
+`__GNUC__`. Of the libraries converted by then, only those two convert otherwise: their branch hints
+(opus_likely, OP_LIKELY: `__builtin_expect`) and opusfile's warning pragma are Windows' own, and their
+source-edits.txt keep GCC's on Windows too, so their conversions are what they were, byte for byte.
+
 Before, a name outside two short lists was "unknown" and the converter kept the first branch of
 its `#if`, so `#ifdef STEAM` counted as defined while `#ifndef STEAM` counted as undefined, and
 `#if defined(NINTENDO_SWITCH2) && !defined(SPACE_AGE)` (GlobalContext::isSpaceAge) took the

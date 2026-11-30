@@ -493,6 +493,18 @@
   const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
                                                "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)"};
 
-  // Object-like macros by name, with their bodies (empty for `#define NAME`).
+  // Macros by name: an object-like one's body (empty for `#define NAME`), a function-like one's
+  // functionMacroEntry (the configurations' own function-like names, `__has_attribute` and the math
+  // classification macros, are empty: only `defined()` and IfEval's own answers ask about them).
   using MacroTable = std::map<std::string, std::string>;
+
+  // A function-like macro's entry in a MacroTable: a mark no body begins with, its parameters as written
+  // between its parentheses, the mark again and its body. An #if evaluates the body with the arguments of
+  // the use (IfEval::expand); `defined()` asks only whether the entry is there.
+  const char functionMacroMark = '\x01';
+  std::string functionMacroEntry(const std::string& parameters, const std::string& body)
+  {
+    return std::string(1, functionMacroMark) + parameters + functionMacroMark + body;
+  }
+  bool isFunctionMacroEntry(const std::string& entry) { return !entry.empty() && entry[0] == functionMacroMark; }
 

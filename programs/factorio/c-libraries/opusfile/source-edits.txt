@@ -1,0 +1,18 @@
+# Hand edits of opusfile's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). Each makes Windows' code Linux's where the two mean the same, so that the
+# platforms' merge meets them, as opus's do.
+
+# clang compiles the C libraries on every platform, clang-cl on Windows, which has GCC's __builtin_expect and its
+# diagnostic pragmas but defines no __GNUC__: opusfile.h's OP_GNUC_PREREQ is 0 there, so internal.h's OP_LIKELY
+# and OP_UNLIKELY are the bare condition on Windows and __builtin_expect's hint on Linux and FreeBSD, two texts at
+# each of their 240 uses, outside any #if (169 groups of the platforms' merge, a statement each). Windows' are the
+# hint too: the same value, which the hint only weighs. Its warning pragmas, GCC's or MSVC's, which the conversion
+# drops, are GCC's too, where the comment before MSVC's would differ.
+
+@ libraries/opusfile/src/internal.h: GCC's warning pragma on Windows too, which clang-cl reads
+- # if OP_GNUC_PREREQ(4,2)
++ # if OP_GNUC_PREREQ(4,2) || defined(__clang__)
+
+@ libraries/opusfile/src/internal.h: OP_LIKELY and OP_UNLIKELY are __builtin_expect's hints on Windows too, which clang-cl has
+- # if OP_GNUC_PREREQ(3,0)
++ # if OP_GNUC_PREREQ(3,0) || defined(__clang__)

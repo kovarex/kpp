@@ -20,7 +20,7 @@
     std::vector<std::pair<uint32_t, uint32_t>> dropped;  // the [begin, end) offsets of the lines the configuration drops
     std::vector<std::pair<uint32_t, std::string>> notes; // the #if lines that test a symbol nothing defines, with a TODO text
     std::vector<std::set<std::string>> noteNames;        // and those symbols, a set per note
-    MacroTable defined;                                  // the object-like macros it leaves defined beyond the build's (its includes' too)
+    MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::vector<Blank> blanked;
   };
@@ -351,13 +351,15 @@
           std::string name = rest.substr(n, e - n);
           std::string body;
           bool functionLike = e < rest.size() && rest[e] == '(';
-          if (!functionLike)
-          {
-            size_t a = rest.find_first_not_of(" \t", e), b = rest.find_last_not_of(" \t");
-            body = a == std::string::npos ? std::string() : rest.substr(a, b - a + 1);
-          }
-          // A function-like macro is defined for `defined()` too; its body is no #if value.
-          table[name] = body;
+          size_t close = functionLike ? rest.find(')', e) : e;
+          if (close == std::string::npos)
+            close = rest.size() - 1;
+          size_t from = functionLike ? close + 1 : e;
+          size_t a = rest.find_first_not_of(" \t", from), b = rest.find_last_not_of(" \t");
+          body = a == std::string::npos ? std::string() : rest.substr(a, b - a + 1);
+          // A function-like macro's entry has its parameters, for an #if that uses it (`#define
+          // __has_feature(x) 0`, `#if __has_feature(memory_sanitizer)`: re2's sparse_array.h).
+          table[name] = functionLike ? functionMacroEntry(rest.substr(e + 1, close - e - 1), body) : body;
           out.undefined.erase(name);
           bool guard = !c || (!functionLike && (body.empty() || body == "1" || (pendingHoldsRest && body == "(1)")));
           if (guard && name == pendingGuard && pendingNote != SIZE_MAX && pendingNote < out.notes.size())

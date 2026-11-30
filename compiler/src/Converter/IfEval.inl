@@ -2,7 +2,8 @@
 // Part of convert.cpp, included where it stood in its anonymous namespace (a file of its own since 2026-11-05, moved without a change).
 
   // Evaluates an #if expression as C's preprocessor does, in long long: defined(X), X (its body,
-  // evaluated in turn), __has_include, numbers, the unary ! (or `not`), - + ~, then * / %, + -,
+  // evaluated in turn), X(ARGUMENTS) (a function-like macro's body with its arguments: expand),
+  // __has_include, numbers, the unary ! (or `not`), - + ~, then * / %, + -,
   // << >>, the comparisons, & ^ |, && and || (`and`, `or`), with C's precedence and parentheses
   // (luaconf.h's `#if INT_MAX-20 < 32760`, lopcodes.h's `#if SIZE_Bx < LUAI_BITSINT-1`). A name the
   // table does not have is 0; those neither in undefinedOnPurpose nor in `known` (the names some
@@ -24,12 +25,99 @@
           undefined->insert(name);
         return 0;
       }
+      if (isFunctionMacroEntry(it->second))
+        return expand(it->second);
       if (it->second.empty())
         return 1;
       if (depth > 8)
         return 0;
       IfEval body{it->second, table, undefined, known, depth + 1};
       return body.orExpr();
+    }
+    // A function-like macro's use, at p after its name: its body with each parameter replaced by the
+    // argument's text, `##` joining what it stands between, evaluated in turn (a macro of the body or of
+    // an argument too), as C's preprocessor expands it. Its name with no `(` after it is no use: C
+    // leaves it a name, which an #if takes for 0.
+    long long expand(const std::string& entry)
+    {
+      skipSpace();
+      if (p >= s.size() || s[p] != '(')
+        return 0;
+      std::vector<std::string> arguments;
+      int nesting = 0;
+      size_t from = ++p;
+      for (; p < s.size(); ++p)
+        if (s[p] == '(')
+          ++nesting;
+        else if (s[p] == ')' && nesting-- == 0)
+          break;
+        else if (s[p] == ',' && nesting == 0)
+        {
+          arguments.push_back(s.substr(from, p - from));
+          from = p + 1;
+        }
+      arguments.push_back(s.substr(from, p - from));
+      if (p < s.size())
+        ++p;
+      auto trimmed = [](const std::string& text)
+      {
+        size_t a = text.find_first_not_of(" \t\n"), b = text.find_last_not_of(" \t\n");
+        return a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
+      };
+      size_t mark = entry.find(functionMacroMark, 1);
+      std::string list = entry.substr(1, mark - 1), body = entry.substr(mark + 1);
+      std::vector<std::string> parameters;
+      if (!trimmed(list).empty())
+        for (size_t at = 0;;)
+        {
+          size_t comma = list.find(',', at);
+          parameters.push_back(trimmed(list.substr(at, comma == std::string::npos ? std::string::npos : comma - at)));
+          if (comma == std::string::npos)
+            break;
+          at = comma + 1;
+        }
+      // (`...` last: __VA_ARGS__ is the arguments from its place on, as written between their commas)
+      size_t named = !parameters.empty() && parameters.back() == "..." ? parameters.size() - 1 : parameters.size();
+      std::string expanded;
+      for (size_t i = 0; i < body.size();)
+      {
+        if (!isIdentChar(body[i]))
+        {
+          expanded += body[i++];
+          continue;
+        }
+        size_t j = i;
+        while (j < body.size() && isIdentChar(body[j]))
+          ++j;
+        std::string word = body.substr(i, j - i);
+        i = j;
+        if (isdigit((unsigned char)word[0]))
+        {
+          expanded += word;
+          continue;
+        }
+        size_t k = size_t(std::find(parameters.begin(), parameters.begin() + named, word) - parameters.begin());
+        if (k < named)
+          expanded += k < arguments.size() ? trimmed(arguments[k]) : std::string();
+        else if (named < parameters.size() && word == "__VA_ARGS__")
+          for (k = named; k < arguments.size(); ++k)
+            expanded += (k == named ? "" : ", ") + trimmed(arguments[k]);
+        else
+          expanded += word;
+      }
+      for (size_t paste; (paste = expanded.find("##")) != std::string::npos;)
+      {
+        size_t a = paste, b = paste + 2;
+        while (a > 0 && isspace((unsigned char)expanded[a - 1]))
+          --a;
+        while (b < expanded.size() && isspace((unsigned char)expanded[b]))
+          ++b;
+        expanded.erase(a, b - a);
+      }
+      if (depth > 8)
+        return 0;
+      IfEval use{expanded, table, undefined, known, depth + 1};
+      return use.orExpr();
     }
     bool isDefined(const std::string& name)
     {
@@ -109,8 +197,9 @@
         return 0;
       }
       // clang's __has_attribute(X) and __has_builtin(X), where the table has them (C: cLibraryDefines):
-      // clangFeatures' answer, and another X noted as a name nothing defines.
-      if ((name == "__has_attribute" || name == "__has_builtin") && table.count(name))
+      // clangFeatures' answer, and another X noted as a name nothing defines. (A file's own macro of the
+      // name, a fallback where the compiler has none, is expanded as any other.)
+      if ((name == "__has_attribute" || name == "__has_builtin") && table.count(name) && !isFunctionMacroEntry(table.at(name)))
       {
         skipSpace();
         if (p < s.size() && s[p] == '(')
