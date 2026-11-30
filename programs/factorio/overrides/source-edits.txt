@@ -227,6 +227,266 @@
 + #define IM_PLACEMENT_NEW(_PTR)              new(_PTR)
 + #define IM_NEW(_TYPE)                       new(ImGui::MemAlloc(sizeof(_TYPE))) _TYPE
 
+# re2's internal errors (LOG(DFATAL): its checks of its own state, which no pattern reaches) are errors, as in the
+# library the game linked in every configuration (build.kpp's fromSource: NDEBUG): logged, and the search goes on.
+# With LOG_FATAL's text in debug, each of its uses would differ between the configurations, which the merge cannot
+# write as one.
+@ libraries/re2/util/logging.h: an internal error is an error, as in the library the game linked (NDEBUG)
+- #ifdef NDEBUG
+- #define LOG_DFATAL LOG_ERROR
+- #else
+- #define LOG_DFATAL LOG_FATAL
+- #endif
++ #define LOG_DFATAL LOG_ERROR
+
+# re2 says that a case runs into the next with FALLTHROUGH_INTENDED, a compiler's own spelling of C++17's fallthrough
+# attribute (clang's and GCC's), and an empty statement for MSVC: written as C++17's attribute for every compiler,
+# its uses are kpp's `fallthrough;` on every platform, as they were on Linux and FreeBSD.
+@ libraries/re2/util/util.h: a case runs into the next as C++17 says it, on every platform
+- #ifndef FALLTHROUGH_INTENDED
+- #if defined(__clang__)
+- #define FALLTHROUGH_INTENDED [[clang::fallthrough]]
+- #elif defined(__GNUC__) && __GNUC__ >= 7
+- #define FALLTHROUGH_INTENDED [[gnu::fallthrough]]
+- #else
+- #define FALLTHROUGH_INTENDED do {} while (0)
+- #endif
+- #endif
++ #define FALLTHROUGH_INTENDED [[fallthrough]]
+
+# re2's text functions call C's snprintf and vsnprintf, which were MSVC's _snprintf and _vsnprintf on Windows. Those
+# give a text they cut short no terminator and return -1, and re2 calls them where nothing is cut short
+# (CEscapeString checks its room first) or where it tries again until nothing is (StringAppendV, which takes -1 as
+# C99's length): the same text, from C's own on every platform.
+@ libraries/re2/util/strutil.cc: snprintf and vsnprintf are C's on every platform
+- #ifdef _WIN32
+- #define snprintf _snprintf
+- #define vsnprintf _vsnprintf
+- #endif
+-
+
+# re2's Mutex is a reader-writer lock, as the library the game linked had it: Windows' SRWLOCK and POSIX's
+# pthread_rwlock_t, which kpp's std::SharedMutex is on each platform (the platform's own headers, which decide
+# between them, are no conversion's: Linux's and Windows' conversions would take std::mutex, which has no shared
+# lock, and Linux's would declare _POSIX_C_SOURCE, a C header's name).
+@ libraries/re2/util/mutex.h: the reader-writer lock is std::shared_mutex on every platform
+- #ifdef _WIN32
+- // Requires Windows Vista or Windows Server 2008 at minimum.
+- #include <windows.h>
+- #if defined(WINVER) && WINVER >= 0x0600
+- #define MUTEX_IS_WIN32_SRWLOCK
+- #endif
+- #else
+- #ifndef _POSIX_C_SOURCE
+- #define _POSIX_C_SOURCE 200809L
+- #endif
+- #include <unistd.h>
+- #if defined(_POSIX_READER_WRITER_LOCKS) && _POSIX_READER_WRITER_LOCKS > 0
+- #define MUTEX_IS_PTHREAD_RWLOCK
+- #endif
+- #endif
+-
+- #if defined(MUTEX_IS_WIN32_SRWLOCK)
+- typedef SRWLOCK MutexType;
+- #elif defined(MUTEX_IS_PTHREAD_RWLOCK)
+- #include <pthread.h>
+- #include <stdlib.h>
+- typedef pthread_rwlock_t MutexType;
+- #else
+- #include <mutex>
+- typedef std::mutex MutexType;
+- #endif
++ #include <shared_mutex>
++ typedef std::shared_mutex MutexType;
+
+@ libraries/re2/util/mutex.h: (and its functions: a reader takes the lock shared)
+- #if defined(MUTEX_IS_WIN32_SRWLOCK)
+-
+- Mutex::Mutex()             { InitializeSRWLock(&mutex_); }
+- Mutex::~Mutex()            { }
+- void Mutex::Lock()         { AcquireSRWLockExclusive(&mutex_); }
+- void Mutex::Unlock()       { ReleaseSRWLockExclusive(&mutex_); }
+- void Mutex::ReaderLock()   { AcquireSRWLockShared(&mutex_); }
+- void Mutex::ReaderUnlock() { ReleaseSRWLockShared(&mutex_); }
+-
+- #elif defined(MUTEX_IS_PTHREAD_RWLOCK)
+-
+- #define SAFE_PTHREAD(fncall)    \
+-   do {                          \
+-     if ((fncall) != 0) abort(); \
+-   } while (0)
+-
+- Mutex::Mutex()             { SAFE_PTHREAD(pthread_rwlock_init(&mutex_, NULL)); }
+- Mutex::~Mutex()            { SAFE_PTHREAD(pthread_rwlock_destroy(&mutex_)); }
+- void Mutex::Lock()         { SAFE_PTHREAD(pthread_rwlock_wrlock(&mutex_)); }
+- void Mutex::Unlock()       { SAFE_PTHREAD(pthread_rwlock_unlock(&mutex_)); }
+- void Mutex::ReaderLock()   { SAFE_PTHREAD(pthread_rwlock_rdlock(&mutex_)); }
+- void Mutex::ReaderUnlock() { SAFE_PTHREAD(pthread_rwlock_unlock(&mutex_)); }
+-
+- #undef SAFE_PTHREAD
+-
+- #else
+-
+- Mutex::Mutex()             { }
+- Mutex::~Mutex()            { }
+- void Mutex::Lock()         { mutex_.lock(); }
+- void Mutex::Unlock()       { mutex_.unlock(); }
+- void Mutex::ReaderLock()   { Lock(); }  // C++11 doesn't have std::shared_mutex.
+- void Mutex::ReaderUnlock() { Unlock(); }
+-
+- #endif
++ Mutex::Mutex()             { }
++ Mutex::~Mutex()            { }
++ void Mutex::Lock()         { mutex_.lock(); }
++ void Mutex::Unlock()       { mutex_.unlock(); }
++ void Mutex::ReaderLock()   { mutex_.lock_shared(); }
++ void Mutex::ReaderUnlock() { mutex_.unlock_shared(); }
+
+# re2's PODArray, an array of trivial elements whose memory std::allocator gives and takes back, through a
+# std::unique_ptr whose deleter holds the count: kpp has no std::allocator, and its UniquePtr no deleter with
+# state (docs/stdlib/uniqueptr.md), so the array is `new T[len]`, a std::unique_ptr<T[]> (kpp's UniqueArray), and
+# the count a member of its own; a trivial element is no more constructed or destroyed than with the allocator. The
+# check of its element type is the two traits that make a type trivial (kpp has no std::is_trivial and no
+# std::is_standard_layout; every element type is a struct of numbers and pointers, or one of them).
+@ libraries/re2/re2/pod_array.h: the array is new T[len], with its count beside it
+-   static_assert(std::is_trivial<T>::value && std::is_standard_layout<T>::value,
+-                 "T must be POD");
+-
+-   PODArray()
+-       : ptr_() {}
+-   explicit PODArray(int len)
+-       : ptr_(std::allocator<T>().allocate(len), Deleter(len)) {}
++   static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>,
++                 "T must be POD");
++
++   PODArray()
++       : ptr_(), len_(0) {}
++   explicit PODArray(int len)
++       : ptr_(new T[len]), len_(len) {}
+
+@ libraries/re2/re2/pod_array.h: (its count)
+-     return ptr_.get_deleter().len_;
++     return len_;
+
+@ libraries/re2/re2/pod_array.h: (and its members)
+-  private:
+-   struct Deleter {
+-     Deleter()
+-         : len_(0) {}
+-     explicit Deleter(int len)
+-         : len_(len) {}
+-
+-     void operator()(T* ptr) const {
+-       std::allocator<T>().deallocate(ptr, len_);
+-     }
+-
+-     int len_;
+-   };
+-
+-   std::unique_ptr<T[], Deleter> ptr_;
++  private:
++   std::unique_ptr<T[]> ptr_;
++   int len_;
+
+@ libraries/re2/re2/prog.h: Inst is trivial: trivially copyable and trivially default-constructible
+-   static_assert(std::is_trivial<Inst>::value, "Inst must be trivial");
++   static_assert(std::is_trivially_copyable_v<Inst> && std::is_trivially_default_constructible_v<Inst>, "Inst must be trivial");
+
+# A DFA state's block, the state and room for its arrows and instructions, is `new char[mem]`, as std::allocator<char>
+# gave it (::operator new), and freed with delete[] (the state's destructor never ran: it has none to run).
+@ libraries/re2/re2/dfa.cc: a state's block is new char[mem]
+-   char* space = std::allocator<char>().allocate(mem);
++   char* space = new char[mem];
+
+@ libraries/re2/re2/dfa.cc: (and delete[] frees it)
+-     // Deallocate the blob of memory that we allocated in DFA::CachedState().
+-     // We recompute mem in order to benefit from sized delete where possible.
+-     int ninst = (*tmp)->ninst_;
+-     int nnext = prog_->bytemap_range() + 1;  // + 1 for kByteEndText slot
+-     int mem = sizeof(State) + nnext*sizeof(std::atomic<State*>) +
+-               ninst*sizeof(int);
+-     std::allocator<char>().deallocate(reinterpret_cast<char*>(*tmp), mem);
++     // Deallocate the blob of memory that we allocated in DFA::CachedState().
++     delete[] reinterpret_cast<char*>(*tmp);
+
+# dfa.cc's special states are the DFA's: the macros, which C++ expands in the DFA's member functions, are
+# constants of namespace re2, where the state's type is DFA::State.
+@ libraries/re2/re2/dfa.cc: the special states are DFA::State pointers
+- #define DeadState reinterpret_cast<State*>(1)
++ #define DeadState reinterpret_cast<DFA::State*>(1)
+
+@ libraries/re2/re2/dfa.cc: (the other one)
+- #define FullMatchState reinterpret_cast<State*>(2)
++ #define FullMatchState reinterpret_cast<DFA::State*>(2)
+
+# The parser's repetition operators share one case: C++'s case labels inside the first one's block, reached by
+# goto, are one case of three values in kpp (a case label nested in a statement is an error there), the operator
+# the character being switched on.
+@ libraries/re2/re2/parse.cc: *, + and ? are one case
+-       case '*': {  // Zero or more.
+-         RegexpOp op;
+-         op = kRegexpStar;
+-         goto Rep;
+-       case '+':  // One or more.
+-         op = kRegexpPlus;
+-         goto Rep;
+-       case '?':  // Zero or one.
+-         op = kRegexpQuest;
+-         goto Rep;
+-       Rep:
+-         StringPiece opstr = t;
++       case '*':    // Zero or more.
++       case '+':    // One or more.
++       case '?': {  // Zero or one.
++         RegexpOp op;
++         if (t[0] == '*')
++           op = kRegexpStar;
++         else if (t[0] == '+')
++           op = kRegexpPlus;
++         else
++           op = kRegexpQuest;
++         StringPiece opstr = t;
+
+# StringPiece converts to std::string, kpp's one string class (no character traits, no allocator parameter).
+@ libraries/re2/re2/stringpiece.h: no character traits
+-   typedef std::char_traits<char> traits_type;
+-   typedef char value_type;
++   typedef char value_type;
+
+@ libraries/re2/re2/stringpiece.h: StringPiece converts to std::string
+-   // Converts to `std::basic_string`.
+-   template <typename A>
+-   explicit operator std::basic_string<char, traits_type, A>() const {
+-     if (!data_) return {};
+-     return std::basic_string<char, traits_type, A>(data_, size_);
+-   }
++   // Converts to `std::string`.
++   explicit operator std::string() const {
++     if (!data_) return {};
++     return std::string(data_, size_);
++   }
+
+# re2's hooks are a union of the atomic pointer and, on MSVC alone, a plain one before it, which the hook's braces
+# initialize: protobuf's hack for an MSVC whose std::atomic<T*> was not constant-initialized, which asserts
+# ATOMIC_POINTER_LOCK_FREE, a C++ macro kpp has not. kpp initializes the atomic pointer as clang and GCC do, so the
+# hook is the atomic pointer alone on every platform, as it was on Linux and FreeBSD.
+@ libraries/re2/re2/re2.cc: a hook is its atomic pointer on every platform
+- #if !defined(__clang__) && defined(_MSC_VER)
+-   // Citing https://github.com/protocolbuffers/protobuf/pull/4777 as precedent,
+-   // this is a gross hack to make std::atomic<T*> constant-initialized on MSVC.
+-   static_assert(ATOMIC_POINTER_LOCK_FREE == 2,
+-                 "std::atomic<T*> must be always lock-free");
+-   T* cb_for_constinit_;
+- #endif
+-
+
+# re2 prints the walker's string pointer itself in a message of a state that no pattern reaches (an alternation's
+# text without its last `|`), as C++'s ostream prints a pointer: its address. kpp's OutStream prints no pointer, so
+# the address is written as C's %p writes it, as libstdc++'s and MSVC's ostream write one that is not null.
+@ libraries/re2/re2/tostring.cc: a pointer in a message is its address, written with %p
+-         LOG(DFATAL) << "Bad final char: " << t_;
++         LOG(DFATAL) << "Bad final char: " << StringPrintf("%p", static_cast<void*>(t_));
+
 # kpp's __m128, __m128d and __m128i are clang's vector types on every platform: SSE.hpp's exact operators
 # for them (`operator<(float32x4, __m128)`), which clang's builds need against its built-in vector
 # operators, are every platform's (thread D's ambiguity rule for vectors).
