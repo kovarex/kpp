@@ -1107,6 +1107,16 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       }
       else if (m->base)
       {
+        // A static member's call evaluates its object for what it does, as any member access does ([expr.ref] 1), before
+        // the arguments: `get().f()` calls get(), `Noisy().f()` builds and destroys its temporary. Until 2026-11-30 only its
+        // type was taken, so get() was never called, silently. (An object whose evaluation does nothing is left alone.)
+        if (mayWrite(m->base))
+        {
+          if (m->op == P::Arrow)
+            arrowOperand(rvalue(m->base), c);
+          else
+            rvalue(m->base);
+        }
         const Ty* bt = types.stripRef(m->base->ty);
         if (bt && bt->kind == TyKind::Pointer)
           bt = bt->inner;
