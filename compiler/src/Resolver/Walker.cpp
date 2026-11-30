@@ -5683,6 +5683,25 @@ auto GlobalScope::Impl::Walker::onlyPlainCandidate(Decl* d, const std::vector<En
   return true;
 }
 
+auto GlobalScope::Impl::Walker::leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes) -> bool
+{
+  // In a template's own walk, a call of several functions (or of a template) with an argument whose type depends on the
+  // template's parameters, or that this walk cannot type (`ValueToWidget::make(*value)` with value a `const UniquePtr<T>&`),
+  // is resolved in each instance with the instance's types ([temp.dep.candidate]), not here: ranking the candidates
+  // against a type not known yet decides nothing, and costs the most of all in a set of hundreds. So under arguments that
+  // are template parameters still (a template's signature typed with its own parameters, an alias template applied to
+  // them), for an argument that depends on them, by name, as a member, a class's operator() or its operator[]: until
+  // 2026-11-30 the walk took the first of the candidates there, so `decltype(bind(declval<T>()))` in `h(...)` beside an
+  // `h(Any)` was bind's first overload, h's parameter a `const char*`, and `h<std::String>(s)` took h(Any), silently.
+  bool genericWalk = !activeSubst && inGenericTemplate();
+  if ((!genericWalk && !activeSubst) || onlyPlainCandidate(d, overloads))
+    return false;
+  for (const Ty* a : argTypes)
+    if (genericWalk ? !a || !a->isKnown() || types.isDependent(a) : a && types.isDependent(a))
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -9339,24 +9358,12 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       const Subst* classSubst = qualifier.empty() ? nullptr : &qualifier;
       std::vector<FunctionDecl*> tied;
       std::vector<const Ty*> argTypes = argTypesOf(c->args);
-      // In a template's own walk, a call of several functions (or of a template) with an argument
-      // whose type depends on the template's parameters, or that this walk cannot type
-      // (`ValueToWidget::make(*value)` with value a `const UniquePtr<T>&`), is resolved in each
-      // instance with the instance's types ([temp.dep.candidate]), not here: ranking the
-      // candidates against a type not known yet decides nothing, and costs the most of all in a
-      // set of hundreds.
-      if (!activeSubst && inGenericTemplate() && !onlyPlainCandidate(d, l.overloads))
+      if (leftToInstances(d, l.overloads, argTypes))
       {
-        bool dependentArgs = false;
-        for (const Ty* a : argTypes)
-          dependentArgs = dependentArgs || !a || !a->isKnown() || types.isDependent(a);
-        if (dependentArgs)
-        {
-          c->templateArgCount = 0;
-          n->resolved = nullptr;
-          record(n, types.unknown());
-          return unknown(Why::None);
-        }
+        c->templateArgCount = 0;
+        n->resolved = nullptr;
+        record(n, types.unknown());
+        return unknown(Why::None);
       }
       // A member called on the implicit object (`getSurface()`, `super::getStack(location)` in a
       // member of the class or of one derived from it): *this, whose const-ness chooses between
@@ -9586,6 +9593,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     {
       std::vector<FunctionDecl*> tied;
       std::vector<const Ty*> argTypes = argTypesOf(c->args);
+      if (leftToInstances(r.decl, r.overloads, argTypes))
+      {
+        c->templateArgCount = 0;
+        m->resolved = nullptr;
+        record(m, types.unknown());
+        return unknown(Why::None);
+      }
       // The object with its value category (argumentType's: an lvalue T&, an xvalue T&&, a prvalue
       // as T&& too), which a ref-qualified member function's candidacy depends on.
       const Ty* category = m->op == P::Arrow || m->op == P::SafeArrow ? types.lref(types.stripRef(object)) : argumentType(m->base, base, types);
@@ -9835,6 +9849,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     {
       bool ambiguous;
       std::vector<const Ty*> argTypes = argTypesOf(c->args);
+      if (leftToInstances(r.decl, r.overloads, argTypes))
+        return unknown(Why::None);
       std::vector<FunctionDecl*> tied;
       if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, c ? objectOperand(c->callee, t) : t, ambiguous, nullptr, {}, &tied))
       {
@@ -14606,7 +14622,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (r.decl && r.decl->kind == NodeKind::FunctionDecl)
         {
           bool ambiguous;
-          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypesOf(i->args), &r.subst, objectOperand(i->base, b), ambiguous))
+          std::vector<const Ty*> argTypes = argTypesOf(i->args);
+          if (leftToInstances(r.decl, r.overloads, argTypes))
+            return record(e, unknown(Why::None));
+          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, objectOperand(i->base, b), ambiguous))
           {
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));
