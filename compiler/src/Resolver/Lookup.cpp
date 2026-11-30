@@ -1727,13 +1727,23 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   // `TIsUECoreVariant<T, TC, enable_if<TIsUECoreVariant<T>::Value && ...>::type>`): that class is incomplete
   // while it is matched, which C++ takes as a substitution failure. Matched again within, it recursed to
   // the nesting limit each time: 28 million matches in 4 minutes of checking the converted Core, which
-  // now takes 5 s. Asked again for while it is matched, the arguments pick the primary template.
-  static thread_local std::vector<std::vector<const void*>> beingMatched;
+  // now takes 5 s. Asked again for while it is matched, the arguments pick the primary template, there: a cached
+  // computation inside the match keeps nothing it computed (cycleCutAt), as a later asker's match picks the specialisation.
+  struct BeingMatched
+  {
+    std::vector<const void*> key;
+    int level;
+  };
+  static thread_local std::vector<BeingMatched> beingMatched;
   std::vector<const void*> matchKey{primary};
   matchKey.insert(matchKey.end(), args.begin(), args.end());
-  if (std::find(beingMatched.begin(), beingMatched.end(), matchKey) != beingMatched.end())
-    return nullptr;
-  beingMatched.push_back(std::move(matchKey));
+  for (const BeingMatched& m : beingMatched)
+    if (m.key == matchKey)
+    {
+      cycleCutAt = std::min(cycleCutAt, m.level);
+      return nullptr;
+    }
+  beingMatched.push_back({std::move(matchKey), cachedLevels});
   struct Done
   {
     ~Done() { beingMatched.pop_back(); }

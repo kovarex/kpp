@@ -1340,6 +1340,7 @@ thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
+thread_local std::vector<GlobalScope::Impl::ValueInProgress> GlobalScope::Impl::valuesInProgress;
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;

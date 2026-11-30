@@ -1,0 +1,56 @@
+// spec: a variable template's value read while that value is computed has none there, as a variable read in its own initializer is no constant, so a candidate whose constraint reads it is none: `models<CInsertable<FSlot>, Named>` checks `slot << value`, whose one candidate `operator<<(FSlot, T&)` asks `models<CInsertable<FArchive&>, Named>`, true by `operator<<(FArchive&, Named&)`, and `!models<CInsertable<FSlot>, Named>`, no constant there: false; `models<CInsertable<FArchive&>, f32>` is false too, its adapter candidate asking for itself; a value is computed once for its arguments, the same whoever asks first (Unreal's TModels_V<CInsertable<FArchive&>, T> and its archive adapters); clang and g++ print the same
+// found in Unreal's Core (2026-11-30): with templates/member_template_of_a_class_template_instance_named_with_its_arguments passing, each such value asked for itself, through an operator<< candidate of the insertion it checks, until the bound of signature nesting, its answer alternating with that bound's parity, and every asking computed it again: Core's code generation ran more than 7 minutes, unfinished, where it takes 2.5 (master printed `true` for each, the member template's arguments dropped)
+struct FArchive
+{
+  FArchive& operator<<(i32&) { return this; }
+};
+
+struct FSlot
+{
+};
+
+struct Named
+{
+};
+
+void operator<<(FSlot, f32&) {}
+
+FArchive& operator<<(FArchive& archive, Named&)
+{
+  return archive;
+}
+
+template <typename Dest>
+struct CInsertable
+{
+  template <typename T>
+  auto check(Dest dest, T& value) -> decltype(dest << value);
+};
+
+template <typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::check<Ts...>)*))[2];
+template <typename Concept, typename... Ts>
+char (&resolve(...))[1];
+
+template <typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+template <typename T, std::EnableIf<!models<CInsertable<FArchive&>, T> && models<CInsertable<FSlot>, T>, i32> = 0>
+FArchive& operator<<(FArchive& archive, T&)
+{
+  return archive;
+}
+
+template <typename T, std::EnableIf<models<CInsertable<FArchive&>, T> && !models<CInsertable<FSlot>, T>, i32> = 0>
+void operator<<(FSlot, T&)
+{
+}
+
+i32 main()
+{
+  std::println(models<CInsertable<FSlot>, Named>, " ", models<CInsertable<FArchive&>, Named>, " ",
+               models<CInsertable<FArchive&>, i32>, " ", models<CInsertable<FArchive&>, f32>, " ",
+               models<CInsertable<FArchive&>, f64>, " ", models<CInsertable<FSlot>, i32>, " ",
+               models<CInsertable<FSlot>, f32>, " ", models<CInsertable<FSlot>, f64>);
+  return 0;
+}

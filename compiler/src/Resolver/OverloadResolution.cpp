@@ -2057,13 +2057,72 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
   if (!source || !source->init)
     return std::nullopt;
+  // The value for these arguments is computed once (variableTemplateValues), as if asked from the top: its own level
+  // (CachedEvaluation) and its own signature nesting, whoever asks it from how deep. Until 2026-11-30 each asking computed
+  // it again, and a recursion through it ran on to the signature nesting's bound, its answer alternating with that
+  // bound's parity: Unreal's TModels_V<CInsertable<FArchive&>, T>, asked by the operator<< candidates of each insertion it
+  // checks, took Core's code generation from 2.5 minutes to more than 7.
+  std::vector<const void*> key{source};
+  bool keep = !exactLayoutOnly; // (a static_assert's: as memberConstant's)
+  for (const Subst::Pair& p : sourceSubst.pairs)
+  {
+    keep = keep && p.type && !types.isDependent(p.type);
+    key.push_back(p.param);
+    key.push_back(p.type);
+  }
+  if (keep)
+  {
+    std::lock_guard lock(variableTemplateValuesMutex);
+    if (auto it = variableTemplateValues.find(key); it != variableTemplateValues.end())
+    {
+      replayUses(it->second.uses);
+      if (!cachedNestingFits(it->second.needed))
+        return std::nullopt;
+      return it->second.value;
+    }
+  }
+  for (const ValueInProgress& p : valuesInProgress)
+    if (*p.key == key)
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return std::nullopt;
+    }
+  if (!stackRoomLeft()) // (its expressions' depth starts afresh)
+    return evaluationTrip("an evaluation nested deeper than the compiler's stack"), std::nullopt;
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return std::nullopt;
+  struct InProgress
+  {
+    explicit InProgress(const std::vector<const void*>* key) : outerSignatures(signatureNesting())
+    {
+      signatureNesting() = {};
+      valuesInProgress.push_back({key, cachedLevels});
+    }
+    ~InProgress()
+    {
+      valuesInProgress.pop_back();
+      signatureNesting() = outerSignatures;
+    }
+    InProgress(const InProgress&) = delete;
+    InProgress& operator=(const InProgress&) = delete;
+
+    SignatureNesting outerSignatures;
+  } inProgress(&key);
   LocalStack sourceOwn;
   pushEnclosingTemplateParams(source, sourceOwn);
   TypeContext vctx{lexicalScopeOf(source), &sourceOwn, &sourceSubst, source->file ? source->file->tokens : nullptr,
                    source->file ? source->file->text : std::string_view()};
   vctx.variableTemplate = source;
-  const Ty* declared = source->type ? convertType(source->type, vctx, depth + 1) : nullptr;
-  return constAsDeclared(constInitValue(source->init, vctx, depth + 1, declared), declared);
+  const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
+  std::optional<ConstValue> value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
+  {
+    std::lock_guard lock(variableTemplateValuesMutex);
+    variableTemplateValues.emplace(std::move(key), MemberConstant{*value, collected.uses, evaluation.needed()});
+  }
+  return value;
 }
 
 auto GlobalScope::Impl::variableTemplateType(VariableDecl* v, const NamePart& part, const TypeContext& ctx, std::string* unsatisfied) -> const Ty*
@@ -2163,16 +2222,23 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     if (mentionsUnknown(q.type))
       return std::nullopt;
   // A constraint whose satisfaction depends on itself (ill-formed in C++), or a chain of
-  // probes too deep to follow: not satisfied.
-  struct InProgress { RequiresExpr* r; std::vector<Subst::Pair> pairs; };
+  // probes too deep to follow: not satisfied. Either answer is the way in this asker came: a cached computation inside the
+  // one cut through (the chain's first, for its depth) keeps nothing it computed (cycleCutAt).
+  struct InProgress { RequiresExpr* r; std::vector<Subst::Pair> pairs; int level; };
   static thread_local std::vector<InProgress> inProgress;
   for (const InProgress& p : inProgress)
     if (p.r == r && p.pairs.size() == s.pairs.size() &&
         std::equal(p.pairs.begin(), p.pairs.end(), s.pairs.begin(), [](const Subst::Pair& x, const Subst::Pair& y) { return x.param == y.param && x.type == y.type; }))
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
       return false;
+    }
   if (inProgress.size() >= 16)
+  {
+    cycleCutAt = std::min(cycleCutAt, inProgress.front().level);
     return false;
-  inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end())});
+  }
+  inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end()), cachedLevels});
   struct Pop { ~Pop() { inProgress.pop_back(); } } pop;
   ParsedFile* file = owner->file;
   if (!file || !file->tokens)
@@ -2285,16 +2351,28 @@ auto GlobalScope::Impl::requirementsExtraHold(RequiresExpr* r, const std::vector
   return unknownYet ? std::nullopt : std::optional<bool>(true);
 }
 
+auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
+{
+  static thread_local SignatureNesting nesting;
+  return nesting;
+}
+
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const ParsedFile* lookupFile, const Ty* objectType, bool substituting) -> const Ty*
 {
-  static thread_local int nesting = 0;
+  SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
   const std::vector<Token>* tokens = f && f->file ? f->file->tokens : ctx.tokens ? ctx.tokens : fallbackTokens; // an alias template's: its own
   std::string_view text = f && f->file ? f->file->text : ctx.tokens ? ctx.text : fallbackText;
-  if (!tokens || nesting > 8)
+  if (!tokens)
     return nullptr;
+  if (nesting.depth > 8)
+  {
+    cycleCutAt = std::min(cycleCutAt, nesting.baseLevel);
+    return nullptr;
+  }
   OrdinaryLayout ordinary;
-  ++nesting;
+  if (nesting.depth++ == 0)
+    nesting.baseLevel = cachedLevels;
   InstanceCopier copier(instanceArena());
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
@@ -2326,7 +2404,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
   const Ty* t = probe.walkExpr(copy);
-  --nesting;
+  --nesting.depth;
   if (typed)
     *typed = copy;
   return t;

@@ -352,16 +352,18 @@
     bool ok;
   };
   // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
-  // traitValue, declaredTypeOf, an alias template's type): how much deeper it nested (needed),
-  // whether it tripped (then it is not cached), and its own budget of steps and values and its own
+  // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),
+  // whether it tripped (then it is not cached), whether a recursion inside it was cut through a computation around it
+  // (cutFromOutside: then it is not cached either), and its own budget of steps and values and its own
   // const globals' values (constGlobalValues), as if nothing had been evaluated before it: an answer,
   // and what it needed, are the same whoever asked first.
   struct CachedEvaluation
   {
     CachedEvaluation()
       : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        trips(evaluationTrips), steps(constSteps()), made(constValuesMade())
+        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade())
     {
+      cycleCutAt = INT_MAX;
       deepestNames = names;
       deepestCalls = calls;
       deepestLevels = ++cachedLevels;
@@ -379,6 +381,7 @@
     ~CachedEvaluation()
     {
       --cachedLevels;
+      cycleCutAt = std::min(outerCut, cycleCutAt);
       deepestNames = std::max(outerNames, deepestNames);
       deepestCalls = std::max(outerCalls, deepestCalls);
       deepestLevels = std::max(outerLevels, deepestLevels);
@@ -393,6 +396,10 @@
 
     Nesting needed() const { return {deepestNames - names, deepestCalls - calls, deepestLevels - levels}; }
     bool tripped() const { return evaluationTrips != trips; }
+    // A recursion inside it cut through a computation outside it (a declaration's type, a variable template's value or a
+    // requirement in progress around it, or the bound of signature nesting reached from outside): its answer holds for
+    // the way this asker came, not for every asker, and kept it would answer by which came first.
+    bool cutFromOutside() const { return cycleCutAt <= levels; }
 
     bool ok; // false: past the bound of levels (a trip); compute nothing
     int names;
@@ -401,6 +408,7 @@
     int outerNames;
     int outerCalls;
     int outerLevels;
+    int outerCut;
     uint64_t trips;
     uint64_t steps;
     uint64_t made;
@@ -462,4 +470,19 @@
   };
   std::map<std::vector<const void*>, MemberConstant> memberConstants;
   std::optional<ConstValue> memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst);
+  // A variable template's value for the arguments it is given, kept as a static member's is (memberConstant), by the
+  // specialization they pick and its arguments: Unreal's TModels_V<CInsertable<FArchive&>, T> is asked by the constraint
+  // of an operator<< candidate of every insertion of a T, and its own insertion has that candidate.
+  std::mutex variableTemplateValuesMutex;
+  std::map<std::vector<const void*>, MemberConstant> variableTemplateValues;
+  // The variable template values this thread is computing, each with its computation's level. One asked again while it is
+  // computed has no value there, as clang and g++ have it (a variable read in its own initializer is no constant; Unreal's
+  // operator<<(FArchive&, T&), constrained by !TModels_V<CInsertable<FArchive&>, T>, is a candidate of the insertion that
+  // value checks, and is none there), and what is computed through that cut is kept by none (cycleCutAt).
+  struct ValueInProgress
+  {
+    const std::vector<const void*>* key;
+    int level;
+  };
+  static thread_local std::vector<ValueInProgress> valuesInProgress;
 

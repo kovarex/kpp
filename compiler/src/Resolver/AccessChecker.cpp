@@ -1673,7 +1673,7 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
   std::optional<ConstValue> v = constValueOfDecl(d, ctx, 0, &classSubst);
   if (evaluation.tripped())
     return std::nullopt;
-  if (v)
+  if (v && !evaluation.cutFromOutside())
   {
     std::lock_guard lock(memberConstantsMutex);
     memberConstants.emplace(std::move(key), MemberConstant{*v, collected.uses, evaluation.needed()});

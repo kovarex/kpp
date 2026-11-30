@@ -2721,9 +2721,8 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     return types.unknown();
   struct InProgress
   {
-    InProgress(Decl* d, bool own) : outerCut(cycleCutAt), own(own)
+    InProgress(Decl* d, bool own) : own(own)
     {
-      cycleCutAt = INT_MAX;
       if (own)
         typesInProgress.push_back({d, cachedLevels});
     }
@@ -2731,18 +2730,16 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     {
       if (own)
         typesInProgress.pop_back();
-      cycleCutAt = std::min(outerCut, cycleCutAt);
     }
     InProgress(const InProgress&) = delete;
     InProgress& operator=(const InProgress&) = delete;
 
-    int outerCut;
     bool own;
   } inProgress(d, useCache);
   const Ty* result = computeDeclaredType(d, subst, 0);
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
   // asker came, not for every asker (kept, it would answer by which came first).
-  bool cutFromOutside = cycleCutAt < cachedLevels;
+  bool cutFromOutside = level.cutFromOutside();
   // C's calling convention on what a C header declares (its functions' types, its typedefs', fields'
   // and parameters' function pointers) and on an extern "C" function's own type (withCConvention).
   if (result && result->isKnown() && d->file && d->file->isImported)
@@ -4406,7 +4403,7 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
   if (!spec && argsUndecided(args))
     return types.unknown(); // (an argument the checker could not work out: no class, never the primary's, as typeOfTypeDecl)
   const Ty* result = spec ? spec : classTy;
-  if (known && !evaluation.tripped())
+  if (known && !evaluation.tripped() && !evaluation.cutFromOutside())
   {
     std::lock_guard lock(specializationCacheMutex);
     specializationCache.emplace(classTy, Specialization{result, collected.uses, evaluation.needed()});

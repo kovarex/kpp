@@ -3387,10 +3387,11 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   if (l.found == Found::Dependent)
     return l.decl ? dependentNameType(l.decl) : types.unknown();
   // Members of the current class template keep their dependent types; members reached
-  // through a qualified name on an instantiation get substituted.
+  // through a qualified name on an instantiation get substituted: of a class nested in one too (`Outer<i32>::C::check<U>`,
+  // the nested class's own parameters being its outer class's; until 2026-11-30 such a member's type kept Outer's T unbound).
   if ((e->name.parts.size() > 1 || e->name.typeQualifier) && l.found == Found::Member && l.foundIn && l.foundIn->owner &&
       (!l.foundIn->owner->templateParams.empty() ||
-       (l.foundIn->owner->kind == NodeKind::EnumDecl && !Impl::effectiveParams(l.foundIn->owner).empty())))
+       ((l.foundIn->owner->kind == NodeKind::EnumDecl || l.foundIn->owner->kind == NodeKind::ClassDecl) && !Impl::effectiveParams(l.foundIn->owner).empty())))
   {
     // Qualifier like `Vector<int>::npos`: substitute from the qualifier type when it is an
     // instantiation; `decltype(check<T>(nullptr))::value` from the class the decltype names.
@@ -3407,7 +3408,28 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     // base takes that base instantiation's arguments.
     if (q->kind == TyKind::Class && (!q->args.empty() || (q->decl && q->decl->ownScope != l.foundIn)))
       if (Subst s = impl.memberSubst(q, l.foundIn, 0); !s.pairs.empty())
+      {
+        // `&Direct<i32>::check<No>` of a member function template: under its explicit arguments too, as a class's that is no
+        // template (typeOfResolvedName). Until 2026-11-30 they were dropped, so its signature formed for any of them: Unreal's
+        // TModels_V of a concept struct `decltype(&Concept::Requires<Ts...>)` held for every type, silently.
+        if (auto* f = l.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(l.decl) : nullptr;
+            f && e->name.last().hasTemplateArgs && !f->templateParams.empty() && (!l.overloads || l.overloads->size() <= 1))
+        {
+          Subst both;
+          bindExplicitArgs(f, e->name.last(), Span<Expr*>{}, both);
+          bool bound = true;
+          for (Decl* p : f->templateParams)
+            bound = bound && both.find(p);
+          if (bound)
+          {
+            for (const Subst::Pair& p : s.pairs)
+              if (!both.find(p.param))
+                both.pairs.push_back(p);
+            return memberThroughThis(l, impl.namedFunctionType(f, impl.declaredTypeOf(f, &both, 0), &both));
+          }
+        }
         return memberThroughThis(l, impl.namedFunctionType(l.decl, impl.declaredTypeOf(l.decl, &s, 0), &s));
+      }
     // `Fast::Enum::True` with an enum declared in a class template: that instance's enumerator.
     if (q->kind == TyKind::Enum)
       if (Subst s = impl.substFor(q); !s.pairs.empty())

@@ -287,6 +287,16 @@
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const ParsedFile* lookupFile = nullptr, const Ty* objectType = nullptr,
                                       bool substituting = false);
+  // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
+  // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
+  // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings
+  // (CachedEvaluation): kept, it is the same for every asker.
+  struct SignatureNesting
+  {
+    int depth = 0;
+    int baseLevel = 0;
+  };
+  static SignatureNesting& signatureNesting();
 
   // The first name in a requires clause that names nothing (`requires (noSuchTrait<T>)`), or "".
   std::string undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth = 0);

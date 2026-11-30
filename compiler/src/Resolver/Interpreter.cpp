@@ -80,12 +80,17 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
     std::erase_if(memberConstants, [&](const auto& e) { return meets(e.second.uses); });
   }
   {
+    std::lock_guard lock(variableTemplateValuesMutex);
+    std::erase_if(variableTemplateValues, [&](const auto& e) { return meets(e.second.uses); });
+  }
+  {
     std::lock_guard lock(specializationCacheMutex);
     std::erase_if(specializationCache, [&](const auto& e) { return meets(e.second.uses); });
   }
   {
     std::lock_guard lock(constLayoutsMutex);
     std::erase_if(constLayouts, [&](const auto& e) { return meets(e.second->uses); });
+    uncachedConstLayouts.clear(); // (no asker finds one again)
   }
   for (TraitShard& shard : traitShards)
   {
@@ -4043,6 +4048,11 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
   if (evaluation.tripped())
     return nullptr;
   std::lock_guard lock(constLayoutsMutex);
+  if (evaluation.cutFromOutside())
+  {
+    uncachedConstLayouts.push_back(layout);
+    return layout->ok ? layout.get() : nullptr;
+  }
   auto it = constLayouts.emplace(t, layout).first;
   return it->second->ok ? it->second.get() : nullptr;
 }

@@ -514,7 +514,7 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   std::optional<bool> answer = traitValueUncached(name, a);
   if (evaluation.tripped())
     return std::nullopt; // (an answer an evaluation past a bound decided is none)
-  if (answer)
+  if (answer && !evaluation.cutFromOutside())
   {
     std::unique_lock lock(shard.mutex);
     if (!collected.uses.empty())

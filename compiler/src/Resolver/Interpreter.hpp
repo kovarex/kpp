@@ -518,6 +518,8 @@
   void constFitBitFields(const ConstClassLayout& layout, std::vector<ConstValue>& parts);
   std::mutex constLayoutsMutex;
   std::unordered_map<const Ty*, std::shared_ptr<ConstClassLayout>> constLayouts;
+  // Layouts computed through a cut from outside (CachedEvaluation::cutFromOutside): their asker's, kept alive, kept by no type.
+  std::vector<std::shared_ptr<ConstClassLayout>> uncachedConstLayouts;
   const ConstClassLayout* constLayoutOf(const Ty* t, int depth);
 
   // The parts to follow from an object of class t to its data member field (through the bases it
