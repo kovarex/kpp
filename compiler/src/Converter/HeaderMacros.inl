@@ -433,14 +433,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       while (p < end && isalpha((unsigned char)t[p]))
         ++p;
       std::string word(t.substr(ws, p - ws));
-      std::string rest(t.substr(p, end - p));
-      if (size_t c = rest.find("//"); c != std::string::npos)
-        rest = rest.substr(0, c);
-      if (size_t c = rest.find("/*"); c != std::string::npos)
-        rest = rest.substr(0, c);
-      for (char& ch : rest)
-        if (ch == '\\' || ch == '\r' || ch == '\n')
-          ch = ' ';
+      std::string rest = continuationsAsSpaces(directiveWithoutComments(std::string(t.substr(p, end - p))));
       if (word == "ifndef")
         groups.push_back({{firstWord(rest)}, {}});
       else if (word == "ifdef")

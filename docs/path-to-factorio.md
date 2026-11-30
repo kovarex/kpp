@@ -882,6 +882,27 @@ and opus's and opusfile's GNUC_PREREQ tests took GCC's branches on Windows, wher
 (opus_likely, OP_LIKELY: `__builtin_expect`) and opusfile's warning pragma are Windows' own, and their
 source-edits.txt keep GCC's on Windows too, so their conversions are what they were, byte for byte.
 
+An `#if` or `#elif` is read whole, as C reads it, and computed as C computes it (2026-11-30, cppinput
+if_with_a_comment_before_its_continuation, if_arithmetic_as_c_computes_it, if_the_converter_cannot_evaluate).
+A comment in it is a space, and a line comment takes the rest of the line, its continuations joined first:
+curl's openssl.c writes `#if (OPENSSL_VERSION_NUMBER >= 0x0090700fL) && /* 0.9.7 or later */ \` with the rest of
+the condition on the next line, and the converter, which cut a condition at its first comment, stopped with an
+exception there; SDL3's SDL_stdinc.h has a comment inside its condition too. The values are intmax_t's and
+uintmax_t's: a constant with a u in its suffix or past LLONG_MAX is unsigned, and so is what an operator makes of
+one, so curl's select.c `#if TIMEDIFF_T_MAX >= ULONG_MAX` is false on Linux, where the converter, computing in
+long long, answered true. `?:`, character constants (curl's strtoofft.c, `#if ('9' - '0') != 9 || ...`) and
+0b101 are read; an operand that `&&`, `||` or `?:` does not evaluate is read but not computed, and a macro is a
+name inside its own body (`#define X X`: 0). An `#if` the converter cannot read to its end, or whose value it
+would guess (a character constant past '\x7f', which is a signed or an unsigned char's; a header that a macro
+names in `__has_include`; a wide character constant; a division by 0 or a shift past 63), is an error naming
+it, in C and C++ alike: before, what it did not read was dropped and the rest taken for the answer. So glad.c's
+UWP test, `#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) && WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)`,
+of a macro the C mode did not have, was taken as true on Windows, and glad's own loader of OpenGL returned 0 there
+(the game loads it through gladLoadGLLoader, so it never called it); the C mode's Windows defines have
+winapifamily.h's partitions for a desktop application now, and glad's conversion loads opengl32.dll as the C
+build does. Of the libraries converted by then, only glad converts otherwise; zstd's, minizip's and imgui's
+CONVERSION.md name more of each such condition.
+
 Before, a name outside two short lists was "unknown" and the converter kept the first branch of
 its `#if`, so `#ifdef STEAM` counted as defined while `#ifndef STEAM` counted as undefined, and
 `#if defined(NINTENDO_SWITCH2) && !defined(SPACE_AGE)` (GlobalContext::isSpaceAge) took the

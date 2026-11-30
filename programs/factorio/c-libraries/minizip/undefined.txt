@@ -47,8 +47,6 @@ __WIN32__
 __cplusplus
 unix
 # Defined in the C build, but every #if testing it is answered the same:
-# WINAPI_FAMILY_PARTITION: iowin32.c's `defined(WINAPI_FAMILY_PARTITION) && ...` then `!WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)`: no IOWIN32_USING_WINRT_API on the desktop, as undefined
-WINAPI_FAMILY_PARTITION
 # CALLBACK: ioapi.h's `defined(CALLBACK) && defined(USEWINDOWS_CALLBACK)`: USEWINDOWS_CALLBACK is undefined in C too
 CALLBACK
 # Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to

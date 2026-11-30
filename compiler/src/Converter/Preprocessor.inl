@@ -9,6 +9,46 @@
     return text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF ? 3 : 0;
   }
 
+  // A directive's text after its name as C reads it, its comments gone before it (C's translation phase 3,
+  // after the lines' continuations are joined): each block comment one space, and a line comment the rest
+  // of the logical line; string and character literals as written. curl's openssl.c writes
+  // `#if (OPENSSL_VERSION_NUMBER >= 0x0090700fL) && /* 0.9.7 or later */ \`, its next line the rest of the
+  // condition, which a cut at the comment left `... &&`. (A `'` inside a number is C++14's and C23's digit
+  // separator, 1'000'000, no character constant.)
+  std::string directiveWithoutComments(const std::string& text)
+  {
+    std::string out;
+    for (size_t i = 0; i < text.size();)
+    {
+      char ch = text[i];
+      size_t number = i; // (the start of the number a `'` is in: back over its digits, letters and separators)
+      while (ch == '\'' && number > 0 && (isIdentChar(text[number - 1]) || text[number - 1] == '\''))
+        --number;
+      if (ch == '\'' && number < i && isdigit((unsigned char)text[number]))
+        out += text[i++];
+      else if (ch == '"' || ch == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != ch && text[j] != '\n')
+          j += text[j] == '\\' && j + 1 < text.size() ? 2 : 1;
+        j = std::min(j + 1, text.size());
+        out.append(text, i, j - i);
+        i = j;
+      }
+      else if (text.compare(i, 2, "//") == 0)
+        break;
+      else if (text.compare(i, 2, "/*") == 0)
+      {
+        size_t close = text.find("*/", i + 2);
+        out += ' ';
+        i = close == std::string::npos ? text.size() : close + 2;
+      }
+      else
+        out += text[i++];
+    }
+    return out;
+  }
+
   // A file as the configuration preprocesses it.
   struct Preprocessed
   {
@@ -20,6 +60,7 @@
     std::vector<std::pair<uint32_t, uint32_t>> dropped;  // the [begin, end) offsets of the lines the configuration drops
     std::vector<std::pair<uint32_t, std::string>> notes; // the #if lines that test a symbol nothing defines, with a TODO text
     std::vector<std::set<std::string>> noteNames;        // and those symbols, a set per note
+    std::vector<std::pair<uint32_t, std::string>> unread; // the #if lines the evaluator did not read to their end (IfEval::unread)
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::vector<Blank> blanked;
@@ -86,7 +127,9 @@
     {
       std::set<std::string> undefined;
       IfEval e{expr, table, &undefined, known};
-      bool value = e.orExpr() != 0;
+      bool value = e.expression().v != 0;
+      if (!e.readToEnd())
+        out.unread.push_back({at, line});
       if (!undefined.empty())
       {
         std::string names;
@@ -217,14 +260,22 @@
       while (p < end && isalpha((unsigned char)text[p]))
         ++p;
       std::string word(text.substr(ws, p - ws));
-      std::string rest(text.substr(p, end - p));
-      if (size_t c = rest.find("//"); c != std::string::npos)
-        rest = rest.substr(0, c);
-      if (size_t c = rest.find("/*"); c != std::string::npos)
-        rest = rest.substr(0, c);
-      for (char& ch : rest)
-        if (ch == '\\' || ch == '\r')
-          ch = ' ';
+      std::string rest = directiveWithoutComments(std::string(text.substr(p, end - p)));
+      // (a continuation's backslash a space, the newline after it kept; one that escapes, in a character constant
+      // or a string, stays with what it escapes: `#if '\n' == 10`)
+      for (size_t i = 0; i < rest.size(); ++i)
+        if (rest[i] == '\r')
+          rest[i] = ' ';
+        else if (rest[i] == '\\')
+        {
+          size_t e = i + 1;
+          while (e < rest.size() && (rest[e] == ' ' || rest[e] == '\t' || rest[e] == '\r'))
+            ++e;
+          if (e == rest.size() || rest[e] == '\n')
+            rest[i] = ' ';
+          else
+            ++i;
+        }
       auto firstWord = [](const std::string& r)
       {
         std::string sym;

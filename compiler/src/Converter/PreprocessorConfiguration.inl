@@ -329,6 +329,7 @@
   // the C runtime's limits and the open flags the libraries test in #if (limits.h, fcntl.h:
   // gzlib.c's `#ifdef O_BINARY`), which the configuration does not read from the headers. A
   // library's own defines come from its c-libraries\NAME\defines.txt (zlib's verbose=-1).
+  std::string functionMacroEntry(const std::string& parameters, const std::string& body); // (below)
   std::map<std::string, std::string> cLibraryDefines()
   {
     if (convertPlatform != "windows")
@@ -423,7 +424,13 @@
            // UCRT's float.h (DBL_DECIMAL_DIG)
            {"NULL", "((void *)0)"}, {"MB_LEN_MAX", "5"}, {"DECIMAL_DIG", "17"},
            // and clang's own function-like tests, as on Linux
-           {"__has_attribute", ""}, {"__has_builtin", ""}})
+           {"__has_attribute", ""}, {"__has_builtin", ""},
+           // winapifamily.h's (windows.h includes it) for the game's family, a desktop application
+           // (WINAPI_FAMILY_DESKTOP_APP), whose partitions are the desktop's and the store apps': glad.c's UWP test,
+           // `#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) && WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)`,
+           // is 0, as in the C build
+           {"WINAPI_FAMILY_PARTITION", functionMacroEntry("Partitions", "(Partitions)")}, {"WINAPI_PARTITION_DESKTOP", "1"},
+           {"WINAPI_PARTITION_APP", "1"}})
       d[name] = body;
     return d;
   }

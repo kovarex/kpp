@@ -1,0 +1,6 @@
+# The errors if_the_converter_cannot_evaluate.cpp's conversion fails with, one a line (a part of the converter's
+# output): each #if whose value the converter would guess. (`#if 0 && '\xff' < 0` is none: the && does not
+# evaluate its right side.)
+if_the_converter_cannot_evaluate.cpp:8: error: the converter cannot evaluate `#if '\xff' < 0` as the compilers do
+if_the_converter_cannot_evaluate.cpp:12: error: the converter cannot evaluate `#if __has_include(HEADER)` as the compilers do
+if_the_converter_cannot_evaluate.cpp:16: error: the converter cannot evaluate `#if L'a' == 97` as the compilers do

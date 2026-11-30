@@ -409,6 +409,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       ++convertErrors;
     }
   }
+  // An #if or #elif the evaluator did not read to its end, or whose value it would guess (IfEval::unread: an operand
+  // missing, a token it does not know, text after the expression, a macro whose body is no expression; a character
+  // constant past '\x7f', a division by 0, a shift past 63): its branch would be a guess, which C's preprocessor does
+  // not make, so it is an error, in C and C++ alike. (Not in a file this platform's build leaves out, as above.)
+  if (configuration)
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+        for (const auto& [at, line] : p->unread)
+        {
+          size_t offset = std::min<size_t>(at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          std::string shown; // (on one line: each run of spaces and line ends one space)
+          for (char ch : line)
+            if (!isspace((unsigned char)ch))
+              shown += ch;
+            else if (!shown.empty() && shown.back() != ' ')
+              shown += ' ';
+          fprintf(stderr,
+                  "%s:%lld: error: the converter cannot evaluate `%s` as the compilers do (it reads integers, character "
+                  "constants to '\\x7f', defined, __has_include(<header>), macros and C's operators, and no division by 0 or "
+                  "shift past 63), so its branch would be a guess\n",
+                  inputs[k].path.string().c_str(), lineNumber, shown.c_str());
+          ++convertErrors;
+        }
   // A library header's macros that have the names of macros the conversion writes by name for the game
   // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
   // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that
