@@ -461,10 +461,13 @@
               checked[c] = 'x';
             }
           }
-        for (char c : checked)
+        for (size_t k = 0; k < checked.size(); ++k)
         {
+          char c = checked[k];
           if (c == '"')
             ++quotes;
+          else if (c == ':' && k + 1 < checked.size() && checked[k + 1] == ':')
+            ++k; // a qualified name (re2's dfa.cc: `#define DeadState reinterpret_cast<DFA::State*>(1)`)
           else if (!(isIdentChar(c) || strchr(" .+-*/()<>|&~!^,'\\xX", c)))
             constant = false;
           else if (quotes % 2 == 0)
