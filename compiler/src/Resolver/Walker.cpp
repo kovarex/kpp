@@ -14796,7 +14796,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         std::vector<std::string> printed;
         for (auto& [d, ty] : activeSubst->pairs)
-          printed.push_back(std::string(symbols.name(static_cast<TemplateParamDecl*>(d)->name)) + "=" + types.toString(ty, &symbols, true));
+        {
+          // (an unnamed parameter, `template<typename F, typename = void>`, by where it is written: until 2026-11-30 its
+          // name was read as a symbol, a crash where a lambda is in an instance of a template that has one, spec
+          // templates/lambda_in_an_instance_of_a_template_with_an_unnamed_parameter)
+          uint32_t name = d && d->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(d)->name : UINT32_MAX;
+          printed.push_back((name != UINT32_MAX ? std::string(symbols.name(name)) : "#" + std::to_string(d ? d->token : 0)) + "=" +
+                            types.toString(ty, &symbols, true));
+        }
         std::sort(printed.begin(), printed.end());
         uint64_t h = 1469598103934665603ull;
         for (const std::string& p : printed)

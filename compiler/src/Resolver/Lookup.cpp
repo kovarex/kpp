@@ -1709,7 +1709,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         const Ty* t = own.find(tp);
         if (t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t))
         {
-          reportCheckerError(c->file, tp->token, "the constraint on " + std::string(symbols.name(static_cast<TemplateParamDecl*>(tp)->name)) +
+          reportCheckerError(c->file, tp->token, "the constraint on " + debugName(static_cast<TemplateParamDecl*>(tp)->name) +
                                                      " of a partial specialization cannot be evaluated for " + types.toString(t, &symbols));
           satisfied = false;
         }

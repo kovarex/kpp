@@ -2772,7 +2772,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
     std::string args;
     for (Decl* p = f; p; p = p->parent)
       for (Decl* tp : p->templateParams)
-        args += (args.empty() ? "" : ", ") + std::string(symbols.name(static_cast<TemplateParamDecl*>(tp)->name)) + " = " +
+        args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " +
                 types.toString(deduced.find(tp), &symbols);
     reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " cannot be evaluated for " + args);
     return false;
