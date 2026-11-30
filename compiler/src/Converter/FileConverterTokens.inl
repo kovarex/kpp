@@ -930,7 +930,12 @@
                   next += expandMacroOnce(*inner, rewritten, &spelled, useOffset);
                 }
                 else
-                  next += expandMacroOnce(*inner, innerArgs);
+                  // (the text here is both the arguments and their spelling: one the inner macro passes on to another
+                  // macro, which may paste or stringize it, is put in with its macros expanded (C11 6.10.3.1), as at a
+                  // use in the text. curl's CURL_OFF_T_MAX is CURL_OFF_T_C(0x7FFFFFFFFFFFFFFF), which passes
+                  // CURL_SUFFIX_CURL_OFF_T through CURLINC_OFF_T_C_HLPR1 to HLPR2's `Val ## Suffix`: the macro's
+                  // name was pasted, `0x7FFFFFFFFFFFFFFFCURL_SUFFIX_CURL_OFF_T`, not its L.)
+                  next += expandMacroOnce(*inner, innerArgs, &innerArgs, useOffset);
                 changed = true;
                 i = k + 1;
                 continue;
