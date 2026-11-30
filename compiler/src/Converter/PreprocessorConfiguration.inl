@@ -578,7 +578,9 @@
   // (systemFunctionMacros), as kpp's C import reads the header, whose declarations the code compiles against (glibc's
   // fd_set has its member fds_bits there, with _GNU_SOURCE, and __fds_bits in a C build without it), but one whose C or
   // POSIX header declares a function of the name too (`functions`), whose call is the function's (C11 7.1.4: glibc's
-  // isupper). The converter reads no system header itself.
+  // isupper). And the C declarations kpp's C import has of the functions the library's code calls (`declare`), which the
+  // conversion types their calls by (FileConverter::cSystemDeclarations: OpenSSL's `SSL_SESSION_free(ptr)` of a void* ptr
+  // gets the cast to the SSL_SESSION* its parameter is, as C converts it). The converter reads no system header itself.
   struct SystemHeaders
   {
     struct Context
@@ -600,6 +602,7 @@
     std::set<std::string> missing;        // the headers the build does not find
     std::set<std::string> failing;        // and those it finds that do not compile alone (an #error off their platform)
     std::set<std::string> optimization;   // the headers' optimization names, all of them (the errors name them so)
+    std::vector<std::string> declarations; // the `declare` lines' C declarations, a function's each
     std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
     const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
   };
@@ -614,7 +617,8 @@
   // the build does not find, `failing <H>` one it finds that does not compile alone; `//` begins a comment. A second
   // `#include <H>` begins H's macros where the library has made some of its `depends` macros otherwise than the
   // build's flags: `with #define NAME BODY` and `with #undef NAME` lines, the library's values there, first, then its
-  // `optimization`, `functions` and #define lines. Empty on an error, which `error` says.
+  // `optimization`, `functions` and #define lines. `declare PROTOTYPE;` lines, after the headers' sections, declare a
+  // function as kpp's C import does. Empty on an error, which `error` says.
   SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
   {
     SystemHeaders out;
@@ -732,6 +736,18 @@
         }
         continue;
       }
+      if (line.rfind("declare ", 0) == 0)
+      {
+        if (line.back() != ';')
+        {
+          error = "line " + std::to_string(number) + ": a declaration without its `;`: " + line;
+          return {};
+        }
+        out.declarations.push_back(line.substr(8));
+        section = nullptr; // (a #define after it is no header's)
+        context = nullptr;
+        continue;
+      }
       bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0,
            functions = line.rfind("functions ", 0) == 0;
       if ((depends || optimization || functions) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
@@ -753,8 +769,9 @@
       if (line.rfind("#define ", 0) != 0 || !section)
       {
         error = "line " + std::to_string(number) +
-                (section ? ": neither #include, depends, optimization or functions (before the header's #defines), #define, missing nor failing: "
-                         : ": a #define, depends, optimization or functions before any #include: ") +
+                (section ? ": neither #include, depends, optimization or functions (before the header's #defines), #define, declare, missing nor "
+                           "failing: "
+                         : ": a #define, depends, optimization or functions before any #include, or after a declare line: ") +
                 line;
         return {};
       }

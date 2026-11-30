@@ -1,0 +1,11 @@
+// c_system_function_declarations's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39), cut to what main.c asks, and string.h's made-up
+// copy_until, a function-like macro whose body is a call of memccpy (OpenSSL's OPENSSL_malloc is CRYPTO_malloc's).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define copy_until(to,from,c,n) memccpy(to, from, c, n)
+declare int fflush(FILE *__stream);
+declare void free(void *__ptr);
+declare void *memccpy(void *__dest, const void *__src, int __c, size_t __n);
+declare size_t strlen(const char *__s);

@@ -485,7 +485,8 @@ def check(spelled, context, table, source):
             differences[(spelled, context, name)] = (built, line, source)
 
 
-contexts = {}
+contexts, plain = {}, set()  # (plain: the headers some #include of the library's reads where it has made no `depends` macro otherwise)
+built_calls = set()
 for source in files:
     if not source.endswith(".c"):
         continue
@@ -493,7 +494,7 @@ for source in files:
                             capture_output=True, text=True, errors="replace")
     if result.returncode != 0:
         sys.exit("system-macros.py: %s does not preprocess with the library's flags: %s" % (source, result.stderr.strip()[:500]))
-    stack, values, table = [], {}, {}  # the files entered (path, the library's, the #include it is); the library's values; all
+    stack, values, table, code = [], {}, {}, []  # the files entered (path, the library's, the #include it is); the library's values; all; its code
     pending = None  # an #include of a system header of the library's, until the build reads it or skips it
     for line in result.stdout.splitlines():
         m = marker_line.match(line)
@@ -520,6 +521,8 @@ for source in files:
                 context = tuple(sorted((n, values[n]) for n in dependencies[spelled] if n in values and values[n] != as_built(n)))
                 if context:
                     contexts.setdefault(spelled, set()).add(context)
+                else:
+                    plain.add(spelled)
                 pending = (spelled, context)
             continue
         d = directive_line.match(line)
@@ -533,8 +536,12 @@ for source in files:
                 values[name] = text if d.group(1) == "define" else None
             else:
                 values.pop(name, None)
+        elif stack and stack[-1][1] and not line.startswith("#"):
+            code.append(line)
     if pending:
         check(*pending, table, source)
+    # (the names the library's code calls in its build, its macros written out: what the converted code calls)
+    built_calls.update(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', " ", "\n".join(code))))
 if differences:
     for (spelled, context, name), (built, line, source) in sorted(differences.items(), key=lambda d: (d[0][0], d[0][2])):
         print("system-macros.py: %s: after an #include of %s%s, the build has %s, its section %s" % (
@@ -545,10 +552,151 @@ if differences:
 variants = {spelled: [(context, section_in(spelled, context)[1], context_written[(spelled, context)])
                       for context in sorted(found_contexts, key=lambda c: [(n, v or "") for n, v in c])]
             for spelled, found_contexts in contexts.items()}
+
+# The C declarations kpp's C import has of the functions the library's code calls, and of those the function-like macros
+# the converter writes out call (`declare PROTOTYPE;`, as clang's -ast-print of the header prints it, without its
+# attributes, storage class, `inline`, body and asm label): the converter types such a call by them where C converts
+# what kpp asks a cast for (a void* argument given to an object pointer parameter, OpenSSL's `SSL_SESSION_free(ptr)` of
+# a void* ptr; a void* result given to an object pointer, X509_get_ext_d2i's; a pointer to const given to a pointer to
+# non-const, EVP_PKEY_get0_RSA's result). The converted code calls the import's function, so one that the build
+# declares otherwise after an #include of the library's (as the library has its `depends` macros there) is an error:
+# glibc's strerror_r is GNU's in the import, with _GNU_SOURCE, `char *strerror_r(...)`, and POSIX's in a C build
+# without it, `int strerror_r(...) asm("__xpg_strerror_r")`, which returns no string.
+attribute = re.compile(r"\b(?:__attribute__|__declspec)\s*\(")
+storage = re.compile(r"\b(?:extern|static|inline|__inline__|__inline)\b\s*")
+c_words = set("""auto break case char const continue default do double else enum extern float for goto if inline int long
+    register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas
+    _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local asm __asm __asm__ __inline
+    __inline__ __typeof__ __typeof typeof __extension__ __int128 __restrict""".split())
+
+
+def without_attributes(text):
+    # text without its `__attribute__((...))` and `__declspec(...)`
+    out, k = "", 0
+    for m in attribute.finditer(text):
+        if m.start() < k:
+            continue
+        out += text[k:m.start()]
+        depth, j = 0, m.end() - 1
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        k = j + 1
+    return out + text[k:]
+
+
+def printed_functions(printed):
+    # the top-level function declarations of clang's -ast-print, a line each (a definition's first line, before its
+    # `{`): name -> {(prototype, asm label)}. One whose declarator is no `NAME(...)` (a function returning a function
+    # pointer of no typedef's name) is left out, and so its calls are typed as before. A prototype is written as kpp's
+    # C import reads it: without C99's restrict, and a transparent union's typedef (glibc's __SOCKADDR_ARG with
+    # _GNU_SOURCE, its connect's and bind's parameter) its first member's type, which the union passes as.
+    out, unions, lines = {}, {}, printed.split("\n")
+    for k, line in enumerate(lines):
+        if line.startswith("typedef union") and "transparent_union" in line and k + 1 < len(lines):
+            end = next((e for e in range(k + 1, len(lines)) if lines[e].startswith("}")), None)
+            first = re.match(r"^\s*(.*?)\b[A-Za-z_][A-Za-z0-9_]*\s*;$", lines[k + 1])
+            name = re.match(r"^\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;$", lines[end]) if end else None
+            if first and name:
+                unions[name.group(1)] = first.group(1).strip()
+    for line in lines:
+        if not line or line[0] in " \t}#" or line.startswith("typedef "):
+            continue
+        text = " ".join(without_attributes(line).split())
+        for union, member in unions.items():
+            text = re.sub(r"\b%s\b" % union, member, text)
+        text = re.sub(r"\*\s+", "*", re.sub(r"\b(?:restrict|__restrict__|__restrict)\b\s*", "", text))
+        paren = text.find("(")
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_ *]*?[ *])([A-Za-z_][A-Za-z0-9_]*)$", text[:paren].rstrip()) if paren > 0 else None
+        if not m or m.group(2) in c_words or not storage.sub("", m.group(1)).strip():
+            continue
+        depth, j = 0, paren
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        rest = text[j + 1:].strip()
+        label = re.match(r'(?:asm|__asm__|__asm)\s*\(\s*"([^"]*)"\s*\)\s*', rest)
+        if label:
+            rest = rest[label.end():]
+        if j == len(text) or rest not in (";", "{"):
+            continue
+        prototype = storage.sub("", m.group(1)) + m.group(2) + text[paren:j + 1]
+        out.setdefault(m.group(2), set()).add((prototype, label.group(1) if label else None))
+    return out
+
+
+def printed(text, view):
+    # the function declarations of a file of `text` (printed_functions), or why it does not compile
+    more = ["-fsyntax-only"] if view == "import" or not cl else ["/Zs"]
+    result = run(text, more + ["-Xclang", "-ast-print"], view)
+    return printed_functions(result.stdout) if result.returncode == 0 else result.stderr.strip()[:500]
+
+
+# (and the names that the library's own macros it calls write, theirs too: curl's `#define strtooff strtoll`)
+wanted, todo = set(), sorted(n for n in called if not kpp_own(n))
+while todo:
+    n = todo.pop()
+    if n in wanted:
+        continue
+    wanted.add(n)
+    for d in own.get(n, ()):
+        if d:
+            body = re.sub(r'"(\\.|[^"\\])*"', " ", re.sub(r"^[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?", "", d))
+            todo += [u for u in identifier.findall(body) if u not in wanted and not kpp_own(u)]
+for spelled in sections:
+    for line in sections[spelled] + [line for _, _, kept in variants.get(spelled, []) for line in kept.values()]:
+        m = define.match(line)
+        if m and m.group(2):
+            body = re.sub(r'"(\\.|[^"\\])*"', " ", m.group(3) or "")
+            wanted |= {n for n in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body) if not kpp_own(n)}
+declarations = {}  # name -> its prototypes in kpp's C import
+# (the functions whose difference the library's import-differences-PLATFORM.txt accepts, a line each, `NAME why`: what
+# the converted code does about it, curl's strerror_r its GNU branch, which its conversion takes)
+platform_name = args.platform + ("-arm64" if args.arm64 else "")
+accepted = {line.split()[0]: line[len(line.split()[0]):].strip() for line in lines("import-differences-%s.txt" % platform_name)}
+differing = {}  # name -> the first header, context and declarations where the build and the import differ
+
+
+def spelled_as(prototypes):
+    return " and ".join(p + (' asm("%s")' % label if label else "") for p, label in sorted(prototypes, key=lambda x: (x[0], x[1] or "")))
+
+
+for spelled in sorted(sections, key=lambda s: s[1:-1]):
+    imported = printed("#include %s\n" % spelled, "import")
+    if isinstance(imported, str):
+        importDifferences.append("kpp's C import does not read %s: %s" % (spelled, imported))
+        continue
+    imported = {n: p for n, p in imported.items() if n in wanted}
+    for name, prototypes in imported.items():
+        declarations.setdefault(name, set()).update(prototypes)
+    # (as the build reads the header where the library has made no `depends` macro otherwise, unless every #include of
+    # it in the library's files is in a context of its own: one that another library's header includes, SDL3's
+    # SDL_stdinc.h's <stdio.h> in SDL_mixer's build, is read so)
+    plainly = spelled in plain or spelled not in contexts
+    for context in ([()] if plainly else []) + sorted(contexts.get(spelled, set()), key=lambda c: [(n, v or "") for n, v in c]):
+        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
+        where = " where the library has " + first.strip().replace("\n", "; ") if context else ""
+        built = printed(first + "#include %s\n" % spelled, "release") if imported else {}
+        if isinstance(built, str):
+            importDifferences.append("%s does not compile%s: %s" % (spelled, where, built))
+            continue
+        for name in sorted(n for n in imported if n in built and n in built_calls and built[n] != imported[n]):
+            differing.setdefault(name, (spelled, where, built[name], imported[name]))
+for name, (spelled, where, built, imported) in sorted(differing.items()):
+    if name not in accepted:
+        importDifferences.append("%s, which the library calls, is declared `%s` in the build, `%s` in kpp's C import (after an #include of %s%s)"
+                                 % (name, spelled_as(built), spelled_as(imported), spelled, where))
+for name in sorted(set(accepted) - set(differing)):
+    importDifferences.append("import-differences-%s.txt accepts %s, which the build and kpp's C import declare alike" % (platform_name, name))
+
 if importDifferences:
     for difference in importDifferences:
         print("system-macros.py: " + difference)
-    sys.exit("system-macros.py: %d macros the converter writes out differ between the build and kpp's C import: no file written"
+    sys.exit("system-macros.py: %d macros and declarations the converter writes out differ between the build and kpp's C import: no file written"
              % len(importDifferences))
 
 out = args.out or os.path.join(config, "system-macros-" + args.platform + ("-arm64" if args.arm64 else "") + ".txt")
@@ -579,11 +727,16 @@ with open(out, "w", newline="\n") as f:
                 f.write("functions %s\n" % " ".join(context_functions[(spelled, context)]))
             for name in sorted(kept):
                 f.write(kept[name] + "\n")
+    for name in sorted(declarations):
+        if name in accepted:
+            f.write("// %s: the build declares it `%s`, kpp's C import `%s` (import-differences-%s.txt: %s)\n" % (
+                    name, spelled_as(differing[name][2]), spelled_as(differing[name][3]), platform_name, accepted[name]))
+        f.write("declare %s;\n" % min(p for p, _ in declarations[name]))
     for spelled in sorted(missing, key=lambda s: s[1:-1]):
         f.write("missing %s\n" % spelled)
     for spelled in sorted(failing, key=lambda s: s[1:-1]):
         f.write("// %s does not compile alone here: %s\nfailing %s\n" % (spelled, failing[spelled], spelled))
 print("system-macros.py: %s: %d headers found (%d macros, %d by optimization, %d headers depending on the library's, %d sections for "
-      "the library's contexts), %d not found, %d not compiling alone"
+      "the library's contexts, %d functions declared), %d not found, %d not compiling alone"
       % (out, len(sections), sum(len(s) for s in sections.values()), sum(len(o) for o in optimization.values()),
-         sum(1 for d in dependencies.values() if d), sum(len(v) for v in variants.values()), len(missing), len(failing)))
+         sum(1 for d in dependencies.values() if d), sum(len(v) for v in variants.values()), len(declarations), len(missing), len(failing)))

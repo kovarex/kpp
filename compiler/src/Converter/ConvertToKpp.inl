@@ -1,7 +1,7 @@
 // ConvertToKpp.inl: convertToKpp: every file converted and written.
 // Part of convert.cpp, included where it stood (a file of its own since 2026-11-05, moved without a change).
 
-std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, const SymbolTable& symbols,
+std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, SymbolTable& symbols,
                          const std::vector<std::filesystem::path>& roots, const std::filesystem::path& outDir,
                          const std::filesystem::path& overridesDir, const SourceConfiguration* configuration,
                          const std::filesystem::path& libraryDir, const std::filesystem::path& baseDir)
@@ -678,6 +678,55 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // C: the functions the library's code calls of its system headers, as kpp's C import declares them, which the code
+  // compiles against (system-macros-PLATFORM.txt's `declare` lines, parsed as C): by name, FileConverter's
+  // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
+  // declarations of each (FileConverter::cLibraryCallees): what a call written out from a macro's body calls (curl's
+  // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`).
+  std::map<std::string, FunctionDecl*> cSystemDeclarations;
+  std::map<std::string, std::vector<Decl*>> cLibraryCallees;
+  std::string cSystemDeclarationText;
+  LexResult cSystemDeclarationTokens;
+  ParsedFile cSystemDeclarationFile;
+  if (configuration && configuration->impl->systemHeaders() && !configuration->impl->cSystem->declarations.empty())
+  {
+    const SystemHeaders& system = *configuration->impl->cSystem;
+    for (const std::string& declaration : system.declarations)
+      cSystemDeclarationText += declaration + "\n";
+    cSystemDeclarationTokens = lex(cSystemDeclarationText, symbols);
+    cSystemDeclarationFile.path = system.file;
+    parseFile(cSystemDeclarationTokens.tokens, cSystemDeclarationText, symbols, cSystemDeclarationFile, Dialect::C);
+    for (const Diagnostic& d : cSystemDeclarationFile.diagnostics)
+    {
+      uint32_t at = d.token < cSystemDeclarationTokens.tokens.size() ? cSystemDeclarationTokens.tokens[d.token].offset : 0;
+      size_t line = std::count(cSystemDeclarationText.begin(), cSystemDeclarationText.begin() + at, '\n');
+      fprintf(stderr, "error: %s: its declaration `%s` does not parse: %s\n", system.file.c_str(),
+              line < system.declarations.size() ? system.declarations[line].c_str() : "", d.message);
+      ++convertErrors;
+    }
+    for (Decl* d : cSystemDeclarationFile.decls)
+    {
+      auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+      if (f && f->returnType && !f->name.empty() && f->name.last().symbol != UINT32_MAX)
+        cSystemDeclarations[std::string(symbols.name(f->name.last().symbol))] = f;
+    }
+    if (cSystemDeclarationFile.diagnostics.empty() && cSystemDeclarations.size() != system.declarations.size())
+    {
+      fprintf(stderr, "error: %s: %zu of its %zu declare lines declare no function of a name of its own\n", system.file.c_str(),
+              system.declarations.size() - cSystemDeclarations.size(), system.declarations.size());
+      ++convertErrors;
+    }
+  }
+  for (const ConvertInput& in : inputs)
+    if (in.c && in.parsed)
+      for (Decl* d : in.parsed->decls)
+      {
+        const QualifiedName* name = d->kind == NodeKind::FunctionDecl                               ? &static_cast<FunctionDecl*>(d)->name
+                                    : d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) ? &static_cast<VariableDecl*>(d)->name
+                                                                                                    : nullptr;
+        if (name && !name->empty() && name->last().symbol != UINT32_MAX)
+          cLibraryCallees[std::string(symbols.name(name->last().symbol))].push_back(d);
+      }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
   // the whole program: gzguts.h's `#define COPY 1` met inflate.h's enumerator COPY, inftrees.h's
@@ -1514,6 +1563,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.leftOutFiles = &leftOutFiles;
     fc.functionMacroNames = &functionMacroNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
+    fc.cSystemDeclarations = &cSystemDeclarations;
+    fc.cLibraryCallees = &cLibraryCallees;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.classesByName = &classesByName;
     fc.leftOutTests = &leftOutTests;

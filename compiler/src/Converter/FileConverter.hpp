@@ -1763,6 +1763,11 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // C: the functions the library calls of its system headers, as kpp's C import declares them (system-macros-PLATFORM.txt's
+    // `declare` lines), by name, and the library's own functions and variables, all the declarations of each name: what a
+    // call is typed by where the code names no declaration of its file (cTypeOf, cWalkExpr).
+    const std::map<std::string, FunctionDecl*>* cSystemDeclarations = nullptr;
+    const std::map<std::string, std::vector<Decl*>>* cLibraryCallees = nullptr;
     // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
     // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
     // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands

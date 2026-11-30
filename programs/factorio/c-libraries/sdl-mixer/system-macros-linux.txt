@@ -113,6 +113,41 @@
 #define __GLIBC__ 2
 #define __LITTLE_ENDIAN 1234
 #define alloca(size) __builtin_alloca (size)
+declare void *calloc(size_t __nmemb, size_t __size);
+declare void free(void *__ptr);
+declare int fseek(FILE *__stream, long __off, int __whence);
+declare int fseeko64(FILE *__stream, __off64_t __off, int __whence);
+declare void *malloc(size_t __size);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memmove(void *__dest, const void *__src, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare int raise(int __sig);
+declare void *realloc(void *__ptr, size_t __size);
+declare int snprintf(char *__s, size_t __maxlen, const char *__format, ...);
+declare int sscanf(const char *__s, const char *__format, ...);
+declare int strcasecmp(const char *__s1, const char *__s2);
+declare char *strchr(const char *__s, int __c);
+declare int strcmp(const char *__s1, const char *__s2);
+declare char *strdup(const char *__s);
+declare size_t strlcat(char *__dest, const char *__src, size_t __n);
+declare size_t strlcpy(char *__dest, const char *__src, size_t __n);
+declare unsigned long strlen(const char *__s);
+declare int strncasecmp(const char *__s1, const char *__s2, size_t __n);
+declare int strncmp(const char *__s1, const char *__s2, size_t __n);
+declare char *strpbrk(const char *__s, const char *__accept);
+declare char *strrchr(const char *__s, int __c);
+declare char *strstr(const char *__haystack, const char *__needle);
+declare char *strtok_r(char *__s, const char *__delim, char **__save_ptr);
+declare int vsnprintf(char *__s, size_t __maxlen, const char *__format, __gnuc_va_list __arg);
+declare int vsscanf(const char *__s, const char *__format, __gnuc_va_list __arg);
+declare int wcscmp(const wchar_t *__s1, const wchar_t *__s2);
+declare wchar_t *wcsdup(const wchar_t *__s);
+declare size_t wcslcat(wchar_t *__dest, const wchar_t *__src, size_t __n);
+declare size_t wcslcpy(wchar_t *__dest, const wchar_t *__src, size_t __n);
+declare unsigned long wcslen(const wchar_t *__s);
+declare int wcsncmp(const wchar_t *__s1, const wchar_t *__s2, size_t __n);
+declare wchar_t *wcsstr(const wchar_t *__haystack, const wchar_t *__needle);
 missing <AvailabilityMacros.h>
 missing <TargetConditionals.h>
 missing <_G_config.h>

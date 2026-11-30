@@ -146,6 +146,99 @@
       };
       return find(static_cast<ClassDecl*>(d));
     }
+    // The type a C function or variable of a function pointer type returns when called, or null.
+    Type* cResultOfDecl(Decl* d) const
+    {
+      if (d && d->kind == NodeKind::FunctionDecl)
+        return static_cast<FunctionDecl*>(d)->returnType;
+      Type* f = cWithoutQualifiers(cUnaliased(cDeclType(d)));
+      if (f && f->kind == NodeKind::PointerType)
+        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+      return f && f->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(f)->result : nullptr;
+    }
+    // The function a function-like macro's body calls where the body is that call alone, `F(...)` or `(F(...))`, F not
+    // one of its parameters; empty otherwise.
+    static std::string cCalledByBody(const std::string& body, const std::vector<std::string>& params)
+    {
+      std::string_view b = body;
+      auto trim = [&]()
+      {
+        while (!b.empty() && isspace((unsigned char)b.front()))
+          b.remove_prefix(1);
+        while (!b.empty() && isspace((unsigned char)b.back()))
+          b.remove_suffix(1);
+      };
+      // (the `)` closing the `(` at `open`, string and character literals skipped; npos without one)
+      auto closing = [&](size_t open)
+      {
+        int depth = 0;
+        for (size_t k = open; k < b.size(); ++k)
+        {
+          char c = b[k];
+          if (c == '"' || c == '\'')
+          {
+            for (++k; k < b.size() && b[k] != c; ++k)
+              if (b[k] == '\\')
+                ++k;
+            continue;
+          }
+          if (c == '(')
+            ++depth;
+          else if (c == ')' && --depth == 0)
+            return k;
+        }
+        return std::string_view::npos;
+      };
+      trim();
+      while (b.size() >= 2 && b.front() == '(' && closing(0) == b.size() - 1)
+      {
+        b = b.substr(1, b.size() - 2);
+        trim();
+      }
+      size_t e = 0;
+      while (e < b.size() && isIdentChar(b[e]))
+        ++e;
+      size_t open = e;
+      while (open < b.size() && isspace((unsigned char)b[open]))
+        ++open;
+      if (e == 0 || isdigit((unsigned char)b[0]) || open >= b.size() || b[open] != '(' || closing(open) != b.size() - 1)
+        return "";
+      std::string name(b.substr(0, e));
+      return std::find(params.begin(), params.end(), name) == params.end() ? name : "";
+    }
+    // The type a call of `called` at offset returns where the code's call names no declaration of its file: through a
+    // function-like macro whose body is a call (curl's `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`; OpenSSL's
+    // OPENSSL_malloc, a system header's macro written out, calls CRYPTO_malloc), of the library's function or variable of
+    // a function pointer type (curl's malloc is its Curl_cmalloc), or of a system function as kpp's C import declares it
+    // (cSystemDeclarations: OpenSSL's X509_get_ext_d2i returns a void*). Null where unknown, and where the library's
+    // declarations of the name return types of two spellings (two files' static functions).
+    Type* cCalleeResult(const std::string& called, uint32_t offset, int depth = 0) const
+    {
+      if (depth > 8)
+        return nullptr;
+      if (const LocalMacro* macro = localMacroAt(called, offset))
+      {
+        std::string inner = cCalledByBody(macro->body, macro->params);
+        return inner.empty() ? nullptr : cCalleeResult(inner, offset, depth + 1);
+      }
+      if (cLibraryCallees)
+        if (auto found = cLibraryCallees->find(called); found != cLibraryCallees->end())
+        {
+          Type* result = nullptr;
+          for (Decl* d : found->second)
+          {
+            Type* t = cResultOfDecl(d);
+            if (!t || (result && cSpelling(result) != cSpelling(t)))
+              return nullptr;
+            result = t;
+          }
+          return result;
+        }
+      if (cSystemDeclarations)
+        if (auto found = cSystemDeclarations->find(called); found != cSystemDeclarations->end())
+          return found->second->returnType;
+      return nullptr;
+    }
     // The type of a C expression, as far as the conversions below need it: null when unknown.
     Type* cTypeOf(Expr* e)
     {
@@ -200,16 +293,22 @@
           auto* name = static_cast<NameExpr*>(callee);
           if (name->resolved && name->resolved->kind == NodeKind::FunctionDecl)
             return static_cast<FunctionDecl*>(name->resolved)->returnType;
-          if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX)
+          if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX && callee->token < toks.size())
           {
             // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`, or the file's own)
-            std::string called(symbols.name(name->name.parts[0].symbol));
+            std::string written(symbols.name(name->name.parts[0].symbol)), called = written;
+            uint32_t offset = toks[callee->token].offset;
+            if (Type* result = cCalleeResult(written, offset))
+              return result;
             if (headerAliases)
               if (auto alias = headerAliases->find(called); alias != headerAliases->end())
                 called = alias->second;
-            if (callee->token < toks.size() && cWrittenOutMacros && cWrittenOutMacros->count("*"))
-              if (const std::string* own = cOwnObjectAt(called, toks[callee->token].offset))
-                called = cExpandedObject(*own, toks[callee->token].offset);
+            if (cWrittenOutMacros && cWrittenOutMacros->count("*"))
+              if (const std::string* own = cOwnObjectAt(called, offset))
+                called = cExpandedObject(*own, offset);
+            if (called != written)
+              if (Type* result = cCalleeResult(called, offset))
+                return result;
             if (cReturnsVoidPointer(called))
               return &voidPointer;
           }
@@ -1022,9 +1121,50 @@
         return;
       if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target))
         return;
-      if (!cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
+      cConvertPointer(value, target);
+    }
+    // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
+    // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
+    // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
+    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops). The cast is to the target's type
+    // without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
+    void cConvertPointer(Expr* value, Type* target)
+    {
+      if (!value || !target)
         return;
-      cCast(value, cSpelling(cWithoutQualifiers(target))); // (`T* const p = v;`: a cast to T*, a cast's value has no const)
+      Type* type = cTypeOf(value);
+      if (cIsVoidPointer(type) && (cIsObjectPointer(target) || cMacroObjectPointer(target, toks[cFirstToken(value)].offset)))
+        cCast(value, cSpelling(cWithoutQualifiers(target)));
+      else if (cIsObjectPointer(type) && cIsObjectPointer(target) && cPointsToConst(type) && !cPointsToConst(target))
+        cWriteCast(value, cSpelling(cWithoutQualifiers(target)), "pointers to const given to pointers to non-const, cast as C converts them (C)");
+    }
+    // Whether t is a pointer to a const type (a typedef's const too).
+    bool cPointsToConst(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::PointerType)
+        return false;
+      for (Type* p = cUnaliased(static_cast<PointerType*>(t)->pointee); p && p->kind == NodeKind::ConstType; p = cUnaliased(static_cast<ConstType*>(p)->inner))
+        if (static_cast<ConstType*>(p)->isConst)
+          return true;
+      return false;
+    }
+    // Whether target is a type an object-like macro spells, which the conversion writes out, that is an object pointer:
+    // curl's `#define curl_thread_t pthread_t *`, the type of its `curl_thread_t t = malloc(sizeof(pthread_t));`.
+    bool cMacroObjectPointer(Type* target, uint32_t offset)
+    {
+      Type* bare = cWithoutQualifiers(target);
+      if (!bare || bare->kind != NodeKind::NamedType || static_cast<NamedType*>(bare)->resolved)
+        return false;
+      std::string spelled = cSpelling(bare);
+      if (spelled.empty())
+        return false;
+      std::string written = cMacrosWrittenOut(spelled, offset), compact;
+      for (char c : written)
+        if (!isspace((unsigned char)c))
+          compact += c;
+      return written != spelled && !compact.empty() && compact.back() == '*' && compact != "void*" && compact != "constvoid*" &&
+             compact != "voidconst*";
     }
     // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`), or null.
     EnumDecl* cEnumerationOf(Type* t) const
@@ -1770,13 +1910,23 @@
           if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
           {
-            if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol)))
+            // (not a macro of the name: vorbis's os.h makes rint `floor((x)+0.5f)` on Windows, its argument as it is)
+            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
+            bool macro = callee->token >= toks.size() || localMacroAt(std::string(name), toks[callee->token].offset);
+            // (a system function as kpp's C import declares it: its pointer parameters take what C converts, OpenSSL's
+            // `SSL_SESSION_free(ptr)` a void* ptr)
+            auto declared = cSystemDeclarations && !macro ? cSystemDeclarations->find(std::string(name)) : std::map<std::string, FunctionDecl*>::const_iterator();
+            if (cSystemDeclarations && !macro && declared != cSystemDeclarations->end())
+            {
+              for (size_t a = 0; a < call->args.size() && a < declared->second->params.size(); ++a)
+                if (declared->second->params[a]->kind == NodeKind::ParamDecl)
+                  cConvertPointer(call->args[a], static_cast<ParamDecl*>(declared->second->params[a])->type);
+            }
+            else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
                   cCast(call->args[index], spelled);
-            // (not a macro of the name: vorbis's os.h makes rint `floor((x)+0.5f)` on Windows, its argument as it is)
-            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
-            if (callee->token < toks.size() && !localMacroAt(std::string(name), toks[callee->token].offset))
+            if (!macro)
               cMathArguments(call, name);
           }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&

@@ -2479,6 +2479,38 @@ rules come as the libraries need them; ogg needed three:
   byte-identical. With their previous files, curl's differs in openssl.c and mime.c, at the macros that file had
   already, and in its c-imports.kpp, which imports <sys/select.h>, and SDL3's in 27 files, each a macro written out
   now: its file's (INT64_C, UINT64_C, EVIOCGMTSLOTS) or its own (SDL_gtk.h's casts, through the rescan).
+- The declarations of the system functions a C library calls (2026-11-30). C converts a void* to an object pointer, and
+  a pointer to const to a pointer to non-const (warning of the const it drops), on assignment and as a call's argument;
+  kpp asks for the cast, which the converter writes where it knows both types, and it knew the library's own functions
+  only. curl's openssl.c gives OpenSSL's SSL_SESSION_free and ENGINE_free a void* and takes OpenSSL 3's `const RSA *`
+  into its `RSA *rsa`, its transfer.c gives fseek its void* `data->state.in`, cookie.c takes into a `const char *` what
+  its memrchr macro returns (Curl_memrchr's void*), and curl_threads.c into a curl_thread_t (its macro `pthread_t *`)
+  what its malloc macro returns (Curl_cmalloc's): 12 kpp errors of curl's Linux conversion after the fix passes. Now:
+  - system-macros.py writes a `declare PROTOTYPE;` line for each system function the library's code or its macros'
+    bodies call, as kpp's C import declares it (clang's -ast-print of each header the library includes, read as the
+    import reads it, with _GNU_SOURCE on Linux), and compares it with the C build's declaration of each function the
+    build's expanded code calls: one of another type or asm label (which names another function) is an error of the
+    script, unless the library's `import-differences-PLATFORM.txt` names it with what the converted code does about it;
+    a name listed there that does not differ is an error too.
+  - the converter types a call its files declare no function of by those declarations, through a function-like macro
+    whose body is a call (curl's memrchr, OpenSSL's OPENSSL_malloc of CRYPTO_malloc) and the library's variables of a
+    function pointer type (Curl_cmalloc): a void* result given to an object pointer, or to a type an object-like macro
+    spells as one, and a void* argument of a system function's object pointer parameter get the cast, as does a pointer
+    to const given to a pointer to non-const (a count of its own in CONVERSION.md).
+  The check found a silent wrong answer on the cloud's glibc 2.39: curl's C build (without _GNU_SOURCE) calls POSIX's
+  strerror_r, an int (asm label `__xpg_strerror_r`), and tests `0 != strerror_r(err, buf, max)`, but the import
+  declares GNU's, which returns the message, so the converted code took every message for a failure (the nullptr pass
+  made its 0 a nullptr). curl's conversion takes its glibc branch on Linux (its source-edits.txt). glibc 2.38's C23
+  strtol, strtoul, strtoll and sscanf (`__isoc23_strtol`, which reads a 0b prefix) differ so too, which the game's
+  Debian 11 sysroot (glibc 2.31) has not: a library's committed Linux file is written from that sysroot. Test:
+  cppinput `c_system_function_declarations/` (Windows and Linux, merged: fflush given a void*, void* results through
+  the library's macro of its function and of its function pointer variable, one into a type a macro spells, a pointer
+  to const into a pointer to non-const, and memccpy's through a made-up system macro on Linux); the previous converter
+  writes none of its 6 casts. The 138 cases pass. curl's Linux conversion with its regenerated file checks in kpp with
+  0 errors after the fix passes, from 12, and a probe built from it with OpenSSL prints strerror_r's message ("Failed
+  to connect to 127.0.0.1 port 1: Connection refused"). The 16 C libraries', sdl-mixer's (its regenerated file
+  declares 35 functions more), re2's, imgui's, open-vcdiff's and SDL3's conversions are byte-identical, and curl's with
+  its previous file differs in cookie.kpp and curl_threads.kpp, 4 casts through its own macros.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

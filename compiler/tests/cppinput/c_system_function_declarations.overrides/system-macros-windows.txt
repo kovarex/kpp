@@ -1,0 +1,8 @@
+// c_system_function_declarations's system headers on windows, as system-macros.py writes them with Visual Studio's
+// clang-cl and the UCRT's headers, cut to what main.c asks.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+declare int fflush(FILE *_Stream);
+declare void free(void *_Block);
+declare size_t strlen(const char *_Str);
