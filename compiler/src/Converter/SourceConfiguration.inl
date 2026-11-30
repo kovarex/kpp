@@ -83,6 +83,31 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
     }
     return std::string::npos;
   };
+  // Whether the token before offset at, on its line, is an integer literal, and whether the one after offset end is one
+  // that ends an expression (`,` `)` `]` `}` `;` `:`): a signed number's macro there is a subtraction or an addition
+  // (CMacros::signedNumber), as nothing else could be; elsewhere it stays the constant it is.
+  auto afterIntegerLiteral = [&](size_t at)
+  {
+    size_t e = at;
+    while (e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\t'))
+      --e;
+    size_t b = e;
+    while (b > 0 && isalnum((unsigned char)t[b - 1]))
+      --b;
+    if (b == e || !isdigit((unsigned char)t[b]) || (b > 0 && (isIdentChar(t[b - 1]) || t[b - 1] == '.' || t[b - 1] == '\'')))
+      return false;
+    bool hex = e - b > 2 && t[b] == '0' && (t[b + 1] == 'x' || t[b + 1] == 'X');
+    for (size_t k = b + (hex ? 2 : 0); k < e; ++k)
+      if (!(hex ? isxdigit((unsigned char)t[k]) : isdigit((unsigned char)t[k])) && !strchr("uUlL", t[k]))
+        return false;
+    return true;
+  };
+  auto beforeExpressionEnd = [&](size_t at)
+  {
+    while (at < t.size() && (t[at] == ' ' || t[at] == '\t' || t[at] == '\r' || t[at] == '\n'))
+      ++at;
+    return at < t.size() && strchr(",)]};:", t[at]);
+  };
   bool lineStart = true;
   for (size_t i = 0; i < t.size();)
   {
@@ -231,6 +256,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
     else if (auto postfix = cMacros ? cMacros->postfix.find(name) : decltype(cMacros->postfix.end()){};
              cMacros && postfix != cMacros->postfix.end() && !call)
       blank(i, end, " " + postfix->second); // (C: `16 KB` is 16 for the parse, `16 *(1 <<10)` written)
+    else if (auto sign = cMacros ? cMacros->signedNumber.find(name) : decltype(cMacros->signedNumber.end()){};
+             cMacros && sign != cMacros->signedNumber.end() && !call && afterIntegerLiteral(i) && beforeExpressionEnd(end))
+      blank(i, end, " " + sign->second); // (C: `0 tDAYZONE` is 0 for the parse, `0  -60` written, 0 - 60 as C reads it)
     else if (cMacros && cMacros->pointer.count(name) && !call)
     {
       blank(i, end, "*"); // (C: glad's APIENTRYP)

@@ -28,6 +28,9 @@
     // object-like whose body is a multiplication by a parenthesized constant, used after a number:
     // zstd's `#define KB *(1 <<10)` in `16 KB`; the body
     std::map<std::string, std::string> postfix;
+    // object-like whose body is a signed integer, which after a number is a subtraction or an addition: curl's parsedate.c,
+    // `#define tDAYZONE -60` in `{"BST", 0 tDAYZONE}`; the body
+    std::map<std::string, std::string> signedNumber;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a

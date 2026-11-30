@@ -317,6 +317,23 @@ namespace
             body.back() == ')')
           out.postfix[name] = body;
       }
+    // `-60`, `+15`: a sign and an integer literal (digits, or 0x and hex digits, then u and l suffixes)
+    for (const auto& [name, defined] : bodies)
+      if (defined.size() == 1 && (*defined.begin())[0] == ' ')
+      {
+        std::string body = defined.begin()->substr(1);
+        size_t digits = body.find_first_not_of(" ", 1);
+        if (body.size() < 2 || (body[0] != '-' && body[0] != '+') || digits == std::string::npos || !isdigit((unsigned char)body[digits]))
+          continue;
+        bool hex = body.compare(digits, 2, "0x") == 0 || body.compare(digits, 2, "0X") == 0;
+        size_t k = digits + (hex ? 2 : 0);
+        while (k < body.size() && (hex ? isxdigit((unsigned char)body[k]) : isdigit((unsigned char)body[k])))
+          ++k;
+        while (k < body.size() && strchr("uUlL", body[k]))
+          ++k;
+        if (k == body.size() && k > digits + (hex ? 2 : 0))
+          out.signedNumber[name] = body;
+      }
     // a `*` among empty macros and calling conventions
     for (const auto& [name, defined] : bodies)
     {
