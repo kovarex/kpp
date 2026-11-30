@@ -1,0 +1,26 @@
+// spec: sizeof of a subscript the parser reads as an array type of a variable's name (`sizeof(row[0])`) whose element has no type there is an error that names the expression to write instead: a const object's operator[] that is not const, an operator[] that is a template, a type without a subscript (codegen said "codegen does not support this sizeof yet"; the expression, `sizeof keyed[0]`, is typed as any subscript is)
+// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:22: error: the subscript of row under this sizeof, read as a type, has no type here (its operator[] is a template, deduces its result or is not const for a const object, or its type has no subscript): write it without the parentheses, `sizeof row[...]`, an expression
+// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:23: error: the subscript of keyed under this sizeof, read as a type, has no type here
+// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:24: error: the subscript of count under this alignof, read as a type, has no type here
+struct Row
+{
+  i64 count = 0;
+  i64& operator[](i32) { return this.count; }
+};
+struct Keyed
+{
+  i64 value = 0;
+  template<typename K>
+  i64& operator[](K) { return this.value; }
+};
+i32 main()
+{
+  const Row row;
+  Keyed keyed;
+  i32 count = 0;
+  usize total = sizeof keyed[0];
+  total += sizeof(row[0]);
+  total += sizeof(keyed[0]);
+  total += alignof(count[0]);
+  return i32(total + usize(count));
+}

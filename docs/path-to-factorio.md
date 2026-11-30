@@ -3059,8 +3059,8 @@ fail with the kpp before them):
   nullptr (imgui.h and imgui_internal.h default 100 parameters to NULL);
 - a data member under sizeof, which the parser reads as a type, is named through this:
   `sizeof(_Channels[0])` in ImDrawList::ClearFreeMemory. kpp's own `sizeof(v[0])` of a class with an operator[]
-  stops in its code generator, and is the pending spec `language/sizeof_of_a_subscript_of_a_class_object`
-  (owner A or D);
+  stopped in its code generator (the spec `language/sizeof_of_a_subscript_of_a_class_object`, pending until
+  kpp gave it the size of what the operator returns, 2026-11-30);
 - a macro constant defined in a namespace that the code after the namespace names goes before the namespace:
   imgui.cpp's 15 STB_TEXTEDIT_K_ keys, which InputTextEx switches on;
 - in-place-includes.txt, above;

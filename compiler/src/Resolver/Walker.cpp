@@ -14515,6 +14515,28 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if ((probing || substituting) && z->type && !z->isPack)
         if (const Ty* named = typeOf(z->type); !named || !named->isKnown())
           return record(e, types.unknown()); // (`sizeof(T::value)`, read as a type, of an int: as formedOnly)
+      // `sizeof(row[0])` of a variable, which the parser read as an array type of its name: an element whose type
+      // convertType cannot give (an operator[] that is a template, deduces its result or is not const for a const
+      // object; a type without a subscript) is an error here, where codegen said "this sizeof"; the expression,
+      // `sizeof row[0]`, is typed as any subscript is.
+      if (!probing && !z->isPack && z->type && z->type->kind == NodeKind::ArrayType)
+      {
+        Type* inner = z->type;
+        while (inner && inner->kind == NodeKind::ArrayType)
+          inner = static_cast<ArrayType*>(inner)->element;
+        auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
+        Decl* r = named && named->sizeofOperand ? named->resolved : nullptr;
+        if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
+          if (const Ty* element = typeOf(z->type); !element || !element->isKnown())
+          {
+            std::string name(symbols.name(named->name.last().symbol));
+            std::string op = z->sizeofKind == Kw::alignof_ ? "alignof" : "sizeof";
+            reportHere(e->token, "the subscript of " + name + " under this " + op +
+                                     ", read as a type, has no type here (its operator[] is a template, deduces its result or is "
+                                     "not const for a const object, or its type has no subscript): write it without the parentheses, `" +
+                                     op + " " + name + "[...]`, an expression");
+          }
+      }
       return record(e, formedOnly(types.sizeType(), z->operand));
     }
     case NodeKind::NewExpr:

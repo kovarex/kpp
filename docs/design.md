@@ -3043,7 +3043,10 @@ name lookup" (kovarex, 2026-11-04).
   an alias or a typedef, a function's result, a cast's target, a new-expression's type, as a
   declaration's above. Only sizeof's and alignof's operand reads it as the variable (`sizeof(prefixes)`,
   `sizeof(nums[1])`): the parser marks that operand (NamedType::sizeofOperand), and nothing else turns a
-  variable into its type. Before, every type naming a variable silently meant the variable's type, as
+  variable into its type. A subscript there is an element of the variable, an array's or a pointer's, or what a
+  class object's operator[] returns for that index (2026-11-30, `sizeof(channels[0])`); where that has no type
+  (an operator[] that is a template, deduces its result or is not const for a const object) it is an error that
+  names the expression to write, `sizeof channels[...]`. Before, every type naming a variable silently meant the variable's type, as
   far as the walk of the variable's own file had got, so the answer depended on the order of the
   threads: OpenTTD's Squirrel, converted, had `const auto CHAINABLE_OBJ = SQCollectable;` and `class
   SQDelegable : public CHAINABLE_OBJ`, whose base was SQCollectable or none, and whose members' errors

@@ -2300,11 +2300,31 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         Decl* r = named && named->sizeofOperand ? named->resolved : nullptr; // (as above: an operand of sizeof alone)
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         {
+          // `sizeof(channels[0])` of a class object: what its operator[] returns for that index (as `channels[0]` written
+          // as an expression would call), without the reference; no constant (an error) where the operator is a template,
+          // the index's type is not known among operators that take different ones, a const object has no const one, or
+          // the result is deduced (until 2026-11-30 every class was no constant: imgui's `sizeof(_Channels[0])`).
+          auto subscriptOf = [&](const Ty* object, Expr* index) -> const Ty* {
+            Subst subst;
+            const Ty* given = index && index->ty && index->ty->isKnown() ? argumentType(index, index->ty, types) : nullptr;
+            std::vector<const Ty*> indexType{given};
+            FunctionDecl* f =
+              constPlaceMember(object, opSymbols[uint32_t(P::LBracket)], 1, !object->isConst, subst, depth + 1, nullptr, &indexType);
+            if (!f || !f->templateParams.empty() || (object->isConst && !(f->flags & DF_Const)))
+              return types.unknown();
+            const Ty* ft = declaredTypeOf(f, subst.empty() ? nullptr : &subst, depth + 1);
+            if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || types.isDependent(ft->inner))
+              return types.unknown();
+            return types.stripRef(ft->inner);
+          };
           const Ty* e = declaredTypeOf(r, ctx.subst, depth + 1);
-          for (; levels > 0 && e && e->isKnown(); --levels)
+          // (the subscripts in the order written: the outermost array type is the first, parseArraySuffixes)
+          for (Type* level = a; levels > 0 && e && e->isKnown(); --levels, level = static_cast<ArrayType*>(level)->element)
           {
             e = types.stripRef(e);
-            e = e->kind == TyKind::Array || e->kind == TyKind::Pointer ? e->inner : types.unknown();
+            e = e->kind == TyKind::Array || e->kind == TyKind::Pointer ? e->inner
+              : e->kind == TyKind::Class                                ? subscriptOf(e, static_cast<ArrayType*>(level)->size)
+                                                                        : types.unknown();
           }
           return e ? e : types.unknown();
         }
