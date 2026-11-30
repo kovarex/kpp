@@ -1,0 +1,52 @@
+// spec: a pack expansion evaluated inside the pattern of another, typed or run for one of its elements, expands the packs it names whole, as C++ expands a pack by the innermost expansion naming it: `sum(sizeof(Ts)...)` in the fold `((sizeof(Ts) * sum(sizeof(Ts)...)) + ...)` run at compile time, and a local `constexpr usize sizes[] = { sizeOf<Args>... };` read in a fold's template argument (`(args.get<sizes[0] - 2 + E>() + ...)`), whose result type the element it picks decides
+// found in Unreal Engine's Core (2026-11-30): TVariant's VisitApplyEncoded, `constexpr SIZE_T VariantSizes[] = { TVariantSize_V<std::decay_t<Variants>>... };` read in `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices, VariantSizes)>()...`: the array was no constant there, so its decltype(auto) result was never deduced ("codegen does not support the type decltype(auto)"); a static_assert of such a fold was "a condition the compiler cannot evaluate yet"
+template <typename... Xs>
+constexpr usize sum(Xs... xs) { return (xs + ... + usize(0)); }
+
+template <typename... Ts>
+constexpr usize total()
+{
+  return ((sizeof(Ts) * sum(sizeof(Ts)...)) + ...);
+}
+
+template <usize... Is>
+constexpr usize weighted()
+{
+  return ((Is * sum(Is...)) + ...);
+}
+
+struct Pair2
+{
+  i32 a = 0;
+  f64 b = 0;
+
+  template <usize I>
+  auto& get()
+  {
+    if constexpr (I == 0)
+      return this.a;
+    return this.b;
+  }
+};
+
+template <typename V>
+constexpr usize sizeOf = 2;
+
+template <usize E, typename... Args>
+decltype(auto) folded(Args&&... args)
+{
+  constexpr usize sizes[] = { sizeOf<std::Decay<Args>>... };
+  return (args.get<sizes[0] - 2 + E>() + ...);
+}
+
+i32 main()
+{
+  static_assert(total<i32, i64>() == 4 * 12 + 8 * 12);
+  constexpr usize w = weighted<1, 2, 3>();
+  Pair2 p{3, 0.5};
+  Pair2 q{4, 0.25};
+  f64 b = folded<1>(p, q);
+  i32 a = folded<0>(p, q);
+  std::println(total<i32, i64>(), " ", w, " ", b, " ", a);
+  return 0;
+}

@@ -1778,7 +1778,17 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   std::vector<std::pair<Decl*, const Ty*>> typePacks;
   if (ctx.subst)
   {
+    // Inside a pattern typed or run for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
+    // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost expansion
+    // naming it ([temp.variadic] 5), as the walk's typeOfExpansion does. Until 2026-11-30 it found no pack there, so a
+    // local `constexpr usize sizes[] = { sizeOf<Args>... };` read in a fold's or an expansion's template argument
+    // (`args.get<sizes[0]>()...`) was no constant: Unreal's TVariant VisitApplyEncoded, whose decltype(auto) result
+    // was never deduced.
     Subst probe = *ctx.subst;
+    if (ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      for (Subst::Pair& q : probe.pairs)
+        if (const Ty* whole = ctx.wholePacks->find(q.param); whole && whole->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+          q.type = whole;
     for (int guard = 0; guard < 8; ++guard)
     {
       Decl* pack = packNamedIn(pattern, probe);
