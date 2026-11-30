@@ -2,7 +2,8 @@
 # alone, with no parse error; its kpp is NAME.expected.kpp, and it builds and runs, returning 0. The C++
 # forms are the ones code bases beside Factorio's use (Unreal Engine's, 2026-11-20), written here by hand.
 # A case of several files has the others in NAME.files\ (its headers too, a .h converted as well), which convert
-# beside it and run with it. run_tests.cmd runs it.
+# beside it and run with it. A case's NAME.options holds options of its conversion (`--convert-define UNICODE`: a wide
+# build's Windows names). run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\cppinput'
@@ -22,8 +23,11 @@ foreach ($case in $cases)
   $others = Join-Path $PSScriptRoot "cppinput\$name.files"
   $extensions = '.cpp'
   if (Test-Path $others) { Copy-Item -Recurse "$others\*" $in; $extensions = '.cpp,.h' }
+  $options = @()
+  $optionsFile = Join-Path $PSScriptRoot "cppinput\$name.options"
+  if (Test-Path $optionsFile) { $options = @((Get-Content -Raw $optionsFile).Trim() -split '\s+') }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
-  $log = & $KppExe --no-std --quiet --convert $out --ext $extensions $in 2>&1 | Out-String
+  $log = & $KppExe --no-std --quiet --convert $out --ext $extensions @options $in 2>&1 | Out-String
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { $failed += "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())"; continue }
   $converted = Join-Path $out "in\$name.kpp"

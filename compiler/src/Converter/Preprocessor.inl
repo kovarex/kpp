@@ -298,7 +298,7 @@
     // guiddef.h's reference to an interface id, which C (and so the import and the COM classes,
     // native/generate_com.py) has as a pointer (GDIPlus's IStream::QueryInterface).
     {"REFIID", "const IID*"},
-    // Windows' functions with an A and a W form, as the game's narrow build has them.
+    // Windows' functions with an A and a W form, as the game's narrow build has them (a wide one's: useTheBuildsWindowsNames).
     {"LoadLibrary", "LoadLibraryA"}, {"GetModuleHandle", "GetModuleHandleA"}, {"GetModuleHandleEx", "GetModuleHandleExA"},
     {"MapVirtualKey", "MapVirtualKeyA"}, {"GetModuleFileName", "GetModuleFileNameA"}, {"GetFileAttributes", "GetFileAttributesA"},
     {"GetEnvironmentVariable", "GetEnvironmentVariableA"}, {"WriteConsoleInput", "WriteConsoleInputA"},
@@ -324,6 +324,25 @@
     {"M_LN2", "0.69314718055994530942"}, {"M_LN10", "2.30258509299404568402"}, {"M_E", "2.71828182845904523536"},
     // Tracy profiling macros (stripped)
     {"ZoneScoped", ""}, {"ZoneScopedN", ""}, {"ZoneNamedN", ""}};
+  // knownMacros' Windows functions with an A and a W form: a build that defines UNICODE (Unreal Engine's, kpp
+  // --convert-define UNICODE) has the W one, as windows.h names them there, where the game's narrow build has the A one.
+  // useTheBuildsWindowsNames, at the start of a conversion, writes those W. Until 2026-11-30 the A one in every build:
+  // Unreal's `GetModuleHandle(TEXT("ntdll.dll"))` was GetModuleHandleA of a wide string, "a pointer (const wchar_t*) does
+  // not convert to const char*", and its DISPLAY_DEVICE (DISPLAY_DEVICEW in that build) went to EnumDisplayDevicesA.
+  const char* const windowsFunctionsOfTwoForms[] = {"LoadLibrary", "GetModuleHandle", "GetModuleHandleEx", "MapVirtualKey",
+                                                     "GetModuleFileName", "GetFileAttributes", "GetEnvironmentVariable",
+                                                     "WriteConsoleInput", "GetMonitorInfo", "EnumDisplayDevices", "EnumDisplaySettings",
+                                                     "GetModuleFileNameEx", "GetFileVersionInfoSize", "GetFileVersionInfo", "VerQueryValue"};
+
+  void useTheBuildsWindowsNames()
+  {
+    if (!buildDefines().count("UNICODE"))
+      return;
+    for (const char* name : windowsFunctionsOfTwoForms)
+      if (auto known = knownMacros.find(name); known != knownMacros.end() && !known->second.empty() && known->second.back() == 'A')
+        known->second.back() = 'W'; // (GetModuleFileNameEx's K32GetModuleFileNameExA too)
+  }
+
   // `MACRO(arg)` becomes the text with $1 standing for the argument (`toCStr(x)` is `toStr(x).c_str()`).
   // The game's Log macros become calls of Logging's functions with the use's file and line, as
   // Log.hpp defines them for this configuration: ENABLE_DEBUG_LOG is defined by no file, so

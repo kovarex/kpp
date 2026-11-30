@@ -6,6 +6,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                          const std::filesystem::path& overridesDir, const SourceConfiguration* configuration,
                          const std::filesystem::path& libraryDir, const std::filesystem::path& baseDir)
 {
+  useTheBuildsWindowsNames(); // (LoadLibraryW ... in a build that defines UNICODE)
   struct Piece
   {
     std::string text;
