@@ -383,6 +383,43 @@ builds win less unless machine code is cached per function.
   fields under a packing that matters off Windows (not done). Until 2026-11-06 the pragma lines were
   skipped without a word: MINIDUMP_EXCEPTION_INFORMATION was 24 bytes where C has 16 (thread F's PDB
   comparison; specs interop/c_pragma_*).
+- GCC's `packed` and `aligned` attributes (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
+  `aligned`: 16, clang's on x86-64 and arm64), in an imported header and in kpp code alike (the converter writes C's),
+  belong where GCC and clang put them (2026-11-30, checked against clang 19 case by case):
+  - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have
+    alignment 1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it
+    keeps; the class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed,
+    aligned(2)))` is 6 bytes). An attribute after a class's name is an error, as in C and C++;
+  - after a declarator's name, that declarator's alone (`int a __attribute__((aligned(16))), b;` aligns a);
+  - before the keyword or the type, each declarator's of the declaration: packed there packs a data member (alignment
+    1, the others keep theirs), and does nothing to a variable, as GCC has it.
+  A union is as large as its largest member and has their largest alignment, a packed member's being 1; a packed
+  union keeps the alignments written on its members; the union's own alignment (`union alignas(16) U`, an aligned
+  attribute) is its storage's too, so an array of them has sizeof as its stride, as a `[[packed]]` class with an
+  alignas has. What kpp has no layout for is an error, never the attribute skipped:
+  - a packed or aligned enum (GCC gives a packed one its smallest integer type): an imported one is left out with its
+    enumerators, so a struct holding one cannot be laid out (linux/usb/ch11.h);
+  - the bit fields of a struct packed by GCC's attribute off Windows (GCC's rules put each at the next free bit,
+    across their type's boundaries: linux/idxd.h), and a packed bit field. Windows' targets lay them out as MSVC does,
+    a `[[packed]]` class's units, which a `[[packed]]` class keeps on every target;
+  - a typedef with an alignment of its own (glibc's `} __pthread_unwind_buf_t __attribute__ ((__aligned__));`) or
+    with GCC's `mode` (another size: glibc's `typedef int register_t __attribute__ ((__mode__ (__word__)));` is 8
+    bytes on x86-64): an imported one is left out, so a use is an error; and a data member with `mode`. One whose
+    aligned attribute gives its type's own alignment (OpenCL's `typedef int32_t cl_int __attribute__((aligned(4)));`
+    in its headers for GCC, linux/types.h's `__aligned_u64`) is left out too: the parser does not know types' sizes,
+    and telling the two apart takes the target's (open: asking clang for each such typedef's alignment, as the
+    import asks it to expand macro calls);
+  - `vector_size` in kpp code (kpp's SIMD types are the compiler's own); a class aligned both before its keyword and
+    after its closing brace, and a variable both by its declaration and by an attribute after its name.
+  Until then kpp skipped packed (glibc's `struct epoll_event` was 16 bytes and 8-aligned where C has 12 and 1, and
+  ALSA's, xcb's and PulseAudio's packed structs were unpacked; the game's zstd read unaligned data through its
+  `unalign16/32/64` structs, which kpp aligned), mode (`register_t` was 4 bytes) and an aligned attribute that was
+  not the first in its list, and gave a `[[packed]]` class's alignas and a union's own alignment to its size alone
+  (an array's stride other than sizeof). Found converting curl 7.71.1, whose smb.h packs its messages: specs
+  interop/c_gcc_packed_and_aligned_attributes (18 structs, each size, alignment and offset C's),
+  classes/gcc_packed_and_aligned_attributes, classes/gcc_attributes_kpp_cannot_take_are_errors,
+  classes/gcc_packed_bit_fields_are_an_error_off_windows, interop/c_packed_enum_and_bit_fields_are_errors,
+  interop/c_typedef_with_aligned_or_mode_attribute_is_not_imported, interop/c_member_with_mode_attribute_is_an_error.
 - A C function a header declares or defines and kpp declares `extern "C"` with its parameters is one
   function, its `static` included: a later extern declaration takes a visible static one's linkage
   (C11 6.2.2p4). A call reaches the header's definition when it has one. MSVC 14.44's time.h defines

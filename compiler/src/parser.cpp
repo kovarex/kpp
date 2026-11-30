@@ -34,6 +34,10 @@ namespace
     Span<Expr*> objectArgs; // FunctionDecl::objectArgs
     bool ofType = false; // the parameters of a function type, no function: `= 0` after them is an initializer
     bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`
+    // GCC's aligned and packed attributes written in the declarator, after its name or bounds: its own, not the other
+    // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
+    Expr* gnuAlignment = nullptr;
+    bool gnuPacked = false;
   };
 
   class Parser
@@ -708,32 +712,18 @@ namespace
           advance();
           skipBalanced();
         }
-        else if (atIdent() && spelling() == "__attribute__" && at(P::LParen, 1) && at(P::LParen, 2) && atIdent(3) &&
-                 (spelling(3) == "aligned" || spelling(3) == "__aligned__" || spelling(3) == "align") && at(P::LParen, 4))
-        {
-          // `__attribute__((aligned(16)))`, MinGW-w64's DECLSPEC_ALIGN (and its `__declspec(align(16))`,
-          // which it spells `__attribute__((align(16)))`): as __declspec(align(16)) above.
-          for (int i = 0; i < 5; ++i)
-            advance();
-          pendingAlignment = parseExpression();
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-        }
+        else if (atIdent() && spelling() == "__attribute__" && at(P::LParen, 1) && at(P::LParen, 2))
+          parseGnuAttributes();
         else if (atIdent() && (spelling() == "__declspec" || spelling() == "__attribute__" || spelling() == "__pragma" ||
                                spelling() == "alignas") && at(P::LParen, 1))
         {
-          bool gnu = spelling() == "__attribute__", declspec = spelling() == "__declspec";
+          bool declspec = spelling() == "__declspec";
           advance();
           uint32_t from = pos;
           skipBalanced();
-          if (gnu && isC())
-            for (uint32_t i = from; i < pos && i < toks.size(); ++i)
-              if (toks[i].getKind() == TokenKind::Identifier && (spelling(toks[i]) == "__vector_size__" || spelling(toks[i]) == "vector_size"))
-                sawVectorSize = true;
-          // MSVC's and GNU's noreturn, a C header's way to say what [[noreturn]] says: the UCRT's `__declspec(noreturn) void
-          // exit(int)`, windows.h's ExitProcess (DECLSPEC_NORETURN), glibc's `exit (int) __attribute__ ((__noreturn__))`
-          if (gnu || declspec)
+          // MSVC's noreturn, a C header's way to say what [[noreturn]] says: the UCRT's `__declspec(noreturn) void
+          // exit(int)`, windows.h's ExitProcess (DECLSPEC_NORETURN); GCC's in parseGnuAttributes
+          if (declspec)
             for (uint32_t i = from; i < pos && i < toks.size(); ++i)
               if (toks[i].getKind() == TokenKind::Identifier && (spelling(toks[i]) == "noreturn" || spelling(toks[i]) == "__noreturn__"))
                 pendingAttributes |= ATTR_NoReturn;
@@ -754,6 +744,83 @@ namespace
         else
           return;
       }
+    }
+
+    // GCC's `__attribute__((a, b(...), ...))`, each attribute by its name with or without its underscores (`__packed__`).
+    // aligned(N) is an alignment, as alignas (MinGW-w64's align(N) too, its spelling of `__declspec(align(N))`), and
+    // aligned without N GCC's largest (biggestAlignment): pendingAlignment and pendingGnuAlignment. packed sets
+    // pendingGnuPacked, mode (a type of another size) pendingGnuMode; what they are written on decides what they align,
+    // pack or resize (pendingGnuPacked's comment, pushDecl). noreturn is [[noreturn]] (glibc's `exit (int) __attribute__
+    // ((__noreturn__))`), and vector_size makes pushDecl leave a C typedef out (kpp's is an error). The others say nothing
+    // a declaration's type or layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
+    // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
+    // curl's smb.h ones and the game's zstd's unalign16 had C's padding, and mode was skipped.)
+    void parseGnuAttributes()
+    {
+      advance();
+      advance();
+      advance();
+      while (!at(TokenKind::End) && !at(P::RParen))
+      {
+        if (accept(P::Comma))
+          continue;
+        uint32_t at0 = pos;
+        std::string_view name = atIdent() || at(TokenKind::Keyword) ? spelling() : std::string_view();
+        if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
+          name = name.substr(2, name.size() - 4);
+        advance();
+        if (name == "aligned" || name == "align")
+        {
+          Expr* alignment = nullptr;
+          if (accept(P::LParen))
+          {
+            alignment = parseExpression();
+            expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
+          }
+          else
+            alignment = biggestAlignment(at0);
+          pendingAlignment = alignment;
+          pendingGnuAlignment = alignment;
+          continue;
+        }
+        if (name == "packed")
+          pendingGnuPacked = true;
+        else if (name == "mode")
+          pendingGnuMode = true;
+        else if (name == "noreturn")
+          pendingAttributes |= ATTR_NoReturn;
+        else if (name == "vector_size" && isC())
+          sawVectorSize = true;
+        else if (name == "vector_size" && isKpp())
+          errorAt(at0, "GCC's vector_size attribute is not supported: kpp's SIMD types are the compiler's own (__m128, __m128i, __m128d)");
+        if (at(P::LParen))
+          skipBalanced();
+      }
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+    }
+
+    // GCC's largest alignment, which `__attribute__((aligned))` without a value gives (glibc's pthread.h: `}
+    // __pthread_unwind_buf_t __attribute__ ((__aligned__))`): __BIGGEST_ALIGNMENT__, 16 on every target kpp builds for
+    // (x86-64 and arm64, Windows' too), written as sizeof(long long) + sizeof(long long), which no target changes.
+    Expr* biggestAlignment(uint32_t start)
+    {
+      auto longLong = [&]
+      {
+        BuiltinType* t = node<BuiltinType>(start);
+        t->keyword = Kw::int_;
+        t->longCount = 2;
+        SizeofExpr* s = node<SizeofExpr>(start);
+        s->sizeofKind = Kw::sizeof_;
+        s->type = t;
+        return s;
+      };
+      BinaryExpr* e = node<BinaryExpr>(start);
+      e->lhs = longLong();
+      e->rhs = longLong();
+      e->op = uint32_t(P::Plus);
+      e->isKeyword = false;
+      return e;
     }
 
     // ALL_CAPS macro used as a specifier before a declaration, e.g. `FORCE_INLINE int f()` or
@@ -1630,11 +1697,45 @@ namespace
       if constexpr (std::is_same_v<T, VariableDecl>)
         if ((d->flags & DF_Typedef) && namesCBool(d->name))
           return;
-      // `alignas(16) float a[4], b[4];`: every variable of the declaration (it is cleared when the
-      // next declaration starts).
       if constexpr (std::is_same_v<T, VariableDecl>)
+      {
+        // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
+        // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
+        // in d->alignment): the type's size with another alignment, which a typedef, an alias in kpp, cannot have. C's
+        // import leaves it out, so that a use is an error, never the type without that alignment (until 2026-11-30 it was).
+        if ((d->flags & DF_Typedef) && (pendingGnuAlignment || d->alignment))
+        {
+          alignedTypedef();
+          return;
+        }
+        // GCC's mode attribute makes a type of another size (glibc's `typedef int register_t __attribute__ ((__mode__
+        // (__word__)));` is 8 bytes, not int's 4): a typedef of it is left out of C's import as an aligned one, anything
+        // else is an error (in a C struct its layout's, ClassDecl::importError). Until 2026-11-30 it was skipped.
+        if (pendingGnuMode)
+        {
+          if (d->flags & DF_Typedef)
+          {
+            if (!isC())
+              errorAt(pos, "a typedef with GCC's mode attribute (a type of another size) is not supported");
+            return;
+          }
+          errorAt(pos, "GCC's mode attribute (a type of another size) is not supported");
+        }
+        // `alignas(16) float a[4], b[4];`: every variable of the declaration (it is cleared when the next declaration
+        // starts), beside the one GCC's aligned after its name gives (d->alignment).
         if (pendingAlignment && !(d->flags & DF_Typedef))
+        {
+          if (d->alignment)
+            errorAt(pos, "a variable with two alignments, its declaration's and an aligned attribute after its name: write one");
           d->alignment = pendingAlignment;
+        }
+        // GCC's packed on a data member, its declaration's or its own (`unsigned int ebx __attribute__ ((packed));`,
+        // linux/toshiba.h): its alignment 1 (Layout's alignPadding). C ignores it on anything else, as clang does.
+        if (pendingGnuPacked)
+          d->attributes |= ATTR_Packed;
+        if ((d->attributes & ATTR_Packed) && (!currentParent || currentParent->kind != NodeKind::ClassDecl || (d->flags & (DF_Static | DF_Typedef))))
+          d->attributes = uint16_t(d->attributes & ~ATTR_Packed);
+      }
       scratch.push_back(d);
       // C declares a type before using it: the typedef names seen so far make `(HANDLE)(LONG_PTR)-1`
       // two casts (windows.h's INVALID_HANDLE_VALUE), not a call.
@@ -1642,6 +1743,14 @@ namespace
         if constexpr (std::is_same_v<T, VariableDecl>)
           if ((d->flags & DF_Typedef) && d->name.parts.size() == 1)
             cTypedefNames.insert(d->name.parts[0].symbol);
+    }
+
+    // A typedef to which GCC's aligned attribute gives an alignment of its own (pushDecl): C's import leaves it out, kpp
+    // source cannot write one.
+    void alignedTypedef()
+    {
+      if (!isC())
+        errorAt(pos, "a typedef with an aligned attribute of its own: kpp's aliases have their type's alignment (write the alignment on a class)");
     }
 
     // C's _Bool keyword as a declared name. A header that typedefs bool after stdbool.h's `#define bool
@@ -2221,6 +2330,9 @@ namespace
       if (numberedLocals && scope != Scope::Local && !insideFunction())
         numberedLocals = 0; // (each function at file or class level numbers its own)
       pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
       if (scope == Scope::Namespace && at(Kw::private_) && !at(P::Colon, 1))
@@ -2813,6 +2925,7 @@ namespace
         VariableDecl* v = decl<VariableDecl>(start);
         v->type = d.type;
         v->name = d.name;
+        takeDeclaratorAttributes(v, d);
         if (scope == Scope::Local && v->name.parts.size() == 1 && v->name.parts[0].symbol == kwUnderscore)
         {
           // `_`: an unnamed local that lives to the end of the scope; every `_` is a distinct object.
@@ -2860,6 +2973,14 @@ namespace
           return;
         break;
       }
+    }
+
+    // The alignment and packing GCC's attributes in its declarator give a variable (pushDecl adds its declaration's).
+    void takeDeclaratorAttributes(VariableDecl* v, const Declarator& d)
+    {
+      v->alignment = d.gnuAlignment;
+      if (d.gnuPacked)
+        v->attributes |= ATTR_Packed;
     }
 
     Type* stripSuffixes(Type* t)
@@ -3121,7 +3242,26 @@ namespace
         d.type = inner;
     }
 
+    // A declarator (parseDeclaratorParts). GCC's aligned and packed attributes written in it, after its name or bounds,
+    // are its own (d.gnuAlignment, d.gnuPacked), not the declaration's, which the declarators after it keep:
+    // `int a __attribute__((aligned(16))), b;` aligns a only, as C does.
     void parseDeclarator(Declarator& d, Scope scope)
+    {
+      Expr* alignment = pendingAlignment;
+      Expr* gnuAlignment = std::exchange(pendingGnuAlignment, nullptr);
+      bool gnuPacked = std::exchange(pendingGnuPacked, false);
+      parseDeclaratorParts(d, scope);
+      if (pendingGnuAlignment)
+      {
+        d.gnuAlignment = pendingGnuAlignment;
+        pendingAlignment = alignment;
+      }
+      d.gnuPacked = pendingGnuPacked;
+      pendingGnuAlignment = gnuAlignment;
+      pendingGnuPacked = gnuPacked;
+    }
+
+    void parseDeclaratorParts(Declarator& d, Scope scope)
     {
       d.type = parseTypeSuffixes(d.type);
       skipAttributes();
@@ -3515,6 +3655,14 @@ namespace
       // (its own attributes, not its function's, nor an earlier parameter's: `[[maybe_unused]] int x`)
       Restore<uint16_t> restoreAttributes(pendingAttributes);
       pendingAttributes = 0;
+      // (its alignment and GCC's attributes too: `void (*cb)(int x __attribute__((aligned(16))))` aligns no cb)
+      Restore<Expr*> restoreAlignment(pendingAlignment);
+      Restore<bool> restoreGnuPacked(pendingGnuPacked);
+      Restore<Expr*> restoreGnuAlignment(pendingGnuAlignment);
+      Restore<bool> restoreGnuMode(pendingGnuMode);
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
       uint32_t start = pos;
       skipAttributes();
       uint32_t flags = 0;
@@ -5836,10 +5984,21 @@ namespace
       // A const read before the keyword: the declarators' after a definition; the type's, when
       // this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      // GCC's attributes before the keyword are the declaration's, its declarators': `__attribute__((aligned(16))) struct S
+      // { ... } s;` aligns s, not S, and `__attribute__((packed)) struct I { int x; } in;` in a struct packs the member in,
+      // not I, as clang does (alignas and __declspec(align) there stay the class's, MSVC's reading). After the keyword, or
+      // after the closing brace, they are the class's.
+      Expr* alignmentBefore = pendingAlignment;
+      Expr* gnuAlignmentBefore = pendingGnuAlignment;
+      bool gnuPackedBefore = pendingGnuPacked;
+      Expr* declaratorAlignment = gnuAlignmentBefore && gnuAlignmentBefore == alignmentBefore ? alignmentBefore : nullptr;
       auto notADefinition = [&]()
       {
         restore(save);
         pendingConst = constDeclarators;
+        pendingAlignment = alignmentBefore; // (the declaration's, as before the keyword)
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
         return false;
       };
       Kw keyword = Kw(tok().id);
@@ -5856,6 +6015,8 @@ namespace
         parseExplicitType(start, name, attributes, true);
         return true;
       }
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
       advance();
       skipAttributes();
       skipMacroSpecifier();
@@ -5867,11 +6028,17 @@ namespace
         c->flagBits = makeSpanOf(pendingFlags);
         pendingFlagsAt = UINT32_MAX;
       }
-      c->alignment = pendingAlignment;
+      c->alignment = pendingAlignment != declaratorAlignment ? pendingAlignment : nullptr;
       pendingAlignment = nullptr;
       c->pack = pendingPack;
       pendingPack = 0;
       c->attributes |= pendingAttributes & (ATTR_Packed | ATTR_NoDiscard | ATTR_Deprecated | ATTR_ForeignVtable); // `struct [[packed]] Tile`, `[[packed]] struct Tile`
+      if (std::exchange(pendingGnuPacked, false))
+      {
+        c->attributes |= ATTR_Packed; // `struct __attribute__((packed)) Header`
+        c->gnuPacked = true;
+      }
+      pendingGnuAlignment = nullptr;
       noteDeprecation(c);
       c->templateParams = templ.params;
       c->isTemplate = templ.present;
@@ -5884,7 +6051,12 @@ namespace
         if (!parseQualifiedName(c->name, true, false))
           return notADefinition();
       }
+      uint32_t afterName = pos;
       skipAttributes();
+      if (pendingGnuPacked || pendingGnuAlignment)
+        errorAt(afterName, "GCC's attributes on a class go after its keyword or its closing brace, not after its name (C's and C++'s rule)");
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
       if (templ.present && !c->name.empty() && c->name.last().hasTemplateArgs)
         c->flags |= DF_Specialization; // `template<typename T> struct Describe<T*>`: a partial specialisation
       numberType(c, c->name.empty());
@@ -6029,7 +6201,34 @@ namespace
       currentAccess = savedAccess;
       currentClassName = savedClassName;
       expect(P::RBrace, "expected '}' to close class");
+      // GCC's attributes after the closing brace are the class's, as after its keyword: `struct S { ... }
+      // __attribute__((packed));` (curl's smb.h's `} PACK;`, glibc's epoll_event), `} __attribute__((aligned(16)));`,
+      // `typedef struct { ... } __attribute__((packed)) T;`. The declarators after them have their declaration's alignment
+      // (GCC's before the keyword), not one a data member left (an alignas there stays theirs, as before).
+      pendingAlignment = declaratorAlignment;
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
       skipAttributes();
+      if (std::exchange(pendingGnuPacked, false))
+      {
+        c->attributes |= ATTR_Packed;
+        c->gnuPacked = true;
+      }
+      if (Expr* aligned = std::exchange(pendingGnuAlignment, nullptr))
+      {
+        if (c->alignment)
+        {
+          // (GCC takes the larger; C's import ignores its parse's errors, so a use that needs the layout is one there)
+          errorAt(pos, "a class with two alignments, an aligned attribute after its closing brace and another before: write one");
+          if (isC())
+            c->importError = "two alignments, an aligned attribute after its closing brace and another before";
+        }
+        c->alignment = aligned;
+        pendingAlignment = declaratorAlignment;
+      }
+      pendingGnuAlignment = gnuAlignmentBefore;
+      pendingGnuPacked = gnuPackedBefore;
       pushDecl(c);
       // An anonymous union (or struct) in a function or a namespace, `union { int a; char b; };`:
       // an object of it, hidden, and each member's name a reference to that member of it, so that
@@ -6113,6 +6312,13 @@ namespace
           parseDeclarator(d, scope);
           if (inRecovery)
             return true;
+          if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
+          {
+            alignedTypedef(); // (pushDecl's rule)
+            if (!accept(P::Comma))
+              break;
+            continue;
+          }
           if ((flags & DF_Typedef) && synthetic && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name))
           {
             // `typedef struct { ... } Name;`: the class itself takes the name, the first one; any
@@ -6137,6 +6343,7 @@ namespace
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
           v->name = d.name;
+          takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
           parseInitializer(v);
           pushDecl(v);
@@ -6155,10 +6362,17 @@ namespace
       // `const enum class Type { Entity, Tile } type;`: the const is the declarators' after a
       // definition; the type's, when this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      // (GCC's attributes before the keyword are its declarators', as before a class's: parseClassOrElaborated)
+      Expr* alignmentBefore = pendingAlignment;
+      Expr* gnuAlignmentBefore = pendingGnuAlignment;
+      bool gnuPackedBefore = pendingGnuPacked;
       auto restore = [&](uint32_t to)
       {
         this->restore(to);
         pendingConst = constDeclarators;
+        pendingAlignment = alignmentBefore;
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
       };
       advance();
       EnumDecl* e = decl<EnumDecl>(start);
@@ -6166,7 +6380,16 @@ namespace
       e->templateParams = templ.params;
       if (accept(Kw::class_) || accept(Kw::struct_))
         e->isClass = true;
+      pendingGnuAlignment = nullptr;
+      pendingGnuPacked = false;
       skipAttributes();
+      bool gnuLayout = false; // (GCC's packed or aligned on the enum: below)
+      if (std::exchange(pendingGnuPacked, false) || std::exchange(pendingGnuAlignment, nullptr))
+      {
+        errorAt(pos, "an enum with GCC's packed or aligned attribute (its smallest integer type, an alignment of its own) is not supported");
+        pendingAlignment = alignmentBefore;
+        gnuLayout = true;
+      }
       e->attributes |= pendingAttributes & (ATTR_NoDiscard | ATTR_Deprecated | ATTR_C); // `enum class [[nodiscard]] Status`, `[[c]] enum Mode`
       if ((e->attributes & ATTR_C) && e->isClass)
         error("[[c]] gives an enum C's rules, which an enum class does not have: write `[[c]] enum` or drop [[c]] (design.md 8.4)");
@@ -6304,6 +6527,38 @@ namespace
       e->enumerators = makeSpanOf(enumerators);
       currentParent = savedParent;
       expect(P::RBrace, "expected '}' to close enum");
+      {
+        // (GCC's attributes after the closing brace are the enum's, as after its keyword; the declarators after them have
+        // their declaration's, from before the keyword, not one a member left)
+        pendingAlignment = alignmentBefore;
+        pendingGnuPacked = false;
+        pendingGnuAlignment = nullptr;
+        pendingGnuMode = false;
+        skipAttributes();
+        if (std::exchange(pendingGnuPacked, false) || std::exchange(pendingGnuAlignment, nullptr))
+        {
+          errorAt(pos, "an enum with GCC's packed or aligned attribute (its smallest integer type, an alignment of its own) is not supported");
+          pendingAlignment = alignmentBefore;
+          gnuLayout = true;
+        }
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
+      }
+      if (gnuLayout && isC())
+      {
+        // C's import ignores its parse's errors: the enum is left out, its enumerators and the declarators after it
+        // too (linux/usb/ch11.h's `enum hub_led_mode { ... } __attribute__ ((packed));`), so that a use is an error
+        // (a struct member's is its struct's, ClassDecl::importError), never one of int's size.
+        while (!at(P::Semi) && !at(TokenKind::End))
+        {
+          if (at(P::LParen) || at(P::LBracket) || at(P::LBrace))
+            skipBalanced();
+          else
+            advance();
+        }
+        expect(P::Semi, "expected ';' after enum");
+        return true;
+      }
       pushDecl(e);
       if (!at(P::Semi))
       {
@@ -6332,6 +6587,13 @@ namespace
           parseDeclarator(d, scope);
           if (inRecovery)
             return true;
+          if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
+          {
+            alignedTypedef(); // (pushDecl's rule)
+            if (!accept(P::Comma))
+              break;
+            continue;
+          }
           if ((flags & DF_Typedef) && synthetic && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name))
           {
             // `typedef enum { ... } Name;` (C headers: curl's CURLcode): the enum itself takes the name.
@@ -6353,6 +6615,7 @@ namespace
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
           v->name = d.name;
+          takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
           parseInitializer(v);
           pushDecl(v);
@@ -6541,6 +6804,9 @@ namespace
     {
       pendingAttributes = 0;
       pendingAlignment = nullptr;
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
       // `[[fallthrough]];`: C++'s spelling of `fallthrough;`.
       if (at(P::LBracket) && at(P::LBracket, 1) && atIdent(kwFallthrough, 2) && at(P::RBracket, 3) && at(P::RBracket, 4) && at(P::Semi, 5))
       {
@@ -9039,6 +9305,13 @@ namespace
     bool sawVectorSize = false;      // C: `__attribute__((__vector_size__(N)))` seen since the last declaration (pushDecl).
     bool pendingConst = false;       // `const static int x`: the const read among the specifiers, applied to the type that follows.
     Expr* pendingAlignment = nullptr; // alignas(N) seen before the current class.
+    // GCC's packed and aligned attributes (parseGnuAttributes) of the declaration being read, as clang reads them: after a
+    // class's keyword or closing brace the class's; before its keyword its declarators' (packed is then ignored); in a
+    // declarator (after its name, its bounds) that declarator's own (Declarator::gnuAlignment, gnuPacked); before the first
+    // declarator every declarator's. A data member takes packed (pushDecl), a typedef cannot take an alignment of its own.
+    bool pendingGnuPacked = false;
+    Expr* pendingGnuAlignment = nullptr;
+    bool pendingGnuMode = false; // GCC's mode attribute in the declaration (pushDecl)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them

@@ -1,0 +1,45 @@
+// spec: GCC's attributes where kpp has no layout for them are errors, never skipped: a typedef's own alignment (an alias has its type's), a variable aligned by its declaration and by an attribute after its name, a class aligned before its keyword and after its closing brace, an attribute after a class's name (C and C++ do not take one there), an enum's packed or aligned (packed is its smallest integer type), the mode attribute (a type of another size) and vector_size (kpp's SIMD types are its own)
+// found converting curl 7.71.1 (2026-11-30): the previous compiler skipped packed, mode, vector_size, and an aligned attribute unless it was first in its list, laying each out without them
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:12: error: a typedef with an aligned attribute of its own
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:14: error: a variable with two alignments
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:19: error: a class with two alignments
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:21: error: GCC's attributes on a class go after its keyword or its closing brace
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:29: error: an enum with GCC's packed or aligned attribute
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:31: error: an enum with GCC's packed or aligned attribute
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:36: error: a typedef with GCC's mode attribute (a type of another size) is not supported
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:38: error: GCC's mode attribute (a type of another size) is not supported
+// error: gcc_attributes_kpp_cannot_take_are_errors.kpp:40: error: GCC's vector_size attribute is not supported
+typedef u32 Aligned32 __attribute__((aligned(16)));
+
+alignas(8) i32 twice __attribute__((aligned(16))) = 0;
+
+struct alignas(8) TwoAlignments
+{
+  u8 c = 0;
+} __attribute__((aligned(16)));
+
+struct AfterName __attribute__((packed))
+{
+  u8 c = 0;
+};
+
+enum class PackedEnum : u8
+{
+  A
+} __attribute__((packed));
+
+enum class __attribute__((aligned(4))) AlignedEnum : u8
+{
+  B
+};
+
+typedef i32 Word __attribute__((mode(DI)));
+
+i32 small __attribute__((mode(QI))) = 0;
+
+typedef f32 Floats __attribute__((vector_size(16)));
+
+i32 main()
+{
+  return 0;
+}
