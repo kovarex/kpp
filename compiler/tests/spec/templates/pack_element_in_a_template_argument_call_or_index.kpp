@@ -1,0 +1,98 @@
+// spec: in a pack expansion's pattern a template argument that reads the element of a pack through a call or an index (`args.at<twice(Vs)>()...`, `args.at<TABLE[Vs]>()...`, `args.get<decode(E, Vs, sizes)>()...`, which the parser reads as a type first) names that pack, so the code generator emits the pattern for each element with that element's argument; with a variant's visit built on it: a constexpr table of the encoded instances' addresses, each element picked by decoding the index
+// found in Unreal Engine's Core (2026-11-30): TVariant's VisitApplyEncoded, `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices, VariantSizes)>()...`, was "codegen does not support emitting the function template GetValueAsIndexedType without its argument I"
+template <typename... Ts>
+struct Var
+{
+  template <usize I>
+  i32 at() const { return i32(I) * 100 + this.index; }
+
+  i32 index = 0;
+};
+
+constexpr usize twice(usize x) { return x * 2; }
+
+constexpr usize TABLE[] = { 4, 5, 6 };
+
+template <usize... Vs, typename F, typename... Args>
+i32 viaCall(F&& f, Args&&... args)
+{
+  return f(args.at<twice(Vs)>()...);
+}
+
+template <usize... Vs, typename F, typename... Args>
+i32 viaIndex(F&& f, Args&&... args)
+{
+  return f(args.at<TABLE[Vs]>()...);
+}
+
+struct Pair2
+{
+  i32 a = 0;
+  f64 b = 0;
+
+  template <usize I>
+  auto& get()
+  {
+    if constexpr (I == 0)
+      return this.a;
+    return this.b;
+  }
+};
+
+template <typename V>
+constexpr usize sizeOf = 2;
+
+constexpr usize decode(usize encoded, usize which, const usize* sizes)
+{
+  while (which)
+  {
+    encoded /= *sizes;
+    --which;
+    ++sizes;
+  }
+  return encoded % *sizes;
+}
+
+template <usize E, usize... Vs, typename F, typename... Args>
+decltype(auto) applyEncoded(F&& f, Args&&... args)
+{
+  constexpr usize sizes[] = { sizeOf<std::Decay<Args>>... };
+  return f(args.get<decode(E, Vs, sizes)>()...);
+}
+
+template <typename InvokeFn, usize... Vs>
+struct Wrapper
+{
+  template <usize E>
+  static constexpr InvokeFn ptr = &applyEncoded<E, Vs...>;
+};
+
+template <usize... Is>
+struct Seq
+{
+};
+
+template <typename F, usize... Es, usize... Vs, typename... Args>
+decltype(auto) visitImpl(usize encoded, F&& f, Seq<Es...>&&, Seq<Vs...>&&, Args&&... args)
+{
+  using ReturnType = decltype(applyEncoded<0, Vs...>(std::forward<F>(f), std::forward<Args>(args)...));
+  using InvokeFn = ReturnType (*)(F&&, Args&&...);
+  using W = Wrapper<InvokeFn, Vs...>;
+  static constexpr InvokeFn invokers[] = { W::ptr<Es>... };
+  return invokers[encoded](std::forward<F>(f), std::forward<Args>(args)...);
+}
+
+i32 main()
+{
+  Var<i32, f64> v{1};
+  Var<u8> w{2};
+  auto g = [](i32 x, i32 y) { return x * 1000 + y; };
+  Pair2 p{3, 0.5};
+  Pair2 q{4, 0.25};
+  auto f = [](auto& x, auto& y) { return f64(x) * 10 + f64(y); };
+  std::print(viaCall<1, 2>(g, v, w), " ", viaIndex<1, 2>(g, v, w));
+  for (usize e = 0; e < 4; ++e)
+    std::print(" ", visitImpl(e, f, Seq<0, 1, 2, 3>{}, Seq<0, 1>{}, p, q));
+  std::println();
+  return 0;
+}

@@ -270,10 +270,25 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     case NodeKind::RRefType: visit(static_cast<RRefType*>(n)->referenced); return;
     case NodeKind::ConstType: visit(static_cast<ConstType*>(n)->inner); return;
     case NodeKind::NameExpr:
+    {
       // (`Args()` parsed as a call of the name Args)
-      if (!named(static_cast<NameExpr*>(n)->resolved))
-        inName(static_cast<NameExpr*>(n)->name);
+      auto* x = static_cast<NameExpr*>(n);
+      Decl* d = x->resolved;
+      // A name no walk resolved, of a template argument's call or index reading (asCall, asIndex: `get<twice(Is)>`):
+      // the template parameter pack of its name, as the resolver's packNamedIn finds it (no declaration in its scope
+      // may hide a template parameter's name, [temp.local] 6).
+      if (!d && x->name.parts.size() == 1 && !x->name.global && !x->name.typeQualifier)
+        for (auto& [p, a] : currentArgs->pairs)
+          if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->isPack &&
+              static_cast<TemplateParamDecl*>(p)->name == x->name.parts[0].symbol && a && a->kind == TyKind::Pack)
+          {
+            d = p;
+            break;
+          }
+      if (!named(d))
+        inName(x->name);
       return;
+    }
     case NodeKind::ParenExpr: visit(static_cast<ParenExpr*>(n)->inner); return;
     case NodeKind::UnaryExpr:
       if (!isPackExpansion(static_cast<UnaryExpr*>(n))) // (an expansion inside the pattern expands its own packs, whole)
@@ -326,6 +341,17 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       visit(static_cast<CallExpr*>(n)->callee);
       for (Expr* a : static_cast<CallExpr*>(n)->args)
         visit(a);
+      return;
+    // A template argument the parser read as a type, for a constant parameter a call or an index (templateArgument's
+    // asCall and asIndex): `args.get<twice(Is)>()...`, `args.get<sizes[Is]>()...` name Is too. Until 2026-11-30 the
+    // pattern was emitted with Is whole, its argument no value: "emitting the function template get without its
+    // argument I" (Unreal's TVariant VisitApplyEncoded, `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices,
+    // VariantSizes)>()...`).
+    case NodeKind::FunctionType:
+      visit(static_cast<FunctionType*>(n)->asCall);
+      return;
+    case NodeKind::ArrayType:
+      visit(static_cast<ArrayType*>(n)->asIndex);
       return;
     default:
       return;
