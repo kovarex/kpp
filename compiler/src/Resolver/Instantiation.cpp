@@ -4549,6 +4549,31 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       return t;
     case TyKind::DependentMember:
     {
+      // A type trait of a dependent type (`std::RemoveReference<U>`, TypeTable::dependentTrait): the trait applied to the type
+      // substituted once no template parameter decides it, to a pack's elements each (`std::Decay<Ts>` with Ts bound).
+      if (t->isDependentTrait())
+      {
+        const Ty* sub = substitute(t->inner, s, depth);
+        if (sub == t->inner)
+          return t;
+        auto apply = [&](const Ty* x) -> const Ty*
+        {
+          if (!x || !x->isKnown())
+            return types.unknown();
+          if (types.isDependent(x))
+            return types.dependentTrait(x, uint32_t(t->value));
+          const Ty* r = applyTypeTrait(uint32_t(t->value), x, TypeContext{nullptr, nullptr, nullptr}, depth + 1);
+          return r ? r : types.unknown();
+        };
+        if (sub && sub->kind == TyKind::Pack)
+        {
+          std::vector<const Ty*> elements;
+          for (const Ty* e : sub->args)
+            elements.push_back(apply(e));
+          return types.qualified(types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}), t->isConst, t->isVolatile);
+        }
+        return types.qualified(apply(sub), t->isConst, t->isVolatile);
+      }
       // `T::Unit` with T now a class, `Num<I>::Type` with I now known: the member type inside
       // it (inside the specialisation the arguments pick, when there is one).
       const Ty* sub = substitute(t->inner, s, depth);

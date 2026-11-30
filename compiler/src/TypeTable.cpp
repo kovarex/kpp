@@ -498,6 +498,15 @@ const Ty* TypeTable::dependentMember(const Ty* of, uint32_t symbol)
   return intern(t);
 }
 
+const Ty* TypeTable::dependentTrait(const Ty* of, uint32_t symbol)
+{
+  Ty t{TyKind::DependentMember};
+  t.inner = of;
+  t.value = symbol;
+  t.count = 1;
+  return intern(t);
+}
+
 const Ty* TypeTable::lambda(const Ty* result, Span<const Ty*> params, Decl* closure, int64_t instance)
 {
   Ty t{TyKind::Lambda};
@@ -1058,7 +1067,12 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         s += "/spec" + numberInFile(t->decl); // a specialisation (partial: its own arguments; full: Flag<true> beside Flag<false>) is not the primary's instantiation
       break;
     case TyKind::Param: s += declName(t->decl); break;
-    case TyKind::DependentMember: s += toString(t->inner, symbols, qualified) + "::" + (symbols ? std::string(symbols->name(uint32_t(t->value))) : std::string("?")); break;
+    case TyKind::DependentMember:
+      if (t->isDependentTrait())
+        s += "std::" + (symbols ? std::string(symbols->name(uint32_t(t->value))) : std::string("?")) + "<" + toString(t->inner, symbols, qualified) + ">";
+      else
+        s += toString(t->inner, symbols, qualified) + "::" + (symbols ? std::string(symbols->name(uint32_t(t->value))) : std::string("?"));
+      break;
     case TyKind::Value:
       if (t->isObjectValue())
       {

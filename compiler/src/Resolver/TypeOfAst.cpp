@@ -364,8 +364,39 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
   if (part.templateArgs.size() != 1 || !isTypeNode(part.templateArgs[0]))
     return types.unknown();
   const Ty* t = convertType(static_cast<Type*>(part.templateArgs[0]), ctx, depth + 1);
-  if (!t || !t->isKnown() || types.isDependent(t))
-    return t; // settled when the instantiation substitutes the argument
+  if (!t || !t->isKnown())
+    return t;
+  // Of a dependent type, the trait applied once the type is known: substitute applies it (a pack's elements each), and a
+  // deduction reads nothing through it, as through C++'s `typename std::remove_reference<T>::type` ([temp.deduct.type] 5.1).
+  // Until 2026-11-30 the type itself, so a function template's parameter `std::RemoveReference<U>* hint`, typed under the
+  // deduced arguments by substitution, was a `U*`: given an i32 lvalue, U is i32& and the parameter no pointer to i32, the
+  // template no candidate, and `f(n, &n)` beside an `f(f64, const void*)` took that one, silently (501 for clang's 6), and
+  // the parameter deduced U on its own (spec templates/type_trait_of_a_deduced_parameter).
+  auto of = [&](const Ty* x) -> const Ty*
+  {
+    if (!x || !x->isKnown())
+      return x;
+    if (types.isDependent(x))
+      return types.dependentTrait(x, part.symbol);
+    const Ty* r = applyTypeTrait(part.symbol, x, ctx, depth);
+    return r ? r : types.unknown();
+  };
+  // Of a pack (`std::Decay<VarTypes>...` with VarTypes bound): the trait of each element. (Until 2026-11-30 the pack as it
+  // was: Unreal's TDelegate::CreateStatic, `TIdentity_T<R (*)(ParamTypes..., std::Decay<VarTypes>...)> InFunc` given an
+  // FString lvalue for `VarTypes&&... Vars`, wanted a function taking an FString&.)
+  if (t->kind == TyKind::Pack)
+  {
+    std::vector<const Ty*> elements;
+    for (const Ty* e : t->args)
+      elements.push_back(of(e));
+    return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
+  return of(t);
+}
+
+auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth) -> const Ty*
+{
+  std::string_view name = symbols.name(symbol);
   if (name == "RemoveConst" || name == "RemoveCv")
     return types.unqualified(t);
   if (name == "RemoveReference")

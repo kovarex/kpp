@@ -107,6 +107,9 @@
 
   // RemoveConst<T> and the other type-valued traits; null when `part` is not one.
   const Ty* typeTrait(const NamePart& part, const TypeContext& ctx, int depth);
+  // A one-argument type trait (RemoveReference, Decay, ...: symbol its name) applied to t, a known type no template
+  // parameter decides; null when symbol names none.
+  const Ty* applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth);
 
   static bool isArithmeticKind(const Ty* t);
 
