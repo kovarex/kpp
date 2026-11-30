@@ -1286,14 +1286,26 @@
       return false;
     }
     // Whether an expression is a std::string: of such a type, a temporary made by naming the type
-    // (`std::string(name) += '_'`, a call of the class or an alias of it), or a `+=` on one, which
-    // returns it (`(key += '_') += name`).
+    // (`std::string(name) += '_'`, a call of the class or an alias of it), a `+=` on one, which
+    // returns it (`(key += '_') += name`), or the one a pointer points to (re2's `*t += StringPrintf(...)` of a
+    // `std::string* t`).
     bool isStdStringExpr(Expr* e)
     {
       while (e && e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
       if (!e)
         return false;
+      if (e->kind == NodeKind::UnaryExpr && P(static_cast<UnaryExpr*>(e)->op) == P::Star && !static_cast<UnaryExpr*>(e)->isKeyword &&
+          !static_cast<UnaryExpr*>(e)->postfix)
+      {
+        Type* pointer = plainTypeOf(static_cast<UnaryExpr*>(e)->operand);
+        while (pointer && (pointer->kind == NodeKind::ConstType || pointer->kind == NodeKind::LRefType || pointer->kind == NodeKind::RRefType))
+          pointer = pointer->kind == NodeKind::ConstType ? static_cast<ConstType*>(pointer)->inner
+                  : pointer->kind == NodeKind::LRefType  ? static_cast<LRefType*>(pointer)->referenced
+                                                         : static_cast<RRefType*>(pointer)->referenced;
+        if (pointer && pointer->kind == NodeKind::PointerType && isStdStringType(static_cast<PointerType*>(pointer)->pointee))
+          return true;
+      }
       if (e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword &&
           P(static_cast<BinaryExpr*>(e)->op) == P::PlusAssign)
         return isStdStringExpr(static_cast<BinaryExpr*>(e)->lhs);

@@ -1,0 +1,36 @@
+// cppinput: a std::String that a pointer points to appends with `+=` as a named one does (re2's tostring.cc,
+// `*t += StringPrintf("\\x%02x", static_cast<int>(r));` of a `std::String* t`): kpp's String appends with `<<`,
+// and `*t += x` was left as written, an operator String has not. Through a pointer parameter, a member, a const
+// pointer and a reference to a pointer, a char and a number's text among the pieces; `*it += x` of a vector's
+// iterator, as before.
+
+private void AppendHex(std::String* t, i32 r)
+{
+  *t << "\\x";
+  *t << std::toString(r);
+}
+
+struct Walker
+{
+  std::String* t_;
+
+  void Add(char c) { *this->t_ << c; }
+};
+
+i32 main()
+{
+  std::String text;
+  AppendHex(&text, 42);
+  Walker w;
+  w.t_ = &text;
+  w.Add('!');
+  std::String* const fixed = &text;
+  *fixed << "a";
+  std::String*& ref = w.t_;
+  (*ref) << 'b';
+  std::Vector<std::String> words;
+  words.push_back("x");
+  auto it = words.begin();
+  *it << "y";
+  return text == "\\x42!ab" && words[0] == "xy" ? 0 : 1;
+}
