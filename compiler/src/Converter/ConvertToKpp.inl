@@ -1157,6 +1157,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       total.add("headers no file includes left out");
       continue;
     }
+    // A scoped library's interface header among the C++ inputs (--convert-library): the library's conversion is
+    // its code, and its names are the library's, which this conversion writes qualified. It is parsed for its
+    // macros, which its includers see as they do in C++: imgui_draw.cpp's `#include "stb_rect_pack.h"` defines
+    // STB_RECT_PACK_VERSION, so that the stb_truetype.h after it (in-place-includes.txt) packs with
+    // stb_rect_pack (stb_rect_pack::stbrp_pack_rects), not its own fallback packer.
+    if (!in.c && scopedHeaders.count(in.path.filename().string()))
+    {
+      total.add("a scoped library's interface headers left to the library");
+      continue;
+    }
     // (A header given alone that the library's defines configure otherwise than its import holds a
     // header-only library's implementation, fontstash.h's under FONTSTASH_IMPLEMENTATION: converted,
     // without what its import declares. zlib.h, given to minizip's conversion, stays C.)
