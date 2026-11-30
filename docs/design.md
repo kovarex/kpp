@@ -6548,7 +6548,7 @@ its IR for every spec snippet (1073) is byte-identical before and after.
   ThinLTO cache is `-cache_path_lto`, and a full LTO link has no partitions (ld64.lld has none). An
   optimized build's DWARF stays in its module objects, which the executable's debug map names, until
   dsymutil (M5) gathers it into a .dSYM. A C library with C++ files links the SDK's libc++ (`-lc++`).
-  Checked against the stand-in SDK's libSystem.tbd, which lists the 54 libSystem functions the four
+  Checked against the stand-in SDK's libSystem.tbd, which lists the 55 libSystem functions the four
   kpp/macos_* programs link, debug and release: specs macos_sdk_checked_before_the_build and
   macos_stdlib_compiles_to_mach_o_objects (arm64), macos_x64_compiles_to_mach_o_objects and
   macos_x64_stdlib_compiles_to_mach_o_objects, now `// target: macos` and `macos-x64` snippets that
