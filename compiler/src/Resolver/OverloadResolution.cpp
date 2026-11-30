@@ -2541,6 +2541,32 @@ auto GlobalScope::Impl::constrained(const FunctionDecl* f) -> bool
   return false;
 }
 
+auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced) -> std::optional<int64_t>
+{
+  std::vector<Expr*> bounds;
+  auto look = [&](Type* t) {
+    if (t)
+      forEachNode(t, [&](Node* n) {
+        if (Expr* size = n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n)->size : nullptr; size && size->kind != NodeKind::LiteralExpr)
+          bounds.push_back(size);
+      });
+  };
+  look(f->returnType);
+  look(f->trailingReturn);
+  for (Decl* p : f->params)
+    if (p && p->kind == NodeKind::ParamDecl)
+      look(static_cast<ParamDecl*>(p)->type);
+  if (bounds.empty())
+    return std::nullopt;
+  DeclContext dc;
+  declContextFor(f, dc);
+  TypeContext ctx{dc.scope, &dc.params, &deduced, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  for (Expr* size : bounds)
+    if (std::optional<int64_t> n = constEval(size, ctx); n && *n <= 0)
+      return n;
+  return std::nullopt;
+}
+
 auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -> bool
 {
   // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
@@ -3356,6 +3382,8 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
     }
     return "with " + with + ", its constraints are not satisfied";
   }
+  if (std::optional<int64_t> bound = nonPositiveArrayBound(f, deduced))
+    return "with " + with + ", an array bound in its type is " + std::to_string(*bound) + ", which no array has";
   if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }))
     if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function)
     {
@@ -3799,7 +3827,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // a type that is no class (`typename T::type` with T = int), or has a decltype whose expression does not form
     // (`-> decltype(t.size())` for an int), or a type trait that gives no type (`std::EnableIf<std::isIntegral<T>, bool>` for a
     // float: until 2026-11-22 a candidate, Unreal's LWCSerializerPrivate::SerializeFromMismatchedTag ambiguous), is no
-    // candidate. Until 2026-11-10 the result's members only.
+    // candidate. Until 2026-11-10 the result's members only. So is one whose array bound computed from them is zero or
+    // negative (nonPositiveArrayBound: `char (*)[B]` with B false, Unreal's Refines for a concept not modelled; until
+    // 2026-11-30 a candidate, an array of unknown bound, silently).
+    if (ok && argsConcrete && !f->templateParams.empty() && nonPositiveArrayBound(f, deduced))
+      ok = false;
     if (ok && argsConcrete && !f->templateParams.empty() && ft && ft->kind == TyKind::Function &&
         (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); })))
     {

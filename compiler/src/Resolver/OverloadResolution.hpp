@@ -315,6 +315,12 @@
   // took g(2.5).
   bool constraintsHold(FunctionDecl* f, const Subst& deduced);
 
+  // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
+  // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as
+  // the constant it is: forming that array is a substitution failure ([temp.deduct.general] 11.2), so f is no candidate.
+  // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none.
+  std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
+
   // Whether each argument deduces what the call deduced ([temp.deduct.type] 2: a template
   // parameter deduced from two arguments gets the same type from each, else deduction fails):
   // deduceCall keeps a parameter's first deduction, so `f(1, 2.5)` of `template<class T> T f(T, T)`
