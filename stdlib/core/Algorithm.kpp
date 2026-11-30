@@ -860,7 +860,7 @@ void stableSort(It first, It last, F less)
     }
     if (from != first)
       relocate(first, from, count);
-    free(buffer);
+    freeArray(buffer);
   }
 }
 

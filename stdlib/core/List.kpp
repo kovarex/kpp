@@ -332,7 +332,7 @@ public:
   ListIterator<T> emplace(const_iterator position, Args&&... args)
   {
     ListNode<T>* node = this.allocateNode();
-    OwnedBlock block(node); // freed when the element's constructor throws
+    OwnedBlock block(node, alignof(ListNode<T>)); // freed when the element's constructor throws
     new (&node->value) T(forward<Args>(args)...);
     block.release();
     return this.linkNode(iterator(position), node);
@@ -551,7 +551,7 @@ private:
   {
     if (this.length == maxContainerSize)
       throwLengthError("list too long");
-    return (ListNode<T>*)allocateBytes(sizeof(ListNode<T>));
+    return (ListNode<T>*)allocateBytes(sizeof(ListNode<T>), alignof(ListNode<T>));
   }
 
   ListIterator<T> linkNode(ListIterator<T> position, ListNode<T>* node)
@@ -571,7 +571,7 @@ private:
   void destroyNode(ListLinks* node)
   {
     ((ListNode<T>*)node)->value.~T();
-    free(node);
+    freeBytes(node, alignof(ListNode<T>));
   }
 
   // Takes other's nodes; they have to link to this sentinel instead.

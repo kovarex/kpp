@@ -28,6 +28,12 @@ delete. A program may replace any of them, and new and delete then call them (de
 "Allocation functions"). *Difference from C++*: the library's containers and strings allocate with
 malloc, never through them, so a replacement does not see their memory.
 
+Every element a container holds, and every element stableSort sets aside, is at an address of its
+type's alignment, as std::allocator's are: the blocks and nodes for a type aligned to more than
+malloc's 16 bytes (`struct alignas(64)`) are taken with that alignment, as a new-expression of the
+type takes one (_aligned_malloc on Windows, aligned_alloc elsewhere), and given back as they were
+taken.
+
 ## Element requirements
 
 An element type needs a destructor and a move constructor; operations that copy elements (copying

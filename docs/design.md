@@ -4709,7 +4709,10 @@ as the emitted code does, and never takes the erroring path.
   malloc's 16 bytes; `new` of a type aligned to more (2026-11-27, C++17's aligned allocation) takes a block of its
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
-  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error. Until the layout file
+  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error.
+  The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
+  `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
+  allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
   exists the checker's sizes (resolver.cpp, constSizeOf and constAlignOf, for template arguments
   like `AlignedBytes<sizeof(T), alignof(T)>`) mirror these rules.
 - Constant data: a constexpr global or static member whose value evaluates is emitted as constant

@@ -1,0 +1,133 @@
+// spec: a container's elements of a type aligned to more than malloc's 16 bytes (`struct alignas(64)`) are built at addresses of that alignment, as std's are (std::allocator takes their blocks from C++17's aligned operator new): Vector, Deque, List, ForwardList, Map, Set, FastMap, FastSet, HashMap, HashSet and FastHashMap, and stableSort's buffer, take their blocks and nodes with the element's alignment and give them back as they were taken (on Windows _aligned_malloc's by _aligned_free); at compile time too
+// factorio: EntityRenderer's std::Vector<RowRecord> and TypeAwareMemoryPool<SpriteDrawOrder>'s std::Vector blocks hold alignas(64) classes, 16-aligned until 2026-11-30
+// found by kovarex (2026-11-30): a std::Vector<Aligned> of an alignas(64) Aligned, resized to 4, had data() % 64 == 48, malloc's block as it came, 16-aligned, silently: the library's containers took every element type's blocks from malloc
+i32 misplaced = 0; // the objects built at an address their alignment does not divide
+
+struct alignas(64) Aligned
+{
+  u32 value = 7;
+
+  Aligned() { This::check(&this); }
+  Aligned(u32 value) : value(value) { This::check(&this); }
+  Aligned(const Aligned& other) : value(other.value) { This::check(&this); }
+  Aligned(Aligned&& other) noexcept : value(other.value) { This::check(&this); }
+  Aligned& operator=(const Aligned& other) = default;
+  bool operator<(const Aligned& other) const { return this.value < other.value; }
+
+  static void check(const Aligned* at)
+  {
+    if (u64(at) % 64 != 0)
+      ++misplaced;
+  }
+};
+
+static_assert(sizeof(Aligned) == 64);
+
+usize hashOf(const Aligned& a) { return usize(a.value); }
+
+struct alignas(32) Wide
+{
+  u32 value = 0;
+};
+
+// The containers in a constant evaluation, where a block has no address to align.
+u32 sumAtCompileTime()
+{
+  std::Vector<Wide> vector;
+  vector.push_back(Wide{3});
+  vector.resize(3);
+  std::Deque<Wide> deque;
+  deque.push_back(Wide{4});
+  std::Map<u32, Wide> map;
+  map[1] = Wide{5};
+  std::HashMap<u32, Wide> hash;
+  hash[2] = Wide{6};
+  return vector[0].value + vector[2].value + deque[0].value + map[1].value + hash[2].value;
+}
+
+static_assert(sumAtCompileTime() == 18);
+
+int main()
+{
+  std::Vector<Aligned> a;
+  a.resize(4);
+  std::println(a.size(), " ", a[3].value, " ", (reinterpret_cast<usize>(a.data()) % 64));
+
+  std::Vector<Aligned> vector;
+  for (u32 i = 0; i < 40; ++i)
+    vector.push_back(Aligned(i));
+  vector.insert(vector.begin() + 2, Aligned(100));
+  vector.reserve(200);
+  vector.shrink_to_fit();
+  vector.erase(vector.begin());
+  std::Vector<Aligned> copied = vector;
+  copied = {Aligned(1), Aligned(2)};
+  std::println("vector ", vector.size(), " ", misplaced);
+
+  misplaced = 0;
+  std::stableSort(vector.begin(), vector.end(), [](const Aligned& x, const Aligned& y) { return y.value < x.value; });
+  std::println("stableSort ", vector[0].value, " ", misplaced);
+
+  misplaced = 0;
+  std::Deque<Aligned> deque;
+  for (u32 i = 0; i < 300; ++i)
+  {
+    deque.push_back(Aligned(i));
+    deque.push_front(Aligned(i));
+  }
+  for (u32 i = 0; i < 200; ++i)
+    deque.pop_front();
+  std::println("deque ", deque.size(), " ", misplaced);
+
+  misplaced = 0;
+  std::List<Aligned> list;
+  std::ForwardList<Aligned> forwardList;
+  for (u32 i = 0; i < 10; ++i)
+  {
+    list.push_back(Aligned(i));
+    forwardList.push_front(Aligned(i));
+  }
+  list.pop_front();
+  forwardList.pop_front();
+  std::println("list ", list.size(), " ", misplaced);
+
+  misplaced = 0;
+  std::Map<u32, Aligned> map;
+  std::Set<Aligned> set;
+  for (u32 i = 0; i < 20; ++i)
+  {
+    map[i] = Aligned(i);
+    set.insert(Aligned(i));
+  }
+  map.erase(3);
+  std::Map<u32, Aligned> mapCopy = map;
+  std::println("map ", mapCopy.size(), " ", set.size(), " ", misplaced);
+
+  misplaced = 0;
+  std::FastMap<u32, Aligned> fastMap;
+  std::FastSet<Aligned> fastSet;
+  for (u32 i = 0; i < 300; ++i)
+  {
+    fastMap[i] = Aligned(i);
+    fastSet.insert(Aligned(i));
+  }
+  for (u32 i = 0; i < 250; ++i)
+    fastMap.erase(i);
+  std::println("fastMap ", fastMap.size(), " ", fastSet.size(), " ", misplaced);
+
+  misplaced = 0;
+  std::HashMap<u32, Aligned> hashMap;
+  std::HashSet<Aligned> hashSet;
+  std::FastHashMap<u32, Aligned> fastHashMap;
+  for (u32 i = 0; i < 100; ++i)
+  {
+    hashMap[i] = Aligned(i);
+    hashSet.insert(Aligned(i));
+    fastHashMap[i] = Aligned(i);
+  }
+  hashMap.erase(5);
+  std::HashMap<u32, Aligned> hashCopy = hashMap;
+  std::FastHashMap<u32, Aligned> fastHashCopy = fastHashMap;
+  std::println("hashMap ", hashCopy.size(), " ", hashSet.size(), " ", fastHashCopy.size(), " ", misplaced);
+  return 0;
+}

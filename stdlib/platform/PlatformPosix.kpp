@@ -5,6 +5,8 @@ requires config::platform != Platform::Windows;
 
 // The environment's text is its bytes here (FilesWindows.kpp for Windows' UTF-8 one).
 extern "C" char* getenv(const char* name);
+// C11's blocks of an alignment past malloc's 16 bytes, which free gives back (allocateAligned).
+extern "C" void* aligned_alloc(size_t alignment, size_t size);
 
 namespace posix
 {
@@ -63,6 +65,17 @@ namespace platform
 
   // Lets another thread run.
   void yield() { posix::sched_yield(); }
+
+  // A block of bytes aligned to alignment, a power of two past malloc's 16 bytes, or null (Sizes.kpp's allocateBytes):
+  // aligned_alloc's, of the size rounded up to a multiple of the alignment as C11 asks (macOS's gives null for another).
+  void* allocateAligned(usize bytes, usize alignment)
+  {
+    usize rounded = (bytes + alignment - 1) & ~(alignment - 1);
+    return aligned_alloc(alignment, rounded);
+  }
+
+  // Gives back a block of allocateAligned (free).
+  void freeAligned(void* block) { free(block); }
 
   // The text the C library has for a system error, an errno value here: strerror's.
   String systemErrorMessage(i32 value) { return String(strerror(value)); }

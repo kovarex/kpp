@@ -57,6 +57,10 @@ ContainerSize grownCapacity(ContainerSize capacity, u64 needed, ContainerSize mi
   return grown < needed ? (ContainerSize)needed : grown;
 }
 
+// What malloc's blocks are aligned to on every target (as a new-expression's default): a type aligned to more is
+// over-aligned, and a block for it is taken and given back with its alignment (allocateBytes and freeBytes below).
+const usize mallocAlignment = 16;
+
 // malloc of bytes, BadAlloc when it fails (instead of a null pointer the caller writes through).
 void* allocateBytes(usize bytes)
 {
@@ -66,12 +70,51 @@ void* allocateBytes(usize bytes)
   return block;
 }
 
-// An uninitialized block for count elements of T, BadAlloc when malloc fails or when count * sizeof(T)
-// does not fit in a size_t (a u64 size of large elements).
+// A block of bytes aligned to alignment (a power of two), BadAlloc when it cannot be had: malloc's up to its 16 bytes,
+// past them one of the alignment, as a new-expression of an over-aligned type takes (_aligned_malloc on Windows,
+// aligned_alloc elsewhere: platform::allocateAligned). freeBytes(block, alignment) gives it back.
+void* allocateBytes(usize bytes, usize alignment)
+{
+  if (alignment <= mallocAlignment)
+    return allocateBytes(bytes);
+  if consteval
+  {
+    return allocateBytes(bytes); // (a constant evaluation's block has no address to align)
+  }
+  if (bytes > ~(usize)0 - alignment) // (the size rounded up to the alignment would wrap)
+    throwBadAlloc();
+  void* block = platform::allocateAligned(bytes == 0 ? 1 : bytes, alignment);
+  if (!block)
+    throwBadAlloc();
+  return block;
+}
+
+// Gives back a block of allocateBytes(bytes, alignment), nothing for null: free, and an over-aligned one as it was
+// taken (on Windows _aligned_malloc's by _aligned_free).
+void freeBytes(void* block, usize alignment)
+{
+  if consteval
+  {
+    free(block);
+    return;
+  }
+  if (alignment > mallocAlignment)
+    platform::freeAligned(block);
+  else
+    free(block);
+}
+
+// An uninitialized block for count elements of T, aligned to T's alignment, BadAlloc when it cannot be had or when
+// count * sizeof(T) does not fit in a size_t (a u64 size of large elements). freeArray gives it back (free too, for
+// a T aligned to no more than malloc's 16 bytes).
 template<typename T>
 T* allocateArray(u64 count)
 {
   if (count != 0 && count > ~(usize)0 / sizeof(T))
     throwBadAlloc();
-  return (T*)allocateBytes((usize)count * sizeof(T));
+  return (T*)allocateBytes((usize)count * sizeof(T), alignof(T));
 }
+
+// Gives back a block of allocateArray<T>, nothing for null.
+template<typename T>
+void freeArray(T* block) { freeBytes(block, alignof(T)); }

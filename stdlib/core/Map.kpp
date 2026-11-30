@@ -597,8 +597,8 @@ public:
   {
     if (this.count == maxContainerSize) // its count is a size (core/Sizes.kpp)
       throwLengthError("map/set too long");
-    RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>));
-    OwnedBlock block(node); // freed when the entry's constructor throws
+    RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
+    OwnedBlock block(node, alignof(RbNode<E>)); // freed when the entry's constructor throws
     new (&node->entry) E(forward<Args>(args)...);
     block.release();
     return node;
@@ -665,7 +665,7 @@ private:
   void destroyNode(RbNodeBase* node)
   {
     ((RbNode<E>*)node)->entry.~E();
-    free(node);
+    freeBytes(node, alignof(RbNode<E>));
   }
 
   void destroySubtree(RbNodeBase* node)
@@ -685,8 +685,8 @@ private:
   // node built (the count and the ends are set after).
   void clone(const RbNodeBase* source, RbNodeBase* parent, RbNodeBase*& link)
   {
-    RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>));
-    OwnedBlock block(node);
+    RbNode<E>* node = (RbNode<E>*)allocateBytes(sizeof(RbNode<E>), alignof(RbNode<E>));
+    OwnedBlock block(node, alignof(RbNode<E>));
     new (&node->entry) E(((const RbNode<E>*)source)->entry);
     block.release();
     node->red = source->red;
@@ -736,7 +736,7 @@ template<typename E>
 void rbFreeNode(RbNode<E>* node)
 {
   node->entry.~E();
-  free(node);
+  freeBytes(node, alignof(RbNode<E>));
 }
 
 template<typename K, typename V>
