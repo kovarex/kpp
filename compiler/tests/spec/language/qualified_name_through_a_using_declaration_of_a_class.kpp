@@ -1,5 +1,4 @@
 // spec: a class a using-declaration brings in (`using re2::RE2;`) qualifies a name as the class itself does: an enumerator of an unscoped enum it declares (`RE2::Latin1`), of a nested class's enum (`RE2::Options::EncodingLatin1`), of an enum class (`RE2::Anchor::ANCHOR_START`), a static member, and through a block's using-declaration
-// pending: codegen does not support an unresolved name (Latin1): a qualifier's lookup takes a namespace, class, enum, alias or template parameter and passes over a using-declaration of one, and the checker says nothing. Found converting re2 (2026-11-30), whose re2.h ends with `using re2::RE2;` and whose callers write `RE2(pattern, RE2::Latin1)`
 namespace re2
 {
   class RE2

@@ -703,7 +703,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (size_t i = from; i-- > to;)
     {
       const LocalStack::Item& item = locals->items[i];
-      if (item.symbol != symbol || (qualifierOnly && !namesScope(item.decl)))
+      if (item.symbol != symbol || (qualifierOnly && !namesScopeThrough(item.decl, depth)))
         continue;
       Decl* d = item.decl;
       if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
@@ -739,14 +739,15 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
-  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
+  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope, a using-declaration of one too
+  // (`using re2::RE2;`, then `RE2::Latin1`: until 2026-11-30 passed over, and the name was none, which only codegen said).
   auto found = [&](Lookup& l)
   {
-    if (!qualifierOnly || namesScope(l.decl))
+    if (!qualifierOnly || namesScopeThrough(l.decl, depth))
       return true;
     if (l.overloads)
       for (const Entry& e : *l.overloads)
-        if (namesScope(e.decl))
+        if (namesScopeThrough(e.decl, depth))
         {
           l.decl = e.decl;
           l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);

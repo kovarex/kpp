@@ -61,6 +61,8 @@
   // Whether a declaration can name a scope, as the part before `::` must: a namespace, a class,
   // an enumeration, an alias, a template parameter (C++ looks only at those there).
   static bool namesScope(const Decl* d);
+  // Or a using-declaration of one, as the name it brings in does (`using re2::RE2;`, then `RE2::Latin1`).
+  bool namesScopeThrough(Decl* d, int depth) { return namesScope(throughUsing(d, depth)); }
 
   // qualifierOnly: the name is followed by `::` (`thisThread::get_id()` with a local variable
   // thisThread in scope): variables and functions of the name are passed over.
