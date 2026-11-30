@@ -1812,7 +1812,12 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
     // value of its own: the type the walk deduced from its element.
     bool braced = v->init && v->init->kind == NodeKind::BraceInitExpr;
     if (v->init && v->init->ty && !braced)
-      return impl->deduceVariable(v, t, v->init->ty, v->init);
+    {
+      // (`decltype(auto) r = (x);` is a reference, as the walk deduces it: until 2026-11-30 an instance's such local was
+      // the initializer's type, a copy of x, silently, and of an `int&& r` member's `(o.r)` an int&& given an lvalue)
+      const Ty* init = t == impl->types.decltypeAutoType() ? Impl::decltypeOfExpression(v->init, v->init->ty, impl->types) : v->init->ty;
+      return impl->deduceVariable(v, t, init, v->init);
+    }
     if (const Ty* cached = v->cachedType.load(std::memory_order_acquire); cached && !impl->containsAuto(cached))
       return cached; // a range-for variable: the element type the loop deduced
   }

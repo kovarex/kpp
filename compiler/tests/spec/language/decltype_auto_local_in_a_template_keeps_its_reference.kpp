@@ -1,0 +1,54 @@
+// spec: in a template's instance, a `decltype(auto)` local is decltype of its initializer ([dcl.type.decltype] 1), as outside a template: of a parenthesized lvalue (`decltype(auto) member = (object.own);`, `(local)`) an lvalue reference to it, of an `i32&&` member's parenthesized access an `i32&`, of an xvalue member `(std::move(object).own)` an `i32&&`, and of an unparenthesized member the member's type, a copy; writing through a reference writes the object, in a class template's member and a generic lambda too; clang prints the same
+// found looking at Unreal's tuples (2026-11-30): the code generator typed such a local by its initializer's type without the decltype rules, so `(object.own)` gave a copy, silently (`member += 10` left object.own as it was), and TTupleElementGetterByIndex::GetImpl's `decltype(auto) Result = (ForwardAsBase<...>(Tuple).Value);` of an rvalue reference element was "the FString&& variable given an lvalue"
+struct Plain
+{
+  i32 own = 0;
+  i32&& value;
+};
+
+template <typename T> struct Kind { static constexpr i32 value = 0; };
+template <typename T> struct Kind<T&> { static constexpr i32 value = 1; };
+template <typename T> struct Kind<T&&> { static constexpr i32 value = 2; };
+
+template <typename T>
+i32 bump(T& object)
+{
+  decltype(auto) member = (object.own);
+  member += 10;
+  decltype(auto) referred = (object.value);
+  referred += 20;
+  decltype(auto) moved = (std::move(object).own);
+  moved += 100;
+  decltype(auto) copy = object.own;
+  copy += 1000;
+  i32 local = 1;
+  decltype(auto) named = (local);
+  named += 2;
+  return Kind<decltype(member)>::value * 10000 + Kind<decltype(referred)>::value * 1000 + Kind<decltype(moved)>::value * 100 +
+         Kind<decltype(copy)>::value * 10 + local;
+}
+
+template <typename T>
+struct Box
+{
+  T own;
+
+  void bump()
+  {
+    decltype(auto) member = (this.own);
+    member += 5;
+  }
+};
+
+i32 main()
+{
+  i32 y = 6;
+  Plain plain{3, std::move(y)};
+  i32 kinds = bump(plain);
+  Box<i32> box{1};
+  box.bump();
+  auto generic = [](auto& object) { decltype(auto) member = (object.own); member += 7; };
+  generic(box);
+  std::println(kinds, " ", plain.own, " ", y, " ", box.own);
+  return 0;
+}
