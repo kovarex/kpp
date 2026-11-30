@@ -2581,7 +2581,9 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
     for (Decl* tp : v->templateParams)
       params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     Lookup l = lookupQualified(qualifier, out.scope, &params, 0);
-    if (l.scope && l.scope->kind == ScopeKind::Class)
+    if (auto it = specializationMembers.find(d); it != specializationMembers.end())
+      out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
+    else if (l.scope && l.scope->kind == ScopeKind::Class)
       out.scope = l.scope;
   }
   for (Decl* p = d; p; p = p->parent)
@@ -2603,7 +2605,19 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
           params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
         if (l.scope && l.scope->kind == ScopeKind::Class)
+        {
           out.scope = l.scope;
+          // An instance's copy of a specialisation's member, which specializationMembers does not hold (it holds the
+          // original): that specialisation's scope too, whose members the body reads (`R r;` in `template <typename T>
+          // usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
+          if (f->attributes & ATTR_InstanceCopy)
+          {
+            if (Scope* special = fullSpecializationScope(qualifier, lexicalScopeOf(f), &params, f->file, f->token))
+              out.scope = special;
+            else if (Scope* partial = partialSpecializationScope(qualifier, l, lexicalScopeOf(f), f->templateParams, f->file))
+              out.scope = partial;
+          }
+        }
       }
       break;
     }
@@ -4120,6 +4134,12 @@ auto GlobalScope::Impl::fullSpecializationScope(const QualifiedName& qualifier, 
 auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, Span<Decl*> defParams, const ParsedFile* file) -> Scope*
 {
   if (qualifier.empty() || !qualifier.last().hasTemplateArgs || !l.overloads || defParams.empty())
+    return nullptr;
+  bool candidates = false; // (a partial specialisation of as many parameters: the arguments are evaluated only then)
+  for (const Entry& e : *l.overloads)
+    candidates = candidates || (e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) &&
+                                e.decl->ownScope && e.decl->templateParams.size() == defParams.size());
+  if (!candidates)
     return nullptr;
   Decl* primary = primaryOf(*l.overloads);
   const NamePart& part = qualifier.last();

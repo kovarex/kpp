@@ -1355,8 +1355,9 @@
 
     void pushTemplateParams(Span<Decl*> params);
 
-    // Scope in which the body of a (possibly out-of-line) member is resolved.
-    Scope* semanticScopeFor(const QualifiedName& name);
+    // Scope in which the body of a (possibly out-of-line) member d, named name, is resolved: an out-of-line member of a
+    // specialisation, full or partial, is in the specialisation's (specializationMembers).
+    Scope* semanticScopeFor(const Decl* d, const QualifiedName& name);
 
     // A probe of a requires-expression under arguments walks the template's own nodes, which other
     // walks share: nothing it finds is cached on them. (An instance's walk has its own copy.)
@@ -1628,7 +1629,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(f);
     if (f->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(f->name);
+      w.scope = w.semanticScopeFor(f, f->name);
     return w.instantiateFunction(f, subst, true);
   }
 
@@ -1674,7 +1675,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(def);
     if (def->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(def->name);
+      w.scope = w.semanticScopeFor(def, def->name);
     InstanceRecord* record = nullptr;
     w.instantiateFunction(def, own, true, classSubst.empty() ? nullptr : &classSubst, nullptr, &record);
     if (!record || record->state.load(std::memory_order_acquire) != 2 || !record->body)
@@ -1699,7 +1700,7 @@
     {
       ResolveStats scratch;
       if (v->file && v->file->tokens)
-        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v->name);
+        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v, v->name);
     }
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }

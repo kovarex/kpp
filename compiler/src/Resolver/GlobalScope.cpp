@@ -172,9 +172,11 @@ void GlobalScope::finishIndex()
     if (l.scope && l.scope->kind == ScopeKind::Class)
     {
       if (Scope* special = impl->fullSpecializationScope(qualifier, context, &params, v->file, v->token))
-        l.scope = special; // `int Flag<true>::counter = 100;`: the specialisation's member
+        l.scope = impl->specializationMembers[v] = special; // `int Flag<true>::counter = 100;`: the specialisation's member
       else if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, v->templateParams, v->file))
-        l.scope = partial; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's, never the primary's
+        l.scope = impl->specializationMembers[v] = partial; // `template<class T> int Box<T*>::made = 20;`: the partial
+                                                            // specialisation's, never the primary's (its initializer
+                                                            // reads that one's members too: declContextFor, the walk)
     }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
@@ -2145,7 +2147,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   // from the definition's own namespace, where the class is visible.
   w.scope = impl.lexicalScopeOf(f);
   if (f->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(f->name);
+    w.scope = w.semanticScopeFor(f, f->name);
   w.activeSubst = subst.pairs.empty() ? nullptr : &subst; // no arguments: the generic pass again (lambda types keep their identity)
   static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
   if (debugCalls)
@@ -2313,7 +2315,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   pushLoopVariables(w.locals, subst);
   w.scope = impl.lexicalScopeOf(v);
   if (v->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(v->name);
+    w.scope = w.semanticScopeFor(v, v->name);
   w.activeSubst = &subst;
   if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
@@ -3382,6 +3384,7 @@ void GlobalScope::makeAliasNames()
 void GlobalScope::unindexFunction(FunctionDecl* f)
 {
   ++impl->indexVersion;
+  impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
   {
@@ -3415,6 +3418,7 @@ void GlobalScope::unindexMember(VariableDecl* v)
   ++impl->indexVersion;
   for (const Decl* p : v->templateParams)
     impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
+  impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
   {
     uint32_t symbol = v->name.parts[0].symbol;

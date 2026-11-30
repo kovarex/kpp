@@ -2646,7 +2646,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   if (def->name.parts.size() > 1)
   {
     Scope* asking = std::exchange(scope, bodyScope);
-    bodyScope = semanticScopeFor(def->name);
+    bodyScope = semanticScopeFor(def, def->name);
     scope = asking;
   }
   const Ty* bodyThis = nullptr;
@@ -12572,16 +12572,27 @@ auto GlobalScope::Impl::Walker::pushTemplateParams(Span<Decl*> params) -> void
   }
 }
 
-auto GlobalScope::Impl::Walker::semanticScopeFor(const QualifiedName& name) -> Scope*
+auto GlobalScope::Impl::Walker::semanticScopeFor(const Decl* d, const QualifiedName& name) -> Scope*
 {
   if (name.parts.size() <= 1)
     return scope;
+  if (auto it = d ? impl.specializationMembers.find(const_cast<Decl*>(d)) : impl.specializationMembers.end();
+      it != impl.specializationMembers.end())
+    return it->second; // (as finishIndex attached it)
   QualifiedName qualifier = name;
   qualifier.parts.count -= 1;
   Lookup l = impl.lookupQualified(qualifier, scope, &locals, 0);
   if (l.scope && l.scope->kind == ScopeKind::Class)
+  {
     if (Scope* special = impl.fullSpecializationScope(qualifier, scope, &locals, file, 0))
       return special; // `int Flag<true>::value() {...}`: the body of the specialisation's member
+    // `template <typename T> usize P<T, bool>::g() {...}` (an instance's copy of it too): the partial specialisation's
+    // body, which reads its members; the qualifier's lookup gives the primary template's scope, whose members were read
+    // until 2026-11-30, silently.
+    if (d && !d->templateParams.empty())
+      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d->templateParams, file))
+        return partial;
+  }
   return l.scope ? l.scope : scope;
 }
 
@@ -12867,7 +12878,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       if (c->ownScope)
         scope = c->ownScope;
       else if (c->name.parts.size() > 1)
-        scope = semanticScopeFor(c->name);
+        scope = semanticScopeFor(c, c->name);
       if (!activeSubst || c->ownScope != scope)
         thisType = computeThisType();
       // A class declared in a function body: its member functions find the class's members and
@@ -12929,7 +12940,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       // its class template parameters and members, a static member `M` getting its `This::M` (design.md 23c). Until
       // 2026-11-22 they were looked up in the namespace, "'Mode' is not declared" (Unreal's TSharedRef befriending
       // UE::Core::Private::MakeSharedRef<ObjectType, Mode>).
-      Scope* qualifierScope = f->name.parts.size() > 1 ? semanticScopeFor(f->name) : nullptr;
+      Scope* qualifierScope = f->name.parts.size() > 1 ? semanticScopeFor(f, f->name) : nullptr;
       bool friendOfNamespace = (f->flags & DF_Friend) && qualifierScope && qualifierScope->kind == ScopeKind::Namespace;
       if (f->name.parts.size() > 1 && !friendOfNamespace)
       {
@@ -13105,7 +13116,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       if (v->name.parts.size() > 1)
       {
         locals.writtenIn = v->file;
-        scope = semanticScopeFor(v->name);
+        scope = semanticScopeFor(v, v->name);
       }
       declaredTypes += member;
       walkType(v->type);

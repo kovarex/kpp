@@ -1,0 +1,54 @@
+// spec: a member of a partial specialization defined outside its class (`template <typename T> usize P<T, bool>::g() const`) is in the partial specialization: its body and a static member's initializer read the partial specialization's members, never the primary template's of the same name (`R` is P<T, bool>'s i64, not P's i8), and a member of it hides the definition's parameter of its name ([temp.local] 7: `Q q;` is its struct Q); clang prints the same
+// found writing templates/out_of_class_member_named_like_a_template_parameter (2026-11-30): the walk read such a body in the primary template's scope: P<f64, bool>::g() had P's R, sizeof 1 for 8, silently
+template <typename T, typename U>
+struct P
+{
+  using R = i8;
+
+  usize g() const { return sizeof(R); }
+
+  static const usize size;
+};
+
+template <typename T, typename U>
+const usize P<T, U>::size = sizeof(R);
+
+template <typename T>
+struct P<T, bool>
+{
+  using R = i64;
+
+  struct Q
+  {
+    i16 q = 5;
+  };
+
+  usize g() const;
+  usize h() const;
+
+  static const usize size;
+};
+
+template <typename T>
+usize P<T, bool>::g() const
+{
+  R r = 0; // the partial specialization's R
+  return sizeof(r);
+}
+
+template <typename Q>
+usize P<Q, bool>::h() const
+{
+  Q q; // the partial specialization's member Q
+  return sizeof(q);
+}
+
+template <typename T>
+const usize P<T, bool>::size = sizeof(R);
+
+i32 main()
+{
+  std::println(P<f64, i32>().g(), " ", P<f64, bool>().g(), " ", P<f64, bool>().h(), " ", P<f64, i32>::size, " ",
+               P<f64, bool>::size);
+  return 0;
+}
