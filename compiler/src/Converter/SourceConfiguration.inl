@@ -412,6 +412,7 @@ struct SourceConfiguration::Impl
   MacroTable cLibraryBase;                         // cDefines without the library's defines.txt: how the program's imports see its headers
   std::set<std::string> cKnownUndefined;           // undefined.txt: the #if names the library's C build leaves undefined
   std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C build finds them
+  std::map<std::string, std::string> cSystemStrings; // and their string macros' literals (systemStringMacros)
   const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;

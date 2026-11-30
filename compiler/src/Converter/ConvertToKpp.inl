@@ -1477,6 +1477,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && configuration)
         for (const auto& [name, body] : configuration->impl->cNameDefines)
           fc.objectMacros.emplace(name, body);
+      // C: the library's system headers' string macros, written out at their uses as its own are (`"%" PRIu32`)
+      if (in.c && configuration && configuration->impl->systemHeaders())
+        for (const auto& [name, body] : configuration->impl->cSystemStrings)
+          fc.objectMacros.emplace(name, body);
       fc.siblingIncludes = &siblingIncludes[ip->second];
       fc.includedElsewhere = includedElsewhere[ip->second];
       for (const auto& [name, body] : headerObjects)

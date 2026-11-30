@@ -12,6 +12,9 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
                                                                                        std::set<std::string>* definedValues = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
+  // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
+  const std::map<std::string, std::string>* systemStrings =
+    configuration && configuration->impl->systemHeaders() ? &configuration->impl->cSystemStrings : nullptr;
   for (const std::filesystem::path& path : paths)
   {
     std::string raw;
@@ -154,7 +157,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects)
-            if (std::string literals = stringMacroText(body, *objects, macros); !literals.empty())
+            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings); !literals.empty())
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
               objects)
@@ -233,6 +236,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         impl->cSystem->file = name;
         impl->cSystem->context = &impl->cDefines;
         impl->cDefines["__has_include"] = "";
+        impl->cSystemStrings = systemStringMacros(*impl->cSystem);
       }
     }
     impl->cLibraryBase = impl->cDefines;

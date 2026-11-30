@@ -3,6 +3,63 @@
 
 namespace
 {
+  // A text with its comments blanked, its newlines and literals kept: a `#define` in a comment defines nothing
+  // (SDL_begin_code.h's `/** FIXME` block holds MSVC's SDL_MALLOC under GCC's, whose taken definition, an
+  // attribute, was then one of two and not read as nothing). A line comment goes on past a backslash at its end,
+  // as C splices the lines before it reads comments.
+  std::string commentsBlanked(const std::string& t)
+  {
+    std::string out = t;
+    auto blank = [&](size_t from, size_t to)
+    {
+      for (size_t k = from; k < to; ++k)
+        if (out[k] != '\n' && out[k] != '\r')
+          out[k] = ' ';
+    };
+    for (size_t i = 0; i < t.size();)
+    {
+      if (t.compare(i, 2, "/*") == 0)
+      {
+        size_t end = t.find("*/", i + 2);
+        end = end == std::string::npos ? t.size() : end + 2;
+        blank(i, end);
+        i = end;
+      }
+      else if (t.compare(i, 2, "//") == 0)
+      {
+        size_t end = i;
+        for (;;)
+        {
+          end = t.find('\n', end);
+          if (end == std::string::npos)
+          {
+            end = t.size();
+            break;
+          }
+          size_t last = end;
+          while (last > i && (t[last - 1] == '\r' || t[last - 1] == ' ' || t[last - 1] == '\t'))
+            --last;
+          if (last == i || t[last - 1] != '\\')
+            break;
+          ++end;
+        }
+        blank(i, end);
+        i = end;
+      }
+      else if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
+      {
+        char quote = t[i++];
+        while (i < t.size() && t[i] != quote && t[i] != '\n')
+          i += t[i] == '\\' && i + 1 < t.size() ? 2 : 1;
+        if (i < t.size() && t[i] == quote)
+          ++i;
+      }
+      else
+        ++i;
+    }
+    return out;
+  }
+
   // emptyDefines: the library's defines that are empty (defines.txt's `TRIO_PUBLIC=`), which hold
   // over its own definitions of them, so that another name for one is empty too (triostr.h's
   // `#define TRIO_PUBLIC_STRING TRIO_PUBLIC`).
@@ -11,7 +68,7 @@ namespace
     std::map<std::string, std::set<std::string>> bodies; // name -> "(param) body" or " body", every definition
     for (const std::string* text : configuredTexts)
     {
-      const std::string& t = *text;
+      const std::string t = commentsBlanked(*text);
       for (size_t at = 0; at < t.size();)
       {
         size_t end = t.find('\n', at);

@@ -2241,6 +2241,26 @@ rules come as the libraries need them; ogg needed three:
   freebsd (and Linux arm64 for those with arm64.txt), then convert.cmd. With the Linux files, the headers' names of
   the "Still open" item above (trio's _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, zlib's O_CLOEXEC and
   O_NONBLOCK, minizip's _LFS64_LARGEFILE) take the build's branches.
+- What SDL_mixer's files needed first (2026-11-30), converting sdl-mixer on Linux with its system headers' file:
+  - a `#define` in a comment defines nothing. SDL_begin_code.h keeps MSVC's SDL_MALLOC in a `/** FIXME` block under
+    GCC's. The converter's reading of the C macros (CMacros.inl) took the line for a second definition, and a name of
+    two definitions is none of the kinds the parse sees through, so the taken one, an attribute, was not read as
+    nothing and SDL_calloc's declaration did not parse ("the declaration declares nothing"). The macros are read with
+    the comments blanked now (a line comment goes on past a backslash at its end, as C splices the lines first).
+    stb_image_resize.h's STBIR_PROGRESS_REPORT, defined twice in its documentation comment, is now read as what it
+    is, nothing with its arguments: the merged conversion is byte-identical, and each platform's loses four empty
+    #if marks at its uses. Test: cppinput `c_define_in_a_comment.c`; the previous converter fails it.
+  - a name in lower case beside a string literal: decoder_wav.c formats `"Couldn't read %" SDL_PRIu32 " bytes"`,
+    and the parse read a name beside a literal as a macro only in capitals. In the C and C++ the converter reads
+    nothing else stands there, so any name is one now (kpp's own files still may not paste a name).
+  - a system header's string macro: SDL_PRIu32 is inttypes.h's PRIu32 where it has one, and the conversion writes a
+    string macro out at its uses as its literals, but PRIu32's are in no file it reads. They are in the library's
+    system-macros-PLATFORM.txt, and a C library's conversion writes its system headers' string macros out as its
+    own (`"%" "u"`), each platform's as its file has them. Test: cppinput `c_string_macro_of_a_system_header/`
+    (Windows and Linux, merged; it runs snprintf with the pieced format); the previous converter fails it
+    ("expected ')' after arguments").
+  The 16 converted C libraries' merged conversions and re2's, imgui's and open-vcdiff's 27 conversions are
+  byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

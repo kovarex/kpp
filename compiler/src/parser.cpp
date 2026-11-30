@@ -327,6 +327,10 @@ namespace
       return letter;
     }
     bool atMacroName(int ahead = 0) const { return atIdent(ahead) && isAllCaps(spelling(ahead)); }
+    // A name beside a string literal in the C or C++ the converter reads is a macro whatever its case: nothing else
+    // stands there (`"read %" SDL_PRIu32 " bytes"`, SDL_stdinc.h's format of a Uint32), and its text is the
+    // converter's to write (a string macro's literals).
+    bool atPastedName(int ahead = 0) const { return dialect == Dialect::Cpp ? atIdent(ahead) : atMacroName(ahead); }
 
     static bool isDeclStartKeyword(Kw k)
     {
@@ -8337,7 +8341,7 @@ namespace
           LiteralExpr* l = node<LiteralExpr>(start);
           l->literalKind = TokenKind::String;
           l->keyword = Kw::Count;
-          while (at(TokenKind::String) || (atMacroName() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !userSuffixAhead()))
+          while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !userSuffixAhead()))
           {
             // In kpp only literals concatenate: `"a" NAME "b"` with NAME a string constant is C's
             // macro pasting (valid in the C++ the converter reads), whose pieces the literal would lose.
@@ -8497,14 +8501,14 @@ namespace
         error("expected name");
         return node<ErrorExpr>(start);
       }
-      if (at(TokenKind::String) && n->name.parts.size() == 1 && isAllCaps(spelling(toks[start])))
+      if (at(TokenKind::String) && n->name.parts.size() == 1 && (isAllCaps(spelling(toks[start])) || dialect == Dialect::Cpp))
       {
         if (isKpp())
           error("a name next to a string literal (only string literals concatenate)"); // `NAME "b"`, as above
         LiteralExpr* l = node<LiteralExpr>(start);
         l->literalKind = TokenKind::String;
         l->keyword = Kw::Count;
-        while (at(TokenKind::String) || (atMacroName() && !at(P::LParen, 1) && !at(P::ColonColon, 1)))
+        while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1)))
           advance();
         return l;
       }
