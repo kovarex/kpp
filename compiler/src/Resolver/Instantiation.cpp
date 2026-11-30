@@ -283,26 +283,18 @@ auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Scope* in,
   }
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return;
-  Subst own = substFor(t);
-  LocalStack params;
-  for (Decl* p : cls->templateParams)
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  pushEnclosingTemplateParams(cls->owner->parent, params);
-  ParsedFile* file = cls->owner->file;
-  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  for (Type* b : cls->baseTypes)
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
+  for (const Ty* bt : directBaseInstances(t, cls, depth))
+  {
+    if (!bt || bt->kind != TyKind::Class || !bt->decl)
+      continue;
+    Scope* bs = bt->decl->ownScope;
+    if (!bs)
     {
-      if (!bt || bt->kind != TyKind::Class || !bt->decl)
-        continue;
-      Scope* bs = bt->decl->ownScope;
-      if (!bs)
-      {
-        Entry e{bt->decl, nullptr};
-        bs = scopeOfEntry(e, 0);
-      }
-      instantiationsOfBase(bt, bs, in, depth + 1, out);
+      Entry e{bt->decl, nullptr};
+      bs = scopeOfEntry(e, 0);
     }
+    instantiationsOfBase(bt, bs, in, depth + 1, out);
+  }
 }
 
 auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
@@ -339,6 +331,52 @@ auto GlobalScope::Impl::baseInstances(Type* b, const TypeContext& ctx, int depth
   if (bt && bt->kind == TyKind::Pack)
     return std::vector<const Ty*>(bt->args.begin(), bt->args.end());
   return {bt};
+}
+
+auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) -> std::vector<const Ty*>
+{
+  if (!cls || cls->baseTypes.empty() || !cls->owner)
+    return {};
+  auto compute = [&](int at)
+  {
+    Subst own = substFor(t);
+    LocalStack params;
+    for (Decl* p : cls->templateParams)
+      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    pushEnclosingTemplateParams(cls->owner->parent, params); // a class of a function template's body: `ElemProvider<ElemType>`
+    ParsedFile* file = cls->owner->file;
+    TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+    std::vector<const Ty*> bases;
+    for (Type* b : cls->baseTypes)
+      for (const Ty* bt : baseInstances(b, ctx, at))
+        bases.push_back(bt);
+    return bases;
+  };
+  if (exactLayoutOnly || !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+    return compute(depth + 1);
+  std::pair<const Ty*, const Scope*> key{t, cls};
+  DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
+  {
+    std::shared_lock lock(shard.mutex);
+    if (auto it = shard.answers.find(key); it != shard.answers.end())
+    {
+      replayUses(it->second.uses);
+      if (!cachedNestingFits(it->second.needed))
+        return {};
+      return it->second.bases;
+    }
+  }
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return {};
+  std::vector<const Ty*> bases = compute(1);
+  if (!evaluation.tripped() && !evaluation.cutFromOutside())
+  {
+    std::unique_lock lock(shard.mutex);
+    shard.answers.emplace(key, DirectBases{bases, collected.uses, evaluation.needed()});
+  }
+  return bases;
 }
 
 auto GlobalScope::Impl::normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth) -> void

@@ -74,6 +74,25 @@
   // The classes a base written as b names under ctx: itself, or each element of the pack a base
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);
+  // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
+  // base, in order): for a t whose arguments are known, computed once per (t, cls) as a cached answer is
+  // (CachedEvaluation: as if asked from the top, kept only when nothing tripped or was cut from outside, what it read
+  // replayed to each asker), and not while a static_assert is checked (exactLayoutOnly). Deduction against a class
+  // template's pattern walks the argument's bases for every candidate (instantiationsOfBase): converting each base anew
+  // was four fifths of the front end's samples converting Unreal's Core (2026-11-30).
+  std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
+  struct DirectBases
+  {
+    std::vector<const Ty*> bases;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  struct DirectBasesShard
+  {
+    std::shared_mutex mutex;
+    std::map<std::pair<const Ty*, const Scope*>, DirectBases> answers;
+  };
+  DirectBasesShard directBasesShards[64];
 
   // A constant argument has its parameter's type, read with the arguments before it (`template<
   // class T, T V>`: V's type is the first argument), so that `Constant<bool, true>` and

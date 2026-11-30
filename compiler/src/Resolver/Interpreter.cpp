@@ -92,6 +92,11 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
     std::erase_if(constLayouts, [&](const auto& e) { return meets(e.second->uses); });
     uncachedConstLayouts.clear(); // (no asker finds one again)
   }
+  for (DirectBasesShard& shard : directBasesShards)
+  {
+    std::unique_lock lock(shard.mutex);
+    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
+  }
   for (TraitShard& shard : traitShards)
   {
     std::unique_lock lock(shard.mutex);
