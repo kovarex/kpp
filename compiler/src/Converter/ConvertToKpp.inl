@@ -805,6 +805,26 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
              static_cast<NamedType*>(t)->name.last().symbol != UINT32_MAX &&
              types.count(std::string(symbols.name(static_cast<NamedType*>(t)->name.last().symbol)));
     };
+    // the names of the data members and parameters declarations declare, in classes and functions at any depth
+    auto declaredMembers = [&](auto& self, Span<Decl*> decls, std::set<std::string>& out) -> void
+    {
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::ClassDecl)
+        {
+          for (Decl* m : static_cast<ClassDecl*>(d)->members)
+            if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+            {
+              if (std::string name = declName(m); !name.empty())
+                out.insert(name);
+            }
+            else if (m->kind == NodeKind::ClassDecl)
+              self(self, Span<Decl*>{&m, 1}, out);
+        }
+        else if (d->kind == NodeKind::FunctionDecl)
+          for (Decl* p : static_cast<FunctionDecl*>(d)->params)
+            if (p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->name != UINT32_MAX)
+              out.insert(std::string(symbols.name(static_cast<ParamDecl*>(p)->name)));
+    };
     for (size_t i = 0; i < inputs.size(); ++i)
     {
       const ConvertInput& in = inputs[i];
@@ -813,8 +833,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         continue;
       std::set<std::string>& own = cPrivate[&in];
       std::set<std::string> types;
-      // (the names the headers it reaches spell, not after `.` or `->`)
-      std::set<std::string> namedByHeaders;
+      // (the names the headers it reaches spell, not after `.` or `->`, and of those the ones they declare as a struct's
+      // member or a parameter, which name no static: curl.h's curl_version_info_data has `const char * const
+      // *protocols;`, beside version.c's and url.c's static tables of protocols, which were the program's, one name twice)
+      std::set<std::string> namedByHeaders, declaredByHeaders;
       if (!given)
       {
         std::set<size_t> seen;
@@ -828,6 +850,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             for (size_t t = 0; t < tokens.size(); ++t)
               if (tokens[t].getKind() == TokenKind::Identifier && !(t > 0 && (tokens[t - 1].is(P::Dot) || tokens[t - 1].is(P::Arrow))))
                 namedByHeaders.insert(std::string(inputs[h].text.substr(tokens[t].offset, tokens[t].length)));
+            if (inputs[h].parsed)
+              declaredMembers(declaredMembers, inputs[h].parsed->decls, declaredByHeaders);
           }
           for (size_t inc : includedInputs[h])
             visit(inc);
@@ -838,7 +862,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       {
         std::string name = declName(d);
         if ((d->flags & DF_Static) && (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && !name.empty())
-          (namedByHeaders.count(name) ? cSharedStatics[&in] : own).insert(name);
+          (namedByHeaders.count(name) && !declaredByHeaders.count(name) ? cSharedStatics[&in] : own).insert(name);
         else if (!given && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl ||
                             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
         {

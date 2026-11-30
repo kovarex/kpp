@@ -2650,6 +2650,11 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
 - A header's own names stay global: `private` would keep them from the files that include it.
   private-names.txt stays for those (zlib's inflate.h enumerator `OS`, beside an imported `OS`;
   stb_truetype.h's fallback packer types `stbrp_*`), renamed with their file's name as before.
+- A `.c` file's static that the headers it includes name only as a struct's member or a parameter is
+  its file's, `private`, as any other (2026-11-30): curl.h's curl_version_info_data has a member
+  `protocols`, and version.c's and url.c's static tables of that name were the program's, one name
+  twice (cppinput c_statics_named_as_a_headers_member). One a header names otherwise stays the
+  program's (vorbisenc.c's _map_nominal, which its residue_44.h's tables point to).
 - C's scopes that kpp has not (2026-11-30). The enumerators of an enumeration defined in a struct or
   a union are the file scope's in C, the class's in kpp: a use outside the class is written qualified
   by it, `connectdata::TRNSPRT_TCP` (curl's urldata.h), by its typedef's name for an unnamed struct;

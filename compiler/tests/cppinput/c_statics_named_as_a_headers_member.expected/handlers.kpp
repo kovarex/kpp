@@ -1,0 +1,11 @@
+private const int names[] = {1, 2, 3};
+
+extern "C" int handler_count(void)
+{
+  return (int)(sizeof(names) / sizeof(names[0]));
+}
+
+extern "C" int count_names(const struct info *names)
+{
+  return names->count;
+}

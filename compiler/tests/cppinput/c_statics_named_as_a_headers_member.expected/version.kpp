@@ -1,0 +1,7 @@
+private const char *const names[] = {"dict", "file", 0};
+private const struct info version = {names, 2};
+
+extern "C" const struct info *version_info(void)
+{
+  return &version;
+}
