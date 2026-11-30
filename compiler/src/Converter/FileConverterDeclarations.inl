@@ -111,8 +111,11 @@
         }
         if (d->kind == NodeKind::DeductionGuideDecl)
         {
-          removeDecl(d); // kpp deduces class arguments from constructors
-          counts.add("deduction guides removed");
+          // kpp deduces a class's arguments by its guides as C++ does (design.md, class template argument deduction): kept
+          // as written, its types renamed as any. (Until 2026-11-30 removed, so `Text t("hi")` beside
+          // `Text(const char*) -> Text<std::string>;` was a Text<const char*>, silently, and Unreal's
+          // `TStringView(CharRangeType&&) -> TStringView<TElementType_T<CharRangeType>>` deduced no view of a range.)
+          counts.add("deduction guides kept");
           continue;
         }
         if (namespaceScope && functionDeclaredByType(d, decls))
