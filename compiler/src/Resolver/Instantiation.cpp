@@ -1356,10 +1356,15 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     // until 2026-11-08 they were never checked, G(2.5) took it.
     if (!constraintsHold(g, d))
       continue;
-    const Ty* inst = substitute(ft, d);
-    const Ty* result = inst ? types.unqualified(inst->inner) : nullptr;
+    // Its target and parameters as written, under the arguments deduced: a type transform of a parameter
+    // (`Holder(U&&) -> Holder<std::RemoveCvRef<U>>`) is the parameter itself in the guide's own type, settled only when
+    // the written type is converted with the parameter's argument, so until 2026-11-30 the guide's type with the
+    // arguments put in made a Holder<i32&> of an i32 lvalue, a reference where C++ has a copy, silently, and a decltype
+    // of a member of a parameter had no type (Unreal's `TStringView(CharRangeType&&) -> TStringView<TElementType_T<...>>`).
+    const Ty* inst = declaredTypeOf(g, &d, 0);
+    const Ty* result = inst && inst->kind == TyKind::Function ? types.unqualified(inst->inner) : nullptr;
     // (The class's arguments may pick a specialization: `Box<M...>` with one M is `Box<M>`'s instance.)
-    if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) ||
+    if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) || mentionsUnknown(result) ||
         (result->decl != cls && primaryArgumentsOf(result, cls, 0).empty()))
       continue;
     std::vector<int> r;
