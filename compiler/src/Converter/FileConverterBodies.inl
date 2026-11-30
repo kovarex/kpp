@@ -763,7 +763,21 @@
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
             else if (d->kind == NodeKind::ClassDecl)
-              structAsClass(static_cast<ClassDecl*>(d)); // a local struct (MainLoop's `struct : ProgressObserver { ... }`)
+            {
+              // A local class of C++ (MainLoop's `struct : ProgressObserver { ... }`, Unreal's FInitStorageVisitor in a
+              // lambda): its members as convertDecls converts any class's, `override` added and their bodies walked
+              // (a printf format written as pieces, a member used bare written `this->`). Only structAsClass ran here,
+              // so MainLoop's Logging::log(LogLevel::Info, "Saving progress: %f%%", ...) printed its format's text.
+              // (A C struct has no member functions: its conversion is as it was.)
+              auto* c = static_cast<ClassDecl*>(d);
+              structAsClass(c);
+              if (c->isDefinition && !in.c)
+              {
+                classStack.push_back(c);
+                convertDecls(c->members, false, nameText(c->name, symbols) + "::");
+                classStack.pop_back();
+              }
+            }
           break;
         case NodeKind::IfStmt:
         {
