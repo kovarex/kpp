@@ -1123,7 +1123,25 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       for (size_t i = 0; i < t->args.size(); ++i)
         s += (i ? ", " : "") + toString(t->args[i], symbols, qualified);
       break;
-    case TyKind::Vector: s += "__m128" + std::string(t->inner && t->inner->kind == TyKind::Float && t->inner->bits == 64 ? "d" : t->inner && t->inner->kind == TyKind::Int ? "i" : ""); break;
+    case TyKind::Vector:
+    {
+      // By the intrinsics' name of its lanes (GlobalScope's built-in names: __m128 is 4 floats, __m128d 2 doubles, __m128i
+      // 4 int32, each __m256 one twice as many, __m64 one int64), any other as LLVM writes it (`<8 x i16>`): a name of its
+      // own, also in the IR. Named by its lanes' kind alone, an __m256 was an __m128: bytes<__m256> had bytes<__m128>'s
+      // name, so its call ran that instance (16 bytes for 32), and lanes(__m256) was a second lanes(__m128).
+      const Ty* lane = t->inner;
+      bool integer = lane && lane->kind == TyKind::Int && !lane->isUnsigned && !lane->isLong();
+      bool f32 = lane && lane->kind == TyKind::Float && lane->bits == 32, f64 = lane && lane->kind == TyKind::Float && lane->bits == 64;
+      bool i32 = integer && lane->bits == 32;
+      uint32_t bits = lane ? t->count * lane->bits : 0;
+      if (integer && lane->bits == 64 && t->count == 1)
+        s += "__m64";
+      else if ((f32 || f64 || i32) && (bits == 128 || bits == 256))
+        s += std::string(bits == 128 ? "__m128" : "__m256") + (f64 ? "d" : i32 ? "i" : "");
+      else
+        s += "<" + std::to_string(t->count) + " x " + toString(lane, symbols, qualified) + ">";
+      break;
+    }
     case TyKind::Unknown: s += "<unknown>"; break;
   }
   if (t->isConst && qualifiersAfter)
