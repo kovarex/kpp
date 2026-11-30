@@ -695,6 +695,56 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               cStaticRenames[&in][name] = stem + "_" + name;
       }
   }
+  // C: the enumerators of an enumeration defined in a struct or a union at file scope, by that class's name (a
+  // typedef's for an unnamed one): C declares them in the scope around the class, the file's, kpp in the class's, so a
+  // use outside the class is written qualified by it (cQualifyStructEnumerators). curl's urldata.h has `enum {
+  // TRNSPRT_TCP = 3, ... } transport;` in struct connectdata (`connectdata::TRNSPRT_TCP`), its ftplistparser.c
+  // `typedef struct { enum { PL_UNIX_TOTALSIZE_INIT = 0, ... } total_dirsize; ... } pl_unix_substate;`. One in a class
+  // inside another has no such name: it stays as it is, an error where it is used.
+  std::map<std::string, std::string> cStructEnumerators;
+  for (const ConvertInput& in : inputs)
+  {
+    if (!in.c || !in.parsed)
+      continue;
+    Span<Decl*> decls = in.parsed->decls;
+    for (size_t i = 0; i < decls.size(); ++i)
+    {
+      if (decls[i]->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(decls[i])->isDefinition)
+        continue;
+      auto* c = static_cast<ClassDecl*>(decls[i]);
+      std::string name = c->name.empty() ? std::string() : nameText(c->name, symbols);
+      if (name.empty() && i + 1 < decls.size() && decls[i + 1]->kind == NodeKind::VariableDecl && (decls[i + 1]->flags & DF_Typedef) &&
+          static_cast<VariableDecl*>(decls[i + 1])->name.parts.size() == 1)
+        name = nameText(static_cast<VariableDecl*>(decls[i + 1])->name, symbols);
+      if (name.empty())
+        continue;
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(m)->isClass)
+          for (Decl* e : static_cast<EnumDecl*>(m)->enumerators)
+            cStructEnumerators.emplace(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)), name);
+    }
+  }
+  // C: the struct, union and enum tags that a variable or a function of the library also names at file scope (curl's
+  // vtls.h, `struct Curl_ssl { ... };` and `extern const struct Curl_ssl *Curl_ssl;`): C keeps tags apart from other
+  // names, kpp has one name for both, so the tag is written with its keyword after it, `struct Curl_ssl_struct`
+  // (cRenameTags). (A typedef of the name names the tag's type, as kpp's two names of one type do: no clash.)
+  std::set<std::string> cRenamedTags;
+  {
+    std::set<std::string> tags, others;
+    for (const ConvertInput& in : inputs)
+      if (in.c && in.parsed)
+        for (Decl* d : in.parsed->decls)
+        {
+          if ((d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty()) ||
+              (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->name.empty()))
+            tags.insert(nameText(d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name, symbols));
+          else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+            others.insert(nameText(static_cast<VariableDecl*>(d)->name, symbols));
+          else if (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty())
+            others.insert(nameText(static_cast<FunctionDecl*>(d)->name, symbols));
+        }
+    std::set_intersection(tags.begin(), tags.end(), others.begin(), others.end(), std::inserter(cRenamedTags, cRenamedTags.end()));
+  }
   std::map<std::string, std::set<size_t>> cInterfaceNames; // the functions the C interface headers declare: their parameter counts
   // (and a header-only library's: the declarations of a C header given alone, which holds its
   // implementation, stb_image.hpp's and fontstash.h's, which the game imports as C)
@@ -794,7 +844,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         {
           if (!name.empty() && !headerNames.count(name))
           {
-            own.insert(name);
+            own.insert(FileConverter::cWrittenTag(d, name, &cRenamedTags));
             types.insert(name);
           }
           else if (name.empty() && d->kind == NodeKind::EnumDecl)
@@ -1388,6 +1438,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cPrivateNames = &configuration->impl->cPrivateNames;
     if (auto renames = cStaticRenames.find(&in); renames != cStaticRenames.end())
       fc.cStaticRenames = &renames->second;
+    fc.cStructEnumerators = &cStructEnumerators;
+    fc.cRenamedTags = &cRenamedTags;
     if (auto own = cPrivate.find(&in); own != cPrivate.end())
       fc.cPrivate = &own->second;
     if (auto shared = cSharedStatics.find(&in); shared != cSharedStatics.end())

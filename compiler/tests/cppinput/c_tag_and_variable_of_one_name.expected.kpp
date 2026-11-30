@@ -1,0 +1,48 @@
+/* A struct tag that a variable of the library names too: C keeps tags apart from other names, kpp has one name for both,
+   so the tag is written with its keyword after it, `struct handler_struct`, wherever `struct` names it. curl's vtls.h has
+   `struct Curl_ssl { ... };` and `extern const struct Curl_ssl *Curl_ssl;`, vtls.c the variable's definition. The struct
+   followed by a declaration of the variable keeps its name (a class declaring an object of its own name goes unnamed);
+   a variable of the name is not private for the struct's being so, a function of the name returns its renamed type. */
+private struct handler_struct
+{
+  int id;
+  const char *name;
+};
+extern const struct handler_struct *handler;
+
+private union value_union
+{
+  int number;
+  float real;
+};
+private int value(union value_union v) { return v.number; }
+
+private const struct handler_struct first = {1, "first"};
+extern "C" const struct handler_struct *handler = &first;
+
+private struct pair_struct { int first, second; };
+private struct pair_struct pair(int first, int second)
+{
+  struct pair_struct p;
+  p.first = first;
+  p.second = second;
+  return p;
+}
+
+private int identify(const struct handler_struct *h) { return h->id; }
+
+int main(void)
+{
+  struct handler_struct local = {2, "local"};
+  union value_union v;
+  v.number = 3;
+  if (identify(handler) != 1 || handler->name[0] != 'f')
+    return 1;
+  if (identify(&local) != 2 || sizeof(struct handler_struct) != sizeof(local))
+    return 2;
+  if (value(v) != 3)
+    return 3;
+  if (pair(4, 5).second != 5)
+    return 4;
+  return 0;
+}

@@ -196,13 +196,25 @@
             // `static struct FForceInitAtBootFStats2 : TForceInitAtBoot<...> {} FForceInitAtBootFStats2;` (Unreal's
             // StatsSystemTypes.cpp): a class and its one object of one name, the object's hiding the class's after it,
             // one name twice in kpp: the class goes unnamed (`struct : TForceInitAtBoot<...> {} FForceInitAtBootFStats2;`),
-            // when nothing in it names it (no constructor, no destructor).
+            // when nothing in it names it (no constructor, no destructor). The object is the class's declaration's (no
+            // `;` after its `}`), not one declared after it (curl's vtls.h, `struct Curl_ssl { ... };` and `extern const
+            // struct Curl_ssl *Curl_ssl;`, whose struct went unnamed and its members unknown); a C tag that another
+            // name of the library has too is renamed instead (cRenameTags).
+            auto declaresItsObject = [&]
+            {
+              uint32_t open = c->token;
+              while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+                ++open;
+              uint32_t close = open < toks.size() && toks[open].is(P::LBrace) ? closingBrace(open) : 0;
+              return close && close + 1 < toks.size() && !toks[close + 1].is(P::Semi);
+            };
             if (c->isDefinition && namespaceScope && c->name.parts.size() == 1 && c->name.last().symbol != UINT32_MAX && index + 1 < decls.size() &&
                 decls[index + 1]->kind == NodeKind::VariableDecl && !(decls[index + 1]->flags & DF_Typedef) &&
                 static_cast<VariableDecl*>(decls[index + 1])->name.parts.size() == 1 &&
                 static_cast<VariableDecl*>(decls[index + 1])->name.last().symbol == c->name.last().symbol &&
                 std::none_of(c->members.begin(), c->members.end(),
-                             [](Decl* m) { return m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Destructor)); }))
+                             [](Decl* m) { return m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Destructor)); }) &&
+                !(in.c && cRenamedTags && cRenamedTags->count(std::string(symbols.name(c->name.last().symbol)))) && declaresItsObject())
             {
               uint32_t k = c->token;
               while (k < toks.size() && !toks[k].is(P::LBrace) && !toks[k].is(P::Colon) &&

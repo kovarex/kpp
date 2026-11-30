@@ -320,9 +320,18 @@
         return {};
       return std::string(symbols.name(name->last().symbol));
     }
+    // C: a tag's name as the conversion writes it, renamed (cRenameTags) when another name of the library is it too: the
+    // name its file's private ones hold (cPrivate), where the variable or function of the tag's name is another.
+    static std::string cWrittenTag(const Decl* d, const std::string& name, const std::set<std::string>* renamed)
+    {
+      if (name.empty() || !renamed || !renamed->count(name) || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
+        return name;
+      Kw keyword = d->kind == NodeKind::EnumDecl ? Kw::enum_ : static_cast<const ClassDecl*>(d)->keyword;
+      return name + (keyword == Kw::enum_ ? "_enum" : keyword == Kw::union_ ? "_union" : "_struct");
+    }
     void cMakePrivate(Decl* d)
     {
-      std::string name = cDeclName(d);
+      std::string name = cWrittenTag(d, cDeclName(d), cRenamedTags);
       bool anonymousEnum = d->kind == NodeKind::EnumDecl && name.empty();
       if (!cPrivate || (name.empty() && !anonymousEnum) || !(anonymousEnum ? cPrivate->count("") : cPrivate->count(name)))
         return;
@@ -1929,7 +1938,7 @@
           break;
       if (close >= toks.size())
         return;
-      bool typePrivate = cPrivate->count(typeName) > 0;
+      bool typePrivate = cPrivate->count(cWrittenTag(type, typeName, cRenamedTags)) > 0;
       bool unnamed = typeName.empty() || typeName.rfind("__anon", 0) == 0;
       if (unnamed)
       {
@@ -1946,7 +1955,8 @@
       // (written here, for both: cMakePrivate leaves the declaration's start alone)
       cPrivateAt.insert(start);
       replace(toks[first].offset, toks[keyword].offset - toks[first].offset, typePrivate ? "private " : "");
-      insert(endOffset(close), ";\nprivate " + std::string(isInline ? "inline " : "") + std::string(spelling(keyword)) + " " + typeName);
+      insert(endOffset(close), ";\nprivate " + std::string(isInline ? "inline " : "") + std::string(spelling(keyword)) + " " +
+                                   cWrittenTag(type, typeName, cRenamedTags));
       counts.add("C functions whose return type their declaration defines written after the type");
     }
     // C: GCC's packed attribute through a macro of it (CMacros::layoutAttributes) after a class definition's keyword or
@@ -1997,6 +2007,53 @@
         cMacroPacked.insert(c);
         cMacroPackedUses.insert(use->offset);
       }
+    }
+    // C: a use of an enumerator of an enumeration defined in a struct (cStructEnumerators) outside it is written
+    // qualified by the struct's name, `TRNSPRT_TCP` as `connectdata::TRNSPRT_TCP`: C declares the enumerators in the
+    // file's scope, kpp in the struct's. The text of the structs this file defines keeps them as they are (an
+    // enumeration's own), and so does a local or a member of the name, which C finds first too.
+    void cQualifyStructEnumerators(Span<Decl*> decls)
+    {
+      if (!cStructEnumerators || cStructEnumerators->empty())
+        return;
+      std::vector<std::pair<uint32_t, uint32_t>> classes;
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && d->token < toks.size())
+        {
+          uint32_t open = d->token;
+          while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+            ++open;
+          if (uint32_t close = open < toks.size() && toks[open].is(P::LBrace) ? closingBrace(open) : 0)
+            classes.push_back({toks[d->token].offset, endOffset(close)});
+        }
+      for (uint32_t i = 0; i < toks.size(); ++i)
+      {
+        if (toks[i].getKind() != TokenKind::Identifier ||
+            (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          continue;
+        auto qualifier = cStructEnumerators->find(std::string(spelling(i)));
+        uint32_t at = toks[i].offset;
+        if (qualifier == cStructEnumerators->end() || declaredCloser(qualifier->first, at) ||
+            std::any_of(classes.begin(), classes.end(), [&](std::pair<uint32_t, uint32_t> c) { return c.first <= at && at < c.second; }))
+          continue;
+        insert(at, qualifier->second + "::");
+        counts.add("C enumerators of a struct's enumeration written qualified by it");
+      }
+    }
+    // C: a tag that a variable or a function of the library also names (cRenamedTags), written with its keyword after
+    // it wherever the keyword names it: vtls.h's `struct Curl_ssl` is `struct Curl_ssl_struct`, beside its variable
+    // Curl_ssl, as C keeps the two apart and kpp has one name for both.
+    void cRenameTags()
+    {
+      if (!cRenamedTags || cRenamedTags->empty())
+        return;
+      for (uint32_t i = 0; i + 1 < toks.size(); ++i)
+        if ((toks[i].is(Kw::struct_) || toks[i].is(Kw::union_) || toks[i].is(Kw::enum_)) && toks[i + 1].getKind() == TokenKind::Identifier &&
+            cRenamedTags->count(std::string(spelling(i + 1))))
+        {
+          insert(endOffset(i + 1), "_" + std::string(spelling(i)));
+          counts.add("C tags another name of the library has too written with their keyword");
+        }
     }
     void convertC(Span<Decl*> decls)
     {

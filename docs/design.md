@@ -2650,6 +2650,14 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
 - A header's own names stay global: `private` would keep them from the files that include it.
   private-names.txt stays for those (zlib's inflate.h enumerator `OS`, beside an imported `OS`;
   stb_truetype.h's fallback packer types `stbrp_*`), renamed with their file's name as before.
+- C's scopes that kpp has not (2026-11-30). The enumerators of an enumeration defined in a struct or
+  a union are the file scope's in C, the class's in kpp: a use outside the class is written qualified
+  by it, `connectdata::TRNSPRT_TCP` (curl's urldata.h), by its typedef's name for an unnamed struct;
+  one in a class inside another stays as it is, an error where it is used. A struct, union or enum
+  tag that a variable or a function of the library names too (C keeps tags apart, kpp has one name
+  for both) is written with its keyword after it, `struct Curl_ssl_struct` beside the variable
+  `Curl_ssl` (curl's vtls.h), wherever the keyword names it (cppinput
+  c_enumerator_of_an_enumeration_in_a_struct, c_tag_and_variable_of_one_name).
 - A `.c` file's own object-like macro that is a number the same at every use is a
   `private const auto` of its file, its uses its name: defined once (not #undef'd), at file
   scope, its body (the header macros it names written out, as the preprocessor rescans) a literal,

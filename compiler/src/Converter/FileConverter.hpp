@@ -1061,6 +1061,8 @@
       if (in.c)
       {
         convertC(in.parsed->decls);
+        cQualifyStructEnumerators(in.parsed->decls);
+        cRenameTags();
         cWestConst();
         cArrayParameters(in.parsed->decls);
         cFunctionTypedefs();
@@ -1668,6 +1670,10 @@
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
     const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too
+    // C: the enumerators of an enumeration in a struct, by the struct's name (cQualifyStructEnumerators)
+    const std::map<std::string, std::string>* cStructEnumerators = nullptr;
+    // C: the tags a variable or a function of the library also names (cRenameTags)
+    const std::set<std::string>* cRenamedTags = nullptr;
     bool cGivenHeader = false; // C: a header given alone, which holds a header-only library's implementation (stb_truetype.h)
     // C: a header given alone that c-headers.txt keeps as C, which the program imports (fontstash.h):
     // its text as the import configures it. What that leaves in is the import's, and goes.
