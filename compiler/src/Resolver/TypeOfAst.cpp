@@ -2469,8 +2469,18 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::opti
 
 auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std::optional<bool>
 {
+  if (part->kind == TyKind::Array)
+  {
+    // An array of classes from a list (`Quiet values[2] = { Quiet { 1.5 }, Quiet { 2.5 } }`): element by element.
+    if (e->kind != NodeKind::BraceInitExpr || !static_cast<BraceInitExpr*>(e)->designators.empty())
+      return std::nullopt;
+    Span<Expr*> list = static_cast<BraceInitExpr*>(e)->args;
+    size_t next = 0;
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than elements: not decided here)
+  }
   if (part->kind != TyKind::Class)
-    return std::nullopt; // (an array of classes from a list: not decided here)
+    return std::nullopt;
   ClassDecl* def = classDefinition(part);
   if (!def)
     return std::nullopt;
@@ -2536,30 +2546,11 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
     anyConstructor = anyConstructor || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor));
   if (!anyConstructor && braced)
   {
-    // An aggregate: the list's elements initialize the members in order, the rest by their default
-    // member initializers or their default construction.
-    std::vector<const Ty*> bases;
-    if (!directBases(part, def, bases) || !bases.empty() || def->keyword == Kw::union_)
-      return std::nullopt;
-    Subst s = substFor(part);
-    std::optional<bool> answer = true;
+    // An aggregate: the list's elements initialize the members in order, a member whose braces are elided taking as
+    // many as its own elements, the rest by their default member initializers or their default construction.
     size_t next = 0;
-    for (Decl* m : membersRead(def))
-    {
-      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
-        continue;
-      auto* v = static_cast<VariableDecl*>(m);
-      const Ty* mt = declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
-      std::optional<bool> r = next < list.size() ? initializerNothrow(list[next], mt)
-                              : v->init        ? initializerNothrow(v->init, mt)
-                                               : traitValue("nothrowDefaultConstruction", {mt});
-      ++next;
-      if (r && !*r)
-        return false;
-      if (!r)
-        answer = std::nullopt;
-    }
-    return next >= list.size() ? answer : std::nullopt;
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than members: not decided here)
   }
   if (unknownArgument)
     return std::nullopt;
@@ -2610,6 +2601,77 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
       return r;
   }
   return list.size() <= f->params.size() ? answer : std::nullopt;
+}
+
+auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth) -> std::optional<bool>
+{
+  part = part ? types.unqualified(types.stripRef(part)) : nullptr;
+  if (!part || !part->isKnown() || types.isDependent(part) || depth > maxNestedLevels ||
+      (depth == 0 && std::any_of(list.begin(), list.end(), [](Expr* v) { return constIsExpansion(v); }))) // (`{args...}`: not decided here)
+    return std::nullopt;
+  // An element: from the next value, or, its braces elided, from the values its own elements take, as the interpreter's
+  // constElided counts them (until 2026-11-30 each member took one value: `std::Array<u32, 3> values = { 1u, 2u, 3u }`
+  // left two over, isNothrowDefaultConstructible of its class undecided, and Vector::resize's `if constexpr` on it did
+  // not compile, kovarex's report). With no value left, by its default member initializer, else as it is default
+  // constructed (copy-initialized from an empty list, [dcl.init.aggr] 5).
+  auto element = [&](const Ty* et, Expr* defaultInitializer) -> std::optional<bool> {
+    if (!et)
+      return std::nullopt;
+    if (next >= list.size())
+      return defaultInitializer ? initializerNothrow(defaultInitializer, et) : traitValue("nothrowDefaultConstruction", {et});
+    Expr* value = list[next];
+    if (!et->isReference() && bracesElided(et, value, value ? value->ty : nullptr, depth))
+      return aggregateInitializerNothrow(et, list, next, depth + 1);
+    ++next;
+    return initializerNothrow(value, et);
+  };
+  std::optional<bool> answer = true;
+  if (part->kind == TyKind::Array)
+  {
+    if (part->count == 0)
+      return std::nullopt; // (of unknown bound: not decided here)
+    for (uint32_t i = 0; i < part->count; ++i)
+    {
+      // The elements no value reaches are all alike: one answer for them.
+      bool rest = next >= list.size();
+      std::optional<bool> r = rest ? traitValue("nothrowDefaultConstruction", {part->inner}) : element(part->inner, nullptr);
+      if (r && !*r)
+        return false; // (one element that may throw decides it, whatever the others)
+      if (!r)
+        answer = std::nullopt;
+      if (rest)
+        break;
+    }
+    return answer;
+  }
+  ClassDecl* def = classDefinition(part);
+  std::vector<const Ty*> bases;
+  if (!def || def->keyword == Kw::union_ || def->isTypedUnion || !directBases(part, def, bases) || !bases.empty())
+    return std::nullopt; // (a base, a union: not decided here)
+  Subst s = substFor(part);
+  const Subst* sp = s.pairs.empty() ? nullptr : &s;
+  for (Decl* m : membersRead(def))
+  {
+    // An anonymous struct or union member is an element of its own (constLayoutOf): one a value reaches is not decided
+    // here; with none left it is left out, as the default construction leaves it (nothrowDefaultConstructionUncached).
+    if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+    {
+      if (next < list.size())
+        return std::nullopt;
+      continue;
+    }
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+      continue;
+    auto* v = static_cast<VariableDecl*>(m);
+    if (v->bitfield && v->name.empty())
+      continue; // an unnamed bit field: no element ([dcl.init.aggr] 3.1)
+    std::optional<bool> r = element(declaredTypeOf(m, sp, 0), v->init);
+    if (r && !*r)
+      return false; // (one element that may throw decides it, whatever the others)
+    if (!r)
+      answer = std::nullopt;
+  }
+  return answer;
 }
 
 auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result) -> std::optional<bool>

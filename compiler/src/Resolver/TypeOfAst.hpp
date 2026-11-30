@@ -325,9 +325,17 @@
   // that is not noexcept or throws, true when it reads only constants and variables of scalar
   // types through built-in operators, or value-initializes the part (`{}`, `T()`); nullopt otherwise.
   std::optional<bool> initializerNothrow(Expr* e, const Ty* part);
-  // initializerNothrow of a class part: an aggregate's list member by member, else the constructor
-  // overload resolution chooses, noexcept with scalar arguments to scalar parameters.
+  // initializerNothrow of a class part (or an array of classes): an aggregate's list member by
+  // member (aggregateInitializerNothrow), else the constructor overload resolution chooses, noexcept
+  // with scalar arguments to scalar parameters.
   std::optional<bool> classInitializerNothrow(Expr* e, const Ty* part);
+  // Whether the elements of an aggregate part (an array, or a class without constructors, bases or
+  // virtual functions) built from list's values from next on throw nothing: each element from the
+  // next value, or from as many as its own elements take when its braces are elided ([dcl.init.aggr]
+  // 16: `std::Array<u32, 3> values = { 1u, 2u, 3u }`, the braces of its items), an element no value
+  // reaches by its default member initializer, else as it is default constructed. next ends past the
+  // values taken, which the caller holds against the list's size.
+  std::optional<bool> aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth);
 
   // isInvocable: whether a value of type f can be called with arguments of these types (each a
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
