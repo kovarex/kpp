@@ -142,7 +142,7 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
   if (!inside || depth > maxNestedLevels)
     return nullptr;
   Lookup inner;
-  lookupInScope(inside, symbol, inner, depth + 1);
+  lookupMember(inside, symbol, inner, depth + 1); // (`T::KeyType`: T's member, never its template's parameter KeyType)
   lookupThroughBaseInstances(t, symbol, inner, depth + 1); // (in the specialisation a base instance is)
   if (inner.found != Found::No && inner.decl)
   {
@@ -251,7 +251,7 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
       if (!bs)
         continue;
       Lookup l;
-      lookupInScope(bs, symbol, l, depth + 1);
+      lookupMember(bs, symbol, l, depth + 1);
       lookupThroughBaseInstances(bt, symbol, l, depth + 1);
       if (l.found == Found::No)
         continue;

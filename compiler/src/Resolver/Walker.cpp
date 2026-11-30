@@ -4430,7 +4430,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if (Scope* qs = q && q->kind == TyKind::Class ? impl.classScopeOf(q) : nullptr)
       {
         Lookup inQualifier;
-        if (impl.lookupInScope(qs, symbol, inQualifier, 0))
+        if (impl.lookupMember(qs, symbol, inQualifier, 0))
           l = inQualifier;
       }
     }
@@ -4463,7 +4463,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   }
   else
   {
-    found = impl.lookupInScope(cls, symbol, l, 0);
+    found = impl.lookupMember(cls, symbol, l, 0); // (a member, never the class template's parameter of the name)
     reportBaseAmbiguity(l, symbol, token);
     // A class template's bases are linked to its scope once, without its arguments, so a base
     // the arguments choose (`struct X : BoolConstant<B>`, `Conditional<c, Value<T>, T>`) is

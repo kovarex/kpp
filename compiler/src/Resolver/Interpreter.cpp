@@ -936,7 +936,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         if (Scope* s = classScopeOf(object))
         {
           Lookup l;
-          if (lookupInScope(s, m->member.parts[0].symbol, l, depth + 1))
+          if (lookupMember(s, m->member.parts[0].symbol, l, depth + 1)) // (`object.N`: a member, never the template's N)
           {
             d = l.decl;
             foundIn = l.foundIn;
@@ -2754,7 +2754,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
                    : pointee && pointee->kind == TyKind::Class && !types.isDependent(pointee) && !mentionsUnknown(pointee) ? pointee : nullptr;
   Scope* s = object ? classScopeOf(object) : nullptr;
   Lookup l;
-  if (!s || (!qualified && !lookupInScope(s, m->member.parts[0].symbol, l, depth + 1)))
+  if (!s || (!qualified && !lookupMember(s, m->member.parts[0].symbol, l, depth + 1)))
     return std::nullopt;
   if (!qualified && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & (DF_Static | DF_Typedef)))
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, l.decl); // `this->hasher(key)`: a member object's operator()

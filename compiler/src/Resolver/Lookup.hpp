@@ -48,8 +48,16 @@
   // through two base subobjects, it is two members.
   static bool isInstanceMember(const Decl* d);
 
-  // Looks a symbol up in one scope: its own entries, template parameters, using-enums, bases.
-  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false);
+  // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
+  // parameters, which a member of a base hides ([temp.local] 9).
+  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
+                     bool withTemplateParams = true);
+  // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
+  // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
+  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)
+  {
+    return lookupInScope(s, symbol, out, depth, true, false, false);
+  }
 
   // The name in namespace s's inline namespaces (Scope::inlineScopes, and theirs), added to out: what
   // out found (found) and they find are one lookup, the functions of the name one overload set

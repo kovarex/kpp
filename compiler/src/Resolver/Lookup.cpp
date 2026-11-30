@@ -426,7 +426,8 @@ auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
   return d->kind == NodeKind::FunctionDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef));
 }
 
-auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases) -> bool
+auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
+                                      bool withTemplateParams) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
@@ -450,13 +451,6 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
   }
   if (s->kind == ScopeKind::Class)
   {
-    for (Decl* p : s->templateParams)
-      if (static_cast<TemplateParamDecl*>(p)->name == symbol)
-      {
-        out.decl = p;
-        out.found = Found::Dependent;
-        return true;
-      }
     // The injected class name: in a class, and in the classes derived from it, its own name
     // names it (`ToolTip::defaultLabelStyle` in a member of a class deriving agui::ToolTip).
     if (s->owner && s->owner->kind == NodeKind::ClassDecl && !(s->owner->flags & DF_Specialization))
@@ -493,7 +487,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         if (skipDependentBases && i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
           continue; // (an unqualified name: never a dependent base's member, [temp.dep] 3)
         Lookup r;
-        if (!lookupInScope(b, symbol, r, depth + 1))
+        if (!lookupMember(b, symbol, r, depth + 1)) // (a base's template parameters are no members of it, nor of this class)
         {
           if (r.absent && !absentInBase.absent)
             absentInBase = r;
@@ -523,6 +517,17 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         return false;
       }
     }
+    // The class template's parameters, after its members and its bases': a member of a base that does not depend on them
+    // hides a parameter of its name ([temp.local] 9: `B b;` in `template<typename B> struct X : A` is A::B, where B was
+    // taken, silently). A lookup of a member (lookupMember) never finds them.
+    if (withTemplateParams)
+      for (Decl* p : s->templateParams)
+        if (static_cast<TemplateParamDecl*>(p)->name == symbol)
+        {
+          out.decl = p;
+          out.found = Found::Dependent;
+          return true;
+        }
   }
   else if (s->kind == ScopeKind::Namespace)
   {
@@ -697,6 +702,51 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
     return out;
   }
+  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
+  auto found = [&](Lookup& l)
+  {
+    if (!qualifierOnly || namesScope(l.decl))
+      return true;
+    if (l.overloads)
+      for (const Entry& e : *l.overloads)
+        if (namesScope(e.decl))
+        {
+          l.decl = e.decl;
+          l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
+          return true;
+        }
+    l = Lookup{};
+    return false;
+  };
+  // A parameter of a class template around the name, which the locals hold (declContextFor, a function's walk): a member
+  // of the classes from the name's up to that template, or of their bases that do not depend on the parameters, hides
+  // it, the parameters' scope being outside the class's ([temp.local] 9: `Element element;` in `template<typename
+  // Element> struct Shadowed : Plain` is Plain::Element, where the parameter was taken, silently). A function template's
+  // own parameters are inside its class, and no member hides them.
+  auto hiddenByMember = [&](const Decl* param, Lookup& member)
+  {
+    Scope* owner = nullptr;
+    for (Scope* s = context; s && !owner; s = s->parent)
+      if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())
+        owner = s; // (a class template's scope: no other holds parameters)
+    for (Scope* s = context; owner && s; s = s->parent)
+    {
+      Lookup l;
+      if (s->kind != ScopeKind::Namespace && lookupInScope(s, symbol, l, depth, true, true, false) && found(l))
+      {
+        member = l;
+        return true;
+      }
+      if (l.absent)
+      {
+        member = absentStop(l);
+        return true;
+      }
+      if (s == owner)
+        break;
+    }
+    return false;
+  };
   // The locals below `from` down to `to`, the innermost first.
   auto inLocals = [&](size_t from, size_t to)
   {
@@ -718,6 +768,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         return true;
       }
       out = Lookup{}; // (nothing of a scope searched before)
+      if (d->kind == NodeKind::TemplateParamDecl && hiddenByMember(d, out))
+        return true;
       out.decl = d;
       out.found = d->kind == NodeKind::TemplateParamDecl ? Found::Dependent : Found::Local;
       if (d->ownScope)
@@ -739,22 +791,6 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
-  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
-  auto found = [&](Lookup& l)
-  {
-    if (!qualifierOnly || namesScope(l.decl))
-      return true;
-    if (l.overloads)
-      for (const Entry& e : *l.overloads)
-        if (namesScope(e.decl))
-        {
-          l.decl = e.decl;
-          l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
-          return true;
-        }
-    l = Lookup{};
-    return false;
-  };
   // A function's `using namespace Helpers;` makes Helpers' names visible as if declared in the
   // nearest enclosing namespace: tried where the search first reaches a namespace.
   bool usingsTried = !locals;
@@ -912,7 +948,7 @@ auto GlobalScope::Impl::lookupPastAlias(UsingAliasDecl* alias, uint32_t symbol, 
   {
     ensureBases(s, depth);
     for (Scope* b : s->baseScopes)
-      if (lookupInScope(b, symbol, out, depth + 1))
+      if (lookupMember(b, symbol, out, depth + 1))
         return out;
   }
   return lookupUnqualified(symbol, s->parent, nullptr, depth + 1);
@@ -1822,7 +1858,7 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
   if (s == &root || s->library)
     if (Scope* own = privateScopeFor(context, locals); own && own->parent == s && lookupInScope(own, symbol, out, depth, false))
       return true;
-  return lookupInScope(s, symbol, out, depth);
+  return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
 }
 
 auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
