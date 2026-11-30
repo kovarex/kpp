@@ -3,6 +3,9 @@
 // Codegen/Emitter.hpp. A translation unit of its own since 2026-11-05 (codegen.cpp split, stage 2),
 // moved without a change.
 #include "Emitter.hpp"
+#include <bit>
+#include <charconv>
+#include <cmath>
 
 auto codegen::Emitter::isAssignment(P op) -> bool
 {
@@ -383,8 +386,109 @@ auto codegen::Emitter::memberCall(Value object, FunctionDecl* f, const Ty* found
   return callFunction(f, fnArgs, foundIn, thisArg, sret, args, at, indirect);
 }
 
+auto codegen::Emitter::integerVectorNotBuilt(const std::string& spelling, const Ty* vector, const Ty* scalar, Node* at) -> void
+{
+  std::string name = types.toString(vector, &symbols);
+  std::string message = spelling + " on " + name + (scalar ? " and " + types.toString(scalar, &symbols) : std::string()) +
+                        " is not built: an integer vector has only & | ^ of two of its type, and ~";
+  const Ty* lane = vector->inner;
+  if (lane && lane->kind == TyKind::Int && lane->bits == 32 && (vector->count == 4 || vector->count == 8))
+    message += " (kpp's " + name + " has " + std::to_string(vector->count) + " lanes of int32, clang's " + std::to_string(vector->count / 2) +
+               " of int64: another operator, or a scalar, would work on other lanes than clang's)";
+  fail(at, message + "; use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...)");
+}
+
+auto codegen::Emitter::vectorLaneOf(Value scalar, Expr* given, const Ty* vector, Node* at) -> Value
+{
+  const Ty* s = types.unqualified(types.stripRef(scalar.ty));
+  const Ty* lane = vector->inner;
+  std::string lanes = types.toString(vector, &symbols) + "'s lanes", laneName = types.toString(lane, &symbols);
+  std::string fix = " (clang refuses it too): convert it to " + laneName + " first";
+  if (s->kind == TyKind::Enum)
+    fail(at, "a value of an enumeration (" + types.toString(s, &symbols) + ") does not convert to " + lanes + fix);
+  if (!s->isArithmetic())
+    fail(at, "a value of type " + types.toString(s, &symbols) + " does not convert to " + lanes + ", " + laneName + fix);
+  // A floating value of no more bits than the lane's, an integer of no more than its mantissa's (24 for a float, 53 for a
+  // double): every value of the type is a lane's exactly.
+  unsigned mantissa = lane->bits == 32 ? 24 : 53;
+  if (s->kind == TyKind::Float ? s->bits <= lane->bits : sizeOf(s, at) * 8 <= mantissa)
+    return convert(scalar, lane, at);
+  // Another, only as a constant the lane holds exactly (`v - 0.5`, `v * 2`; not 0.1 or 16777217 as a float).
+  std::optional<ConstValue> c = given ? foldConst(given) : std::nullopt;
+  if (c && c->kind == ConstValue::Kind::Float)
+  {
+    if (lane->bits == 64 || std::isnan(c->f) || double(float(c->f)) == c->f)
+      return convert(scalar, lane, at);
+    char text[64];
+    auto written = std::to_chars(text, text + sizeof text, c->f);
+    fail(at, "the constant " + std::string(text, written.ptr) + " is no " + laneName + " exactly, so it does not convert to " + lanes + fix);
+  }
+  if (c && c->kind == ConstValue::Kind::Int)
+  {
+    bool negative = !s->isUnsigned && c->i < 0;
+    uint64_t magnitude = negative ? 0 - uint64_t(c->i) : uint64_t(c->i);
+    if (magnitude == 0 || unsigned(std::bit_width(magnitude >> std::countr_zero(magnitude))) <= mantissa)
+      return convert(scalar, lane, at);
+    fail(at, "the constant " + std::string(negative ? "-" : "") + std::to_string(magnitude) + " is no " + laneName + " exactly, so it does not convert to " +
+                 lanes + fix);
+  }
+  fail(at, "a value of type " + types.toString(s, &symbols) + " does not convert to " + lanes + ", " + laneName + ", without loss" + fix);
+}
+
+auto codegen::Emitter::splatLane(Value lane, const Ty* vector, Node* at) -> Value
+{
+  std::string vt = llType(vector, at), one = newTemp(), all = newTemp();
+  fn += "  " + one + " = insertelement " + vt + " undef, " + llType(vector->inner, at) + " " + lane.text + ", i32 0\n";
+  fn += "  " + all + " = shufflevector " + vt + " " + one + ", " + vt + " undef, <" + std::to_string(vector->count) + " x i32> zeroinitializer\n";
+  return {all, vector};
+}
+
+auto codegen::Emitter::vectorArithmetic(P op, Value l, Value r, Node* at) -> Value
+{
+  std::string spelling(punctuatorSpelling(op));
+  auto* b = at && at->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(at) : nullptr;
+  Expr* given[2] = {b ? b->lhs : nullptr, b ? b->rhs : nullptr}; // (a compound assignment's too: the left one's value, the right one)
+  Value operands[2] = {l, r};
+  bool vector[2] = {};
+  for (int k = 0; k < 2; ++k)
+  {
+    const Ty* t = types.unqualified(types.stripRef(operands[k].ty));
+    vector[k] = t->kind == TyKind::Vector;
+    // A vector an SSE operation gave in another type of its lanes (_mm_unpacklo_epi64's <2 x int64>): as the type the
+    // checker gave its operand (__m128i), as an assignment or an argument converts it.
+    const Ty* checked = given[k] && given[k]->ty && given[k]->ty->isKnown() ? types.unqualified(types.stripRef(given[k]->ty)) : nullptr;
+    if (vector[k] && checked && checked->kind == TyKind::Vector && checked != t && sizeOf(checked, at) == sizeOf(t, at))
+      operands[k] = convert(operands[k], checked, at);
+  }
+  const Ty* lt = types.unqualified(types.stripRef(operands[0].ty)), *rt = types.unqualified(types.stripRef(operands[1].ty));
+  const Ty* vt = vector[0] ? lt : rt;
+  if (vector[0] && vector[1] && lt != rt)
+    fail(at, spelling + " of " + types.toString(lt, &symbols) + " and " + types.toString(rt, &symbols) +
+                 ", two vector types, is refused (clang reads the right one's bits as the left one's lanes): convert one first, by its value "
+                 "or its bits (an intrinsic: _mm_cvtpd_ps, _mm_castpd_ps ...)");
+  const Ty* lane = vt->inner;
+  std::string res = newTemp();
+  if (!lane || lane->kind != TyKind::Float)
+  {
+    if ((op != P::Amp && op != P::Pipe && op != P::Caret) || !vector[0] || !vector[1])
+      integerVectorNotBuilt(spelling, vt, vector[0] && vector[1] ? nullptr : vector[0] ? rt : lt, at);
+    fn += "  " + res + " = " + (op == P::Amp ? "and " : op == P::Pipe ? "or " : "xor ") + llType(vt, at) + " " + operands[0].text + ", " + operands[1].text + "\n";
+    return {res, vt};
+  }
+  if (op != P::Plus && op != P::Minus && op != P::Star && op != P::Slash)
+    fail(at, spelling + " on " + types.toString(vt, &symbols) + " is not built: a float vector has + - * / only (clang refuses the others too)");
+  for (int k = 0; k < 2; ++k)
+    if (!vector[k])
+      operands[k] = splatLane(vectorLaneOf(operands[k], given[k], vt, at), vt, at);
+  const char* ins = op == P::Plus ? "fadd" : op == P::Minus ? "fsub" : op == P::Star ? "fmul" : "fdiv";
+  fn += "  " + res + " = " + ins + " " + llType(vt, at) + " " + operands[0].text + ", " + operands[1].text + "\n";
+  return {res, vt};
+}
+
 auto codegen::Emitter::arithmetic(P op, Value l, Value r, Node* at) -> Value
 {
+  if ((l.ty && types.unqualified(types.stripRef(l.ty))->kind == TyKind::Vector) || (r.ty && types.unqualified(types.stripRef(r.ty))->kind == TyKind::Vector))
+    return vectorArithmetic(op, l, r, at);
   // An explicit type's arithmetic (design.md 33): two of one explicit type, or a shift of one by an integer, computed as its
   // underlying type and wrapped to it, typed the explicit type. Never with another type, an explicit bool's never.
   if (const Ty* ls = explicitType(l.ty), *rs = explicitType(r.ty); ls || rs)
@@ -545,6 +649,12 @@ auto codegen::Emitter::arithmetic(P op, Value l, Value r, Node* at) -> Value
 
 auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
 {
+  // SSE vectors: clang compares them lane by lane, a vector of masks, which is not built (the checker types it bool), rather
+  // than a `fcmp` of them used as one bool, which clang refused.
+  for (const Value* v : {&l, &r})
+    if (const Ty* t = v->ty ? types.unqualified(types.stripRef(v->ty)) : nullptr; t && t->kind == TyKind::Vector)
+      fail(at, std::string(punctuatorSpelling(op)) + " on " + types.toString(t, &symbols) +
+                   " is not built: clang compares vectors lane by lane, a vector of masks; use an intrinsic (_mm_cmplt_ps, _mm_cmpeq_epi32 ...)");
   // An explicit type compares with its own type only (design.md 33), as its underlying type.
   if (const Ty* ls = explicitType(l.ty), *rs = explicitType(r.ty); ls || rs)
   {

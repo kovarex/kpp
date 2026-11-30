@@ -1874,6 +1874,18 @@ of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More valu
 error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
 MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
 element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
+An operator on SSE vectors works lane by lane, as clang's GCC vectors (2026-11-30): a float vector's `+ - * /` of two of
+its type, or of it and a scalar converted to the lane's type and given to every lane, its `-` and `+`; an integer vector's
+`& | ^` of two of its type and `~`; the result is the vector (interop/sse_vector_operators_lane_by_lane). A scalar
+converts where nothing is lost, as clang's "implicit conversion would cause truncation" has it: a float to a double lane,
+an integer of no more bits than the lane's mantissa (24, 53), another only as a constant the lane holds exactly (`v * 2`,
+`v - 0.5`; not `v * 0.1` or a double variable with float lanes, interop/sse_vector_and_a_scalar_it_would_truncate_is_error).
+Until then the usual arithmetic conversions made `v * 2.0f` a float, lane 0 times 2, given to every lane, a silent wrong
+answer. An integer vector's other operators, and any with a scalar, are errors: kpp's `__m128i` has 4 lanes of int32 and
+clang's 2 of int64, so `i + j` and `i & 1` would work on other lanes than clang's, and MSVC has no operators on vectors;
+an intrinsic names its lanes (interop/sse_integer_vector_arithmetic_is_error). So are a comparison (clang's is a vector
+of masks, not built), two vector types (clang reads the right one's bits as the left one's lanes), a float vector's
+`% & | ^ << >> ~`, and `++` and `--` (interop/sse_vector_operator_not_built_is_error).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time

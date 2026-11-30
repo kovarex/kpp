@@ -213,6 +213,11 @@ int TypeTable::integerRank(const Ty* t)
 
 const Ty* TypeTable::usualArithmetic(const Ty* a, const Ty* b)
 {
+  // An SSE vector with a scalar, or with a vector of its type: the vector, the scalar given to every lane, as clang's GCC
+  // vectors have it (Emitter::vectorArithmetic builds it, interop/sse_vector_operators_lane_by_lane). As a float's or an
+  // int's, `v * 2.0f` was a float, lane 0 times 2.
+  if (a->kind == TyKind::Vector || b->kind == TyKind::Vector)
+    return a->kind == TyKind::Vector ? a : b;
   if (a->kind == TyKind::Float || b->kind == TyKind::Float)
     return floatType(std::max<uint8_t>(a->kind == TyKind::Float ? a->bits : 0, b->kind == TyKind::Float ? b->bits : 0));
   if (a->kind != TyKind::Int || b->kind != TyKind::Int)

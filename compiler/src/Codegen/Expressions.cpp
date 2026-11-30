@@ -2335,6 +2335,9 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   if (op == P::PlusPlus || op == P::MinusMinus)
   {
     const Ty* ot = types.stripRef(u->operand->ty);
+    if (ot && types.unqualified(ot)->kind == TyKind::Vector)
+      fail(u, std::string(punctuatorSpelling(op)) + " on " + types.toString(types.unqualified(ot), &symbols) +
+                  ": a vector is not incremented or decremented (clang refuses it too): add or subtract a vector of ones");
     // `++g`, `g++` with free operators, the ones the checker chose: as an enumeration's, below.
     bool freeOnClass = isClass(ot) && !u->calleeMember && recordedOperator(u);
     if (isClass(ot) && !freeOnClass)
@@ -2556,6 +2559,14 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value c = convert(v, u->ty, u);
       std::string r = newTemp();
+      if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
+      {
+        // An SSE vector's, lane by lane as clang's: a float vector's fneg; an integer vector's is not built.
+        if (!ct->inner || ct->inner->kind != TyKind::Float)
+          integerVectorNotBuilt("-", ct, nullptr, u);
+        fn += "  " + r + " = fneg " + llType(ct, u) + " " + c.text + "\n";
+        return {r, ct};
+      }
       if (c.ty->kind == TyKind::Float)
         fn += "  " + r + " = fneg " + llType(c.ty, u) + " " + c.text + "\n";
       else if (!c.ty->isUnsigned && c.ty->kind != TyKind::Bool && checksOverflow(u))
@@ -2578,6 +2589,17 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value c = convert(v, u->ty, u);
       std::string r = newTemp();
+      if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
+      {
+        // An SSE integer vector's, its bits (clang's in any lane width); a float vector has none, as in clang.
+        if (!ct->inner || ct->inner->kind == TyKind::Float)
+          fail(u, "~ on " + types.toString(ct, &symbols) + " is not built: a float vector has + - * / only (clang refuses the others too)");
+        std::string ones = "<";
+        for (uint32_t i = 0; i < ct->count; ++i)
+          ones += (i ? ", " : "") + llType(ct->inner, u) + " -1";
+        fn += "  " + r + " = xor " + llType(ct, u) + " " + c.text + ", " + ones + ">\n";
+        return {r, ct};
+      }
       fn += "  " + r + " = xor " + llType(c.ty, u) + " " + c.text + ", -1\n";
       return {r, c.ty};
     }
