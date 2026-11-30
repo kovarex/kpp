@@ -944,9 +944,23 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               break;
             }
           }
-          uint32_t from = (*in.tokens)[fromTok].offset;
-          uint32_t to = (*in.tokens)[end - 1].offset + (*in.tokens)[end - 1].length;
-          carriedDefaults[def].push_back({i, mapStd(std::string(in.text.substr(from, to - from)))});
+          // The converter's known macros in it are written as the token pass writes them in code: imgui.h's
+          // `const char* text_end = NULL`, carried to imgui.cpp's definitions, stayed NULL (C's `((void*)0)`,
+          // which kpp converts to no other pointer) where the declaration's own text became `nullptr`.
+          std::string value;
+          for (uint32_t k = fromTok; k < end; ++k)
+          {
+            const Token& tk = (*in.tokens)[k];
+            if (k > fromTok)
+            {
+              uint32_t after = (*in.tokens)[k - 1].offset + (*in.tokens)[k - 1].length;
+              value += in.text.substr(after, tk.offset - after);
+            }
+            std::string spelled(in.text.substr(tk.offset, tk.length));
+            auto known = tk.getKind() == TokenKind::Identifier ? knownMacros.find(spelled) : knownMacros.end();
+            value += known != knownMacros.end() ? known->second : spelled;
+          }
+          carriedDefaults[def].push_back({i, mapStd(value)});
         }
       }
     };
