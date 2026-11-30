@@ -3150,6 +3150,162 @@ Still to run on Windows:
   imgui_c.cpp, native\build.cmd's and link-settings.cmd's imgui, and the imgui smoke test's C interface;
 - the unit tests and the 45 menu maps in debug and release with the swap, and the game's Debug Tools window.
 
+**re2 converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is re2, Google's
+regular-expression library in C++, as the game's libraries\re2 has it (with its own StringPiece and util\, from before
+re2 took Abseil's). The game matches with it in RegexUtil and 15 more files: technology names and their levels,
+addresses, usernames, game and mod versions, mod dependencies, package names, mouse buttons, exchange strings, the
+URLs it logs without their tokens, the debug adapter's headers, checksum lines, and the path macros of its
+configuration and its updates (MacroReplacer, through RegexUtil::replace). build.kpp compiled it as a C++ library, and
+the game called it through C functions of kpp-native's (re2_c.cpp's kppRe2*), on which the hand-written part of
+overrides/src/Util/RegexUtil.kpp declared the game's RE2 and re2::StringPiece. It is the third C++ library converted
+as the game's code is, after open-vcdiff and imgui; its directory is `cxx-libraries\re2`, whose sources.txt names the
+17 .cc files the game links (re2's bitstate, compile, dfa, nfa, onepass, parse, perl_groups, prog, re2, regexp,
+simplify, stringpiece, tostring, unicode_casefold and unicode_groups, util's rune and strutil). They are given beside
+the library's directory, whose headers the conversion reads (its --ext has no .cc), so RE2::Set, FilteredRE2 and its
+prefilters and mimics_pcre.cc, which neither executable links (build.kpp leaves them out on Windows), are not
+converted. Neither are the 8 headers that none of the 17 includes (set.h, filtered_re2.h, prefilter.h and
+prefilter_tree.h, and util's benchmark.h, flags.h, malloc_counter.h and pcre.h).
+
+The conversion takes the game's overrides, among them 18 source edits of 11 of re2's files:
+- LOG(DFATAL), re2's check of its own state, which no pattern reaches, is LOG(ERROR) in every configuration, as in
+  the library the game linked (build.kpp's fromSource defines NDEBUG): logged, and the search goes on. With
+  LOG_FATAL's text in debug, each of its uses would differ between the configurations, which the merge cannot write
+  as one;
+- FALLTHROUGH_INTENDED, a compiler's own spelling of C++17's fallthrough attribute (an empty statement for MSVC), is
+  C++17's for every compiler, so its uses are kpp's `fallthrough;` on every platform, as they were on Linux;
+- snprintf and vsnprintf are C's on Windows too, where they were MSVC's _snprintf and _vsnprintf. re2 calls them
+  only where nothing is cut short, or tries again until nothing is (StringAppendV), so the text is the same;
+- re2's Mutex, a reader-writer lock (SRWLOCK on Windows, pthread_rwlock_t elsewhere), is std::shared_mutex, kpp's
+  std::SharedMutex, on every platform. Each platform's own headers, which chose between them, are no conversion's;
+- PODArray's memory is `new T[len]`, a std::unique_ptr<T[]> with the count a member of its own, where std::allocator
+  gave it through a std::unique_ptr whose deleter held the count: kpp has no std::allocator, and its UniquePtr no
+  deleter with state (docs/stdlib/uniqueptr.md). prog.h's check that Inst is trivial is the two traits that make a
+  type trivial (kpp has no std::is_trivial);
+- a DFA state's block, the state with room for its arrows and instructions, is `new char[mem]` and freed with
+  delete[], as std::allocator<char> gave it. dfa.cc's special states, the macros DeadState and FullMatchState, are
+  constants of namespace re2, where the state's type is DFA::State;
+- the parser's *, + and ? share one case: C++'s case labels inside the first one's block, reached by goto, are a case
+  of three values in kpp, which has no case label nested in a statement;
+- StringPiece converts to std::string, kpp's one string class, without character traits;
+- a hook (the callback re2 calls as it builds a DFA, a state, a program) is its atomic pointer on every platform. On
+  MSVC it was a union with a plain pointer before it, which its braces initialized: protobuf's hack for an MSVC whose
+  std::atomic<T*> was not constant-initialized, which asserts ATOMIC_POINTER_LOCK_FREE, a C++ macro kpp has not;
+- a pointer in a message is its address as C's %p writes it, as libstdc++'s and MSVC's ostream write one that is not
+  null: kpp's OutStream prints no pointer. It is tostring.cc's "Bad final char", of a state no pattern reaches.
+
+And overrides\re2\util\logging.kpp, the hand-written part of util/logging.h: LogMessage gathers its message in an
+OutStream that keeps what is written to it, where it had a std::ostringstream, which the kpp library has not, so
+that each part prints as std::ostream prints it (an enumeration as its number, where a String writes its name), and
+writes it to stderr as before. own-macros.txt lists logging.h's LOG, LOG_INFO, LOG_WARNING and LOG_ERROR (below).
+
+Fourteen changes came with it. Nine to the converter, each with a cppinput case (the 92 cases pass):
+- a file given after a directory that holds it is written at its path below --convert-base. harness.cmd gives a C++
+  library's directory, then the files its sources.txt names, and re2's are in re2\ and util\: util/util.h had been
+  written as libraries/re2/re2/util/util.kpp;
+- a library header's macros that have the names of the game's macros, which the conversion writes as the game's
+  (Logging::log), are the header's own where overrides/own-macros.txt says so: re2's LOG(severity), `LOG_ ##
+  severity.stream()`, and its LOG_INFO, LOG_WARNING and LOG_ERROR, 81 uses in the 17 files;
+- an object-like macro that is another name for one written out at its uses because it calls a function is written
+  out too, with the use's line: `#define LOG_QFATAL LOG_FATAL`, LOG_FATAL being `LogMessageFatal(__FILE__,
+  __LINE__)`, had become a constant, one LogMessageFatal made as the program starts;
+- a macro that is C++'s fallthrough attribute as a compiler spells it is kpp's `fallthrough;` (FALLTHROUGH_INTENDED,
+  9 uses);
+- std::once_flag and std::call_once are kpp's std::OnceFlag and std::callOnce: RE2's reverse program and named
+  groups and Prog's DFAs, made once and on demand;
+- an #if that calls a function-like macro has the macro's body with the call's arguments, as C's preprocessor expands
+  it. The converter took every such call for 1, a silent wrong answer: sparse_array.h's and sparse_set.h's `#define
+  __has_feature(x) 0`, then `#if __has_feature(memory_sanitizer)`, kept their MemorySanitizer branches. opus's and
+  opusfile's GNUC_PREREQ tests then took MSVC's branches on Windows, where clang-cl compiles the C libraries and
+  defines no __GNUC__: their source edits keep GCC's there (`|| defined(__clang__)`), and they convert as before;
+- an object-like macro whose body names a qualified name is a constant (dfa.cc's DeadState, `reinterpret_cast<
+  DFA::State*>(1)`, and FullMatchState: 24 uses, and 7 more through SpecialStateMax);
+- a function that overrides a virtual function of a class template's instance gets `override` where the template
+  writes the parameters with its own parameters (re2's walkers, `class Compiler : public Regexp::Walker<Frag>` and 7
+  more);
+- `*t += x` of a `std::string* t` is `*t << x`, as `+=` on a named std::string is (tostring.cc's AppendCCChar).
+
+Five to kpp, each with a spec that was pending until it (2,653 pass and 3 are pending):
+- a struct with a flexible array member is default-constructed and destroyed as its other members say (DFA::State's
+  `std::atomic<State*> next_[]`, and the local State that CachedState looks a state up with);
+- a using-declaration of a class qualifies a name as the class does: re2.h's `using re2::RE2;`, then `RE2::Latin1`
+  in the game and the harness;
+- a member class of a class template defined outside it is each instance's member class
+  (SparseArray<Value>::IndexValue);
+- placement new of an array builds its elements in the place it is given, with no cookie: a DFA state's arrows
+  (`new (s->next_) std::atomic<State*>[nnext]`) and its instructions (`new (s->next_ + nnext) int[ninst]`);
+- a static member function named through an object is the function, as C++ has it ([expr.ref]): prog.cc's
+  `std::sort(sorted.begin(), sorted.end(), sorted.less)`.
+
+It was converted with its harness for Windows, Linux and FreeBSD in debug, release and final, and merged. Its 31
+files (the library's 27 and the harness's, with their 3 C import files) have 7 groups whose Windows and POSIX texts
+differ, none between the configurations, and no problem in the merge's report: LogMessageFatal's noreturn attribute,
+bitmap256.h's and re2.cc's bit scans (_BitScanForward64 and _BitScanReverse, __builtin_ctzll and __builtin_clz),
+StringPiece's constructor from a std::string_view, which MSVC's __cplusplus of 199711L leaves out, and RE2::Arg for a
+type with a ParseFrom, which re2.h leaves out for MSVC (3 groups). The nullptr pass writes 192 nullptr (the Unicode
+tables' groups in perl_groups and unicode_groups, and rune.cc's 2), the this pass makes 107 fixes, and the unused
+pass keeps 5 parameters that re2's functions do not read; the explicit-by-default pass finds nothing. The library and
+the harness check with 0 errors for Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/re2.cpp`) is C++, and runs re2 through what the game calls and through the rest of the
+library the game links:
+- the game's patterns, as its code writes them, on texts it gives them;
+- 161 patterns of each construct of RE2's syntax, valid ones and each kind of error, with 10 option sets (Latin-1,
+  longest match, POSIX syntax with and without Perl's classes, case, never_nl, dot_nl, never_capture, literal): its
+  error and the text it names, its groups, its programs' sizes and fanout, the expression it parsed, the range of what
+  matches, and its matches in 36 texts unanchored, anchored at the start and at both ends, and in parts of them;
+- each engine on its own (the DFA, the one-pass, the bit-state and the NFA ones) on each pattern's program, for each
+  kind of match, the programs' and their reverse programs' instructions, the simplified expressions, the required
+  prefixes and whole DFAs;
+- Replace, GlobalReplace, Extract, QuoteMeta, Rewrite, CheckRewriteString, MaxSubmatch, Consume and FindAndConsume;
+- RE2::Arg's parsers for each type they take, in base 10, 16, 8 and C's, at and past each type's limits;
+- programs too large for the memory they are given, DFAs that run out of it (the states each builds, to the one)
+  and RE2 matching with the other engines after them;
+- random patterns on random texts, in UTF-8 and Latin-1, and threads matching with one RE2 at once;
+- StringPiece's own functions, and UTF-8 as the parser reads it (util/utf.h): runes of 1 to 4 bytes, surrogates,
+  runes past the last and bytes that are no UTF-8;
+- LogMessage, the library's log line, on stderr.
+
+On Linux (clang 19), the C++ build (-O2) and the converted one print the same 41,575 lines, and the same 7 lines on
+stderr, in debug and in release. So does harness.cmd's own path, a Linux conversion in one configuration with the
+nullptr and unused passes, compiled with --this-pointer: harness.cmd now runs convert.cmd's unused pass on a C++
+library's conversion, whose 5 unused parameters kpp refuses. Its Windows conversion builds and links for windows-gnu
+in debug and in release.
+
+The C++ build (-O0) runs 85.3% of the 17 files' lines and their headers' (7,183 of 8,419): 94.5% of prog.cc's,
+89.2% of parse.cc's, 88.2% of compile.cc's, 86.9% of re2.cc's, 78.7% of dfa.cc's, 77.9% of nfa.cc's, 76.3% of
+regexp.cc's and 32.6% of strutil.cc's (CEscape, which none of the 17 calls, and StringAppendV's second try, for a
+text past 1,024 bytes). AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and the build prints the same.
+
+64 bugs were planted in the converted re2, one at a time. 57 change its output at once: 49 its text, 4 by never
+ending (the case folding's two, its table's and the bitmap's next bit) and 4 by stopping it (a capture's slot, the
+one-pass engine's captures, the bit-state engine's visited bits and the sparse set's membership). 4 more once the
+harness had cases for them: POSIX's stacked repetitions past re2's limit (`a{2}` ten times), a range of one character
+(`[a-a]`), a star of a concatenation that only one part makes empty (`(ab*)*`) and the DFA's memory for a state,
+which the states it builds under each limit show. 3 change nothing:
+- the NFA's leftmost-longest match taking a thread's groups at the same end as the best's: in re2's flattened
+  programs, one thread at most reaches the match instruction in a step;
+- SimplifyCharClass's test of a full class changed to one of more than 0x10000 runes: only an empty or a full class
+  gets there, the others being simple;
+- the Latin-1 range's clamp tested at 0xFE, where it sets 0xFF: written to change nothing by mistake, and replaced by
+  one that clamps to 0xFE, which shows.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts re2 with the game. libraries/re2 holds the 29
+files (the library's 27 and its 2 C import files) in place of the C++ sources, headers and generators, and is one
+of the game's roots, as open-vcdiff and imgui are. Its cLibrary and its link go, and kpp-native's include of it. The
+game calls re2's own RE2 and StringPiece, so RegexUtil.kpp's hand-written part and kpp-native's re2_c.cpp go too.
+The game's factorio and factorio-test check with 0 errors in Linux debug and release and in Windows (windows-gnu)
+debug and release, and factorio in final on both (factorio-test has no final configuration).
+scripts/ci/kpp-ci.sh builds factorio-test in debug and runs its 9,586 tests, which pass but for the two that open
+IPv6 sockets, which the container has none of. A test that loads the game's data matches each technology's name
+with re2 (TechnologyPrototype's level), and TestModDependencyResolution and TestExchangeString parse with it.
+
+Still to run on Windows:
+- harness.cmd re2, in a checkout from before the swap: its C++ build links the re2.lib that build.kpp built;
+- convert.cmd with re2 converted with the game, given as harness.cmd's cxx path gives it: re2's directory and the
+  files its sources.txt names. programs\factorio then loses overrides\src\Util\RegexUtil.kpp's hand-written part,
+  native\re2_c.cpp, native\build.cmd's and link-settings.cmd's re2, and the regex smoke test's C interface;
+- the unit tests and the 45 menu maps in debug and release with the swap.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

@@ -29,19 +29,21 @@ rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, p
 rem   minizip), and its links.txt the C libraries both builds link (build\clib\NAME.lib: the C zlib for
 rem   minizip, so that the builds differ in minizip alone).
 rem A C++ library that the game converts with its own code has a directory cxx-libraries\NAME
-rem instead (open-vcdiff, imgui; crc32fast needs none): the driver and the library's sources (the files
-rem its sources.txt names, those of FACTORIO\libraries\NAME the game builds, with that directory's
-rem headers: open-vcdiff's decoder; without one, the directory: imgui) are converted together by the
+rem instead (open-vcdiff, imgui, re2; crc32fast needs none): the driver and the library's sources (the
+rem files its sources.txt names, those of FACTORIO\libraries\NAME the game builds, with that directory's
+rem headers: open-vcdiff's decoder, re2; without one, the directory: imgui) are converted together by the
 rem game's rules, as convert.cmd converts the game: below FACTORIO, with its overrides (source-edits.txt,
 rem in-place-includes.txt) and the scoped libraries its uses.txt names, each converted on its own first
 rem (from the directory its directory.txt names: imgui's stb_rect_pack.h) and a library of the kpp build
 rem (open-vcdiff's zlib, imgui's stb_rect_pack). convert.cmd's nullptr pass writes nullptr for each
-rem literal 0 kpp converts to a pointer (fix-null.py: imgui's stb_truetype has some), and the
-rem conversion is compiled with --this-pointer, as convert.cmd's passes compile it before its this
-rem pass. Its c-sources.txt names C files below FACTORIO\libraries that only the C++ build compiles:
-rem what the game's C libraries gave the library, which their kpp gives the kpp build (zlib's
-rem adler32.c); its system-libraries.txt the system libraries both builds link, which the C++ library
-rem names in its #pragma comment(lib) lines and the conversion drops (imgui's imm32).
+rem literal 0 kpp converts to a pointer (fix-null.py: imgui's stb_truetype has some), its unused pass
+rem keeps a parameter, local or private field nothing uses with [[maybe_unused]] (..\..\tools\unused\fix.py:
+rem re2 has parameters its functions do not read), and the conversion is compiled with --this-pointer,
+rem as convert.cmd's passes compile it before its this pass. Its c-sources.txt names C files below
+rem FACTORIO\libraries that only the C++ build compiles: what the game's C libraries gave the library,
+rem which their kpp gives the kpp build (zlib's adler32.c); its system-libraries.txt the system
+rem libraries both builds link, which the C++ library names in its #pragma comment(lib) lines and the
+rem conversion drops (imgui's imm32).
 rem Both run on the same inputs, the files under CONVERSION that harness\NAME.inputs names (one
 rem `dir` pattern per line, such as data\*.ogg), and their outputs must be byte-identical, and so
 rem must what they write to stderr (the library's messages: open-vcdiff's).
@@ -190,6 +192,11 @@ rem converting to a pointer written nullptr by fix-null.py, in the conversion an
 %KPP% --std ..\..\stdlib --quiet --this-pointer --zero-null-warnings --diagnostic-columns %USEDROOTS% %KSYSLIBS% --emit-llvm %OUT%\zero-null.ll %OUT%\converted > nul 2> %OUT%\zero-null.txt
 if exist %OUT%\zero-null.ll del %OUT%\zero-null.ll
 python -I fix-null.py %OUT%\zero-null.txt %OUT%\converted %OUT%\library || exit /b 1
+rem (convert.cmd's unused pass: a check with --unused-checks, each parameter, local, private field or
+rem capture it finds unused kept by ..\..\tools\unused\fix.py, in the conversion: re2's Round1 and
+rem Round2, Inst::InitNop and the Parse for void take parameters they do not read)
+%KPP% --std ..\..\stdlib --quiet --this-pointer --unused-checks --diagnostic-columns --errors 0 --unresolved 0 %USEDROOTS% %KSYSLIBS% --check %OUT%\converted > nul 2> %OUT%\unused.txt
+python -I ..\..\tools\unused\fix.py %OUT%\converted %OUT%\unused.txt || exit /b 1
 %KPP% --std ..\..\stdlib --quiet --this-pointer %USEDROOTS% %KSYSLIBS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :scoped
