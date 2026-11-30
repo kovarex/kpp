@@ -4109,10 +4109,14 @@ auto GlobalScope::Impl::implicitAssignmentBeats(ClassDecl* def, const Ty* self, 
   // f32()` went through the float, and a copy of the PeerInfo holding one called it for the member (the sanitizer
   // thread's find in the game's ClientPeerInfo, 2026-11-11); `t2 = t1` called a `template<class U> operator=(const U&)`.
   // A forwarding `operator=(U&&)` still takes a non-const lvalue (`T&` binds it better than `const T&`), and an rvalue
-  // where the class has no move assignment.
-  if (!def || !self || !f || !rhs || f->parent != def || f->params.size() != 1 || (f->templateParams.empty() && selfParameter(f->params[0], def)))
+  // where the class has no move assignment. The special members are the instance's own: in End<T>, `operator=(const
+  // End<i32>&)` is End<i32>'s copy assignment, and End<u8>'s implicit one beats it for an End<u8> (the game's
+  // WireDragSource, BasicWireEnd's instance beside WireEnd and PersistentWireEnd, whose `a = b` kpp sent through a
+  // temporary WireEnd until 2026-11-30: classes/implicit_assignment_of_an_instance_beats_assignments_from_other_instances).
+  if (!def || !self || !f || !rhs || f->parent != def || f->params.size() != 1 ||
+      (f->templateParams.empty() && selfParameter(f->params[0], def) && !namesAnotherInstance(f->params[0], self)))
     return false;
-  SpecialMembers special = specialMembersOf(def);
+  SpecialMembers special = specialMembersOf(def, nullptr, self);
   if (special.copyAssign || special.copyAssignNonConst || !rhs->isKnown() || types.isDependent(rhs))
     return false;
   Subst deduced = subst;

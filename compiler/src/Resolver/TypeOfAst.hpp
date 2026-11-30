@@ -192,12 +192,17 @@
 
   // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`; 0 not.
   int selfParameter(Decl* p, ClassDecl* def);
+  // Whether a parameter that selfParameter takes for the class names an instance of its template other than of
+  // (`const End<i32>&` in End<T>, for End<u8>): a copy or move one of that instance only, not of of's.
+  bool namesAnotherInstance(Decl* p, const Ty* of);
   // A constructor that is never a conversion: a default one (callable with no argument), a copy or a move one.
   bool neverConversion(FunctionDecl* f);
 
   // of: the class type def defines, whose arguments decide its members' requires clauses: one they fail is none of its
   // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits).
-  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr);
+  // instance: the instance of def's template whose own special members are asked for, whatever their requires
+  // clauses: none whose parameter names another instance (namesAnotherInstance).
+  SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr, const Ty* instance = nullptr);
 
   // Whether derived reaches base, a class it derives from, through bases it derives from publicly, so that converting a
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and

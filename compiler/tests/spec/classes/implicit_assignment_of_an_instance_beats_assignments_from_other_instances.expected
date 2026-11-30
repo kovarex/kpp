@@ -1,0 +1,7 @@
+copy 5
+rvalue 6
+assign from int
+own copy assignment 17
+assign from long
+from long 18
+holder 9 1

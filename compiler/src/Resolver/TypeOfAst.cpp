@@ -1341,7 +1341,28 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def) -> int
   return kind;
 }
 
-auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> SpecialMembers
+auto GlobalScope::Impl::namesAnotherInstance(Decl* p, const Ty* of) -> bool
+{
+  of = of ? types.unqualified(types.stripRef(of)) : nullptr;
+  if (!p || !of || of->kind != TyKind::Class || of->args.empty())
+    return false;
+  Type* t = static_cast<ParamDecl*>(p)->type;
+  while (t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::ConstType))
+    t = t->kind == NodeKind::LRefType   ? static_cast<LRefType*>(t)->referenced
+        : t->kind == NodeKind::RRefType ? static_cast<RRefType*>(t)->referenced
+                                        : static_cast<ConstType*>(t)->inner;
+  // (the class's name without arguments is the class itself in every instance)
+  if (!t || t->kind != NodeKind::NamedType || static_cast<NamedType*>(t)->name.empty() || !static_cast<NamedType*>(t)->name.last().hasTemplateArgs)
+    return false;
+  Subst args = substFor(of);
+  const Ty* written = declaredTypeOf(p, args.pairs.empty() ? nullptr : &args, 0);
+  if (!written || !written->isKnown() || types.isDependent(written) || mentionsUnknown(written))
+    return false;
+  written = types.unqualified(types.stripRef(written));
+  return written->kind == TyKind::Class && written->decl == of->decl && written != of;
+}
+
+auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of, const Ty* instance) -> SpecialMembers
 {
   SpecialMembers s;
   Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(types.unqualified(of)) : Subst{};
@@ -1367,6 +1388,8 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
     if (f->params.empty() || required > 1)
       continue;
     int k = selfParameter(f->params[0], def);
+    if (k && instance && namesAnotherInstance(f->params[0], instance))
+      k = 0;
     if (f->flags & DF_Constructor)
     {
       if (k == 1)

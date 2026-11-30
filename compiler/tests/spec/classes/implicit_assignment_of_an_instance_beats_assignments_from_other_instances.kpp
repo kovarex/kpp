@@ -1,0 +1,56 @@
+// spec: a class template's operator= whose parameter names another instance of it (`operator=(const End<i32>&)` in End<T>) is the copy assignment of that instance only ([class.copy.assign] 1, as clang and gcc instantiate it): End<u8> has its implicit copy assignment beside it, which binds an End<u8> as it is and so beats both operator= that take it through a converting constructor, for an lvalue, an rvalue and a member copied member by member (Holder); in End<i32> it is the copy assignment written, and is called (`copy 5 / rvalue 6 / assign from int / own copy assignment 17 / assign from long / from long 18 / holder 9 1`, clang's and gcc's)
+// found in the game's kpp source by the error for tied operators (2026-11-30): `source = otherSource` of two WireDragSource (BasicWireEnd<Targeter<Entity, ..., PRESERVE_ENTITY_TRANSFORMATIONS>>), 7 assignments, was ambiguous between its operator= for a WireEnd and for a PersistentWireEnd; before, kpp called the first, silently, through a temporary WireEnd, where C++ copies the members
+template<typename T>
+class End
+{
+public:
+  End() {}
+  End(i32 v) : value(v) {}
+  implicit End(const End<i32>& other) : value(other.value + 100) { std::println("convert from int"); }
+  implicit End(const End<u8>& other) : value(other.value + 100) { std::println("convert from u8"); }
+  implicit End(const End<i64>& other) : value(other.value + 100) { std::println("convert from long"); }
+
+  End& operator=(const End<i32>& other)
+  {
+    std::println("assign from int");
+    this.value = other.value + 10;
+    return this;
+  }
+
+  End& operator=(const End<i64>& other)
+  {
+    std::println("assign from long");
+    this.value = other.value + 10;
+    return this;
+  }
+
+  i32 value = 0;
+};
+struct Holder
+{
+  End<u8> end;
+  i32 count = 0;
+};
+int main()
+{
+  End<u8> a;
+  End<u8> b(5);
+  a = b;
+  std::println("copy ", a.value);
+  a = End<u8>(6);
+  std::println("rvalue ", a.value);
+  End<i32> c;
+  End<i32> d(7);
+  c = d;
+  std::println("own copy assignment ", c.value);
+  End<i64> l(8);
+  c = l;
+  std::println("from long ", c.value);
+  Holder h1;
+  h1.end.value = 9;
+  h1.count = 1;
+  Holder h2;
+  h2 = h1;
+  std::println("holder ", h2.end.value, " ", h2.count);
+  return 0;
+}
