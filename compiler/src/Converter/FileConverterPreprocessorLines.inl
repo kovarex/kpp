@@ -586,6 +586,48 @@
               return std::string();
             }
           }
+          // Inside a namespace (imgui.cpp's `#define STB_TEXTEDIT_K_LEFT 0x10000` in its namespace ImGuiStb, where it
+          // configures the stb_textedit.h included after it): a macro is no namespace's, and the code after the
+          // namespace names it too (InputTextEx's `case STB_TEXTEDIT_K_LEFT:`), where the namespace's constant is not
+          // declared. A constant the code after its outermost scope names, whose value is literals alone (naming
+          // nothing the scope declares), goes before that scope, as the preprocessor makes it every later line's:
+          // private in a source file, whose macros no other file sees. (One only its scope's code names stays in it.)
+          if (!in.c && innermost && !innermost->classBody)
+          {
+            bool literals = true;
+            for (size_t k = 0; k < checked.size() && literals;)
+              if (checked[k] == '"' || checked[k] == '\'')
+              {
+                size_t e = checked.find(checked[k], k + 1);
+                k = e == std::string::npos ? checked.size() : e + 1;
+              }
+              else if (isdigit((unsigned char)checked[k]))
+                while (k < checked.size() && (isIdentChar(checked[k]) || checked[k] == '.'))
+                  ++k;
+              else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
+                literals = false;
+              else
+                ++k;
+            const ScopeRange* outermost = innermost;
+            for (const ScopeRange& r : scopeRanges)
+              if (r.begin <= offset && offset < r.end && r.begin < outermost->begin)
+                outermost = &r;
+            bool namedAfter = false;
+            for (const Token& t : toks)
+              if (t.offset >= outermost->end && t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
+                namedAfter = true;
+            if (literals && namedAfter && !outermost->classBody && !alias)
+            {
+              size_t lineStart = text.rfind('\n', outermost->begin);
+              std::string constant = (isHeader() || includedElsewhere ? "" : "private ") + declared + trailing;
+              if (lineStart == std::string_view::npos)
+                insert(0, constant + "\n");
+              else
+                insert(uint32_t(lineStart), "\n" + constant);
+              counts.add("macro constants of a namespace that the code after it names written before it");
+              return std::string();
+            }
+          }
           return indent + (innermost && innermost->classBody && !alias ? "static constexpr auto " + name + " = " + body + ";" : declared) + trailing;
         }
       }
