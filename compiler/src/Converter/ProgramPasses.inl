@@ -1523,6 +1523,9 @@ static std::set<std::string> collectMacroClasses(const std::vector<ConvertInput>
 
 static std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries;
 void setConvertLibraries(std::vector<std::pair<std::string, std::filesystem::path>> libraries) { convertLibraries = std::move(libraries); }
+// The headers each input has written in place (overrides/in-place-includes.txt, applyConvertInPlaceIncludes, which
+// fills it before the conversion), by the input's pathKeyOf: their file names, imgui_draw.cpp's stb_truetype.h.
+static std::map<std::string, std::set<std::string>> convertInPlaceHeaders;
 
 // The line a converted interface header's file starts with.
 static const char* const scopeInterfaceLine =

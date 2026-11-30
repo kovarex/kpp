@@ -67,6 +67,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::string> scopedLibraryNames;
   std::set<std::string> scopedLibraries;
   std::set<std::string> scopedHeaders; // their interface headers' names
+  std::map<std::string, std::string> scopedHeaderLibrary; // an interface header's name -> its library
   // What an include of a scoped library's header still imports, by the header's name and by the
   // library's: its library's C imports (its c-imports.kpp's). A user took C's headers through the
   // library's header (Lua's override_printf.h included trio.h, and with it limits.h's UCHAR_MAX), and
@@ -79,6 +80,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const std::string& name : scopedNamesOf(dir, headers))
       scopedLibraryNames.emplace(name, library);
     scopedHeaders.insert(headers.begin(), headers.end());
+    for (const std::string& header : headers)
+      scopedHeaderLibrary.emplace(header, library);
     std::vector<std::string> imports;
     if (std::string text; readFile(dir / "c-imports.kpp", text))
       for (size_t at = text.find("import \""); at != std::string::npos; at = text.find("import \"", at + 1))
@@ -95,9 +98,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // which zstd's mem.h declares too; the library's is reached qualified only)
   // (but the library's own interface headers given to parse with a C library that uses it: minizip's
   // zlib.h, whose names are zlib's)
+  // A scoped library whose interface header an input has written in place (in-place-includes.txt: imgui_draw.cpp's
+  // stb_truetype.h, which is fontstash's) is that input's own copy, static to it in C++ (STBTT_STATIC): its names
+  // there are the file's, neither the library's in it nor, declared by it, the program's elsewhere, where the game
+  // calls fontstash's (FontStashFactorio.cpp's stbtt_ScaleForPixelHeight). Converted beside fontstash, imgui's
+  // stb_truetype was written calling fontstash's: 283 of its names qualified (fontstash::stbtt_uint8).
+  auto ownCopiesOf = [&](const ConvertInput& in)
+  {
+    std::set<std::string> libraries;
+    if (auto placed = convertInPlaceHeaders.find(pathKeyOf(in.path)); placed != convertInPlaceHeaders.end())
+      for (const std::string& header : placed->second)
+        if (auto library = scopedHeaderLibrary.find(header); library != scopedHeaderLibrary.end())
+          libraries.insert(library->second);
+    return libraries;
+  };
   if (!scopedLibraryNames.empty())
     for (const ConvertInput& in : inputs)
       if (in.parsed && !scopedHeaders.count(in.path.filename().string()))
+      {
+        std::set<std::string> own = ownCopiesOf(in);
+        auto erase = [&](const std::string& name)
+        {
+          if (auto found = scopedLibraryNames.find(name); found != scopedLibraryNames.end() && !own.count(found->second))
+            scopedLibraryNames.erase(found);
+        };
         for (Decl* d : in.parsed->decls)
         {
           if (redeclaresScoped(d, symbols, scopedLibraryNames, in.c))
@@ -108,13 +132,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                       : d->kind == NodeKind::EnumDecl     ? &static_cast<EnumDecl*>(d)->name
                                                                           : nullptr;
           if (name && name->parts.size() == 1 && name->last().symbol != UINT32_MAX)
-            scopedLibraryNames.erase(std::string(symbols.name(name->last().symbol)));
+            erase(std::string(symbols.name(name->last().symbol)));
           else if (d->kind == NodeKind::UsingAliasDecl)
-            scopedLibraryNames.erase(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
+            erase(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
           if (d->kind == NodeKind::EnumDecl)
             for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
-              scopedLibraryNames.erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
+              erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
         }
+      }
   if (!overridesDir.empty())
   {
     std::string list;
@@ -1219,7 +1244,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cWrittenOutMacros = &cWrittenOutMacros;
     fc.cScopeHeaders = &cScopeHeaders;
     fc.cScopeConstants = &cScopeConstants;
+    // (the names of the libraries it has its own copy of are its own: ownCopiesOf)
+    std::map<std::string, std::string> ownScopedNames;
     fc.scopedLibraryNames = &scopedLibraryNames;
+    if (std::set<std::string> own = ownCopiesOf(in); !own.empty())
+    {
+      for (const auto& [name, library] : scopedLibraryNames)
+        if (!own.count(library))
+          ownScopedNames.emplace(name, library);
+      fc.scopedLibraryNames = &ownScopedNames;
+      fc.counts.add("scoped libraries this file has its own copy of (in-place-includes.txt)", int(own.size()));
+    }
     fc.scopedLibraries = &scopedLibraries;
     fc.scopedHeaders = &scopedHeaders;
     fc.scopedHeaderImports = &scopedHeaderImports;

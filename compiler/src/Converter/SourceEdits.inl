@@ -151,6 +151,7 @@ std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, c
 std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
                                         const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
 {
+  convertInPlaceHeaders.clear();
   std::string list;
   std::filesystem::path listPath = overridesDir / "in-place-includes.txt";
   std::error_code ec;
@@ -254,6 +255,7 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
     std::string lineEnd = crlf ? "\r\n" : "\n";
     text.replace(includes[0].first, includes[0].second - includes[0].first,
                  "// " + name + ", written here as the preprocessor reads it (in-place-includes.txt)" + lineEnd + body + "// (the end of " + name + ")");
+    convertInPlaceHeaders[pathKeyOf(paths[includer])].insert(name);
   }
   return errors;
 }
