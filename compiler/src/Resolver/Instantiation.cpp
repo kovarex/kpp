@@ -3017,10 +3017,16 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       }
       std::vector<const Ty*> params;
       bool variadic = (f->flags & DF_Variadic) != 0;
+      // A decltype in a parameter's type is typed anew too, naming the parameters before it ([basic.scope.param]:
+      // `decltype(alloc.capacity()) n` after `A& alloc`). Until 2026-11-30 none was in scope there, so under the deduced
+      // arguments the expression did not form and the template was no candidate: "a call that did not resolve yet" (spec
+      // templates/decltype_parameter_type_after_deduction).
+      TypeContext pctx = ctx;
+      pctx.function = f;
       for (Decl* p : f->params)
       {
         auto* pd = static_cast<ParamDecl*>(p);
-        const Ty* pt = convertType(pd->type, ctx, depth + 1);
+        const Ty* pt = convertType(pd->type, pctx, depth + 1);
         if (pt && pt->kind == TyKind::Array)
           pt = types.decay(pt); // `f(double m[3][3])` takes a pointer, as in C
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)

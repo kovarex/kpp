@@ -3560,6 +3560,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       }
     }
     bool ok = true;
+    const Ty* retyped = nullptr; // (f's type under the deduced arguments, typed once when a parameter needs it)
     for (size_t i = 0; i < argTypes.size() && ok; ++i)
     {
       const Ty* pt = ft && ft->kind == TyKind::Function && i < ft->args.size() ? ft->args[i] : nullptr;
@@ -3617,6 +3618,20 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           // from one) only; C++ converts no argument to make it deducible.
           ok = false;
           break;
+        }
+        // A parameter the declaration's own typing left without a type, a decltype its template's parameters decide named
+        // through an alias template (`SizeOf<A>& num` of `template<typename A> using SizeOf = decltype(std::declval<A&>()
+        // .capacity())`, a non-deduced context): its type under the deduced arguments, as the instance declares it. Until
+        // 2026-11-30 the unknown type itself, which an argument by value matched with a rank made up and a reference bound
+        // none: no candidate, "a call that did not resolve yet" (Unreal's array growth helpers; spec
+        // templates/decltype_parameter_type_after_deduction).
+        if (argsConcrete && mentionsUnknown(pt))
+        {
+          if (!retyped)
+            retyped = declaredTypeOf(f, &deduced, 0);
+          if (retyped && retyped->kind == TyKind::Function && i < retyped->args.size() && retyped->args[i] &&
+              !mentionsUnknown(retyped->args[i]) && !types.isDependent(retyped->args[i]))
+            pt = retyped->args[i];
         }
       }
       if (pt->kind == TyKind::Pack)
