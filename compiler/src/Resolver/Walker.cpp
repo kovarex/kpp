@@ -524,6 +524,11 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     QualifiedName qualifier = name;
     qualifier.parts.count -= 1;
     Lookup q = lookupHere(qualifier);
+    // (a qualifier that a using-declaration names: what it names, `Priority::Lowest` after `using Low::Priority;`, as
+    // `Low::Priority::Lowest` is judged)
+    if (q.decl && q.decl->kind == NodeKind::UsingNameDecl && !q.ambiguousWith)
+      if (Decl* named = impl.throughUsing(q.decl, 0); named && named != q.decl && Impl::namesScope(named))
+        q.decl = named;
     if (q.found == Found::No && !name.global && !(inGenericTemplate() && !activeSubst))
     {
       // (A template's own walk leaves it to its instances: an enum's generated checkValid names std::toString, which a

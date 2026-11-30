@@ -709,19 +709,57 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
     return out;
   }
+  // (qualifierOnly) A using-declaration of a scope's name stands for what it names ([namespace.udecl] 1): `using
+  // Low::Priority;`, then `Priority::Normal` is Low::Priority's, through a using-declaration of that one's name too. Its
+  // target is looked up once, where the using-declaration is, so only one that is the same in every instance: a
+  // namespace's member or one of a class that is no template, no specialization and in none (a dependent base's member is
+  // the instance's). Until 2026-11-30 nothing named a scope there: `Priority::Normal` was codegen's "an unresolved
+  // name", the checker silent (Unreal's `using LowLevelTasks::ETaskPriority;` in UE::Tasks).
+  auto sameEverywhere = [](const Scope* home)
+  {
+    if (!home)
+      return false;
+    if (home->kind == ScopeKind::Namespace)
+      return true;
+    for (const Decl* d = home->owner; d; d = d->parent)
+      if (!d->templateParams.empty() || (d->flags & DF_Specialization) ||
+          (d->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(d)->instanceParams.empty()))
+        return false;
+    return true;
+  };
+  auto usingScope = [&](const Decl* d, Lookup& l)
+  {
+    for (int hops = 0; d && d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum && hops < 8; ++hops)
+    {
+      Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
+      if (target.found == Found::No || target.found == Found::Dependent || target.ambiguousWith || !sameEverywhere(target.foundIn))
+        return false;
+      if (namesScope(target.decl) && target.decl->kind != NodeKind::TemplateParamDecl)
+      {
+        l = target;
+        return true;
+      }
+      d = target.decl;
+    }
+    return false;
+  };
   // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
   auto found = [&](Lookup& l)
   {
-    if (!qualifierOnly || namesScope(l.decl))
+    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l))
       return true;
     if (l.overloads)
       for (const Entry& e : *l.overloads)
+      {
         if (namesScope(e.decl))
         {
           l.decl = e.decl;
           l.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
           return true;
         }
+        if (e.decl != l.decl && usingScope(e.decl, l))
+          return true;
+      }
     l = Lookup{};
     return false;
   };
@@ -769,8 +807,19 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (size_t i = from; i-- > to;)
     {
       const LocalStack::Item& item = locals->items[i];
-      if (item.symbol != symbol || (qualifierOnly && !namesScope(item.decl)))
+      if (item.symbol != symbol)
         continue;
+      if (qualifierOnly && !namesScope(item.decl))
+      {
+        // (a block's using-declaration whose target is itself one: Walker::declareLocal pushes what it names, which may be
+        // another using-declaration's name)
+        if (Lookup target; usingScope(item.decl, target))
+        {
+          out = target;
+          return true;
+        }
+        continue;
+      }
       Decl* d = item.decl;
       if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
       {
