@@ -29,14 +29,19 @@ rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, p
 rem   minizip), and its links.txt the C libraries both builds link (build\clib\NAME.lib: the C zlib for
 rem   minizip, so that the builds differ in minizip alone).
 rem A C++ library that the game converts with its own code has a directory cxx-libraries\NAME
-rem instead (open-vcdiff; crc32fast needs none): the driver and the files its sources.txt names
-rem (those of FACTORIO\libraries\NAME the game builds, with that directory's headers: open-vcdiff's
-rem decoder) are converted together by the game's rules, as convert.cmd converts the game: below
-rem FACTORIO, with its overrides (source-edits.txt) and the scoped libraries its uses.txt names, each
-rem converted on its own first and a library of the kpp build (open-vcdiff's zlib), and compiled with
-rem --this-pointer, as convert.cmd's passes compile the conversion before its this pass. Its
-rem c-sources.txt names C files below FACTORIO\libraries that only the C++ build compiles: what the
-rem game's C libraries gave the library, which their kpp gives the kpp build (zlib's adler32.c).
+rem instead (open-vcdiff, imgui; crc32fast needs none): the driver and the library's sources (the files
+rem its sources.txt names, those of FACTORIO\libraries\NAME the game builds, with that directory's
+rem headers: open-vcdiff's decoder; without one, the directory: imgui) are converted together by the
+rem game's rules, as convert.cmd converts the game: below FACTORIO, with its overrides (source-edits.txt,
+rem in-place-includes.txt) and the scoped libraries its uses.txt names, each converted on its own first
+rem (from the directory its directory.txt names: imgui's stb_rect_pack.h) and a library of the kpp build
+rem (open-vcdiff's zlib, imgui's stb_rect_pack). convert.cmd's nullptr pass writes nullptr for each
+rem literal 0 kpp converts to a pointer (fix-null.py: imgui's stb_truetype has some), and the
+rem conversion is compiled with --this-pointer, as convert.cmd's passes compile it before its this
+rem pass. Its c-sources.txt names C files below FACTORIO\libraries that only the C++ build compiles:
+rem what the game's C libraries gave the library, which their kpp gives the kpp build (zlib's
+rem adler32.c); its system-libraries.txt the system libraries both builds link, which the C++ library
+rem names in its #pragma comment(lib) lines and the conversion drops (imgui's imm32).
 rem Both run on the same inputs, the files under CONVERSION that harness\NAME.inputs names (one
 rem `dir` pattern per line, such as data\*.ogg), and their outputs must be byte-identical, and so
 rem must what they write to stderr (the library's messages: open-vcdiff's).
@@ -95,6 +100,10 @@ if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in (
 rem (a C++ library's: its directory, for the headers, and the files its sources.txt names, .cc ones,
 rem which the conversion's --ext does not take from the directory)
 if defined CXX if exist %CXX%\sources.txt for /f "usebackq eol=# delims=" %%i in ("%CXX%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%CDIR%\%%i"
+rem (and the system libraries its system-libraries.txt names, which both builds link: the C++ build as
+rem NAME.lib, the kpp build as --lib -lNAME; kpp links user32 and a few others itself, Link.cpp)
+set KSYSLIBS=
+if defined CXX if exist %CXX%\system-libraries.txt for /f "usebackq eol=# delims=" %%i in ("%CXX%\system-libraries.txt") do call set CLINKS=%%CLINKS%% %%i.lib& call set KSYSLIBS=%%KSYSLIBS%% --lib -l%%i
 rem (less the files its exclude.txt names, as the game's build leaves them out: vorbis's barkmel.c, a program)
 set CEXCLUDE=
 if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%CDIR%\%%i"
@@ -176,7 +185,12 @@ set USEDROOTS=
 type nul > %OUT%\convert.txt
 if exist %CXX%\uses.txt for /f "usebackq eol=# delims=" %%u in ("%CXX%\uses.txt") do call :useLibrary %%u || exit /b 1
 %KPP% --no-std --quiet --overrides overrides %USED% --convert %OUT%\converted --convert-base %FACTORIO% --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-%KPP% --std ..\..\stdlib --quiet --this-pointer %USEDROOTS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+rem (convert.cmd's nullptr pass: a build through codegen with --zero-null-warnings, each literal 0 it finds
+rem converting to a pointer written nullptr by fix-null.py, in the conversion and the libraries it uses)
+%KPP% --std ..\..\stdlib --quiet --this-pointer --zero-null-warnings --diagnostic-columns %USEDROOTS% %KSYSLIBS% --emit-llvm %OUT%\zero-null.ll %OUT%\converted > nul 2> %OUT%\zero-null.txt
+if exist %OUT%\zero-null.ll del %OUT%\zero-null.ll
+python -I fix-null.py %OUT%\zero-null.txt %OUT%\converted %OUT%\library || exit /b 1
+%KPP% --std ..\..\stdlib --quiet --this-pointer %USEDROOTS% %KSYSLIBS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :scoped
 rem (the scoped libraries it uses, c-libraries\NAME\uses.txt, minizip's zlib: each converted on its own
@@ -196,12 +210,19 @@ if exist %OUT%\library\libraries\%CDIR% xcopy /s /y /q %OUT%\library\libraries\%
 %KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :useLibrary
+rem (its sources as for the library itself: FACTORIO\libraries\NAME, or the files its sources.txt names in
+rem the directory its directory.txt names, converted below that directory's name: imgui's stb_rect_pack.h)
+set UDIR=%1
+if exist c-libraries\%1\directory.txt for /f "usebackq eol=# delims=" %%d in ("c-libraries\%1\directory.txt") do set UDIR=%%d
+set USOURCES=%FACTORIO%\libraries\%UDIR%
+if exist c-libraries\%1\sources.txt set USOURCES=
+if exist c-libraries\%1\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\sources.txt") do call set USOURCES=%%USOURCES%% "%FACTORIO%\libraries\%UDIR%\%%i"
 rem (less the files its exclude.txt names, as for the library itself: opus's opus_compare.c, a program with its own main)
 set UEXCLUDE=
-if exist c-libraries\%1\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\exclude.txt") do call set UEXCLUDE=%%UEXCLUDE%% --exclude "%FACTORIO%\libraries\%1\%%i"
-%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %FACTORIO%\libraries\%1 %UEXCLUDE% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-set USED=%USED% --convert-library %1 %OUT%\library\%1
-set USEDROOTS=%USEDROOTS% --library-root %1 %OUT%\library\%1
+if exist c-libraries\%1\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\exclude.txt") do call set UEXCLUDE=%%UEXCLUDE%% --exclude "%FACTORIO%\libraries\%UDIR%\%%i"
+%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %USOURCES% %UEXCLUDE% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+set USED=%USED% --convert-library %1 %OUT%\library\%UDIR%
+set USEDROOTS=%USEDROOTS% --library-root %1 %OUT%\library\%UDIR%
 goto :eof
 :linkUnlessUsed
 findstr /x /c:"%1" "c-libraries\%NAME%\uses.txt" >nul 2>&1 && goto :eof

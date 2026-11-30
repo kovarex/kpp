@@ -3018,6 +3018,129 @@ Still to run on Windows:
   link-settings.cmd's open-vcdiff;
 - the unit tests and the 45 menu maps in debug and release with the swap.
 
+**imgui converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is dear imgui 1.53, which
+the game draws its debug windows with (DebugTools, ImguiSDL, DebugInfoRenderer). kpp-native compiled it as C++, and
+the game called it through a generated C interface ("dear imgui through a generated C interface" above). It is the
+second C++ library converted as the game's code is, after open-vcdiff; its directory is `cxx-libraries\imgui`:
+- no sources.txt: the conversion takes imgui's directory, imgui.cpp, imgui_draw.cpp and imgui_demo.cpp with
+  imgui.h, imgui_internal.h and imconfig.h;
+- uses.txt names stb_rect_pack, the converted one. imgui_draw.cpp packs a font atlas's glyphs with the
+  stb_rect_pack.h of imgui's directory, which is the game's stb_rect_pack library (c-libraries\stb_rect_pack is
+  converted from that file), so the conversion calls `stb_rect_pack::stbrp_pack_rects`;
+- system-libraries.txt names imm32, for imgui.cpp's Win32 IME function, whose `#pragma comment(lib)` the
+  conversion drops. user32, for its clipboard, kpp links itself.
+
+The conversion takes the game's overrides, among them:
+- in-place-includes.txt, new, which kpp --convert reads: the headers a file includes as its own code, made by
+  the macros the file defines before them. Each is written in place of the file's #include, as the preprocessor
+  reads it, and converted as that file's code. stb_textedit.h is written in imgui_internal.h, in its namespace
+  ImGuiStb (its declarations, for `#define STB_TEXTEDIT_STRING ImGuiTextEditState`), and in imgui.cpp (its
+  implementation, after the functions and keys it calls). fontstash's stb_truetype.h is written in
+  imgui_draw.cpp, static to that file (STBTT_STATIC) and allocating through imgui;
+- source edits of imgui_internal.h, imgui_draw.cpp, imgui_demo.cpp and imgui.cpp. imgui_internal.h's ImVec2 and
+  ImVec4 operators, which it declares only for a file that defines IMGUI_DEFINE_MATH_OPERATORS, are the
+  program's: every file that includes it asks for them. The `#define snprintf _snprintf` under _MSC_VER goes, so
+  snprintf is C's on every platform. MSVC's _snprintf leaves a text it cuts short unterminated, and one call cuts
+  short: AddFontFromFileTTF's 32-character font name, which "NotoSansArabic-SemiBold.ttf, 13px" overfills.
+  imgui.cpp's va_copy for Visual Studio before 2013 (`dest = src`) goes: kpp writes C99's va_copy as LLVM's, and
+  x86-64 Linux's va_list, an array, cannot be assigned. imgui_internal.h's own placement new goes too:
+  ImNewPlacementDummy, with the global operator new and delete that take one, declared so as not to include
+  <new>. IM_PLACEMENT_NEW and IM_NEW write kpp's `new (ptr) T`, which gives the place it is given, as that
+  operator new did. Declared, they were global allocation functions of the program's, and with one, every
+  new-expression of the game without a class's own calls ::operator new (design.md, "Allocation functions").
+  There the new of a type aligned to more than 16 bytes is an error, not built yet, and the game has one: Map's
+  `new TransportLineManager` (alignas(64)). Six of imgui's new-expressions change.
+
+Nine changes to the converter came with it, eight with a cppinput case (the 82 cases pass, and the eight new ones
+fail with the kpp before them):
+- MSVC's sized integer types are kpp's integers: `unsigned __int64` is u64, where imgui.h's ImU64 was
+  `u32 __int64`;
+- a default argument carried from a header's declaration to its definition is written as code is, so NULL is
+  nullptr (imgui.h and imgui_internal.h default 100 parameters to NULL);
+- a data member under sizeof, which the parser reads as a type, is named through this:
+  `sizeof(_Channels[0])` in ImDrawList::ClearFreeMemory. kpp's own `sizeof(v[0])` of a class with an operator[]
+  stops in its code generator, and is the pending spec `language/sizeof_of_a_subscript_of_a_class_object`
+  (owner A or D);
+- a macro constant defined in a namespace that the code after the namespace names goes before the namespace:
+  imgui.cpp's 15 STB_TEXTEDIT_K_ keys, which InputTextEx switches on;
+- in-place-includes.txt, above;
+- a scoped library's interface header among a C++ conversion's inputs is left to the library: its names are
+  the library's, and it is parsed only for its macros (imgui's stb_rect_pack.h);
+- a file that has a scoped library's interface header written in place has its own copy of the library, whose
+  names are the file's. Converted beside fontstash, whose stb_truetype.h it is, imgui_draw.cpp had 283 names
+  qualified as fontstash's (`fontstash::stbtt_uint8`);
+- a static function declared in an `extern "C" {` block and defined after it, as stb_truetype's are, is
+  private, and its prototype goes, also where a macro writes the `static` (STBTT_DEF under STBTT_STATIC). Built
+  beside fontstash, 44 of them were C functions of fontstash's names, declared with two types; and where the
+  `static` was the keyword, the block was closed twice;
+- imgui's macros are known: IMGUI_API (on 434 lines of imgui.h) and its printf-format checks, IM_FMTARGS and
+  IM_FMTLIST, are nothing, and imgui_internal.h's IMGUI_VERSION is imgui.h's, which every includer includes
+  before it.
+
+With them, the 16 libraries of c-libraries and open-vcdiff convert byte for byte as before. A header written in
+place from below the base (fontstash's stb_truetype.h) does not get the source edits of that file; none is needed.
+
+It was converted with its harness for Windows, Linux and FreeBSD in debug, release and final, and merged. The 9
+files, the library's 7 and the harness's 2, have 18 groups whose Windows and POSIX texts differ, none between the
+configurations, and no problem in the merge's report. The nullptr pass writes 16 nullptr, all in stb_truetype,
+and the this pass makes 35 fixes; the explicit-by-default and unused passes find nothing. The library and the
+harness check with 0 errors for Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/imgui.cpp`) is C++, and drives imgui headless as the game does, through its whole interface:
+- font atlases: the default font and the 35 fonts of data\core\fonts (harness/imgui.inputs), at several sizes,
+  oversamplings and glyph ranges, merged, with custom rectangles. It prints the textures' hashes, each font's
+  metrics and glyphs, and text measured and wrapped;
+- a script of inputs on its own window, each widget's rectangle recorded, then clicked, double-clicked, dragged,
+  typed into and scrolled: buttons, checkboxes, text inputs (stb_textedit's editing, selection and undo, the
+  clipboard, callbacks), sliders, drags and power sliders across 0, color editors, pickers and a hex color,
+  combos, lists, trees, a window's menu bar and the main menu bar, popups, modals, tooltips, child windows,
+  columns, the list clipper, drag and drop, logging, filters with an exclusion, plots, fonts and styles, and a
+  canvas drawn with every primitive of the draw list;
+- imgui's demo window with every header and tree node of two levels open, the style editor and the metrics
+  window, with a seeded monkey in them;
+- the settings, written to an .ini file and read by another context.
+
+Each of its 992 frames prints a hash of its draw data, its counts and imgui's outputs. On Linux (clang 19), the
+C++ build (-O2) and the converted one print the same 4,227 lines, and nothing on stderr, in debug and in
+release. So does harness.cmd's own path, a Linux conversion in one configuration with the nullptr pass, compiled
+with --this-pointer, and so does the converted imgui built beside the converted fontstash. Its Windows
+conversion builds and links for windows-gnu in debug and in release; without imm32, ImmGetContext is unresolved.
+
+The C++ build (-O0) runs 89.1% of imgui.cpp's lines (7,367 of 8,270), 93.6% of imgui_draw.cpp's (1,929 of
+2,061), 74.1% of imgui_demo.cpp's (1,848 of 2,495), 69.2% of stb_textedit.h's (425 of 614) and 38.6% of
+stb_truetype.h's (1,059 of 2,745). AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and the build
+prints the same. LeakSanitizer finds 12 allocations of 1,456 bytes: columns' data, which imgui 1.53 never frees
+(BeginColumns' reserve).
+
+59 bugs were planted in the converted imgui, one at a time. 45 change its output at once, and 7 more once the
+harness had steps for them: a double click 4 px apart, an excluding filter, a comma between words, a power
+slider's negative side, a narrow plot, undo of typed text and a hex color. 2 were too narrow to show (the list
+clipper's first step for one count of items, the glyph range builder's) and gave way to 2 that show. 5 change
+nothing:
+- stb_textedit's word left with `idx > 0` for `idx >= 0`: index 0 is a boundary either way;
+- a menu bar menu's popup y, which its placement below the bar overwrites (its x shows);
+- the tooltip window's name formatted with %01d, a name for each count either way;
+- ImLinearSweep, which 1.53 never calls;
+- one written to change nothing.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts imgui with the game. libraries/imgui holds the
+7 files in place of the C++ sources and headers, stb_textedit.h and imgui's stb_rect_pack.h among them, and is
+one of the game's roots, as open-vcdiff is. Its cLibrary and its link go. src/Debug/ImGui.kpp and kpp-native's
+imgui_c.cpp go too, since DebugTools and ImguiSDL call imgui's own code. ImguiSDL's `sizeof(ImDrawIdx)`, a macro
+of imconfig.h's, is `sizeof(u32)`, as the converter writes the macro. The game's factorio and factorio-test
+check with 0 errors in Linux debug, release and final and in Windows (windows-gnu) debug and release.
+scripts/ci/kpp-ci.sh builds factorio-test in debug and runs its 9,586 tests, which pass but for the two that open
+IPv6 sockets, which the container has none of. No test draws imgui: the harness is what checks it.
+
+Still to run on Windows:
+- harness.cmd imgui, in a checkout from before the swap: its C++ build links the imgui.lib that build.kpp
+  built;
+- convert.cmd with imgui converted with the game, beside fontstash, which the last two converter changes make
+  safe. It is given as harness.cmd's cxx path gives it: imgui's directory, with stb_rect_pack converted on its
+  own first. programs\factorio then loses overrides\added\src\Debug\ImGui.kpp, native\generate_imgui.py and
+  imgui_c.cpp, native\build.cmd's and link-settings.cmd's imgui, and the imgui smoke test's C interface;
+- the unit tests and the 45 menu maps in debug and release with the swap, and the game's Debug Tools window.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);
