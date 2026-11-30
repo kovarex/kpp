@@ -1097,6 +1097,10 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       if (!d || d->kind != NodeKind::VariableDecl)
       {
         std::string name = m->member.empty() ? std::string() : std::string(symbols.name(m->member.last().symbol));
+        // `std::sort(b, e, sorted.less)`, a static member function bound to a reference: the function itself, whose address
+        // the reference holds (the object evaluated above), as `&Class::less` gives it.
+        if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl && (m->resolved->flags & DF_Static) && !m->dynamicMember)
+          return staticMemberFunction(static_cast<FunctionDecl*>(m->resolved), baseTy, e).text;
         if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
           fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is a member function, not a value: call it", !followsUndeclared(baseTy));
         fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is no data member", !followsUndeclared(baseTy) && !holdsCheckerError(e, 1));

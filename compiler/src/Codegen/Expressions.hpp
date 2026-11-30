@@ -183,6 +183,11 @@
 
     Value unary(UnaryExpr* u);
 
+    // A static member function named through an object (`sorted.less`, `p->twice`): the function, as C++ has it
+    // ([expr.ref] 6.3.1), its address and pointer type as `&Class::f` gives them, of objectTy's instance of the class
+    // template that declares it (the caller evaluates the object).
+    Value staticMemberFunction(FunctionDecl* f, const Ty* objectTy, Expr* e);
+
     // Whether `a && b` or `a || b` calls an operator function (a member of the left operand's class
     // or a free one), as the class-operand path of binary() finds it.
     bool userLogicalOperator(BinaryExpr* b, P op);

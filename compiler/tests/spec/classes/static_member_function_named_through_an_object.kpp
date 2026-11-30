@@ -1,5 +1,4 @@
 // spec: a static member function named through an object (`s.less`, `make(s).twice`, `ps->twice`) is the function, as C++ has it ([expr.ref] 6.3.1: E1.E2 designates the static member function, E1 is evaluated): given to std::sort as its comparison and to a template's parameter of a deduced type, to a pointer to function and to an `auto` variable, the object's expression evaluated once (`made` is 1); clang prints the same
-// pending: codegen does not support it: "'less' of Sparse<int32> is a member function, not a value: call it" (the checker accepts it). Found converting re2 (2026-11-30): prog.cc's Prog::Flatten sorts with `std::sort(sorted.begin(), sorted.end(), sorted.less)`, SparseArray's static `less`
 struct Pair
 {
   int index = 0;

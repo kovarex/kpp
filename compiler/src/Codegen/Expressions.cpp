@@ -699,6 +699,16 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           rvalue(m->base); // `make().E` calls make, as `make().staticMember` does
         return {std::to_string(enumeratorNamed(static_cast<EnumeratorDecl*>(m->resolved), e)), e->ty};
       }
+      if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl && (m->resolved->flags & DF_Static) && !m->dynamicMember && m->base->ty)
+      {
+        // `auto q = make(s).twice;`: the static member function, the object evaluated (make called).
+        if (m->base->kind != NodeKind::NameExpr)
+          rvalue(m->base);
+        const Ty* objectTy = types.stripRef(m->base->ty);
+        if (m->op == P::Arrow && objectTy && objectTy->kind == TyKind::Pointer)
+          objectTy = objectTy->inner;
+        return staticMemberFunction(static_cast<FunctionDecl*>(m->resolved), objectTy, e);
+      }
       if (!m->dynamicMember && m->member.parts.size() == 1 && reflectionSubject(m->base) && sym(m->member.last().symbol) == "size")
       {
         // `members(T).size`: the number of descriptors, a constant (design.md 8.3).
@@ -1939,6 +1949,29 @@ auto codegen::Emitter::arrayCookie(const Ty* t, Node* at, bool sizedDelete) -> u
   if (align > 16)
     unsupported(at, "new[] of " + types.toString(t, &symbols) + ", aligned to " + std::to_string(align) + " bytes (more than malloc's 16)");
   return align > 8 ? 16 : 8;
+}
+
+auto codegen::Emitter::staticMemberFunction(FunctionDecl* f, const Ty* objectTy, Expr* e) -> Value
+{
+  // (re2's Prog::Flatten: `std::sort(sorted.begin(), sorted.end(), sorted.less)`, SparseArray<int>'s static less; until
+  // 2026-11-30 "is a member function, not a value", which the checker had accepted)
+  if (!f->templateParams.empty())
+    unsupported(e, "a static member function template named through an object");
+  if (!global.isTemplateContext(f))
+  {
+    refuseCAddress(f, e);
+    return {useFunction(f, {}, nullptr, e), types.pointer(types.withNoexcept(declType(f), global.isNoexcept(f, {})))};
+  }
+  const Ty* classTy = objectTy && isClass(types.unqualified(objectTy)) ? canonicalClass(types.unqualified(objectTy), e) : nullptr;
+  if (classTy)
+    if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e); declaring && !declaring->args.empty())
+      classTy = declaring;
+  if (!classTy)
+    unsupported(e, "a static member function of an unknown instantiation named through an object");
+  TemplateArgs fargs = global.classArgsOf(classTy);
+  std::string name = useFunction(f, fargs, classTy, e);
+  ArgsScope scope(*this, &fargs);
+  return {name, types.pointer(types.withNoexcept(declType(f), global.isNoexcept(f, fargs)))};
 }
 
 auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std::string
