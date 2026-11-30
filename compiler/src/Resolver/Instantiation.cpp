@@ -3275,6 +3275,13 @@ auto GlobalScope::Impl::deduceVariable(const VariableDecl* v, const Ty* pattern,
   if (v && !v->structuredBindings.empty() && pattern && pattern->kind == TyKind::Auto && pattern != types.decltypeAutoType() && init && init->isKnown())
     if (const Ty* object = types.stripRef(init); object->kind == TyKind::Array)
       return types.qualified(object, pattern->isConst, pattern->isVolatile);
+  // `decltype(auto)`: the initializer's decltype on every path that types the variable, `static inline decltype(auto) format =
+  // "%.9g";` an lvalue of its array, const char(&)[5] (decltypeOfExpression, idempotent where a caller took it already). Until
+  // 2026-11-30 a class template instance's static member, and any such variable named in a template instance, took the type of the
+  // initializer as an expression, the pointer the literal decays to: sizeof 8, silently, and Unreal's `Builder.Appendf(
+  // FConstants::FormatFloat32, ...)`, constrained on an array, no candidate.
+  if (pattern == types.decltypeAutoType() && initExpr && init && init->isKnown())
+    init = decltypeOfExpression(initExpr, init, types);
   return deduceAuto(pattern, init, initExpr);
 }
 

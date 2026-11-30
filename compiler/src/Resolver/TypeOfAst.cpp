@@ -2992,12 +2992,12 @@ auto GlobalScope::Impl::declaredMemberType(const MemberExpr* m, const Ty* t, Typ
   return without(without, t);
 }
 
-auto GlobalScope::Impl::decltypeOfExpression(Expr* e, const Ty* t, TypeTable& types) -> const Ty*
+auto GlobalScope::Impl::decltypeOfExpression(const Expr* e, const Ty* t, TypeTable& types) -> const Ty*
 {
   if (namesTupleBinding(e) && t)
     return types.stripRef(t); // `decltype(auto) x = a;` of a tuple-like binding a: what get gives, no reference
   if (e && t && e->kind == NodeKind::MemberExpr)
-    return declaredMemberType(static_cast<MemberExpr*>(e), t, types); // `decltype(auto) r = c.key;` of a const c: the member's type
+    return declaredMemberType(static_cast<const MemberExpr*>(e), t, types); // `decltype(auto) r = c.key;` of a const c: the member's type
   if (t && t->kind == TyKind::Pointer)
     if (const Ty* array = stringLiteralArray(e, t, types))
       return types.lref(array); // `decltype(auto) s = "abc";`: an lvalue of its array, const char(&)[4]

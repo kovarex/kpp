@@ -1,0 +1,75 @@
+// spec: a `decltype(auto)` static data member is decltype of its initializer ([dcl.type.decltype] 1, [dcl.spec.auto.general] 6) wherever it is named: in a class template's instance, and a member of a class or of its explicit specialization (or of that one's base, `WriterConstants<char8_t> : WriterConstants<char>`) named in a function template's instance; of a string literal it is an lvalue reference to the literal's array (sizeof 5 for "%.9g", a `const T&` parameter deduces the array, a function constrained on std::isArray takes it), and of a parenthesized lvalue `(This::value)` a reference to that member, which a write goes through
+// found: Unreal Engine's Core, whose TCbJsonWriter<CharType> calls `Builder.Appendf(FConstants::FormatFloat32, ...)` with `using FConstants = TCbJsonWriterConstants<CharType>` and `static inline decltype(auto) FormatFloat32 = "%.9g";` in its specializations: Appendf, constrained on an array or a reference to one, had no candidate ("no ... Appendf takes (const char*, float)", 10 errors of its code generation in the cloud with those behind them); where nothing constrains it, the pointer the literal decays to, silently: sizeof 8, and a write through a `(value)` member went to a copy
+template<typename CharType>
+struct WriterConstants
+{
+};
+
+template<>
+struct WriterConstants<char>
+{
+  static inline decltype(auto) format = "%.9g";
+};
+
+template<>
+struct WriterConstants<wchar_t>
+{
+  static inline decltype(auto) format = L"%.9g";
+};
+
+template<>
+struct WriterConstants<char8_t> : WriterConstants<char>
+{
+};
+
+template<typename T>
+struct Holder
+{
+  static inline decltype(auto) name = "holder";
+  static inline T value = T();
+  static inline decltype(auto) alias = (This::value);
+};
+
+struct Plain
+{
+  static inline decltype(auto) name = "plain";
+};
+
+template<typename T>
+usize sizeOf(const T&)
+{
+  return sizeof(T);
+}
+
+template<typename Format>
+  requires std::isArray<Format>
+usize units(const Format&)
+{
+  return sizeof(Format) / sizeof(std::RemoveExtent<Format>);
+}
+
+template<typename CharType>
+usize formatSize()
+{
+  using Constants = WriterConstants<CharType>;
+  return sizeOf(Constants::format);
+}
+
+template<typename T>
+void show()
+{
+  using Name = std::RemoveReference<decltype(Holder<T>::name)>;
+  std::println(sizeOf(Holder<T>::name), " ", sizeof(Holder<T>::name), " ", std::isArray<Name>, " ", sizeOf(Plain::name), " ",
+               units(Plain::name), " ", units(Holder<T>::name));
+  Holder<T>::alias = T(7);
+  std::println(Holder<T>::value, " ", std::isSame<decltype(Holder<T>::alias), T&>);
+}
+
+i32 main()
+{
+  std::println(formatSize<char>(), " ", formatSize<wchar_t>() / sizeof(wchar_t), " ", formatSize<char8_t>(), " ",
+               sizeOf(WriterConstants<char>::format), " ", units(WriterConstants<wchar_t>::format));
+  show<i32>();
+  std::println(sizeOf(Holder<f64>::name), " ", sizeOf(Plain::name), " ", std::isSame<decltype(Holder<f64>::alias), f64&>);
+  return 0;
+}

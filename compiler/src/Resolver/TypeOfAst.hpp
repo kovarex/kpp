@@ -384,7 +384,7 @@
   // decltype(e) of e, which a walk typed t ([dcl.type.decltype] 1): a name's or a member access's declared type, else by
   // its value category, T& of an lvalue and T&& of an xvalue (`decltype(auto) r = (x);` is a reference). The walk's
   // decltype(auto) takes it, and the code generator's type of such a local in a template's instance (typeOfDeclIn).
-  static const Ty* decltypeOfExpression(Expr* e, const Ty* t, TypeTable& types);
+  static const Ty* decltypeOfExpression(const Expr* e, const Ty* t, TypeTable& types);
 
   // `auto [a, b] = e;` of class type t: whether the library's TupleSize<t> (std::tuple_size) has
   // a member named value, which makes the binding tuple-like (design.md 4, structured bindings);
