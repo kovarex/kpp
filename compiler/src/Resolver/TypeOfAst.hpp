@@ -198,6 +198,11 @@
   // of: the class type def defines, whose arguments decide its members' requires clauses: one they fail is none of its
   // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits).
   SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr);
+  // The destructor of class def's type `of`: the first whose requires clause its arguments satisfy (a prospective
+  // destructor is selected so, [class.dtor] 4), or null where it declares none. Until 2026-11-30 the traits took any
+  // destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
+  // destructible, nor trivially copyable, silently (spec classes/constrained_special_members_of_a_class_template).
+  FunctionDecl* eligibleDestructor(ClassDecl* def, const Ty* of);
 
   // Whether derived reaches base, a class it derives from, through bases it derives from publicly, so that converting a
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
@@ -228,8 +233,8 @@
   // Whether class def (or a base) declares an operator== (deleted ones too) or an implicit conversion operator.
   bool declaresEqualityOrConversion(const Ty* t, ClassDecl* def, int depth);
 
-  // Whether code outside class def can destroy one: no deleted, private or protected destructor.
-  bool destructibleOutside(ClassDecl* def);
+  // Whether code outside class def (of type of) can destroy one: no deleted, private or protected destructor.
+  bool destructibleOutside(ClassDecl* def, const Ty* of);
 
   // A user-declared special member chosen for the trait: deleted is false; a user-provided one
   // is not trivial, and nothrow as declared; a defaulted one is as the implicit one (nullopt:

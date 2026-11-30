@@ -7884,7 +7884,16 @@ auto GlobalScope::Impl::constDestroy(const Ty* t, const ConstValue& v, int depth
   FunctionDecl* dtor = nullptr;
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
-      dtor = static_cast<FunctionDecl*>(m);
+    {
+      // (the one whose constraint holds for the class's arguments, as specialMembersOf has the other special members:
+      // until 2026-11-30 the last one written, so `~Opt() requires (!trivial<T>) { ... }` beside `~Opt() requires
+      // trivial<T> = default` ran for an Opt<int> too)
+      auto* f = static_cast<FunctionDecl*>(m);
+      if (f->requiresClause && !layout->subst.pairs.empty())
+        if (std::optional<bool> holds = constraintValue(f->requiresClause, f, layout->subst); holds && !*holds)
+          continue;
+      dtor = f;
+    }
   ConstValue object = v;
   if (dtor && !(dtor->flags & DF_Default))
   {

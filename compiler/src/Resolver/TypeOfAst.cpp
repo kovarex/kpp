@@ -818,7 +818,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       for (Decl* m : membersRead(static_cast<ClassDecl*>(def)))
         declaresDeleted = declaresDeleted || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && (m->flags & DF_Delete));
       if (ctors.empty() && !(declaresDeleted && memberwiseBesideConstructors(static_cast<ClassDecl*>(def))))
-        return destructibleOutside(static_cast<ClassDecl*>(def)) &&
+        return destructibleOutside(static_cast<ClassDecl*>(def), t) &&
                (aggregateTakes(t, static_cast<ClassDecl*>(def), args) || memberwiseByType(t, static_cast<ClassDecl*>(def), args, nullptr)); // (design.md 32)
       bool ambiguous = false;
       FunctionDecl* taken = nullptr;
@@ -845,7 +845,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         if (FunctionDecl* d = chooseAmong(deleted, args, s.pairs.empty() ? nullptr : &s, nullptr, deletedAmbiguous, nullptr, nullptr, &deletedTied);
             (d || deletedAmbiguous) && !memberwiseOutranks(t, static_cast<ClassDecl*>(def), args, d, deletedTied, s))
           return false;
-      return destructibleOutside(static_cast<ClassDecl*>(def)) &&
+      return destructibleOutside(static_cast<ClassDecl*>(def), t) &&
              (memberwiseTakes(t, static_cast<ClassDecl*>(def), args) || memberwiseByType(t, static_cast<ClassDecl*>(def), args, nullptr)); // (design.md 32)
     }
     if (args.empty())
@@ -1389,6 +1389,23 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   return s;
 }
 
+auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> FunctionDecl*
+{
+  of = of ? types.unqualified(types.stripRef(of)) : nullptr;
+  Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+  for (Decl* m : membersRead(def))
+  {
+    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Destructor))
+      continue;
+    auto* f = static_cast<FunctionDecl*>(m);
+    if (f->requiresClause && !args.pairs.empty())
+      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
+        continue;
+    return f;
+  }
+  return nullptr;
+}
+
 auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int depth) -> std::optional<bool>
 {
   derived = types.unqualified(types.stripRef(derived));
@@ -1515,7 +1532,7 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
     std::optional<bool> isAbstract = abstractClass(u, {});
     if (!isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (!destructibleOutside(def))
+    if (!destructibleOutside(def, u))
       return false;
   }
   SpecialMembers s = specialMembersOf(def, u);
@@ -1712,11 +1729,10 @@ auto GlobalScope::Impl::aggregateTakes(const Ty* t, ClassDecl* def, const std::v
   return true;
 }
 
-auto GlobalScope::Impl::destructibleOutside(ClassDecl* def) -> bool
+auto GlobalScope::Impl::destructibleOutside(ClassDecl* def, const Ty* of) -> bool
 {
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
-      return !(m->flags & DF_Delete) && m->access != Access::Private && m->access != Access::Protected;
+  if (FunctionDecl* d = eligibleDestructor(def, of))
+    return !(d->flags & DF_Delete) && d->access != Access::Private && d->access != Access::Protected;
   return true;
 }
 
@@ -1857,10 +1873,8 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
   ClassDecl* def = classDefinition(s.cls);
   if (!def)
     return std::nullopt;
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) &&
-        ((m->flags & DF_Delete) || !(m->flags & DF_Default) || (m->flags & (DF_Virtual | DF_Override))))
-      return false;
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((d->flags & DF_Delete) || !(d->flags & DF_Default) || (d->flags & (DF_Virtual | DF_Override))))
+    return false;
   if (hasVirtualDestructor(s.cls))
     return false; // (a polymorphic class's, virtual by kpp's rule: design.md 23b)
   if (std::optional<bool> boxed = boxesAnyAlternative(s.cls, def); !boxed || *boxed)
@@ -1921,12 +1935,11 @@ auto GlobalScope::Impl::destructorMayThrowUncached(const Ty* t) -> std::optional
   if (!def)
     return std::nullopt;
   Subst subst = substFor(t);
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (m->flags & DF_Noexcept))
-    {
-      std::optional<bool> declared = isNoexcept(static_cast<FunctionDecl*>(m), subst.pairs.empty() ? nullptr : &subst);
-      return declared ? std::optional<bool>(!*declared) : std::nullopt;
-    }
+  if (FunctionDecl* d = eligibleDestructor(def, t); d && (d->flags & DF_Noexcept))
+  {
+    std::optional<bool> declared = isNoexcept(d, subst.pairs.empty() ? nullptr : &subst);
+    return declared ? std::optional<bool>(!*declared) : std::nullopt;
+  }
   return destructorPartsMayThrow(t);
 }
 
@@ -2052,9 +2065,8 @@ auto GlobalScope::Impl::triviallyCopyable(const Ty* t) -> std::optional<bool>
     return std::nullopt;
   // Its own members decide, whoever may call them: a private copy constructor, `C(C&)` and
   // `operator=(C&)` copy as a public one does; a deleted destructor is none of its own.
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (!(m->flags & (DF_Default | DF_Delete)) || (m->flags & (DF_Virtual | DF_Override))))
-      return false;
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && (!(d->flags & (DF_Default | DF_Delete)) || (d->flags & (DF_Virtual | DF_Override))))
+    return false;
   SpecialMembers own = specialMembersOf(def, s.cls);
   for (FunctionDecl* f : {own.copyCtor, own.copyCtorNonConst, own.moveCtor, own.copyAssign, own.copyAssignNonConst, own.moveAssign})
     if (f && !(f->flags & (DF_Default | DF_Delete)))
@@ -2128,7 +2140,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
   {
     if (std::optional<bool> isAbstract = abstractClass(u, {}); !isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (!destructibleOutside(def))
+    if (!destructibleOutside(def, u))
       return false;
   }
   // A default constructor the class declares decides; with none (other constructors or not), the implicit one,
