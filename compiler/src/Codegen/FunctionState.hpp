@@ -263,6 +263,11 @@
     size_t coverCount = 0;
     int coverRegion = -1;
     std::string coverMap;
+    // The addresses of this function known to be less aligned than their type (a data member of a packed class, one of
+    // an object that is itself less aligned than its class, an element of an array there: noteFieldAlignment,
+    // noteElementAlignment) and their alignment, which their loads and stores say (alignedAccess): LLVM takes an
+    // access's alignment to be its type's where it says none, and a vector's is an aligned instruction that faults.
+    std::unordered_map<std::string, uint64_t> underAligned;
   };
 
   struct FunctionState : FunctionContext, FunctionBody

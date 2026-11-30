@@ -830,6 +830,7 @@ auto codegen::Emitter::load(const std::string& addr, const Ty* ty, Node* at) -> 
   {
     std::string r = newTemp();
     fn += "  " + r + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
+    noteElementAlignment(addr, r, ty->inner, at);
     return {r, types.pointer(ty->inner)};
   }
   if (ty->kind == TyKind::Function)
@@ -839,7 +840,7 @@ auto codegen::Emitter::load(const std::string& addr, const Ty* ty, Node* at) -> 
   if (isAggregate(ty))
     return {addr, types.unqualified(ty)};
   std::string r = newTemp();
-  fn += "  " + r + " = load " + (ty->isVolatile ? "volatile " : "") + llType(ty, at) + ", ptr " + addr + "\n"; // (kept, in its place, by any optimizer: [intro.abstract] 6)
+  fn += "  " + r + " = load " + (ty->isVolatile ? "volatile " : "") + llType(ty, at) + ", ptr " + addr + alignedAccess(addr, ty, at) + "\n"; // (kept, in its place, by any optimizer: [intro.abstract] 6)
   return {r, types.unqualified(ty)};
 }
 
@@ -863,12 +864,13 @@ auto codegen::Emitter::store(Value v, const std::string& addr, const Ty* ty, Nod
       Value elem = convert(v, ty->inner, at);
       std::string elemAddr = newTemp();
       fn += "  " + elemAddr + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
-      fn += "  store " + llType(ty->inner, at) + " " + elem.text + ", ptr " + elemAddr + "\n";
+      noteElementAlignment(addr, elemAddr, ty->inner, at);
+      fn += "  store " + llType(ty->inner, at) + " " + elem.text + ", ptr " + elemAddr + alignedAccess(elemAddr, ty->inner, at) + "\n";
     }
     return;
   }
   Value c = convert(v, ty, at);
-  fn += std::string("  store ") + (ty->isVolatile ? "volatile " : "") + llType(ty, at) + " " + c.text + ", ptr " + addr + "\n";
+  fn += std::string("  store ") + (ty->isVolatile ? "volatile " : "") + llType(ty, at) + " " + c.text + ", ptr " + addr + alignedAccess(addr, ty, at) + "\n";
 }
 
 auto codegen::Emitter::thisPointer(Node* at) -> std::string
@@ -1171,6 +1173,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         unsupported(e, "indexing a non-pointer");
       std::string r = newTemp();
       fn += "  " + r + " = getelementptr inbounds " + llType(base.ty->inner, e) + ", ptr " + base.text + ", i64 " + index.text + "\n";
+      noteElementAlignment(base.text, r, base.ty->inner, e);
       return r;
     }
     case NodeKind::ParenExpr:

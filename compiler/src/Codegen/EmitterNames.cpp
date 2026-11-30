@@ -90,7 +90,7 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
     fn += "  call void @llvm.memset.p0.i64(ptr " + addr + ", i8 0, i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64), i1 false)\n";
     return;
   }
-  fn += "  store " + ty + " zeroinitializer, ptr " + addr + "\n";
+  fn += "  store " + ty + " zeroinitializer, ptr " + addr + alignedAccess(addr, t, at) + "\n";
 }
 
 auto codegen::Emitter::copyBytes(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void

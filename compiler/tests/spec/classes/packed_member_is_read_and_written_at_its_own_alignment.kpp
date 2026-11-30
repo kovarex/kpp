@@ -1,0 +1,65 @@
+// spec: a data member of a [[packed]] class, or of a struct packed by GCC's attribute, is read and written at the alignment its layout gives it, not its type's: an SSE vector at an odd offset (an aligned load of it faults), a u64 and an i32 beside it, in an array of them, through a struct inside a packed one and an array member, by assignment, compound assignment and increment, and copied and assigned whole
+// found converting curl 7.71.1 (2026-11-30): such a member's loads and stores carried no alignment, so LLVM took its type's, and a [[packed]] class's __m128 member at offset 1 was read with an aligned load, which faults
+struct Inner
+{
+  u32 a = 0;
+  u64 b = 0;
+};
+
+struct [[packed]] Record
+{
+  u8 tag = 0;
+  __m128 v;
+  u64 big = 0;
+  i32 small = 0;
+  Inner inner;
+  u16 parts[3];
+};
+
+struct Header
+{
+  u8 kind = 0;
+  __m128d d;
+  u32 count = 0;
+} __attribute__((packed));
+
+i32 main()
+{
+  Record records[3];
+  for (i32 i = 0; i < 3; ++i)
+  {
+    Record& r = records[i];
+    r.tag = u8(i);
+    r.v = _mm_set1_ps(f32(i) + 0.5f);
+    r.big = 0x1122334455667788 + u64(i);
+    r.small = -7 * i;
+    r.inner.a = u32(40 + i);
+    r.inner.b = u64(1000 + i);
+    r.parts[1] = u16(300 + i);
+  }
+  for (Record& r : records)
+  {
+    r.v = _mm_add_ps(r.v, r.v);
+    r.big += 1;
+    ++r.small;
+    r.inner.b *= 2;
+    r.parts[1] += 5;
+  }
+  for (const Record& r : records)
+  {
+    f32 lane = _mm_cvtss_f32(r.v);
+    std::println(r.tag, " ", lane, " ", std::hex(r.big), " ", r.small, " ", r.inner.a, " ", r.inner.b, " ", r.parts[1]);
+  }
+  Record copied = records[1];
+  Record assigned;
+  assigned = records[2];
+  f32 copiedLane = _mm_cvtss_f32(copied.v);
+  f32 assignedLane = _mm_cvtss_f32(assigned.v);
+  std::println(copiedLane, " ", copied.inner.b, " ", assignedLane, " ", assigned.parts[1]);
+  Header headers[2];
+  headers[1].d = _mm_set1_pd(2.25);
+  headers[1].count = 9;
+  f64 lane = _mm_cvtsd_f64(headers[1].d);
+  std::println(lane, " ", headers[1].count, " ", sizeof(Record), " ", alignof(Record), " ", sizeof(Header));
+  return 0;
+}

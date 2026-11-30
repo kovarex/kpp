@@ -998,6 +998,8 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
 auto codegen::Emitter::forgetLayoutAnswers() -> void
 {
   layoutCache.clear();
+  layoutByName.clear();
+  packedLayoutSeen = false;
   sizeCache.clear();
   destructionCache.clear();
   destructionCallCounts.clear();

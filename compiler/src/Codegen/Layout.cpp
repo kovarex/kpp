@@ -427,7 +427,7 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
   if (auto mine = layoutCache.find(classTy); mine != layoutCache.end())
     return checkedLayout(*mine->second, classTy, at);
   if (StructInfo* known; sh.finalLayouts.find(classTy, known))
-    return checkedLayout(*layoutCache.emplace(classTy, known).first->second, classTy, at);
+    return checkedLayout(rememberLayout(classTy, known), classTy, at);
   StructInfo* info = nullptr;
   {
     std::lock_guard lock(sh.structsMutex);
@@ -450,9 +450,17 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
     if (!info)
       info = &buildAndPublish(key, classTy, at);
   }
-  layoutCache.emplace(classTy, info);
+  rememberLayout(classTy, info);
   sh.finalLayouts.publish(classTy, info);
   return checkedLayout(*info, classTy, at);
+}
+
+auto codegen::Emitter::rememberLayout(const Ty* classTy, StructInfo* info) -> StructInfo&
+{
+  layoutCache.emplace(classTy, info);
+  if (!info->name.empty() && layoutByName.emplace(info->name, info).second)
+    packedLayoutSeen = packedLayoutSeen || info->packed;
+  return *info;
 }
 
 auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* at) -> StructInfo&
@@ -1721,7 +1729,61 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
 {
   std::string r = newTemp();
   fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
+  noteFieldAlignment(structName, index, addr, r);
   return r;
+}
+
+auto codegen::Emitter::noteFieldAlignment(const std::string& structName, uint32_t index, const std::string& object, const std::string& field) -> void
+{
+  uint64_t objectAlign = 0;
+  if (!underAligned.empty())
+    if (auto known = underAligned.find(object); known != underAligned.end())
+      objectAlign = known->second;
+  if (!objectAlign && !packedLayoutSeen)
+    return;
+  auto layout = layoutByName.find(structName);
+  if (layout == layoutByName.end())
+    return; // (a struct of the compiler's own, a closure's or a Text's pieces': laid out as LLVM lays it out)
+  StructInfo& info = *layout->second;
+  if ((!info.packed && !objectAlign) || index >= info.fieldTypes.size())
+    return; // (a field of a class laid out as LLVM lays it out, in an object at its class's alignment: its type's)
+  uint64_t offset = fieldStart(info, index, nullptr); // (a complete layout's: nothing in it fails)
+  if (!objectAlign)
+    objectAlign = std::max<uint64_t>(1, info.align);
+  uint64_t align = offset ? std::min(objectAlign, offset & (~offset + 1)) : objectAlign; // (offset's lowest bit)
+  if (align < llvmAlignOf(info.fieldTypes[index], nullptr))
+    underAligned[field] = align;
+}
+
+auto codegen::Emitter::noteUnionMember(StructInfo& info, uint32_t index, const std::string& object, Node* at) -> void
+{
+  if (index >= info.fieldTypes.size())
+    return;
+  uint64_t objectAlign = std::max<uint64_t>(1, info.align);
+  if (!underAligned.empty())
+    if (auto known = underAligned.find(object); known != underAligned.end())
+      objectAlign = known->second;
+  if (objectAlign < llvmAlignOf(info.fieldTypes[index], at))
+    underAligned[object] = objectAlign; // (the member's address is the union's)
+}
+
+auto codegen::Emitter::noteElementAlignment(const std::string& base, const std::string& element, const Ty* elementTy, Node* at) -> void
+{
+  if (auto known = underAligned.find(base); known != underAligned.end() && known->second < llvmAlignOf(elementTy, at))
+    underAligned[element] = known->second; // (the elements' stride is a multiple of their type's alignment)
+}
+
+auto codegen::Emitter::alignedAccess(const std::string& addr, const Ty* t, Node* at) -> std::string
+{
+  if (underAligned.empty() || !underAligned.count(addr))
+    return std::string();
+  return alignedAccess(addr, llvmAlignOf(t, at));
+}
+
+auto codegen::Emitter::alignedAccess(const std::string& addr, uint64_t natural) -> std::string
+{
+  auto known = underAligned.find(addr);
+  return known != underAligned.end() && known->second < natural ? ", align " + std::to_string(known->second) : std::string();
 }
 
 auto codegen::Emitter::fieldTypeIn(const Ty* classTy, Decl* member, Node* at, int depth) -> const Ty*
@@ -1747,6 +1809,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
   if (it != info.fieldIndex.end())
   {
     out = info.isUnion ? objectAddr : gep(info.name, objectAddr, it->second);
+    if (info.isUnion)
+      noteUnionMember(info, it->second, objectAddr, at);
     if (bits)
       *bits = bitfieldIn(info, member);
     return true;
@@ -1767,6 +1831,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
           if (!fd->name.empty() && fd->name.last().symbol == nameSymbol)
           {
             out = info.isUnion ? objectAddr : gep(info.name, objectAddr, idx);
+            if (info.isUnion)
+              noteUnionMember(info, idx, objectAddr, at);
             if (bits)
               *bits = bitfieldIn(info, d);
             return true;
@@ -1784,6 +1850,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
   for (auto& [anon, index] : anonymous)
   {
     std::string addr = isUnion ? objectAddr : gep(name, objectAddr, index);
+    if (isUnion)
+      noteUnionMember(structFor(classTy, at), index, objectAddr, at);
     if (fieldAddress(types.classType(anon, classArgs), member, addr, out, at, bits))
       return true;
   }

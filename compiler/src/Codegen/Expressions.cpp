@@ -830,6 +830,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         unsupported(e, "indexing a non-pointer");
       std::string r = newTemp();
       fn += "  " + r + " = getelementptr inbounds " + llType(base.ty->inner, e) + ", ptr " + base.text + ", i64 " + index.text + "\n";
+      noteElementAlignment(base.text, r, base.ty->inner, e);
       return load(r, base.ty->inner, e);
     }
     case NodeKind::CallExpr: return callRvalue(callValue(static_cast<CallExpr*>(e), ""), e);

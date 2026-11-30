@@ -420,6 +420,14 @@ builds win less unless machine code is cached per function.
   classes/gcc_packed_and_aligned_attributes, classes/gcc_attributes_kpp_cannot_take_are_errors,
   classes/gcc_packed_bit_fields_are_an_error_off_windows, interop/c_packed_enum_and_bit_fields_are_errors,
   interop/c_typedef_with_aligned_or_mode_attribute_is_not_imported, interop/c_member_with_mode_attribute_is_an_error.
+- A data member that a packed layout puts below its type's alignment (`<{ ... }>`: a `[[packed]]` class's, one under
+  `#pragma pack`, one GCC's packed attribute packs), any member of an object so placed, and an element of an array
+  there, is read and written at the alignment its place has (`load i32, ptr %p, align 1`), as clang does (2026-11-30;
+  Emitter::underAligned, noted where gep computes a field's address). Until then those loads and stores said no
+  alignment, so LLVM took the type's: an SSE vector at an odd offset was read and written with aligned instructions,
+  which fault (spec classes/packed_member_is_read_and_written_at_its_own_alignment), and an integer's alignment was
+  assumed where it did not hold. A pointer or a reference to such a member is as in C and C++: where it is used, its
+  type's alignment is assumed (GCC refuses a non-const reference to one, clang warns at its address).
 - A C function a header declares or defines and kpp declares `extern "C"` with its parameters is one
   function, its `static` included: a later extern declaration takes a visible static one's linkage
   (C11 6.2.2p4). A call reaches the header's definition when it has one. MSVC 14.44's time.h defines
