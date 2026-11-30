@@ -299,6 +299,7 @@
           return;
         }
       }
+    FileOfLookups ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
     Lookup l = lookupQualified(name, scope, nullptr, 0);
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||

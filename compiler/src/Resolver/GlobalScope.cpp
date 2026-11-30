@@ -229,6 +229,11 @@ void GlobalScope::finishIndex()
   for (auto& [file, own] : impl->privateScopes)
     impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
+  // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
+  // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
+  // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
+  for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
