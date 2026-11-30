@@ -1892,8 +1892,67 @@
         default: break;
       }
     }
+    // C: a function whose return type its declaration defines (curl's content_encoding.c: `static enum { GZIP_OK, GZIP_BAD,
+    // GZIP_UNDERFLOW } check_gzip_header(...) { ... }`), which kpp does not allow, as C++ does not: the type's definition
+    // a declaration of its own, then the function, its return type the type by name, an unnamed type named after the
+    // function (`enum check_gzip_header_result`). The parser gives such a function the type's first token, and has it
+    // right after the type in the declarations. A function C code of other files calls (one that is not static) and
+    // other words before the type than `static` and `inline` are not done yet: they stay as C wrote them, which kpp's
+    // parser rejects.
+    void cSplitTypeFromFunction(Decl* type, Decl* d)
+    {
+      if (d->kind != NodeKind::FunctionDecl || type->token != d->token || d->token >= toks.size() ||
+          !((type->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(type)->isDefinition) ||
+            (type->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(type)->isDefinition)))
+        return;
+      auto* f = static_cast<FunctionDecl*>(d);
+      std::string function = cDeclName(f), typeName = cDeclName(type);
+      if (function.empty() || !(d->flags & DF_Static) || !cPrivate || !cPrivate->count(function))
+        return;
+      uint32_t start = declStart(d);
+      while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
+        ++start;
+      uint32_t keyword = d->token, first = keyword;
+      while (first > 0 && toks[first - 1].offset >= start)
+        --first;
+      bool isInline = false;
+      for (uint32_t k = first; k < keyword; ++k)
+        if (toks[k].is(Kw::inline_))
+          isInline = true;
+        else if (!toks[k].is(Kw::static_))
+          return;
+      uint32_t close = keyword;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LBrace))
+          ++depth;
+        else if (toks[close].is(P::RBrace) && --depth == 0)
+          break;
+      if (close >= toks.size())
+        return;
+      bool typePrivate = cPrivate->count(typeName) > 0;
+      bool unnamed = typeName.empty() || typeName.rfind("__anon", 0) == 0;
+      if (unnamed)
+      {
+        // (a name no identifier of the file spells)
+        std::set<std::string> spelled;
+        for (uint32_t k = 0; k < toks.size(); ++k)
+          if (toks[k].getKind() == TokenKind::Identifier)
+            spelled.insert(std::string(spelling(k)));
+        typeName = function + "_result";
+        for (int n = 2; spelled.count(typeName); ++n)
+          typeName = function + "_result" + std::to_string(n);
+        insert(endOffset(keyword), " " + typeName);
+      }
+      // (written here, for both: cMakePrivate leaves the declaration's start alone)
+      cPrivateAt.insert(start);
+      replace(toks[first].offset, toks[keyword].offset - toks[first].offset, typePrivate ? "private " : "");
+      insert(endOffset(close), ";\nprivate " + std::string(isInline ? "inline " : "") + std::string(spelling(keyword)) + " " + typeName);
+      counts.add("C functions whose return type their declaration defines written after the type");
+    }
     void convertC(Span<Decl*> decls)
     {
+      for (size_t i = 1; i < decls.size(); ++i)
+        cSplitTypeFromFunction(decls[i - 1], decls[i]);
       if (cInterfaceText)
       {
         // The header imports itself: its interface is the C import's, one entity for the program

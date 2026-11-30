@@ -6127,6 +6127,13 @@ namespace
               break;
             continue;
           }
+          // (a function whose return type the declaration defines, `static struct point { int x, y; } make(void) { ... }`:
+          // C's, as after an enum's body)
+          if (d.isFunction && !(flags & DF_Typedef) && dialect != Dialect::KppSource && (at(P::LBrace) || at(P::Semi)))
+          {
+            finishFunction(start, d.type, d, flags, templ, scope);
+            return true;
+          }
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
           v->name = d.name;
@@ -6333,6 +6340,15 @@ namespace
             if (!accept(P::Comma))
               break;
             continue;
+          }
+          // C's function whose return type its declaration defines (curl's content_encoding.c: `static enum { GZIP_OK,
+          // GZIP_BAD, GZIP_UNDERFLOW } check_gzip_header(...) { ... }`), which C++ does not allow: in C and C++ input a
+          // function, as the declarator says, its body or `;` ending the declaration (the converter writes the type's
+          // definition before it); kpp source keeps C++'s rule.
+          if (d.isFunction && !(flags & DF_Typedef) && dialect != Dialect::KppSource && (at(P::LBrace) || at(P::Semi)))
+          {
+            finishFunction(start, d.type, d, flags, templ, scope);
+            return true;
           }
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
