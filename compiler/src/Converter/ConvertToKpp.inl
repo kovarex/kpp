@@ -1354,16 +1354,28 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           total.add("implicit-dropped.txt entries of a converted file that found no mark");
   // Where a file is written: below its root's name (its key, by which its overrides are found), or
   // with --convert-base, at its root's path below that directory, so that the output mirrors the
-  // source tree (C:/Factorio/libraries/Lua/lapi.c as libraries/Lua/lapi.kpp).
+  // source tree (C:/Factorio/libraries/Lua/lapi.c as libraries/Lua/lapi.kpp). A root inside a
+  // directory given before it has its files keyed below that directory (relativeTo), so it names no
+  // path: re2's re2/bitstate.cc, given after libraries/re2 (harness.cmd: the directory for the
+  // headers, then the .cc files its sources.txt names), is in a directory named re2 too, and its
+  // path in place of the library's wrote util/util.h as libraries/re2/re2/util/util.kpp.
   std::map<std::string, std::string> rootPaths;
   if (!baseDir.empty())
   {
     std::error_code ec;
     std::filesystem::path base = std::filesystem::absolute(baseDir, ec).lexically_normal();
+    std::vector<std::filesystem::path> directories;
     for (const auto& root : roots)
     {
       std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
-      if (!std::filesystem::is_directory(r, ec))
+      if (std::any_of(directories.begin(), directories.end(), [&](const std::filesystem::path& d) {
+            std::filesystem::path inside = r.lexically_relative(d);
+            return !inside.empty() && inside.native()[0] != '.';
+          }))
+        continue;
+      if (std::filesystem::is_directory(r, ec))
+        directories.push_back(r);
+      else
         r = r.parent_path();
       std::filesystem::path rel = r.lexically_relative(base);
       if (!rel.empty() && rel.native()[0] != '.')

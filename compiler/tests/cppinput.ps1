@@ -15,8 +15,11 @@
 # config::arch before the platforms' merge, as convert.cmd does for a C library with an arm64.txt. A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
-# with --library-root LIB. A case with a NAME.expected-errors.txt is one the converter refuses: its conversion
-# fails, and its output has each line of that file (a part of an error message; `#` starts a comment line).
+# with --library-root LIB. A C++ case with a NAME.sources file is given its directory and then the files that file
+# names (paths below the directory, one to a line), with --convert-base the directory's parent, as harness.cmd
+# converts a C++ library: its directory for the headers, then the .cc files its sources.txt names. A case with a
+# NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of that
+# file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
@@ -56,6 +59,15 @@ foreach ($case in $cases)
       $rootsOption += @('--library-root', $used.Name, $used.FullName)
     }
   }
+  # (the files given after the directory, NAME.sources, written at their paths below the directory's parent)
+  $baseOption = @()
+  $sourceFiles = @()
+  $sources = Join-Path $PSScriptRoot "cppinput\$name.sources"
+  if (Test-Path $sources)
+  {
+    $baseOption = @('--convert-base', (Join-Path $work $name))
+    $sourceFiles = @(Get-Content $sources | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { Join-Path $in $_ })
+  }
   $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
   if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
   {
@@ -76,7 +88,7 @@ foreach ($case in $cases)
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
   }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
-  else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption --convert $out --ext .cpp,.hpp,.h $in 2>&1 | Out-String }
+  else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption @baseOption --convert $out --ext .cpp,.hpp,.h $in @sourceFiles 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
   if (Test-Path $expectedErrors)

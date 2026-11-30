@@ -1,0 +1,3 @@
+# The files given after the case's directory, as harness.cmd gives a C++ library's sources.txt.
+in/main.cpp
+util/text.cc
