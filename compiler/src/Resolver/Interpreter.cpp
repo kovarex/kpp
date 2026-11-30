@@ -1379,6 +1379,9 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth) -> Decl*
     case NodeKind::LRefType: return first({static_cast<LRefType*>(n)->referenced});
     case NodeKind::RRefType: return first({static_cast<RRefType*>(n)->referenced});
     case NodeKind::ConstType: return first({static_cast<ConstType*>(n)->inner});
+    // (a pack parameter's type a decltype gives, `decltype(bind(declval<Ps>()))... in`: the packs its expression names; until
+    // 2026-11-30 none, so `View views[] = {View(in)...}` had no length, "an array whose length is no constant")
+    case NodeKind::DecltypeType: return first({static_cast<DecltypeType*>(n)->expr});
     case NodeKind::ParenExpr: return first({static_cast<ParenExpr*>(n)->inner});
     case NodeKind::UnaryExpr: return first({static_cast<UnaryExpr*>(n)->operand});
     case NodeKind::MemberExpr:

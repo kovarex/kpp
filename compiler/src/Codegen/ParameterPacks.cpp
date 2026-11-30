@@ -103,6 +103,12 @@ auto codegen::Emitter::templatePacksOf(Decl* param) -> std::vector<Decl*>
     return packs;
   }
   collectPacks(global.typeOfDecl(param), packs, 0);
+  // A pattern whose declared type names no pack, a decltype its template's parameters decide (`ToString<Decay<Ps>>... in`
+  // with `template<class T> using ToString = decltype(bind(declval<T>()))`): the packs its written type names, which the
+  // walk expands (packsNamedIn). Until 2026-11-30 none, "a pack expansion outside an instantiation" (Unreal's
+  // FPaths::CombineImpl).
+  if (packs.empty() && currentArgs && param && param->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(param)->isPack)
+    packs = global.packsNamedIn(static_cast<ParamDecl*>(param)->type, *currentArgs);
   return packs;
 }
 

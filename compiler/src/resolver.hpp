@@ -723,6 +723,10 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
+  // The template parameter packs a written type names that args bind to packs, as the walk finds those a pack parameter's
+  // pattern expands (packsNamedIn): `ToString<Decay<Ps>>... in` names Ps, where its declared type, a decltype its template's
+  // parameters decide, names none.
+  std::vector<Decl*> packsNamedIn(Node* written, const TemplateArgs& args);
   // The template argument arg written in context for parameter param under args, as an instantiation takes it: a type, or a
   // constant's value type (`&call<&Obj::weight>`: the member pointer's value, functionValue).
   const Ty* templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args);

@@ -1792,6 +1792,14 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
   return s ? impl->declaredTypeOf(d, s, 0) : nullptr;
 }
 
+std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
+{
+  std::vector<Decl*> packs;
+  Subst s = toSubst(args);
+  impl->packsNamedIn(written, s, packs);
+  return packs;
+}
+
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
 {
   if (args.empty())
