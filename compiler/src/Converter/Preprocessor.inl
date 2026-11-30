@@ -776,7 +776,7 @@
     {"next", "std::next"}, {"prev", "std::prev"}, {"next_permutation", "std::nextPermutation"},
     {"for_each", "std::forEach"}, {"find_if_not", "std::findIfNot"}, {"copy_if", "std::copyIf"}, {"replace_if", "std::replaceIf"},
     {"binary_search", "std::binarySearch"}, {"equal_range", "std::equalRange"}, {"is_sorted_until", "std::isSortedUntil"},
-    {"generate", "std::generate"},
+    {"generate", "std::generate"}, {"search", "std::search"}, {"find_end", "std::findEnd"},
     {"nth_element", "std::nthElement"}, {"rotate", "std::rotate"},
     {"set_difference", "std::setDifference"}, {"set_intersection", "std::setIntersection"},
     {"destroy", "std::destroy"}, {"uninitialized_default_construct", "std::uninitializedDefaultConstruct"},
@@ -798,6 +798,7 @@
     {"promise", "std::Promise"}, {"future_status", "std::FutureStatus"}, {"launch", "std::Launch"},
     {"this_thread", "std::thisThread"}, {"recursive_mutex", "std::RecursiveMutex"}, {"shared_mutex", "std::SharedMutex"},
     {"shared_lock", "std::SharedLock"}, {"cv_status", "std::CvStatus"}, {"defer_lock", "std::deferLock"}, {"try_to_lock", "std::tryToLock"},
+    {"once_flag", "std::OnceFlag"}, {"call_once", "std::callOnce"},
     {"adopt_lock", "std::adoptLock"}, {"defer_lock_t", "std::DeferLock"}, {"try_to_lock_t", "std::TryToLock"}, {"adopt_lock_t", "std::AdoptLock"},
     // type traits
     {"source_location", "std::CallerLocation"},
