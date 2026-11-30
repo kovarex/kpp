@@ -199,7 +199,6 @@
     }
     return open;
   }
-  bool opensBlockComment(std::string_view text) { return blockCommentOpenAfter(text, false); }
 
   // --- the preprocessor configuration ---
 
@@ -574,8 +573,12 @@
   // error where the build does not find it, where it does not compile alone or where a macro it depends on is not
   // as the build's flags leave it (context) and the file has no section of the header for the library's values there
   // (`with` lines: each context the library's files include it in, as system-macros.py finds them; SDL3's files define
-  // _GNU_SOURCE before any system header), and `__has_include(<H>)` is its answer (IfEval). The converter reads no
-  // system header itself.
+  // _GNU_SOURCE before any system header), and `__has_include(<H>)` is its answer (IfEval). The names the library's
+  // code calls are listed too: a function-like macro of one is written out at its uses, as C expands it there
+  // (systemFunctionMacros), as kpp's C import reads the header, whose declarations the code compiles against (glibc's
+  // fd_set has its member fds_bits there, with _GNU_SOURCE, and __fds_bits in a C build without it), but one whose C or
+  // POSIX header declares a function of the name too (`functions`), whose call is the function's (C11 7.1.4: glibc's
+  // isupper). The converter reads no system header itself.
   struct SystemHeaders
   {
     struct Context
@@ -583,12 +586,14 @@
       std::map<std::string, std::optional<std::string>> with; // the library's values it holds for (nullopt: #undef)
       MacroTable macros;                                     // what an #include of the header defines there
       std::set<std::string> optimization;                    // and the names it leaves undefined there
+      std::set<std::string> functions;                       // and its function-like macros that are functions too there
     };
     struct Header
     {
       MacroTable macros;                  // what an #include of it defines
       std::set<std::string> depends;      // the library's macros that change them: as context has them, or an error
       std::set<std::string> optimization; // the tested names it defines otherwise at -O0 than at -O2: left undefined
+      std::set<std::string> functions;    // its function-like macros whose names it declares a function of too
       std::vector<Context> contexts;      // where the library has made `depends` macros otherwise: their sections
     };
     std::map<std::string, Header> found;  // a header as an #include names it
@@ -599,13 +604,17 @@
     const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
   };
 
+  // A C library's system headers' function-like macros that its code may call (systemFunctionMacros), by name: their
+  // parameters and body.
+  using SystemMacros = std::map<std::string, std::pair<std::vector<std::string>, std::string>>;
+
   // The file's lines: `#include <H>` begins H's macros, `depends NAME ...` names the library's macros they depend
-  // on and `optimization NAME ...` the names they leave undefined, then clang's `#define NAME BODY` and
-  // `#define NAME(P) BODY` lines; `missing <H>` names a header the build does not find, `failing <H>` one it finds
-  // that does not compile alone; `//` begins a comment. A second `#include <H>` begins H's macros where the library
-  // has made some of its `depends` macros otherwise than the build's flags: `with #define NAME BODY` and `with #undef
-  // NAME` lines, the library's values there, first, then its `optimization` and #define lines. Empty on an error,
-  // which `error` says.
+  // on, `optimization NAME ...` the names they leave undefined and `functions NAME ...` its function-like macros that
+  // are functions too, then clang's `#define NAME BODY` and `#define NAME(P) BODY` lines; `missing <H>` names a header
+  // the build does not find, `failing <H>` one it finds that does not compile alone; `//` begins a comment. A second
+  // `#include <H>` begins H's macros where the library has made some of its `depends` macros otherwise than the
+  // build's flags: `with #define NAME BODY` and `with #undef NAME` lines, the library's values there, first, then its
+  // `optimization`, `functions` and #define lines. Empty on an error, which `error` says.
   SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
   {
     SystemHeaders out;
@@ -707,7 +716,7 @@
       if (with)
       {
         std::string name, entry;
-        if (!context || !context->macros.empty() || !context->optimization.empty())
+        if (!context || !context->macros.empty() || !context->optimization.empty() || !context->functions.empty())
         {
           error = "line " + std::to_string(number) + ": a `with` line not after a second #include of a header: " + line;
           return {};
@@ -723,13 +732,18 @@
         }
         continue;
       }
-      bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0;
-      if ((depends || optimization) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
+      bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0,
+           functions = line.rfind("functions ", 0) == 0;
+      if ((depends || optimization || functions) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
       {
         for (size_t a = line.find(' '); (a = line.find_first_not_of(' ', a)) != std::string::npos;)
         {
           size_t b = std::min(line.find(' ', a), line.size());
-          (depends ? section->depends : context ? context->optimization : section->optimization).insert(line.substr(a, b - a));
+          (depends        ? section->depends
+           : functions    ? (context ? context->functions : section->functions)
+           : context      ? context->optimization
+                          : section->optimization)
+            .insert(line.substr(a, b - a));
           if (optimization)
             out.optimization.insert(line.substr(a, b - a));
           a = b;
@@ -739,8 +753,8 @@
       if (line.rfind("#define ", 0) != 0 || !section)
       {
         error = "line " + std::to_string(number) +
-                (section ? ": neither #include, depends or optimization (before the header's #defines), #define, missing nor failing: "
-                         : ": a #define, depends or optimization before any #include: ") +
+                (section ? ": neither #include, depends, optimization or functions (before the header's #defines), #define, missing nor failing: "
+                         : ": a #define, depends, optimization or functions before any #include: ") +
                 line;
         return {};
       }

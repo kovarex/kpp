@@ -876,10 +876,13 @@
               }
             }
             const LocalMacro* inner = localMacroAt(name, useOffset); // the definition in force where the outer macro is used
-            if (inner && j < result.size() && result[j] == '(')
+            size_t open = j; // (`NAME (`, as C has it too: glibc's `__FD_SET (fd, fdsetp)`)
+            while (open < result.size() && (result[open] == ' ' || result[open] == '\t'))
+              ++open;
+            if (inner && open < result.size() && result[open] == '(')
             {
               // Parse arguments from the text.
-              size_t k = j + 1;
+              size_t k = open + 1;
               int depth = 0;
               std::vector<std::string> innerArgs;
               size_t argStart = k;
@@ -3542,7 +3545,9 @@
                 for (auto [a0, a1] : args)
                   use.args.push_back(a1 > a0 ? std::pair(toks[a0].offset, endOffset(a1 - 1)) : std::pair(toks[a0].offset, toks[a0].offset));
                 localMacroUses.push_back(std::move(use));
-                counts.add(lm->from == 0 && lm->to == UINT32_MAX && headerMacros && headerMacros->count(std::string(spelling(i))) ? "C header macro expanded" : "local macro expanded");
+                counts.add(lm->system ? "C system header macro expanded"
+                           : lm->from == 0 && lm->to == UINT32_MAX && headerMacros && headerMacros->count(std::string(spelling(i))) ? "C header macro expanded"
+                                                                                                                                       : "local macro expanded");
                 ++i; // on to the arguments: run() expands the use
                 continue;
               }

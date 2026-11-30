@@ -4,7 +4,12 @@
 # compiler/src/Converter/PreprocessorConfiguration.inl; docs/path-to-factorio.md, "Converting the C libraries"):
 # for each system header the library's files include or ask about (__has_include), the macros an #include of it
 # defines, as clang's -dM of the header alone with the library's flags prints them, for the names the library's
-# #if lines test and its #define lines use (and the names those macros' bodies use); the library's own macros that
+# #if lines test, its #define lines use and its code calls (and the names those macros' bodies use), its function-like
+# macros as kpp's C import reads the header (the converter writes them out where the code calls them, as C expands them,
+# and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
+# there, with _GNU_SOURCE, and ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that
+# the two have otherwise is an error); a C or POSIX header's function-like macros whose names it declares a function of
+# too (`functions NAME ...`: the converter keeps a call of one the function's, C11 7.1.4); the library's own macros that
 # change them, which the header's #if lines test (`depends NAME ...`: each of the library's #defines of the name
 # before the header, and of the names its body uses, makes the -dM of the two differ from the converter's
 # reading, the library's macro and then the header's); the headers the build does not find (`missing <H>`), and
@@ -93,12 +98,29 @@ files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
 include = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 has_include = re.compile(r'__has_include\s*\(\s*([<"])([^>"]+)[>"]\s*\)')
 identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-headers, names, own = set(), set(), {}
+headers, names, own, called = set(), set(), {}, set()
+
+
+def kpp_own(name):
+    # A name kpp has its own of, which the converter writes as kpp's and never out from a system header (SourceConfiguration.inl's
+    # systemFunctionMacros has the same ones): assert, va_arg, offsetof, alloca, the math classification, and the SSE
+    # operations clang's intrinsics headers have as macros (_mm_shuffle_ps, _MM_SHUFFLE), which kpp's code generator builds.
+    return name in {"assert", "va_start", "va_end", "va_arg", "va_copy", "__va_copy", "offsetof", "alloca", "fpclassify", "signbit",
+                    "isnan", "isinf", "isfinite", "isnormal"} or name.startswith(("_mm_", "_MM_"))
+
+
 for path in files:
     with open(path, encoding="latin-1") as f:
         text = f.read()
     # a directive's continuation lines joined, each comment a space, as C's translation phases leave them
     text = text.replace("\\\r\n", " ").replace("\\\n", " ")
+    # the names its code calls (`NAME (` outside directives, comments and literals): a system header's function-like
+    # macro of one is written out at its uses by the converter, as C expands it there (SystemHeaders), but where the
+    # header declares a function of the name too (`functions`), which the call is
+    code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+                  lambda m: "\n" * m.group(0).count("\n") if m.group(0)[0] == "/" else " ", text, flags=re.S)
+    code = re.sub(r"^[ \t]*#[^\n]*", "", code, flags=re.M)
+    called.update(m.group(1) for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", code))
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
     here = os.path.dirname(path)
@@ -131,6 +153,7 @@ for path in files:
             definition = re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?(.*)", rest)
             rest = definition.group(2) if definition else ""
         names.update(n for n in identifier.findall(rest) if n != "defined")
+names |= {n for n in called if not kpp_own(n)}
 
 # A header both spelled "H" and <H>, which the library's directories do not have, is one: clang looks for "H" where <H>
 # is found once the includer's directory and the library's do not have it (SDL3's libm/s_isnan.c's "math.h" and
@@ -160,38 +183,90 @@ else:
 define = re.compile(r"#define ([A-Za-z_][A-Za-z0-9_]*)(\([^)]*\))?(?: (.*))?$")
 marker = re.compile(r'^#(?:line)? *[0-9]+ +"((?:[^"\\]|\\.)*)"', re.M)
 
+# The headers as kpp's C import reads them, once for the whole program (CImport.cpp's importIncludeArgs): clang's C for
+# the target from its sysroot, unoptimized, with _GNU_SOURCE on Linux (glibc as g++ and clang++ read it, for the game's
+# C++), and none of the library's flags. The converted library compiles against the import's declarations, so a
+# function-like macro the converter writes out where the code calls it is the import's: glibc's __FDS_BITS(set) is
+# ((set)->fds_bits) there, its fd_set's member, but ((set)->__fds_bits) in the library's C build without _GNU_SOURCE.
+importClang = [args.clang or stamp[1].strip()]
+importFlags = ([] if cl else [f for f in flags if f.startswith(("--target=", "--sysroot="))]) + ["-x", "c", "-w"]
+# (and the library's include directories, where a system header finds its own: SDL3's xf86drm.h its drm.h in libdrm's,
+# `-I=/usr/include/libdrm`, which the program's import is given too)
+importFlags += ["-I" + f[2:] if f.startswith("/I") else f for f in flags if f.startswith(("-I", "/I"))]
+if args.platform == "linux":
+    importFlags.append("-D_GNU_SOURCE")
 
-def run(text, more, unoptimized=False):
-    # (unoptimized: as a debug build compiles the library, -O0 or /Od after the flags, CLibraryBuild.cpp's libraryFlags)
+
+def run(text, more, view="release"):
+    # (view: "release", as flags.txt's release build compiles the library; "debug", as a debug build does, -O0 or /Od
+    # after the flags, CLibraryBuild.cpp's libraryFlags; "import", as kpp's C import reads the headers, in clang's
+    # own mode, whose `more` is -E -dM or -fsyntax-only)
     with tempfile.TemporaryDirectory() as directory:
         source = os.path.join(directory, "h.c")
         with open(source, "w") as f:
             f.write(text)
-        used = flags + [unoptimizedFlag] if unoptimized else flags
-        return subprocess.run(clang + used + more + [source], capture_output=True, text=True, errors="replace")
+        command = importClang + importFlags if view == "import" else clang + flags + ([unoptimizedFlag] if view == "debug" else [])
+        return subprocess.run(command + more + [source], capture_output=True, text=True, errors="replace")
 
 
-def macros(text, unoptimized=False, cache={}):
+def macros(text, view="release", cache={}):
     # the -dM of a file of `text`: name -> its #define line; None when the header is not found, and the first
     # error's line when it is found but does not compile alone (altivec.h's `#error "AltiVec support not
     # enabled"` off PowerPC), which the file names in a comment: the converter knows nothing of it then.
-    if (text, unoptimized) in cache:
-        return cache[(text, unoptimized)]
-    result = run(text, preprocess + dump, unoptimized)
+    if (text, view) in cache:
+        return cache[(text, view)]
+    result = run(text, ["-E", "-dM"] if view == "import" else preprocess + dump, view)
     if result.returncode != 0:
         errors = [l for l in result.stderr.splitlines() if re.search(r"\berror\b", l)]
         if errors and re.search(r"file not found|cannot open (source|include) file", errors[0], re.IGNORECASE) and "h.c" in errors[0]:
-            cache[(text, unoptimized)] = None
+            cache[(text, view)] = None
         else:
-            cache[(text, unoptimized)] = re.sub(r"^.*?(fatal )?error: ", "", errors[0] if errors else result.stderr.strip())
-        return cache[(text, unoptimized)]
+            cache[(text, view)] = re.sub(r"^.*?(fatal )?error: ", "", errors[0] if errors else result.stderr.strip())
+        return cache[(text, view)]
     out = {}
     for line in result.stdout.splitlines():
         m = define.match(line.rstrip())
         if m:
             out[m.group(1)] = line.rstrip()
-    cache[(text, unoptimized)] = out
+    cache[(text, view)] = out
     return out
+
+
+# The headers of C11 and POSIX.1-2017, whose function a function-like macro of the same name may stand for (C11 7.1.4,
+# POSIX's 2.1.1, "Use of Functions"): its call is the function's then too. Other headers promise nothing of the sort (a
+# debugging allocator's `#define my_malloc(n) my_malloc_at(n, __FILE__, __LINE__)` beside its my_malloc), nor does
+# setjmp.h of its setjmp (C11 7.13.1.1: glibc's macro is _setjmp, which saves no signal mask, unlike its function).
+standard_headers = set("""assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h signal.h
+    stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdint.h stdio.h stdlib.h stdnoreturn.h string.h tgmath.h threads.h time.h
+    uchar.h wchar.h wctype.h aio.h arpa/inet.h cpio.h dirent.h dlfcn.h fcntl.h fmtmsg.h fnmatch.h ftw.h glob.h grp.h iconv.h
+    langinfo.h libgen.h monetary.h mqueue.h ndbm.h net/if.h netdb.h netinet/in.h netinet/tcp.h nl_types.h poll.h pthread.h pwd.h
+    regex.h sched.h search.h semaphore.h spawn.h strings.h stropts.h sys/ipc.h sys/mman.h sys/msg.h sys/resource.h sys/select.h
+    sys/sem.h sys/shm.h sys/socket.h sys/stat.h sys/statvfs.h sys/time.h sys/times.h sys/types.h sys/uio.h sys/un.h sys/utsname.h
+    sys/wait.h syslog.h tar.h termios.h trace.h ulimit.h unistd.h utime.h utmpx.h wordexp.h""".split())
+
+
+def functions_of(spelled, section, first=""):
+    # the function-like macros of a C or POSIX header's section (standard_headers) whose names it declares a function of
+    # too, as `&(NAME)` (the name with no `(` after it: no macro's use) compiles after the #include, in the library's
+    # build (`first`: its values before the header, a context's) and in kpp's C import, which declares the function the
+    # converted call calls: a call of one may be the function's (C11 7.1.4), and the converter keeps it a call (glibc's
+    # isupper, whose macro reads __ctype_b_loc's table).
+    if spelled[1:-1] not in standard_headers:
+        return []
+    candidates = sorted(n for n, line in section.items() if define.match(line).group(2) and not kpp_own(n) and n != "setjmp")
+    if not candidates:
+        return []
+    found = set(candidates)
+    for view, text in (("release", first + "#include %s\n" % spelled), ("import", "#include %s\n" % spelled)):
+        line = text.count("\n") + 1
+        text += "".join("void *kpp_function_%d = (void *)&(%s);\n" % (k, n) for k, n in enumerate(candidates))
+        result = run(text, ["/Zs", "/clang:-ferror-limit=0"] if cl and view != "import" else ["-fsyntax-only", "-ferror-limit=0"], view)
+        failed = {int(m.group(1) or m.group(2)) for m in re.finditer(r"h\.c(?::(\d+):\d+|\((\d+),\d+\)): (?:fatal )?error", result.stderr)}
+        if any(not line <= f < line + len(candidates) for f in failed) or (result.returncode != 0 and not failed):
+            sys.exit("system-macros.py: %s's function test does not compile%s: %s" % (
+                     spelled, " as kpp's C import reads it" if view == "import" else "", result.stderr.strip()[:500]))
+        found &= {n for k, n in enumerate(candidates) if line + k not in failed}
+    return sorted(found)
 
 
 def read_files(text):
@@ -212,8 +287,8 @@ def tested(path, cache={}):
     return cache[path]
 
 
-predefined, unoptimizedPredefined = macros(""), macros("", True)
-for p in (predefined, unoptimizedPredefined):
+predefined, unoptimizedPredefined, importPredefined = macros(""), macros("", "debug"), macros("", "import")
+for p in (predefined, unoptimizedPredefined, importPredefined):
     if not isinstance(p, dict):
         sys.exit("system-macros.py: clang fails on an empty file: %s" % p)
 
@@ -280,7 +355,51 @@ def depends(spelled, section, ignored):
     return out
 
 
-sections, missing, failing, dependencies, optimization = {}, [], {}, {}, {}
+importDifferences = []  # where kpp's C import and the build differ in what the converter writes out
+
+
+def as_imported(spelled, section, found, otherwise, context=""):
+    # A section as the converter writes its function-like macros out: each as kpp's C import has it (the converted code
+    # compiles against the import's declarations), with those its body uses, as the import has them too, and the
+    # object-like macros its body uses, which the converter writes out in it as the section has them, or leaves to the
+    # import: each must be the import's and the build's alike (`found`, the build's -dM after the header). One that the
+    # import has otherwise, or that the build does not define, is an error (importDifferences); kpp's own names and those
+    # optimization changes (`otherwise`), which the converter does not write out, are left as the build has them.
+    imported = macros("#include %s\n" % spelled, "import")
+    if not isinstance(imported, dict):
+        importDifferences.append("kpp's C import does not read %s%s: %s" % (spelled, context, imported or "not found"))
+        return section
+    out, seen = dict(section), set()
+    todo = sorted((n for n, line in section.items() if define.match(line).group(2) and not kpp_own(n)), reverse=True)
+    while todo:
+        n = todo.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        line, built = imported.get(n), found.get(n)
+        m = define.match(line) if line else None
+        if not m or not m.group(2) or not built or not define.match(built).group(2):
+            importDifferences.append("%s%s: %s, which the converter writes out, is %s in the build, %s in kpp's C import" % (
+                                     spelled, context, n, built or "undefined", line or "undefined"))
+            continue
+        out[n] = line
+        parameters = set(identifier.findall(m.group(2)))
+        for u in identifier.findall(re.sub(r'"(\\.|[^"\\])*"', " ", m.group(3) or "")):
+            if u in parameters or u in seen or u in otherwise or kpp_own(u):
+                continue
+            if u in imported and define.match(imported[u]).group(2):
+                todo.append(u)
+                continue
+            if found.get(u) != imported.get(u):
+                importDifferences.append("%s%s: %s, which %s uses, is %s in the build, %s in kpp's C import" % (
+                                         spelled, context, u, n, found.get(u) or "undefined", imported.get(u) or "undefined"))
+                seen.add(u)
+            elif u in imported and imported[u] != importPredefined.get(u):
+                out[u] = imported[u]
+    return out
+
+
+sections, missing, failing, dependencies, optimization, functions = {}, [], {}, {}, {}, {}
 for quote, header in sorted(headers, key=lambda h: h[1]):
     spelled = ("<%s>" if quote == "<" else '"%s"') % header
     found = macros("#include %s\n" % spelled)
@@ -291,10 +410,12 @@ for quote, header in sorted(headers, key=lambda h: h[1]):
         failing[spelled] = found
         continue
     # (the names a debug build's -O0 gives otherwise: left undefined, as the conversion is one for every configuration)
-    section, unoptimized = kept_of(found), macros("#include %s\n" % spelled, True)
+    section, unoptimized = kept_of(found), macros("#include %s\n" % spelled, "debug")
     unoptimized = kept_of(unoptimized, unoptimizedPredefined) if isinstance(unoptimized, dict) else {}
     optimization[spelled] = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
-    sections[spelled] = [section[n] for n in sorted(section) if n not in optimization[spelled]]
+    written = as_imported(spelled, {n: line for n, line in section.items() if n not in optimization[spelled]}, found, optimization[spelled])
+    sections[spelled] = [written[n] for n in sorted(written)]
+    functions[spelled] = functions_of(spelled, written)
     dependencies[spelled] = depends(spelled, section, set(optimization[spelled]))
 
 # The library's #include lines of its system headers, as its C build reads them: clang's -E -dI -dD of each of its .c
@@ -331,7 +452,7 @@ base_sections = {}
 for spelled in sections:
     found = macros("#include %s\n" % spelled)
     base_sections[spelled] = {n: line for n, line in kept_of(found).items() if n not in optimization[spelled]}
-context_sections = {}
+context_sections, context_written, context_functions = {}, {}, {}
 
 
 def section_in(spelled, context):
@@ -341,12 +462,15 @@ def section_in(spelled, context):
     if (spelled, context) not in context_sections:
         first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
         before, after = macros(first), macros(first + "#include %s\n" % spelled)
-        unoptimizedBefore, unoptimized = macros(first, True), macros(first + "#include %s\n" % spelled, True)
+        unoptimizedBefore, unoptimized = macros(first, "debug"), macros(first + "#include %s\n" % spelled, "debug")
         if not all(isinstance(x, dict) for x in (before, after, unoptimizedBefore, unoptimized)):
             sys.exit("system-macros.py: %s does not compile after the library's %s" % (spelled, first.replace("\n", "; ")))
         section, unoptimized = kept_of(after, before), kept_of(unoptimized, unoptimizedBefore)
         otherwise = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
         context_sections[(spelled, context)] = ({n: line for n, line in section.items() if n not in otherwise}, otherwise)
+        context_written[(spelled, context)] = as_imported(spelled, context_sections[(spelled, context)][0], after, otherwise,
+                                                          " where the library has " + first.strip().replace("\n", "; "))
+        context_functions[(spelled, context)] = functions_of(spelled, context_written[(spelled, context)], first)
     return context_sections[(spelled, context)]
 
 
@@ -418,9 +542,14 @@ if differences:
               if context else "", built or name + " undefined", line))
     sys.exit("system-macros.py: %d macros of system headers differ from the build's at the library's #include lines: no file written"
              % len(differences))
-variants = {spelled: [(context,) + tuple(reversed(section_in(spelled, context)))
+variants = {spelled: [(context, section_in(spelled, context)[1], context_written[(spelled, context)])
                       for context in sorted(found_contexts, key=lambda c: [(n, v or "") for n, v in c])]
             for spelled, found_contexts in contexts.items()}
+if importDifferences:
+    for difference in importDifferences:
+        print("system-macros.py: " + difference)
+    sys.exit("system-macros.py: %d macros the converter writes out differ between the build and kpp's C import: no file written"
+             % len(importDifferences))
 
 out = args.out or os.path.join(config, "system-macros-" + args.platform + ("-arm64" if args.arm64 else "") + ".txt")
 with open(out, "w", newline="\n") as f:
@@ -428,13 +557,16 @@ with open(out, "w", newline="\n") as f:
             % (args.name, args.platform + (" arm64" if args.arm64 else "")))
     f.write("// (`python system-macros.py %s %s%s`, clang's -dM of each header alone with the library's flags), for the\n"
             % (args.name, args.platform, " --arm64" if args.arm64 else ""))
-    f.write("// names the library's #if lines test and its #define lines use. kpp's converter reads it (SystemHeaders).\n")
+    f.write("// names the library's #if lines test, its #define lines use and its code calls. kpp's converter reads it\n")
+    f.write("// (SystemHeaders).\n")
     for spelled in sorted(sections, key=lambda s: s[1:-1]):
         f.write("#include %s\n" % spelled)
         if dependencies[spelled]:
             f.write("depends %s\n" % " ".join(dependencies[spelled]))
         if optimization[spelled]:
             f.write("optimization %s\n" % " ".join(optimization[spelled]))
+        if functions[spelled]:
+            f.write("functions %s\n" % " ".join(functions[spelled]))
         for line in sections[spelled]:
             f.write(line + "\n")
         for context, otherwise, kept in variants.get(spelled, []):
@@ -443,6 +575,8 @@ with open(out, "w", newline="\n") as f:
                 f.write("with #define %s\n" % v if v is not None else "with #undef %s\n" % n)
             if otherwise:
                 f.write("optimization %s\n" % " ".join(otherwise))
+            if context_functions[(spelled, context)]:
+                f.write("functions %s\n" % " ".join(context_functions[(spelled, context)]))
             for name in sorted(kept):
                 f.write(kept[name] + "\n")
     for spelled in sorted(missing, key=lambda s: s[1:-1]):

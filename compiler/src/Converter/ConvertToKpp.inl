@@ -977,6 +977,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       visit(provider);
     return out;
   };
+  // C: the system headers' function-like macros an input reaches (systemFunctionMacros), each input's once.
+  std::map<size_t, SystemMacros> systemMacrosOfInput;
+  auto systemMacrosOf = [&](size_t k) -> const SystemMacros&
+  {
+    auto [at, added] = systemMacrosOfInput.try_emplace(k);
+    if (added && configuration)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path))
+        at->second = configuration->impl->systemMacros(*p);
+    return at->second;
+  };
   // The value macros an input sees, as visibleObjectMacros gives the string and name ones.
   auto visibleValueMacros = [&](size_t k)
   {
@@ -1575,6 +1585,33 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && configuration && configuration->impl->systemHeaders())
         for (const auto& [name, body] : configuration->impl->cSystemStrings)
           fc.objectMacros.emplace(name, body);
+      // C: the system headers' function-like macros the file reaches, written out where it calls them (systemFunctionMacros),
+      // and a header the ones of the files that include it, as it holds in their macros. Two includers' otherwise is an
+      // error: the header is converted once.
+      if (in.c && configuration && configuration->impl->systemHeaders())
+      {
+        fc.systemMacros = systemMacrosOf(ip->second);
+        if (fc.isHeader())
+        {
+          std::map<std::string, size_t> from; // (the includer that gave each)
+          for (size_t k = 0; k < inputs.size(); ++k)
+            if (k != ip->second && std::find(includedInputs[k].begin(), includedInputs[k].end(), ip->second) != includedInputs[k].end())
+              for (const auto& [name, macro] : systemMacrosOf(k))
+              {
+                auto [at, added] = fc.systemMacros.emplace(name, macro);
+                if (added)
+                  from[name] = k;
+                else if (at->second != macro && from.count(name))
+                {
+                  fprintf(stderr, "error: %s: the system macro %s is otherwise in %s and in %s, which include it\n",
+                          relativeTo(in.path, roots).c_str(), name.c_str(), relativeTo(inputs[from[name]].path, roots).c_str(),
+                          relativeTo(inputs[k].path, roots).c_str());
+                  ++convertErrors;
+                  from.erase(name);
+                }
+              }
+        }
+      }
       fc.siblingIncludes = &siblingIncludes[ip->second];
       fc.includedElsewhere = includedElsewhere[ip->second];
       for (const auto& [name, body] : headerObjects)

@@ -529,6 +529,7 @@
       std::vector<std::string> params;
       std::string body;
       uint32_t from = 0, to = UINT32_MAX; // the text where this definition holds: from its #define to an #undef or the next #define
+      bool system = false;                // (C: a system header's, systemMacros)
     };
     // The game's release_assert (Util/ReleaseAssert.hpp), `do { if (!(value)) F(__FILE__, __LINE__,
     // #value); } while (false)`: kpp's own release_assert statement, which takes the file, the line
@@ -826,6 +827,17 @@
           LocalMacro m;
           m.params = macro.first;
           m.body = replaced(name, macro.second);
+          localMacros[name].push_back(m);
+        }
+      // C: the system headers' function-like macros this file reaches, written out where it calls them, as C expands them
+      // there (systemMacros); the library's own of the name stands over one, and a later #define of the file's ends it.
+      for (const auto& [name, macro] : systemMacros)
+        if (!localMacros.count(name))
+        {
+          LocalMacro m;
+          m.params = macro.first;
+          m.body = macro.second;
+          m.system = true;
           localMacros[name].push_back(m);
         }
     }
@@ -1653,6 +1665,10 @@
     // headers expand-macros.txt in the overrides lists), expanded like this file's own: the imported
     // headers give kpp their functions and constants, not their macros.
     const std::map<std::string, std::pair<std::vector<std::string>, std::string>>* headerMacros = nullptr;
+    // C: the system headers' function-like macros the file reaches, a header's includers' too (systemFunctionMacros),
+    // which the conversion writes out where the code calls them, as C expands them there (OpenSSL's BIO_reset, glibc's
+    // FD_SET), before the converter's own writing of a name (FD_SET's Windows one, argumentMacros).
+    SystemMacros systemMacros;
     // The imported C headers' object-like macros that are another name (glad's glGenTextures is
     // glad_glGenTextures): a use is written as that name.
     const std::map<std::string, std::string>* headerAliases = nullptr;

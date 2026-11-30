@@ -68,14 +68,276 @@ static std::string pathKeyOf(const std::filesystem::path& p)
   return s;
 }
 
+// The system headers' function-like macros a C file reaches (those of its `defined` that a system header gave), as the
+// conversion writes them out where the code calls them, C expanding them there (OpenSSL's BIO_reset(b), `(int)BIO_ctrl(b,
+// BIO_CTRL_RESET,0,NULL)`; glibc's FD_SET, its fd_set's bits): not those whose header declares a function of the name
+// too, whose call is the function's (`functions`: C11 7.1.4, glibc's isupper), nor those kpp has itself, which the
+// conversion writes as it does without system headers (assert, va_start, offsetof, alloca, the math classification; the
+// SSE operations clang's intrinsics headers have as macros, _mm_shuffle_ps and _MM_SHUFFLE, which kpp's code generator
+// builds: sse_macros.hpp). system-macros.py leaves the same ones as the build has them.
+// In a body, an object-like system macro is written out too, as C expands it there, but for a plain constant (a number,
+// or another name for one: BIO_CTRL_RESET, which the C import declares) and one the conversion writes by name (NULL,
+// errno): glibc's __FD_ELT(d) is `((d) / (8 * (int) sizeof (__fd_mask)))`, its __NFDBITS written out. A string literal
+// is written out, as the conversion writes a system header's string macro at the library's own uses (cSystemStrings).
+static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<std::string>& functions)
+{
+  static const std::set<std::string> kppOwn = {"assert", "va_start", "va_end", "va_arg", "va_copy", "__va_copy", "offsetof", "alloca",
+                                               "fpclassify", "signbit", "isnan", "isinf", "isfinite", "isnormal"};
+  auto objectBody = [&](const std::string& name) -> const std::string*
+  {
+    auto entry = p.defined.find(name);
+    return entry != p.defined.end() && !isFunctionMacroEntry(entry->second) && p.systemDefined.count(name) ? &entry->second : nullptr;
+  };
+  // (a number, or a name of one: what the C import declares a constant of as it is)
+  std::function<bool(const std::string&, int)> plain = [&](const std::string& body, int depth)
+  {
+    size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
+    if (a == std::string::npos)
+      return false;
+    std::string text = body.substr(a, b + 1 - a);
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+      text = text.substr(1, text.size() - 2);
+    if (!text.empty() && (text[0] == '-' || text[0] == '+'))
+      text.erase(0, 1);
+    if (!text.empty() && (isdigit((unsigned char)text[0]) || (text[0] == '.' && text.size() > 1 && isdigit((unsigned char)text[1]))))
+      return text.find_first_not_of("0123456789abcdefABCDEFxX.+-uUlLpP") == std::string::npos;
+    if (text.empty() || !(isalpha((unsigned char)text[0]) || text[0] == '_') ||
+        std::find_if(text.begin(), text.end(), [](char c) { return !isIdentChar(c); }) != text.end())
+      return false;
+    const std::string* inner = depth < 16 ? objectBody(text) : nullptr;
+    return inner && *inner != text && plain(*inner, depth + 1);
+  };
+  // The body with the object-like system macros in it written out (not a parameter, nor a name `#` or `##` takes)
+  std::function<std::string(const std::string&, const std::vector<std::string>&, std::set<std::string>&)> writtenOut =
+    [&](const std::string& body, const std::vector<std::string>& params, std::set<std::string>& active)
+  {
+    std::string out;
+    for (size_t i = 0; i < body.size();)
+    {
+      if (body[i] == '"' || body[i] == '\'')
+      {
+        size_t end = i + 1;
+        while (end < body.size() && body[end] != body[i])
+          end += body[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, body.size());
+        out.append(body, i, end - i);
+        i = end;
+        continue;
+      }
+      if (!(isalpha((unsigned char)body[i]) || body[i] == '_') || (i > 0 && isIdentChar(body[i - 1])))
+      {
+        out += body[i++];
+        continue;
+      }
+      size_t end = i;
+      while (end < body.size() && isIdentChar(body[end]))
+        ++end;
+      std::string name = body.substr(i, end - i);
+      size_t before = body.find_last_not_of(" \t", i == 0 ? std::string::npos : i - 1), after = body.find_first_not_of(" \t", end);
+      bool operand = (before != std::string::npos && body[before] == '#') || (after != std::string::npos && body.compare(after, 2, "##") == 0);
+      const std::string* object = operand || active.count(name) || std::find(params.begin(), params.end(), name) != params.end() ||
+                                      knownMacros.count(name)
+                                    ? nullptr
+                                    : objectBody(name);
+      if (object && *object != name && !plain(*object, 0))
+      {
+        active.insert(name);
+        out += writtenOut(*object, {}, active);
+        active.erase(name);
+      }
+      else
+        out += name;
+      i = end;
+    }
+    return out;
+  };
+  SystemMacros out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || !isFunctionMacroEntry(entry->second) || functions.count(name) || kppOwn.count(name) ||
+        name.rfind("_mm_", 0) == 0 || name.rfind("_MM_", 0) == 0)
+      continue;
+    size_t mark = entry->second.find(functionMacroMark, 1);
+    if (mark == std::string::npos)
+      continue;
+    std::vector<std::string> params;
+    std::string list = entry->second.substr(1, mark - 1);
+    for (size_t start = 0; start <= list.size();)
+    {
+      size_t comma = std::min(list.find(',', start), list.size());
+      size_t a = list.find_first_not_of(" \t", start), b = list.find_last_not_of(" \t", comma == 0 ? 0 : comma - 1);
+      if (a != std::string::npos && a < comma && b != std::string::npos && b >= a)
+        params.push_back(list.substr(a, b + 1 - a));
+      start = comma + 1;
+    }
+    std::set<std::string> active = {name};
+    out[name] = {params, writtenOut(entry->second.substr(mark + 1), params, active)};
+  }
+  return out;
+}
+
+// A call of a system function-like macro (systemFunctionMacros) as C expands it: the arguments put in for the parameters
+// (their spellings where `#` stringizes or `##` pastes them, else expanded first), `##` pasting, then the result
+// rescanned for the others (not this one, nor one it is inside of).
+static std::string expandSystemMacroCall(const SystemMacros& macros, const std::string& name, const std::vector<std::string>& args,
+                                         std::set<std::string>& active);
+
+// The system function-like macros' calls in a text written out as C expands them.
+static std::string expandSystemMacroCalls(const SystemMacros& macros, const std::string& text, std::set<std::string>& active)
+{
+  std::string out;
+  for (size_t i = 0; i < text.size();)
+  {
+    if (text[i] == '"' || text[i] == '\'')
+    {
+      size_t end = i + 1;
+      while (end < text.size() && text[end] != text[i])
+        end += text[end] == '\\' ? 2 : 1;
+      end = std::min(end + 1, text.size());
+      out.append(text, i, end - i);
+      i = end;
+      continue;
+    }
+    if (!(isalpha((unsigned char)text[i]) || text[i] == '_') || (i > 0 && isIdentChar(text[i - 1])))
+    {
+      out += text[i++];
+      continue;
+    }
+    size_t end = i;
+    while (end < text.size() && isIdentChar(text[end]))
+      ++end;
+    std::string name = text.substr(i, end - i);
+    size_t open = text.find_first_not_of(" \t\r\n", end);
+    if (active.count(name) || !macros.count(name) || open == std::string::npos || text[open] != '(')
+    {
+      out += name;
+      i = end;
+      continue;
+    }
+    std::vector<std::string> args;
+    int depth = 0;
+    size_t from = open + 1, close = std::string::npos;
+    for (size_t k = open; k < text.size() && close == std::string::npos; ++k)
+    {
+      char c = text[k];
+      if (c == '"' || c == '\'')
+      {
+        for (++k; k < text.size() && text[k] != c; ++k)
+          k += text[k] == '\\';
+        continue;
+      }
+      if (c == '(' || c == '[' || c == '{')
+        ++depth;
+      else if (c == ')' || c == ']' || c == '}')
+      {
+        if (--depth == 0)
+        {
+          args.push_back(text.substr(from, k - from));
+          close = k;
+        }
+      }
+      else if (c == ',' && depth == 1)
+      {
+        args.push_back(text.substr(from, k - from));
+        from = k + 1;
+      }
+    }
+    if (close == std::string::npos)
+    {
+      out += name;
+      i = end;
+      continue;
+    }
+    for (std::string& a : args)
+    {
+      size_t f = a.find_first_not_of(" \t\r\n"), l = a.find_last_not_of(" \t\r\n");
+      a = f == std::string::npos ? std::string() : a.substr(f, l + 1 - f);
+    }
+    if (args.size() == 1 && args[0].empty() && macros.at(name).first.empty())
+      args.clear();
+    out += expandSystemMacroCall(macros, name, args, active);
+    i = close + 1;
+  }
+  return out;
+}
+
+static std::string expandSystemMacroCall(const SystemMacros& macros, const std::string& name, const std::vector<std::string>& args,
+                                         std::set<std::string>& active)
+{
+  const auto& [params, body] = macros.at(name);
+  bool variadic = !params.empty() && params.back() == "...";
+  auto argumentOf = [&](const std::string& word, bool spelled) -> std::optional<std::string>
+  {
+    std::string value;
+    if (variadic && word == "__VA_ARGS__")
+      for (size_t k = params.size() - 1; k < args.size(); ++k)
+        value += (k + 1 == params.size() ? "" : ",") + args[k];
+    else if (size_t k = size_t(std::find(params.begin(), params.end(), word) - params.begin()); k < params.size() && word != "...")
+      value = k < args.size() ? args[k] : std::string();
+    else
+      return std::nullopt;
+    return spelled ? value : expandSystemMacroCalls(macros, value, active);
+  };
+  std::string out;
+  for (size_t i = 0; i < body.size();)
+  {
+    if (body[i] == '"' || body[i] == '\'')
+    {
+      size_t end = i + 1;
+      while (end < body.size() && body[end] != body[i])
+        end += body[end] == '\\' ? 2 : 1;
+      end = std::min(end + 1, body.size());
+      out.append(body, i, end - i);
+      i = end;
+      continue;
+    }
+    bool stringized = body[i] == '#' && body.compare(i, 2, "##") != 0 && (i == 0 || body[i - 1] != '#');
+    size_t at = stringized ? body.find_first_not_of(" \t", i + 1) : i;
+    if (at == std::string::npos || !(isalpha((unsigned char)body[at]) || body[at] == '_') || (at > 0 && isIdentChar(body[at - 1]) && !stringized))
+    {
+      out += body[i++];
+      continue;
+    }
+    size_t end = at;
+    while (end < body.size() && isIdentChar(body[end]))
+      ++end;
+    std::string word = body.substr(at, end - at);
+    size_t before = out.find_last_not_of(" \t"), after = body.find_first_not_of(" \t", end);
+    bool pasted = (before != std::string::npos && before > 0 && out.compare(before - 1, 2, "##") == 0) ||
+                  (after != std::string::npos && body.compare(after, 2, "##") == 0);
+    std::optional<std::string> argument = argumentOf(word, stringized || pasted);
+    if (stringized && argument)
+      out += stringize(*argument);
+    else
+      out += stringized ? body.substr(i, end - i) : argument ? *argument : word;
+    i = end;
+  }
+  // `##`: the two sides joined
+  for (size_t paste; (paste = out.find("##")) != std::string::npos;)
+  {
+    size_t a = paste, b = paste + 2;
+    while (a > 0 && (out[a - 1] == ' ' || out[a - 1] == '\t'))
+      --a;
+    while (b < out.size() && (out[b] == ' ' || out[b] == '\t'))
+      ++b;
+    out.erase(a, b - a);
+  }
+  active.insert(name);
+  std::string expanded = expandSystemMacroCalls(macros, out, active);
+  active.erase(name);
+  return expanded;
+}
+
 // Takes out of a file's configured text, for the parse, what is no C++ to the parser and what the
 // conversion writes differently, recording each in `blanked` with its replacement (offsets stay):
 // the empty macros the converter drops (BEGIN_SUPPRESS_CONVERSIONS before a definition, FAR in a
 // cast; one used as a call with its arguments, FORMAT_ATTR(4, 5)), FORMAT_STRING( and its `)`
-// around a parameter, and
+// around a parameter, a C library's system macro that is a type where it is called (systemMacros: OpenSSL's
+// `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), and
 // MSVC's structured exception handling, `__try` (try) and `__except (filter)` (catch (...)), which
 // the parse reads as two blocks. Comments, literals and preprocessor lines are left alone.
-static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
+static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr)
 {
   std::string& t = p.configured;
   auto blank = [&](size_t from, size_t to, std::string replacement)
@@ -394,6 +656,75 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
       }
       end = open + 1;
     }
+    else if (systemMacros && call && systemMacros->count(name) && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+    {
+      // C: a system header's macro whose call is a type, `struct`, `union` or `enum` and a tag (OpenSSL's
+      // `STACK_OF(X509) *ca`): written so, its tag (or the call as one name) the type the parse reads there. A call
+      // that is a value is the conversion's, which writes it out as C expands it (FileConverter's LocalMacro).
+      size_t close = closing(open);
+      if (close != std::string::npos && t.find('\n', i) > close)
+      {
+        std::vector<std::string> args;
+        int depth = 0;
+        size_t from = open + 1;
+        for (size_t k = open; k <= close; ++k)
+        {
+          char ch = t[k];
+          if (ch == '"' || ch == '\'')
+          {
+            for (++k; k < close && t[k] != ch; ++k)
+              k += t[k] == '\\';
+            continue;
+          }
+          if (ch == '(' || ch == '[' || ch == '{')
+            ++depth;
+          else if ((ch == ')' || ch == ']' || ch == '}') && --depth == 0)
+            args.push_back(t.substr(from, k - from));
+          else if (ch == ',' && depth == 1)
+          {
+            args.push_back(t.substr(from, k - from));
+            from = k + 1;
+          }
+        }
+        for (std::string& a : args)
+        {
+          size_t f = a.find_first_not_of(" \t"), l = a.find_last_not_of(" \t");
+          a = f == std::string::npos ? std::string() : a.substr(f, l + 1 - f);
+        }
+        if (args.size() == 1 && args[0].empty() && systemMacros->at(name).first.empty())
+          args.clear();
+        std::set<std::string> active;
+        std::string expansion = expandSystemMacroCall(*systemMacros, name, args, active);
+        std::vector<std::string> words;
+        for (size_t w = 0; (w = expansion.find_first_not_of(" \t\r\n", w)) != std::string::npos;)
+        {
+          size_t e = expansion.find_first_of(" \t\r\n", w);
+          words.push_back(expansion.substr(w, e == std::string::npos ? std::string::npos : e - w));
+          w = e;
+        }
+        bool type = words.size() >= 2 && (words[words.size() - 2] == "struct" || words[words.size() - 2] == "union" || words[words.size() - 2] == "enum") &&
+                    (isalpha((unsigned char)words.back()[0]) || words.back()[0] == '_') &&
+                    std::all_of(words.back().begin(), words.back().end(), isIdentChar) &&
+                    std::all_of(words.begin(), words.end() - 2, [](const std::string& w) { return w == "const" || w == "volatile"; });
+        if (type)
+        {
+          std::string parsed = words.back();
+          if (parsed.size() > close + 1 - i)
+          {
+            parsed = t.substr(i, close + 1 - i);
+            for (char& ch : parsed)
+              if (!isIdentChar(ch))
+                ch = '_';
+          }
+          std::string written;
+          for (const std::string& w : words)
+            written += (written.empty() ? "" : " ") + w;
+          blank(i, close + 1, written);
+          t.replace(i, parsed.size(), parsed);
+          end = close + 1;
+        }
+      }
+    }
     else if (auto known = knownMacros.find(name); known != knownMacros.end() && known->second.empty())
     {
       // Called, it goes with its arguments (FORMAT_ATTR(4, 5), ZoneScopedNC("name", color)).
@@ -565,6 +896,9 @@ struct SourceConfiguration::Impl
   std::set<std::string> cKnownUndefined;           // undefined.txt: the #if names the library's C build leaves undefined
   std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C build finds them
   std::map<std::string, std::string> cSystemStrings; // and their string macros' literals (systemStringMacros)
+  std::set<std::string> cSystemFunctions;            // and their function-like macros that are functions too (SystemHeaders)
+  // The system headers' function-like macros a C file reaches, written out where its code calls them (systemFunctionMacros).
+  SystemMacros systemMacros(const Preprocessed& p) const { return systemHeaders() ? systemFunctionMacros(p, cSystemFunctions) : SystemMacros(); }
   const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;

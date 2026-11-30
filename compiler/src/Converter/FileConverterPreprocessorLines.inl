@@ -909,14 +909,15 @@
             continue;
           }
           // (and the POSIX headers the game's Linux code includes, imported by their paths; curl's connect.c's for
-          // Unix sockets, interface names and TCP's options too, Linux's own <linux/tcp.h> where curl_config.h has it)
+          // Unix sockets, interface names and TCP's options too, Linux's own <linux/tcp.h> where curl_config.h has it,
+          // and its select.c's <sys/select.h>, fd_set's and FD_SET's)
           static const std::set<std::string> sysHeaders = {"sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h", "unistd.h", "poll.h",
                                                            "sys/poll.h", "termios.h", "arpa/inet.h", "arpa/nameser.h", "resolv.h",
                                                            "netinet/in.h", "netdb.h", "ifaddrs.h", "sys/socket.h", "sys/wait.h", "sys/file.h",
                                                            "sys/inotify.h", "sys/param.h", "sys/resource.h", "dlfcn.h", "execinfo.h", "pwd.h",
                                                            "setjmp.h", "cpuid.h", "pthread.h", "backtrace.h", "utime.h", "sys/mman.h", "sys/time.h",
                                                            "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h",
-                                                           "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h"};
+                                                           "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h", "sys/select.h"};
           bool sysHeader = sysHeaders.count(header) != 0; // (zlib's gzguts.h: _S_IREAD for _wopen)
           if (cHeaders.count(lowered) || cLibrary || cInterface || sysHeader) // Windows' headers by any case (<Psapi.h>, <TlHelp32.h>)
           {

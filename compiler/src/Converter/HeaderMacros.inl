@@ -244,6 +244,12 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         impl->cSystem->context = &impl->cDefines;
         impl->cDefines["__has_include"] = "";
         impl->cSystemStrings = systemStringMacros(*impl->cSystem);
+        for (const auto& [header, found] : impl->cSystem->found)
+        {
+          impl->cSystemFunctions.insert(found.functions.begin(), found.functions.end());
+          for (const SystemHeaders::Context& context : found.contexts)
+            impl->cSystemFunctions.insert(context.functions.begin(), context.functions.end());
+        }
       }
     }
     impl->cLibraryBase = impl->cDefines;
@@ -574,7 +580,10 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   }
   for (auto& result : impl->results)
     if (result)
-      blankForParse(*result, cSources ? &impl->cMacros : nullptr);
+    {
+      SystemMacros systemMacros = impl->systemMacros(*result);
+      blankForParse(*result, cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros);
+    }
 }
 
 const std::map<std::string, std::string>& SourceConfiguration::cKeywordMacros() const { return impl->cMacros.keyword; }

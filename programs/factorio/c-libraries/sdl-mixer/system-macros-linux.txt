@@ -1,6 +1,7 @@
 // sdl-mixer's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
 // (`python system-macros.py sdl-mixer linux`, clang's -dM of each header alone with the library's flags), for the
-// names the library's #if lines test and its #define lines use. kpp's converter reads it (SystemHeaders).
+// names the library's #if lines test, its #define lines use and its code calls. kpp's converter reads it
+// (SystemHeaders).
 #include <alloca.h>
 #define __GLIBC__ 2
 #define alloca(size) __builtin_alloca (size)

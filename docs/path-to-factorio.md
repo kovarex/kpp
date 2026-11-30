@@ -2434,6 +2434,51 @@ rules come as the libraries need them; ogg needed three:
   15.1 and 14.1 s; where that name changes a macro the header defines, every header those files include after it is
   preprocessed again there, as C may skip the #include of that header in each: 13.5 and 14.0 s against 37.0 and
   36.7 s. The game's conversion time is to be measured on PRACOVNA.
+- A system header's function-like macros (2026-11-30). The converter wrote a call of one as it is, a name nothing
+  declares (kpp's C import brings a header's functions and constants, not its macros): curl's TLS code calls OpenSSL's
+  (BIO_reset, SSL_CTX_set_mode, sk_X509_num, OPENSSL_free, `STACK_OF(X509) *ca`), its multi.c glibc's FD_SET, which
+  took the converter's Windows writing (kppFdSet), its mime.c S_ISREG, and SDL3 glibc's INT64_C and UINT64_C and
+  Linux's EVIOCGMTSLOTS. Now:
+  - system-macros.py lists the names the library's code calls too (`NAME (` outside directives, comments and literals),
+    so a header's section has the function-like macros the code calls, and those their bodies use.
+  - the converter writes a call of one out as C expands it there, from the library's system-macros-PLATFORM.txt, each
+    platform's (stdint.h's UINT64_C pastes UL on Linux, ULL on Windows): the arguments put in, `#` and `##`, then the
+    result rescanned; the library's own macro of the name first, and a header has its includers' (two that differ are
+    an error: the header is converted once). An object-like system macro in a body is written out too, but for a plain
+    constant, a number or the name of one, which the C import declares and the code keeps by name (glibc's __FD_ELT(d)
+    is `((d) / (8 * (int) sizeof (__fd_mask)))`, and S_ISDIR keeps __S_IFMT, 0170000); a string literal is written out,
+    as the conversion writes a system header's string macro at the library's own uses. A call that is a type is that
+    type for the parse: `STACK_OF(X509) *chain`, a parameter's (a parse error) and a local's (a multiplication), is
+    `struct stack_st_X509 *chain`. Not written out: kpp's own names (assert, va_start, offsetof,
+    alloca, the math classification, and the SSE operations clang's intrinsics headers have as macros, _mm_shuffle_ps
+    and _MM_SHUFFLE, which kpp's code generator builds), and a C or POSIX header's macro of a function it declares
+    too, whose call stays the function's (`functions NAME ...` after the header: C11 7.1.4, POSIX's 2.1.1; glibc's
+    isdigit, whose macro reads its locale's table). Another header promises no such sameness (a debugging allocator's
+    `#define my_malloc(n) my_malloc_at(n, __FILE__, __LINE__)` beside its my_malloc), nor does setjmp.h of setjmp
+    (C11 7.13.1.1: glibc's macro is _setjmp, which saves no signal mask, unlike its function).
+  - a function-like macro is as kpp's C import reads the header, whose declarations the converted code compiles
+    against (importIncludeArgs: clang's C for the target, unoptimized, with _GNU_SOURCE on Linux; system-macros.py
+    gives it the library's include directories, where a system header finds its own, and none of its defines): glibc's
+    fd_set has its member fds_bits there and __fds_bits in curl's C build, and so has __FDS_BITS(set). An object-like
+    macro such a body uses must be the same in the two, as the converter writes it out as the section has it; one that
+    is not, or a function-like macro the build has not, is an error of the script, which writes no file then. curl's,
+    SDL3's and sdl-mixer's Linux files have none, and curl's differs from the build's in __FDS_BITS alone.
+  - a rescan finds a macro's call with spaces before its `(`, as C does (glibc's `__FD_SET (fd, fdsetp)`, SDL_gtk.h's
+    `(SDL_G_TYPE_CHECK_INSTANCE_CAST ((obj), ...))` in its GTK_MENU): it was left a name.
+  - <sys/select.h> is imported by its path (curl's select.c's): the conversion removed it, importing nothing.
+  Test: cppinput `c_system_function_macros/` (Windows and Linux, merged: UINT64_C on both, glibc's FD_ZERO, FD_SET and
+  FD_ISSET written out on Linux, and its S_ISDIR and S_ISREG, which keep __S_IFMT by name, isdigit the function's call,
+  STACK_OF a type for a parameter and a local); the previous converter leaves the calls as they are, which kpp
+  declares none of. The 134 cases pass. curl's Linux
+  conversion with its regenerated file checks in kpp with 8 errors, from 103 (90 in openssl.c, OpenSSL's macros and
+  what its STACK_OF left undeclared; 4 of the Windows FD_SET in multi.c; S_ISREG): 6 literal 0s as pointers and 2
+  unused locals, which convert.cmd's nullptr and unused passes do. One of them hides a _GNU_SOURCE difference to fix
+  before curl's swap: strerror.c's `0 != strerror_r(err, buf, max)` calls POSIX's strerror_r, an int, in curl's C
+  build, and the import declares GNU's, a char* (glibc's string.h under _GNU_SOURCE). The 16 C libraries'
+  conversions, sdl-mixer's (its regenerated file the same but its comment) and re2's, imgui's and open-vcdiff's 27 are
+  byte-identical. With their previous files, curl's differs in openssl.c and mime.c, at the macros that file had
+  already, and in its c-imports.kpp, which imports <sys/select.h>, and SDL3's in 27 files, each a macro written out
+  now: its file's (INT64_C, UINT64_C, EVIOCGMTSLOTS) or its own (SDL_gtk.h's casts, through the rescan).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -2471,7 +2516,8 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
   zlib, so the two builds differ only in minizip.
 - `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
   (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
-  build's flags.txt (2026-11-30, "A library's system headers" above).
+  build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls,
+  as kpp's C import reads the headers ("A system header's function-like macros" above).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C

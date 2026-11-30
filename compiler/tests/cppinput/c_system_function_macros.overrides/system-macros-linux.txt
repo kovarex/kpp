@@ -1,0 +1,30 @@
+// c_system_function_macros's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39), cut to what main.c asks, and stddef.h's STACK_OF,
+// which is OpenSSL's (main.c). sys/select.h's function-like macros are as kpp's C import reads the header, with
+// _GNU_SOURCE: its fd_set's member is fds_bits there, __fds_bits in the library's C build without it.
+#include <ctype.h>
+functions isdigit
+#define __isctype(c,type) ((*__ctype_b_loc ())[(int) (c)] & (unsigned short int) type)
+#define isdigit(c) __isctype((c), _ISdigit)
+#include <stddef.h>
+#define STACK_OF(type) struct stack_st_##type
+#include <stdint.h>
+#define UINT64_C(c) c ## UL
+#include <sys/select.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/stat.h>
+#define S_ISDIR(mode) __S_ISTYPE((mode), __S_IFDIR)
+#define S_ISREG(mode) __S_ISTYPE((mode), __S_IFREG)
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#define __S_ISTYPE(mode,mask) (((mode) & __S_IFMT) == (mask))
