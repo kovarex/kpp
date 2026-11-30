@@ -2,7 +2,9 @@
 // `vector.size()` to saveSpaceOptimizedSize, whose asserts want an unsigned input at least as wide
 // as FullType ("don't pre-cast the input value"). An int size is a count, never negative, that
 // widens to any FullType, so it is accepted as C++'s size_t is; every other input keeps the
-// asserts as written.
+// asserts as written. Its message is pieces, as the converted logAndAbortOrThrow takes them: the converter
+// rewrites the game's printf formats at their calls (FileConverterTokens.inl), not in this text, which it
+// appends as written.
 class [[members]] Serialiser
 {
 public:
@@ -15,8 +17,9 @@ public:
     static_assert(std::isUnsigned<InputType> || std::isSame<InputType, int>);
     static_assert(std::isSame<InputType, int> || sizeof(InputType) >= sizeof(FullType), "Corrupt space optimized saving detected (don't pre-cast the input value)");
     if (uint64_t(size) > uint64_t(std::Limits<FullType>::max()))
-      Logging::logAndAbortOrThrow("Serialiser.hpp", 47, LogLevel::Error, "Input value (%zu) is larger than the maximum (%zu) and can't be saved.",
-                                  size_t(size), size_t(std::Limits<FullType>::max()));
+      Logging::logAndAbortOrThrow("Serialiser.hpp", 47, LogLevel::Error, "Input value (", size_t(size),
+                                  ") is larger than the maximum (", size_t(std::Limits<FullType>::max()),
+                                  ") and can't be saved.");
     SerialiserHelper<Serialiser>::saveSpaceOptimized<ShortType, FullType>(*this, FullType(size));
   }
 };
