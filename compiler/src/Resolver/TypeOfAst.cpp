@@ -959,6 +959,29 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   if (name == "isTriviallyCopyConstructible") return one() ? endsTrivially(constructibleFromSelf(one(), false, TraitForm::Trivially)) : std::nullopt;
   if (name == "isTriviallyCopyAssignable") return one() ? assignableFromSelf(one(), false, TraitForm::Trivially) : std::nullopt;
   if (name == "isTriviallyDefaultConstructible") return one() ? endsTrivially(triviallyDefaultConstructible(one())) : std::nullopt;
+  // std::is_trivial_v ([class.prop] 2): trivially copyable, with a trivial default constructor. kpp keeps a class's implicit
+  // one beside its other constructors (design.md 29), so a class with only others is trivial, where C++ has it not; a
+  // reference member deletes it, so a class of one is not (C++20's eligible constructors, where clang's __is_trivial has
+  // it trivial). A reference and void are none.
+  if (name == "isTrivial")
+  {
+    if (!one() || one()->isReference())
+      return one() ? std::optional<bool>(false) : std::nullopt;
+    std::optional<bool> copyable = triviallyCopyable(one());
+    if (!copyable || !*copyable)
+      return copyable;
+    return triviallyDefaultConstructible(one());
+  }
+  if (name == "isStandardLayout") return one() ? standardLayout(one()) : std::nullopt;
+  // std::is_pod_v (deprecated in C++20 but there, [depr.meta.types]): trivial and standard layout. Unreal's TIsPODType asks
+  // it as `__is_pod(T)`, which the converter writes as std::isPod.
+  if (name == "isPod")
+  {
+    std::optional<bool> trivial = one() ? traitValue("isTrivial", {one()}) : std::nullopt;
+    if (!trivial || !*trivial)
+      return trivial;
+    return standardLayout(one());
+  }
   if (name == "isSame") return a.size() == 2 && a[0] == a[1];
   if (name == "isBaseOf") return a.size() == 2 && derivesFrom(a[1], a[0]);
   if (name == "isConvertible")
@@ -1105,7 +1128,8 @@ auto GlobalScope::Impl::isBoolTraitName(uint32_t symbol) -> bool
          n == "isTriviallyMoveConstructible" || n == "isMoveAssignable" || n == "isCopyAssignable" || n == "isNothrowMoveAssignable" ||
          n == "isTriviallyMoveAssignable" || n == "isMemberPointer" || n == "isMemberFunctionPointer" || n == "isMemberObjectPointer" ||
          n == "isInvocable" || n == "isInvocableR" || n == "isLvalueReference" || n == "isRvalueReference" || n == "isVolatile" ||
-         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate";
+         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate" ||
+         n == "isTrivial" || n == "isStandardLayout" || n == "isPod";
 }
 
 auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
@@ -2252,6 +2276,150 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
     if (!r || !*r)
       return r;
   }
+  return true;
+}
+
+auto GlobalScope::Impl::standardLayout(const Ty* t, int depth) -> std::optional<bool>
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (t->isReference())
+    return false;
+  TrivialSubject s = trivialSubject(t); // (through arrays and cv-qualifiers)
+  if (!s.cls)
+    return s.answer; // a scalar, a pointer, an enumeration, a closure without captures; void and a function are none
+  ClassDecl* def = classDefinition(s.cls);
+  if (!def)
+    return std::nullopt;
+  // The data members class c declares itself, each with its access: an anonymous union or struct is one, of its type
+  // (a typed union's tag and the anonymous union of its alternatives are its own).
+  struct Member
+  {
+    Decl* decl;
+    const Ty* type;
+    Access access;
+  };
+  auto dataOf = [&](const Ty* cls, ClassDecl* c, std::vector<Member>& out)
+  {
+    Subst sub = substFor(cls);
+    for (Decl* m : membersRead(c))
+    {
+      const Ty* mt = nullptr;
+      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+        mt = declaredTypeOf(m, sub.pairs.empty() ? nullptr : &sub, 0);
+      else if (ClassDecl* anonymous = m->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(m) : nullptr;
+               anonymous && anonymous->name.empty() && anonymous->isDefinition)
+        mt = types.classType(m, cls->args); // (under the enclosing instance's arguments, as the layout has it)
+      else
+        continue;
+      if (!mt || !mt->isKnown() || types.isDependent(mt))
+        return false;
+      Access access = m->access != Access::Default ? m->access : c->keyword == Kw::class_ ? Access::Private : Access::Public;
+      out.push_back({m, mt, access});
+    }
+    return true;
+  };
+  // Every base subobject of cls, the bases' bases too (no base is virtual in kpp).
+  auto basesOf = [&](const Ty* cls, ClassDecl* c, std::vector<const Ty*>& out)
+  {
+    std::vector<const Ty*> pending;
+    if (!directBases(cls, c, pending))
+      return false;
+    while (!pending.empty())
+    {
+      const Ty* b = types.unqualified(pending.back());
+      pending.pop_back();
+      ClassDecl* bd = classDefinition(b);
+      if (!bd || out.size() > 4096 || !directBases(b, bd, pending))
+        return false;
+      out.push_back(b);
+    }
+    return true;
+  };
+  // The data members of cls or of the one of its bases that declares them (3.6 holds for a standard-layout class).
+  auto heldData = [&](const Ty* cls, std::vector<Member>& out)
+  {
+    ClassDecl* c = classDefinition(cls);
+    std::vector<const Ty*> bases;
+    if (!c || !dataOf(cls, c, out) || !basesOf(cls, c, bases))
+      return false;
+    for (const Ty* b : bases)
+      if (out.empty() && !dataOf(b, classDefinition(b), out))
+        return false;
+    return true;
+  };
+  for (const ClassDecl::Base& b : def->bases)
+    if (b.isVirtual)
+      return false;
+  std::optional<bool> polymorphic = polymorphicClass(s.cls);
+  if (!polymorphic || *polymorphic)
+    return polymorphic ? std::optional<bool>(false) : std::nullopt;
+  // Its own data members: no reference, each of a standard-layout type, all under one access.
+  std::vector<Member> own;
+  if (!dataOf(s.cls, def, own))
+    return std::nullopt;
+  for (const Member& m : own)
+  {
+    if (m.type->isReference() || m.access != own[0].access)
+      return false;
+    if (std::optional<bool> r = standardLayout(m.type, depth + 1); !r || !*r)
+      return r;
+  }
+  // Its bases: standard-layout classes, no two subobjects of one class, and the data members in one class of them all.
+  std::vector<const Ty*> direct;
+  std::vector<const Ty*> bases;
+  if (!directBases(s.cls, def, direct) || !basesOf(s.cls, def, bases))
+    return std::nullopt;
+  for (const Ty* b : direct)
+    if (std::optional<bool> r = standardLayout(b, depth + 1); !r || !*r)
+      return r;
+  size_t holders = own.empty() ? 0 : 1;
+  for (size_t i = 0; i < bases.size(); ++i)
+  {
+    if (std::find(bases.begin() + i + 1, bases.end(), bases[i]) != bases.end())
+      return false;
+    std::vector<Member> data;
+    if (!dataOf(bases[i], classDefinition(bases[i]), data))
+      return std::nullopt;
+    holders += data.empty() ? 0 : 1;
+  }
+  if (holders > 1)
+    return false;
+  // No base of a type in M(S): the type of its first data member, through arrays, then that type's first member's
+  // type and so on (each member's type of a union, a member of no size, an empty one [[no_unique_address]] makes, too).
+  auto inM = [&](const std::vector<Member>& members, size_t i, ClassDecl* of)
+  {
+    const Member& m = members[i];
+    return i == 0 || of->keyword == Kw::union_ || ((m.decl->attributes & ATTR_NoUniqueAddress) && classDeclaredEmpty(m.type, 0));
+  };
+  std::vector<const Ty*> firsts;
+  std::vector<const Ty*> pending;
+  std::vector<Member> held;
+  if (!heldData(s.cls, held))
+    return std::nullopt;
+  for (size_t i = 0; i < held.size(); ++i)
+    if (inM(held, i, def))
+      pending.push_back(held[i].type);
+  while (!pending.empty())
+  {
+    const Ty* x = types.unqualified(pending.back());
+    pending.pop_back();
+    while (x->kind == TyKind::Array && x->inner)
+      x = types.unqualified(x->inner);
+    if (x->kind != TyKind::Class || std::find(firsts.begin(), firsts.end(), x) != firsts.end())
+      continue;
+    firsts.push_back(x);
+    ClassDecl* xd = classDefinition(x);
+    std::vector<Member> members;
+    if (!xd || firsts.size() > 4096 || !heldData(x, members))
+      return std::nullopt;
+    for (size_t i = 0; i < members.size(); ++i)
+      if (inM(members, i, xd))
+        pending.push_back(members[i].type);
+  }
+  for (const Ty* b : bases)
+    if (std::find(firsts.begin(), firsts.end(), b) != firsts.end())
+      return false;
   return true;
 }
 

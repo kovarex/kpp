@@ -594,7 +594,8 @@ struct Celsius { implicit Celsius(double degrees); };
 - **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose
   parameters all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be
   default-initialized (a reference or const scalar member without an initializer, a member or base without
-  one). `std::isConstructible<T>` and the other traits answer by it. Where a class has none, `T x;` and `new T` are
+  one). `std::isConstructible<T>` and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a
+  class with only other constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are
   the checker's error naming why. A kpp enum with constructors keeps its implicit default the same way, which
   makes the zero value (2026-11-21, the game's RailLayer).
 - **Why:** kovarex (2026-11-17), after removing a `RemoteViewSurfaceData() = default;` from the game: the same

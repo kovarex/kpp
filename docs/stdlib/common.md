@@ -187,7 +187,11 @@ default constructor beside its others, design.md 29), and the transformation Rem
 every array level's element). Since 2026-11-29 isAggregate (std::is_aggregate_v, C++20's [dcl.init.aggr] 1: an array, or
 a class or union with no constructor declared or inherited, no private or protected data member, no virtual function of
 its own or of a base and no private or protected base; a struct with constructors is none, though it keeps its
-member-wise construction, design.md 30). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
+member-wise construction, design.md 30). Since 2026-11-30 isTrivial (std::is_trivial_v, [class.prop] 2: trivially
+copyable with a trivial default constructor; a class with only other constructors is trivial, as it keeps its implicit
+default one, design.md 29), isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v,
+deprecated in C++20 but there: trivial and standard layout; Unreal's TIsPODType asks it as `__is_pod(T)`, which the
+converter writes as std::isPod). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
 type with `::value`, for conjunction and disjunction), isAssignable and IsAssignable (std::is_assignable_v and
 std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a requires-expression), InvokeResult
 (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and

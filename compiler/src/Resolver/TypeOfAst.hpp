@@ -331,6 +331,14 @@
 
   std::optional<bool> triviallyDefaultConstructible(const Ty* t, int depth = 0);
 
+  // isStandardLayout ([class.prop] 3): a scalar, a closure without captures, or a class with no virtual function or
+  // virtual base whose data members (an anonymous union or struct one of its type) are no references and of
+  // standard-layout types under one access, whose bases are standard-layout classes no two of one type, whose data
+  // members and its bases' are declared in one of them, and with no base of the type of its first data member, or of
+  // the first that member holds (M(S)); an array of such, cv-qualifiers aside. nullopt where that is not decided here
+  // (a closure with captures, a class without definition, a type not known).
+  std::optional<bool> standardLayout(const Ty* t, int depth = 0);
+
   // Whether T(), for a t defaultConstructible says is built, throws nothing ([except.spec] 8, the
   // destruction aside): a class by its declared default constructor's noexcept and its default
   // arguments, else by the implicit one's parts, the bases and members it builds and the default

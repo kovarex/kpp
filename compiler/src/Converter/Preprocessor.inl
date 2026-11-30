@@ -711,5 +711,7 @@
     {"atomic_thread_fence", "std::atomicThreadFence"}, {"atomic_int", "std::Atomic<i32>"}, {"atomic_uint", "std::Atomic<u32>"},
     {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"},
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
-    {"is_aggregate_v", "std::isAggregate"}};
+    {"is_aggregate_v", "std::isAggregate"},
+    // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)
+    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"}};
 

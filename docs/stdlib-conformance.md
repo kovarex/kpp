@@ -153,7 +153,8 @@ from_sys. The duration literals (`10ms`, `2h`): a duration is written `Milliseco
 Not in the library yet, which Unreal Engine's Core names (2026-11-22; the converter writes them without std::, so
 they are undeclared): setlocale and the class form is_convertible. align_val_t, is_assignable(_v), invoke_result_t,
 remove_all_extents_t, atomic_fetch_or, atomic_fetch_and and the class form is_constructible have come since, and
-is_aggregate_v (std::isAggregate) on 2026-11-29. The type traits that converted code named and lacked until then are the compiler's (isLvalueReference,
+is_aggregate_v (std::isAggregate) on 2026-11-29, and the built-in `__is_pod` (std::isPod, with isTrivial and
+isStandardLayout) on 2026-11-30. The type traits that converted code named and lacked until then are the compiler's (isLvalueReference,
 isRvalueReference, isVolatile, isObject, isScalar, isEmpty, isDefaultConstructible), with AddVolatile, CommonType (std::common_type_t, a program's specialization of std::common_type not consulted), conjunction,
 disjunction, addressOf and launder in core/.
 

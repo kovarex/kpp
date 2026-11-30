@@ -212,7 +212,7 @@ builds win less unless machine code is cached per function.
   the first declared was taken).
 - An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
   with a value argument that is no constant the compiler could evaluate (a C function's result;
-  Unreal's `__is_pod`, which kpp has not) names none of its classes, since which one the argument
+  Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument
   picks is not known. That is an error naming the argument where the name is written (a type, a
   qualifier, an alias of the member a class's instance gives) and the code generator's where it needs
   such a type (templates/argument_no_constant_picks_no_specialization_is_error). Until then the
