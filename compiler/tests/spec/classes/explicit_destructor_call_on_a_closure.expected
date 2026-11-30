@@ -1,0 +1,25 @@
+call 43
+destroy 22
+destroy 21
+destroyed
+destroy 12
+destroy 11
+--
+destroy 2
+destroy 1
+call 66
+destroy 33
+destroyed
+destroy 23
+--
+destroy 13
+destroy 3
+call 4
+destroyed
+--
+destroy 4
+copied 25
+destroy 25
+--
+destroy 15
+destroy 5

@@ -972,6 +972,11 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         addr = o.text;
         objectTy = o.ty;
       }
+      // A closure's (`p->~C()` with C a lambda's type, as std::destroyAt and std::Optional call it): its captures held by
+      // copy, as when it goes out of scope. Until 2026-11-30 nothing, silently (Unreal's TTaskDelegate destroyed a lambda
+      // holding a TDeleter so, which never finalized its task).
+      if (isLambda(objectTy))
+        destroy(addr, objectTy, c);
       if (isClass(objectTy))
       {
         // `p->~Base()` is a virtual call, `p->Base::~Base()` runs that destructor on that part.
