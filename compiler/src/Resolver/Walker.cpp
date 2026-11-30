@@ -11556,7 +11556,30 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       // (`&L::operator()` of a lambda's closure type: a pointer to a member of the lambda's type, the one an object of it has)
       if (ClosureCall* call = d->kind == NodeKind::FunctionDecl ? impl.closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr)
         return types.memberPointer(s, call->closure);
-      return types.memberPointer(s, impl.selfType(d->parent));
+      // A member of a class template's instance is a member of that instance: `&Box<i32>::get` is `i32 (Box<i32>::*)() const`,
+      // the declaring class's instance the qualifier names (a base's for a base's member), as `&Plain::get` is Plain's.
+      // Until 2026-11-30 it was the template's own Box<T>, dependent, so a substitution that failed in it went unseen:
+      // `decltype(&Concept::Requires<Ts...>)` of a concept struct nested in a class template formed for every type, and
+      // Unreal's TModels_V held where clang's is false, silently.
+      const Ty* owner = impl.selfType(d->parent);
+      if (types.isDependent(owner))
+      {
+        QualifiedName qualifier = n->name;
+        qualifier.parts.count -= 1;
+        NamedType written{};
+        written.kind = NodeKind::NamedType;
+        written.token = n->token;
+        written.name = qualifier;
+        const Ty* q = qualifier.parts.empty() ? typeOf(n->name.typeQualifier) : typeOf(&written);
+        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+        if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
+        {
+          const Ty* declaring = impl.instantiationOfBase(q, impl.classScopeOf(q), d->parent->ownScope, 0);
+          if (declaring && !types.isDependent(declaring))
+            owner = declaring;
+        }
+      }
+      return types.memberPointer(s, owner);
     }
   }
   if (s->kind == TyKind::Param)
