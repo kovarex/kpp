@@ -2281,6 +2281,38 @@ rules come as the libraries need them; ogg needed three:
   `c_printf_long_of_a_size_t.c` (Windows and Linux, merged; their runs check the text fprintf wrote); the previous
   converter's Linux conversions wrote `uint32_t(big)` for PRIu64 and `uint32_t(size)` for the size_t, which printed
   1705032704 for 6000000000.
+- What SDL_mixer's files needed next (2026-11-30):
+  - a macro's argument that its body passes on to another macro, which stringizes or pastes it: C puts the argument
+    in with its macros expanded (C11 6.10.3.1), and the converter put it in as it is spelled. `STR(VERSION)` through
+    `#define STR(x) STR2(x)` was "VERSION" where C has "3", a silent wrong string, and SDL_mixer_loader.h's
+    `MIX_LOADER_SYMCOMBINE(LoadModule_, MIX_LOADER_MODULE)` was LoadModule_MIX_LOADER_MODULE, a name nothing
+    declares. Such an argument is expanded first now: the object macros in it (the file's own and its headers'), the
+    file's function-like macros with their own arguments expanded so, and __LINE__; a macro's name inside its own
+    expansion stays as it is, and an argument that the macro naming it stringizes or pastes itself is its spelling,
+    as in C. C and C++ alike. Tests: cppinput `c_macro_argument_expanded_before_another_macro_takes_it.c` and
+    `macro_argument_expanded_before_another_macro_takes_it.cpp`, whose programs the previous converter's conversions
+    make return 1.
+  - C11's `_Static_assert` (SDL's SDL_COMPILE_TIME_ASSERT): kpp spells it `static_assert`, as C23 and C++ do, and a C
+    library's texts have it spelled so before anything reads them (outside comments, strings and character
+    literals). Test: cppinput `c_static_assert.c`; the previous converter fails it ("the declaration declares
+    nothing").
+  - integers narrowed in braces: SDL_mixer_metadata_tags.c's `const char key[4] = { buffer[0], ... }` of a Uint8
+    buffer and decoder_vorbis.c's `{ VORBIS_AUDIO_FORMAT, vi->channels, vi->rate }`, a long rate for an int freq.
+    kpp's brace initialization refuses a narrowing conversion of a value that is no constant, as C++'s does, so the
+    conversion writes the conversion C makes, `(char)buffer[0]`. C's long counts as 64 bits in the value and as 32
+    in the target, so a cast that one platform's long asks for is written on every platform and the platforms' texts
+    are one (on Windows it converts nothing); a signed or unsigned char is an int8_t or a uint8_t. Test: cppinput
+    `c_integer_narrowed_in_braces.c` (Windows and Linux, merged).
+  - an integer given to an enumeration: decoder_opus.c's OPUS_IoSeek passes its int whence to SDL_SeekIO, whose
+    parameter is an SDL_IOWhence. kpp asks for the cast that says it is meant, as C++ does, a literal's too, so the
+    conversion writes it at an argument, an initialization, an assignment and a return. Not for the enumeration's
+    own enumerators, nor for a conditional choosing between them (zlib's `return last ? finish_started : need_more;`),
+    which kpp types as the enumeration; another enumeration's enumerator gets it. Test: cppinput
+    `c_integer_given_to_an_enumeration.c`.
+  The 16 converted C libraries' conversions (each platform's and the merged ones) and re2's, imgui's and
+  open-vcdiff's 27 are byte-identical; the cppinput suite's 107 cases pass, and each of the five new ones fails with
+  the previous converter. The game's conversion is not run here (no Windows): convert.cmd is owed on PRACOVNA, and a
+  game macro that forwards an argument holding a macro to `#` or `##` converts as C++ preprocesses it now.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

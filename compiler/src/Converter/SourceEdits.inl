@@ -259,3 +259,47 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
   }
   return errors;
 }
+
+// C11's keyword _Static_assert, as C23 and C++ spell it, static_assert, which kpp has: in a C library's texts before
+// anything reads them, so that one at file scope is a declaration and a macro's is one where it is used (SDL_stdinc.h's
+// SDL_COMPILE_TIME_ASSERT is `_Static_assert(x, #x)` for C11, which SDL_copyp asserts with). Not in a comment, a string
+// or a character constant. Returns how many it spelled so.
+int spellCStaticAsserts(std::string& text)
+{
+  static const std::string keyword = "_Static_assert";
+  int count = 0;
+  for (size_t i = 0; i < text.size();)
+  {
+    char c = text[i];
+    if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))
+    {
+      size_t end = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+      i = end == std::string::npos ? text.size() : end + (text[i + 1] == '/' ? 0 : 2);
+      continue;
+    }
+    if (c == '"' || c == '\'')
+    {
+      size_t j = i + 1;
+      while (j < text.size() && text[j] != c && text[j] != '\n')
+        j += text[j] == '\\' ? 2 : 1;
+      i = j + 1;
+      continue;
+    }
+    if (!(isalpha((unsigned char)c) || c == '_'))
+    {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && (isalnum((unsigned char)text[j]) || text[j] == '_'))
+      ++j;
+    if (j - i == keyword.size() && text.compare(i, keyword.size(), keyword) == 0)
+    {
+      text.replace(i, keyword.size(), "static_assert");
+      ++count;
+      j = i + 13;
+    }
+    i = j;
+  }
+  return count;
+}

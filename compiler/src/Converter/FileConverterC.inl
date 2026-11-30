@@ -922,16 +922,114 @@
       return innermost && innermost->classBody;
     }
     // value converted to target as C converts it on assignment: a void* to an object pointer
-    // gets the cast kpp needs, and so does an integer division for a floating target.
+    // gets the cast kpp needs, and so do an integer division for a floating target and an
+    // integer for an enumeration.
     void cConvert(Expr* value, Type* target)
     {
       if (!value || !target)
         return;
-      if (cIntegerDivisionToFloating(value, target))
+      if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target))
         return;
       if (!cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
         return;
       cCast(value, cSpelling(target));
+    }
+    // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`), or null.
+    EnumDecl* cEnumerationOf(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::NamedType)
+        return nullptr;
+      Decl* d = static_cast<NamedType*>(t)->resolved;
+      return d && d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
+    }
+    // Whether a C expression is an integer constant written as one: a literal, signed or parenthesized (kpp takes a
+    // constant that fits where C++ refuses a variable's value).
+    static bool cIntegerLiteral(Expr* e)
+    {
+      while (e && (e->kind == NodeKind::ParenExpr ||
+                   (e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword &&
+                    (P(static_cast<UnaryExpr*>(e)->op) == P::Minus || P(static_cast<UnaryExpr*>(e)->op) == P::Plus))))
+        e = e->kind == NodeKind::ParenExpr ? static_cast<ParenExpr*>(e)->inner : static_cast<UnaryExpr*>(e)->operand;
+      return e && e->kind == NodeKind::LiteralExpr;
+    }
+    // An integer, or another enumeration's value, given to an enumeration (SDL_mixer's opus decoder passes its int
+    // whence to `SDL_SeekIO(io, offset, whence)`, whose parameter is an SDL_IOWhence): C converts it as it is, kpp, as
+    // C++, asks for the cast that says it is meant (a literal's too), which is written. Not the enumeration's own
+    // value. Whether it wrote the cast.
+    bool cIntegerToEnumeration(Expr* value, Type* target)
+    {
+      EnumDecl* to = cEnumerationOf(target);
+      if (!to || cValueOfEnumeration(value, to) || cArithmeticOf(value) != CArithmetic::Integer)
+        return false;
+      cWriteCast(value, cSpelling(cWithoutQualifiers(target)), "integers given to an enumeration converted, as C converts them (C)");
+      return true;
+    }
+    // Whether a C expression is a value of the enumeration to as kpp types it: one of its enumerators (whose type C
+    // makes int), a value of its type, or a conditional choosing between two of them (zlib's `last ? finish_started :
+    // need_more`).
+    bool cValueOfEnumeration(Expr* value, EnumDecl* to)
+    {
+      Expr* bare = value;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return false;
+      if (bare->kind == NodeKind::NameExpr && static_cast<NameExpr*>(bare)->resolved &&
+          static_cast<NameExpr*>(bare)->resolved->kind == NodeKind::EnumeratorDecl)
+      {
+        Decl* enumerator = static_cast<NameExpr*>(bare)->resolved;
+        return std::find(to->enumerators.begin(), to->enumerators.end(), enumerator) != to->enumerators.end();
+      }
+      if (bare->kind == NodeKind::ConditionalExpr)
+      {
+        auto* c = static_cast<ConditionalExpr*>(bare);
+        return c->then && cValueOfEnumeration(c->then, to) && cValueOfEnumeration(c->else_, to);
+      }
+      return cEnumerationOf(cTypeOf(bare)) == to;
+    }
+    // An integer type's name as exactIntegerName gives it, a signed or unsigned char's too (SDL's `typedef uint8_t Uint8`
+    // is one, `typedef unsigned char` another): int8_t and uint8_t.
+    std::string cIntegerName(Type* t)
+    {
+      std::string name = exactIntegerName(t);
+      Type* bare = name.empty() ? cWithoutQualifiers(cUnaliased(t)) : nullptr;
+      if (bare && bare->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(bare)->keyword == Kw::char_)
+      {
+        auto* b = static_cast<BuiltinType*>(bare);
+        if (b->isUnsigned || b->isSigned)
+          return b->isUnsigned ? "uint8_t" : "int8_t";
+      }
+      return name;
+    }
+    // Whether a C integer value converts to the integer type target by narrowing ([dcl.init.list] 7: to a type that
+    // cannot hold every value of the value's), which kpp's brace initialization, as C++'s, refuses for a value that is
+    // no constant: SDL_mixer's `const char key[4] = { buffer[0], ... }` of a Uint8 buffer, its Ogg Vorbis decoder's
+    // `{ format, vi->channels, vi->rate }` of a long rate for an int freq. C's long counts as 64 bits in the value and
+    // as 32 in the target, so that a cast one platform's long asks for is written on every platform (the platforms'
+    // merge makes one text of them; on the others it converts nothing). Not a literal, which kpp takes where it fits.
+    bool cIntegerNarrows(Expr* value, Type* target)
+    {
+      if (cIntegerLiteral(value))
+        return false;
+      std::string from = cIntegerName(cTypeOf(value)), to = cIntegerName(target);
+      if (from.empty() || to.empty() || from == to)
+        return false;
+      auto bits = [](const std::string& name, bool ofTarget)
+      {
+        if (name == "long" || name == "unsigned long")
+          return ofTarget ? 32 : 64;
+        if (name == "char")
+          return 8;
+        return name == "size_t" ? 64 : atoi(name.c_str() + (name[0] == 'u' ? 4 : 3));
+      };
+      auto isSigned = [](const std::string& name) { return name == "char" || name == "long" || name.compare(0, 3, "int") == 0; };
+      int fromBits = bits(from, false), toBits = bits(to, true);
+      if (fromBits <= 0 || toBits <= 0)
+        return false;
+      if (isSigned(from) == isSigned(to))
+        return toBits < fromBits;
+      return isSigned(from) || toBits <= fromBits; // (a signed value's negatives, or one bit more for an unsigned one)
     }
     // The text of the C macro constant name in force at offset, its macros written out (a header's,
     // codec_internal.h's `#define PACKETBLOBS 15`, or the file's own), or nothing.
@@ -1025,6 +1123,8 @@
         CArithmetic from = cArithmeticOf(value);
         if (cArithmeticOfType(types[a]) == CArithmetic::Integer && (from == CArithmetic::Float || from == CArithmetic::Double))
           cWriteCast(value, cSpelling(types[a]), "floating values in an integer's braces converted, as C converts them (C)");
+        else if (cIntegerNarrows(value, types[a]))
+          cWriteCast(value, cSpelling(cWithoutQualifiers(types[a])), "integers narrowed in braces converted, as C converts them (C)");
         else
           cConvert(value, types[a]);
       }

@@ -82,6 +82,9 @@ std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, c
 // source edits. Returns the errors, empty if none.
 std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
                                         const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts);
+// C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
+// Returns how many it spelled so.
+int spellCStaticAsserts(std::string& text);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.

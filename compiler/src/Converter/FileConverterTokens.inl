@@ -136,8 +136,13 @@
         std::string spelling = k < spellings->size() ? (*spellings)[k] : std::string();
         if (stringize || pasted || member)
           return spelling;
-        if (forwarded && argument != spelling)
-          return taggedArgument(argument, spelling);
+        // Passed on to another macro, which may stringize or paste it: C puts in an argument that this body neither
+        // stringizes nor pastes with the macros in it expanded (C11 6.10.3.1), and the other macro takes that. The
+        // two-level idioms: `#define STR(x) STR2(x)` makes STR(VERSION) "3" where VERSION is 3, and `#define CAT(a, b)
+        // CAT2(a, b)` makes CAT(LoadModule_, MODULE) LoadModule_opus where MODULE is opus (SDL_mixer's loader).
+        std::string expanded = forwarded ? preExpandedSpelling(spelling, useOffset) : spelling;
+        if (forwarded && (argument != spelling || expanded != spelling))
+          return taggedArgument(argument, expanded);
         // (Renamed already where a rewrite changed it: expandMacro's renames pass it by. One the
         // rewrites left alone stays plain text, a macro's name passed to an X-macro list among them.)
         return argument == spelling ? argument : "\x04" + argument + "\x05";
@@ -234,6 +239,205 @@
         }
         out += c;
         ++i;
+      }
+      return out;
+    }
+
+    // A macro argument's spelling as C puts it in where the macro neither stringizes nor pastes it (C11 6.10.3.1): with
+    // the macros in it expanded and the result rescanned. This file's object-like macros (cOwnObjectAt, also those the
+    // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros) and __LINE__; its
+    // function-like ones (localMacroAt), their own arguments put in so (substitutedSpelling). A macro's name inside its
+    // own expansion stays (hidden), as C leaves it; a name the conversion knows no macro of stays as written.
+    std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
+    {
+      std::vector<std::string> none;
+      std::vector<std::string>& hidden = hiddenNames ? *hiddenNames : none;
+      if (depth > 32)
+        return text;
+      std::string out;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t j = i + 1;
+          if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+            j = raw - 1;
+          while (j < text.size() && text[j] != c)
+            j += text[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, text.size());
+          out.append(text, i, end - i);
+          i = end;
+          continue;
+        }
+        if (isdigit((unsigned char)c))
+        {
+          // (a number, C's pp-number: its letters are no names, `1e+5`'s sign after its exponent part of it)
+          size_t j = i + 1;
+          while (j < text.size() && (isIdentChar(text[j]) || text[j] == '.' || ((text[j] == '+' || text[j] == '-') && strchr("eEpP", text[j - 1]))))
+            ++j;
+          out.append(text, i, j - i);
+          i = j;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < text.size() && isIdentChar(text[j]))
+          ++j;
+        std::string name = text.substr(i, j - i);
+        i = j;
+        if (std::find(hidden.begin(), hidden.end(), name) != hidden.end())
+        {
+          out += name;
+          continue;
+        }
+        if (name == "__LINE__")
+        {
+          out += withFileAndLine(name, useOffset);
+          continue;
+        }
+        if (const LocalMacro* m = localMacroAt(name, useOffset))
+        {
+          size_t open = text.find_first_not_of(" \t\r\n", j);
+          size_t close = open != std::string::npos && text[open] == '(' ? closingParen(text, open) : std::string::npos;
+          if (close == std::string::npos)
+          {
+            out += name; // (a function-like macro's name with no arguments after it is no use of it)
+            continue;
+          }
+          std::vector<std::string> arguments = macroArgumentsOf(text.substr(open + 1, close - open - 1));
+          i = close + 1;
+          std::string body = substitutedSpelling(*m, arguments, useOffset, hidden, depth);
+          hidden.push_back(name);
+          out += preExpandedSpelling(body, useOffset, &hidden, depth + 1);
+          hidden.pop_back();
+          continue;
+        }
+        const std::string* body = cOwnObjectAt(name, useOffset);
+        if (!body)
+          if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, useOffset))
+            body = &macro->second;
+        if (!body)
+        {
+          out += name;
+          continue;
+        }
+        hidden.push_back(name);
+        out += preExpandedSpelling(*body, useOffset, &hidden, depth + 1);
+        hidden.pop_back();
+      }
+      return out;
+    }
+    // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
+    // without the white space around it. None for an empty text.
+    static std::vector<std::string> macroArgumentsOf(const std::string& text)
+    {
+      std::vector<std::string> arguments;
+      if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+        return arguments;
+      size_t from = 0;
+      int depth = 0;
+      for (size_t k = 0; k <= text.size(); ++k)
+      {
+        if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
+        {
+          char quote = text[k];
+          for (++k; k < text.size() && text[k] != quote; ++k)
+            if (text[k] == '\\')
+              ++k;
+          continue;
+        }
+        if (k < text.size() && text[k] == '(')
+          ++depth;
+        else if (k < text.size() && text[k] == ')')
+          --depth;
+        else if (k == text.size() || (text[k] == ',' && depth == 0))
+        {
+          std::string argument = text.substr(from, k - from);
+          size_t a = argument.find_first_not_of(" \t\r\n"), b = argument.find_last_not_of(" \t\r\n");
+          arguments.push_back(a == std::string::npos ? std::string() : argument.substr(a, b - a + 1));
+          from = k + 1;
+        }
+      }
+      return arguments;
+    }
+    // A function-like macro's body with the arguments put in as C puts them in (C11 6.10.3.1 to 6.10.3.3): after `#` the
+    // argument as written, stringized; next to `##` as written, pasted; elsewhere with the macros in it expanded
+    // (preExpandedSpelling, with the names hidden where the use stands).
+    std::string substitutedSpelling(const LocalMacro& m, const std::vector<std::string>& arguments, uint32_t useOffset,
+                                    std::vector<std::string>& hidden, int depth)
+    {
+      const std::string& b = m.body;
+      size_t named = variadic(m) ? m.params.size() - 1 : m.params.size();
+      auto argumentOf = [&](const std::string& word) -> std::optional<std::string>
+      {
+        if (variadic(m) && word == "__VA_ARGS__")
+        {
+          std::string joined;
+          for (size_t k = named; k < arguments.size(); ++k)
+            joined += (k == named ? "" : ",") + arguments[k];
+          return joined;
+        }
+        for (size_t k = 0; k < named; ++k)
+          if (m.params[k] == word)
+            return k < arguments.size() ? arguments[k] : std::string();
+        return std::nullopt;
+      };
+      std::string out;
+      bool afterPaste = false;
+      for (size_t i = 0; i < b.size();)
+      {
+        char c = b[i];
+        if (c == '#' && i + 1 < b.size() && b[i + 1] == '#')
+        {
+          while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+            out.pop_back();
+          for (i += 2; i < b.size() && (b[i] == ' ' || b[i] == '\t'); ++i)
+          {
+          }
+          afterPaste = true;
+          continue;
+        }
+        bool pasteBefore = afterPaste;
+        afterPaste = false;
+        if (c == '"' || (c == '\'' && !isDigitSeparator(b, i)))
+        {
+          size_t j = i + 1;
+          while (j < b.size() && b[j] != c)
+            j += b[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, b.size());
+          out.append(b, i, end - i);
+          i = end;
+          continue;
+        }
+        bool stringize = c == '#';
+        size_t start = stringize ? b.find_first_not_of(" \t", i + 1) : i;
+        if (start == std::string::npos || !(isalpha((unsigned char)b[start]) || b[start] == '_') || (!stringize && i > 0 && isIdentChar(b[i - 1])))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t j = start;
+        while (j < b.size() && isIdentChar(b[j]))
+          ++j;
+        std::optional<std::string> argument = argumentOf(b.substr(start, j - start));
+        if (!argument)
+          out.append(b, i, j - i);
+        else if (stringize)
+          out += stringized(*argument);
+        else
+        {
+          size_t next = b.find_first_not_of(" \t", j);
+          bool pasteAfter = next != std::string::npos && b.compare(next, 2, "##") == 0;
+          out += pasteBefore || pasteAfter ? *argument : preExpandedSpelling(*argument, useOffset, &hidden, depth + 1);
+        }
+        i = j;
       }
       return out;
     }

@@ -976,6 +976,10 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (C11's _Static_assert in a C library's texts as kpp spells it, static_assert)
+      if (options.cSources)
+        for (std::string* text : editTexts)
+          spellCStaticAsserts(*text);
     }
     std::vector<std::filesystem::path> cppPaths;
     std::vector<std::string_view> cppTexts;
