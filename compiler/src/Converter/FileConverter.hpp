@@ -1399,13 +1399,17 @@
     // expansions get them too; literals and comments keep their text (a check's `#value`). C's names
     // stay inside `extern "C"` declarations and blocks, which meet C, and `long` stays: C's long is
     // a type of its own (32 bits on Windows) that kpp has no other name for. Plain char is the text
-    // character, and stays.
+    // character, and stays. MSVC's sized types are C's words of their size in a run (`unsigned __int64`
+    // is `unsigned long long`, u64, as kpp's parser reads it; imgui.h's `typedef unsigned __int64 ImU64;`,
+    // its MSVC branch, was `typedef u32 __int64 ImU64;`): __int64 long long, __int32 int, __int16 short,
+    // __int8 char (plain, it stays).
     std::string kppNumberNames(const std::string& text)
     {
       static const std::map<std::string_view, std::string_view> names = {
         {"uint8_t", "u8"},  {"uint16_t", "u16"}, {"uint32_t", "u32"}, {"uint64_t", "u64"}, {"int8_t", "i8"},     {"int16_t", "i16"},
         {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"}};
-      static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double"};
+      static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double",
+                                                       "__int64", "__int32", "__int16", "__int8"};
       auto identStart = [](char c) { return isalpha((unsigned char)c) || c == '_'; };
       std::string out;
       out.reserve(text.size());
@@ -1530,6 +1534,7 @@
               break;
             isSigned += w == "signed", isUnsigned += w == "unsigned", shorts += w == "short", longs += w == "long", ints += w == "int";
             chars += w == "char", floats += w == "float", doubles += w == "double";
+            longs += w == "__int64" ? 2 : 0, ints += w == "__int32", shorts += w == "__int16", chars += w == "__int8";
             spelled += (spelled.empty() ? "" : " ") + std::string(w);
             runEnd = we;
             q = we;
