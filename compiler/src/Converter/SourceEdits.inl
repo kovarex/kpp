@@ -131,3 +131,129 @@ std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, c
   }
   return errors;
 }
+
+// The list's headers written in place (overrides/in-place-includes.txt): each line `FILE: HEADER`, both as
+// Factorio's repository names them, says that FILE includes HEADER as its own code, which the header's text
+// makes with FILE's macros where FILE includes it: the line of FILE that includes HEADER's file name becomes
+// HEADER's text, between two comment lines that name it, as the preprocessor reads it, before the
+// configuration and the front end read FILE (after its source edits). No file includes HEADER then, so it
+// is converted only as each includer's code, and on its own not at all (a header no file includes is left
+// out). imgui's stb headers: stb_textedit.h, which imgui_internal.h includes in its namespace ImGuiStb (its
+// declarations, with `#define STB_TEXTEDIT_STRING ImGuiTextEditState`) and imgui.cpp again with its
+// implementation and the functions and macros that implementation calls; stb_truetype.h, which imgui_draw.cpp
+// includes with its implementation, static to that file (STBTT_STATIC), allocating through imgui
+// (`#define STBTT_malloc(x,u) ((void)(u), ImGui::MemAlloc(x))`). FILE is the input whose path ends with it
+// (an entry whose FILE is no input of this conversion is skipped, as a source edit's is); HEADER is the
+// input whose path ends with it, its text after its own source edits, else the file at that path below the
+// conversion's base (--convert-base): fontstash's stb_truetype.h, beside no imgui file. (A header that has
+// headers of its own written in place has them in its text where its entries come before those that take it
+// in.) A HEADER found nowhere, a FILE with no line that includes it or with two, is an error.
+std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
+                                        const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
+{
+  std::string list;
+  std::filesystem::path listPath = overridesDir / "in-place-includes.txt";
+  std::error_code ec;
+  if (overridesDir.empty() || !std::filesystem::exists(listPath, ec) || !readFile(listPath, list))
+    return std::string();
+  std::string errors;
+  auto error = [&](int line, const std::string& what)
+  { errors += listPath.generic_string() + ":" + std::to_string(line) + ": " + what + "\n"; };
+  auto lower = [](std::string s)
+  {
+    for (char& c : s)
+      c = char(std::tolower((unsigned char)c));
+    return s;
+  };
+  std::vector<std::string> inputPaths;
+  for (const std::filesystem::path& path : paths)
+    inputPaths.push_back(lower("/" + std::filesystem::absolute(path, ec).lexically_normal().generic_string()));
+  auto inputEndingWith = [&](const std::string& file)
+  {
+    std::string suffix = lower("/" + file);
+    for (size_t k = 0; k < inputPaths.size(); ++k)
+      if (inputPaths[k].size() >= suffix.size() && inputPaths[k].compare(inputPaths[k].size() - suffix.size(), suffix.size(), suffix) == 0)
+        return k;
+    return SIZE_MAX;
+  };
+  int lineNumber = 0;
+  for (size_t at = 0; at < list.size();)
+  {
+    size_t end = list.find('\n', at);
+    if (end == std::string::npos)
+      end = list.size();
+    std::string line = list.substr(at, end - at);
+    at = end + 1;
+    ++lineNumber;
+    size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+    if (a == std::string::npos || line[a] == '#')
+      continue;
+    line = line.substr(a, b - a + 1);
+    size_t colon = line.find(": ");
+    if (colon == std::string::npos || colon == 0 || colon + 2 >= line.size())
+    {
+      error(lineNumber, "`" + line + "` is not `FILE: HEADER`");
+      continue;
+    }
+    std::string file = line.substr(0, colon), headerPath = line.substr(colon + 2);
+    size_t includer = inputEndingWith(file);
+    if (includer == SIZE_MAX)
+      continue;
+    std::string header;
+    if (size_t input = inputEndingWith(headerPath); input != SIZE_MAX)
+      header = *texts[input];
+    else if (convertBase.empty() || !readFile(convertBase / headerPath, header))
+    {
+      error(lineNumber, headerPath + " is no input of this conversion and no file below its base (--convert-base)");
+      continue;
+    }
+    std::string& text = *texts[includer];
+    // The lines of the file that include the header's file name (`#include "stb_textedit.h"`, `#  include
+    // <stb_truetype.h>`), by where each starts and ends.
+    std::string name = std::filesystem::path(headerPath).filename().generic_string();
+    std::vector<std::pair<size_t, size_t>> includes;
+    for (size_t lineStart = 0; lineStart < text.size();)
+    {
+      size_t lineEnd = text.find('\n', lineStart);
+      if (lineEnd == std::string::npos)
+        lineEnd = text.size();
+      size_t k = text.find_first_not_of(" \t", lineStart);
+      if (k < lineEnd && text[k] == '#')
+      {
+        k = text.find_first_not_of(" \t", k + 1);
+        if (k != std::string::npos && text.compare(k, 7, "include") == 0)
+        {
+          size_t open = text.find_first_not_of(" \t", k + 7);
+          if (open < lineEnd && (text[open] == '"' || text[open] == '<'))
+          {
+            size_t close = text.find(text[open] == '<' ? '>' : '"', open + 1);
+            if (close < lineEnd && std::filesystem::path(text.substr(open + 1, close - open - 1)).filename().generic_string() == name)
+              includes.push_back({lineStart, lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd});
+          }
+        }
+      }
+      lineStart = lineEnd + 1;
+    }
+    if (includes.size() != 1)
+    {
+      error(lineNumber, file + (includes.empty() ? " has no line that includes " : " has more than one line that includes ") + name);
+      continue;
+    }
+    // In the includer's line endings, ending with one.
+    bool crlf = text.find("\r\n") != std::string::npos;
+    std::string body;
+    for (size_t k = 0; k < header.size(); ++k)
+      if (header[k] != '\r' || k + 1 >= header.size() || header[k + 1] != '\n')
+      {
+        if (header[k] == '\n' && crlf)
+          body += '\r';
+        body += header[k];
+      }
+    if (!body.empty() && body.back() != '\n')
+      body += crlf ? "\r\n" : "\n";
+    std::string lineEnd = crlf ? "\r\n" : "\n";
+    text.replace(includes[0].first, includes[0].second - includes[0].first,
+                 "// " + name + ", written here as the preprocessor reads it (in-place-includes.txt)" + lineEnd + body + "// (the end of " + name + ")");
+  }
+  return errors;
+}

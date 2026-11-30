@@ -970,6 +970,12 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (and the headers an input includes as its own code: overrides\in-place-includes.txt, imgui's stb headers)
+      if (std::string errors = applyConvertInPlaceIncludes(options.overridesDir, options.convertBase, editPaths, editTexts); !errors.empty())
+      {
+        fprintf(stderr, "%s", errors.c_str());
+        return 1;
+      }
     }
     std::vector<std::filesystem::path> cppPaths;
     std::vector<std::string_view> cppTexts;

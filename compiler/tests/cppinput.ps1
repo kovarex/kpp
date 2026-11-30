@@ -4,8 +4,10 @@
 # NAME.c is C, converted as the game's C libraries are (--c-sources): its kpp is NAME.expected.kpp, and the
 # program is the converted directory, the C headers' imports (c-imports.kpp) beside it. A directory NAME\ is a C
 # library of several files (a .c file and the headers it includes, each a file of its own in kpp): the files the
-# conversion writes are those of NAME.expected\, each as it is there, and they build and run. A case's NAME.overrides\
-# is its conversion's --overrides (a scoped library's interface.txt, as c-libraries\NAME's). A C case with a
+# conversion writes are those of NAME.expected\, each as it is there, and they build and run. A directory with a
+# .cpp file is C++ of several files (the .cpp file and its headers), converted and checked the same way and built as
+# a .cpp case is. A case's NAME.overrides\ is its conversion's --overrides (a scoped library's interface.txt, as
+# c-libraries\NAME's; the game's in-place-includes.txt, as programs\factorio\overrides\ has it). A C case with a
 # NAME.platforms file is converted for Windows and for Linux (programs\factorio\linux-predefines.txt) with
 # marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
 # NAME.expected\ has the merged files, which build and run on the platform the test runs on; with a NAME.arm64 file,
@@ -31,7 +33,9 @@ foreach ($case in $cases)
 {
   $library = $case.PSIsContainer
   $name = if ($library) { $case.Name } else { $case.BaseName }
-  $c = $library -or $case.Extension -eq '.c'
+  # (a directory with a .cpp file is C++, one without one C)
+  $cxxLibrary = $library -and @(Get-ChildItem $case.FullName -Recurse -File -Filter *.cpp).Count -gt 0
+  $c = ($library -and -not $cxxLibrary) -or (-not $library -and $case.Extension -eq '.c')
   $in = Join-Path $work "$name\in"
   New-Item -ItemType Directory -Force $in | Out-Null
   if ($library) { Copy-Item "$($case.FullName)\*" $in -Recurse }
@@ -72,7 +76,7 @@ foreach ($case in $cases)
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
   }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
-  else { $log = & $KppExe --no-std --quiet @usesOption --convert $out --ext .cpp $in 2>&1 | Out-String }
+  else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption --convert $out --ext .cpp,.hpp,.h $in 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
   if (Test-Path $expectedErrors)

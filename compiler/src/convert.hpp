@@ -77,6 +77,11 @@ void setConvertLibraries(std::vector<std::pair<std::string, std::filesystem::pat
 // (paths[i]'s text is *texts[i]), made before anything reads them. Returns the errors, empty if none.
 std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                     const std::vector<std::string*>& texts);
+// overridesDir's in-place-includes.txt (Converter/SourceEdits.inl): the headers a C++ input includes as its own
+// code, written in place of its #include of them (found among the inputs, else below convertBase), after the
+// source edits. Returns the errors, empty if none.
+std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
+                                        const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.
