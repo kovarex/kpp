@@ -420,6 +420,9 @@
     // MSVC's and GCC's spellings of alignof (Unreal's MinimalWindowsApi: `__alignof(Windows::OVERLAPPED) == __alignof(OVERLAPPED)`).
     {"__alignof", "alignof"}, {"__alignof__", "alignof"},
     {"FORMAT_ATTR", ""}, {"TAG_FORMAT_ATTR", ""}, {"NO_INLINE", "[[noinline]]"}, {"ALWAYS_INLINE", "[[forceinline]]"},
+    // imgui's export macro, empty but in a DLL build of it (imgui.h's IMGUI_API), and its printf-format checks (IM_FMTARGS(FMT)
+    // and IM_FMTLIST(FMT), GCC's and clang's `__attribute__((format(printf, FMT, FMT+1)))`): nothing in kpp.
+    {"IMGUI_API", ""}, {"IM_FMTARGS", ""}, {"IM_FMTLIST", ""},
     {"NTAPI", ""}, {"WINAPI", ""}, {"APIENTRY", ""}, {"CALLBACK", ""}, {"STDMETHODCALLTYPE", ""}, {"EXTERNC", "extern \"C\""},
     {"FAR", ""}, {"NEAR", ""}, {"VOID", "void"}, {"NULL", "nullptr"},
     // UnitTest++'s per-compiler macros, nothing in kpp: BREAK_UNDER_DEBUGGER (CheckInternal.kpp's

@@ -470,8 +470,11 @@
   const std::map<std::string, std::string> forcedMacroHeaders = {{"tests/", "tests/UnitTest.hpp"}};
   // Headers that use macros of a header they do not include, which each of their includers includes
   // before them: LuaPrototypeFixture.hpp's CHECK_LUA_NUMBER_EQUALS_SOURCELOCATION is
-  // LuaCheckMacros.hpp's (since 9c29b449ce4). The conversion checks that every includer does so.
-  const std::map<std::string, std::string> includerMacroHeaders = {{"tests/LuaPrototypeFixture.hpp", "tests/LuaCheckMacros.hpp"}};
+  // LuaCheckMacros.hpp's (since 9c29b449ce4); imgui_internal.h's IMGUI_VERSION, which it tests (`#ifndef
+  // IMGUI_VERSION` `#error Must include imgui.h before imgui_internal.h`), is imgui.h's. The conversion checks
+  // that every includer does so.
+  const std::map<std::string, std::string> includerMacroHeaders = {{"tests/LuaPrototypeFixture.hpp", "tests/LuaCheckMacros.hpp"},
+                                                                   {"imgui/imgui_internal.h", "imgui/imgui.h"}};
   // The headers a library's build force-includes (fbuild.bff: Lua's `/FI"override_printf.h"`), by
   // the library's directory name: its source files see them before their own includes (its headers
   // only where those source files include them).
