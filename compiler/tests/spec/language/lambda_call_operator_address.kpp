@@ -1,0 +1,72 @@
+// spec: `&L::operator()` of a lambda's closure type L (`decltype(lambda)`, a deduced F) is a pointer to its call operator, `R (L::*)(A...) const`, not const for a mutable lambda, so partial specializations of member function pointers take it, through a base too (Unreal's TCallableInfo), its arguments and result their parameters, and a call through the pointer calls the lambda; clang prints the same
+// found converting Unreal Engine's Core (2026-11-30): TCallableInfo<F> derives from TCallableInfoImpl<decltype(&F::operator())> for the lambdas of its expression parser, whose `&F::operator()` had no type in kpp, so each GetTypeId<Arg1> of a lambda's argument named an unknown type
+template <typename> struct Info;
+
+template <typename R, typename T, typename A>
+struct Info<R (T::*)(A) const>
+{
+  using Ret = R;
+  using Arg1 = A;
+  static constexpr u32 count = 1;
+};
+
+template <typename R, typename T, typename A, typename B>
+struct Info<R (T::*)(A, B) const>
+{
+  using Ret = R;
+  using Arg1 = A;
+  using Arg2 = B;
+  static constexpr u32 count = 2;
+};
+
+template <typename R, typename T, typename A>
+struct Info<R (T::*)(A)>
+{
+  using Ret = R;
+  using Arg1 = A;
+  static constexpr u32 count = 101;
+};
+
+template <typename T>
+struct CallableInfo : Info<decltype(&T::operator())>
+{
+};
+
+template <typename T> struct Id;
+template <> struct Id<i16> { static i32 get() { return 16; } };
+template <> struct Id<f64> { static i32 get() { return 64; } };
+template <> struct Id<f32> { static i32 get() { return 32; } };
+template <> struct Id<i32> { static i32 get() { return 4; } };
+template <> struct Id<const i16&> { static i32 get() { return 116; } };
+
+template <typename F>
+void two(F)
+{
+  using Left = std::Decay<CallableInfo<F>::Arg1>;
+  using Right = std::Decay<CallableInfo<F>::Arg2>;
+  std::println(CallableInfo<F>::count, " ", Id<CallableInfo<F>::Arg1>::get(), " ", Id<Left>::get(), " ", Id<Right>::get(), " ",
+               Id<CallableInfo<F>::Ret>::get());
+}
+
+template <typename F>
+void one(F)
+{
+  std::println(CallableInfo<F>::count, " ", Id<CallableInfo<F>::Arg1>::get(), " ", Id<CallableInfo<F>::Ret>::get());
+}
+
+i32 main()
+{
+  auto both = [](const i16& a, f64 b) -> f64 { return a + b; };
+  auto half = [](f32 a) -> f64 { return a / 2; };
+  i32 calls = 0;
+  auto counting = [calls](i32 a) mutable -> i32 { calls += 1; return a + calls; };
+  two(both);
+  one(half);
+  one(counting);
+  using L = decltype(both);
+  f64 (L::*call)(const i16&, f64) const = &L::operator();
+  decltype(&L::operator()) same = call;
+  i16 three = 3;
+  std::println((both.*same)(three, 0.5), " ", Info<decltype(&decltype(half)::operator())>::count);
+  return 0;
+}

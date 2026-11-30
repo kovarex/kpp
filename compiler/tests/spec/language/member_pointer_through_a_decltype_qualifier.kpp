@@ -1,0 +1,20 @@
+// spec: `&decltype(s)::y` and `&decltype(s)::sum`, a non-static member named through a decltype qualifier, are pointers to members, `i32 S::*` and `i32 (S::*)() const`, as `&S::y` and `&S::sum` are; clang prints the same
+// found writing language/lambda_call_operator_address (2026-11-30): the `&` of such a name took it for an object's member, codegen's "a member used outside a method"
+struct S
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  i32 sum() const { return this.x + this.y; }
+};
+
+i32 main()
+{
+  S s(3, 4);
+  auto px = &decltype(s)::y;
+  auto pf = &decltype(s)::sum;
+  i32 S::* same = px;
+  i32 (S::*f)() const = pf;
+  std::println(s.*same, " ", (s.*f)(), " ", px == &S::y);
+  return 0;
+}

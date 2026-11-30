@@ -3341,8 +3341,13 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
           return unknown(Why::Name);
       }
   Lookup l = lookupHere(e->name);
-  if (l.found == Found::No && e->name.parts.size() > 1)
-    l = memberOfQualifierInstance(e);
+  if (l.found == Found::No && (e->name.parts.size() > 1 || e->name.typeQualifier))
+  {
+    if (const Ty* call = closureCallNamed(e))
+      return call;
+    if (e->name.parts.size() > 1)
+      l = memberOfQualifierInstance(e);
+  }
   Impl::preferValue(l); // (`&stat`: the function, not the struct)
   reportAmbiguity(l, e->name, e->token);
   // `using Colors::shade;` in a namespace: the name is the variable it names (functions stay the
@@ -4089,6 +4094,36 @@ auto GlobalScope::Impl::Walker::memberThroughThis(const Lookup& l, const Ty* t) 
   if (!thisReachesClassScope(l.foundIn))
     return t;
   return types.qualified(t, t->isConst || addConst, t->isVolatile || addVolatile);
+}
+
+auto GlobalScope::Impl::Walker::closureCallNamed(NameExpr* e) -> const Ty*
+{
+  const NamePart& last = e->name.last();
+  if (last.special != 2 || last.opToken != uint32_t(P::LParen))
+    return nullptr;
+  QualifiedName qualifier = e->name;
+  qualifier.parts.count -= 1;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = e->token;
+  written.name = qualifier;
+  const Ty* q = qualifier.parts.empty() ? typeOf(e->name.typeQualifier) : typeOf(&written); // (`decltype(half)::operator()`)
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  if (!q || q->kind != TyKind::Lambda || types.isDependent(q))
+    return nullptr;
+  ClosureCall* call = impl.closureCall(q);
+  if (!call)
+    return nullptr;
+  if (Impl::isGenericLambda(q))
+  {
+    if (!substituting)
+      reportCheck(e->token, "the call operator of a generic lambda is a template: `L::operator()` names no one function of it, so "
+                            "neither its address nor its type is known");
+    return unknown(Why::Name);
+  }
+  e->resolved = &call->decl;
+  ++stats.namesMember;
+  return impl.namedFunctionType(&call->decl, call->signature, nullptr);
 }
 
 auto GlobalScope::Impl::Walker::memberOfQualifierInstance(NameExpr* e) -> Lookup
@@ -11527,9 +11562,15 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     // `&Style::field`: a pointer to a member of the class, not to the field of some object.
     auto* n = static_cast<NameExpr*>(u->operand);
     Decl* d = n->resolved;
-    if (n->name.parts.size() > 1 && d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) &&
+    // (a qualified name: `&decltype(both)::operator()` too, a type qualifier and one part)
+    if ((n->name.parts.size() > 1 || n->name.typeQualifier) && d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) &&
         !(d->flags & DF_Static) && d->parent && d->parent->kind == NodeKind::ClassDecl)
+    {
+      // (`&L::operator()` of a lambda's closure type: a pointer to a member of the lambda's type, the one an object of it has)
+      if (ClosureCall* call = d->kind == NodeKind::FunctionDecl ? impl.closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr)
+        return types.memberPointer(s, call->closure);
       return types.memberPointer(s, impl.selfType(d->parent));
+    }
   }
   if (s->kind == TyKind::Param)
     return op == P::Bang ? types.boolType() : op == P::Amp ? types.pointer(s) : s;

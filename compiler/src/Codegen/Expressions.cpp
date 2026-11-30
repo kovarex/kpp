@@ -2266,6 +2266,26 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       if (const Ty* q = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none); q && isClass(q) && !types.isDependent(q))
         cls = q;
     }
+    if (const Ty* closure = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+        d && d->kind == NodeKind::FunctionDecl && closure && closure->kind == TyKind::Lambda)
+    {
+      // `&L::operator()` of a lambda's closure type L: its call operator, the function a call of the lambda calls
+      // (callClosure), which a call through the pointer gives the closure object first, then the result's place, as any
+      // member function's (a closure has no base: the plain model). A generic lambda's call operator is a template, which
+      // `&L::operator()` names no one function of: the walk's error.
+      if (LambdaExpr* l = lambdaOf(closure); !l || !l->templateParams.empty())
+        unsupported(u, "the address of a generic lambda's call operator");
+      ClosureInfo info = closureFor(closure, u);
+      const Ty* callTy = types.function(closure->inner ? closure->inner : types.voidType(), closure->args, false);
+      {
+        auto lock = sharedLock();
+        sh.closureCalls.emplace(info.functionName, closure);
+      }
+      if (recordingRequests())
+        withoutFailing([&] { recordRequestDeclaration(info.functionName, declarationText(lambdaSignatureOf(callTy, u), info.functionName)); });
+      emitCallOperatorOnDemand(closure, callTy, info.functionName);
+      return {info.functionName, mp};
+    }
     if (d && d->kind == NodeKind::FunctionDecl && cls && isClass(cls))
     {
       // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual

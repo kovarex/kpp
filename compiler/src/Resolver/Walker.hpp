@@ -570,6 +570,12 @@
     // Behavior): the class template's scope links no such base, so the name is looked up as a
     // member of the qualifier's type, through its instantiated bases.
     Lookup memberOfQualifierInstance(NameExpr* e);
+    // `L::operator()` of a lambda's closure type L (`decltype(&T::operator())` with T a lambda's type, Unreal's
+    // TCallableInfo): the call operator, the one member a closure has (impl.closureCall), of the type a member function's
+    // name has, `R(A...) const` (not const for a mutable lambda); a generic lambda's, a template, names no one function.
+    // Until 2026-11-30 the name had no type, so a trait's partial specializations of member function pointers saw none,
+    // silently. Null when the name is no closure's call operator.
+    const Ty* closureCallNamed(NameExpr* e);
 
     // --- member access through the object's type ---
 
