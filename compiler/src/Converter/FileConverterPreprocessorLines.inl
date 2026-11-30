@@ -879,10 +879,11 @@
             base = "intrin.h";
           // C libraries the game uses, by their include path prefix.
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
-          // game compiles in its own .cpp files.)
+          // game compiles in its own .cpp files; OpenSSL is the sysroot's, which curl's TLS code and
+          // hashes call on Linux and FreeBSD.)
           static const char* cLibraries[] = {"SDL3/", "SDL2/", "SDL", "zlib", "zconf", "curl/", "png", "jpeg", "zstd", "opus", "ogg",
                                              "vorbis", "minizip", "stb_image", "fontstash", "imgui/stb_rect_pack", "jc_voronoi/", "sdf/", "glad/",
-                                             "CL/"};
+                                             "CL/", "openssl/"};
           bool cLibrary = false;
           for (const char* prefix : cLibraries)
             if (header.rfind(prefix, 0) == 0)
@@ -907,13 +908,15 @@
             counts.add("includes to imports");
             continue;
           }
-          // (and the POSIX headers the game's Linux code includes, imported by their paths)
+          // (and the POSIX headers the game's Linux code includes, imported by their paths; curl's connect.c's for
+          // Unix sockets, interface names and TCP's options too, Linux's own <linux/tcp.h> where curl_config.h has it)
           static const std::set<std::string> sysHeaders = {"sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h", "unistd.h", "poll.h",
                                                            "sys/poll.h", "termios.h", "arpa/inet.h", "arpa/nameser.h", "resolv.h",
                                                            "netinet/in.h", "netdb.h", "ifaddrs.h", "sys/socket.h", "sys/wait.h", "sys/file.h",
                                                            "sys/inotify.h", "sys/param.h", "sys/resource.h", "dlfcn.h", "execinfo.h", "pwd.h",
                                                            "setjmp.h", "cpuid.h", "pthread.h", "backtrace.h", "utime.h", "sys/mman.h", "sys/time.h",
-                                                           "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h"};
+                                                           "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h",
+                                                           "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h"};
           bool sysHeader = sysHeaders.count(header) != 0; // (zlib's gzguts.h: _S_IREAD for _wopen)
           if (cHeaders.count(lowered) || cLibrary || cInterface || sysHeader) // Windows' headers by any case (<Psapi.h>, <TlHelp32.h>)
           {

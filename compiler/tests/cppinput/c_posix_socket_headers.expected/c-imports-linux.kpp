@@ -1,0 +1,6 @@
+requires config::platform == Platform::Linux;
+extern "C" import "sys/socket.h";
+extern "C" import "sys/un.h";
+extern "C" import "net/if.h";
+extern "C" import "netinet/in.h";
+extern "C" import "linux/tcp.h";
