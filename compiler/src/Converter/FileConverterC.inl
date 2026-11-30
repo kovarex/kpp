@@ -363,6 +363,67 @@
           return true;
       return false;
     }
+    // C++: whether the words of an object-like macro written out at token k make a declaration static (`static`,
+    // `static inline`): stb_truetype.h's STBTT_DEF under STBTT_STATIC, which imgui_draw.cpp defines. The parse saw
+    // a name there, not the keyword, so the declaration has no DF_Static (staticByMacro).
+    bool isStaticMacroAt(uint32_t k) const
+    {
+      if (in.c || k >= toks.size() || toks[k].getKind() != TokenKind::Identifier || objectMacros.empty())
+        return false;
+      auto macro = objectMacros.find(std::string(spelling(k)));
+      if (macro == objectMacros.end() || !macroHoldsAt(macro->first, toks[k].offset))
+        return false;
+      const std::string& body = macro->second;
+      for (size_t a = 0; a < body.size();)
+      {
+        size_t b = body.find_first_of(" \t", a);
+        if (b == std::string::npos)
+          b = body.size();
+        if (body.compare(a, b - a, "static") == 0)
+          return true;
+        a = b + 1;
+      }
+      return false;
+    }
+    // C++: a declaration made static by such a macro among its words before its name (up to its parameters,
+    // initializer or end, as writePrivate reads them; the declaration's token is its first word, the macro).
+    bool staticByMacro(Decl* d) const
+    {
+      if (in.c || objectMacros.empty())
+        return false;
+      uint32_t start = declStart(d), k = d->token;
+      while (k > 0 && toks[k - 1].offset >= start)
+        --k;
+      for (; k < toks.size() && !toks[k].is(P::LParen) && !toks[k].is(P::Assign) && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi); ++k)
+        if (isStaticMacroAt(k))
+          return true;
+      return false;
+    }
+    // C++: whether an offset is inside an `extern "C" { ... }` block of the file. A function declared in one has C
+    // linkage, and so has a later declaration of it outside it (the resolver's externCRedeclarations), which is
+    // not in the block: stb_truetype's definitions after the block of their prototypes.
+    bool insideExternCBlock(uint32_t offset)
+    {
+      if (!externCBlocksFound)
+      {
+        externCBlocksFound = true;
+        for (uint32_t k = 0; k + 2 < toks.size(); ++k)
+          if (toks[k].is(Kw::extern_) && toks[k + 1].getKind() == TokenKind::String && spelling(k + 1) == "\"C\"" && toks[k + 2].is(P::LBrace))
+          {
+            uint32_t m = k + 2;
+            for (int depth = 0; m < toks.size(); ++m)
+              if (toks[m].is(P::LBrace))
+                ++depth;
+              else if (toks[m].is(P::RBrace) && --depth == 0)
+                break;
+            externCBlocks.push_back({toks[k].offset, m < toks.size() ? toks[m].offset : uint32_t(text.size())});
+          }
+      }
+      for (const auto& [begin, end] : externCBlocks)
+        if (begin <= offset && offset < end)
+          return true;
+      return false;
+    }
     void writePrivate(Decl* d, const Span<Decl*>* scope = nullptr, size_t index = 0)
     {
       if ((d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->body) ||
@@ -388,13 +449,15 @@
             else if (toks[k].is(P::RParen) && --depth == 0)
               break;
         }
-        else if (toks[k].is(Kw::static_))
+        else if (toks[k].is(Kw::static_) || isStaticMacroAt(k))
         {
+          // (a keyword macro's words, `static inline` -> `inline`, and in C++ a macro written out here that makes it
+          // static, STBTT_DEF: the word goes from the text written for it, the macro's with the spaces after it when
+          // it was all; trio's TRIO_PRIVATE, a keyword macro, keeps them: `private  void`)
           bool rewritten = false;
           for (Edit& e : edits)
             if (e.offset == toks[k].offset && e.length > 0)
             {
-              // (a keyword macro's words: `static inline` -> `inline`)
               std::string words;
               for (size_t a = 0; a < e.text.size();)
               {
@@ -406,10 +469,17 @@
                 a = b + 1;
               }
               e.text = words;
+              if (words.empty() && !toks[k].is(Kw::static_) && e.length == toks[k].length)
+              {
+                uint32_t end = endOffset(k);
+                while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
+                  ++end;
+                e.length = end - e.offset;
+              }
               rewritten = true;
               break;
             }
-          if (!rewritten)
+          if (!rewritten && toks[k].is(Kw::static_))
           {
             uint32_t end = endOffset(k);
             while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
@@ -419,7 +489,7 @@
           break;
         }
       std::string before;
-      if (scope && !in.c && (d->flags & DF_ExternC))
+      if (scope && !in.c && (d->flags & DF_ExternC) && insideExternCBlock(start))
       {
         privateInExternC.insert(d);
         if (!(index > 0 && privateInExternC.count((*scope)[index - 1]) && !braceBetween((*scope)[index - 1], d)))

@@ -1677,6 +1677,8 @@
     // C++: the declarations of an `extern "C" {` block written private (xxhash's `static void* XXH_malloc`), which
     // the block closes before and opens again after (a private declaration is no extern "C" one)
     std::set<const Decl*> privateInExternC;
+    std::vector<std::pair<uint32_t, uint32_t>> externCBlocks; // (insideExternCBlock: each block's `extern` and its `}`)
+    bool externCBlocksFound = false;
     const std::map<std::string, std::string>* cConfiguredImports = nullptr; // and what an include of one imports instead
     const CMacros* cMacros = nullptr; // C: the macros the parse saw through, also inside macro expansions
     const std::set<std::string>* cWrittenOutMacros = nullptr; // C: macro constants written out at their uses, not made constants ("*": all)

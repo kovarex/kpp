@@ -126,7 +126,8 @@
         // C++: a source file's names of its own, a `static` at the global namespace's scope and what
         // an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in
         // a named namespace, where private is no kpp, nor in a header, which other files include).
-        if (!in.c && namespaceScope && !isHeader() && (d->flags & DF_Static) && prefix.empty() &&
+        // (a `static` that a macro writes too: stb_truetype's STBTT_DEF, staticByMacro)
+        if (!in.c && namespaceScope && !isHeader() && ((d->flags & DF_Static) || staticByMacro(d)) && prefix.empty() &&
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
           writePrivate(d, &decls, index);
@@ -378,7 +379,11 @@
               counts.add("explicit instantiations removed");
               break;
             }
-            if (!isDefinition(f) && namespaceScope && !(f->flags & DF_ExternC))
+            // (one in an `extern "C" {` block too where it is static in a C++ source file: its C linkage changes
+            // nothing, as it has none outside the file. stb_truetype's prototypes in imgui_draw.cpp, STBTT_DEF
+            // under STBTT_STATIC: kept, they were C functions of fontstash's names, the game's stb_truetype)
+            if (!isDefinition(f) && namespaceScope &&
+                (!(f->flags & DF_ExternC) || (!in.c && !isHeader() && ((f->flags & DF_Static) || staticByMacro(f)))))
             {
               Decl* def = global.definitionOf(f);
               if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
