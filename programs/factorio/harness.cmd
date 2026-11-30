@@ -27,10 +27,12 @@ rem   expand-macros.txt names the headers whose macros the converted code expand
 rem   stay C imports, found in the directories c-libraries\NAME\includes.txt names (below
 rem   FACTORIO\libraries\NAME). Its inputs.txt names the C interfaces it uses, parsed with it (zlib.h for
 rem   minizip), and its links.txt the C libraries both builds link (build\clib\NAME.lib: the C zlib for
-rem   minizip, so that the builds differ in minizip alone). A scoped library's conversion, with the
-rem   libraries converted for it, goes through convert.cmd's nullptr and unused passes, as a C++
-rem   library's does (:passes): vorbis's floor0_look takes a parameter it does not read, and opus's
-rem   celt_encoder.c compares a pointer with 0.
+rem   minizip, so that the builds differ in minizip alone). The scoped libraries its uses.txt names are
+rem   converted on their own first, and the kpp build compiles them in place of their C .lib, which the C
+rem   build still links (minizip's zlib; sdl-mixer's vorbis, opus and opusfile). A scoped library's
+rem   conversion and an unscoped one's that uses others (sdl-mixer's) go through convert.cmd's nullptr and
+rem   unused passes, with the libraries converted for them, as a C++ library's does (:passes): vorbis's
+rem   floor0_look takes a parameter it does not read, and opus's celt_encoder.c compares a pointer with 0.
 rem A C++ library that the game converts with its own code has a directory cxx-libraries\NAME
 rem instead (open-vcdiff, imgui, re2; crc32fast needs none): the driver and the library's sources (the
 rem files its sources.txt names, those of FACTORIO\libraries\NAME the game builds, with that directory's
@@ -105,10 +107,12 @@ if exist c-libraries\%NAME%\sources.txt for /f "usebackq eol=# delims=" %%i in (
 rem (a C++ library's: its directory, for the headers, and the files its sources.txt names, .cc ones,
 rem which the conversion's --ext does not take from the directory)
 if defined CXX if exist %CXX%\sources.txt for /f "usebackq eol=# delims=" %%i in ("%CXX%\sources.txt") do call set CSOURCES=%%CSOURCES%% "%FACTORIO%\libraries\%CDIR%\%%i"
-rem (and the system libraries its system-libraries.txt names, which both builds link: the C++ build as
-rem NAME.lib, the kpp build as --lib -lNAME; kpp links user32 and a few others itself, Link.cpp)
+rem (and the system libraries its system-libraries.txt names, a C++ library's or a C library's, which both
+rem builds link: the C or C++ build as NAME.lib, the kpp build as --lib -lNAME; kpp links user32 and a few
+rem others itself, Link.cpp. sdl-mixer's are the game's Windows ones, for SDL3's sdl.lib)
 set KSYSLIBS=
 if defined CXX if exist %CXX%\system-libraries.txt for /f "usebackq eol=# delims=" %%i in ("%CXX%\system-libraries.txt") do call set CLINKS=%%CLINKS%% %%i.lib& call set KSYSLIBS=%%KSYSLIBS%% --lib -l%%i
+if exist c-libraries\%NAME%\system-libraries.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\system-libraries.txt") do call set CLINKS=%%CLINKS%% %%i.lib& call set KSYSLIBS=%%KSYSLIBS%% --lib -l%%i
 rem (less the files its exclude.txt names, as the game's build leaves them out: vorbis's barkmel.c, a program)
 set CEXCLUDE=
 if exist c-libraries\%NAME%\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\exclude.txt") do call set CEXCLUDE=%%CEXCLUDE%% --exclude "%FACTORIO%\libraries\%CDIR%\%%i"
@@ -176,8 +180,26 @@ rem the library is compiled as the library NAME (--library-root), the driver as 
 copy /y %DRIVER% %OUT%\driver\ > nul
 if exist c-libraries\%NAME%\interface.txt goto :scoped
 if defined CXX goto :cxx
+if exist c-libraries\%NAME%\uses.txt goto :unscopedUses
 %KPP% --no-std --quiet %CMODE% --convert %OUT%\converted --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% %CEXCLUDE% %CINPUTS% > %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
-%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %KSYSLIBS% %CSRCOBJS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+goto :run
+:unscopedUses
+rem (an unscoped C library that uses scoped ones, c-libraries\NAME\uses.txt, sdl-mixer's vorbis, opus and
+rem opusfile: each converted on its own first, as for a scoped library, and a library of the kpp build in place
+rem of its C .lib, which the C build still links; the driver and the library converted together, their uses of
+rem them written qualified. Then convert.cmd's nullptr pass and its unused pass, as the game's conversion of
+rem the library gets them: SDL_mixer's decoders take parameters they do not read)
+set USED=
+set USEDROOTS=
+type nul > %OUT%\convert.txt
+for /f "usebackq eol=# delims=" %%u in ("c-libraries\%NAME%\uses.txt") do call :useLibrary %%u || exit /b 1
+set KLINKS=
+if exist c-libraries\%NAME%\links.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%NAME%\links.txt") do call :linkUnlessUsed %%i
+%KPP% --no-std --quiet %CMODE% %USED% --convert %OUT%\converted --ext .cpp,.hpp,.h,.kpp,.c %OUT%\driver %CSOURCES% %CEXCLUDE% %CINPUTS% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+set PASSARGS=%CINC% %USEDROOTS%
+call :passes || exit /b 1
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %KSYSLIBS% %CSRCOBJS% %USEDROOTS% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :cxx
 rem (a C++ library the game converts with its own code: the driver and the library's files converted
@@ -213,7 +235,7 @@ if exist %OUT%\library\libraries\%CDIR% xcopy /s /y /q %OUT%\library\libraries\%
 %KPP% --no-std --quiet --c-sources %USED% --convert-library %NAME% %OUT%\library\%CDIR% --convert %OUT%\converted --ext .cpp,.c %OUT%\driver >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 set PASSARGS=%CINC% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR%
 call :passes || exit /b 1
-%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
+%KPP% --std ..\..\stdlib --quiet %CINC% %KLINKS% %KSYSLIBS% %CSRCOBJS% %USEDROOTS% --library-root %NAME% %OUT%\library\%CDIR% --exe %OUT%\kpp.exe %OUT%\converted > %OUT%\kpp-build.txt 2>&1 || (type %OUT%\kpp-build.txt& exit /b 1)
 goto :run
 :passes
 rem (convert.cmd's nullptr pass, a build through codegen with --zero-null-warnings, each literal 0 it finds
@@ -237,7 +259,14 @@ if exist c-libraries\%1\sources.txt for /f "usebackq eol=# delims=" %%i in ("c-l
 rem (less the files its exclude.txt names, as for the library itself: opus's opus_compare.c, a program with its own main)
 set UEXCLUDE=
 if exist c-libraries\%1\exclude.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\exclude.txt") do call set UEXCLUDE=%%UEXCLUDE%% --exclude "%FACTORIO%\libraries\%UDIR%\%%i"
-%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 --convert %OUT%\library --ext .c,.h,.hpp %USOURCES% %UEXCLUDE% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
+rem (the C interfaces it parses, its inputs.txt: ogg's for vorbis and opusfile, and the scoped libraries it uses
+rem in turn, its uses.txt, converted before it: they come earlier in the uses.txt that names it, opus before
+rem opusfile in sdl-mixer's)
+set UINPUTS=
+if exist c-libraries\%1\inputs.txt for /f "usebackq eol=# delims=" %%i in ("c-libraries\%1\inputs.txt") do call set UINPUTS=%%UINPUTS%% "%FACTORIO%\libraries\%%i"
+set UUSES=
+if exist c-libraries\%1\uses.txt for /f "usebackq eol=# delims=" %%v in ("c-libraries\%1\uses.txt") do call set UUSES=%%UUSES%% --convert-library %%v %OUT%\library\%%v
+%KPP% --no-std --quiet --c-sources --overrides c-libraries\%1 %UUSES% --convert %OUT%\library --ext .c,.h,.hpp %USOURCES% %UEXCLUDE% %UINPUTS% >> %OUT%\convert.txt 2>&1 || (type %OUT%\convert.txt& exit /b 1)
 set USED=%USED% --convert-library %1 %OUT%\library\%UDIR%
 set USEDROOTS=%USEDROOTS% --library-root %1 %OUT%\library\%UDIR%
 goto :eof

@@ -1,0 +1,136 @@
+// sdl-mixer's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py sdl-mixer linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test and its #define lines use. kpp's converter reads it (SystemHeaders).
+#include <alloca.h>
+#define __GLIBC__ 2
+#define alloca(size) __builtin_alloca (size)
+#include <emmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <endian.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <immintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <inttypes.h>
+#define INT64_C(c) c ## L
+#define PRIX32 "X"
+#define PRIX64 __PRI64_PREFIX "X"
+#define PRId32 "d"
+#define PRId64 __PRI64_PREFIX "d"
+#define PRIu32 "u"
+#define PRIu64 __PRI64_PREFIX "u"
+#define PRIx32 "x"
+#define PRIx64 __PRI64_PREFIX "x"
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT64_C(c) c ## UL
+#define _STDINT_H 1
+#define __GLIBC__ 2
+#define __PRI64_PREFIX "l"
+#include <lasxintrin.h>
+#include <lsxintrin.h>
+#include <malloc.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <mmintrin.h>
+#include <nmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <pmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <signal.h>
+#define SIGTRAP 5
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <smmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <stdarg.h>
+#include <stdbool.h>
+#define __bool_true_false_are_defined 1
+#define bool _Bool
+#define false 0
+#define true 1
+#include <stddef.h>
+#define NULL ((void*)0)
+#include <stdint.h>
+#define INT64_C(c) c ## L
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT64_C(c) c ## UL
+#define _STDINT_H 1
+#define __GLIBC__ 2
+#include <stdio.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <stdlib.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <string.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <sys/types.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <wchar.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <xmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+missing <AvailabilityMacros.h>
+missing <TargetConditionals.h>
+missing <_G_config.h>
+missing <_mingw.h>
+missing <arm64_neon.h>
+missing <mbarrier.h>
+missing <process.h>
+missing <sal.h>
+missing <sys/byteorder.h>
+missing <sys/endian.h>
+missing <tremor/ivorbisfile.h>
+missing <winapifamily.h>
+// <altivec.h> does not compile alone here: "AltiVec support not enabled"
+failing <altivec.h>
+// <arm64intr.h> does not compile alone here: 'arm64intr.h' file not found
+failing <arm64intr.h>
+// <arm_neon.h> does not compile alone here: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+failing <arm_neon.h>
+// <armintr.h> does not compile alone here: 'armintr.h' file not found
+failing <armintr.h>
+// <intrin.h> does not compile alone here: 'intrin.h' file not found
+failing <intrin.h>

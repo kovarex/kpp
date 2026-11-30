@@ -2313,6 +2313,36 @@ rules come as the libraries need them; ogg needed three:
   open-vcdiff's 27 are byte-identical; the cppinput suite's 107 cases pass, and each of the five new ones fails with
   the previous converter. The game's conversion is not run here (no Windows): convert.cmd is owed on PRACOVNA, and a
   game macro that forwards an argument holding a macro to `#` or `##` converts as C++ preprocesses it now.
+- What sdl-mixer's harness needed (2026-11-30):
+  - a C cast of a parenthesized expression that a postfix operator follows. The harness's stream of the game's kind
+    returns `(Sint64)((Cursor*)userdata)->bytes->size`, which in C casts the whole postfix expression (C11 6.5.4: a
+    cast's operand is a cast-expression, here the postfix one). kpp reads `(T)(x)` as a call of the parenthesized
+    type, as C++ does, and refuses an operator after it, so the converted driver did not compile. The postfix
+    expression gets parentheses of its own now, `(Sint64)(((Cursor*)userdata)->bytes->size)`, after `.`, `->`, `[`, a
+    call and a postfix `++` or `--`, where T is a name the parse resolved to a type (a typedef's, a struct's, an
+    enumeration's or an alias's). `(T)(U)(x)` stays a chain of casts, and a parenthesized function's call
+    (`(first)(&c)->size`) and a cast to a keyword's type (`(int)(values)[1]`), which kpp reads as C does, stay as
+    they are. Test: cppinput `c_cast_of_a_postfix_expression.c`, five such casts; the previous converter's conversion
+    has an error at each (4ffadf8ac);
+  - an empty statement macro as the statement of an if, an else, a loop or a do: a silent miscompile. opus's
+    `#define OPUS_PRINT_INT(value) do{}while(0)`, where valgrind is not checked, written without its do/while, is
+    nothing, and a conversion without marks dropped its use with the use's `;`, so the statement after it took its
+    place: opus_decoder.c's `if (OPUS_CHECK_ARRAY(pcm, pcm_count*st->channels)) OPUS_PRINT_INT(pcm_count);
+    st->last_packet_duration = pcm_count;` was converted `if (_opus_false()) st->last_packet_duration = pcm_count;`,
+    its soft clip went under such an if too, and one before a `}` or a do's `while` did not compile. With marks
+    (convert.cmd's conversions) the `;` stayed and the merge wrote `{}`, so the game's code was right. The
+    conversions without marks are harness.cmd's (each C library's, and the libraries one converts for another:
+    sdl-mixer's opus), cppinput's and convert.cmd's test programs. Such a use is written `{}` now where no statement,
+    block or label stands before it, and nothing, as before, where one does. Test: cppinput
+    `c_empty_do_while_macro_as_the_statement_of_an_if.c`, whose conversion by the previous converter does not
+    compile and, without its do loop, returns 1 (71d5392ee). Without marks and without a base, the 16 C libraries
+    now convert for Linux to the code the game's conversion merges (line breaks aside, and the hand-written files a
+    library adds land at libraries\NAME\, where harness.cmd copies them from): a harness tests the game's code.
+  - harness.cmd runs convert.cmd's nullptr and unused passes on a scoped C library's conversion too, as on a C++
+    library's, with the libraries converted for it (2c6562f82). vorbis's harness did not build without them (17
+    errors: 8 names it does not read, 9 literal 0s for pointers), nor opus's and opusfile's (4 literal 0s each).
+    Emulated on Linux, harness.cmd's own path (a Linux conversion without marks, the passes, kpp's debug build) prints
+    what the C build prints: vorbis's 5,832 lines, opus's 264 and opusfile's 980.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -3455,6 +3485,91 @@ Still to run on Windows:
   files its sources.txt names. programs\factorio then loses overrides\src\Util\RegexUtil.kpp's hand-written part,
   native\re2_c.cpp, native\build.cmd's and link-settings.cmd's re2, and the regex smoke test's C interface;
 - the unit tests and the 45 menu maps in debug and release with the swap.
+
+**sdl-mixer converts, checked on Linux** (2026-11-30; its Windows and FreeBSD conversions and its Windows gates are
+still to run). It is SDL_mixer 3.2.4, which the game plays its sounds with: SampleSDL loads a sound predecoded
+(MIX_LoadAudio_IO), SoundInstanceSDL plays it on a track with the game's options, gains and speeds,
+QueuedSoundInstanceSDL decodes one with a MIX_AudioDecoder into an audio stream that a track plays, and
+StreamInstanceSDL streams music from the game's packages (MIX_SetTrackIOStream, through
+SDLIOStreamToPackagePathAdapter). It is C, and an unscoped library, as ogg is: the game calls its C functions by their
+names. It calls SDL3's, which stays C, and those of vorbis, opusfile and opus, which are scoped libraries now, so the
+conversion writes their names qualified (`vorbis::ov_read_float`, `opusfile::op_read_float`). Its directory is
+`c-libraries\sdl-mixer`:
+- directory.txt: SDL_Mixer, its directory below libraries\;
+- defines.txt: the decoders the game's build chooses, DECODER_OGGVORBIS_VORBISFILE, DECODER_OPUS and DECODER_WAV.
+  undefined.txt has the other decoders, their loading and SDL3's options (184 names);
+- inputs.txt and c-headers.txt: SDL3's 73 headers, ogg's, and those of vorbis, opusfile and opus, parsed and not
+  written;
+- uses.txt: vorbis, opus and opusfile, the scoped libraries it uses, opus before opusfile, which uses it;
+- exclude.txt: SDL_mixer_loader.h, which loads a decoder's library at run time;
+- source-edits.txt. decoder_vorbis.c's and decoder_opus.c's tables of the functions they would load go, as the game
+  links the libraries: loading them succeeds, and a call through a table is a call of the function. SDL_assert.h's
+  debug level is 2 everywhere, and SDL_assert is kpp's assert, on in debug only, as a converted library's C assert
+  is: the header chose the level by _DEBUG, DEBUG and, under GCC and clang, __OPTIMIZE__, which kpp's configurations
+  do not define. SDL_assert_release stays on, and SDL_assert_paranoid off;
+- system-macros-linux.txt, written by system-macros.py from the Linux release build's flags. Windows' and FreeBSD's
+  are to be written on PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd: links.txt (SDL3's sdl.lib, and the C vorbis, opusfile and opus, which the kpp build replaces with
+  the converted ones), c-sources.txt (ogg's two C files, as for vorbis) and system-libraries.txt (the game's Windows
+  system libraries, of which sdl.lib needs a part).
+
+It needed the converter's changes in "What SDL_mixer's files needed first", "What SDL_mixer's files needed next" and
+"What sdl-mixer's harness needed" above. Its Linux conversion is 10 files (its 8 .c files, SDL_mixer_internal.h and
+its C imports), with no problem; the nullptr pass finds nothing, and the unused pass keeps 13 parameters (the
+decoders' init_track's props and io, the callbacks' total_amount).
+
+Its harness (`harness/sdl-mixer.c`) is C. It makes files of each format SDL_mixer reads (WAV in each encoding, Ogg
+Vorbis with vorbisenc and Ogg Opus with opus, of 1 to 8 channels, chained, looped, and tagged in each way SDL_mixer
+reads tags) and runs them through what the game calls and the rest of the library: loading, predecoding, playing on
+mixers of 1 to 8 channels with each option of MIX_PlayTrack, gains, frequency ratios, channel maps, 3D positions,
+tags, groups, callbacks, fades, loops and seeks, MIX_AudioDecoder, raw PCM and sine waves, with a hash of what each
+step outputs. Then it plays every .ogg file that its list names as the game plays it (harness/sdl-mixer.inputs:
+data\*.ogg). harness.cmd builds it on a new path, for an unscoped C library that uses scoped ones (uses.txt): each
+used library converted on its own first, the driver and the library converted together with them, the passes, and a
+C build that links the C libraries the kpp build replaces. Its checkout must be from before the vorbis, opus and
+opusfile swaps, after which build.kpp builds no .lib of theirs.
+
+On Linux (clang 19, the game's sources of 895f5a5b), the C build at -O0 and at -O2 and the converted one in debug
+and in release print the same 2,947 lines, with nothing on stderr, both through harness.cmd's path and through the
+game's conversion (merged, with its passes). With the game's 4,543 .ogg files they print the same 15,686 lines. They do so also with freed memory
+scribbled over (MALLOC_PERTURB_), and valgrind finds no error in the C -O0 build. The C build runs 85.5% of the lines
+of SDL_mixer's 8 files (4,464 of 5,219) and 265 of their 273 functions: 85.4% of SDL_mixer.c's lines, 82.5% of the
+tag reader's, 86.8% of the WAV decoder's, 82.3% of the Vorbis decoder's and 82.4% of the Opus decoder's.
+
+The harness keeps away from what SDL_mixer and SDL3 do that no conversion could print the same, since C reads memory
+it never wrote or asserts there (the driver's header names each):
+- the sine decoder hands on 256 samples when fewer are left;
+- the A-law and mu-law reader writes past its stack buffer when it reads more than a byte at once;
+- the tag readers copy text that has no end inside its field;
+- the Vorbis reader, at a loop's end in a chained file, hands on samples that its seek back into another link freed;
+- a stereo track on a mono mixer writes a sample past the mix buffer;
+- SDL3's audio queue (SDL_ReadFromAudioQueue) converts what it read with the channel map of the track it read from,
+  which reading past that track's end freed when the queue already kept 8 spare tracks. Valgrind counted 235,066
+  such reads in 8 places, and the C build crashed under MALLOC_PERTURB_. A Vorbis link that changes the format to 3,
+  5, 6, 7 or 8 channels gets a map, so each such link of the harness is one block of VORBIS_decode, 64 frames, which
+  no read goes past;
+- two SDL_asserts: OPUS_decode counts the frames of a loop back with the channels of the link before, and a track's
+  output stream takes no more than 8 channels.
+
+Two more show in what it prints, the same in both builds. MIX_SetTrack3DPosition compares the new y with the old z
+(`tposition3d[2] != position->y`), so a move along y alone, to where the old z was, is not applied. And
+MIX_CreateAudioDecoder_IO hands its decoder the whole stream, where a track's decoder gets the part between the
+file's tags.
+
+58 bugs were planted in the converted SDL_mixer, one at a time: 19 in SDL_mixer.c, 10 in the tag reader, 10 in the
+Vorbis decoder, 7 in the WAV decoder, 5 in the spatialization, 5 in the Opus decoder, and one each in the raw and
+sine decoders. 57 change its output, two of them only once the harness had cases for them: the MusicMatch tag's
+check of its image's size (the bytes between the tags, read as raw audio, show each tag's length) and a loop time in
+minutes and seconds (`result * 60`). The 58th cannot change any output. It shuffles the cross product's second
+operand otherwise, which, with the listener's fixed orientation (at 0,0,-1, up 0,1,0), changes the right vector only
+along up, and every position's projection has none of that.
+
+Still to run on PRACOVNA:
+- system-macros.py for sdl-mixer on Windows and FreeBSD, then its Windows and FreeBSD conversions and the platforms'
+  merge;
+- harness.cmd sdl-mixer, in a checkout from before the codec swaps;
+- the swap (libraries/SDL_Mixer converted, an unscoped library of the game's build, its cLibrary and its link
+  gone), convert.cmd, and the unit tests and the 45 menu maps in debug and release.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
