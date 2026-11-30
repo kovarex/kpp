@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): smb.h's PACK is GCC's packed
+# attribute on Linux and nothing on Windows, where #pragma pack(1) packs the structs.

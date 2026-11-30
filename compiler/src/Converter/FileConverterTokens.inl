@@ -838,6 +838,22 @@
                 i = j;
                 continue;
               }
+              if (auto layout = cMacros->layoutAttributes.find(name); layout != cMacros->layoutAttributes.end() && !called)
+              {
+                next += layout->second; // (smb.h's PACK: `__attribute__((packed))`)
+                changed = true;
+                i = j;
+                continue;
+              }
+              // (storage words, all of them, and the attributes that lay something out after them, before a keyword
+              // macro's one word: vorbis's STIN is `static inline`, as the text writes it, convertTokens)
+              if (auto storage = cMacros->storage.find(name); storage != cMacros->storage.end() && !called)
+              {
+                next += storage->second;
+                changed = true;
+                i = j;
+                continue;
+              }
               if (auto keyword = cMacros->keyword.find(name); keyword != cMacros->keyword.end())
               {
                 next += keyword->second;

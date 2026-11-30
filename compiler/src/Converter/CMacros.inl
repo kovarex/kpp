@@ -236,10 +236,41 @@ namespace
       }
     }
     // storage words, through other macros and past attributes (one word: a keyword macro; none:
-    // an empty one)
+    // an empty one), the attributes that lay something out kept (layout: CMacros::layoutAttributes)
     {
-      std::function<bool(const std::string&, std::vector<std::string>&, int)> words = [&](const std::string& body, std::vector<std::string>& out,
-                                                                                            int depth) -> bool
+      // Whether an attribute's text (`__attribute__((__packed__))`, `__declspec(align(16))`) names one that lays
+      // something out, outside its literals (`section("aligned")` does not).
+      auto laysOut = [](const std::string& attribute)
+      {
+        static const std::set<std::string> layoutWords = {"packed", "aligned", "mode", "vector_size", "align"};
+        for (size_t k = 0; k < attribute.size();)
+        {
+          if (attribute[k] == '"')
+          {
+            for (++k; k < attribute.size() && attribute[k] != '"'; ++k)
+              k += attribute[k] == '\\';
+            ++k;
+            continue;
+          }
+          if (!isIdentChar(attribute[k]))
+          {
+            ++k;
+            continue;
+          }
+          size_t e = k;
+          while (e < attribute.size() && isIdentChar(attribute[e]))
+            ++e;
+          std::string word = attribute.substr(k, e - k);
+          k = e;
+          if (word.size() > 4 && word.compare(0, 2, "__") == 0 && word.compare(word.size() - 2, 2, "__") == 0)
+            word = word.substr(2, word.size() - 4);
+          if (layoutWords.count(word))
+            return true;
+        }
+        return false;
+      };
+      std::function<bool(const std::string&, std::vector<std::string>&, std::string&, int)> words =
+        [&](const std::string& body, std::vector<std::string>& out, std::string& layout, int depth) -> bool
       {
         static const std::map<std::string, std::string> storageWords = {
           {"static", "static"}, {"extern", "extern"}, {"inline", "inline"}, {"__inline", "inline"}, {"__inline__", "inline"},
@@ -265,6 +296,7 @@ namespace
               ++k;
             if (k >= body.size() || body[k] != '(')
               return false;
+            size_t open = k;
             int depth2 = 0;
             for (; k < body.size(); ++k)
             {
@@ -276,6 +308,26 @@ namespace
                 break;
               }
             }
+            std::string attribute = word + body.substr(open, k - open);
+            if (laysOut(attribute))
+            {
+              // kept, as one text without spaces (but in its literals), for the parse to read in the name's place
+              std::string compact;
+              for (size_t c = 0; c < attribute.size(); ++c)
+              {
+                if (attribute[c] == '"')
+                {
+                  size_t q = c + 1;
+                  for (; q < attribute.size() && attribute[q] != '"'; ++q)
+                    q += attribute[q] == '\\';
+                  compact += attribute.substr(c, q + 1 - c);
+                  c = q;
+                }
+                else if (attribute[c] != ' ' && attribute[c] != '\t')
+                  compact += attribute[c];
+              }
+              layout += (layout.empty() ? "" : " ") + compact;
+            }
             continue;
           }
           if (auto w = storageWords.find(word); w != storageWords.end())
@@ -286,7 +338,7 @@ namespace
           }
           auto other = bodies.find(word);
           if (depth > 8 || other == bodies.end() || other->second.size() != 1 || (*other->second.begin())[0] != ' ' ||
-              !words(other->second.begin()->substr(1), out, depth + 1))
+              !words(other->second.begin()->substr(1), out, layout, depth + 1))
             return false;
         }
         return true;
@@ -296,12 +348,21 @@ namespace
         if (defined.size() != 1 || (*defined.begin())[0] != ' ')
           continue;
         std::vector<std::string> found;
-        if (!words(defined.begin()->substr(1), found, 0))
+        std::string layout;
+        if (!words(defined.begin()->substr(1), found, layout, 0))
           continue;
-        if (found.empty())
+        if (found.empty() && !layout.empty())
+          out.layoutAttributes[name] = layout;
+        else if (found.empty())
           out.empty.insert(name);
         else if (found.size() == 1)
+        {
           out.keyword[name] = found[0];
+          // (with attributes that lay something out: the parse reads the name as the word, the conversion writes the
+          // word and them, convertTokens)
+          if (!layout.empty())
+            out.storage[name] = found[0] + " " + layout;
+        }
         else
         {
           // static first, as C writes it
@@ -309,7 +370,7 @@ namespace
           std::string joined;
           for (const std::string& w : found)
             joined += (joined.empty() ? "" : " ") + w;
-          out.storage[name] = joined;
+          out.storage[name] = joined + (layout.empty() ? "" : " " + layout);
           // (a name shorter than its first word, vorbis's `#define STIN static __inline`, leaves the parse no
           // room to read that word in its place: the parse reads the name as the word, as a macro of one
           // keyword, and the conversion writes all the words, convertTokens)

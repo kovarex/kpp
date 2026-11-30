@@ -428,6 +428,15 @@ builds win less unless machine code is cached per function.
   which fault (spec classes/packed_member_is_read_and_written_at_its_own_alignment), and an integer's alignment was
   assumed where it did not hold. A pointer or a reference to such a member is as in C and C++: where it is used, its
   type's alignment is assumed (GCC refuses a non-const reference to one, clang warns at its address).
+- The converter writes a C macro of attributes that lay something out (GCC's packed, aligned, mode and vector_size,
+  MSVC's align) at its uses, as it writes C's attributes (2026-11-30). It dropped one, as it drops a macro of
+  attributes that say nothing of a layout: curl 7.71.1's smb.h packs its messages with `} PACK;`, PACK being
+  `__attribute__((packed))` for GCC and nothing for MSVC, whose `#pragma pack(1)` packs them instead, and on Linux
+  smb_header had C's padding, 40 bytes where curl's messages have 36. A class that GCC's packed attribute packs
+  through a macro, after its keyword or its closing brace, is written `[[packed]]`, as `#pragma pack(1)` writes it, and
+  the macro's use as nothing, so that the platforms' texts are one: the two lay a class out alike where its members
+  are data members, none a bit field (GCC puts each at the next free bit, `[[packed]]` keeps MSVC's units) or aligned;
+  any other keeps the attribute (cppinput c_packed_attribute_macro, c_aligned_attribute_macro).
 - A C function a header declares or defines and kpp declares `extern "C"` with its parameters is one
   function, its `static` included: a later extern declaration takes a visible static one's linkage
   (C11 6.2.2p4). A call reaches the header's definition when it has one. MSVC 14.44's time.h defines

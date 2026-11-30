@@ -34,6 +34,12 @@
     // function-like of one parameter whose body is `*`s and the parameter, used in a declarator: curl's curl_ntlm_core.c,
     // `#define DESKEYARG(x) *x` in `DES_key_schedule DESKEYARG(ks)`; the `*`s
     std::map<std::string, std::string> pointerTo;
+    // object-like whose body is attributes, other macros of them resolved, one of which lays something out (GCC's
+    // packed, aligned, mode and vector_size, MSVC's align): curl's smb.h, `#define PACK __attribute__((packed))` in
+    // `struct smb_header { ... } PACK;`; those attributes, as one text without spaces, which the conversion writes at
+    // its uses as kpp reads them as C does (an empty macro's dropped them: smb_header was C's size unpacked). A macro of
+    // storage words and such attributes has them after its words (storage).
+    std::map<std::string, std::string> layoutAttributes;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a

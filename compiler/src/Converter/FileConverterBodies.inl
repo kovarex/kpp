@@ -1268,14 +1268,15 @@
 
     // What the configuration took out of the parsed text (blankForParse) gets its replacement:
     // `__try` is try, `__except (filter)` catch (...) (the filter is lost: a todo), the converter's
-    // empty macros go.
+    // empty macros go, a macro of attributes that lay something out is them (but GCC's packed one after
+    // a class that is written [[packed]] instead, cCollectMacroPacked).
     void convertBlanked()
     {
       if (!preprocessed)
         return;
       for (const Preprocessed::Blank& b : preprocessed->blanked)
       {
-        replace(b.offset, b.length, b.replacement);
+        replace(b.offset, b.length, cMacroPackedUses.count(b.offset) ? std::string() : b.replacement);
         if (b.replacement == "try")
           counts.add("SEH __try to try");
         else if (b.replacement == "catch (...)")

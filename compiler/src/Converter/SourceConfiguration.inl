@@ -251,6 +251,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
     }
     else if (cMacros && cMacros->empty.count(name) && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
       blank(i, end, ""); // (C: FAR, ZEXPORT)
+    else if (auto layout = cMacros ? cMacros->layoutAttributes.find(name) : decltype(cMacros->layoutAttributes.end()){};
+             cMacros && layout != cMacros->layoutAttributes.end() && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+      blank(i, end, layout->second); // (C: smb.h's `} PACK;` is `} ;` for the parse, `} __attribute__((packed));` written)
     else if (auto storage = cMacros ? cMacros->storage.find(name) : decltype(cMacros->storage.end()){};
              cMacros && storage != cMacros->storage.end() && !call && !cMacros->keyword.count(name)) // (STIN: a keyword's token)
     {

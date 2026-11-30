@@ -214,7 +214,9 @@
                 counts.add("classes named as their one object written unnamed");
               }
             }
-            if (c->isDefinition && packedAt(toks[c->token].offset))
+            // (and C's class that GCC's packed attribute packs through a macro, as #pragma pack(1) packs it where the
+            // macro is nothing: cCollectMacroPacked)
+            if (c->isDefinition && (packedAt(toks[c->token].offset) || cMacroPacked.count(c)))
             {
               // The class keyword, after any `template<...>`.
               uint32_t k = c->token;
@@ -234,7 +236,8 @@
               if (k < toks.size() && (toks[k].is(Kw::class_) || toks[k].is(Kw::struct_) || toks[k].is(Kw::union_)))
               {
                 insert(endOffset(k), " [[packed]]");
-                counts.add("#pragma pack(push, 1) classes [[packed]]");
+                counts.add(packedAt(toks[c->token].offset) ? "#pragma pack(push, 1) classes [[packed]]"
+                                                           : "C classes GCC's packed attribute packs through a macro [[packed]]");
               }
             }
             if (!c->isDefinition)

@@ -1052,6 +1052,8 @@
       collectDirectiveRanges();
       seedHeaderMacros();
       convertPreprocessor();
+      if (in.c)
+        cCollectMacroPacked(in.parsed->decls);
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
@@ -1676,6 +1678,11 @@
     // two declarations)
     const std::set<std::string>* cPrivate = nullptr;
     std::set<uint32_t> cPrivateAt;
+    // C: the classes that GCC's packed attribute packs through a macro of it after their keyword or their closing
+    // brace (smb.h's `} PACK;`), written [[packed]], and those macros' uses (their blanked offsets), written as nothing
+    // (cCollectMacroPacked)
+    std::set<const ClassDecl*> cMacroPacked;
+    std::set<uint32_t> cMacroPackedUses;
     // C: this .c file's statics that a header it includes names (vorbisenc.c's _map_nominal in its
     // modes/residue_44.h): the program's names, their `static` gone, as a header's statics' is
     const std::set<std::string>* cSharedStatics = nullptr;

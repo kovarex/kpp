@@ -788,8 +788,8 @@
             (i > 0 && toks[i - 1].is(P::ColonColon)))
           continue;
         // (`x const` is no expression in C: a name before const is a type's, or an empty macro's,
-        // triostr.c's `TRIO_PUBLIC_STRING TRIO_CONST char *`, which is no east const)
-        if (cMacros && cMacros->empty.count(std::string(spelling(i))))
+        // triostr.c's `TRIO_PUBLIC_STRING TRIO_CONST char *`, which is no east const, or one of attributes)
+        if (cMacros && (cMacros->empty.count(std::string(spelling(i))) || cMacros->layoutAttributes.count(std::string(spelling(i)))))
           continue;
         uint32_t first = i;
         if (i > 0 && (toks[i - 1].is(Kw::struct_) || toks[i - 1].is(Kw::union_) || toks[i - 1].is(Kw::enum_)))
@@ -1948,6 +1948,55 @@
       replace(toks[first].offset, toks[keyword].offset - toks[first].offset, typePrivate ? "private " : "");
       insert(endOffset(close), ";\nprivate " + std::string(isInline ? "inline " : "") + std::string(spelling(keyword)) + " " + typeName);
       counts.add("C functions whose return type their declaration defines written after the type");
+    }
+    // C: GCC's packed attribute through a macro of it (CMacros::layoutAttributes) after a class definition's keyword or
+    // its closing brace, where the class's members are data members, none a bit field or aligned: curl's smb.h, `struct
+    // smb_header { ... } PACK;`, PACK being GCC's `__attribute__((packed))` and nothing for MSVC, whose #pragma pack(1)
+    // packs the structs instead. The class is written [[packed]] as #pragma pack(1) writes it, which lays it out as the
+    // attribute does (each member at alignment 1, the class's 1), and the macro's use as nothing, so that the platforms'
+    // texts are one. A class with a bit field (GCC's rules put each at the next free bit, [[packed]] keeps MSVC's units),
+    // an aligned member or a class of its own keeps the attribute, written at the macro's use (convertBlanked).
+    void cCollectMacroPacked(Span<Decl*> decls)
+    {
+      if (!preprocessed || preprocessed->blanked.empty())
+        return;
+      auto packedUseIn = [&](uint32_t from, uint32_t to) -> const Preprocessed::Blank*
+      {
+        for (const Preprocessed::Blank& b : preprocessed->blanked)
+          if (b.offset >= from && b.offset + b.length <= to &&
+              (b.replacement == "__attribute__((packed))" || b.replacement == "__attribute__((__packed__))"))
+            return &b;
+        return nullptr;
+      };
+      for (Decl* d : decls)
+      {
+        if (d->kind == NodeKind::NamespaceDecl)
+          cCollectMacroPacked(static_cast<NamespaceDecl*>(d)->decls);
+        if (d->kind != NodeKind::ClassDecl)
+          continue;
+        auto* c = static_cast<ClassDecl*>(d);
+        cCollectMacroPacked(c->members);
+        if (!c->isDefinition || c->token + 1 >= toks.size() || !(toks[c->token].is(Kw::struct_) || toks[c->token].is(Kw::union_)))
+          continue;
+        uint32_t open = c->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+          ++open;
+        uint32_t close = open < toks.size() && toks[open].is(P::LBrace) ? closingBrace(open) : 0;
+        if (!close || close + 1 >= toks.size())
+          continue;
+        const Preprocessed::Blank* use = packedUseIn(endOffset(c->token), toks[c->token + 1].offset);
+        if (!use)
+          use = packedUseIn(endOffset(close), toks[close + 1].offset);
+        if (!use || std::any_of(c->members.begin(), c->members.end(), [](Decl* m)
+                                {
+                                  return m->kind == NodeKind::ClassDecl ||
+                                         (m->kind == NodeKind::VariableDecl &&
+                                          (static_cast<VariableDecl*>(m)->bitfield || static_cast<VariableDecl*>(m)->alignment));
+                                }))
+          continue;
+        cMacroPacked.insert(c);
+        cMacroPackedUses.insert(use->offset);
+      }
     }
     void convertC(Span<Decl*> decls)
     {
