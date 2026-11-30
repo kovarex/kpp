@@ -1,5 +1,4 @@
 // spec: a member class a class template declares and defines outside it (`template<typename Value> class SparseArray<Value>::IndexValue { ... }`) is each instance's own, with the instance's arguments for the template's parameters: a member of a template of its type, a pointer to one, its members and its functions, and its size
-// pending: codegen does not support the layout of Sparse<double>: the member dense (`Holder<Pair> dense`) has an unknown type yet: the definition outside the class is taken for a member template with parameters of its own. Found converting re2 (2026-11-30): sparse_array.h's SparseArray<Value>::IndexValue, which its dense_ array holds
 template<typename T>
 class Holder
 {
