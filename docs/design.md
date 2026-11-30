@@ -5307,7 +5307,15 @@ The smallest language that is still kpp, as the target of the first code generat
   5. `(f)(x)` is a call. `(T)(U)x` is two casts when `(U)` can only be a type (a builtin, a
      pointer, reference or const type, a template's instance): `(HANDLE)(long long)-1`, since no
      argument list is a bare type (2026-10-29). Imported C headers know their typedef names, so
-     there `(HANDLE)(LONG_PTR)-1` is two casts as well.
+     there `(HANDLE)(LONG_PTR)-1` is two casts as well. `(name) -x` (also `+x`, `*p`, `&x`) is a
+     cast when the resolver finds a type of that name where it is written (finishIndex), else the
+     operation. The names a function's blocks declare are known as the parser reads them, as a
+     template's type parameters are, from the declaration to the end of its block (its case group,
+     its statement): a local `using`, typedef, class or enumeration (or a lambda's or a for
+     constexpr's type parameter) makes `(SizeType)-1` and `(uint32)(Unsigned)*p` casts, and a
+     local variable, structured binding, a lambda's parameter or init-capture or a handler's
+     parameter makes `(count) - 1` a subtraction, whatever names of the program are types: C++'s
+     reading (2026-11-30, Unreal Engine's IndexOf; spec language/parenthesised_local_name_before_an_operator).
   No `typename` or `template` disambiguators (as in the proposal).
 - **Types.** `bool`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`, `char` (UTF-8 code unit),
   pointers, references, arrays, `const`. The fixed-size names are what kpp code writes; each is
