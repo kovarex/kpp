@@ -508,7 +508,10 @@
           else
             ++k;
         }
-        if (constant && (quotes == 0 || quotes == 2) && cWrittenOutMacros && (cWrittenOutMacros->count("*") || cWrittenOutMacros->count(name)))
+        // (a string of several literals too, written out as its literals: glibc's PRIu64 is `"l" "u"`, so SDL_stdinc.h's
+        // `#define SDL_PRIu64 PRIu64` is; until 2026-11-30 a TODO line, which Windows' conversion, of `"llu"`, has not)
+        if (constant && (quotes == 0 || quotes == 2 || isStringLiterals(body)) && cWrittenOutMacros &&
+            (cWrittenOutMacros->count("*") || cWrittenOutMacros->count(name)))
         {
           counts.add("C macro constants written out at their uses");
           return std::string();

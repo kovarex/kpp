@@ -2261,6 +2261,26 @@ rules come as the libraries need them; ogg needed three:
     ("expected ')' after arguments").
   The 16 converted C libraries' merged conversions and re2's, imgui's and open-vcdiff's 27 conversions are
   byte-identical.
+- printf's `l` is C's long (2026-11-30). The printf rewrite took `%lu` and `%ld` for 32 bits everywhere, as Windows
+  has them, so on Linux and FreeBSD, where C's long has 64 bits, `%lu` of a 64-bit value was written `uint32_t(x)` and
+  printed its low 32 bits, a silent wrong answer: glibc's PRIu64 is `"l" "u"`, which a library's system headers now
+  give its string macros (SDL_stdinc.h's SDL_PRIu64), and `%lu` of a size_t is common in C written for Linux. An l
+  conversion's piece is C's long now: where it needs a cast, `(unsigned long)(x)` or `(long)(x)` on every platform,
+  and a value that prints the same on the platform is written as it is, a u64 of Linux's `%lu` as of Windows'
+  `%llu`, so a PRIu64 format makes one text for the platforms' merge. A value that C passes otherwise than printf
+  reads it on one platform only (`%lu` of a size_t, Windows' long being 32 bits) is cast there alone: in a format of
+  literals, one text on every platform, that piece is marked as a macro's use is, and the merge writes the statement
+  for each platform (`if constexpr (config::platform == Platform::Windows)`); in a format with a macro's text,
+  which may be another on another platform, it is not, and the merge refuses a statement whose texts differ. A C
+  string macro of several literals (opusfile's `#define OP_URL_SCHEME OP_URL_ALPHA OP_URL_DIGIT "+-."`, glibc's
+  PRIu64) is written out at its uses without a TODO line, which Windows' single literal did not have either. The
+  16 C libraries' conversions are byte-identical but for opusfile's http.kpp, which loses those two TODO lines;
+  re2's, imgui's and open-vcdiff's 27 are byte-identical. The game's conversion changes where an l conversion's
+  value is cast: `(unsigned long)(x)` for `uint32_t(x)`, the same value on Windows, and a statement for each
+  platform where Windows' cast is Linux's none. Tests: cppinput `c_printf_long_length.c` and
+  `c_printf_long_of_a_size_t.c` (Windows and Linux, merged; their runs check the text fprintf wrote); the previous
+  converter's Linux conversions wrote `uint32_t(big)` for PRIu64 and `uint32_t(size)` for the size_t, which printed
+  1705032704 for 6000000000.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

@@ -2457,7 +2457,10 @@ As converted (thread C, 2026-11-02):
 - A call of `ssprintf` with a literal format is `toString(pieces)`, a `printf` statement
   `print(pieces)`: the format's text between its conversions as literals (raw ones for a raw
   format), each conversion its argument as the piece that writes it (`%u` `uint32_t(x)`, the 32 bits
-  printf read; `%s` `StringView(p)`, or the String a `.c_str()` came from; `%5.2f`
+  printf read; `%lu` `(unsigned long)(x)`, C's long, 32 bits on Windows and 64 on Linux and FreeBSD, and a
+  value that prints the same on the platform as it is, so that glibc's PRIu64, `%lu`, and Windows', `%llu`,
+  make one text, and a statement for each platform where only one casts, `%lu` of a size_t (2026-11-30;
+  `uint32_t(x)` on every platform until then); `%s` `StringView(p)`, or the String a `.c_str()` came from; `%5.2f`
   `alignRight(fixed(x, 2), 5)`; `%08x` `hex(x, 8)`; `%#010x` `"0x", hex(x, 8)`; `%c` `char(x)`; `%p`
   `address(p)`), `::` before a library name a member, local or parameter hides (NoiseProgram's
   `toString()`, Color's `hex()`).

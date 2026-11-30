@@ -1,0 +1,9 @@
+// c_printf_long_length's system headers on windows, as system-macros.py writes them with Visual Studio's clang-cl
+// (the UCRT's headers), cut to what the file asks.
+#include <inttypes.h>
+#define PRId64 "lld"
+#define PRIu64 "llu"
+#define PRIx64 "llx"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>

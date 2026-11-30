@@ -1322,7 +1322,8 @@
       return true;
     }
     // An integer type's exact name, when the declarations give it: int32_t for int, uint32_t for
-    // unsigned or uint32_t, int64_t for long long, char for char ("" otherwise or when unknown).
+    // unsigned or uint32_t, int64_t for long long, long and unsigned long for C's long (32 bits on
+    // Windows, 64 on Linux and FreeBSD), char for char ("" otherwise or when unknown).
     std::string exactIntegerName(Type* type, int depth = 0)
     {
       while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
@@ -1340,7 +1341,11 @@
         if (b->keyword == Kw::short_)
           return isUnsigned ? "uint16_t" : "int16_t";
         if (b->keyword == Kw::int_ || b->keyword == Kw::unsigned_ || b->keyword == Kw::signed_ || b->keyword == Kw::long_)
+        {
+          if (b->longCount == 1)
+            return isUnsigned ? "unsigned long" : "long";
           return std::string(isUnsigned ? "uint" : "int") + (b->longCount >= 2 ? "64_t" : "32_t");
+        }
         return {};
       }
       if (type->kind != NodeKind::NamedType)
@@ -1417,9 +1422,11 @@
       }
       return true;
     }
-    // The opening and closing text around an argument that make it the piece a conversion writes.
+    // The opening and closing text around an argument that make it the piece a conversion writes;
+    // longDecides: whether its cast is C's long's choice, one where long has 32 bits and another where
+    // it has 64 (`%lu` of a size_t).
     bool printfPiece(const PrintfConversion& c, Expr* arg, uint32_t argEnd, bool trio, std::string& open, std::string& close, uint32_t& cStrDot,
-                     const std::string& widthText = std::string())
+                     const std::string& widthText = std::string(), bool* longDecides = nullptr)
     {
       // (a `*` width: its argument's text; with the `0` flag, which pads after a sign, none)
       if (c.starWidth && (widthText.empty() || c.flags.find('0') != std::string::npos))
@@ -1444,8 +1451,12 @@
       }
       bool literalInteger = plain && plain->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(plain)->literalKind == TokenKind::Number &&
                             isdigit((unsigned char)spelling(plain->token)[0]) && spelling(plain->token).find('.') == std::string_view::npos;
+      // (l is C's long, as printf reads it: 32 bits on Windows, 64 on Linux and FreeBSD (LP64). Until 2026-11-30 it
+      // was 32 bits everywhere, so on Linux `%lu` of a 64-bit value, glibc's PRIu64, printed its low 32 bits.)
       auto integerType = [&](bool isSigned)
       {
+        if (c.length == "l")
+          return std::string(isSigned ? "long" : "unsigned long");
         std::string bits = c.length == "ll" || c.length == "I64" || c.length == "j" || c.length == "q" || c.length == "z" || c.length == "t" ? "64"
                          : c.length == "h"                                                                                                 ? "16"
                          : c.length == "hh"                                                                                                ? "8"
@@ -1454,6 +1465,18 @@
           return std::string("size_t");
         return std::string(isSigned ? "int" : "uint") + bits + "_t";
       };
+      // (a C long's cast as C writes it, on every platform: `unsigned long(x)` is no functional cast)
+      auto castOpen = [](const std::string& type) { return type == "long" || type == "unsigned long" ? "(" + type + ")(" : type + "("; };
+      // (the bits of an exact name where C's long has longWidth bits, 0 for char or none; longBits is
+      // the platform's)
+      auto bits = [](const std::string& name, int longWidth)
+      {
+        if (name == "long" || name == "unsigned long")
+          return longWidth;
+        return name == "size_t" ? 64 : name.size() > 4 ? atoi(name.c_str() + (name[0] == 'u' ? 4 : 3)) : 0;
+      };
+      int longBits = convertPlatform != "windows" || convertPredefines.count("__LP64__") ? 64 : 32;
+      auto isUnsigned = [](const std::string& name) { return !name.empty() && (name[0] == 'u' || name == "size_t"); };
       std::string valueOpen, valueClose;
       switch (c.conversion)
       {
@@ -1461,17 +1484,24 @@
         case 'i':
         case 'u':
         {
-          // (no cast where the value's own type prints the same text: an unsigned type no wider
-          // than the conversion's, or for a signed conversion a signed one no wider or an unsigned
-          // one narrower; `%u` of a u16 is the u16, `%d` of a u8 the u8)
+          // (no cast where the value's own type prints the same text: an unsigned type no wider than
+          // the conversion's, or for a signed conversion a signed one no wider or an unsigned one
+          // narrower; `%u` of a u16 is the u16, `%d` of a u8 the u8, `%lu` of a u64 where C's long has 64
+          // bits, so glibc's PRIu64 is written as Windows' `%llu` is and the platforms' texts are one. A
+          // value C passes otherwise than printf reads it on one platform only, `%lu` of a size_t, is cast
+          // there alone: longDecides, for rewritePrintfCall's marks.)
           std::string type = integerType(c.conversion != 'u');
-          auto bits = [](const std::string& name) { return name == "size_t" ? 64 : name.size() > 4 ? atoi(name.c_str() + (name[0] == 'u' ? 4 : 3)) : 0; };
-          auto isUnsigned = [](const std::string& name) { return name[0] == 'u' || name == "size_t"; };
-          bool exactPrintsSame = !exact.empty() && exact != "char" && bits(exact) > 0 &&
-                                 (isUnsigned(exact) ? bits(exact) < bits(type) || (isUnsigned(type) && bits(exact) == bits(type))
-                                                    : !isUnsigned(type) && bits(exact) <= bits(type));
-          if (exact != type && !exactPrintsSame && !(literalInteger && (type == "int32_t" || type == "uint32_t")))
-            valueOpen = type + "(", valueClose = ")";
+          auto cast = [&](int longWidth)
+          {
+            int value = bits(exact, longWidth), of = bits(type, longWidth);
+            bool printsSame = value > 0 && (isUnsigned(exact) ? value < of || (isUnsigned(type) && value == of) : !isUnsigned(type) && value <= of);
+            return exact != type && !printsSame &&
+                   !(literalInteger && (type == "int32_t" || type == "uint32_t" || type == "long" || type == "unsigned long"));
+          };
+          if (longDecides)
+            *longDecides = cast(32) != cast(64);
+          if (cast(longBits))
+            valueOpen = castOpen(type), valueClose = ")";
           break;
         }
         case 'x':
@@ -1480,8 +1510,17 @@
         {
           std::string type = integerType(false);
           std::string name = c.conversion == 'x' ? "std::hex(" : c.conversion == 'X' ? "std::hexUpper(" : "std::octal(";
-          valueOpen = name + (exact == type || literalInteger ? "" : type + "(");
-          valueClose = std::string(exact == type || literalInteger ? "" : ")");
+          // (no cast for an unsigned value as wide as the conversion's type: `%lx` of a u64 where C's long has 64 bits)
+          auto asItIs = [&](int longWidth)
+          {
+            int value = bits(exact, longWidth);
+            return exact == type || literalInteger || (isUnsigned(exact) && value > 0 && value == bits(type, longWidth));
+          };
+          if (longDecides)
+            *longDecides = asItIs(32) != asItIs(64);
+          bool same = asItIs(longBits);
+          valueOpen = name + (same ? "" : castOpen(type));
+          valueClose = std::string(same ? "" : ")");
           if (c.flags.find('0') != std::string::npos && c.width > 0 && c.flags.find('-') == std::string::npos)
           {
             valueClose += ", " + std::to_string(c.width) + ")";
@@ -2279,9 +2318,11 @@
       };
       if (!stringMacroFirst && (format->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(format)->literalKind != TokenKind::String))
         return runtimeFormat();
-      // the raw text of the format's literals (and of string macros among them)
+      // the raw text of the format's literals (and of string macros among them, whose text may be
+      // another on another platform: formatOfMacros)
       std::string raw, rawDelimiter;
       int rawLiterals = 0;
+      bool formatOfMacros = false;
       uint32_t last = format->token;
       for (; last < toks.size(); ++last)
       {
@@ -2299,10 +2340,10 @@
         if (toks[last].getKind() == TokenKind::String)
           piece = std::string(spelling(last));
         else if (blanked)
-          piece = *blanked;
+          piece = *blanked, formatOfMacros = true;
         else if (auto macro = toks[last].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(last))) : objectMacros.end();
                  macro != objectMacros.end() && isStringLiterals(macro->second))
-          piece = macro->second;
+          piece = macro->second, formatOfMacros = true;
         else
           break;
         for (size_t q = 0; q < piece.size();)
@@ -2420,14 +2461,30 @@
       std::vector<std::string> opens(conversions.size()), closes(conversions.size());
       std::vector<uint32_t> cStrDots(conversions.size(), UINT32_MAX);
       for (size_t k = 0; k < conversions.size(); ++k)
+      {
+        bool longDecides = false;
         if (!printfPiece(conversions[k], call->args[valueArgument[k] + 1 + formatIndex], ranges[k].second, trio, opens[k], closes[k], cStrDots[k],
-                         widthTexts[k]))
+                         widthTexts[k], &longDecides))
         {
           if (runtimeFormat())
             return true;
           counts.add("printf calls left as they are (a + flag on %" + std::string(1, conversions[k].conversion) + ")");
           return false;
         }
+        // A piece whose cast C's long chooses (`%lu` of a size_t: cast to Windows' 32-bit long, as it is
+        // where long has 64 bits), in a format of literals, one text on every platform: marked
+        // (--convert-marks), as a macro's use is, so the platforms' merge writes the statement for each.
+        // A format with a macro's text may be another on another platform (PRIu64, `%llu` on Windows and
+        // `%lu` on Linux, whose piece is the u64 as it is on both): unmarked, its pieces as the platform
+        // writes them, which the merge takes when they are one text and refuses otherwise.
+        if (longDecides && convertMarks && !formatOfMacros)
+        {
+          std::string id = in.path.filename().string() + ":@" + std::to_string(toks[ranges[k].first].offset) + ":l";
+          opens[k] = "/*kpp:if " + id + "*/" + opens[k];
+          closes[k] += "/*kpp:endif " + id + "*/";
+          counts.add("printf pieces C's long casts on one platform marked for the platforms' merge");
+        }
+      }
       // widenFormatArguments' casts for this format go: the pieces say the width
       if (auto widened = widenedFormats.find(format->token); widened != widenedFormats.end())
         for (size_t index : widened->second)
