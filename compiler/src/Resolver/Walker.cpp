@@ -4175,24 +4175,43 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       merged->push_back(e);
   size_t ownCount = merged->size();
   // The class's own function hides the base's of the same parameter types and qualifiers
-  // (C++ [namespace.udecl] 15): ArtilleryTurret's `getInventory(uint8) override` beside `using
-  // super::getInventory;` is one candidate. Only where both are plain functions whose parameter
-  // types name no template parameter.
-  auto hidden = [&](FunctionDecl* base)
+  // (C++ [namespace.udecl] 14): ArtilleryTurret's `getInventory(uint8) override` beside `using
+  // super::getInventory;` is one candidate. Only where both are plain functions. A type that names
+  // a template parameter is compared in the instance, as C++ instantiates both declarations:
+  // TargeterWithCallback<T>'s `operator=(T*)` hides Targeter<TargetType>'s `operator=(TargetType*)`,
+  // and Derived<T>'s `g(T)` the base's `g(i32)` in Derived<i32> only (until 2026-11-30 such types
+  // were never the same, and a call of either function was ambiguous:
+  // classes/using_declaration_of_a_dependent_base_hidden_in_the_instance).
+  Subst ownArgs;
+  if (t && cls && l.foundIn != cls)
+  {
+    if (const Ty* found = instantiationOfBase(t, cls, l.foundIn, 0))
+      ownArgs = impl.substFor(found); // (the name was found in a base, which has the using-declaration)
+  }
+  else
+    ownArgs = instanceArgs;
+  auto inInstance = [&](FunctionDecl* f, const Subst* args)
+  {
+    const Ty* ft = impl.declaredTypeOf(f, nullptr, 0);
+    if (ft && ft->kind == TyKind::Function && args && !args->pairs.empty() && types.isDependent(ft))
+      ft = impl.declaredTypeOf(f, args, 0);
+    return ft && ft->kind == TyKind::Function ? ft : nullptr;
+  };
+  auto hidden = [&](FunctionDecl* base, const Subst* baseSubst)
   {
     const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
     if (!base->templateParams.empty())
       return false;
-    const Ty* bt = impl.declaredTypeOf(base, nullptr, 0);
-    if (!bt || bt->kind != TyKind::Function || types.isDependent(bt))
-      return false;
+    const Ty* bt = nullptr; // (computed for the first own function that could hide it)
     for (size_t i = 0; i < ownCount; ++i)
     {
       auto* own = static_cast<FunctionDecl*>((*merged)[i].decl);
       if (!own->templateParams.empty() || (own->flags & quals) != (base->flags & quals) || own->refQualifier != base->refQualifier || own->params.size() != base->params.size())
         continue;
-      const Ty* ot = impl.declaredTypeOf(own, nullptr, 0);
-      if (!ot || ot->kind != TyKind::Function || ot->args.size() != bt->args.size())
+      if (!bt && !(bt = inInstance(base, baseSubst)))
+        return false;
+      const Ty* ot = inInstance(own, &ownArgs);
+      if (!ot || ot->args.size() != bt->args.size())
         continue;
       bool same = true;
       for (size_t a = 0; a < ot->args.size() && same; ++a)
@@ -4215,7 +4234,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
         MemberResult m = memberOf(base, symbol, nullptr, e.decl->token, false);
         if (m.overloads)
           for (const Entry& te : *m.overloads)
-            if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+            if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl), &m.subst))
               merged->push_back(te);
         for (const Subst::Pair& p : m.subst.pairs)
           if (!baseArgs.find(p.param))
@@ -4224,6 +4243,12 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       continue;
     }
     Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(e.decl)->name, l.foundIn, nullptr, 0);
+    // The instance's arguments of the base the using-declaration names (Targeter<T>'s, as the instance
+    // makes T), for its functions' types.
+    Subst targetArgs;
+    if (t && cls && target.foundIn && target.foundIn != l.foundIn && target.foundIn->kind == ScopeKind::Class)
+      if (const Ty* base = instantiationOfBase(t, cls, target.foundIn, 0))
+        targetArgs = impl.substFor(base);
     // What the base's own using-declarations bring in too (`using B::g;` where B has `using A::g;`
     // beside its g(long): A's g(char) and g(unsigned) as well, [namespace.udecl] 1; until 2026-11-08
     // only B's own, so `c.g(4u)` called g(long)).
@@ -4238,22 +4263,20 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
     if (nested)
     {
       for (const Entry& te : *nested)
-        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl), &targetArgs))
           merged->push_back(te);
     }
     else if (target.overloads)
     {
       for (const Entry& te : *target.overloads)
-        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl)))
+        if (te.decl && te.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(te.decl), &targetArgs))
           merged->push_back(te);
     }
-    else if (target.decl && target.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(target.decl)))
+    else if (target.decl && target.decl->kind == NodeKind::FunctionDecl && !hidden(static_cast<FunctionDecl*>(target.decl), &targetArgs))
       merged->push_back(Entry{target.decl, nullptr});
-    if (t && cls && target.foundIn && target.foundIn != l.foundIn && target.foundIn->kind == ScopeKind::Class)
-      if (const Ty* base = instantiationOfBase(t, cls, target.foundIn, 0))
-        for (const Subst::Pair& p : impl.substFor(base).pairs)
-          if (!baseArgs.find(p.param))
-            baseArgs.pairs.push_back(p);
+    for (const Subst::Pair& p : targetArgs.pairs)
+      if (!baseArgs.find(p.param))
+        baseArgs.pairs.push_back(p);
   }
   if (merged->empty())
     return nullptr; // (nothing the using-declarations name: the lookup's own answer)

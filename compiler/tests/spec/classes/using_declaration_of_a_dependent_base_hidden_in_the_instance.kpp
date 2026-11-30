@@ -1,0 +1,50 @@
+// spec: a member function of a class template hides the one of its dependent base that a using-declaration brings in when their parameter types are the same in the instance (C++ [namespace.udecl] 14, as clang and gcc instantiate it), so a call of it is no ambiguity: TargeterWithCallback<T>'s `operator=(T*)` beside `using Targeter<T>::operator=;` and Targeter<TargetType>'s `operator=(TargetType*)`, for an operator and a named call alike, outside the template and in its own members; a parameter of the class's own type parameter (`g(T)`) hides the base's `g(i32)` in Derived<i32> and not in Derived<u8>; the base's other overloads stay candidates (`derived f / derived = / derived g T / base f text / base g text / derived f / derived = / derived g T / base g i32`, clang's and gcc's)
+// found in the game's kpp source by the error for tied operators (2026-11-30): 29 assignments of a pointer to a TargeterWithCallback were ambiguous between its `operator=(T* target)` and Targeter's `operator=(TargetType* target)`; a named call of that shape was the error "the call of f with (int32*) is ambiguous" before, as kpp compared only parameter types that named no template parameter
+template<typename TargetType>
+class Base
+{
+public:
+  void f(TargetType*) { std::println("base f"); }
+  void f(const char*) { std::println("base f text"); }
+  void operator=(TargetType*) { std::println("base ="); }
+  void g(i32) { std::println("base g i32"); }
+  void g(const char*) { std::println("base g text"); }
+};
+template<typename T>
+class Derived : public Base<T>
+{
+public:
+  using Base<T>::f;
+  using Base<T>::operator=;
+  using Base<T>::g;
+  void f(T*) { std::println("derived f"); }
+
+  Derived& operator=(T*)
+  {
+    std::println("derived =");
+    return this;
+  }
+
+  void g(T) { std::println("derived g T"); }
+
+  void inside(T* p)
+  {
+    this.f(p);
+    this = p;
+    this.g(T());
+  }
+};
+int main()
+{
+  Derived<i32> d;
+  i32 x = 0;
+  d.f(&x);
+  d = &x;
+  d.g(1);
+  d.f("a");
+  d.g("a");
+  d.inside(&x);
+  Derived<u8> c;
+  c.g(1);
+  return 0;
+}

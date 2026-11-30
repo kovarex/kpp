@@ -1,0 +1,9 @@
+derived f
+derived =
+derived g T
+base f text
+base g text
+derived f
+derived =
+derived g T
+base g i32
