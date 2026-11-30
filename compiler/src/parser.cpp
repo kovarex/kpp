@@ -9039,6 +9039,12 @@ namespace
           advance();
           CallExpr* c = node<CallExpr>(start);
           c->callee = e;
+          Expr* called = e; // `(o.*p)(args)`: the access of a member function that C++ allows (BinaryExpr::called)
+          while (called && called->kind == NodeKind::ParenExpr)
+            called = static_cast<ParenExpr*>(called)->inner;
+          if (called && called->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(called)->isKeyword &&
+              (P(static_cast<BinaryExpr*>(called)->op) == P::DotStar || P(static_cast<BinaryExpr*>(called)->op) == P::ArrowStar))
+            static_cast<BinaryExpr*>(called)->called = true;
           size_t mark = scratch.size();
           parseExpressionList(P::RParen);
           c->args = makeSpan<Expr*>(mark);

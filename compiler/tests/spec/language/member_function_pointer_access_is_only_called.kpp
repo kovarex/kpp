@@ -1,0 +1,48 @@
+// spec: `o.*p` and `q->*p` of a pointer to a member function can only be called ([expr.mptr.oper] 6): in a template's signature any other use is a substitution failure, so an overload taking a data member's pointer `R C::*`, which deduction also gives a member function's (R its function type), drops out for a member function, and the member function's overload is chosen; and a requirement `f.*p;` is not met; clang prints the same
+// unreal: Core's Invoke(Accessors.IsType, Field) and Algo::BinarySearchBy's projections took Invoke's data member overload for a member function, whose result was the member function itself (`FIoHash() const&`): "'TestEqual' of FCbFieldTestBase is no data member" (50 errors), a TLess static assertion
+struct Field
+{
+  i32 value = 4;
+
+  bool isInteger() const { return true; }
+  i32 twice(i32 x) const { return x * 2; }
+};
+
+template <typename T>
+T&& deref(T&& target)
+{
+  return static_cast<T&&>(target);
+}
+
+// A data member's: `R C::*` deduces a member function's pointer too, R its function type.
+template <typename R, typename C, typename T>
+auto invoke(R C::*member, T&& target) -> decltype(deref(static_cast<T&&>(target)).*member)
+{
+  return deref(static_cast<T&&>(target)).*member;
+}
+
+template <typename M, typename T, typename... Args>
+auto invoke(M function, T&& target, Args&&... args) -> decltype((deref(static_cast<T&&>(target)).*function)(static_cast<Args&&>(args)...))
+{
+  return (deref(static_cast<T&&>(target)).*function)(static_cast<Args&&>(args)...);
+}
+
+struct Accessors
+{
+  bool (Field::*isType)() const = &Field::isInteger;
+  i32 (Field::*asType)(i32) const = &Field::twice;
+};
+
+template <typename P>
+concept DataMember = requires(Field f, P p) { f.*p; };
+
+i32 main()
+{
+  Field f;
+  Accessors a;
+  const Field* p = &f;
+  std::println(invoke(&Field::value, f), " ", i32(invoke(&Field::isInteger, f)), " ", invoke(&Field::twice, f, 5), " ", i32(invoke(a.isType, f)),
+               " ", invoke(a.asType, f, 21), " ", (p->*a.asType)(3), " ", sizeof(decltype(invoke(&Field::isInteger, f))));
+  std::println(i32(DataMember<i32 Field::*>), " ", i32(DataMember<bool (Field::*)() const>));
+  return 0;
+}

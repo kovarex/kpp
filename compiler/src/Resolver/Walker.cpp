@@ -10970,7 +10970,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     checkClosureConversion(b->rhs, l, b->token, true);
   // (`obj->*k` with obj of a class that overloads operator->*: its call, below)
   if ((op == P::DotStar || op == P::ArrowStar) && (rs->kind == TyKind::MemberPointer || ls->kind != TyKind::Class))
-    return rs->kind == TyKind::MemberPointer ? types.lref(rs->inner) : types.unknown();
+    return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, rs) : types.unknown();
   if ((op == P::EqEq || op == P::NotEq) &&
       ((typedUnionOf(ls) && rs->kind == TyKind::Enum) || (typedUnionOf(rs) && ls->kind == TyKind::Enum)))
     return types.boolType(); // `p == Property::Integer`: the typed union's tag (design.md 8.5)
@@ -11192,10 +11192,25 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     case P::Star: case P::Slash: case P::Percent: case P::Amp: case P::Pipe: case P::Caret:
       return arithmetic(operandType(b->lhs, l), operandType(b->rhs, r));
     case P::DotStar: case P::ArrowStar:
-      return rs->kind == TyKind::MemberPointer ? types.lref(rs->inner) : types.unknown();
+      return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, rs) : types.unknown();
     default:
       return unknown(Why::Unsupported);
   }
+}
+
+auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* pointer) -> const Ty*
+{
+  // A member function's access is only called, `(o.*p)(args)` ([expr.mptr.oper] 6): anywhere else an error, and in a
+  // template's signature a substitution failure. Until 2026-11-30 it was the member function itself, so an overload
+  // taking a data member's pointer `R C::*`, which deduction also gives a member function's, took one: Unreal's
+  // Invoke(Accessors.IsType, Field) had the function for its result, "'TestEqual' of FCbFieldTestBase is no data member".
+  if (!pointer->inner || pointer->inner->kind != TyKind::Function || b->called)
+    return types.lref(pointer->inner);
+  bool dot = P(b->op) == P::DotStar;
+  if (!substituting)
+    reportCheck(b->token, std::string("the member function that ") + (dot ? ".*" : "->*") + " gives can only be called, `" +
+                              (dot ? "(object.*member)" : "(pointer->*member)") + "(arguments)` ([expr.mptr.oper] 6)");
+  return unknown(Why::Operator);
 }
 
 auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*

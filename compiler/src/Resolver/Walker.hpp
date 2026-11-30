@@ -1266,6 +1266,9 @@
 
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
+    // `o.*p`, `q->*p` of a pointer to a member: the member, an lvalue. A member function's only as a call's callee.
+    const Ty* memberPointerAccess(BinaryExpr* b, const Ty* pointer);
+
     // `forward<Args>(args)...` under an instantiation: the pattern typed once per element with the
     // packs bound to that element, as C++ instantiates an expansion; its type the pack of the
     // results (Args = (int, String&): (int&&, String&)). Null when the pattern names no pack
