@@ -224,6 +224,11 @@ namespace codegen
     // Template arguments in effect: of the instantiation being emitted, or temporarily of a class
     // whose constructors/fields are being inspected.
     const TemplateArgs* currentArgs = nullptr;
+    // How many times retypeForElement retyped a whole function: a `for constexpr`, which retypes a statement path,
+    // retypes the whole function back when another retype did meanwhile (an expansion in a lambda in its body), and a
+    // lambda emitted in the middle of an element types the function for that element again (emitLambda). Not part of
+    // the function's state, which a lambda's call operator emitted in the middle saves and sets anew.
+    uint64_t wholeRetypes = 0;
     // The last scalar assignment emitted and the place it stored to: an assignment used as an
     // lvalue (`int& r = (a[i++] = v);`) is that place, its left operand not evaluated again.
     const BinaryExpr* assignedAt = nullptr;

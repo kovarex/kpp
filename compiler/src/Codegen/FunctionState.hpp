@@ -196,6 +196,18 @@
     // While an expansion's pattern is emitted for one element (forEachPackElement): that element's
     // arguments, which an expansion inside the pattern retypes the body back to when it is done.
     const TemplateArgs* elementInEffect = nullptr;
+    // While one element of a pack expansion or a `for constexpr` is emitted: how the function is typed for it
+    // (retypeForElement's arguments), which a lambda emitted in the middle of it types it for again when an expansion in
+    // the lambda's body retyped the function (emitLambda). Until 2026-11-30 such an expansion typed it for the whole
+    // pack, its last element, and the rest of the pattern was emitted for that element: `sum(([&] { return
+    // sum(weigh(args)...); }() + weigh(args))...)` of an int and a double read the int as a double.
+    struct ElementTyping
+    {
+      const TemplateArgs* args = nullptr;
+      bool packElement = false;
+      const std::vector<Stmt*>* path = nullptr;
+    };
+    ElementTyping elementTyping;
     // In a lambda's call operator, the structured bindings its closure captured, each on its own
     // (CaptureSlot::binding): the field per hidden object and binding name, by copy holding the
     // value, by reference the place (isRef). A use of the binding reads it (bindingPlace), never the

@@ -53,6 +53,8 @@
         global.retypeLambdaFor(retypedLambdaTy, retypedLambda, args, packElement);
       else
         global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
+      if (retypedLambda || !path || path->empty())
+        ++wholeRetypes;
     }
 
     // Runs body on each value arguments stand for: an expression as it is, a pack expansion's
@@ -131,13 +133,17 @@
         elementInEffect = &elementArgs;
         for (Decl* p : params)
           locals[p] = packLocals[p][i];
-        if (namedBeside)
         {
-          ArgsScope scope(*this, &elementArgs);
-          body(i);
+          Restore typingRestore(elementTyping);
+          elementTyping = {&elementArgs, true, nullptr};
+          if (namedBeside)
+          {
+            ArgsScope scope(*this, &elementArgs);
+            body(i);
+          }
+          else
+            body(i);
         }
-        else
-          body(i);
         elementInEffect = outer;
       }
       for (Decl* p : params)
@@ -181,6 +187,8 @@
         retypeForElement(elementArgs, true);
         {
           ArgsScope scope(*this, &elementArgs);
+          Restore typingRestore(elementTyping);
+          elementTyping = {&elementArgs, true, nullptr};
           body();
         }
         retypeForElement(original);
@@ -201,7 +209,11 @@
       retypeForElement(elementArgs, true);
       for (Decl* p : params)
         locals[p] = packLocals[p][k];
-      body();
+      {
+        Restore typingRestore(elementTyping);
+        elementTyping = {&elementArgs, true, nullptr};
+        body();
+      }
       for (Decl* p : params)
         locals.erase(p);
       retypeForElement(original);
@@ -239,6 +251,8 @@
           addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
         retypeForElement(elementArgs, true);
         ArgsScope scope(*this, &elementArgs);
+        Restore typingRestore(elementTyping);
+        elementTyping = {&elementArgs, true, nullptr};
         body(i);
       }
       retypeForElement(original);

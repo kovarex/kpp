@@ -238,6 +238,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
   Stmt* sharedBody = f->body;
   if (!f->elementBodies.empty() && f->elementBodies.size() != elements.size())
     unsupported(f, "a for constexpr whose copies of its body were made for another number of elements");
+  uint64_t wholeBefore = wholeRetypes;
   for (size_t index = 0; index < elements.size(); ++index)
   {
     if (!f->elementBodies.empty())
@@ -251,10 +252,16 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
       elementArgs.pairs.push_back({var, elements[index]});
     retypeForElement(elementArgs, false, &path);
     currentArgs = &elementArgs;
-    body(index);
+    {
+      Restore typingRestore(elementTyping);
+      elementTyping = {&elementArgs, false, &path};
+      body(index);
+    }
     currentArgs = savedArgs;
   }
   f->body = sharedBody;
+  if (wholeRetypes != wholeBefore)
+    path.clear(); // (a lambda's expansion in the body retyped the whole function: all of it back, as forEachPackElement)
   if (!elements.empty())
     retypeForElement(original, false, &path);
 }

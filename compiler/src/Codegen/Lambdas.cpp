@@ -795,6 +795,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   ClosureInfo info = closureFor(t, l);
   ClosureWriter writer = closureWriterOf(t);
   FunctionState saved = saveState();
+  uint64_t retypesBefore = wholeRetypes;
   const TemplateArgs* savedArgs = currentArgs;
   ParsedFile* savedFile = currentFile;
   std::string savedName = currentFunctionName;
@@ -1050,6 +1051,10 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   restoreState(saved);
   currentArgs = savedArgs;
   currentFile = savedFile;
+  // An expansion in its body retyped the function (or a generic lambda's copy) whole, for the whole pack at its end: the
+  // element emitted around the lambda is typed for again (elementTyping).
+  if (wholeRetypes != retypesBefore && elementTyping.args)
+    retypeForElement(*elementTyping.args, elementTyping.packElement, elementTyping.path);
 }
 
 auto codegen::Emitter::lambdaWriter(LambdaExpr* l) -> FunctionDecl*
