@@ -492,27 +492,32 @@ auto GlobalScope::Impl::usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope
 
 auto GlobalScope::Impl::baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth) -> const Ty*
 {
-  Scope* cls = scope;
-  while (cls && cls->kind != ScopeKind::Class)
-    cls = cls->parent;
-  if (!cls || cls == in || !cls->owner || cls->baseTypes.empty())
-    return nullptr;
-  const Ty* self = selfType(cls->owner);
-  if (self && own)
-    self = substitute(self, *own);
-  if (!self || self->kind != TyKind::Class)
-    return nullptr;
-  // The class's own using-declaration of the name (`using typename TBase<T>::Nested;`), which the lookup finds before any
-  // base: the instance its qualifier names under self's arguments, a base that depends on the template's parameters too.
-  if (UsingNameDecl* u = usingDeclarationOf(cls, symbol))
+  for (Scope* cls = scope; cls; cls = cls->parent)
   {
-    const Ty* named = usingQualifierOf(u, self, cls, depth + 1);
-    Scope* namedScope = named ? classScopeOf(named) : nullptr;
-    const Ty* base = namedScope ? instantiationOfBase(named, namedScope, in, depth + 1) : nullptr;
-    return base != self ? base : nullptr;
+    if (cls->kind != ScopeKind::Class)
+      continue;
+    if (cls == in || !cls->owner)
+      return nullptr;
+    if (cls->baseTypes.empty())
+      continue; // (`struct Helper` in Binned: the name is Binned's, or a base's of it)
+    const Ty* self = selfType(cls->owner);
+    if (self && own)
+      self = substitute(self, *own);
+    if (!self || self->kind != TyKind::Class)
+      return nullptr;
+    // The class's own using-declaration of the name (`using typename TBase<T>::Nested;`), which the lookup finds before any
+    // base: the instance its qualifier names under self's arguments, a base that depends on the template's parameters too.
+    if (UsingNameDecl* u = usingDeclarationOf(cls, symbol))
+    {
+      const Ty* named = usingQualifierOf(u, self, cls, depth + 1);
+      Scope* namedScope = named ? classScopeOf(named) : nullptr;
+      const Ty* base = namedScope ? instantiationOfBase(named, namedScope, in, depth + 1) : nullptr;
+      return base != self ? base : nullptr;
+    }
+    if (const Ty* base = instantiationOfBase(self, cls, in, depth + 1, true))
+      return base != self ? base : nullptr;
   }
-  const Ty* base = instantiationOfBase(self, cls, in, depth + 1, true);
-  return base != self ? base : nullptr;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth) -> Subst
@@ -1783,7 +1788,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           depth < 32)
       {
         // `using super = TargeterWithOwner;` in a class deriving from TargeterWithOwner<Entity,
-        // Robot, 7>: the base's injected class name, found in the base, names that instance.
+        // Robot, 7>, or in a class nested in one: the base's injected class name, found in the
+        // base, names that instance.
         if (const Ty* base = baseInstanceAround(l.foundIn, ctx.scope, own, lastPart.symbol, depth))
           return base;
       }

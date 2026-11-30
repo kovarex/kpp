@@ -110,17 +110,20 @@
   // IDTypeParameter;` in the base Prototype<ItemID>), else t's own.
   Subst memberSubst(const Ty* t, Scope* foundIn, int depth);
 
-  // A name written unqualified inside a class and found in the scope of one of its base classes
-  // (`const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>,
-  // the iterator a nested class of the base template): that base's substitution, so the name has
-  // its arguments; empty when the name was found elsewhere or the base is no template.
+  // A name written unqualified inside a class, or a class nested in it, and found in the scope of
+  // one of the class's base classes (`const_iterator(*this)` in a member of ParticleSurface :
+  // InfiniteRectangle<ParticleChunk*>, the iterator a nested class of the base template): that
+  // base's substitution, so the name has its arguments; empty when the name was found elsewhere or
+  // the base is no template.
   Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth);
 
-  // The instance of class scope `in` that the innermost class around `scope` derives from, as an
-  // unqualified name's lookup reaches it: through no base that depends on the class's template
-  // parameters, and through the base the class's using-declaration of the name (symbol) names. Null
-  // when `in` is that class itself or no base of it; own: the substitution of the code's instance,
-  // which the class's own type takes.
+  // The instance of class scope `in` that a class around `scope` derives from: the innermost class
+  // around it whose bases reach `in`, as an unqualified name's lookup goes out through the classes
+  // around the code (`Internal::find(b)` in a class nested in Binned : Common<Binned, 3> is
+  // Common<Binned, 3>'s), through no base that depends on its template's parameters, and the one a
+  // class's using-declaration of the name (symbol) names. Null when `in` is a class around `scope`
+  // itself or none derives from it; own: the substitution of the code's instance, which the classes'
+  // own types take.
   const Ty* baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth);
   // cls's using-declaration of symbol (`using typename TBase<T>::Nested;`), if it has one.
   UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
