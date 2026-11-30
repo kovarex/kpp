@@ -2218,7 +2218,10 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 `c-libraries/NAME` can also hold:
 - `c-headers.txt`: its interface headers (zlib.h, zconf.h). They are parsed with the library but
   never written, and every include of one imports it.
-- `defines.txt`: the library's own defines from build.kpp.
+- `defines.txt`: the library's own defines from build.kpp, `NAME` or `NAME=VALUE` a line; one of some
+  platforms only after their names and a colon, as build.kpp's `define(NAME, Platform::Linux)` gives it
+  (`linux freebsd: HAVE_CONFIG_H`, curl's, which includes Linux's curl_config.h; the platforms are windows,
+  linux and freebsd; 2026-11-30, cppinput c_define_of_some_platforms).
 - `inputs.txt`: other libraries' interfaces it uses, parsed with it. minizip parses zlib.h.
 - `links.txt`: the C libraries both of the harness's builds link. minizip's harness uses the C
   zlib, so the two builds differ only in minizip.

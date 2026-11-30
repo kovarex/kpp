@@ -1,0 +1,20 @@
+/* A C library's define of some platforms only, after their names and a colon in its defines.txt (`linux
+   freebsd: HAVE_CONFIG_H`), as build.kpp's define(NAME, Platform::Linux) gives it: curl's build defines
+   HAVE_CONFIG_H on Linux and FreeBSD, where curl_setup.h includes curl_config.h, and takes config-win32.h on
+   Windows. Each platform's conversion has its own defines, and the merge makes one program of them; a value
+   with a colon in it is no list of platforms (`SEPARATOR=':'`). The converter took each such line for one
+   define named by all of it, so HAVE_CONFIG_H and LEVEL were defined nowhere (an error: the #if tests LEVEL). */
+
+if constexpr (config::platform == Platform::Windows)
+{
+  private const auto EXPECTED = 1;
+}
+
+if constexpr (config::platform == Platform::Linux)
+{
+  private const auto EXPECTED = 2;
+}
+
+private const auto LEVEL_OK = 1;
+
+int main(void) { return (config::platform == Platform::Windows ? 1 : 2) == EXPECTED && LEVEL_OK ? 0 : 1; }

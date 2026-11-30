@@ -218,7 +218,9 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     impl->cBuild = true;
     impl->cDefines = cLibraryDefines();
     impl->cLibraryBase = impl->cDefines;
-    // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them.
+    // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them, and one of some
+    // platforms only after their names and a colon, as define(NAME, Platform::Linux) gives it (`linux freebsd:
+    // HAVE_CONFIG_H`, curl's: Linux's curl_config.h): the platforms windows, linux and freebsd.
     std::string list;
     if (!overridesDir.empty())
       if (FILE* f = fopen((overridesDir / "defines.txt").string().c_str(), "rb"))
@@ -240,6 +242,21 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       if (a == std::string::npos || line[a] == '#')
         continue;
       line = line.substr(a, b - a + 1);
+      if (size_t colon = line.find(':'); colon != std::string::npos && line.find('=') > colon)
+      {
+        bool here = false;
+        std::istringstream platforms(line.substr(0, colon));
+        for (std::string platform; platforms >> platform;)
+          if (platform == "windows" || platform == "linux" || platform == "freebsd")
+            here = here || platform == convertPlatform;
+          else
+            impl->cDefineErrors.push_back("defines.txt names the platform `" + platform + "` (windows, linux and freebsd are): " + line);
+        line = line.substr(colon + 1);
+        a = line.find_first_not_of(" \t");
+        if (!here || a == std::string::npos)
+          continue;
+        line = line.substr(a);
+      }
       size_t equals = line.find('=');
       impl->cDefines[line.substr(0, equals)] = equals == std::string::npos ? std::string() : line.substr(equals + 1);
       if (equals != std::string::npos && equals + 1 < line.size() && (isalpha((unsigned char)line[equals + 1]) || line[equals + 1] == '_') &&

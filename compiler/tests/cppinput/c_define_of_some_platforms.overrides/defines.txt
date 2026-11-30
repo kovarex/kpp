@@ -1,0 +1,5 @@
+# The library's defines, as build.kpp's define() gives them: some platforms' after their names and a colon.
+linux freebsd: HAVE_CONFIG_H
+windows: LEVEL=3
+linux freebsd: LEVEL=4
+SEPARATOR=':'

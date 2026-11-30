@@ -1,0 +1,2 @@
+requires config::platform == Platform::Windows;
+/* (config-win32.h's part: Windows' configuration) */

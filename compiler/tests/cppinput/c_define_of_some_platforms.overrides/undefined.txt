@@ -1,0 +1,2 @@
+# Defined on Linux and FreeBSD only (defines.txt): Windows' configuration is config_windows.h.
+HAVE_CONFIG_H

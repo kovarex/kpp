@@ -381,6 +381,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   convertErrors = 0;
   if (configuration && configuration->impl->cBuild)
   {
+    for (const std::string& error : configuration->impl->cDefineErrors)
+    {
+      fprintf(stderr, "error: %s\n", error.c_str());
+      ++convertErrors;
+    }
     std::map<std::string, std::string> unknown; // name -> where first
     for (size_t k = 0; k < inputs.size(); ++k)
       if (inputs[k].c && configuration->impl->results[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
