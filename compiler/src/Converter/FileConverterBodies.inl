@@ -1067,7 +1067,30 @@
           break;
         case NodeKind::CastExpr: walkExpr(static_cast<CastExpr*>(e)->operand, owner); break;
         case NodeKind::NamedCastExpr: walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner); break;
-        case NodeKind::SizeofExpr: walkExpr(static_cast<SizeofExpr*>(e)->operand, owner); break;
+        case NodeKind::SizeofExpr:
+        {
+          auto* s = static_cast<SizeofExpr*>(e);
+          walkExpr(s->operand, owner);
+          // `sizeof(_Channels[0])`, `sizeof(Buf)`: a name the parser read as a type, or under subscripts as an array of it,
+          // which the walk found a data member (NamedType::sizeofOperand), is named through this as in code, and its
+          // indexes are code. Bare, `sizeof(_Channels[0])` stayed an array type for kpp too, whose code generator had no
+          // size for an element of a class (imgui_draw.cpp's ImDrawList::ClearFreeMemory, ImVector's operator[]).
+          Type* t = s->type;
+          for (int levels = 0; t && t->kind == NodeKind::ArrayType && levels < 8; ++levels)
+          {
+            walkExpr(static_cast<ArrayType*>(t)->size, owner);
+            t = static_cast<ArrayType*>(t)->element;
+          }
+          auto* n = owner && t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
+          Decl* r = n && n->sizeofOperand && n->name.parts.size() == 1 && !n->name.global && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          if (r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & (DF_Typedef | DF_Static)) &&
+              isDataMember(r) && !fixtureBodyAt(n->token))
+          {
+            insert(toks[n->token].offset, "this->");
+            counts.add("this-> added");
+          }
+          break;
+        }
         case NodeKind::NameofExpr: walkExpr(static_cast<NameofExpr*>(e)->operand, owner); break;
         case NodeKind::NoexceptExpr: walkExpr(static_cast<NoexceptExpr*>(e)->operand, owner); break;
         case NodeKind::NewExpr:
