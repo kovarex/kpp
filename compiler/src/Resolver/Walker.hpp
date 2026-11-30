@@ -681,7 +681,10 @@
     // `f(forward<Args>(args)...)` under an instantiation with an empty Args: no argument at all.
     bool isEmptyExpansion(Expr* a);
 
-    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args);
+    // The types of the arguments args gives, an expansion of a known pack (`a...`) one per element and an empty one none.
+    // from, when given, gets the argument each came from (an expansion for each of its elements), and null for an
+    // expansion whose pack is not known yet, whose elements are not known either.
+    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from = nullptr);
 
     // The argument list of the call being typed and the types this walk gave its expressions, which
     // argTypesOf uses for it instead of the types on the AST nodes: the AST is shared, and another

@@ -5191,7 +5191,7 @@ auto GlobalScope::Impl::Walker::isEmptyExpansion(Expr* a) -> bool
   return pt && pt->kind == TyKind::Pack && pt->args.empty();
 }
 
-auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args) -> std::vector<const Ty*>
+auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from) -> std::vector<const Ty*>
 {
   bool walked = walkedArgs && args.data == walkedArgs && args.size() == walkedArgTypes.size();
   std::vector<const Ty*> out;
@@ -5201,25 +5201,31 @@ auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args) -> std::vect
     if (isEmptyExpansion(a))
       continue;
     const Ty* t = walked ? walkedArgTypes[i] : a ? a->ty : nullptr;
+    bool expansion = a && a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
+                     P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis && static_cast<UnaryExpr*>(a)->operand;
     if (a && t && t->kind == TyKind::Pack)
     {
       // Each element as its pattern is one: `args...` of a pack of parameters gives lvalues (named),
       // by value or forwarding, so that a forwarding reference given one deduces an lvalue
       // reference and forward<> copies it (`Args... args` given a String deduced String, and
       // makeUnique moved from it: templates/by_value_pack_element_forwards_as_lvalue).
-      Expr* pattern = a;
-      if (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
-          P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis && static_cast<UnaryExpr*>(a)->operand)
-        pattern = static_cast<UnaryExpr*>(a)->operand;
+      Expr* pattern = expansion ? static_cast<UnaryExpr*>(a)->operand : a;
       while (pattern->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(pattern)->inner)
         pattern = static_cast<ParenExpr*>(pattern)->inner;
       for (const Ty* e : t->args)
+      {
         out.push_back(argumentType(pattern, e, types));
+        if (from)
+          from->push_back(a);
+      }
+      continue;
     }
-    else if (a && a->kind == NodeKind::BraceInitExpr)
+    if (a && a->kind == NodeKind::BraceInitExpr)
       out.push_back(braceListType(a, impl.initializerListDecl(), types));
     else
       out.push_back(a ? argumentType(a, t, types) : nullptr);
+    if (from)
+      from->push_back(expansion ? nullptr : a);
   }
   return out;
 }
@@ -9559,22 +9565,54 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
         return std::string(symbols.name(s));
     return "the function called";
   };
-  // While probing or substituting, an argument no conversion takes to its parameter makes the call none: `requires(F f)
-  // { f(1); }` of an `int (*)(int*)` is unmet ([expr.call] 7). Until 2026-11-10 it held, the count and the reference
-  // bindings alone checked (a body's call is codegen's error, as before). A literal 0 still reaches a pointer.
-  auto argumentsConvert = [&](Span<const Ty*> params)
+  // While probing or substituting, the call forms only when its arguments are as many as the parameters take and each
+  // converts to its parameter ([over.match.viable] 2 and 4): `requires(F f) { f(1); }` of an `int (*)(int*)` is unmet
+  // ([expr.call] 7), and so is `decltype(f(x, y))` of a lambda taking one, more arguments than a function that is not
+  // variadic takes or fewer than those without a default (a lambda's; a function type has none). An expansion `a...`
+  // gives its pack's elements, each an argument of its own (argTypesOf). Until 2026-11-10 an argument that did not
+  // convert left the call formed, and until 2026-11-30 the count too, and a pack was one argument matched with the first
+  // parameter, so `decltype(f(a...))` of a lambda or a pointer to a function given one element never formed: a priority
+  // tag's fallback was chosen instead, silently (spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
+  // A body's call is the code generator's error, as before. A literal 0 still reaches a pointer.
+  auto argumentsConvert = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l)
   {
     if (!c || (!probing && !substituting))
       return true;
-    for (size_t i = 0; i < c->args.size() && i < params.size(); ++i)
+    std::vector<Expr*> from;
+    std::vector<const Ty*> given = argTypesOf(c->args, &from);
+    // The count, where each argument is known (not a pack whose elements are not, nor one of a dependent type) and each
+    // parameter is one (no pack).
+    bool countKnown = true;
+    for (size_t i = 0; i < given.size(); ++i)
+      countKnown = countKnown && from[i] && given[i] && given[i]->isKnown() && !types.isDependent(given[i]);
+    size_t total = params.size(), required = total;
+    for (const Ty* p : params)
+      countKnown = countKnown && p && p->kind != TyKind::Pack;
+    if (l && l->params.size() == total)
     {
-      Expr* a = c->args[i];
-      const Ty* given = a && a->ty ? argumentType(a, a->ty, types) : nullptr;
+      required = 0;
+      for (Decl* p : l->params)
+      {
+        countKnown = countKnown && !static_cast<ParamDecl*>(p)->isPack;
+        required += !static_cast<ParamDecl*>(p)->defaultValue;
+      }
+    }
+    if (countKnown && total > 0 && !types.isDependent(params[total - 1]) && impl.isText(params[total - 1]))
+    {
+      variadic = true; // (a Text parameter, the last, takes the remaining arguments, however many: design.md 14)
+      required = std::min(required, total - 1);
+    }
+    if (countKnown && ((given.size() > total && !variadic) || given.size() < required))
+      return false;
+    if (l && !l->templateParams.empty())
+      return true; // (a generic lambda's parameter types are deduced: genericLambdaCall)
+    for (size_t i = 0; i < given.size() && i < params.size(); ++i)
+    {
       const Ty* param = params[i];
-      if (!given || !given->isKnown() || types.isDependent(given) || !param || !param->isKnown() || types.isDependent(param) ||
-          param->kind == TyKind::Pack || impl.conversionRank(given, param, 0) < NotViable)
+      if (!given[i] || !given[i]->isKnown() || types.isDependent(given[i]) || given[i]->kind == TyKind::Pack || !param || !param->isKnown() ||
+          types.isDependent(param) || param->kind == TyKind::Pack || impl.conversionRank(given[i], param, 0) < NotViable)
         continue;
-      Expr* x = a;
+      Expr* x = from[i];
       while (x && x->kind == NodeKind::ParenExpr)
         x = static_cast<ParenExpr*>(x)->inner;
       const Ty* target = types.unqualified(types.stripRef(param));
@@ -9589,21 +9627,22 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   {
     if (c && !checkArgumentCount(nullptr, t, false, c->args, c->token, calleeName()))
       checkReferenceBindings(calleeName(), {}, t->args, c->args);
-    return argumentsConvert(t->args) ? t->inner : unknown(Why::Overload);
+    return argumentsConvert(t->args, t->variadic, nullptr) ? t->inner : unknown(Why::Overload);
   }
   if (t->kind == TyKind::Pointer && t->inner->kind == TyKind::Function)
   {
     if (c && !checkArgumentCount(nullptr, t->inner, false, c->args, c->token, calleeName())) // `pointer(1, 2)` with an `int (*)(int)`
       checkReferenceBindings(calleeName(), {}, t->inner->args, c->args); // `pointer(d)` with a `void (*)(Base&&)`
-    return argumentsConvert(t->inner->args) ? t->inner->inner : unknown(Why::Overload);
+    return argumentsConvert(t->inner->args, t->inner->variadic, nullptr) ? t->inner->inner : unknown(Why::Overload);
   }
   if (t->kind == TyKind::Lambda)
   {
+    LambdaExpr* l = Impl::lambdaOf(t);
     if (c && Impl::isGenericLambda(t))
-      return genericLambdaCall(t, c, written);
-    if (LambdaExpr* l = Impl::lambdaOf(t); c && l)
+      return l && !argumentsConvert(t->args, t->variadic, l) ? unknown(Why::Overload) : genericLambdaCall(t, c, written);
+    if (c && l)
       checkReferenceBindings(calleeName(), l->params, t->args, c->args); // `lambda(d)` with `[](Base&& x)`
-    if (!argumentsConvert(t->args))
+    if (!argumentsConvert(t->args, t->variadic, l))
       return unknown(Why::Overload);
     return t->inner ? t->inner : unknown(Why::AutoReturn);
   }

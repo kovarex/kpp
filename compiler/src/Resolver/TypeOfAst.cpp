@@ -2634,13 +2634,15 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
   const Ty* c = types.unqualified(types.stripRef(f));
   if (c->kind == TyKind::Pointer && c->inner && c->inner->kind == TyKind::Function)
     c = c->inner;
-  // Whether params take the arguments from the first-th on.
-  auto accepts = [&](Span<const Ty*> params, bool variadic, size_t first = 0) -> std::optional<bool>
+  // Whether params take the arguments from the first-th on: as many as they are, or no fewer than required, where the
+  // last ones have default arguments (a lambda's: until 2026-11-30 isInvocable<decltype([](i32 x, i32 by = 10) {...}),
+  // i32> was false, where C++ has it true; spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
+  auto accepts = [&](Span<const Ty*> params, bool variadic, size_t first = 0, size_t required = SIZE_MAX) -> std::optional<bool>
   {
     size_t given = args.size() - first;
-    if (given < params.size() || (!variadic && given > params.size()))
+    if (given < std::min(required, size_t(params.size())) || (!variadic && given > params.size()))
       return false;
-    for (size_t i = 0; i < params.size(); ++i)
+    for (size_t i = 0; i < params.size() && i < given; ++i)
     {
       if (!params[i] || !params[i]->isKnown() || types.isDependent(params[i]))
         return std::nullopt;
@@ -2664,7 +2666,10 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     {
       if (result)
         *result = c->inner;
-      return accepts(c->args, false);
+      size_t required = 0;
+      for (Decl* p : l->params)
+        required += !static_cast<ParamDecl*>(p)->defaultValue;
+      return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
     }
     // A generic lambda: its `auto` parameters deduce from the arguments; its result needs the
     // body typed for them, which is left to the call.
