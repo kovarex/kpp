@@ -1,0 +1,42 @@
+// spec: a static member function named through an object (`s.less`, `make(s).twice`, `ps->twice`) is the function, as C++ has it ([expr.ref] 6.3.1: E1.E2 designates the static member function, E1 is evaluated): given to std::sort as its comparison and to a template's parameter of a deduced type, to a pointer to function and to an `auto` variable, the object's expression evaluated once (`made` is 1); clang prints the same
+// pending: codegen does not support it: "'less' of Sparse<int32> is a member function, not a value: call it" (the checker accepts it). Found converting re2 (2026-11-30): prog.cc's Prog::Flatten sorts with `std::sort(sorted.begin(), sorted.end(), sorted.less)`, SparseArray's static `less`
+struct Pair
+{
+  int index = 0;
+};
+
+template<typename T>
+class Sparse
+{
+public:
+  static bool less(const Pair& a, const Pair& b) { return a.index < b.index; }
+  static int twice(int x) { return 2 * x; }
+
+  Pair items[3];
+};
+
+int made = 0;
+
+Sparse<int>& make(Sparse<int>& s)
+{
+  ++made;
+  return s;
+}
+
+template<typename F>
+int apply(F f, int x) { return f(x); }
+
+int main()
+{
+  Sparse<int> s;
+  s.items[0].index = 3;
+  s.items[1].index = 1;
+  s.items[2].index = 2;
+  std::sort(s.items, s.items + 3, s.less);
+  bool (*p)(const Pair&, const Pair&) = s.less;
+  auto q = make(s).twice;
+  Sparse<int>* ps = &s;
+  std::println(s.items[0].index, s.items[1].index, s.items[2].index, " ", p(s.items[0], s.items[1]), " ", q(4), " ", apply(s.twice, 5),
+               " ", apply(ps->twice, 6), " ", made);
+  return 0;
+}
