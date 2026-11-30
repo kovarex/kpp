@@ -1,0 +1,60 @@
+// spec: an empty template argument list is a list that specializations match: `Helper<>` of a `template<typename... Ts>` is the explicit specialization `template<> struct Helper<>`, as the empty pack of `Helper<Rest...>` and of a base `Chain<Tail...>` is, and `Defaulted<>` of a `template<typename T = i32>` is the explicit specialization `Defaulted<i32>`; clang prints the same
+// found with templates/dependent_base_is_the_partial_specialization_its_arguments_pick (2026-11-30): an empty list matched no specialization, so such a name was the primary's instance, silently: `Helper<>::id` 1, the first specialization's where the primary is only declared, `Defaulted<>::id` 0, and `sizeof(Chain<i32>)` 40 for 4, its base Chain<> laid out as the primary; the game's DummyLoadHelper<Rest...> recursion ends at such a DummyLoadHelper<>
+template <typename... Ts>
+struct Helper;
+
+template <typename T, typename... Rest>
+struct Helper<T, Rest...>
+{
+  static constexpr i32 id = 1;
+};
+
+template <>
+struct Helper<>
+{
+  static constexpr i32 id = 0;
+};
+
+template <typename... Rest>
+i32 viaPack() { return Helper<Rest...>::id; }
+
+template <typename... Types>
+struct Chain
+{
+  i64 primary[4];
+};
+
+template <>
+struct Chain<>
+{
+};
+
+template <typename Head, typename... Tail>
+struct Chain<Head, Tail...> : Chain<Tail...>
+{
+  Head value;
+};
+
+template <typename T>
+struct Box : Chain<T>
+{
+};
+
+template <typename T = i32>
+struct Defaulted
+{
+  static constexpr i32 id = 0;
+};
+
+template <>
+struct Defaulted<i32>
+{
+  static constexpr i32 id = 1;
+};
+
+i32 main()
+{
+  std::println(Helper<>::id, " ", Helper<i32>::id, " ", viaPack<>(), " ", viaPack<f64>(), " ", Defaulted<>::id, " ", Defaulted<f64>::id);
+  std::println(sizeof(Chain<>), " ", sizeof(Chain<i32>), " ", sizeof(Chain<i32, f64>), " ", sizeof(Box<i8>));
+  return 0;
+}

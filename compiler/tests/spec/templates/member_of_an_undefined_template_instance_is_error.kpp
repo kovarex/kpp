@@ -1,0 +1,22 @@
+// spec: a member named through a class template's instance that has no definition, its primary only declared and no specialization matching its arguments (`Id<f32>::value`, `Id<f32>::get()`, `pointer->value`), is an error, as C++'s implicit instantiation of an undefined template (clang: "implicit instantiation of undefined template 'Id<float>'"), never a specialization's member
+// found looking at Unreal's TCallableInfoImpl, a primary only declared (2026-11-30): such a name took the first specialization's member, silently (`Id<f32>::value` 16, Id<i16>'s)
+// error: member_of_an_undefined_template_instance_is_error.kpp:17: error: Id<float> is only declared (its primary template has no definition in the program, and no specialization matches): it has no member 'value'
+// error: member_of_an_undefined_template_instance_is_error.kpp:18: error: Id<float> is only declared (its primary template has no definition in the program, and no specialization matches): it has no member 'get'
+// error: member_of_an_undefined_template_instance_is_error.kpp:20: error: Id<float> is only declared (its primary template has no definition in the program, and no specialization matches): it has no member 'value'
+template <typename T> struct Id;
+template <> struct Id<i16> { static i32 get() { return 16; } static constexpr i32 value = 16; };
+
+template <typename T>
+i32 read()
+{
+  return Id<T>::value;
+}
+
+i32 main()
+{
+  i32 a = Id<f32>::value;
+  i32 b = Id<f32>::get();
+  Id<f32>* p = nullptr;
+  i32 c = p->value;
+  return a + b + c + read<i16>() + read<f64>();
+}

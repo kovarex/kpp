@@ -564,6 +564,26 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
                                std::string(symbols.name(name.parts[name.parts.size() - 1].symbol)) + "'");
         return;
       }
+    // A qualifier that is a class template's instance, its arguments known (`Id<f32>::value` outside a template or in an
+    // instance): that instance's member lookup judges, as a plain class's below, and says "Id<float> has no member 'missing'",
+    // or that Id<float> is only declared when the primary has no definition and no specialization matches (until 2026-11-30
+    // the first specialization's member, silently, then codegen's "an unresolved name" or a call's wrong arity).
+    if (q.found != Found::No && q.decl && q.decl->kind == NodeKind::ClassDecl && !q.ambiguousWith && name.parts[name.parts.size() - 2].hasTemplateArgs &&
+        !(inGenericTemplate() && !activeSubst) && !name.parts[name.parts.size() - 1].hasTemplateArgs)
+    {
+      // (A requirement's `X<T>::missing` is one not met, never an error.)
+      if (replayingRequirements)
+        return;
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = token;
+      written.name = qualifier;
+      const Ty* cls = typeOf(&written);
+      cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls))
+        (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
+      return;
+    }
     // A qualifier that is an enumeration declared here: its enumerators are all its names (no base, no specialization),
     // so one it does not have is not declared (2026-11-25: `case SignalIDBase::Type::VirtualSignal:` after the
     // enumerator's rename said nothing until codegen's "a case label that is not a constant").
@@ -4397,9 +4417,13 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if (countMissing && !probing && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && !types.isDependent(t))
       {
         bool afterOperator = token + 1 < tokens.size() && (tokens[token].is(P::Dot) || tokens[token].is(P::Arrow)); // (the error marks the name)
+        // (of a class template's instance: the primary only declared, and no specialization the one its arguments pick)
+        bool instance = !t->decl->templateParams.empty();
         reportCheck(afterOperator ? token + 1 : token, types.toString(types.unqualified(t), &impl.symbols) +
-                                                         " is only declared (no definition in the program): it has no member '" +
-                                                         std::string(symbols.name(symbol)) + "'");
+                                                         (instance ? " is only declared (its primary template has no definition in the program, and "
+                                                                     "no specialization matches)"
+                                                                   : " is only declared (no definition in the program)") +
+                                                         ": it has no member '" + std::string(symbols.name(symbol)) + "'");
       }
       r.why = Why::Base;
       return r;

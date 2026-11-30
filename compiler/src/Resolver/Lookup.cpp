@@ -146,7 +146,11 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
             const Ty* t = typeOfTypeDecl(l.decl, l, name.last(), TypeContext{context, locals, nullptr}, depth + 1);
             if (t && t->kind == TyKind::Class && t->decl && t->decl->ownScope && !types.isDependent(t))
               return t->decl->ownScope;
-            break;
+            // Arguments that pick no class yet (a template's parameters) or none of its specializations: the primary's scope,
+            // none when the primary is only declared, never the specialization the name's entry took (pick). Until 2026-11-30
+            // `struct Derived<T> : Info<T>`, Info's primary only declared, had the first partial specialization's members:
+            // `Derived<f64 (*)(i32)>::count` was Info<A*>'s, silently, the more specialized Info<R (*)(A)> being the one.
+            return (l.decl->flags & DF_Specialization) ? nullptr : l.scope;
           }
       return l.scope;
     }
@@ -195,7 +199,10 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
     if (const std::vector<Entry>* entries = s->find(symbol))
     {
       Entry best = pick(*entries);
-      if (best.scope)
+      // (a class template's declaration names the primary: its definition's scope, never a specialization's, another class;
+      // until 2026-11-30 `Id<f32>::value` with Id's primary only declared was Id<i16>'s, silently, where C++ has Id<f32>
+      // incomplete)
+      if (best.scope && !(d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) && best.decl && (best.decl->flags & DF_Specialization)))
         return best.scope;
     }
   }
@@ -1693,7 +1700,12 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
 auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied,
                                              const Subst* enclosing) -> const Ty*
 {
-  if (!l.overloads || written.empty() || depth > 24)
+  // (No arguments written is a list too: `Helper<>` of a `template<typename... Ts>` is the explicit specialization
+  // `template<> class Helper<>`, as the empty pack of `Helper<Rest...>` is. Until 2026-11-30 an empty list matched
+  // nothing: such a name was the primary's instance, its members the first specialization's when the primary is only
+  // declared, silently (`Helper<>::id` was `Helper<T, Rest...>`'s 1, not 0), and a base `Chain<Tail...>` of an empty
+  // Tail was laid out as the primary, `sizeof(Chain<int>)` 40 for clang's 4.)
+  if (!l.overloads || depth > 24)
     return nullptr;
   std::vector<const Ty*> args;
   for (const Ty* a : written)

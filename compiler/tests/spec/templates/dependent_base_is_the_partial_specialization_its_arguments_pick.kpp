@@ -1,0 +1,105 @@
+// spec: a base or a member alias whose arguments depend on the class template's (`struct Derived : Info<T>`, `using Base = Info<T>;`, `struct CallableInfo : Info<decltype(&T::operator())>`) is, in each instance, the class those arguments pick: the more specialized of the partial specializations that match (`Info<R (*)(A)>` for a function pointer beside `Info<A*>`, `Info<R (T::*)(A)>` for a member function's), its members and member types named through the instance or the alias with its parameters bound, also where the primary is only declared, and the primary's definition where none matches; clang prints the same
+// found looking at Unreal's TCallableInfo, a TCallableInfoImpl<decltype(&T::operator())> whose primary is only declared (2026-11-30): a name through such a base or alias took the first partial specialization's member, silently (`Derived<f64 (*)(i32)>::count` 1 for 2, `CallableInfo<Both>::count` 1 for 4), and a member alias of the right one named its parameters unbound (`Id<CallableInfo<Both>::Arg>` was Id<i16>, the first specialization of an Id itself only declared)
+template <typename> struct Info;
+
+template <typename A>
+struct Info<A*>
+{
+  using Arg = A;
+  static constexpr u32 count = 1;
+};
+
+template <typename A, typename B>
+struct Info<A (*)(B)>
+{
+  using Arg = B;
+  using Ret = A;
+  static constexpr u32 count = 2;
+};
+
+template <typename R, typename T, typename A>
+struct Info<R (T::*)(A)>
+{
+  using Arg = A;
+  using Ret = R;
+  static constexpr u32 count = 3;
+};
+
+template <typename R, typename T, typename A, typename B>
+struct Info<R (T::*)(A, B) const>
+{
+  using Arg = A;
+  using Arg2 = B;
+  using Ret = R;
+  static constexpr u32 count = 4;
+};
+
+template <typename T> struct Id;
+template <> struct Id<i16> { static i32 get() { return 16; } };
+template <> struct Id<i32> { static i32 get() { return 32; } };
+template <> struct Id<f64> { static i32 get() { return 64; } };
+template <> struct Id<const i16&> { static i32 get() { return 116; } };
+
+struct S
+{
+  f64 m(i32) { return 1; }
+};
+
+struct Both
+{
+  f64 operator()(const i16& a, f64 b) const { return a + b; }
+
+  using Pointer = decltype(&Both::operator());
+};
+
+template <typename T>
+struct Derived : Info<T>
+{
+};
+
+template <typename T>
+struct Holder
+{
+  using Base = Info<T>;
+};
+
+template <typename T>
+struct CallableInfo : Info<decltype(&T::operator())>
+{
+  using Self = Info<decltype(&T::operator())>;
+};
+
+template <typename T>
+struct ViaMember : Info<T::Pointer>
+{
+};
+
+template <typename F>
+void viaFunction(F)
+{
+  using P = decltype(&F::operator());
+  std::println("function template ", Info<P>::count, " ", Id<Info<P>::Arg>::get(), " ", Id<CallableInfo<F>::Arg2>::get(), " ",
+               Id<CallableInfo<F>::Ret>::get());
+}
+
+template <typename T> struct Kind { static constexpr i32 value = 0; };
+template <typename T> struct Kind<T*> { static constexpr i32 value = 1; };
+template <typename T> struct KindOf : Kind<T> {};
+
+i32 main()
+{
+  std::println("pointer ", Derived<i32*>::count, " ", Id<Derived<i32*>::Arg>::get(), " ", Id<Holder<i32*>::Base::Arg>::get());
+  std::println("function ", Derived<f64 (*)(i32)>::count, " ", Id<Derived<f64 (*)(i32)>::Arg>::get(), " ",
+               Id<Holder<f64 (*)(i32)>::Base::Arg>::get(), " ", Id<Holder<f64 (*)(i32)>::Base::Ret>::get());
+  std::println("member ", Derived<f64 (S::*)(i32)>::count, " ", Id<Derived<f64 (S::*)(i32)>::Arg>::get(), " ",
+               Id<Holder<f64 (S::*)(i32)>::Base::Ret>::get());
+  std::println("call operator ", CallableInfo<Both>::count, " ", Id<CallableInfo<Both>::Arg>::get(), " ",
+               Id<CallableInfo<Both>::Ret>::get(), " ", CallableInfo<Both>::Self::count, " ", ViaMember<Both>::count, " ",
+               Id<ViaMember<Both>::Arg2>::get());
+  viaFunction(Both{});
+  Derived<f64 (*)(i32)> function;
+  Derived<f64 (S::*)(i32)> member;
+  std::println("object ", function.count, " ", member.count);
+  std::println("primary ", KindOf<i32>::value, " ", KindOf<i32*>::value);
+  return 0;
+}
