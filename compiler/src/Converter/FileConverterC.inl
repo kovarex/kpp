@@ -912,6 +912,74 @@
           }
       }
     }
+    // C's `(Sint64)((Cursor*)userdata)->bytes->size`: a cast of a parenthesized expression that a postfix operator
+    // follows (`.`, `->`, `[`, `(`, `++`, `--`) casts the whole postfix expression (C11 6.5.4: a cast's operand is a
+    // cast-expression, here the postfix one), where kpp reads `(T)(x)` as a call of the parenthesized type, as C++
+    // does, and refuses an operator after it ("is a cast of the whole postfix expression in C++"). The postfix
+    // expression gets parentheses of its own: `(Sint64)(((Cursor*)userdata)->bytes->size)`. T is a name the parse
+    // resolved to a type (a typedef's, as C names no other type in one word); `(T)(U)(x)` is cCastChains'.
+    void cCastOfPostfix(CallExpr* call)
+    {
+      // (the resolver's walk made the callee the type's name: `(ImU32)(255)` as the functional cast `ImU32(255)`)
+      Expr* callee = call->callee;
+      while (callee && callee->kind == NodeKind::ParenExpr)
+        callee = static_cast<ParenExpr*>(callee)->inner;
+      if (call->args.size() != 1 || !callee || callee->kind != NodeKind::NameExpr)
+        return;
+      Decl* d = static_cast<NameExpr*>(callee)->resolved;
+      if (!d || !(d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                  (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+        return;
+      uint32_t open = callee->token - 1;
+      if (callee->token == 0 || open + 3 >= toks.size() || !toks[open].is(P::LParen) || toks[open + 1].getKind() != TokenKind::Identifier ||
+          !toks[open + 2].is(P::RParen) || !toks[open + 3].is(P::LParen))
+        return;
+      if (open + 6 < toks.size() && toks[open + 4].getKind() == TokenKind::Identifier && toks[open + 5].is(P::RParen) &&
+          toks[open + 6].is(P::LParen))
+        return;
+      uint32_t last = closingParenToken(open + 3);
+      if (last == UINT32_MAX)
+        return;
+      bool postfix = false;
+      for (;;)
+      {
+        uint32_t next = last + 1;
+        if (next >= toks.size())
+          break;
+        if ((toks[next].is(P::Dot) || toks[next].is(P::Arrow)) && next + 1 < toks.size() &&
+            toks[next + 1].getKind() == TokenKind::Identifier)
+          last = next + 1;
+        else if (toks[next].is(P::LBracket))
+        {
+          int depth = 0;
+          uint32_t k = next;
+          for (; k < toks.size(); ++k)
+            if (toks[k].is(P::LBracket))
+              ++depth;
+            else if (toks[k].is(P::RBracket) && --depth == 0)
+              break;
+          if (k >= toks.size())
+            return;
+          last = k;
+        }
+        else if (toks[next].is(P::LParen))
+        {
+          last = closingParenToken(next);
+          if (last == UINT32_MAX)
+            return;
+        }
+        else if (toks[next].is(P::PlusPlus) || toks[next].is(P::MinusMinus))
+          last = next;
+        else
+          break;
+        postfix = true;
+      }
+      if (!postfix)
+        return;
+      cInsertBefore(toks[open + 3].offset, "(");
+      insert(endOffset(last), ")");
+      counts.add("C casts of postfix expressions parenthesized");
+    }
     // Whether offset is directly inside a struct's or union's body (a member's declaration).
     bool inClassBody(uint32_t offset) const
     {
@@ -1669,6 +1737,7 @@
         case NodeKind::CallExpr:
         {
           auto* call = static_cast<CallExpr*>(e);
+          cCastOfPostfix(call);
           cWalkExpr(call->callee);
           cWalkExprs(call->args);
           Expr* callee = call->callee;
