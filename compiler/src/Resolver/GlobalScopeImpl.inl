@@ -982,6 +982,13 @@
     LambdaExpr* l = lambdaOf(t);
     return l && !l->templateParams.empty();
   }
+  // Whether a closure has the conversion to a pointer to its function: only a lambda without a lambda-capture has one,
+  // nothing in its brackets, a capture-default neither ([expr.prim.lambda.closure] 8: `[=]` capturing nothing has none).
+  static bool hasFunctionPointerConversion(const Ty* t)
+  {
+    LambdaExpr* l = lambdaOf(t);
+    return l && l->captures.empty() && !l->defaultCapture;
+  }
 
   // Returns the record and whether the caller just became its producer.
   Instantiation* claimClass(const Ty* classTy, bool& producer)

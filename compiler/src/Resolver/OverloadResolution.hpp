@@ -47,6 +47,11 @@
   // function types (a pointer, a member pointer, a reference; [conv.fctptr]), never the other way.
   bool losesNoexcept(const Ty* from, const Ty* to);
 
+  // Whether closure type closure's call operator has function type fn's parameter and result types (a parameter's
+  // top-level const aside, as a function type drops it), the type of the pointer its conversion gives
+  // ([expr.prim.lambda.closure] 8), noexcept and the calling convention aside. True where a type is not known yet.
+  bool sameFunctionSignature(const Ty* closure, const Ty* fn);
+
   // Rank of list-initializing an object of type p from a brace list's elements (C++'s
   // [over.ics.list]): a scalar from its one element (from none: value-initialized); a class from
   // one element of its own type (or of a derived one), else by a constructor taking the elements

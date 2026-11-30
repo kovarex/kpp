@@ -1,0 +1,67 @@
+// spec: a lambda with anything in its brackets (`[k]`, and `[=]` or `[&]` capturing nothing too) has no conversion to a pointer to function, and a lambda converts to no pointer to a function of another signature, a reference result included ([expr.prim.lambda.closure] 8): `+closure` of one is an error, as `+closure` of a generic lambda (which instance's pointer is not known) and `-closure` are, and so is one given where a pointer is wanted, never a pointer that calls something else (language/lambda_converts_to_a_pointer_to_its_own_function_only has the conversions that are made)
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:21: error: `+closure` of a lambda with a capture list: such a closure (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) has no conversion to a pointer to function, as in C++
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:22: error: `+closure` of a lambda with a capture list: such a closure (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) has no conversion to a pointer to function, as in C++
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:23: error: `+closure` of a generic lambda: which instance's pointer is not known
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:24: error: no operator- takes the closure of a lambda: a closure converts only to the pointer to its function (`+closure`), which has none
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:25: error: no operator~ takes the closure of a lambda
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:30: error: a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function: only a lambda with nothing in its brackets converts to one, as in C++
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:36: error: a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:41: error: a lambda converts only to a pointer to its own function, int32&(int32)*, not to int32(int32)*
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:51: error: a lambda converts only to a pointer to its own function, int32(int32)*, not to double(double)*
+// error: lambda_with_a_capture_list_as_a_function_pointer_is_error.kpp:57: error: a generic lambda taking 1 argument converts to no pointer to a function taking 2 (int32(int32, int32)*)
+// found: looking at Unreal Engine's Core's TFunction (2026-11-30): a lambda returning `i32&` given as an `i32 (*)(i32)` returned the reference's address as the number (480880592 for 42), and a `[=]` lambda capturing nothing was given a pointer, silently, where C++ has no conversion
+i32 value = 41;
+
+void unaryOperators(i32 k)
+{
+  auto plain = [](i32 x) { return x + 1; };
+  auto captures = [k](i32 x) { return x + k; };
+  auto byCopy = [=](i32 x) { return x + 1; };
+  auto generic = [](auto x) { return x * 2; };
+  (void)+captures;
+  (void)+byCopy;
+  (void)+generic;
+  (void)-plain;
+  (void)~plain;
+}
+
+i32 byReferenceCapturingNothing()
+{
+  i32 (*p)(i32) = [&](i32 x) { return x + 2; };
+  return p(1);
+}
+
+i32 (*returned(i32 k))(i32)
+{
+  return [k](i32 x) { return x + k; };
+}
+
+i32 referenceResult()
+{
+  i32 (*p)(i32) = [](i32 x) -> i32&
+  {
+    value += x;
+    return value;
+  };
+  return p(1);
+}
+
+f64 anotherParameter()
+{
+  f64 (*p)(f64) = [](i32 x) { return x + 1; };
+  return p(1.5);
+}
+
+i32 genericOfAnotherArity()
+{
+  i32 (*p)(i32, i32) = [](auto x) { return x * 2; };
+  return p(1, 2);
+}
+
+int main()
+{
+  unaryOperators(3);
+  std::println(byReferenceCapturingNothing(), " ", returned(1)(1), " ", referenceResult(), " ", anotherParameter(), " ",
+               genericOfAnotherArity());
+  return 0;
+}

@@ -11468,15 +11468,38 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
         return types.lref(s->inner);
       return unknown(Why::Operator);
     case P::Amp: return types.pointer(s);
-    case P::Bang: return types.boolType();
-    case P::Minus: case P::Plus: case P::Tilde:
-      // `+closure`: the pointer to its function, noexcept as its call operator is.
-      if (op == P::Plus && s->kind == TyKind::Lambda && !Impl::isGenericLambda(s) && s->inner)
+    case P::Bang: case P::Minus: case P::Plus: case P::Tilde:
+      if (s->kind == TyKind::Lambda)
       {
-        ClosureCall* call = impl.closureCall(types.unqualified(s));
-        bool isNoexcept = call && impl.isNoexcept(&call->decl, activeSubst) == std::optional<bool>(true);
-        return types.pointer(types.function(s->inner, s->args, false, false, isNoexcept));
+        // A closure is an operand only through its conversion to a pointer to its function, which only a lambda that is
+        // not generic and has no lambda-capture has ([expr.prim.lambda.closure] 8): `+closure` is the pointer, noexcept as
+        // its call operator is, `!closure` a bool (false). Until 2026-11-30 `+closure` was the pointer for a lambda with captures
+        // too (`[k]`, `[=]`), so `decltype(+f)` formed and the overload taking it was chosen over C++'s (Unreal Engine's
+        // TFunction: "codegen does not support a lambda with captures used as a pointer to function"; a `[=]` capturing
+        // nothing called through it), and `-closure`, `~closure` and `!closure` of any lambda were IR clang refused.
+        if ((op == P::Plus || op == P::Bang) && !Impl::isGenericLambda(s) && Impl::hasFunctionPointerConversion(s) && s->inner)
+        {
+          if (op == P::Bang)
+            return types.boolType();
+          ClosureCall* call = impl.closureCall(types.unqualified(s));
+          bool isNoexcept = call && impl.isNoexcept(&call->decl, activeSubst) == std::optional<bool>(true);
+          return types.pointer(types.function(s->inner, s->args, false, false, isNoexcept));
+        }
+        std::string spelled(punctuatorSpelling(op));
+        if (op != P::Plus && op != P::Bang)
+          reportHere(u->token, "no operator" + spelled + " takes the closure of a lambda: a closure converts only to the pointer to its "
+                               "function (`+closure`), which has none");
+        else if (Impl::isGenericLambda(s))
+          reportHere(u->token, "`" + spelled + "closure` of a generic lambda: which instance's pointer is not known; convert it to the "
+                               "pointer type wanted (`static_cast<i32 (*)(i32)>(closure)`)");
+        else
+          reportHere(u->token, "`" + spelled + "closure` of a lambda with a capture list: such a closure (`[k]`, `[&]`, `[=]`, "
+                               "`[&this]`, whatever it captures) has no conversion to a pointer to function, as in C++ "
+                               "([expr.prim.lambda.closure] 8)");
+        return unknown(Why::Operator);
       }
+      if (op == P::Bang)
+        return types.boolType();
       // `+values` of an array: a pointer to its first element, `+f` of a function a pointer to it (the array-to-pointer and
       // function-to-pointer conversions, [expr.unary.op] 7). Until 2026-11-22 the array itself, so decltype(+values) was
       // int[6], silently, and Unreal's GetNum of a C array (`isPointer<decltype(+declval<T>())>`) had no candidate.

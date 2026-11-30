@@ -5234,7 +5234,13 @@ The smallest language that is still kpp, as the target of the first code generat
   Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`) initializes each
   base from the pattern's element (2026-11-07, templates/pack_expansion_pattern_as_base); a lambda's closure is such a base too,
   its captures its subobject (classes/lambda_closure_as_base), converting to it as to any base
-  (classes/conversion_to_closure_base). A closure's traits and its destructor's exception specification
+  (classes/conversion_to_closure_base). A closure converts to a pointer to function only where its lambda has no
+  lambda-capture (`[=]` taking nothing has one), and only to the pointer to its own function, its call operator's parameter
+  and result types, a generic lambda's instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`,
+  overload resolution, isConvertible and the code generator alike (2026-11-30; until then the type checker converted
+  every closure to every pointer to function, and the code generator gave a `[=]` taking nothing a pointer and read a
+  reference result as the number: language/lambda_converts_to_a_pointer_to_its_own_function_only,
+  language/lambda_with_a_capture_list_as_a_function_pointer_is_error). A closure's traits and its destructor's exception specification
   come from what it holds by value as the code generator lays it out (GlobalScope::closureValueParts,
   the same capture analysis, which the layout checks against): with a lambda-capture (`[=]` taking
   nothing included) no default constructor and a deleted copy assignment ([expr.prim.lambda.closure]

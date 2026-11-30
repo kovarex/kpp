@@ -1,0 +1,46 @@
+// spec: a closure converts to a pointer to function only where its lambda has nothing in its brackets (a `[=]` or `[&]` capturing nothing has none), and only to the pointer to its own function, its call operator's parameter and result types (a generic lambda's instance chosen by the pointer's), noexcept dropped or kept as its call operator has it ([expr.prim.lambda.closure] 8): `+closure` forms only then (`decltype(+f)` in a signature, so the overload taking it is chosen only then), isConvertible says so, an `if constexpr` on it takes the pointer only then, and a call between `call(i32 (*)(i32))` and `call(f64 (*)(f64))` takes the one of the lambda's signature
+// found: Unreal Engine's Core, whose TFunction takes a callable as `decltype(+declval<F>())` where that forms, else as F&& (TFuncPtrTypeIfPossible): "codegen does not support a lambda with captures used as a pointer to function", 92 errors of its code generation in the cloud; looking at it, `+closure` formed for every lambda that is not generic and isConvertible was true for every closure and pointer to function, so the `[=]` and `[&]` lambdas here were called through a pointer (1011 1012 for clang's 11 12), `true true true true false` for clang's `true false false false false`, and `call(plain)` was ambiguous
+template <typename F> auto resolve(F&& f, i32) -> decltype(+f) { return +f; }
+template <typename F> F&& resolve(F&& f, i64) { return std::forward<F>(f); }
+
+template <typename F>
+constexpr bool resolvesToPointer = std::isPointer<std::RemoveReference<decltype(resolve(std::declval<F>(), 0))>>;
+template <typename F> constexpr bool toPointer = std::isConvertible<F, i32 (*)(i32)>;
+
+template <typename F>
+i32 run(const F& f)
+{
+  if constexpr (toPointer<F>)
+  {
+    i32 (*p)(i32) = f;
+    return p(10) + 1000;
+  }
+  return f(10);
+}
+
+i32 call(i32 (*f)(i32)) { return f(1); }
+i32 call(f64 (*f)(f64)) { return i32(f(2.5) * 10); }
+
+int main()
+{
+  i32 k = 3;
+  auto plain = [](i32 x) { return x + 1; };
+  auto captures = [k](i32 x) { return x + k; };
+  auto byCopy = [=](i32 x) { return x + 1; };
+  auto byReference = [&](i32 x) { return x + 2; };
+  auto generic = [](auto x) { return x * 2; };
+  auto halve = [](f64 x) { return x / 2; };
+  auto quiet = [](i32 x) noexcept { return x - 1; };
+  std::println(resolvesToPointer<decltype(plain)>, " ", resolvesToPointer<decltype(captures)>, " ",
+               resolvesToPointer<decltype(byCopy)>, " ", resolvesToPointer<decltype(byReference)>, " ",
+               resolvesToPointer<decltype(generic)>);
+  std::println(toPointer<decltype(plain)>, " ", toPointer<decltype(captures)>, " ", toPointer<decltype(byCopy)>, " ",
+               toPointer<decltype(byReference)>, " ", toPointer<decltype(generic)>, " ", toPointer<decltype(halve)>, " ",
+               toPointer<decltype(quiet)>);
+  std::println(std::isConvertible<decltype(plain), f64 (*)(f64)>, " ", std::isConvertible<decltype(plain), i64 (*)(i32)>, " ",
+               std::isConvertible<decltype(plain), i32 (*)(i32) noexcept>, " ",
+               std::isConvertible<decltype(quiet), i32 (*)(i32) noexcept>);
+  std::println(run(plain), " ", run(captures), " ", run(byCopy), " ", run(byReference), " ", run(generic), " ", run(quiet));
+  std::println(call(plain), " ", call(halve), " ", resolve(plain, 0)(4), " ", resolve(captures, 0)(4));
+  return 0;
+}

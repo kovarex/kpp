@@ -844,6 +844,25 @@ auto GlobalScope::Impl::losesNoexcept(const Ty* from, const Ty* to) -> bool
   return from && to && from->isNoexcept() && !to->isNoexcept() && types.withNoexcept(from, false) == to;
 }
 
+auto GlobalScope::Impl::sameFunctionSignature(const Ty* closure, const Ty* fn) -> bool
+{
+  auto unknownHere = [&](const Ty* t) { return !t || !t->isKnown() || types.isDependent(t); };
+  if (!closure || !fn || unknownHere(closure->inner) || unknownHere(fn->inner))
+    return true;
+  for (const Ty* t : closure->args)
+    if (unknownHere(t))
+      return true;
+  for (const Ty* t : fn->args)
+    if (unknownHere(t))
+      return true;
+  if (closure->args.size() != fn->args.size() || closure->variadic != fn->variadic || closure->inner != fn->inner)
+    return false;
+  for (size_t i = 0; i < closure->args.size(); ++i)
+    if (closure->args[i] != fn->args[i] && types.unqualified(closure->args[i]) != types.unqualified(fn->args[i]))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (!arg || !param || !arg->isKnown() || !param->isKnown() || types.isDependent(arg) || types.isDependent(param))
@@ -1045,6 +1064,15 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       }
       if (a->kind == TyKind::Lambda && p->inner->kind == TyKind::Function)
       {
+        // A closure converts to the pointer to its own function only, and only where its lambda has no lambda-capture
+        // ([expr.prim.lambda.closure] 8): the pointer's parameter and result types are its call operator's (a generic
+        // one's instance is chosen by them), and it may drop noexcept. Until 2026-11-30 any closure converted to any
+        // pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with captures, a `[=]`
+        // capturing nothing or another signature, and isConvertible was true for them all, silently.
+        if (!hasFunctionPointerConversion(a))
+          return NotViable;
+        if (!isGenericLambda(a) && !sameFunctionSignature(a, types.unqualified(p->inner)))
+          return NotViable;
         // (a closure's call operator noexcept or not: its pointer's type, which converts as one does)
         if (ClosureCall* c = p->inner->isNoexcept() ? closureCall(a) : nullptr; c && isNoexcept(&c->decl, nullptr) != std::optional<bool>(true))
           return NotViable;

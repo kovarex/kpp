@@ -1133,8 +1133,11 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   t = types.unqualified(t);
   LambdaExpr* l = lambdaOf(t);
   ClosureInfo info = closureFor(t, at);
-  if (!info.captured.empty())
-    unsupported(at, "a lambda with captures used as a pointer to function");
+  // Only a lambda without a lambda-capture converts ([expr.prim.lambda.closure] 8), as the type checker's overloads and
+  // traits take it: a `[=]` or `[&]` capturing nothing has no pointer either (it was given one until 2026-11-30).
+  if (!info.captured.empty() || (l && (!l->captures.empty() || l->defaultCapture)))
+    fail(at, "a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function: "
+             "only a lambda with nothing in its brackets converts to one, as in C++ ([expr.prim.lambda.closure] 8)");
   // The operator the pointer calls: the lambda's, or for a generic one (`[](const auto&
   // parameters, MapDeserialiser& input) -> ElemType*` as InstanceLoader's LoadFunction) the
   // instance whose parameters the pointer's give, each `auto` the pointer's type there.
@@ -1144,7 +1147,8 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   if (l && !l->templateParams.empty())
   {
     if (fnTy->args.size() != t->args.size())
-      unsupported(at, "a lambda used as a pointer to a function of another signature");
+      fail(at, "a generic lambda taking " + std::to_string(t->args.size()) + (t->args.size() == 1 ? " argument" : " arguments") +
+                   " converts to no pointer to a function taking " + std::to_string(fnTy->args.size()) + " (" + types.toString(fnTy, &symbols) + "*)");
     TemplateArgs own;
     for (Decl* p : l->templateParams)
     {
@@ -1177,15 +1181,25 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
       emitLambda(genericBody, t, callTy, functionName, &instanceArgs);
     }
   }
+  // The pointer's parameter and result types are the call operator's ([expr.prim.lambda.closure] 8), references
+  // included: a lambda returning `i32&` given as an `i32 (*)(i32)` returned the reference's address as the number
+  // (480880592 for 42), silently, until 2026-11-30. (A generic lambda's instance takes by value what the pointer's
+  // parameter refers to: its parameters are compared so.)
   const Ty* ret = fnTy->inner;
   const Ty* lambdaRet = callTy->inner ? callTy->inner : types.voidType();
-  if (types.unqualified(types.stripRef(ret)) != types.unqualified(types.stripRef(lambdaRet)) || fnTy->args.size() != callTy->args.size())
-    unsupported(at, "a lambda used as a pointer to a function of another signature");
+  bool generic = l && !l->templateParams.empty();
+  auto sameParam = [&](const Ty* a, const Ty* b) {
+    return generic ? types.unqualified(types.stripRef(a)) == types.unqualified(types.stripRef(b)) : types.unqualified(a) == types.unqualified(b);
+  };
+  bool same = types.unqualified(ret) == types.unqualified(lambdaRet) && fnTy->args.size() == callTy->args.size();
+  for (size_t i = 0; same && i < fnTy->args.size(); ++i)
+    same = sameParam(fnTy->args[i], callTy->args[i]);
+  if (!same)
+    fail(at, "a lambda converts only to a pointer to its own function, " + types.toString(types.withNoexcept(callTy, false), &symbols) +
+                 "*, not to " + types.toString(fnTy, &symbols) + "* ([expr.prim.lambda.closure] 8)");
   for (size_t i = 0; i < fnTy->args.size(); ++i)
   {
     const Ty* pt = fnTy->args[i];
-    if (types.unqualified(types.stripRef(pt)) != types.unqualified(types.stripRef(callTy->args[i])))
-      unsupported(at, "a lambda used as a pointer to a function of another signature");
     if (isClass(pt) && needsDestruction(pt, at))
       unsupported(at, "a lambda used as a pointer to function taking an object with a destructor by value");
   }
