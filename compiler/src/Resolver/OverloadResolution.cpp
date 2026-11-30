@@ -2051,12 +2051,22 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
   return source;
 }
 
-auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing)
+  -> std::optional<ConstValue>
 {
   Subst sourceSubst;
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
   if (!source || !source->init)
     return std::nullopt;
+  // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
+  // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
+  // value's key too. Until 2026-11-30 K was unbound and `Wrapper<1>::val<2>` no constant (Unreal's TVariant Visit, whose
+  // table of invokers is `{ WrapperType::FuncPtr<EncodedIndices>... }` of TWrapper<InvokeFn, VariantIndices...>).
+  if (enclosing)
+    for (Decl* p = source->parent; p; p = p->parent)
+      for (Decl* tp : p->templateParams)
+        if (const Ty* a = enclosing->find(tp); a && !sourceSubst.find(tp))
+          sourceSubst.pairs.push_back({tp, a});
   // The value for these arguments is computed once (variableTemplateValues), as if asked from the top: its own level
   // (CachedEvaluation) and its own signature nesting, whoever asks it from how deep. Until 2026-11-30 each asking computed
   // it again, and a recursion through it ran on to the signature nesting's bound, its answer alternating with that

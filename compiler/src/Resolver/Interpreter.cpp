@@ -1651,7 +1651,16 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   // arguments, not its initializer as written.
   if (n->name.last().hasTemplateArgs)
     if (VariableDecl* primary = primaryVariableTemplate(l))
-      return variableTemplateValue(primary, n->name.last(), ctx, 1);
+    {
+      // (a member of a class template's instance: `Wrapper<1>::val<2>` the qualifier's arguments, and nothing else when the
+      // qualifier names none; `val<2>` in the class's own code the instance's, through a derived class the base's)
+      Subst outer;
+      if (n->name.parts.size() > 1 || n->name.typeQualifier)
+        outer = qualifierSubst(n->name, ctx, 1, l.foundIn);
+      else if ((outer = baseSubstForUnqualified(l, ctx, 1)).pairs.empty() && ctx.subst)
+        outer = *ctx.subst;
+      return variableTemplateValue(primary, n->name.last(), ctx, 1, outer.pairs.empty() ? nullptr : &outer);
+    }
   // `decltype(check<T>(nullptr))::value`: a static member of the class the decltype names (or of
   // its base), under that instance's arguments.
   if (n->name.parts.size() == 1 && n->name.typeQualifier && l.decl && l.decl->kind == NodeKind::VariableDecl && l.foundIn)

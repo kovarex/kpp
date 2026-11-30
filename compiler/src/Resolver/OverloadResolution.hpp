@@ -231,7 +231,8 @@
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an
   // argument is dependent or unknown, or two specialisations match equally well.
-  std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth);
+  // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
+  std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
   // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's).

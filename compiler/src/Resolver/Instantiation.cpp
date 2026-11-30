@@ -702,7 +702,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       // std::conjunction_v<CanAppendBufferType<std::decay_t<BufferTypes>>...>>* = nullptr`, was no candidate)
       if (an.last().hasTemplateArgs && l.decl->kind == NodeKind::VariableDecl && !l.decl->templateParams.empty())
         if (VariableDecl* primary = primaryVariableTemplate(l))
-          v = variableTemplateValue(primary, an.last(), ctx, depth + 1);
+          v = variableTemplateValue(primary, an.last(), ctx, depth + 1, an.parts.size() > 1 ? (qs.pairs.empty() ? nullptr : &qs) : ctx.subst);
       if (!v)
         v = constValueOfDecl(l.decl, ctx, depth, qs.pairs.empty() ? nullptr : &qs);
       if (!v && l.decl->kind == NodeKind::TemplateParamDecl)
