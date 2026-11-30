@@ -47,16 +47,26 @@
   // when the name is a type where it is written, the cast of the unary expression it reads as in
   // C++, `(HANDLE)(-1)`, rewritten in place before any walk. The cast takes the leftmost operand
   // of what the parser took for the right side (`(T) -a * b` is `((T)(-a)) * b`). A parameter of
-  // the function of the same name hides the type, so stays a subtraction. Run by finishIndex.
+  // the function of the same name hides the type, so stays a subtraction. `(uint32)(uint8) *p`, which
+  // the parser read as the call `(uint32)(uint8)` times p, is two casts when both names are types
+  // (until 2026-11-30 "codegen does not support the type uint8 used as a value": Unreal's
+  // Utf8Iterator). Run by finishIndex.
   void castFromBinary(BinaryExpr* b, Decl* where)
   {
     Expr** paren = &b->lhs; // `(long long)(HANDLE) -2`: the parenthesised name under the casts before it
     while ((*paren)->kind == NodeKind::CastExpr)
       paren = &static_cast<CastExpr*>(*paren)->operand;
-    if ((*paren)->kind != NodeKind::ParenExpr || !static_cast<ParenExpr*>(*paren)->inner ||
-        static_cast<ParenExpr*>(*paren)->inner->kind != NodeKind::NameExpr)
+    auto parenthesisedName = [](Expr* x) {
+      return x && x->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(x)->inner &&
+             static_cast<ParenExpr*>(x)->inner->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(static_cast<ParenExpr*>(x)->inner) : nullptr;
+    };
+    NameExpr* name = parenthesisedName(*paren);
+    NameExpr* second = nullptr; // `(uint8)` of `(uint32)(uint8)`
+    if (!name && (*paren)->kind == NodeKind::CallExpr && static_cast<CallExpr*>(*paren)->args.size() == 1 &&
+        static_cast<CallExpr*>(*paren)->args[0]->kind == NodeKind::NameExpr && (name = parenthesisedName(static_cast<CallExpr*>(*paren)->callee)))
+      second = static_cast<NameExpr*>(static_cast<CallExpr*>(*paren)->args[0]);
+    if (!name)
       return;
-    auto* name = static_cast<NameExpr*>(static_cast<ParenExpr*>(*paren)->inner);
     LocalStack locals;
     Scope* scope = lexicalScopeOf(where);
     if (where && where->kind == NodeKind::FunctionDecl)
@@ -74,11 +84,13 @@
         if (static_cast<ParamDecl*>(p)->name != UINT32_MAX)
           locals.push(static_cast<ParamDecl*>(p)->name, p);
     }
-    Decl* d = lookupQualified(name->name, scope, &locals, 0).decl;
-    bool type = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-                      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-                      (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
-    if (!type)
+    auto isType = [&](NameExpr* n) {
+      Decl* d = lookupQualified(n->name, scope, &locals, 0).decl;
+      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+                   (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+    };
+    if (!isType(name) || (second && !isType(second)))
       return;
     Arena& arena = instanceArena();
     Expr** slot = &b->rhs;
@@ -91,16 +103,19 @@
     u->op = b->op;
     u->isKeyword = false;
     u->postfix = false;
-    auto* t = arena.make<NamedType>();
-    t->kind = NodeKind::NamedType;
-    t->token = name->token;
-    t->name = name->name;
-    auto* c = arena.make<CastExpr>();
-    c->kind = NodeKind::CastExpr;
-    c->token = (*paren)->token;
-    c->type = t;
-    c->operand = u;
-    *paren = c;
+    auto castTo = [&](NameExpr* n, Expr* operand, uint32_t token) {
+      auto* t = arena.make<NamedType>();
+      t->kind = NodeKind::NamedType;
+      t->token = n->token;
+      t->name = n->name;
+      auto* c = arena.make<CastExpr>();
+      c->kind = NodeKind::CastExpr;
+      c->token = token;
+      c->type = t;
+      c->operand = operand;
+      return c;
+    };
+    *paren = castTo(name, second ? static_cast<Expr*>(castTo(second, u, second->token)) : u, (*paren)->token);
     if (slot == &b->rhs)
     {
       static_assert(sizeof(CastExpr) <= sizeof(BinaryExpr) && alignof(CastExpr) <= alignof(BinaryExpr));

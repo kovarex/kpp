@@ -7854,11 +7854,19 @@ namespace
         while (paren->kind == NodeKind::CastExpr && static_cast<CastExpr*>(paren)->operand)
           paren = static_cast<CastExpr*>(paren)->operand;
         // Not where the name is a local variable's (localNames): `(count) - 1` subtracts, whatever type of the program
-        // is named count (a local type's name was read as a cast already, parseUnary).
-        if (!isKeyword && !isC() && paren->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(paren)->inner &&
-            static_cast<ParenExpr*>(paren)->inner->kind == NodeKind::NameExpr &&
-            (op == uint32_t(P::Minus) || op == uint32_t(P::Plus) || op == uint32_t(P::Star) || op == uint32_t(P::Amp)) &&
-            !localValueName(static_cast<NameExpr*>(static_cast<ParenExpr*>(paren)->inner)->name))
+        // is named count (a local type's name was read as a cast already, parseUnary). Also `(uint32)(uint8) *p`, read
+        // as the call `(uint32)(uint8)` (Unreal's Utf8Iterator, two typedefs of the program): two casts if both are types.
+        auto parenthesisedName = [](Expr* x) {
+          return x && x->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(x)->inner &&
+                 static_cast<ParenExpr*>(x)->inner->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(static_cast<ParenExpr*>(x)->inner) : nullptr;
+        };
+        NameExpr* castName = parenthesisedName(paren);
+        bool notLocalValues = castName && !localValueName(castName->name);
+        if (!castName && paren->kind == NodeKind::CallExpr && static_cast<CallExpr*>(paren)->args.size() == 1 &&
+            static_cast<CallExpr*>(paren)->args[0]->kind == NodeKind::NameExpr && (castName = parenthesisedName(static_cast<CallExpr*>(paren)->callee)))
+          notLocalValues = !localValueName(castName->name) && !localValueName(static_cast<NameExpr*>(static_cast<CallExpr*>(paren)->args[0])->name);
+        if (!isKeyword && !isC() && notLocalValues &&
+            (op == uint32_t(P::Minus) || op == uint32_t(P::Plus) || op == uint32_t(P::Star) || op == uint32_t(P::Amp)))
           out.castCandidates.push_back({b, currentParent});
         lhs = b;
       }
