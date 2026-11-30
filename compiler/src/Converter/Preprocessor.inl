@@ -49,6 +49,45 @@
     return out;
   }
 
+  // The end of the logical line that starts at `start` (the offset of the '\n' that ends it, or the text's size), as C
+  // reads its lines: the continuations joined, and a directive's line (one whose first character is `#`, and which does
+  // not start inside a block comment: commentAtStart) going on with a block comment it opens to the end of the line the
+  // comment closes on, what stands after the comment there included: C removes comments before it reads directives.
+  // (curl.h's `#ifndef CURL_NO_OLDIES /* define this to test if your app builds with all`, the comment closed on the
+  // next line, which the parse read as code when only the #ifndef's first line was blanked; a #define's value or an
+  // #if's condition that goes on after such a comment was read without its rest.)
+  size_t logicalLineEnd(std::string_view text, size_t start, bool commentAtStart)
+  {
+    bool directive = false;
+    if (!commentAtStart)
+    {
+      size_t p = start == 0 ? byteOrderMarkLength(text) : start;
+      while (p < text.size() && (text[p] == ' ' || text[p] == '\t'))
+        ++p;
+      directive = p < text.size() && text[p] == '#';
+    }
+    for (size_t from = start;;)
+    {
+      size_t end = text.find('\n', from);
+      if (end == std::string_view::npos)
+        return text.size();
+      size_t last = end;
+      while (last > start && (text[last - 1] == '\r' || text[last - 1] == ' '))
+        --last;
+      if (last > start && text[last - 1] == '\\')
+        from = end + 1;
+      else if (directive && blockCommentOpenAfter(text.substr(start, end - start), false))
+      {
+        size_t close = text.find("*/", end);
+        if (close == std::string_view::npos)
+          return text.size();
+        from = close + 2;
+      }
+      else
+        return end;
+    }
+  }
+
   // A file as the configuration preprocesses it.
   struct Preprocessed
   {
@@ -169,20 +208,7 @@
       bool commentOpen = false;
       for (size_t at = 0; at < text.size();)
       {
-        size_t from = at, to = text.find('\n', at);
-        if (to == std::string_view::npos)
-          to = text.size();
-        while (to < text.size())
-        {
-          size_t last = to;
-          while (last > from && (text[last - 1] == '\r' || text[last - 1] == ' '))
-            --last;
-          if (last <= from || text[last - 1] != '\\')
-            break;
-          to = text.find('\n', to + 1);
-          if (to == std::string_view::npos)
-            to = text.size();
-        }
+        size_t from = at, to = logicalLineEnd(text, at, commentOpen);
         at = to + 1;
         bool commentAtStart = commentOpen;
         commentOpen = blockCommentOpenAfter(text.substr(from, to - from), commentOpen);
@@ -239,21 +265,8 @@
     bool inComment = false;
     while (pos < text.size())
     {
-      // A logical line: continuations joined.
-      size_t start = pos, end = text.find('\n', pos);
-      if (end == std::string_view::npos)
-        end = text.size();
-      while (end < text.size())
-      {
-        size_t last = end;
-        while (last > start && (text[last - 1] == '\r' || text[last - 1] == ' '))
-          --last;
-        if (last <= start || text[last - 1] != '\\')
-          break;
-        end = text.find('\n', end + 1);
-        if (end == std::string_view::npos)
-          end = text.size();
-      }
+      // A logical line: continuations joined, and a directive's block comment that goes on past its line with it.
+      size_t start = pos, end = logicalLineEnd(text, pos, inComment);
       pos = end + 1;
       bool commentAtStart = inComment;
       inComment = blockCommentOpenAfter(text.substr(start, end - start), inComment);

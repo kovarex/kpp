@@ -653,41 +653,16 @@
 
     void convertPreprocessor()
     {
-      // Logical lines with continuations joined.
+      // Logical lines with continuations joined. A directive whose block comment goes on past its line (lstate.h's
+      // `#define CIST_REENTRY (1<<2) /* call is running on same invocation of`, closed on the next line) ends at the end
+      // of the line the comment closes on, as the preprocessor reads it (logicalLineEnd, preprocessText's lines).
       std::vector<std::pair<uint32_t, uint32_t>> lines;
       size_t pos = 0;
+      bool commentOpen = false;
       while (pos < text.size())
       {
-        size_t end = text.find('\n', pos);
-        if (end == std::string::npos)
-          end = text.size();
-        size_t start = pos;
-        while (end < text.size())
-        {
-          size_t last = end;
-          while (last > start && (text[last - 1] == '\r' || text[last - 1] == ' '))
-            --last;
-          if (last > start && text[last - 1] == '\\')
-          {
-            end = text.find('\n', end + 1);
-            if (end == std::string::npos)
-              end = text.size();
-            continue;
-          }
-          break;
-        }
-        // A directive whose block comment goes on past its line (lstate.h's `#define CIST_REENTRY
-        // (1<<2) /* call is running on same invocation of`, closed on the next line) ends where the
-        // comment does, as the preprocessor reads it.
-        size_t first = text.find_first_not_of(" \t", start);
-        if (first < end && text[first] == '#')
-          while (end < text.size() && opensBlockComment(text.substr(start, end - start)))
-          {
-            size_t close = text.find("*/", end);
-            end = close == std::string_view::npos ? text.size() : text.find('\n', close + 2);
-            if (end == std::string_view::npos)
-              end = text.size();
-          }
+        size_t start = pos, end = logicalLineEnd(text, pos, commentOpen);
+        commentOpen = blockCommentOpenAfter(text.substr(start, end - start), commentOpen);
         lines.push_back({uint32_t(start), uint32_t(end - start)});
         pos = end + 1;
       }

@@ -28,7 +28,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       continue;
     }
     raw.erase(0, byteOrderMarkLength(raw));
-    // The dropped #if branches are blank; comments out (they may hold a #define or span lines).
+    // The dropped #if branches are blank; comments out (they may hold a #define or span lines). One that a directive's
+    // line opens is a space, its line ends gone, so that the directive goes on after it, as C reads it (logicalLineEnd).
     std::string text;
     for (size_t i = 0; i < raw.size();)
     {
@@ -36,8 +37,14 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       {
         size_t end = raw.find("*/", i + 2);
         end = end == std::string::npos ? raw.size() : end + 2;
+        size_t lineStart = text.rfind('\n');
+        size_t first = text.find_first_not_of(" \t", lineStart == std::string::npos ? 0 : lineStart + 1);
+        bool directive = first != std::string::npos && text[first] == '#';
         for (size_t k = i; k < end; ++k)
-          text += raw[k] == '\n' ? '\n' : ' ';
+          if (!directive)
+            text += raw[k] == '\n' ? '\n' : ' ';
+          else if (raw[k] != '\n' && raw[k] != '\r')
+            text += ' ';
         i = end;
       }
       else if (raw.compare(i, 2, "//") == 0)
@@ -443,20 +450,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     for (size_t pos = 0; pos < t.size();)
     {
       // a logical line, as preprocessText reads it
-      size_t start = pos, end = t.find('\n', pos);
-      if (end == std::string_view::npos)
-        end = t.size();
-      while (end < t.size())
-      {
-        size_t last = end;
-        while (last > start && (t[last - 1] == '\r' || t[last - 1] == ' '))
-          --last;
-        if (last <= start || t[last - 1] != '\\')
-          break;
-        end = t.find('\n', end + 1);
-        if (end == std::string_view::npos)
-          end = t.size();
-      }
+      size_t start = pos, end = logicalLineEnd(t, pos, inComment);
       pos = end + 1;
       bool commentAtStart = inComment;
       inComment = blockCommentOpenAfter(t.substr(start, end - start), inComment);

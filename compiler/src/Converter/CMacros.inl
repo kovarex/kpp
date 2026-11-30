@@ -6,23 +6,31 @@ namespace
   // A text with its comments blanked, its newlines and literals kept: a `#define` in a comment defines nothing
   // (SDL_begin_code.h's `/** FIXME` block holds MSVC's SDL_MALLOC under GCC's, whose taken definition, an
   // attribute, was then one of two and not read as nothing). A line comment goes on past a backslash at its end,
-  // as C splices the lines before it reads comments.
+  // as C splices the lines before it reads comments. A block comment that a directive's line opens loses its line
+  // ends too, so that the directive goes on after it, as C reads it (logicalLineEnd: `#define SUM 1 /* ...`, the
+  // comment closed on the next line before its `+ 2`).
   std::string commentsBlanked(const std::string& t)
   {
-    std::string out = t;
-    auto blank = [&](size_t from, size_t to)
+    std::string out;
+    out.reserve(t.size());
+    bool directive = false; // (whether the line is a directive's, as preprocessText reads its lines)
+    auto lineStarts = [&](size_t at)
     {
-      for (size_t k = from; k < to; ++k)
-        if (out[k] != '\n' && out[k] != '\r')
-          out[k] = ' ';
+      size_t first = t.find_first_not_of(" \t", at);
+      directive = first != std::string::npos && t[first] == '#';
     };
+    lineStarts(byteOrderMarkLength(t));
     for (size_t i = 0; i < t.size();)
     {
       if (t.compare(i, 2, "/*") == 0)
       {
         size_t end = t.find("*/", i + 2);
         end = end == std::string::npos ? t.size() : end + 2;
-        blank(i, end);
+        for (size_t k = i; k < end; ++k)
+          if (t[k] != '\n' && t[k] != '\r')
+            out += ' ';
+          else if (!directive)
+            out += t[k];
         i = end;
       }
       else if (t.compare(i, 2, "//") == 0)
@@ -43,19 +51,26 @@ namespace
             break;
           ++end;
         }
-        blank(i, end);
+        for (size_t k = i; k < end; ++k)
+          out += t[k] == '\n' || t[k] == '\r' ? t[k] : ' ';
         i = end;
       }
       else if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
       {
+        size_t from = i;
         char quote = t[i++];
         while (i < t.size() && t[i] != quote && t[i] != '\n')
           i += t[i] == '\\' && i + 1 < t.size() ? 2 : 1;
         if (i < t.size() && t[i] == quote)
           ++i;
+        out.append(t, from, std::min(i, t.size()) - from);
       }
       else
-        ++i;
+      {
+        out += t[i];
+        if (t[i++] == '\n')
+          lineStarts(i);
+      }
     }
     return out;
   }

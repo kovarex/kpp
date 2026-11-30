@@ -534,6 +534,7 @@
         cOwnObjectsRead = true;
         std::string_view t = preprocessed ? std::string_view(preprocessed->configured) : text;
         std::map<std::string, size_t> open;
+        bool commentOpen = false;
         for (size_t at = 0; at < t.size();)
         {
           size_t end = t.find('\n', at);
@@ -550,6 +551,16 @@
             line += " " + std::string(t.substr(end + 1, next - end - 1));
             end = next;
           }
+          // (a block comment a directive's line opens goes on with it to the end of the line it closes on, as C reads
+          // it, logicalLineEnd: `#define SUM 1 /* ...`, the comment closed on the next line before its `+ 2`)
+          size_t first = line.find_first_not_of(" \t");
+          if (!commentOpen && first != std::string::npos && line[first] == '#' && blockCommentOpenAfter(t.substr(lineStart, end - lineStart), false))
+            if (size_t full = logicalLineEnd(t, lineStart, false); full > end)
+            {
+              line += continuationsAsSpaces(std::string(t.substr(end, full - end)));
+              end = full;
+            }
+          commentOpen = blockCommentOpenAfter(t.substr(lineStart, end - lineStart), commentOpen);
           at = end + 1;
           size_t p = line.find_first_not_of(" \t");
           if (p == std::string::npos || line[p] != '#')
