@@ -163,8 +163,18 @@ namespace
         bool identifier = !param.empty();
         for (char c : param)
           identifier = identifier && isIdentChar(c);
+        size_t stars = body.find_first_not_of("* \t");
         if (identifier && body == param)
           out.identity.insert(name);
+        else if (identifier && stars != std::string::npos && stars > 0 && body.compare(stars, std::string::npos, param) == 0 &&
+                 body.find('*') < stars)
+        {
+          std::string prefix;
+          for (size_t k = 0; k < stars; ++k)
+            if (body[k] == '*')
+              prefix += '*';
+          out.pointerTo[name] = prefix;
+        }
         else if (body.empty())
           out.emptyCall.insert(name);
         else

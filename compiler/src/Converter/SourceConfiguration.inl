@@ -102,6 +102,23 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         return false;
     return true;
   };
+  // Whether the token before offset at, on its line, is a declaration's type: a name, a type's keyword or a qualifier, not a
+  // word an expression follows (`return`, `case`, `sizeof`). A function-like macro whose body is a declarator's `*`s and
+  // its parameter is that declarator there (CMacros::pointerTo).
+  auto afterDeclarationType = [&](size_t at)
+  {
+    size_t e = at;
+    while (e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\t'))
+      --e;
+    size_t b = e;
+    while (b > 0 && isIdentChar(t[b - 1]))
+      --b;
+    if (b == e || isdigit((unsigned char)t[b]))
+      return false;
+    static const std::set<std::string> expressionWords = {"return", "case", "sizeof", "else", "do", "goto", "typeof", "__typeof__",
+                                                          "_Alignof", "alignof", "defined"};
+    return !expressionWords.count(t.substr(b, e - b));
+  };
   auto beforeExpressionEnd = [&](size_t at)
   {
     while (at < t.size() && (t[at] == ' ' || t[at] == '\t' || t[at] == '\r' || t[at] == '\n'))
@@ -327,6 +344,20 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         blank(i, close + 1, "");
         end = close + 1;
       }
+    }
+    else if (auto pointer = cMacros ? cMacros->pointerTo.find(name) : decltype(cMacros->pointerTo.end()){};
+             cMacros && pointer != cMacros->pointerTo.end() && call && afterDeclarationType(i) && pointer->second.size() <= open - i)
+    {
+      // C: `DES_key_schedule DESKEYARG(ks)` is `DES_key_schedule *ks`, for the parse and the conversion (the `*`s where
+      // the name was, the parentheses gone)
+      size_t close = closing(open);
+      if (close != std::string::npos)
+      {
+        blank(i, open + 1, pointer->second);
+        t.replace(i, pointer->second.size(), pointer->second);
+        blank(close, close + 1, "");
+      }
+      end = open + 1;
     }
     else if (cMacros && cMacros->identity.count(name) && call)
     {

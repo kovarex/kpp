@@ -31,6 +31,9 @@
     // object-like whose body is a signed integer, which after a number is a subtraction or an addition: curl's parsedate.c,
     // `#define tDAYZONE -60` in `{"BST", 0 tDAYZONE}`; the body
     std::map<std::string, std::string> signedNumber;
+    // function-like of one parameter whose body is `*`s and the parameter, used in a declarator: curl's curl_ntlm_core.c,
+    // `#define DESKEYARG(x) *x` in `DES_key_schedule DESKEYARG(ks)`; the `*`s
+    std::map<std::string, std::string> pointerTo;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a
