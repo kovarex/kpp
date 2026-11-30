@@ -1,0 +1,29 @@
+// spec: a class's own operators that take an operand only by integer conversions of one rank (a u64 to operator<<(i32) and operator<<(i64), to operator[](i32) and operator[](i64), to operator()(i32) and operator()(i64)) are ambiguous, as C++ ranks them ([over.ics.rank] 4): an error, never the first one called
+// found beside expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous (2026-11-30): each of the three called the operator declared first, the i32 one, which took 1 << 40 as 0
+// error: member_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:25: error: the operator << on Sink and uint64 is ambiguous between Sink&(int32) (
+// error: member_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:26: error: the operator [] on Table and uint64 is ambiguous between int32(int32) (
+// error: member_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:27: error: the call of operator with (uint64&) is ambiguous between void(int32) (
+struct Sink
+{
+  Sink& operator<<(i32 v) { std::println("i32 ", v); return this; }
+  Sink& operator<<(i64 v) { std::println("i64 ", v); return this; }
+};
+struct Table
+{
+  i32 operator[](i32 v) const { return v; }
+  i32 operator[](i64 v) const { return i32(v % 7); }
+};
+struct Callback
+{
+  void operator()(i32 v) { std::println("i32 ", v); }
+  void operator()(i64 v) { std::println("i64 ", v); }
+};
+i32 main()
+{
+  u64 size = u64(1) << 40;
+  Sink sink;
+  sink << size;
+  i32 found = Table()[size];
+  Callback()(size);
+  return found;
+}

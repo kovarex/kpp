@@ -4789,6 +4789,31 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   impl.reportCheckerError(file, c->token, message);
 }
 
+auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> void
+{
+  if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate() || probing)
+    return;
+  for (const Ty* a : operands)
+    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+      return;
+  std::vector<std::string> candidates;
+  for (FunctionDecl* f : tied)
+  {
+    const Ty* ft = impl.declaredTypeOf(f, classSubst, 0);
+    if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
+      return;
+    candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
+  }
+  std::sort(candidates.begin(), candidates.end());
+  std::string message = "the operator " + std::string(op == P::LBracket ? "[]" : op < P::Count ? punctuatorSpelling(op) : "?") + " on ";
+  for (size_t i = 0; i < operands.size(); ++i)
+    message += (i ? " and " : "") + types.toString(types.unqualified(types.stripRef(operands[i])), &impl.symbols);
+  message += " is ambiguous between " + candidates[0];
+  for (size_t i = 1; i < candidates.size(); ++i)
+    message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
+  impl.reportCheckerError(file, token, message);
+}
+
 auto GlobalScope::Impl::Walker::alignValType() -> const Ty*
 {
   Decl* d = impl.libraryDecl("align_val_t", NodeKind::EnumDecl);
@@ -9636,11 +9661,10 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
           checkConstObjectCall(f, t, c->token);
         // A closure base's call operator (`using Ts::operator()...;`, the overload-set idiom): the
         // lambda's call, as on the closure itself. Two that take the arguments alike (`[](int)
-        // {...}` twice) are an ambiguous call, as in C++, never the first one's.
-        bool closureTied = false;
-        for (FunctionDecl* g : tied)
-          closureTied = closureTied || impl.closureCallOf(g);
-        if (ambiguous && closureTied)
+        // {...}` twice) are an ambiguous call, as in C++, never the first one's; and so are two of a
+        // class's own (`c(size)` of a u64 with operator()(i32) and operator()(i64): until 2026-11-30 the
+        // first one declared was called, a closure's ties alone were the error).
+        if (ambiguous)
         {
           NamePart callOperator;
           callOperator.special = 2;
@@ -9752,6 +9776,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   Subst violationSubst;
   FunctionDecl* member = nullptr; // the class's own operator that takes the operands
   Subst memberSubst;
+  std::vector<FunctionDecl*> memberTied; // the class's own operators that take them equally well, member among them
   uint32_t symbol = impl.opSymbols[uint32_t(op)];
   const Ty* l = types.stripRef(lhs);
   isMember = false;
@@ -9768,7 +9793,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       std::vector<const Ty*> argTypes;
       if (arity == 2)
         argTypes.push_back(rhs);
-      FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, object ? object : lhs, ambiguous);
+      std::vector<FunctionDecl*> tied;
+      FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, object ? object : lhs, ambiguous, nullptr, {}, &tied);
       // `a = b` of a class that declares no operator= of its own: its implicit copy or move
       // assignment, which hides every base's operator= (C++ [class.copy.assign]; a using-declaration
       // brings one in: BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Not the base's, which would leave the class's own members as they
@@ -9783,6 +9809,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         {
           member = f;
           memberSubst = r.subst;
+          memberTied = std::move(tied);
         }
         else
         {
@@ -9800,6 +9827,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   std::vector<const Ty*> argTypes{lhs};
   if (arity == 2)
     argTypes.push_back(rhs);
+  std::vector<FunctionDecl*> freeTied; // the free operators that take the operands equally well, the one found among them
   auto findFree = [&](bool quiet, Subst& out) -> FunctionDecl*
   {
     Subst friendArgs;
@@ -9810,7 +9838,8 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     auto pick = [&](const Lookup& look) -> FunctionDecl*
     {
       bool ambiguous;
-      FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
+      std::vector<FunctionDecl*> tied;
+      FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, {}, &tied);
       if (!f)
         return nullptr;
       // Against the built-in operator on the operands' conversions (no member operator here).
@@ -9829,6 +9858,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         }
       if ((f->flags & DF_Friend) && !friendArgs.empty())
         out = friendArgs;
+      freeTied = std::move(tied);
       return f;
     };
     std::vector<Scope*> places;
@@ -9899,22 +9929,32 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       if (better == 1)
       {
         subst = freeSubst;
+        reportAmbiguousOperator(token, op, argTypes, freeTied, freeSubst.pairs.empty() ? nullptr : &freeSubst);
         return free;
       }
       // Neither takes the operands better: ambiguous, as in C++ (`m + 1` with M::operator+(long)
       // beside operator+(const M&, unsigned); the member was taken).
       if (better == 0 && !probing)
+      {
         reportHere(token, "the operator " + std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " on " +
                             types.toString(types.unqualified(types.stripRef(lhs)), &symbols) + " and " +
                             types.toString(types.unqualified(types.stripRef(rhs)), &symbols) + " is ambiguous: the class's member operator" +
                             std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " and a free one take the operands equally well");
+        memberTied.clear(); // (said once)
+      }
     }
     subst = memberSubst;
     isMember = true;
+    // (the class's own operators, two or more tied: `m << size` with operator<<(i32) and operator<<(i64))
+    reportAmbiguousOperator(token, op, argTypes, memberTied, &memberSubst);
     return member;
   }
   if (FunctionDecl* free = findFree(false, subst))
+  {
+    // (free ones tied: `std::cerr << size` of a usize with operator<<(StderrStream&, i32), (.., i64) and (.., u32))
+    reportAmbiguousOperator(token, op, argTypes, freeTied, subst.pairs.empty() ? nullptr : &subst);
     return free;
+  }
   // (A requirement's probe: none, as no operator takes a const object by a non-const member; `requires(const T& t, U u)
   // { t = u; }` was met by T::operator=(U).)
   if (constViolation && !probing)
@@ -14322,8 +14362,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (r.decl && r.decl->kind == NodeKind::FunctionDecl)
         {
           bool ambiguous;
-          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypesOf(i->args), &r.subst, objectOperand(i->base, b), ambiguous))
+          std::vector<FunctionDecl*> tied;
+          std::vector<const Ty*> indexTypes = argTypesOf(i->args);
+          if (FunctionDecl* f = pickOverload(r.decl, r.overloads, indexTypes, &r.subst, objectOperand(i->base, b), ambiguous, nullptr, {}, &tied))
           {
+            // (two or more tied: `v[size]` of a u64 with operator[](i32) and operator[](i64))
+            std::vector<const Ty*> operands{b};
+            operands.insert(operands.end(), indexTypes.begin(), indexTypes.end());
+            reportAmbiguousOperator(i->token, P::LBracket, operands, tied, &r.subst);
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));
           }

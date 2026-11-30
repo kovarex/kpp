@@ -1,0 +1,29 @@
+// spec: a free operator whose overloads take an operand only by integer conversions of one rank (a u64 to operator<<(Sink&, i32), (Sink&, i64) and (Sink&, u32)) is ambiguous, as a call of a named function's overloads is and as C++ ranks them ([over.ics.rank] 4): an error, never one of them called; a compound assignment's and a binary minus's alike
+// found by open-vcdiff's harness (2026-11-30): kpp called the first one declared, so `std::cerr << size` of a usize, the stdlib's cerr having no u64 operator<< (library/cerr_writes_every_integer_type), printed its low 32 bits as an i32, 2147483648 as -2147483648
+// error: free_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:24: error: the operator << on Sink and uint64 is ambiguous between Sink&(Sink&, int32) (
+// error: free_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:25: error: the operator <<= on Sink and uint64 is ambiguous between Sink&(Sink&, int32) (
+// error: free_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:26: error: the operator - on Sink and uint64 is ambiguous between int32(Sink, int32) (
+// error: free_operator_overloads_tied_by_integer_conversions_is_ambiguous.kpp:27: error: the call of put with (uint64&) is ambiguous
+struct Sink
+{
+  i32 written = 0;
+};
+Sink& operator<<(Sink& s, i32 v) { std::println("i32 ", v); return s; }
+Sink& operator<<(Sink& s, i64 v) { std::println("i64 ", v); return s; }
+Sink& operator<<(Sink& s, u32 v) { std::println("u32 ", v); return s; }
+Sink& operator<<=(Sink& s, i32 v) { std::println("i32 ", v); return s; }
+Sink& operator<<=(Sink& s, i64 v) { std::println("i64 ", v); return s; }
+i32 operator-(Sink, i32 v) { return v; }
+i32 operator-(Sink, u32 v) { return i32(v); }
+void put(i32 v) { std::println("i32 ", v); }
+void put(i64 v) { std::println("i64 ", v); }
+i32 main()
+{
+  u64 size = u64(1) << 40;
+  Sink sink;
+  sink << size;
+  sink <<= size;
+  i32 left = sink - size;
+  put(size);
+  return left;
+}

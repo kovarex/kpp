@@ -1,0 +1,8 @@
+// Filesystem::Path / a StringView, as C++ takes one: through path, the game's `operator/(const Path&, const path&)`.
+// kpp's String converts from a StringView implicitly, where std::string's constructor from a string_view is explicit,
+// so in kpp the game's operator/ for a String ties with that one: AppManager's and LuaGameScript's `global->paths->saves
+// / name`, the error for tied operators since 2026-11-30 (until then kpp called the first declared, silently).
+namespace Filesystem
+{
+  inline Path operator/(const Path& left, std::StringView right) { return left / std::filesystem::path(right); }
+}

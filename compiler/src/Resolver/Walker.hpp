@@ -619,6 +619,12 @@
     // types are concrete (a template's own walk decides nothing; its instances do), C++'s
     // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors.
     void reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // An overloaded operator's (a class's own, a free one, a subscript) that two of its functions take equally well
+    // (tied, as pickOverload gives them): as a named call's, an error when the operands are concrete, C++'s
+    // ambiguous operator. Until 2026-11-30 the first one declared was called, silently: `std::cerr << size` of a
+    // usize, with StderrStream's operator<< for i32, i64 and u32, printed its low 32 bits as an i32
+    // (expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous).
+    void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
 
     // A new-expression's allocation function (C++ [expr.new] 9-12, 24): the class's own operator new
     // for (size, the placement arguments...) when the class has one and the expression is not
