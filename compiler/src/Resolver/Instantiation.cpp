@@ -577,7 +577,18 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
     candidates.push_back(l.decl);
   for (Decl* f : candidates)
     if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, nullptr, depth + 1), nullptr); t == wanted || losesNoexcept(t, wanted))
+    {
+      // `&Pool::finish` for `void (Type::*Fn)()`: the parameter's type, converted without the earlier arguments, names no
+      // class, so the pointer is to a member of the function's own (the earlier argument, as C++ converts none to another
+      // class here). Until 2026-11-30 of <unknown>, so that `Deleter<Pool, &Pool::finish>` was "a class not instantiated
+      // yet" for everything of it (Unreal's LowLevelTasks::TDeleter).
+      if (pt->kind == TyKind::MemberPointer && (pt->args.empty() || !pt->args[0] || !pt->args[0]->isKnown() || types.isDependent(pt->args[0])))
+      {
+        const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & DF_Static) ? selfType(f->parent) : nullptr;
+        return cls && cls->isKnown() && !types.isDependent(cls) ? types.functionValue(types.memberPointer(wanted, cls), f) : types.unknown();
+      }
       return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f);
+    }
   return types.unknown();
 }
 

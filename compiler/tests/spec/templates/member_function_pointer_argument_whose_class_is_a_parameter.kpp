@@ -1,0 +1,63 @@
+// spec: a pointer to a member function as the argument of a parameter whose class is an earlier template parameter (`template<typename Type, void (Type::*DeleteFunction)()> class Deleter` given `<Pool, &Pool::finish>`) points to a member of that class: the instance is one type wherever it is written (its own name inside it too), built, moved, held by a lambda's init-capture and destroyed, calling the member through the pointer; another member is another instance; clang and g++ print the same
+// found in Unreal Engine's Core (LowLevelTasks::TDeleter<FTaskBase, &FTaskBase::Release> in a task's lambda, 2026-11-30): the parameter's type, converted without the earlier argument, named no class, so the argument pointed to a member of <unknown> and the instance was "a class not instantiated yet" for its constructors, its destructor and every member, and a move of it "a call that did not resolve yet"
+template <typename Type, void (Type::*DeleteFunction)()>
+class Deleter
+{
+public:
+  implicit Deleter(Type* value) : value(value) {}
+  Deleter(const Deleter&) = delete;
+  Deleter(Deleter&& other) : value(other.value) { other.value = nullptr; }
+
+  ~Deleter()
+  {
+    if (this.value)
+      (this.value->*DeleteFunction)();
+  }
+
+  static bool isSelf() { return std::isSame<Deleter, Deleter<Type, DeleteFunction>>; }
+
+private:
+  Type* value = nullptr;
+};
+
+template <typename F>
+void runMoved(F&& f)
+{
+  using C = std::Decay<F>;
+  alignas(8) u8 storage[64] = {};
+  C* moved = new (storage) C(std::forward<F>(f));
+  (*moved)();
+  moved->~C();
+}
+
+class Pool
+{
+public:
+  void finish() { ++this.finished; }
+  void finishTwice() { this.finished += 2; }
+
+  void start()
+  {
+    runMoved([deleter = Deleter<Pool, &Pool::finish>{&this}]() {});
+  }
+
+  i32 finished = 0;
+};
+
+i32 main()
+{
+  Pool p;
+  {
+    Deleter<Pool, &Pool::finish> d{&p};
+    Deleter<Pool, &Pool::finish> e(std::move(d));
+  }
+  std::println(p.finished);
+  {
+    Deleter<Pool, &Pool::finishTwice> d(&p);
+  }
+  std::println(p.finished, " ", Deleter<Pool, &Pool::finish>::isSelf(), " ",
+               std::isSame<Deleter<Pool, &Pool::finish>, Deleter<Pool, &Pool::finishTwice>>);
+  p.start();
+  std::println(p.finished);
+  return 0;
+}
