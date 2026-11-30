@@ -61,10 +61,10 @@
   // none does.
   bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth);
 
-  // Every instantiation of the base class whose scope is `in` that class type t (scope cls) is or
-  // derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0,
-  // String> of a tuple built from such bases.
-  void instantiationsOfBase(const Ty* t, Scope* cls, Scope* in, int depth, std::vector<const Ty*>& out);
+  // Every instance of the class template primary, or of one of its specializations, that class type t (scope cls) is
+  // or derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0, String> of a tuple
+  // built from such bases, the first an instance of `template<typename T> struct Holder<2, T>` maybe.
+  void instantiationsOfBase(const Ty* t, Scope* cls, Decl* primary, int depth, std::vector<const Ty*>& out);
 
   // The class whose own non-static data members `auto [a, b] = e` binds for class type t: t, or
   // the one base (direct or not) that declares them when t declares none, as C++ has it (Vector2D's

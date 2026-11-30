@@ -273,9 +273,11 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
   return any;
 }
 
-auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Scope* in, int depth, std::vector<const Ty*>& out) -> void
+auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Decl* primary, int depth, std::vector<const Ty*>& out) -> void
 {
-  if (cls == in)
+  if (!primary)
+    return;
+  if ((cls && cls == primary->ownScope) || (t && t->decl != primary && !primaryArgumentsOf(t, primary, depth + 1).empty()))
   {
     if (std::find(out.begin(), out.end(), t) == out.end())
       out.push_back(t);
@@ -293,7 +295,7 @@ auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Scope* in,
       Entry e{bt->decl, nullptr};
       bs = scopeOfEntry(e, 0);
     }
-    instantiationsOfBase(bt, bs, in, depth + 1, out);
+    instantiationsOfBase(bt, bs, primary, depth + 1, out);
   }
 }
 
@@ -3952,21 +3954,48 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         // Of several bases of the template, direct or not (Holder<2, int>, Holder<1, double> of
         // a tuple), the one that the pattern with what is bound already matches
         // (`holderOf<1>(t)`, `Holder<I, X>&` with I = 1); none when more than one does.
+        // A base that is an instance of one of the template's specializations is one of its instances too, with the
+        // primary's arguments it stands for: Elem<i32, 0, 2> of `template<typename T> struct Elem<T, 0, 2>` is an
+        // Elem<T, I, N>. Until 2026-11-30 only the primary's instances were seen, so `const Elem<i32, D, 2>&` given a class
+        // deriving from Elem<i32, 0, 2> and Elem<f64, 1, 2> deduced D = 1 from the other base, and the call took another
+        // overload, silently (a converting operator bool's), or failed (Unreal's tuple getter by type on a pair).
         std::vector<const Ty*> bases;
-        instantiationsOfBase(a, classScopeOf(a), pattern->decl->ownScope, depth + 1, bases);
+        instantiationsOfBase(a, classScopeOf(a), pattern->decl, depth + 1, bases);
         bases.erase(std::remove(bases.begin(), bases.end(), a), bases.end());
+        auto argsOf = [&](const Ty* base)
+        {
+          return base->decl == pattern->decl ? std::vector<const Ty*>(base->args.begin(), base->args.end())
+                                             : primaryArgumentsOf(base, pattern->decl, depth + 1);
+        };
         if (bases.size() == 1)
-          deduceClassArgs(pattern->args, bases[0]->args, out, depth);
+        {
+          std::vector<const Ty*> given = argsOf(bases[0]);
+          deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
+        }
         else if (bases.size() > 1)
         {
+          // (the instance the deduced pattern names, compared as the primary's arguments: a specialization's instance
+          // may be written either way)
+          auto names = [&](const Ty* deduced, const Ty* base, const std::vector<const Ty*>& given)
+          {
+            deduced = types.unqualified(deduced);
+            if (sameArgument(deduced, types.unqualified(base)))
+              return true;
+            if (deduced->kind != TyKind::Class)
+              return false;
+            std::vector<const Ty*> as = argsOf(deduced);
+            return !as.empty() && as.size() == given.size() &&
+                   std::equal(as.begin(), as.end(), given.begin(), [](const Ty* x, const Ty* y) { return sameArgument(x, y); });
+          };
           std::optional<Subst> only;
           size_t matching = 0;
           for (const Ty* base : bases)
           {
             Subst tried = out;
-            deduceClassArgs(pattern->args, base->args, tried, depth);
+            std::vector<const Ty*> given = argsOf(base);
+            deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, tried, depth);
             const Ty* deduced = substitute(pattern, tried);
-            if (deduced && !types.isDependent(deduced) && !sameArgument(types.unqualified(deduced), types.unqualified(base)))
+            if (deduced && !types.isDependent(deduced) && !names(deduced, base, given))
               continue; // another instance than the pattern names
             if (matching++ == 0)
               only = std::move(tried);
