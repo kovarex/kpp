@@ -721,14 +721,23 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // A parameter of a class template around the name, which the locals hold (declContextFor, a function's walk): a member
   // of the classes from the name's up to that template, or of their bases that do not depend on the parameters, hides
   // it, the parameters' scope being outside the class's ([temp.local] 9: `Element element;` in `template<typename
-  // Element> struct Shadowed : Plain` is Plain::Element, where the parameter was taken, silently). A function template's
-  // own parameters are inside its class, and no member hides them.
+  // Element> struct Shadowed : Plain` is Plain::Element, where the parameter was taken, silently); so a parameter of an
+  // out-of-line member definition that stands for its class's (outOfLineParamClass). A function template's own
+  // parameters are inside its class, and no member hides them.
   auto hiddenByMember = [&](const Decl* param, Lookup& member)
   {
     Scope* owner = nullptr;
     for (Scope* s = context; s && !owner; s = s->parent)
       if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())
         owner = s; // (a class template's scope: no other holds parameters)
+    // A parameter of an out-of-line member definition that stands for its class's: hidden where the name is in that
+    // class, in the definition's parameters and body ([temp.local] 7: `B b;` in `template <typename B> usize A<B>::f()`
+    // is A's member B), not in its return type, which is written before the class's name and not in it.
+    if (!owner)
+      if (auto it = outOfLineParamClass.find(param); it != outOfLineParamClass.end())
+        for (Scope* s = context; s && !owner; s = s->parent)
+          if (s == it->second)
+            owner = s;
     for (Scope* s = context; owner && s; s = s->parent)
     {
       Lookup l;

@@ -17,6 +17,18 @@ auto GlobalScope::Impl::functionSymbol(const QualifiedName& name) const -> uint3
   return UINT32_MAX;
 }
 
+auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
+{
+  // One list of parameters per class template around the member, the outermost first, then the member template's own.
+  std::vector<Scope*> classes;
+  for (Scope* c = cls; c && c->kind == ScopeKind::Class; c = c->parent)
+    classes.insert(classes.begin(), c);
+  size_t i = 0;
+  for (Scope* c : classes)
+    for (size_t k = 0; k < c->templateParams.size() && i < d->templateParams.size(); ++k)
+      outOfLineParamClass[d->templateParams[i++]] = c;
+}
+
 auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) -> void
 {
   for (auto& [f, context] : deferredFunctions)
@@ -59,6 +71,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
     {
       l.scope->outOfLineMembers.push_back(f);
       outOfLineScope[f] = l.scope; // (a compile server's later build may take it out again)
+      noteOutOfLineParams(f, l.scope);
       attached.push_back(f);
     }
     else if (l.scope && l.scope->kind == ScopeKind::Namespace)

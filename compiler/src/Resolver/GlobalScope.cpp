@@ -190,6 +190,8 @@ void GlobalScope::finishIndex()
         const Ty* written = impl->specializedClassOf(v, v->name);
         instanceOnly = written && !written->args.empty();
       }
+      if (l.scope->kind == ScopeKind::Class)
+        impl->noteOutOfLineParams(v, l.scope);
       if (const std::vector<Entry>* entries = l.scope->find(v->name.last().symbol))
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
@@ -3386,6 +3388,8 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
     std::vector<FunctionDecl*>& members = attachedTo->second->outOfLineMembers;
     members.erase(std::remove(members.begin(), members.end(), f), members.end());
     impl->outOfLineScope.erase(attachedTo);
+    for (const Decl* p : f->templateParams)
+      impl->outOfLineParamClass.erase(p);
   }
   else if (f->name.parts.size() == 1)
   {
@@ -3409,6 +3413,8 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
+  for (const Decl* p : v->templateParams)
+    impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
   if (v->name.parts.size() == 1)
   {
     uint32_t symbol = v->name.parts[0].symbol;

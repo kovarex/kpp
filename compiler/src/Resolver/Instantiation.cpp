@@ -3041,6 +3041,12 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       {
         TypeContext rctx = ctx;
         rctx.function = f; // a decltype in the return type is typed anew under an instantiation's arguments
+        // An out-of-line member definition's leading return type is written before its class's name, and is looked up
+        // where the definition is, not in the class (only what follows the name is: [basic.lookup.unqual]; the walk
+        // reads it there too): `B A<B>::first()` returns the parameter B where A has a member B, which hides the
+        // parameter in the definition's parameters and body ([temp.local] 7).
+        if (!f->trailingReturn && outOfLineScope.count(f))
+          rctx.scope = lexicalScopeOf(f);
         result = convertType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1);
       }
       std::vector<const Ty*> params;

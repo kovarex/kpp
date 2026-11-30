@@ -1,0 +1,112 @@
+// spec: in a member of a class template defined outside its class (`template <typename B> usize A<B>::f() const`), a member of the class, or of a base that does not depend on the template's parameters, hides the definition's parameter of its name, which stands for the class's ([temp.local] 7: `B b;` is A's member struct B, `D d;` Base's, `E element;` A<u8>'s E, in a static member's initializer too, and in a member of a class template nested in one, each class's member hiding its parameter); a member template's own parameter (`template <typename C>` of g) is not hidden, nor is the class's parameter in the return type written before the class's name (`B A<B>::first()` returns the argument); clang prints the same
+// found writing templates/qualified_member_named_like_a_template_parameter (2026-11-30): `B b;` was the definition's parameter, a u8 in A<u8>, f() 1 for 16, g() 2 for 17, h() 1 for 4, e() and the static member 1 for 16, silently, and the nested class's M a local of unknown type
+struct Base
+{
+  struct D
+  {
+    i32 d = 5;
+  };
+};
+
+template <typename T>
+struct A : Base
+{
+  struct B
+  {
+    i64 a = 1;
+    i64 b = 2;
+  };
+  using C = i32;
+  struct E
+  {
+    T value;
+    i64 more = 3;
+  };
+
+  usize f() const;
+  template <typename U>
+  usize g(U u) const;
+  usize h() const;
+  T first() const;
+  usize e() const;
+  static const usize size;
+};
+
+template <typename B>
+usize A<B>::f() const
+{
+  B b; // A's B, not the template parameter
+  return sizeof(b);
+}
+
+template <typename B>
+template <typename C>
+usize A<B>::g(C c) const
+{
+  B b; // A's B
+  C other = c; // the member template's parameter C, not A's C
+  return sizeof(b) + sizeof(other);
+}
+
+template <typename D>
+usize A<D>::h() const
+{
+  D d; // Base's D
+  return sizeof(d);
+}
+
+template <typename B>
+B A<B>::first() const
+{
+  return 7;
+}
+
+template <typename E>
+usize A<E>::e() const
+{
+  E element; // A's E, of the instance's T
+  return sizeof(element);
+}
+
+template <typename E>
+const usize A<E>::size = sizeof(E); // A's E too
+
+template <typename T>
+struct Outer
+{
+  struct M
+  {
+    i64 a = 1;
+    i64 b = 2;
+    i64 c = 3;
+  };
+
+  template <typename U>
+  struct Inner
+  {
+    struct N
+    {
+      i32 n = 4;
+    };
+
+    usize f() const;
+  };
+};
+
+template <typename M>
+template <typename N>
+usize Outer<M>::Inner<N>::f() const
+{
+  M m; // Outer's M
+  N n; // Inner's N
+  return sizeof(m) * 100 + sizeof(n);
+}
+
+i32 main()
+{
+  A<u8> a;
+  Outer<u8>::Inner<u8> inner;
+  std::println(a.f(), " ", a.g(u8(1)), " ", a.h(), " ", sizeof(a.first()), " ", a.first());
+  std::println(a.e(), " ", A<u8>::size, " ", inner.f());
+  return 0;
+}
