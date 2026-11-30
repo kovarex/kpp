@@ -572,15 +572,24 @@
   // system-macros.py defines each as the library does before the header and compares); the headers the build does
   // not find, and those that do not compile alone. An #include of one defines its macros (preprocessText), an
   // error where the build does not find it, where it does not compile alone or where a macro it depends on is not
-  // as the build's flags leave it (context), and `__has_include(<H>)` is its answer (IfEval). The converter reads
-  // no system header itself.
+  // as the build's flags leave it (context) and the file has no section of the header for the library's values there
+  // (`with` lines: each context the library's files include it in, as system-macros.py finds them; SDL3's files define
+  // _GNU_SOURCE before any system header), and `__has_include(<H>)` is its answer (IfEval). The converter reads no
+  // system header itself.
   struct SystemHeaders
   {
+    struct Context
+    {
+      std::map<std::string, std::optional<std::string>> with; // the library's values it holds for (nullopt: #undef)
+      MacroTable macros;                                     // what an #include of the header defines there
+      std::set<std::string> optimization;                    // and the names it leaves undefined there
+    };
     struct Header
     {
       MacroTable macros;                  // what an #include of it defines
       std::set<std::string> depends;      // the library's macros that change them: as context has them, or an error
       std::set<std::string> optimization; // the tested names it defines otherwise at -O0 than at -O2: left undefined
+      std::vector<Context> contexts;      // where the library has made `depends` macros otherwise: their sections
     };
     std::map<std::string, Header> found;  // a header as an #include names it
     std::set<std::string> missing;        // the headers the build does not find
@@ -593,11 +602,53 @@
   // The file's lines: `#include <H>` begins H's macros, `depends NAME ...` names the library's macros they depend
   // on and `optimization NAME ...` the names they leave undefined, then clang's `#define NAME BODY` and
   // `#define NAME(P) BODY` lines; `missing <H>` names a header the build does not find, `failing <H>` one it finds
-  // that does not compile alone; `//` begins a comment. Empty on an error, which `error` says.
+  // that does not compile alone; `//` begins a comment. A second `#include <H>` begins H's macros where the library
+  // has made some of its `depends` macros otherwise than the build's flags: `with #define NAME BODY` and `with #undef
+  // NAME` lines, the library's values there, first, then its `optimization` and #define lines. Empty on an error,
+  // which `error` says.
   SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
   {
     SystemHeaders out;
     SystemHeaders::Header* section = nullptr;
+    SystemHeaders::Context* context = nullptr; // (the section's, where it is a context's)
+    std::string contextHeader;                 // (its #include line, as an error names it)
+    size_t contextLine = 0;
+    bool contextChecked = false;
+    // NAME and its entry of a `#define NAME BODY` or `#define NAME(P) BODY` line, from `at` on; false without a `)`
+    auto definition = [](const std::string& line, size_t at, std::string& name, std::string& entry)
+    {
+      size_t nameEnd = line.find_first_of(" (", at);
+      name = line.substr(at, nameEnd == std::string::npos ? std::string::npos : nameEnd - at);
+      if (nameEnd != std::string::npos && line[nameEnd] == '(')
+      {
+        size_t close = line.find(')', nameEnd);
+        if (close == std::string::npos)
+          return false;
+        entry = functionMacroEntry(line.substr(nameEnd + 1, close - nameEnd - 1), close + 1 < line.size() ? line.substr(close + 2) : std::string());
+      }
+      else
+        entry = nameEnd == std::string::npos ? std::string() : line.substr(nameEnd + 1);
+      return true;
+    };
+    // (a context's section says which values it holds for, and no two say the same)
+    auto contextDone = [&]()
+    {
+      if (!context || contextChecked)
+        return true;
+      contextChecked = true;
+      if (context->with.empty())
+      {
+        error = "line " + std::to_string(contextLine) + ": a second line of " + contextHeader;
+        return false;
+      }
+      for (const SystemHeaders::Context& other : section->contexts)
+        if (&other != context && other.with == context->with)
+        {
+          error = "line " + std::to_string(contextLine) + ": a second section of " + contextHeader + " with the same values";
+          return false;
+        }
+      return true;
+    };
     size_t number = 0;
     for (size_t start = 0; start < text.size();)
     {
@@ -618,6 +669,9 @@
           return std::string();
         return rest.substr(a + 1, rest.size() - a - 2);
       };
+      bool with = line.rfind("with ", 0) == 0;
+      if (context && !with && !contextDone())
+        return {};
       if (line.rfind("#include ", 0) == 0 || line.rfind("missing ", 0) == 0 || line.rfind("failing ", 0) == 0)
       {
         std::string spelled = line.substr(line.find(' ') + 1);
@@ -626,6 +680,17 @@
         {
           error = "line " + std::to_string(number) + ": no header <NAME> or \"NAME\": " + line;
           return {};
+        }
+        context = nullptr;
+        if (line[0] == '#' && out.found.count(name))
+        {
+          // (a context's section, which its `with` lines must say)
+          section = &out.found[name];
+          context = &section->contexts.emplace_back();
+          contextHeader = spelled;
+          contextLine = number;
+          contextChecked = false;
+          continue;
         }
         if (out.found.count(name) || out.missing.count(name) || out.failing.count(name))
         {
@@ -639,13 +704,32 @@
           out.failing.insert(name);
         continue;
       }
+      if (with)
+      {
+        std::string name, entry;
+        if (!context || !context->macros.empty() || !context->optimization.empty())
+        {
+          error = "line " + std::to_string(number) + ": a `with` line not after a second #include of a header: " + line;
+          return {};
+        }
+        if (line.rfind("with #define ", 0) == 0 && definition(line, 13, name, entry) && !name.empty())
+          context->with[name] = entry;
+        else if (line.rfind("with #undef ", 0) == 0 && line.size() > 12 && line.find(' ', 12) == std::string::npos)
+          context->with[line.substr(12)] = std::nullopt;
+        else
+        {
+          error = "line " + std::to_string(number) + ": neither `with #define NAME BODY` nor `with #undef NAME`: " + line;
+          return {};
+        }
+        continue;
+      }
       bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0;
-      if ((depends || optimization) && section && section->macros.empty())
+      if ((depends || optimization) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
       {
         for (size_t a = line.find(' '); (a = line.find_first_not_of(' ', a)) != std::string::npos;)
         {
           size_t b = std::min(line.find(' ', a), line.size());
-          (depends ? section->depends : section->optimization).insert(line.substr(a, b - a));
+          (depends ? section->depends : context ? context->optimization : section->optimization).insert(line.substr(a, b - a));
           if (optimization)
             out.optimization.insert(line.substr(a, b - a));
           a = b;
@@ -660,22 +744,16 @@
                 line;
         return {};
       }
-      size_t nameEnd = line.find_first_of(" (", 8);
-      std::string name = line.substr(8, nameEnd == std::string::npos ? std::string::npos : nameEnd - 8);
-      if (nameEnd != std::string::npos && line[nameEnd] == '(')
+      std::string name, entry;
+      if (!definition(line, 8, name, entry))
       {
-        size_t close = line.find(')', nameEnd);
-        if (close == std::string::npos)
-        {
-          error = "line " + std::to_string(number) + ": a function-like macro without its `)`: " + line;
-          return {};
-        }
-        std::string body = close + 1 < line.size() ? line.substr(close + 2) : std::string();
-        section->macros[name] = functionMacroEntry(line.substr(nameEnd + 1, close - nameEnd - 1), body);
+        error = "line " + std::to_string(number) + ": a function-like macro without its `)`: " + line;
+        return {};
       }
-      else
-        section->macros[name] = nameEnd == std::string::npos ? std::string() : line.substr(nameEnd + 1);
+      (context ? context->macros : section->macros)[name] = entry;
     }
+    if (!contextDone())
+      return {};
     return out;
   }
 

@@ -17,7 +17,8 @@
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
 # with --library-root LIB. A C++ case with a NAME.sources file is given its directory and then the files that file
 # names (paths below the directory, one to a line), with --convert-base the directory's parent, as harness.cmd
-# converts a C++ library: its directory for the headers, then the .cc files its sources.txt names. A case with a
+# converts a C++ library: its directory for the headers, then the .cc files its sources.txt names; a C case with one
+# is given those files alone, as convert.cmd converts a C library whose sources.txt names files (SDL3's). A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of that
 # file (a part of an error message; `#` starts a comment line).
 # run_tests.cmd runs it.
@@ -87,6 +88,7 @@ foreach ($case in $cases)
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows Linux 2>&1 | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
   }
+  elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @sourceFiles 2>&1 | Out-String }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h $in 2>&1 | Out-String }
   else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption @baseOption --convert $out --ext .cpp,.hpp,.h $in @sourceFiles 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'

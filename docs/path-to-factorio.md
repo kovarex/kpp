@@ -2214,7 +2214,8 @@ rules come as the libraries need them; ogg needed three:
     `__has_include(<H>)` is 1 for a header the build finds (a failing one too, as clang finds it) and 0 for a
     missing one. An #include of a missing header ("the build takes no branch that includes it"), of a failing one,
     or of one whose `depends` macro the library has made otherwise than the build's flags leave it (the predefines,
-    the global defines and defines.txt) is an error, and so is `__has_include` of a header the file does not name.
+    the global defines and defines.txt), where the file has no section of the header for the library's values (SDL3's
+    contexts, below), is an error, and so is `__has_include` of a header the file does not name.
     Without the file, `__has_include` is undefined (glad.c asks `#ifdef __has_include` first, and its
     undefined.txt lists it), and an #if of `__has_include(<H>)` is an error.
   - __OPTIMIZE__ and __NO_INLINE__: the C mode defined __OPTIMIZE__ for every configuration, as -O2 does. It
@@ -2343,12 +2344,53 @@ rules come as the libraries need them; ogg needed three:
     errors: 8 names it does not read, 9 literal 0s for pointers), nor opus's and opusfile's (4 literal 0s each).
     Emulated on Linux, harness.cmd's own path (a Linux conversion without marks, the passes, kpp's debug build) prints
     what the C build prints: vorbis's 5,832 lines, opus's 264 and opusfile's 980.
+- What SDL3's files needed first (2026-11-30), converting SDL3 on Linux in a trial (no c-libraries\SDL3 yet: its
+  sources.txt names the files the Linux build compiles, and its public headers stay C), 1,010 errors before, 648 after:
+  - a system header in a context of the library's own. SDL_internal.h, which each of SDL3's files includes first,
+    defines _GNU_SOURCE before any system header, and glibc's features.h reads it (string.h declares GNU's functions
+    where it is defined); SDL_malloc.c defines __USE_GNU. A header's section has its macros as the build's flags leave
+    the library's macros, so each such #include was the error above (259 of the 1,010). The file has a section of the
+    header for each context the library's files include it in now, after its first: a second `#include <H>`, then
+    `with #define NAME BODY` or `with #undef NAME` lines, the library's values there of the header's `depends` macros
+    that are not the build's, then the section's `optimization` and `#define` lines, as the first one has them. The
+    converter defines the macros of the section whose `with` lines are the library's values at the #include, and an
+    #include that has none is the error it was ("..., and no section of the header there"). A `with` line anywhere
+    else, a second section of a header without one and two sections of the same values are errors of the file.
+  - system-macros.py finds the contexts as the library's C build makes them: clang's -E -dI -dD of each of its .c
+    files with the library's flags, its own #define and #undef lines followed through each file (-dI prints each
+    #include, also one that a guard skips: where glibc's memory.h has included string.h, SDL3's own #include of it
+    enters nothing, and the converter, which reads no system header, takes a section there). It checks every #include
+    of a system header in a file of the library against that
+    preprocessing: after the header's text, or at once where its guard skips it, the build has the macros of the
+    section the converter takes there. A difference is printed and no file is written. SDL3's Linux file has 72 such
+    sections beside its 108 headers' (120 not found, 5 not compiling alone). A header that a library's file includes
+    as "math.h" beside <math.h> (SDL3's libm) is one header, named with <>. Test: cppinput
+    `c_system_header_in_a_context_of_the_library/` (Windows and Linux, merged: GNU's __USE_GNU after `#define
+    _GNU_SOURCE`); the previous converter refuses its file ("a second line of <string.h>").
+  - an #include "..." finds its file in the library's include directories (includes.txt) before it looks under the
+    roots of the conversion and their parents, as the C build looks in them after the includer's directory:
+    SDL_internal.h's `#include "SDL_build_config.h"` found build_config_linux/SDL_build_config.h, the directory of one
+    of the files sources.txt names (each is a root), before kpp-native's sdl-linux/SDL_build_config.h, in its first
+    include directory, which includes the other and leaves out Wayland and PipeWire, as the game's Linux build does.
+    Test: cppinput `c_include_directory_before_an_inputs_directory/`, whose program the previous converter converts
+    with the other build's configuration (it returns 1).
+  - includes.txt's directories are below the library's directory, the one below `libraries` (libraries\SDL3), also
+    when sources.txt names its files: the converter took them below the roots that are directories only, so such a
+    library had none. Test: cppinput `c_include_directories_below_the_librarys_directory/`, given its three files
+    alone (cppinput.ps1 gives a C case with a .sources file its files, as convert.cmd converts SDL3); the previous
+    converter's conversion takes Wayland's branch. With the two, SDL3's errors went from 757 to 648.
+  The 16 converted C libraries' conversions, sdl-mixer's and curl's (Linux) and re2's, imgui's and open-vcdiff's 27
+  are byte-identical; the cppinput suite's 128 cases pass, and each of the three new ones fails with the previous
+  converter. Still open for SDL3: 321 #if names undefined.txt does not list yet, SDL's thread-safety macros (120 parse
+  errors: SDL_THREAD_ANNOTATION_ATTRIBUTE__ has three definitions), its dynamic API, the system headers'
+  function-like macros it uses (X11's, FD_SET: curl's TLS question), and the Windows and FreeBSD files.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
 overrides (`expand-macros.txt`, the headers whose macros the converted code expands) and
-`includes.txt` (its header directories). convert.cmd converts each one on its own into the checkout
+`includes.txt` (its header directories, below its directory, in the order its C build looks in them, before
+the directories of its files). convert.cmd converts each one on its own into the checkout
 and into `kpp\`. resources.cmd leaves out only its .c files, and the builds compile it with the game
 instead of linking its .lib.
 

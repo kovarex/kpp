@@ -1,0 +1,4 @@
+// c_system_header_in_a_context_of_the_library's system headers on windows, as system-macros.py writes them with Visual
+// Studio's clang-cl (MSVC's and the Windows SDK's headers), cut to what main.c asks: MSVC's string.h reads no
+// _GNU_SOURCE.
+#include <string.h>

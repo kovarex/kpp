@@ -3,7 +3,10 @@
 
 // A C library's include directories (its overrides' includes.txt, directories below its root, as
 // build.kpp's include() gives them: zstd's common\), where its files' includes are found too
-// (`#include "mem.h"` in compress\zstd_compress.c).
+// (`#include "mem.h"` in compress\zstd_compress.c). Its root: each root of the conversion that is a directory,
+// and the library's directory of each (the directory below `libraries` that holds it), a file too: a config whose
+// sources.txt names files (SDL3's, the files of each platform's build) gives no directory, and includes.txt's
+// `..\kpp-native\include\sdl-linux` and `include` are below libraries\SDL3.
 static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesystem::path& overridesDir,
                                                               const std::vector<std::filesystem::path>& roots)
 {
@@ -20,6 +23,25 @@ static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesys
     fclose(f);
   }
   std::error_code ec;
+  std::vector<std::filesystem::path> bases;
+  auto base = [&](const std::filesystem::path& directory)
+  {
+    if (std::find(bases.begin(), bases.end(), directory) == bases.end())
+      bases.push_back(directory);
+  };
+  for (const auto& root : roots)
+  {
+    std::filesystem::path normal = std::filesystem::absolute(root, ec).lexically_normal();
+    if (std::filesystem::is_directory(root, ec))
+      base(root);
+    for (std::filesystem::path at = normal; at.has_parent_path() && at.parent_path() != at; at = at.parent_path())
+      if (at.parent_path().filename() == "libraries")
+      {
+        if (std::filesystem::is_directory(at, ec))
+          base(at);
+        break;
+      }
+  }
   for (size_t pos = 0; pos < list.size();)
   {
     size_t end = list.find('\n', pos);
@@ -30,9 +52,8 @@ static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesys
     size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
     if (a == std::string::npos || line[a] == '#')
       continue;
-    for (const auto& root : roots)
-      if (std::filesystem::is_directory(root, ec))
-        out.push_back((root / line.substr(a, b - a + 1)).lexically_normal());
+    for (const auto& directory : bases)
+      out.push_back((directory / line.substr(a, b - a + 1)).lexically_normal());
   }
   return out;
 }
@@ -400,17 +421,22 @@ struct SourceConfiguration::Impl
 
   // The file a `#include` in file i names, among the configured ones: next to file i, or under a
   // root or the directory above it (`<Util/X.hpp>` under src, `<CommonUtil/X.hpp>` under libraries).
+  // A C library's include directories come first, in their order, as its C build looks there: a root is
+  // each file its config names, where it names files, and the directory above one another directory
+  // (SDL3's `#include "SDL_build_config.h"` in src/SDL_internal.h found Factorio's build_config_linux/'s,
+  // the directory of an input, before kpp-native's sdl-linux/, the include directory before it, whose
+  // #undef lines leave out Wayland and PipeWire).
   size_t resolve(size_t i, const std::string& name) const
   {
     std::filesystem::path spelled(name);
     std::vector<std::filesystem::path> candidates = {paths[i].parent_path() / spelled};
+    for (const auto& directory : includeDirectories)
+      candidates.push_back(directory / spelled);
     for (const auto& root : roots)
     {
       candidates.push_back(root / spelled);
       candidates.push_back(root.parent_path() / spelled);
     }
-    for (const auto& directory : includeDirectories)
-      candidates.push_back(directory / spelled);
     for (const auto& c : candidates)
       if (auto it = byPath.find(pathKeyOf(c)); it != byPath.end() && it->second != i)
         return it->second;

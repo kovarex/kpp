@@ -11,7 +11,11 @@
 # those it finds that do not compile alone (`failing <H>`, an #error off their platform). The converter reads no
 # system header itself: what an #if of a system macro answers comes from this file, made where the platform's
 # headers are, and an #include of a missing or failing header, or of one whose `depends` macro the library has
-# made otherwise than the build's flags, is an error.
+# made otherwise than the build's flags, is an error, but where the library's files include the header so: each
+# such context has a section of its own after the header's (`with #define NAME BODY` or `with #undef NAME` lines, the
+# library's values it holds for, then the -dM of the header after them), as clang's -E -dD of the library's .c files
+# finds the contexts (SDL3's SDL_internal.h, which each of its files includes first, defines _GNU_SOURCE before any
+# system header, which glibc's features.h reads).
 #
 #   python system-macros.py NAME PLATFORM --factorio DIR --flags FILE [--arm64] [--clang CLANG] [--config DIR]
 #
@@ -127,6 +131,11 @@ for path in files:
             definition = re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?(.*)", rest)
             rest = definition.group(2) if definition else ""
         names.update(n for n in identifier.findall(rest) if n != "defined")
+
+# A header both spelled "H" and <H>, which the library's directories do not have, is one: clang looks for "H" where <H>
+# is found once the includer's directory and the library's do not have it (SDL3's libm/s_isnan.c's "math.h" and
+# SDL_stdinc.h's <math.h>), and the converter knows a system header by its name, a second line of it an error.
+headers = {(quote, header) for quote, header in headers if quote == "<" or ("<", header) not in headers}
 
 # clang, as the library's build runs it on a .c file: flags.txt's first line, its flags (as quoteArg writes them: an
 # argument with a space in double quotes, from the space's argument on), without the C++ files' -std= or /EHsc
@@ -288,6 +297,131 @@ for quote, header in sorted(headers, key=lambda h: h[1]):
     sections[spelled] = [section[n] for n in sorted(section) if n not in optimization[spelled]]
     dependencies[spelled] = depends(spelled, section, set(optimization[spelled]))
 
+# The library's #include lines of its system headers, as its C build reads them: clang's -E -dI -dD of each of its .c
+# files prints each #include line (`#include <string.h> /* clang -E -dI */`, one its guard skips too), each #define and
+# #undef where it stands, and a line marker where a file is entered or left (`# 1 "/usr/include/unistd.h" 1 3 4`;
+# clang-cl's `#line 1 "..."`, which says neither, the stack of files tells). At an #include in one of the library's
+# files of a header with `depends` names, the library's values of those names that are not as the build's flags leave
+# them are a context (a name a system header defined last is no value of the library's: the converter's rule, the
+# build having it there too), which gets a section of its own: the -dM of the header after the library's values, for
+# the names it changes from the values before it. Each #include is checked against the build: the converter defines
+# the macros of the header's section there (the context's), so after a header the build reads, and at one whose
+# guard it skips, the build's values of them must be the section's (a header read first where the library had not
+# yet defined _GNU_SOURCE, then included again after its #define, keeps the first's macros in C); a difference is an
+# error, and the script writes no file.
+marker_line = re.compile(r'^#(?:line)? *[0-9]+ +"((?:[^"\\]|\\.)*)"')
+directive_line = re.compile(r"^#(define|undef) ([A-Za-z_][A-Za-z0-9_]*)(.*)$")
+include_line = re.compile(r'^#\s*include(?:_next)?\s*[<"]([^>"]+)[>"].*/\* clang -E -dI \*/$')
+library_directories = [os.path.normcase(os.path.normpath(d)) for d in [root] + includes]
+library_directories += list({os.path.normcase(os.path.dirname(os.path.join(libraries, native(i)))) for i in lines("inputs.txt")})
+
+
+def library_file(path):
+    path = os.path.normcase(os.path.normpath(path))
+    return any(path == d or path.startswith(d + os.sep) for d in library_directories)
+
+
+def as_built(name):
+    # a name's value as the build's flags leave it: the text after `#define `, None where undefined
+    return predefined[name][len("#define "):] if name in predefined else None
+
+
+spelled_of = {s[1:-1]: s for s in sections}  # (the converter knows a system header by its name)
+base_sections = {}
+for spelled in sections:
+    found = macros("#include %s\n" % spelled)
+    base_sections[spelled] = {n: line for n, line in kept_of(found).items() if n not in optimization[spelled]}
+context_sections = {}
+
+
+def section_in(spelled, context):
+    # a header's section in a context of the library's values: its macros by name, and the names left undefined
+    if not context:
+        return base_sections[spelled], optimization[spelled]
+    if (spelled, context) not in context_sections:
+        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
+        before, after = macros(first), macros(first + "#include %s\n" % spelled)
+        unoptimizedBefore, unoptimized = macros(first, True), macros(first + "#include %s\n" % spelled, True)
+        if not all(isinstance(x, dict) for x in (before, after, unoptimizedBefore, unoptimized)):
+            sys.exit("system-macros.py: %s does not compile after the library's %s" % (spelled, first.replace("\n", "; ")))
+        section, unoptimized = kept_of(after, before), kept_of(unoptimized, unoptimizedBefore)
+        otherwise = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
+        context_sections[(spelled, context)] = ({n: line for n, line in section.items() if n not in otherwise}, otherwise)
+    return context_sections[(spelled, context)]
+
+
+differences = {}  # (header, context, name) -> (the build's value, the section's, a file where)
+
+
+def check(spelled, context, table, source):
+    # the build's values after an #include of the header, against the section's that the converter defines there
+    for name, line in section_in(spelled, context)[0].items():
+        built = "#define " + table[name] if name in table else None
+        if built != line and (spelled, context, name) not in differences:
+            differences[(spelled, context, name)] = (built, line, source)
+
+
+contexts = {}
+for source in files:
+    if not source.endswith(".c"):
+        continue
+    result = subprocess.run(clang + flags + preprocess + (["-Xclang", "-dI", "-Xclang", "-dD"] if cl else ["-dI", "-dD"]) + [source],
+                            capture_output=True, text=True, errors="replace")
+    if result.returncode != 0:
+        sys.exit("system-macros.py: %s does not preprocess with the library's flags: %s" % (source, result.stderr.strip()[:500]))
+    stack, values, table = [], {}, {}  # the files entered (path, the library's, the #include it is); the library's values; all
+    pending = None  # an #include of a system header of the library's, until the build reads it or skips it
+    for line in result.stdout.splitlines():
+        m = marker_line.match(line)
+        if m:
+            path = re.sub(r"\\(.)", r"\1", m.group(1))
+            path = path if path.startswith("<") else os.path.normcase(os.path.normpath(path))
+            at = next((k for k in range(len(stack) - 1, -1, -1) if stack[k][0] == path), None)
+            if at is not None:
+                for left in stack[at + 1:]:
+                    if left[2]:
+                        check(*left[2], table, source)
+                del stack[at + 1:]
+                continue
+            stack.append((path, not path.startswith("<") and library_file(path), pending))
+            pending = None
+            continue
+        if pending:
+            check(*pending, table, source)  # (its guard skipped it)
+            pending = None
+        i = include_line.match(line)
+        if i:
+            spelled = spelled_of.get(i.group(1))
+            if stack and stack[-1][1] and spelled:
+                context = tuple(sorted((n, values[n]) for n in dependencies[spelled] if n in values and values[n] != as_built(n)))
+                if context:
+                    contexts.setdefault(spelled, set()).add(context)
+                pending = (spelled, context)
+            continue
+        d = directive_line.match(line)
+        if d:
+            name, text = d.group(2), (d.group(2) + d.group(3)).rstrip()
+            if d.group(1) == "define":
+                table[name] = text
+            else:
+                table.pop(name, None)
+            if stack and stack[-1][1]:
+                values[name] = text if d.group(1) == "define" else None
+            else:
+                values.pop(name, None)
+    if pending:
+        check(*pending, table, source)
+if differences:
+    for (spelled, context, name), (built, line, source) in sorted(differences.items(), key=lambda d: (d[0][0], d[0][2])):
+        print("system-macros.py: %s: after an #include of %s%s, the build has %s, its section %s" % (
+              source, spelled, " where the library has " + "; ".join("#define " + v if v is not None else "#undef " + n for n, v in context)
+              if context else "", built or name + " undefined", line))
+    sys.exit("system-macros.py: %d macros of system headers differ from the build's at the library's #include lines: no file written"
+             % len(differences))
+variants = {spelled: [(context,) + tuple(reversed(section_in(spelled, context)))
+                      for context in sorted(found_contexts, key=lambda c: [(n, v or "") for n, v in c])]
+            for spelled, found_contexts in contexts.items()}
+
 out = args.out or os.path.join(config, "system-macros-" + args.platform + ("-arm64" if args.arm64 else "") + ".txt")
 with open(out, "w", newline="\n") as f:
     f.write("// %s's system headers on %s, as its C build finds them: written by programs/factorio/system-macros.py\n"
@@ -303,10 +437,19 @@ with open(out, "w", newline="\n") as f:
             f.write("optimization %s\n" % " ".join(optimization[spelled]))
         for line in sections[spelled]:
             f.write(line + "\n")
+        for context, otherwise, kept in variants.get(spelled, []):
+            f.write("#include %s\n" % spelled)
+            for n, v in context:
+                f.write("with #define %s\n" % v if v is not None else "with #undef %s\n" % n)
+            if otherwise:
+                f.write("optimization %s\n" % " ".join(otherwise))
+            for name in sorted(kept):
+                f.write(kept[name] + "\n")
     for spelled in sorted(missing, key=lambda s: s[1:-1]):
         f.write("missing %s\n" % spelled)
     for spelled in sorted(failing, key=lambda s: s[1:-1]):
         f.write("// %s does not compile alone here: %s\nfailing %s\n" % (spelled, failing[spelled], spelled))
-print("system-macros.py: %s: %d headers found (%d macros, %d by optimization, %d headers depending on the library's), %d not found, "
-      "%d not compiling alone" % (out, len(sections), sum(len(s) for s in sections.values()), sum(len(o) for o in optimization.values()),
-                                  sum(1 for d in dependencies.values() if d), len(missing), len(failing)))
+print("system-macros.py: %s: %d headers found (%d macros, %d by optimization, %d headers depending on the library's, %d sections for "
+      "the library's contexts), %d not found, %d not compiling alone"
+      % (out, len(sections), sum(len(s) for s in sections.values()), sum(len(o) for o in optimization.values()),
+         sum(1 for d in dependencies.values() if d), sum(len(v) for v in variants.values()), len(missing), len(failing)))

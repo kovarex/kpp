@@ -311,15 +311,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (close == std::string_view::npos || t.substr(open, close - open).find('\n') != std::string_view::npos)
         continue;
       std::filesystem::path name(std::string(t.substr(open + 1, close - open - 1)));
+      // (C: the library's include directories before the roots, as SourceConfiguration's resolve finds the file)
       std::vector<std::filesystem::path> candidates = {inputs[k].path.parent_path() / name};
+      if (inputs[k].c)
+        for (const auto& directory : cIncludes)
+          candidates.push_back(directory / name);
       for (const auto& root : roots)
       {
         candidates.push_back(root / name);
         candidates.push_back(root.parent_path() / name);
       }
-      if (inputs[k].c)
-        for (const auto& directory : cIncludes)
-          candidates.push_back(directory / name);
       bool converted = false;
       for (const auto& c : candidates)
         if (auto it = inputByPath.find(pathKey(c)); it != inputByPath.end() && it->second != k)

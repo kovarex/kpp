@@ -1,0 +1,4 @@
+# The files the case's conversion is given (cppinput.ps1: a C case with a .sources file is given them alone).
+libraries/thing/src/main.c
+libraries/thing/build_config/config.h
+libraries/native/config.h

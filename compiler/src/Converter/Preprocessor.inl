@@ -483,10 +483,12 @@
             // does not find is an error: the build takes no branch that includes it; so is one that does not compile
             // alone, whose macros the converter does not know. So is one whose macros depend on a macro of the
             // library's that is not here as the build's flags leave it, where they were made: the header's #if
-            // lines test it, and the value the library gives it changes what the header defines. One a system
-            // header gave is no value of the library's: the C build has it there too, and its header defined it
-            // so (curl's tftp.c includes <arpa/inet.h> after <netinet/in.h>, whose INADDR_LOOPBACK, defined
-            // `#ifndef INADDR_LOOPBACK`, socketpair.c defines too, after its includes).)
+            // lines test it, and the value the library gives it changes what the header defines, unless the file has
+            // the header's macros for the library's values there (a section `with` them: SDL3's files define
+            // _GNU_SOURCE before any system header). One a system header gave is no value of the library's: the C
+            // build has it there too, and its header defined it so (curl's tftp.c includes <arpa/inet.h> after
+            // <netinet/in.h>, whose INADDR_LOOPBACK, defined `#ifndef INADDR_LOOPBACK`, socketpair.c defines too,
+            // after its includes).)
             std::string spelled = rest.substr(open, close - open + 1);
             if (system && system->missing.count(name))
               out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which the library's C build does not find on this platform (" +
@@ -505,6 +507,7 @@
                          : isFunctionMacroEntry(at->second) ? std::string("a function-like macro")
                                                             : "`" + at->second + "`";
                 };
+                std::map<std::string, std::optional<std::string>> library; // the library's values that are not the build's
                 for (const std::string& dependency : found->second.depends)
                 {
                   if (systemDefined.count(dependency))
@@ -513,16 +516,34 @@
                   auto built = context.find(dependency);
                   bool defined = here != table.end(), inContext = built != context.end();
                   if (defined != inContext || (defined && here->second != built->second))
-                    out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", whose macros " + system->file + " has where " + dependency +
-                                                                     " is " + shown(context, built) + ", as the build's flags leave it, and the library has it " +
-                                                                     shown(table, here) + " here, which changes what the header defines (its #if lines test it)"});
+                    library[dependency] = defined ? std::optional<std::string>(here->second) : std::nullopt;
                 }
-                for (const auto& [macro, body] : found->second.macros)
+                const MacroTable* macros = &found->second.macros;
+                const std::set<std::string>* optimization = &found->second.optimization;
+                if (!library.empty())
+                {
+                  auto there = std::find_if(found->second.contexts.begin(), found->second.contexts.end(),
+                                            [&](const SystemHeaders::Context& c) { return c.with == library; });
+                  if (there != found->second.contexts.end())
+                  {
+                    macros = &there->macros;
+                    optimization = &there->optimization;
+                  }
+                  else
+                    for (const auto& [dependency, value] : library)
+                      out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", whose macros " + system->file + " has where " +
+                                                                       dependency + " is " + shown(context, context.find(dependency)) +
+                                                                       ", as the build's flags leave it, and the library has it " +
+                                                                       shown(table, table.find(dependency)) +
+                                                                       " here, which changes what the header defines (its #if lines test it), "
+                                                                       "and no section of the header there"});
+                }
+                for (const auto& [macro, body] : *macros)
                 {
                   table[macro] = body;
                   systemDefined.insert(macro);
                 }
-                for (const std::string& macro : found->second.optimization)
+                for (const std::string& macro : *optimization)
                 {
                   table.erase(macro);
                   systemDefined.erase(macro);
