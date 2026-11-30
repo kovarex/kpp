@@ -3091,6 +3091,14 @@
             // `LogMessageFatal(__FILE__, __LINE__)`)
             std::string written = in.c ? qualifyScopedNames(rescanMacros(cExpandedObject(macro->second, t.offset), t.offset))
                                        : scopedQualified(withFileAndLine(macro->second, t.offset));
+            // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
+            // walkSwitchBody takes for C++'s `[[fallthrough]];`)
+            if (!in.c && isFallthroughAttribute(macro->second))
+            {
+              replace(t.offset, t.length, "fallthrough");
+              counts.add("fallthrough macros written as fallthrough");
+              continue;
+            }
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole

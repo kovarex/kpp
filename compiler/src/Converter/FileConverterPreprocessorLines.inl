@@ -401,7 +401,7 @@
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name)) ||
            isStreamInsertionBody(objectMacros.at(name)) || (functionMacroNames && callsFunction(objectMacros.at(name), *functionMacroNames))))
         body = objectMacros.at(name);
-      if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
+      if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (functionMacroNames && callsFunction(body, *functionMacroNames))))
       {

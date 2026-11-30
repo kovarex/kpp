@@ -76,6 +76,19 @@
     return b != std::string::npos && b >= a && isQualifiedName(body.substr(a, b - a + 1));
   }
 
+  // Whether an object-like macro's body is C++'s fallthrough attribute as a compiler spells it (re2's util.h:
+  // `#define FALLTHROUGH_INTENDED [[clang::fallthrough]]` for clang, `[[gnu::fallthrough]]` for GCC): a use of it,
+  // `FALLTHROUGH_INTENDED;`, is the statement `[[fallthrough]];`, which kpp writes `fallthrough;`.
+  bool isFallthroughAttribute(const std::string& body)
+  {
+    std::string word;
+    for (char c : body)
+      if (c != ' ' && c != '\t')
+        word += c;
+    return word == "[[fallthrough]]" || word == "[[clang::fallthrough]]" || word == "[[gnu::fallthrough]]" ||
+           word == "__attribute__((fallthrough))" || word == "__attribute__((__fallthrough__))";
+  }
+
   // The text of a macro body made of string literals, string macros (in objects) and calls of
   // function-like macros (in macros) that give string literals, expanded: luaconf.h's
   // `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`. Empty when the body is

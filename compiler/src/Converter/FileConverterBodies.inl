@@ -1,7 +1,7 @@
 // FileConverterBodies.inl: FileConverter's members: function bodies: statements and expressions, edits applied.
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
-    static bool terminates(Stmt* s)
+    bool terminates(Stmt* s) const
     {
       if (!s)
         return false;
@@ -13,7 +13,7 @@
         case NodeKind::ExprStmt:
         {
           Expr* e = static_cast<ExprStmt*>(s)->expr;
-          return e && e->kind == NodeKind::ThrowExpr;
+          return (e && e->kind == NodeKind::ThrowExpr) || isFallthroughMacroUse(s);
         }
         case NodeKind::BlockStmt:
         {
@@ -27,6 +27,17 @@
         }
         default: return false;
       }
+    }
+
+    // Whether the statement is a use of a macro that is C++'s fallthrough attribute, `FALLTHROUGH_INTENDED;` (re2's
+    // util.h: `[[clang::fallthrough]]`), which is C++'s `[[fallthrough]];`: the token pass writes it `fallthrough;`.
+    bool isFallthroughMacroUse(Stmt* s) const
+    {
+      if (!s || s->kind != NodeKind::ExprStmt || in.c || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier ||
+          !toks[s->token + 1].is(P::Semi))
+        return false;
+      auto macro = objectMacros.find(std::string(spelling(s->token)));
+      return macro != objectMacros.end() && macroHoldsAt(macro->first, toks[s->token].offset) && isFallthroughAttribute(macro->second);
     }
 
     void walkSwitchBody(Stmt* body, Decl* owner)
@@ -99,7 +110,7 @@
           continue;
         }
         walkStmt(s, owner);
-        if (s->kind == NodeKind::FallthroughStmt && bareLabel && !last && !writtenFallthrough)
+        if ((s->kind == NodeKind::FallthroughStmt || isFallthroughMacroUse(s)) && bareLabel && !last && !writtenFallthrough)
         {
           // (`case A: [[fallthrough]]; case B:` is labels side by side too: joined, the statement goes with the text
           // between them)
@@ -305,10 +316,10 @@
       Stmt* end = last;
       while (end && end->kind == NodeKind::BlockStmt && !static_cast<BlockStmt*>(end)->stmts.empty())
         end = static_cast<BlockStmt*>(end)->stmts[static_cast<BlockStmt*>(end)->stmts.size() - 1];
-      if (!end || end->kind != NodeKind::FallthroughStmt || close >= toks.size() || !toks[close].is(P::RBrace))
+      if (!end || (end->kind != NodeKind::FallthroughStmt && !isFallthroughMacroUse(end)) || close >= toks.size() || !toks[close].is(P::RBrace))
         return;
       uint32_t t = end->token;
-      uint32_t endToken = toks[t].is(P::LBracket) ? t + 5 : t + 1; // `[[fallthrough]];` or `fallthrough;`
+      uint32_t endToken = toks[t].is(P::LBracket) ? t + 5 : t + 1; // `[[fallthrough]];`, or `fallthrough;` or a macro's `NAME;`
       if (endToken >= toks.size() || !toks[endToken].is(P::Semi))
         return;
       removeStatementText(toks[t].offset, endOffset(endToken)); // (cancels walkStmt's rewrite of it, inside)
