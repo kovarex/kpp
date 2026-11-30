@@ -1,0 +1,32 @@
+// spec: cerr writes every integer type as std::ostream's inserters do ([ostream.inserters.arithmetic]): a u64, so a usize (every size), as an unsigned number, the widest values too, and the narrower types (a bool, an i16, a u16) as the number their promotion gives (`cerr: 18446744073709551615 2147483648 1099511627776 -9223372036854775808 4294967295 -32768 65535 1 -7/`, clang's with MSVC's STL: std::cerr)
+// found by open-vcdiff's harness (2026-11-30): cerr had no u64 inserter, and kpp called its i32 one, so `std::cerr << size` printed 2147483648 as -2147483648 and 1 << 40 as 0 (the operator's overloads tied: expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous)
+extern "C" import "stdio.h";
+// The file's bytes, a newline as '/'.
+void showFile(const char* label, const char* path)
+{
+  FILE* f = fopen(path, "rb");
+  std::String text;
+  i32 c = 0;
+  while ((c = fgetc(f)) != EOF)
+    text.push_back(c == '\n' ? '/' : (char)c);
+  fclose(f);
+  printf("%s%s\n", label, text.c_str());
+}
+i32 main()
+{
+  u64 widest = 18446744073709551615u;
+  usize size = 2147483648;
+  u64 big = u64(1) << 40;
+  i64 lowest = -9223372036854775807 - 1;
+  u32 most = 4294967295u;
+  i16 small = -32768;
+  u16 smallUnsigned = 65535;
+  bool yes = true;
+  freopen("cerr_writes_every_integer_type.err", "wb", stderr);
+  std::cerr << widest << ' ' << size << ' ' << big << ' ' << lowest << ' ' << most << ' ' << small << ' ' << smallUnsigned << ' ' << yes
+            << ' ' << -7 << std::endl;
+  showFile("cerr: ", "cerr_writes_every_integer_type.err");
+  fclose(stderr);
+  remove("cerr_writes_every_integer_type.err");
+  return 0;
+}

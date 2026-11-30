@@ -391,6 +391,15 @@ StderrStream& operator<<(StderrStream& s, u32 value)
   return s;
 }
 
+// A u64 (a usize: every size) as std::ostream's unsigned long long inserter writes it. Until 2026-11-30 there was
+// none, and kpp called the i32 one: `std::cerr << size` printed 2147483648 as -2147483648 (library/
+// cerr_writes_every_integer_type).
+StderrStream& operator<<(StderrStream& s, u64 value)
+{
+  fprintf(s.handle(), "%llu", value);
+  return s;
+}
+
 StderrStream& operator<<(StderrStream& s, double value)
 {
   fprintf(s.handle(), "%g", value);
