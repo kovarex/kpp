@@ -959,7 +959,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       return {cStringConstant(text), e->ty};
     }
     case NodeKind::CastExpr:
-      if (e->ty && e->ty->kind == TyKind::Void)
+      if (e->ty && types.unqualified(e->ty)->kind == TyKind::Void)
       {
         rvalue(static_cast<CastExpr*>(e)->operand); // `(void)x`: evaluated, result dropped
         return {"", types.voidType()};
@@ -979,6 +979,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     case NodeKind::NamedCastExpr:
     {
       auto* c = static_cast<NamedCastExpr*>(e);
+      if (c->castKind == Kw::static_cast_ && e->ty && types.unqualified(e->ty)->kind == TyKind::Void)
+      {
+        // `static_cast<void>(copy(...))`: the operand evaluated, its value discarded ([expr.static.cast] 6), as `(void)x`'s
+        // (until 2026-11-30 "a conversion from uint32 to void": Unreal's crash context discards a uint32 result so).
+        rvalue(c->operand);
+        return {"", types.voidType()};
+      }
       if (c->castKind == Kw::dynamic_cast_)
         if (std::optional<Value> v = dynamicCast(c, e))
           return *v;
@@ -1020,6 +1027,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     {
       auto* c = static_cast<FunctionalCastExpr*>(e);
       const Ty* t = types.stripRef(e->ty);
+      if (t && types.unqualified(t)->kind == TyKind::Void && c->args.size() <= 1)
+      {
+        // `void(x)` is `(void)x`, the operand evaluated and its value discarded; `void()` and `void{}` are no value ([expr.type.conv] 2)
+        if (c->args.size() == 1 && !(c->args[0]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(c->args[0])->args.empty()))
+          rvalue(c->args[0]);
+        return {"", types.voidType()};
+      }
       if (isClass(t))
       {
         std::string addr = newObjectSlot(t, e);
