@@ -981,6 +981,28 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     fn += "  store " + ll(laneScalar(vt)) + " " + lane + ", ptr " + p + ", align 1\n";
     return Value{"", types.voidType(), false};
   }
+  // Half a register at an __m64 pointer (MMX's type, here the place of two floats), unaligned as clang's packed struct
+  // reads it: _mm_loadh_pi and _mm_loadl_pi put the two floats in the high or the low half of a, the other half a's,
+  // and _mm_storeh_pi and _mm_storel_pi store that half (Unreal Engine's VectorLoadTwoPairsFloat and VectorStoreFloat3).
+  if (name == "_mm_loadh_pi" || name == "_mm_loadl_pi")
+  {
+    need(2);
+    std::string a = arg(0, v4f), pair = newTemp(), wide = newTemp(), r = newTemp();
+    fn += "  " + pair + " = load <2 x float>, ptr " + rvalue(c->args[1]).text + ", align 1\n";
+    fn += "  " + wide + " = shufflevector <2 x float> " + pair + ", <2 x float> undef, <4 x i32> <i32 0, i32 1, i32 0, i32 1>\n";
+    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " " + wide +
+          (name == "_mm_loadh_pi" ? ", <4 x i32> <i32 0, i32 1, i32 4, i32 5>\n" : ", <4 x i32> <i32 4, i32 5, i32 2, i32 3>\n");
+    return sseResult(r, v4f, c);
+  }
+  if (name == "_mm_storeh_pi" || name == "_mm_storel_pi")
+  {
+    need(2);
+    std::string p = rvalue(c->args[0]).text, a = arg(1, v4f), half = newTemp();
+    fn += "  " + half + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " undef" +
+          (name == "_mm_storeh_pi" ? ", <2 x i32> <i32 2, i32 3>\n" : ", <2 x i32> <i32 0, i32 1>\n");
+    fn += "  store <2 x float> " + half + ", ptr " + p + ", align 1\n";
+    return Value{"", types.voidType(), false};
+  }
 
   // --- the lowest lane only (the others from the first operand) ---
   if (name == "_mm_add_ss" || name == "_mm_sub_ss" || name == "_mm_mul_ss" || name == "_mm_div_ss" ||

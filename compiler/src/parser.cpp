@@ -1232,7 +1232,7 @@ namespace
         return false;
       std::string_view s = spelling();
       return s == "__int64" || s == "__int32" || s == "__int16" || s == "__int8" || s == "size_t" || s == "__m128" ||
-             s == "__m128i" || s == "__m256" || s == "__m256i" || s == "__m128d" || s == "__m256d";
+             s == "__m128i" || s == "__m256" || s == "__m256i" || s == "__m128d" || s == "__m256d" || s == "__m64";
     }
 
     // Parses a type (specifier + abstract pointer/reference suffixes, but not declarator names
@@ -1623,8 +1623,9 @@ namespace
       d->endToken = pos;
       // A C typedef of a SIMD vector (`typedef float __m128 __attribute__((__vector_size__(16)))`,
       // clang's intrinsics headers) is left out: the importer would make it a plain float. So
-      // __m128, __m128i and __m128d stay the compiler's own vector types, which the code generator's
-      // SSE operations work on, and a use of another one (__v4sf) is an unresolved name.
+      // __m128, __m128i, __m128d (their __m256 forms and MMX's __m64) stay the compiler's own vector
+      // types, which the code generator's SSE operations work on, and a use of another one (__v4sf) is
+      // an unresolved name.
       if (isC() && sawVectorSize)
       {
         sawVectorSize = false;

@@ -71,6 +71,8 @@
     // a scoped enum (design.md 8.4, "An enum indexes an array"), its number, checked against the array's bound in a
     // debug build.
     Value subscriptIndex(IndexExpr* i, Node* at);
+    // MMX's __m64 and a scalar (a conversion's, either way): an error unless it is a 64-bit integer.
+    void oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at);
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).
     Value convert(Value v, const Ty* to, Node* at, bool explicitCast = false, ConversionContext context = ConversionContext::Unknown);
 

@@ -221,6 +221,18 @@ static std::optional<std::string> convertedIntegerLiteral(const std::string& tex
   return std::to_string(int64_t(bits));
 }
 
+// MMX's __m64, one int64 (GlobalScope's built-in names), and a scalar: a 64-bit integer converts to it and from it, its
+// bits, and nothing else does, as clang's casts between a vector and a scalar ("C-style cast from scalar 'int' to vector
+// '__m64' of different size", "from 'double' to '__m64' is not allowed"): a splat would be the value widened.
+auto codegen::Emitter::oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at) -> void
+{
+  const Ty* s = types.unqualified(scalar);
+  const Ty* integer = s->kind == TyKind::Enum ? enumUnderlying(s) : s;
+  if (integer->kind != TyKind::Int || sizeOf(s, at) != sizeOf(vector, at))
+    fail(at, "no conversion between " + types.toString(vector, &symbols) + " and " + types.toString(scalar, &symbols) +
+                 ": MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang)");
+}
+
 auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCast, ConversionContext context) -> Value
 {
   const Ty* from = v.ty;
@@ -572,6 +584,8 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   // __m128 -> float, __m128d -> double, __m128i -> int32/int64.
   if (fk == TyKind::Vector && (tk == TyKind::Float || tk == TyKind::Int || tk == TyKind::Char))
   {
+    if (from->count == 1)
+      oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane, below
     // If element types differ, bitcast the vector first.
     const Ty* elemTy = from->inner;
     if (elemTy && elemTy->kind != tk)
@@ -594,6 +608,13 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   // Scalar to SSE vector: splat (broadcast to all lanes).
   if (tk == TyKind::Vector && (fk == TyKind::Float || fk == TyKind::Int || fk == TyKind::Char || fk == TyKind::Bool))
   {
+    // MMX's __m64 (one int64) of a 64-bit integer, its bits (oneLaneVectorScalar).
+    if (to->count == 1)
+    {
+      oneLaneVectorScalar(from, to, at);
+      fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+      return {r, to};
+    }
     const Ty* elemTy = to->inner;
     // Convert the scalar to the element type first if needed.
     Value scalar = (from != elemTy && types.unqualified(from) != types.unqualified(elemTy))

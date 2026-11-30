@@ -1150,6 +1150,10 @@
     add("__m256", types.vectorType(types.floatType(32), 8));
     add("__m256d", types.vectorType(types.floatType(64), 4));
     add("__m256i", types.vectorType(types.intType(32), 8));
+    // MMX's register, clang's `long long __attribute__((vector_size(8)))`: a type to point at, for SSE's loads and stores
+    // of half a register (`_mm_loadh_pi(v, (const __m64*)p)`, Unreal Engine's VectorLoadTwoPairsFloat). The MMX
+    // operations on it are not built (their bodies in clang's mmintrin.h use the vector typedefs the import leaves out).
+    add("__m64", types.vectorType(types.intType(64), 1));
   }
 
   const Ty* builtinByName(uint32_t symbol) const
