@@ -1,0 +1,14 @@
+extern "C" int helper_level(void)
+{
+  return 1;
+}
+
+extern "C" int helper_callback(void)
+{
+  return default_callback();
+}
+
+extern "C" int user_value(void)
+{
+  return 1;
+}

@@ -1,0 +1,2 @@
+# The #if names this case's conversion takes as undefined: begin.h's default, which nothing defines before it.
+EXPORT

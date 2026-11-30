@@ -500,10 +500,32 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     }
     return found;
   };
+  // (the names t's `#WORD NAME` lines name, in any branch, comments too)
+  auto directiveNames = [](std::string_view t, std::string_view word, auto&& f)
+  {
+    for (size_t at = t.find(word); at != std::string_view::npos; at = t.find(word, at + word.size()))
+    {
+      size_t hash = at;
+      while (hash > 0 && (t[hash - 1] == ' ' || t[hash - 1] == '\t'))
+        --hash;
+      if (hash == 0 || t[hash - 1] != '#')
+        continue;
+      size_t n = at + word.size(), e;
+      while (n < t.size() && (t[n] == ' ' || t[n] == '\t'))
+        ++n;
+      for (e = n; e < t.size() && isIdentChar(t[e]); ++e)
+      {
+      }
+      if (e > n && n > at + word.size())
+        f(std::string(t.substr(n, e - n)));
+    }
+  };
   for (size_t i = 0; i < paths.size(); ++i)
   {
     impl->byPath[pathKeyOf(paths[i])] = i;
     std::string_view t = texts[i];
+    for (std::string_view word : {"define", "undef"})
+      directiveNames(t, word, [&](std::string name) { impl->varying.insert(std::move(name)); });
     if (cSources)
     {
       for (const Define& d : cDefines(t))
@@ -513,26 +535,27 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
           impl->defines.insert(d.name);
       continue;
     }
-    for (size_t at = t.find("define"); at != std::string_view::npos; at = t.find("define", at + 6))
-    {
-      size_t hash = at;
-      while (hash > 0 && (t[hash - 1] == ' ' || t[hash - 1] == '\t'))
-        --hash;
-      if (hash == 0 || t[hash - 1] != '#')
-        continue;
-      size_t n = at + 6, e;
-      while (n < t.size() && (t[n] == ' ' || t[n] == '\t'))
-        ++n;
-      for (e = n; e < t.size() && isIdentChar(t[e]); ++e)
-      {
-      }
-      if (e > n && n > at + 6)
-        impl->defines.insert(std::string(t.substr(n, e - n)));
-    }
+    directiveNames(t, "define", [&](std::string name) { impl->defines.insert(std::move(name)); });
   }
   for (const auto& [name, where] : fallbacks)
     if (!impl->defines.count(name))
       impl->cFallbacks.emplace(name, where);
+  // (and those a system header's #include or math.h's defines or leaves undefined)
+  if (impl->cSystem)
+    for (const auto& [header, found] : impl->cSystem->found)
+    {
+      for (const auto& [name, body] : found.macros)
+        impl->varying.insert(name);
+      impl->varying.insert(found.optimization.begin(), found.optimization.end());
+      for (const SystemHeaders::Context& context : found.contexts)
+      {
+        for (const auto& [name, body] : context.macros)
+          impl->varying.insert(name);
+        impl->varying.insert(context.optimization.begin(), context.optimization.end());
+      }
+    }
+  for (const auto& [constant, value] : mathHeaderConstants)
+    impl->varying.insert(constant);
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
   if (cSources)

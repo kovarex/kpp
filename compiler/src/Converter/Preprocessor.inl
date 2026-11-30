@@ -88,6 +88,28 @@
     }
   }
 
+  // Converted files by their index (SourceConfiguration's), a bit each: Preprocessed::once.
+  struct FileSet
+  {
+    std::vector<uint64_t> words;
+    bool count(uint32_t file) const { return file / 64 < words.size() && (words[file / 64] >> (file % 64) & 1) != 0; }
+
+    void insert(uint32_t file)
+    {
+      if (file / 64 >= words.size())
+        words.resize(file / 64 + 1);
+      words[file / 64] |= uint64_t(1) << (file % 64);
+    }
+
+    void insert(const FileSet& other)
+    {
+      if (other.words.size() > words.size())
+        words.resize(other.words.size());
+      for (size_t w = 0; w < other.words.size(); ++w)
+        words[w] |= other.words[w];
+    }
+  };
+
   // A file as the configuration preprocesses it.
   struct Preprocessed
   {
@@ -104,8 +126,589 @@
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::set<std::string> systemDefined;                 // C: those of `defined` whose value a system header gave (SystemHeaders)
+    // The names its #if lines read whose value is not its own, no line of it or of a header it includes having set
+    // them before (C: a system header's `depends` name too, which chooses the header's section), by name: that value
+    // (nullopt: undefined), the one it has where the file begins. In C it is the includer's: an #include where the
+    // includer has another value preprocesses the file otherwise than the converter did, once (includerErrors). Only
+    // names whose value can differ by where a file is included are kept (preprocessText's `varying`). A header's
+    // read is none where C skips the header, its guard defined or its `#pragma once` file included before (origins:
+    // the headers it includes that read it, none for its own lines' or past 64, then read wherever it is included).
+    struct Origin
+    {
+      std::string guard;
+      uint32_t onceFile = UINT32_MAX;
+      auto operator<=>(const Origin&) const = default;
+    };
+    struct Read
+    {
+      std::optional<std::string> value;
+      bool system = false; // (only `depends` read it: no question where a system header gave its value, as SystemHeaders has it)
+      std::vector<Origin> origins; // (sorted)
+    };
+    std::map<std::string, Read> reads;
+    // Its include guard: G of an `#ifndef G` or `#if !defined(G)` that holds the rest of the file and whose next line
+    // defines G. An #include where it is defined defines nothing, as C skips the file; so does one of a file of
+    // `#pragma once` without a guard where `once` holds it (onceFile: its index, SourceConfiguration's `of`).
+    std::string guard;
+    bool pragmaOnce = false;
+    uint32_t onceFile = UINT32_MAX;
+    FileSet once; // the `#pragma once` files it includes (theirs too)
+    // Each #if, #ifdef, #ifndef, #elif and #else line whose group C may take there (its parent group taken, no
+    // earlier group of its chain), by offset: whether C takes it, and the names its condition read, with their values.
+    struct Condition
+    {
+      bool taken = false;
+      std::map<std::string, std::optional<std::string>> read;
+    };
+    std::map<uint32_t, Condition> conditions;
+    // A run of a header as C preprocesses it at an #include (preprocessText's `converted`: the converter's run of it,
+    // which it converts): the groups C skips there that the converter's run took, taken as it took them where they
+    // are groups C read before there, its condition reading names the group itself sets, as it is there, and nothing
+    // the group sets being otherwise there (fse.h's `#ifndef FSE_H`, a guard of half the file, and its
+    // `#if defined(FSE_STATIC_LINKING_ONLY) && !defined(FSE_H_FSE_STATIC_LINKING_ONLY)`, which defines the latter;
+    // SDL_begin_code.h's `#ifndef SDL_DEPRECATED`, the file included again after SDL_close_code.h): [begin, end).
+    // A group of nothing but comments, #error and #warning lines and macros as they are there (SDL_close_code.h's
+    // `#ifndef SDL_begin_code_h` `#error ...`) is one too. A group of more whose condition reads a name its lines do
+    // not set is none (notReread: its line, and why); one whose lines set a macro otherwise than it is there has
+    // lines C read before, with other macros (rereadChanged: its line, the macro, as its lines and C have it), and
+    // the run goes on with C's macros either way.
+    std::vector<std::pair<uint32_t, uint32_t>> reread;
+    struct NotReread
+    {
+      uint32_t begin, end; // (the group's lines)
+      std::string why;
+    };
+    std::vector<NotReread> notReread;
+    struct Changed
+    {
+      uint32_t at;
+      std::string name;
+      std::optional<std::string> lines, here;
+    };
+    std::vector<Changed> rereadChanged;
+    // The #include lines of headers C preprocesses otherwise there than the converter did, so that it would convert
+    // them otherwise (headerDifference), with the header (one an include of it includes, which an error inside it
+    // names), as the #include spells it: a scoped library's is not converted here (convertToKpp).
+    struct IncluderError
+    {
+      uint32_t at;
+      std::string header, message;
+    };
+    std::vector<IncluderError> includerErrors;
+    // The macros it leaves that C has otherwise than the converter, which has a header's macros as it preprocessed
+    // the header, once, after an #include of a header that C preprocesses otherwise there (headerDifference's
+    // `afterward`), or one such a header leaves: the header, the #include lines that reach it, `#include of "a.h" at
+    // line 3 and its #include of "b.h" at line 5`, and the value each has. A line of the code of the file, or of an
+    // includer's, that uses one, where its value is not a #define or #undef of that file's, is an error (preprocessText).
+    struct Differing
+    {
+      std::string header, chain;
+      std::optional<std::string> c, converted;
+    };
+    std::map<std::string, Differing> differing;
     std::vector<Blank> blanked;
   };
+
+  // A macro's entry (a MacroTable's) with only the spaces that keep two tokens apart, one each: entries of
+  // the same tokens are the same macro for what code means (a system header's `((void*)0)` and a library's
+  // `((void *) 0)`; C11 6.10.3.2 asks a redefinition for the same spaces, which change a # of it alone).
+  // String and character literals as written.
+  std::string macroTokens(const std::string& entry)
+  {
+    std::string out;
+    auto word = [](char ch) { return isIdentChar(ch) || ch == '.'; };
+    auto alone = [](char ch) { return ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == ',' || ch == ';'; };
+    for (size_t i = 0; i < entry.size();)
+    {
+      char ch = entry[i];
+      if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')
+      {
+        while (i < entry.size() && (entry[i] == ' ' || entry[i] == '\t' || entry[i] == '\n' || entry[i] == '\r'))
+          ++i;
+        // (a space between two words, or between two other characters that may make one token: `- -`)
+        if (!out.empty() && i < entry.size() && !alone(out.back()) && !alone(entry[i]) && word(out.back()) == word(entry[i]))
+          out += ' ';
+      }
+      else if (ch == '"' || ch == '\'')
+      {
+        size_t j = i + 1;
+        while (j < entry.size() && entry[j] != ch && entry[j] != '\n')
+          j += entry[j] == '\\' && j + 1 < entry.size() ? 2 : 1;
+        j = std::min(j + 1, entry.size());
+        out.append(entry, i, j - i);
+        i = j;
+      }
+      else
+        out += entry[i++];
+    }
+    return out;
+  }
+  bool sameMacro(const std::optional<std::string>& a, const std::optional<std::string>& b)
+  {
+    return a.has_value() == b.has_value() && (!a || *a == *b || macroTokens(*a) == macroTokens(*b));
+  }
+
+  // A file's configured text (Preprocessed::configured) with its comments and #error and #warning lines spaces, the
+  // newlines kept: the lines whose difference changes what the conversion makes of them.
+  std::string significantText(const std::string& configured)
+  {
+    std::string out = configured;
+    auto blank = [&](size_t from, size_t to)
+    {
+      for (size_t k = from; k < to && k < out.size(); ++k)
+        if (out[k] != '\n' && out[k] != '\r')
+          out[k] = ' ';
+    };
+    bool lineStart = true;
+    for (size_t i = 0; i < out.size();)
+    {
+      char ch = out[i];
+      if (ch == '\n')
+      {
+        lineStart = true;
+        ++i;
+        continue;
+      }
+      if (ch == ' ' || ch == '\t' || ch == '\r')
+      {
+        ++i;
+        continue;
+      }
+      if (lineStart && ch == '#')
+      {
+        size_t p = i + 1;
+        while (p < out.size() && (out[p] == ' ' || out[p] == '\t'))
+          ++p;
+        size_t w = p;
+        while (p < out.size() && isalpha((unsigned char)out[p]))
+          ++p;
+        std::string word = out.substr(w, p - w);
+        if (word == "error" || word == "warning")
+        {
+          size_t end = logicalLineEnd(out, i, false);
+          blank(i, end);
+          i = end;
+          continue;
+        }
+      }
+      lineStart = false;
+      if (out.compare(i, 2, "//") == 0)
+      {
+        size_t end = out.find('\n', i);
+        end = end == std::string::npos ? out.size() : end;
+        blank(i, end);
+        i = end;
+      }
+      else if (out.compare(i, 2, "/*") == 0)
+      {
+        size_t close = out.find("*/", i + 2);
+        size_t end = close == std::string::npos ? out.size() : close + 2;
+        blank(i, end);
+        i = end;
+      }
+      else if (ch == '"' || ch == '\'')
+      {
+        size_t j = i + 1;
+        while (j < out.size() && out[j] != ch && out[j] != '\n')
+          j += out[j] == '\\' && j + 1 < out.size() ? 2 : 1;
+        i = std::min(j + 1, out.size());
+      }
+      else
+        ++i;
+    }
+    return out;
+  }
+
+  // The identifiers of the code [from, to) of s, and their offsets, with comments, strings, characters and numbers
+  // left out; commentOpen: whether a block comment is open where it starts.
+  template <typename F>
+  void identifiersIn(std::string_view s, size_t from, size_t to, bool commentOpen, F&& f)
+  {
+    for (size_t i = from; i < to;)
+      if (commentOpen)
+      {
+        size_t close = s.find("*/", i);
+        if (close == std::string_view::npos || close >= to)
+          return;
+        commentOpen = false;
+        i = close + 2;
+      }
+      else if (s.compare(i, 2, "/*") == 0)
+      {
+        commentOpen = true;
+        i += 2;
+      }
+      else if (s.compare(i, 2, "//") == 0)
+        return;
+      else if (s[i] == '"' || s[i] == '\'')
+      {
+        char quote = s[i++];
+        while (i < to && s[i] != quote && s[i] != '\n')
+          i += s[i] == '\\' ? 2 : 1;
+        ++i;
+      }
+      else if (isIdentChar(s[i]) && !isdigit((unsigned char)s[i]))
+      {
+        size_t n = i;
+        while (i < to && isIdentChar(s[i]))
+          ++i;
+        f(std::string(s.substr(n, i - n)), n);
+      }
+      else if (isdigit((unsigned char)s[i]) || (s[i] == '.' && i + 1 < to && isdigit((unsigned char)s[i + 1])))
+      {
+        // (a number, with its suffix and its exponent's sign: `1e-5f`, `0x1p+3`)
+        for (++i; i < to && (isIdentChar(s[i]) || s[i] == '.' || ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))); ++i)
+          ;
+      }
+      else
+        ++i;
+  }
+
+  // A macro's value in a message: `undefined`, `defined` (as nothing), its text, or a function-like macro's (its first
+  // 60 characters).
+  std::string shownMacro(const std::optional<std::string>& v)
+  {
+    if (!v)
+      return "undefined";
+    if (v->empty())
+      return "defined";
+    // (a value over lines on one: its spaces one each)
+    auto oneLine = [](const std::string& text)
+    {
+      std::string out;
+      for (char ch : text)
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n')
+          out += ch;
+        else if (!out.empty() && out.back() != ' ')
+          out += ' ';
+      while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+      return out;
+    };
+    if (!isFunctionMacroEntry(*v))
+      return "`" + oneLine(*v) + "`";
+    std::string body = oneLine(v->substr(v->find(functionMacroMark, 1) + 1));
+    return body.empty() ? std::string("a function-like macro of nothing")
+                        : "a function-like macro of `" + (body.size() > 60 ? body.substr(0, 60) + " ..." : body) + "`";
+  }
+
+  // How C's preprocessing of a header at an #include (`here`: preprocessText's run of it with `converted`) differs
+  // from the converter's (`header`, which it converts) in what the conversion makes of its lines, or empty: a line
+  // C reads that the converter dropped or the other way round, comments and #error and #warning lines aside (a
+  // group it skips not as one it read before: Preprocessed::notReread), and a line of its code that uses a macro its
+  // lines have otherwise there (a #define or #undef either way, a group read before with other macros, what it leaves
+  // defined after it), or a macro of its own made of one. `table`: the includer's macros at the #include.
+  // `afterward`: the macros the includer has otherwise after the #include, either way: C's value, the converter's.
+  std::string headerDifference(const Preprocessed& header, const Preprocessed& here, const MacroTable& table,
+                               std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>>* afterward = nullptr)
+  {
+    const std::string& is = here.configured;
+    auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
+    // (what it leaves defined: the includer's macros after it, either way)
+    std::map<std::string, std::string> leaves;
+    {
+      // (the includer's table with what each run leaves: only the names either sets differ)
+      auto after = [&](const Preprocessed& run, const std::string& name) -> std::optional<std::string>
+      {
+        if (auto d = run.defined.find(name); d != run.defined.end())
+          return d->second;
+        if (run.undefined.count(name))
+          return std::nullopt;
+        auto t = table.find(name);
+        return t == table.end() ? std::nullopt : std::optional<std::string>(t->second);
+      };
+      auto compare = [&](const std::string& name)
+      {
+        std::optional<std::string> converted = after(header, name), c = after(here, name);
+        if (!sameMacro(converted, c) && !leaves.count(name))
+        {
+          leaves[name] = "it is " + shownMacro(c) + " after it here, and " + shownMacro(converted) + " where the converter preprocessed it";
+          if (afterward)
+            (*afterward)[name] = {c, converted};
+        }
+      };
+      for (const Preprocessed* run : {&header, &here})
+      {
+        for (const auto& [name, body] : run->defined)
+          compare(name);
+        for (const std::string& name : run->undefined)
+          compare(name);
+      }
+    }
+    std::string was = significantText(header.configured), now = header.configured == is ? was : significantText(is);
+    // (the braces open before a code line, true for each of a class's, a struct's, an enum's, a function's or an
+    // initializer's, false for extern "C"'s and a namespace's, which hold top-level declarations; a directive's line's
+    // are none)
+    using Braces = std::vector<bool>;
+    auto topLevel = [](const Braces& b) { return std::find(b.begin(), b.end(), true) == b.end(); };
+    auto scanBraces = [](const std::string& text, size_t from, size_t to, Braces& braces)
+    {
+      for (size_t i = from; i < to; ++i)
+        if (text[i] == '"' || text[i] == '\'')
+        {
+          char quote = text[i++];
+          while (i < to && text[i] != quote && text[i] != '\n')
+            i += text[i] == '\\' ? 2 : 1;
+        }
+        else if (text[i] == '}' && !braces.empty())
+          braces.pop_back();
+        else if (text[i] == '{')
+        {
+          size_t k = i;
+          auto back = [&]
+          {
+            while (k > 0 && isspace((unsigned char)text[k - 1]))
+              --k;
+          };
+          back();
+          bool holdsDeclarations = false;
+          if (k > 0 && text[k - 1] == '"') // (extern "C" {, extern "C++" {)
+          {
+            size_t quote = text.rfind('"', k - 2);
+            k = quote == std::string::npos ? 0 : quote;
+            back();
+            holdsDeclarations = k >= 6 && text.compare(k - 6, 6, "extern") == 0;
+          }
+          else
+          {
+            size_t e = k;
+            while (k > 0 && isIdentChar(text[k - 1]))
+              --k;
+            std::string word = text.substr(k, e - k);
+            if (word != "namespace")
+            {
+              back();
+              e = k;
+              while (k > 0 && isIdentChar(text[k - 1]))
+                --k;
+              word = text.substr(k, e - k);
+            }
+            holdsDeclarations = word == "namespace";
+          }
+          braces.push_back(!holdsDeclarations);
+        }
+    };
+    // (the braces before offset `to` of a text)
+    auto bracesAt = [&](const std::string& text, size_t to)
+    {
+      Braces braces;
+      for (size_t pos = 0; pos < to && pos < text.size();)
+      {
+        size_t end = logicalLineEnd(text, pos, false);
+        size_t p = text.find_first_not_of(" \t\r\n", pos);
+        if (p < end && text[p] != '#')
+          scanBraces(text, pos, std::min(end, to), braces);
+        pos = end + 1;
+      }
+      return braces;
+    };
+    // (a group C skips that it did not read before: declarations at the top level, which the converted program has
+    // for every file, as kpp has every top-level name (vorbisfile.h's static callbacks, which vorbisfile.c leaves
+    // out by OV_EXCLUDE_STATIC_CALLBACKS), or lines of a class, a function or an initializer, which differ)
+    for (const Preprocessed::NotReread& group : here.notReread)
+      if (!topLevel(bracesAt(was, group.begin)) || !topLevel(bracesAt(was, group.end)))
+        return "line " + lineOf(group.begin) + " is dropped here, and read where the converter preprocessed it: " + group.why +
+               ", and they are lines of a class, a function or an initializer";
+    struct Otherwise
+    {
+      size_t at;
+      std::string how;
+    };
+    std::map<std::string, Otherwise> otherwise; // (a macro its lines have otherwise here, from where, and how)
+    auto note = [&](const std::string& name, size_t at, const std::string& how)
+    {
+      auto [it, added] = otherwise.emplace(name, Otherwise{at, how});
+      if (!added && at < it->second.at)
+        it->second = {at, how};
+    };
+    auto directiveWord = [](const std::string& text, size_t p, size_t end)
+    {
+      p = text.find_first_not_of(" \t", p + 1);
+      size_t w = p;
+      while (p < end && isalpha((unsigned char)text[p]))
+        ++p;
+      return std::make_pair(text.substr(w, p - w), p);
+    };
+    auto identifierAt = [](const std::string& text, size_t p)
+    {
+      p = text.find_first_not_of(" \t", p);
+      size_t n = p;
+      while (p < text.size() && isIdentChar(text[p]))
+        ++p;
+      return n == std::string::npos ? std::string() : text.substr(n, p - n);
+    };
+    // (its lines, a run of them that differ at a time: C reads it and the converter dropped it, or the other way round.
+    // Top-level declarations C does not read here are the converted program's for every file, as kpp has every
+    // top-level name (curl's smb.h's structs, which smb.c alone reads); those C reads that the converter dropped are
+    // function declarations, which kpp's order-independent names do without (opus_custom.h's, of celt_encoder.c's
+    // static functions, which only it reads), or differ (another definition of a name, a member, a statement). A
+    // #define or #undef is a macro its lines have otherwise.)
+    struct Run
+    {
+      size_t at = SIZE_MAX; // (its first line, SIZE_MAX for none)
+      bool read = false;
+      Braces before;
+      bool declarations = true; // (C reads it: no braces, no initializer, no typedef)
+    } run;
+    Braces bracesWas, bracesNow;
+    auto endRun = [&]() -> std::string
+    {
+      if (run.at == SIZE_MAX)
+        return std::string();
+      bool ok = topLevel(run.before) && (run.read ? run.declarations : topLevel(bracesWas));
+      size_t at = run.at;
+      bool read = run.read;
+      run = Run();
+      if (ok)
+        return std::string();
+      return "line " + lineOf(at) + (read ? " is read here, and dropped where the converter preprocessed it" : " is dropped here, and read where the converter preprocessed it");
+    };
+    for (size_t pos = 0; pos < was.size() && was != now;)
+    {
+      size_t end = std::max(logicalLineEnd(was, pos, false), logicalLineEnd(now, pos, false));
+      size_t pWas = was.find_first_not_of(" \t\r\n", pos), pNow = now.find_first_not_of(" \t\r\n", pos);
+      bool codeWas = pWas < end && was[pWas] != '#', codeNow = pNow < end && now[pNow] != '#';
+      if (was.compare(pos, end - pos, now, pos, end - pos) != 0)
+      {
+        bool read = pNow < end;
+        const std::string& text = read ? now : was;
+        size_t p = read ? pNow : pWas;
+        if (text[p] == '#')
+        {
+          auto [word, after] = directiveWord(text, p, end);
+          if (word == "define" || word == "undef")
+            note(identifierAt(text, after), p, "its line " + lineOf(p) + ", which " + word + "s it," +
+                                                   (read ? " is read here, and dropped where the converter preprocessed it" : " is dropped here, and read where the converter preprocessed it"));
+          else if (word == "pragma" && identifierAt(text, after) == "pack")
+            return "line " + lineOf(p) + (read ? " is read here, and dropped where the converter preprocessed it" : " is dropped here, and read where the converter preprocessed it");
+        }
+        else
+        {
+          if (run.at != SIZE_MAX && run.read != read)
+            if (std::string why = endRun(); !why.empty())
+              return why;
+          if (run.at == SIZE_MAX)
+          {
+            run.at = p;
+            run.read = read;
+            run.before = read ? bracesNow : bracesWas;
+          }
+          if (read)
+            for (size_t i = p; i < end && run.declarations; ++i)
+              if (text[i] == '{' || text[i] == '}' || text[i] == '=' ||
+                  (text.compare(i, 7, "typedef") == 0 && (i == 0 || !isIdentChar(text[i - 1])) && !isIdentChar(text[std::min(i + 7, end)])))
+                run.declarations = false;
+        }
+      }
+      else if (codeWas)
+        if (std::string why = endRun(); !why.empty())
+          return why;
+      if (codeWas)
+        scanBraces(was, pos, end, bracesWas);
+      if (codeNow)
+        scanBraces(now, pos, end, bracesNow);
+      pos = end + 1;
+    }
+    if (std::string why = endRun(); !why.empty())
+      return why;
+    for (const Preprocessed::Changed& changed : here.rereadChanged)
+      note(changed.name, changed.at, "a group of its lines from line " + lineOf(changed.at) + ", which C skips here, sets it " +
+                                         shownMacro(changed.lines) + ", and it is " + shownMacro(changed.here) + " here");
+    for (const auto& [name, how] : leaves)
+      if (!otherwise.count(name))
+        note(name, 0, how);
+    if (otherwise.empty())
+      return std::string();
+    // (the macros of its own made of them, by its #define lines either way: the macro each comes from)
+    std::map<std::string, std::string> from;
+    for (const auto& [name, o] : otherwise)
+      from[name] = name;
+    std::vector<std::pair<std::string, std::set<std::string>>> defines;
+    for (const std::string* text : {&was, &now})
+      for (size_t pos = 0; pos < text->size();)
+      {
+        size_t end = logicalLineEnd(*text, pos, false);
+        size_t p = text->find_first_not_of(" \t\r\n", pos);
+        if (p < end && (*text)[p] == '#')
+          if (auto [word, after] = directiveWord(*text, p, end); word == "define")
+          {
+            std::string name = identifierAt(*text, after);
+            std::set<std::string> uses;
+            for (size_t i = text->find(name, after) + name.size(); i < end;)
+              if (isIdentChar((*text)[i]) && !isdigit((unsigned char)(*text)[i]))
+              {
+                size_t n = i;
+                while (i < end && isIdentChar((*text)[i]))
+                  ++i;
+                uses.insert(text->substr(n, i - n));
+              }
+              else
+                ++i;
+            defines.push_back({name, uses});
+          }
+        pos = end + 1;
+      }
+    for (bool grew = true; grew;)
+    {
+      grew = false;
+      for (const auto& [name, uses] : defines)
+        if (!from.count(name))
+          for (const std::string& use : uses)
+            if (auto f = from.find(use); f != from.end())
+            {
+              from[name] = f->second;
+              grew = true;
+              break;
+            }
+    }
+    // (its code that uses one after it is otherwise, strings and characters aside: lines C reads here, which are
+    // the converter's, not those of a group C skips as read before or as declarations every file has)
+    auto skipped = [&](size_t at)
+    {
+      for (const auto& [begin, end] : here.reread)
+        if (at >= begin && at < end)
+          return true;
+      for (const Preprocessed::NotReread& group : here.notReread)
+        if (at >= group.begin && at < group.end)
+          return true;
+      return false;
+    };
+    for (size_t pos = 0; pos < was.size();)
+    {
+      size_t end = logicalLineEnd(was, pos, false);
+      size_t p = was.find_first_not_of(" \t\r\n", pos);
+      if (p < end && was[p] != '#' && was.compare(pos, end - pos, now, pos, end - pos) == 0 && !skipped(p))
+      {
+        for (size_t i = p; i < end;)
+          if (was[i] == '"' || was[i] == '\'')
+          {
+            char quote = was[i++];
+            while (i < end && was[i] != quote)
+              i += was[i] == '\\' ? 2 : 1;
+            ++i;
+          }
+          else if (isIdentChar(was[i]) && !isdigit((unsigned char)was[i]))
+          {
+            size_t n = i;
+            while (i < end && isIdentChar(was[i]))
+              ++i;
+            std::string use = was.substr(n, i - n);
+            if (auto f = from.find(use); f != from.end() && n > otherwise.at(f->second).at)
+              return "line " + lineOf(n) + " uses " + use + (use != f->second ? ", a macro of its own made of " + f->second : std::string()) + ", and " +
+                     (use != f->second ? f->second : std::string("it")) + " is otherwise there: " + otherwise.at(f->second).how;
+          }
+          else if (isIdentChar(was[i]))
+          {
+            while (i < end && (isIdentChar(was[i]) || was[i] == '.'))
+              ++i;
+          }
+          else
+            ++i;
+      }
+      pos = end + 1;
+    }
+    return std::string();
+  }
 
   // math.h's constants, POSIX's M_ names: glibc's and FreeBSD's math.h define them in their default
   // (GNU) mode, Windows' with _USE_MATH_DEFINES, which the game's build defines (fromSource). The C
@@ -134,13 +737,30 @@
   // unless undefined.txt lists the name). `system`: the library's system headers (C: overrides/system-macros-PLATFORM.txt),
   // whose #include defines what the header defines in its C build, and which answer __has_include. `baseSystem`: the
   // names of `base` whose value a system header gave (base being the macros where an includer includes the file).
+  // `inContext`: a header that an #include reads otherwise than where it was preprocessed (Preprocessed::reads),
+  // preprocessed as C does there, with the macros there, which `once` files were included and how deep such headers
+  // go; null where it is not one of the converted files. `baseOnce`: the `#pragma once` files included before.
+  // `converted`: such a run's file as the converter preprocessed it, whose groups C skips here as read before are
+  // taken as it took them (Preprocessed::reread). `basePerturbed`: such a run's names of `base` whose value there no
+  // header gives where the converter preprocessed it. `varying`: the names whose value can differ by where a file is
+  // included, which a #define or #undef of some file names, or a system header defines (SourceConfiguration's
+  // `varying`): the reads of only these are kept (Preprocessed::reads), every name's without it.
   using IncludedHeader = std::function<const Preprocessed*(const std::string&, const MacroTable&, const std::set<std::string>&)>;
+  using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, const MacroTable&, const std::set<std::string>&,
+                                                                      const FileSet&, const std::set<std::string>&)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
-                              const std::set<std::string>* baseSystem = nullptr)
+                              const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
+                              const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
+                              const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
+    if (baseOnce)
+      out.once = *baseOnce;
+    // (a run of a `#pragma once` file where it is included: C skips the file where it includes itself again)
+    if (converted && converted->onceFile != UINT32_MAX)
+      out.once.insert(converted->onceFile);
     const MacroTable& baseDefines = base ? *base : buildDefines(); // (C sources: cLibraryDefines)
     MacroTable table = baseDefines;
     // (C: the names whose value in table a system header gave, not a #define of the library's: a system header whose
@@ -154,14 +774,31 @@
     };
     struct Level
     {
-      bool parentActive, taken;
+      bool parentActive, taken; // (taken: whether C takes one of the chain's groups)
+      // (a run of `converted`: the names that made C take a group of the chain the converter's run did not take)
+      std::set<std::string> decisive;
+      // (a group C skips that the converter's run took, taken as it took it (Preprocessed::reread): its line, the names
+      // that make C skip it, the values the names its lines set had before it, and whether it has lines beyond
+      // comments, #error, #warning and macros)
+      bool forced = false;
+      uint32_t forcedAt = 0;
+      std::set<std::string> skippedFor;
+      struct Before
+      {
+        std::optional<std::string> value;
+        bool system, undefined; // (in systemDefined, in out.undefined)
+      };
+      std::map<std::string, Before> before;
+      bool content = false;
     };
     std::vector<Level> stack;
+    size_t forcedOpen = 0; // (the levels of stack whose group is forced)
     bool active = true;
     size_t dropStart = SIZE_MAX;
     std::string guard; // the symbol of a #ifndef that the next directive may define, as a guard
     size_t guardNote = SIZE_MAX;
     bool guardHoldsRest = false; // (C: its #if holds the rest of the file, where a #define of (1) is a guard too)
+    std::string fileGuard;       // (the name the next directive defines if it is the file's guard: Preprocessed::guard)
     auto setActive = [&](bool now, size_t at)
     {
       if (active && !now)
@@ -173,14 +810,164 @@
       }
       active = now;
     };
-    auto evaluate = [&](const std::string& expr, uint32_t at, const std::string& line)
+    // (the names this file's lines and its includes have set: an #if's read of any other is a read of its includer's)
+    std::set<std::string> assigned;
+    // (the macros C has otherwise here than the converter, which has a header's macros as it preprocessed the header,
+    // once: the header, and how (Preprocessed::differing); the names whose value is a #define or #undef of this
+    // file's, which its conversion has as its own, and the names each such #define uses; the converter's own run of
+    // the file, without `converted`: the first line of its code that uses each, the macro of its own it uses it
+    // through, if any, and the header and how)
+    std::map<std::string, Preprocessed::Differing> differing;
+    std::set<std::string> ownCurrent;
+    std::map<std::string, std::set<std::string>> ownUses;
+    struct DifferingUse
     {
-      std::set<std::string> undefined;
+      uint32_t at;
+      std::string through;
+      Preprocessed::Differing how;
+    };
+    std::map<std::string, DifferingUse> differingUses;
+    // (the macros whose value here may not be one a header gives where the converter preprocessed it: one of this
+    // file's lines gives it, or a header C preprocesses otherwise here leaves it otherwise, or the includer's lines
+    // (basePerturbed). Where a header that sets one is included, C may skip the #include in it that sets it, as one of
+    // a header included before (one with a guard), and keep the value here: level.h's `#ifndef LEVEL` `#define LEVEL
+    // 1` in a header that includes it, where this file has defined LEVEL 0 and included level.h before. C reads such a
+    // header otherwise here than the converter did, which preprocesses it again here.)
+    std::set<std::string> perturbed = basePerturbed ? *basePerturbed : std::set<std::string>();
+    auto valueOf = [&](const std::string& name) -> std::optional<std::string>
+    {
+      auto it = table.find(name);
+      return it == table.end() ? std::nullopt : std::optional<std::string>(it->second);
+    };
+    // (a name read here, by an #if line, a system header's `depends` (no origins) or headers it includes, which is the
+    // includer's where nothing here has set it before: its value here is the one it has where the file begins; none in
+    // a forced group, which C does not read)
+    auto addRead = [&](const std::string& name, bool system, std::vector<Preprocessed::Origin> origins)
+    {
+      if (forcedOpen || assigned.count(name) || (varying && !varying->count(name)))
+        return;
+      auto it = out.reads.find(name);
+      if (it == out.reads.end())
+      {
+        out.reads.emplace(name, Preprocessed::Read{valueOf(name), system, std::move(origins)});
+        return;
+      }
+      Preprocessed::Read& read = it->second;
+      read.system = read.system && system;
+      if (read.origins.empty() || origins.empty())
+      {
+        read.origins.clear();
+        return;
+      }
+      std::vector<Preprocessed::Origin> both;
+      std::set_union(read.origins.begin(), read.origins.end(), origins.begin(), origins.end(), std::back_inserter(both));
+      if (both.size() > 64)
+        both.clear();
+      read.origins = std::move(both);
+    };
+    // (whether C skips a header here: its guard defined, a `#pragma once` file included before)
+    auto skipsOrigin = [&](const Preprocessed::Origin& origin)
+    {
+      return origin.onceFile != UINT32_MAX ? out.once.count(origin.onceFile) : !origin.guard.empty() && table.count(origin.guard) != 0;
+    };
+    auto skips = [&](const Preprocessed& header) { return skipsOrigin({header.guard, header.onceFile}); };
+    // (a macro this file's lines or an include set, before it changes: a line C reads, or one of a forced group's,
+    // which C skips here, the value it had before the group)
+    auto setting = [&](const std::string& name)
+    {
+      if (!forcedOpen)
+      {
+        assigned.insert(name);
+        return;
+      }
+      for (Level& l : stack)
+        if (l.forced && !l.before.count(name))
+          l.before.emplace(name, Level::Before{valueOf(name), systemDefined.count(name) != 0, out.undefined.count(name) != 0});
+    };
+    auto shown = [](const std::optional<std::string>& v) { return shownMacro(v); };
+    // (a run of `converted`, where a chain's directive at `at` has C take or skip its group, `now`, otherwise than the
+    // converter's run did: whether this run takes it)
+    auto decide = [&](Level& l, uint32_t at, bool now) -> bool
+    {
+      if (!converted)
+        return now;
+      auto it = converted->conditions.find(at);
+      if (it == converted->conditions.end() || it->second.taken == now)
+        return now;
+      std::set<std::string> readOtherwise;
+      for (const auto& [name, value] : it->second.read)
+        if (!sameMacro(valueOf(name), value))
+          readOtherwise.insert(name);
+      if (now)
+      {
+        l.decisive.insert(readOtherwise.begin(), readOtherwise.end());
+        return true; // (lines C reads that the converter's run dropped, unless the group has none: an error of the includer's)
+      }
+      readOtherwise.insert(l.decisive.begin(), l.decisive.end());
+      if (readOtherwise.empty())
+        return false; // (no name C reads otherwise chose it: lines the converter's run read that C drops, an error of the includer's)
+      l.forced = true;
+      l.forcedAt = at;
+      l.skippedFor = readOtherwise;
+      l.before.clear();
+      l.content = false;
+      ++forcedOpen;
+      return true;
+    };
+    // (the end of a forced group: one C read before, or why it is none; the macros C has after it, as C skips it)
+    auto endForced = [&](Level& l, size_t at)
+    {
+      if (!l.forced)
+        return;
+      l.forced = false;
+      --forcedOpen;
+      for (const auto& [name, was] : l.before)
+        if (!sameMacro(valueOf(name), was.value))
+        {
+          out.rereadChanged.push_back({l.forcedAt, name, valueOf(name), was.value});
+          if (was.value)
+            table[name] = *was.value;
+          else
+            table.erase(name);
+          if (was.system)
+            systemDefined.insert(name);
+          else
+            systemDefined.erase(name);
+          if (was.undefined)
+            out.undefined.insert(name);
+          else
+            out.undefined.erase(name);
+        }
+      std::string why;
+      if (l.content)
+        for (const std::string& name : l.skippedFor)
+          if (!l.before.count(name))
+          {
+            why = "its #if lines read " + name + ", which is " + shown(valueOf(name)) +
+                  " here, and its lines do not set it, as those of a group C read before would";
+            break;
+          }
+      if (!why.empty())
+        out.notReread.push_back({l.forcedAt, uint32_t(at), why});
+      else
+        out.reread.push_back({l.forcedAt, uint32_t(at)}); // (with other macros where changed)
+      l.before.clear();
+    };
+    auto evaluate = [&](const std::string& expr, uint32_t at, const std::string& line, std::map<std::string, std::optional<std::string>>* read = nullptr)
+    {
+      std::set<std::string> undefined, looked;
       IfEval e{expr, table, &undefined, known};
       e.c = c;
       e.system = system;
+      e.looked = &looked;
       bool value = e.expression().v != 0;
-      if (!e.readToEnd())
+      for (const std::string& name : looked)
+      {
+        if (read)
+          (*read)[name] = valueOf(name);
+        addRead(name, false, {});
+      }
+      if (!e.readToEnd() && !forcedOpen)
         out.unread.push_back({at, line});
       if (!undefined.empty())
       {
@@ -192,12 +979,11 @@
       }
       return value;
     };
-    // C: the offsets of the #if lines at the file's top level whose #endif ends the file (only comments after
-    // it), the groups that hold the rest of the file. An #if of `!defined(X)` alone is a guard only there (opus's entcode.h
+    // The offsets of the #if lines at the file's top level whose #endif ends the file (only comments after
+    // it), the groups that hold the rest of the file: the file's guard's (Preprocessed::guard). C: an #if of `!defined(X)` alone is a guard only there (opus's entcode.h
     // includes its headers, then `#if !defined(_entcode_H)` `# define _entcode_H (1)` to its end), where
     // trio's `#if !defined(TRIO_C99)` `# define TRIO_C99 1` `#endif` is a fallback, a question of its own.
-    std::set<size_t> holdRestOfFile;
-    if (c)
+    std::set<size_t> holdRestOfFile; // (also C++'s, for the file's guard)
     {
       struct Directive
       {
@@ -258,6 +1044,36 @@
           holdRestOfFile.insert(open);
       }
     }
+    // (a forced group's line beyond comments, #error, #warning and macros: Level::content)
+    auto content = [&]
+    {
+      for (Level& l : stack)
+        if (l.forced)
+          l.content = true;
+    };
+    // (whether the line [from, to) has more than comments and spaces, a block comment open where it starts or not)
+    auto hasCode = [&](size_t from, size_t to, bool commentOpen)
+    {
+      for (size_t i = from; i < to;)
+        if (commentOpen)
+        {
+          size_t close = text.find("*/", i);
+          if (close == std::string_view::npos || close >= to)
+            return false;
+          commentOpen = false;
+          i = close + 2;
+        }
+        else if (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n' || text[i] == '\\')
+          ++i;
+        else if (text.compare(i, 2, "/*") == 0)
+        {
+          commentOpen = true;
+          i += 2;
+        }
+        else
+          return text.compare(i, 2, "//") != 0;
+      return false;
+    };
     size_t pos = 0;
     // Whether a block comment is open where the line starts: its `#` lines are comment, as C removes
     // comments before it reads directives (TestSpellcheck.cpp comments out a test body with its
@@ -277,6 +1093,32 @@
       {
         if (!active)
           blank(start, end);
+        else if (forcedOpen && hasCode(start, end, commentAtStart))
+          content();
+        else if (!converted && !differing.empty())
+          identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
+          {
+            if (auto d = differing.find(name); d != differing.end())
+              differingUses.emplace(name, DifferingUse{uint32_t(at), std::string(), d->second});
+            if (!ownUses.count(name))
+              return;
+            // (a macro of its own, made of one, at any depth)
+            std::set<std::string> seen = {name};
+            std::vector<std::string> next = {name};
+            while (!next.empty())
+            {
+              std::string macro = std::move(next.back());
+              next.pop_back();
+              if (auto uses = ownUses.find(macro); uses != ownUses.end())
+                for (const std::string& use : uses->second)
+                  if (seen.insert(use).second)
+                  {
+                    if (auto d = differing.find(use); d != differing.end())
+                      differingUses.emplace(use, DifferingUse{uint32_t(at), name, d->second});
+                    next.push_back(use);
+                  }
+            }
+          });
         continue;
       }
       ++p;
@@ -359,15 +1201,18 @@
       guardHoldsRest = false;
       guard.clear();
       guardNote = SIZE_MAX;
+      std::string pendingFileGuard = std::move(fileGuard);
+      fileGuard.clear();
       if (word == "if" || word == "ifdef" || word == "ifndef")
       {
-        bool value = false;
+        bool value = false, taken = false;
+        Preprocessed::Condition condition;
         if (active)
         {
           if (word == "if")
           {
             size_t notesBefore = out.notes.size();
-            value = evaluate(rest, uint32_t(start), directive);
+            value = evaluate(rest, uint32_t(start), directive, &condition.read);
             // C: an #if of `!defined(X)` alone that holds the rest of the file is `#ifndef X` written otherwise,
             // a guard if the next directive defines X so (holdRestOfFile).
             if (std::string sym = c && holdRestOfFile.count(start) ? negatedDefinedAlone(rest) : std::string(); !sym.empty())
@@ -381,7 +1226,7 @@
           {
             std::string sym = firstWord(rest);
             size_t notesBefore = out.notes.size();
-            value = evaluate("defined(" + sym + ")", uint32_t(start), directive);
+            value = evaluate("defined(" + sym + ")", uint32_t(start), directive, &condition.read);
             if (word == "ifndef")
             {
               value = !value;
@@ -389,9 +1234,17 @@
               guardNote = out.notes.size() > notesBefore ? notesBefore : SIZE_MAX;
             }
           }
+          // (the file's guard: G of an `#ifndef G` or `#if !defined(G)` that holds the rest of the file, if the next
+          // directive defines it)
+          if (value && holdRestOfFile.count(start) && out.guard.empty() && stack.empty())
+            fileGuard = word == "ifndef" ? firstWord(rest) : word == "if" ? negatedDefinedAlone(rest) : std::string();
+          condition.taken = value;
+          out.conditions[uint32_t(start)] = condition;
         }
         stack.push_back({active, value});
-        setActive(active && value, start);
+        if (active)
+          taken = decide(stack.back(), uint32_t(start), value);
+        setActive(active && taken, start);
         blank(start, end);
       }
       else if (word == "elif" || word == "else")
@@ -399,10 +1252,16 @@
         if (!stack.empty())
         {
           Level& l = stack.back();
-          bool value = word == "else" || (l.parentActive && !l.taken && evaluate(rest, uint32_t(start), directive));
-          bool now = l.parentActive && !l.taken && value;
+          endForced(l, start);
+          Preprocessed::Condition condition;
+          bool now = l.parentActive && !l.taken && (word == "else" || evaluate(rest, uint32_t(start), directive, &condition.read));
+          if (l.parentActive && !l.taken)
+          {
+            condition.taken = now;
+            out.conditions[uint32_t(start)] = condition;
+          }
           l.taken = l.taken || now;
-          setActive(now, start);
+          setActive(l.parentActive && decide(l, uint32_t(start), now), start);
         }
         blank(start, end);
       }
@@ -410,6 +1269,7 @@
       {
         if (!stack.empty())
         {
+          endForced(stack.back(), start);
           setActive(stack.back().parentActive, start);
           stack.pop_back();
         }
@@ -436,7 +1296,21 @@
           body = a == std::string::npos ? std::string() : rest.substr(a, b - a + 1);
           // A function-like macro's entry has its parameters, for an #if that uses it (`#define
           // __has_feature(x) 0`, `#if __has_feature(memory_sanitizer)`: re2's sparse_array.h).
+          setting(name);
           table[name] = functionLike ? functionMacroEntry(rest.substr(e + 1, close - e - 1), body) : body;
+          if (!forcedOpen)
+          {
+            differing.erase(name);
+            perturbed.insert(name);
+            ownCurrent.insert(name);
+            std::set<std::string>& uses = ownUses[name];
+            uses.clear();
+            identifiersIn(body, 0, body.size(), false, [&](const std::string& use, size_t) { uses.insert(use); });
+            if (functionLike)
+              identifiersIn(rest, e + 1, close, false, [&](const std::string& parameter, size_t) { uses.erase(parameter); });
+          }
+          if (!pendingFileGuard.empty() && name == pendingFileGuard)
+            out.guard = name;
           systemDefined.erase(name);
           out.undefined.erase(name);
           bool guard = !c || (!functionLike && (body.empty() || body == "1" || (pendingHoldsRest && body == "(1)")));
@@ -447,12 +1321,22 @@
           }
         }
       }
+      else if (word == "pragma" && firstWord(rest) == "once")
+        out.pragmaOnce = true;
       else if (word == "undef")
       {
         std::string sym = firstWord(rest);
+        setting(sym);
         systemDefined.erase(sym);
-        if (table.erase(sym))
-          out.undefined.insert(sym);
+        table.erase(sym);
+        out.undefined.insert(sym); // (one its includer defines too: SDL_close_code.h's `#undef SDL_begin_code_h`)
+        if (!forcedOpen)
+        {
+          differing.erase(sym);
+          perturbed.insert(sym);
+          ownCurrent.insert(sym);
+          ownUses.erase(sym);
+        }
       }
       else if (word == "include" && included)
       {
@@ -461,20 +1345,113 @@
         if (close != std::string::npos)
         {
           std::string name = rest.substr(open + 1, close - open - 1);
-          if (const Preprocessed* header = included(name, table, systemDefined))
+          const Preprocessed* header = included(name, table, systemDefined);
+          if (header && skips(*header))
+            ; // (C skips it here: nothing it defines changes)
+          else if (header)
           {
-            for (const auto& [name, body] : header->defined)
+            std::string spelled = rest.substr(open, close - open + 1);
+            // (a name it read where it was preprocessed that is otherwise here, but in headers it includes that C skips here)
+            std::string otherwise;
+            for (const auto& [readName, read] : header->reads)
+              if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value) &&
+                  (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skipsOrigin)))
+              {
+                otherwise = "its #if lines read " + readName + ", which is " + shown(valueOf(readName)) + " here and " + shown(read.value) + " there";
+                break;
+              }
+            // (or it sets a macro this file may have as no header gives it, where the #include in it that sets it may
+            // be one C skips here: perturbed)
+            if (otherwise.empty())
+              for (const std::string& macro : perturbed)
+                if (auto d = header->defined.find(macro); d != header->defined.end() || header->undefined.count(macro))
+                {
+                  otherwise = "it leaves " + macro + " " + shown(d != header->defined.end() ? std::optional<std::string>(d->second) : std::nullopt) +
+                              " where the converter preprocessed it, and " + macro + " is " + shown(valueOf(macro)) + " here";
+                  break;
+                }
+            // C preprocesses it otherwise here: preprocessed so (inContext), taking the groups C skips as read before
+            // as the converter's preprocessing took them (Preprocessed::reread). Where its lines and what it defines
+            // are then the converter's, which it converts, it reads a value otherwise and makes the same of it, and
+            // this file goes on with what C has here. Otherwise the converter would convert the header otherwise than
+            // C reads it here: an error.
+            std::unique_ptr<Preprocessed> here = !otherwise.empty() && inContext ? inContext(name, table, systemDefined, out.once, perturbed) : nullptr;
+            std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>> afterward;
+            if (!otherwise.empty() && !here)
+              out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
+                                                                 "which converts a header once: " + otherwise + ", and the converter does not preprocess it "
+                                                                 "here as C does (an #include of itself, or one 200 such headers deep)"});
+            if (here)
             {
+              const std::string& is = here->configured;
+              auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
+              if (std::string why = headerDifference(*header, *here, table, &afterward); !why.empty())
+                out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
+                                                                   "which converts a header once: " + otherwise + ", and " + why +
+                                                                   (c ? " (includer-headers.txt gives a header the macros of the header its includers include first)" : "")});
+              // (what C's preprocessing of it here finds wrong, as one of this file's #include lines)
+              for (const auto& [offset, message] : here->systemErrors)
+                out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", at its line " + lineOf(offset) + " where included here: " + message});
+              for (const Preprocessed::IncluderError& error : here->includerErrors)
+                out.includerErrors.push_back({uint32_t(start), error.header, "an #include of " + spelled + ", at its line " + lineOf(error.at) + " where included here: " + error.message});
+              for (const auto& [offset, line] : here->unread)
+                out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", whose line " + lineOf(offset) + " here, `" + line +
+                                                                   "`, the converter does not read to its end"});
+            }
+            const Preprocessed& applied = here ? *here : *header;
+            // (a read of this file's includer's is this file's own read, from the header or from those it includes)
+            Preprocessed::Origin self{header->guard, header->onceFile};
+            for (const auto& [readName, read] : applied.reads)
+              addRead(readName, read.system, !read.origins.empty() ? read.origins
+                                             : self.guard.empty() && self.onceFile == UINT32_MAX ? std::vector<Preprocessed::Origin>()
+                                                                                                  : std::vector<Preprocessed::Origin>{self});
+            out.once.insert(applied.once);
+            if (header->onceFile != UINT32_MAX)
+              out.once.insert(header->onceFile);
+            for (const auto& [name, body] : applied.defined)
+            {
+              setting(name);
               table[name] = body;
-              if (header->systemDefined.count(name))
+              out.undefined.erase(name);
+              if (applied.systemDefined.count(name))
                 systemDefined.insert(name);
               else
                 systemDefined.erase(name);
             }
-            for (const std::string& name : header->undefined)
+            for (const std::string& name : applied.undefined)
             {
+              setting(name);
               table.erase(name);
+              out.undefined.insert(name);
               systemDefined.erase(name);
+            }
+            // (what C has otherwise after it than the converter, as the header leaves it here, the macros the
+            // headers it includes leave so too, but a #define or #undef of this file's it leaves as it is)
+            if (!forcedOpen)
+            {
+              for (const auto& [macro, body] : applied.defined)
+              {
+                differing.erase(macro);
+                ownCurrent.erase(macro);
+              }
+              for (const std::string& macro : applied.undefined)
+              {
+                differing.erase(macro);
+                ownCurrent.erase(macro);
+              }
+              // (what C's preprocessing of it here leaves otherwise than the converter's)
+              for (const auto& [macro, values] : afterward)
+                perturbed.insert(macro);
+              if (!afterward.empty() || !applied.differing.empty())
+              {
+                std::string chain = "#include of " + spelled + " at line " + std::to_string(1 + std::count(text.begin(), text.begin() + start, '\n'));
+                for (const auto& [macro, values] : afterward)
+                  if (!ownCurrent.count(macro))
+                    differing[macro] = {name, chain, values.first, values.second};
+                for (const auto& [macro, d] : applied.differing)
+                  if (!ownCurrent.count(macro))
+                    differing[macro] = {d.header, chain + " and its " + d.chain, d.c, d.converted};
+              }
             }
           }
           else
@@ -510,6 +1487,7 @@
                 std::map<std::string, std::optional<std::string>> library; // the library's values that are not the build's
                 for (const std::string& dependency : found->second.depends)
                 {
+                  addRead(dependency, true, {}); // (the section C's header takes)
                   if (systemDefined.count(dependency))
                     continue;
                   auto here = table.find(dependency);
@@ -540,11 +1518,13 @@
                 }
                 for (const auto& [macro, body] : *macros)
                 {
+                  setting(macro);
                   table[macro] = body;
                   systemDefined.insert(macro);
                 }
                 for (const std::string& macro : *optimization)
                 {
+                  setting(macro);
                   table.erase(macro);
                   systemDefined.erase(macro);
                 }
@@ -552,15 +1532,20 @@
             if (c && name == "math.h" && (convertPlatform != "windows" || table.count("_USE_MATH_DEFINES")))
               for (const auto& [constant, value] : mathHeaderConstants)
               {
+                setting(constant);
                 table[constant] = value;
                 systemDefined.insert(constant);
               }
           }
         }
       }
+      else if (forcedOpen && word != "error" && word != "warning" && word != "include" && !word.empty())
+        content(); // (a #pragma's, a #line's: a group of more than comments and macros)
     }
     if (!active && dropStart != SIZE_MAX)
       out.dropped.push_back({uint32_t(dropStart), uint32_t(text.size())});
+    if (auto r = out.guard.empty() ? out.reads.end() : out.reads.find(out.guard); r != out.reads.end() && !r->second.value)
+      out.reads.erase(r); // (its guard's #ifndef: C reads it, and skips the file where it is defined)
     for (const auto& [name, body] : table)
       if (auto b = baseDefines.find(name); b == baseDefines.end() || b->second != body)
       {
@@ -571,6 +1556,15 @@
     for (const auto& [name, body] : baseDefines)
       if (!table.count(name))
         out.undefined.insert(name);
+    out.differing = std::move(differing);
+    // (its code that uses a macro C has otherwise than the converter, which would convert it with the macro's value
+    // where it preprocessed the header that has it, once)
+    for (const auto& [name, use] : differingUses)
+      out.includerErrors.push_back({use.at, use.how.header, "a line of its code that uses " + name +
+                                                              (use.through.empty() ? std::string() : " (its macro " + use.through + " does)") + ", which " + (c ? "C" : "C++") + " has " +
+                                                              shown(use.how.c) + " here, after the " + use.how.chain + ", and the converter " +
+                                                              shown(use.how.converted) + ", which converts " + use.how.header +
+                                                              " once, preprocessed alone"});
     return out;
   }
 

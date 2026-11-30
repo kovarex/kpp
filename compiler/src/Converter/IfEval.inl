@@ -48,6 +48,8 @@
     }
     Value symbol(const std::string& name)
     {
+      if (looked && !skipping)
+        looked->insert(name);
       auto it = table.find(name);
       if (it == table.end())
       {
@@ -86,6 +88,7 @@
       inner.skipping = skipping;
       inner.system = system;
       inner.c = c;
+      inner.looked = looked;
       Value v = inner.expression();
       if (!inner.readToEnd())
         unread = true;
@@ -177,6 +180,8 @@
     }
     bool isDefined(const std::string& name)
     {
+      if (looked && !skipping)
+        looked->insert(name);
       if (table.count(name))
         return true;
       if (noted() && unexpected(name))
@@ -291,6 +296,8 @@
       static const std::set<std::string> featureTests = {"__has_attribute", "__has_builtin", "__has_warning", "__has_feature",
                                                          "__has_extension", "__has_cpp_attribute", "__has_c_attribute",
                                                          "__has_declspec_attribute"};
+      if (featureTests.count(name) && looked && !skipping)
+        looked->insert(name);
       if (featureTests.count(name) && !(table.count(name) && isFunctionMacroEntry(table.at(name))))
       {
         skipSpace();
@@ -595,5 +602,6 @@
     std::string macro;             // that object-like macro's name
     bool c = false;                        // a C library's file (--c-sources), read as clang reads it (preprocessText)
     const SystemHeaders* system = nullptr; // and the library's system headers, which answer __has_include
+    std::set<std::string>* looked = nullptr; // the names whose definition the value read (not in an operand not evaluated)
   };
 

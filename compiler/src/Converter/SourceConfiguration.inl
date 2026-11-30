@@ -513,11 +513,38 @@ struct SourceConfiguration::Impl
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
-    }, &defines, base, cBuild, systemHeaders(), baseSystem));
+    }, &defines, base, cBuild, systemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
+    if (result->pragmaOnce && result->guard.empty())
+      result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
     state[i] = 2;
     return results[i].get();
   }
+
+  // File i's #include of a header that reads otherwise there than where it was preprocessed, of: the header
+  // preprocessed as C does there (preprocessText's inContext), beside its preprocessing by of (`converted`), its own
+  // such headers too; null past 200 of them deep, as deep as C compilers nest #include lines.
+  HeaderInContext headerInContext(size_t i)
+  {
+    return [this, i](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem,
+                     const FileSet& hereOnce, const std::set<std::string>& herePerturbed) -> std::unique_ptr<Preprocessed>
+    {
+      size_t j = resolve(i, name);
+      if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
+        return nullptr;
+      ++contextDepth;
+      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], [&](const std::string& inner, const MacroTable& there, const std::set<std::string>& thereSystem) -> const Preprocessed*
+      {
+        size_t k = resolve(j, inner);
+        return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
+      }, &defines, &here, cBuild, systemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
+      --contextDepth;
+      if (result->pragmaOnce && result->guard.empty())
+        result->onceFile = uint32_t(j);
+      return result;
+    };
+  }
+  int contextDepth = 0;
 
   const Preprocessed* find(const std::filesystem::path& p) const
   {
@@ -546,6 +573,10 @@ struct SourceConfiguration::Impl
   std::vector<std::unique_ptr<Preprocessed>> results;
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done
   std::set<std::string> defines; // every name a `#define` of some file names, in any branch (C: not one only a fallback defines)
+  // The names whose value can differ by where a file is included: those a #define or #undef of some file names, in
+  // any branch, fallbacks too, and those a system header's #include or math.h's defines or leaves undefined (any
+  // other has the build's value everywhere: an #if's read of it is the same at every #include, Preprocessed::reads).
+  std::set<std::string> varying;
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 

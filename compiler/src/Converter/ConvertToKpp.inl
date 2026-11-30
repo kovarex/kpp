@@ -489,6 +489,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   if (configuration)
     for (size_t k = 0; k < inputs.size(); ++k)
       if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      {
         for (const auto& [at, message] : p->systemErrors)
         {
           size_t offset = std::min<size_t>(at, inputs[k].text.size());
@@ -496,6 +497,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, message.c_str());
           ++convertErrors;
         }
+        // (a header C preprocesses otherwise at an #include than the converter did, so that it would convert it
+        // otherwise; not a scoped library's, which its own conversion converts: imgui_draw.cpp's stb_rect_pack.h,
+        // with its implementation there)
+        for (const Preprocessed::IncluderError& error : p->includerErrors)
+        {
+          if (scopedHeaders.count(std::filesystem::path(error.header).filename().string()))
+            continue;
+          size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, error.message.c_str());
+          ++convertErrors;
+        }
+      }
   // A library header's macros that have the names of macros the conversion writes by name for the game
   // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
   // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that

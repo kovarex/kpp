@@ -2384,6 +2384,56 @@ rules come as the libraries need them; ogg needed three:
   converter. Still open for SDL3: 321 #if names undefined.txt does not list yet, SDL's thread-safety macros (120 parse
   errors: SDL_THREAD_ANNOTATION_ATTRIBUTE__ has three definitions), its dynamic API, the system headers'
   function-like macros it uses (X11's, FD_SET: curl's TLS question), and the Windows and FreeBSD files.
+- A header converted once, where an includer gives it other macros first (2026-11-30): a silent miscompile of C and
+  C++ conversions alike. The converter preprocesses each header once, alone (with the build's macros, or those of the
+  header includer-headers.txt names), converts it so, and an includer went on with the macros the header left. Where
+  the includer had defined LEVEL 0 before a header's default (`#ifndef LEVEL` `#define LEVEL 1`), C skips the default
+  and keeps 0, and the converter went on with 1: the includer's next `#if LEVEL == 0` took the other branch. Found
+  through SDL3's SDL_x11opengl.h, whose `#include <GL/glx.h>` met an APIENTRY that SDL_opengl.h, preprocessed alone,
+  had left empty, where clang has GLAPIENTRY. It hit the game's fontstash too: fontstash.h defines STBTT_malloc and
+  STBTT_free (its scratch allocator) before it includes stb_truetype.h, whose defaults (malloc and free) the converted
+  stb_truetype took. Now:
+  - each preprocessed file keeps the names its #if lines read whose value is not its own, by name, with the value
+    where the file begins (a system header's `depends` names too, and those of the headers it includes, with which of
+    them read each: Preprocessed::reads), only of the names some file's #define or #undef names or a system header
+    defines (any other has the build's value everywhere). At an #include where one has another value, in a header C
+    does not skip there (its guard defined, its #pragma once file included before), or where the header sets a macro
+    the includer has as no header gives it (C may skip the #include in the header that sets it, as one of a header
+    included before), the converter preprocesses the header again as C does there, its own such #includes too (200
+    deep, as C compilers nest them), and the includer goes on with C's macros. A group C skips there that the
+    converter's run took is taken as it took it where it is one C read before (zstd's fse.h's guard of half the file,
+    SDL_begin_code.h included again after SDL_close_code.h): nothing it sets is otherwise there.
+  - it is an error where the header's conversion is not what C reads there: a line C reads that the converter dropped
+    or the other way round (top-level declarations aside, which the converted program has for every file, and the
+    prototypes C reads, which kpp's names do without), or a line of its code that uses a macro its lines have or leave
+    otherwise there, or a macro of its own made of one. The error names the #include, the name C reads otherwise and
+    the line; includer-headers.txt is the remedy where every includer gives the header the same macros first
+    (fontstash/includer-headers.txt: `stb_truetype.h fontstash.h`, and the converted stb_truetype allocates as C does).
+  - it is an error where the includer's own code uses a macro C has otherwise after the #include than the converter,
+    which expands the macros of the header as it preprocessed it: "a line of its code that uses STEP, which C has `2`
+    here, after the #include of "step.h" at line 6, and the converter `1`, which converts step.h once, preprocessed
+    alone".
+  Tests: cppinput `c_header_default_its_includer_defines_first/` and `header_default_its_includer_defines_first/`
+  (C and C++), whose programs the previous converter converts to return 1;
+  `c_header_converted_otherwise_than_its_includer_reads_it/` and
+  `header_converted_otherwise_than_its_includer_reads_it/`, refused (5 and 2 errors), which the previous converter
+  converts silently wrong; `pragma_once_header_included_back_where_preprocessed_again/`, whose header C skips where
+  step.h includes it back (the previous converter's program returns 1, and preprocessing it again inside step.h, and
+  step.h inside it, failed the conversion). The 133 cases pass. The 16 C libraries' conversions, sdl-mixer's and
+  curl's (Linux), re2's, imgui's and open-vcdiff's are byte-identical but fontstash's stb_truetype.kpp.
+  SDL3's errors went from 648 to 851: the 11 at `<GL/glx.h>` are gone, and 214 are new, 192 header conversions that are
+  not what C reads at an #include (80 of them SDL_DECLSPEC, which SDL_internal.h defines empty before it includes
+  SDL.h, where each public header alone has `__attribute__ ((visibility("default")))`), 20 includer lines that use such
+  a macro (SDL_ELF_NOTE_DLOPEN 11, EGL_ 3, VK_KHR_*_SURFACE_EXTENSION_NAME 2, SDL_FLT_EPSILON, SDL_memcpy, SDL_memset)
+  and 2 system headers without a section where _GNU_SOURCE is defined (alloca.h, assert.h). Cost, on Linux, the
+  previous converter and this one in turn: the 16 C libraries 11.4 and 11.9 s against 12.1 and 12.2 s; SDL3 24.1 and
+  22.3 s against 30.2 and 28.9 s, 507 MB against 536 and 538 MB (773 headers preprocessed again, 253 of them by an
+  includer's own #include: 4.1 s); a synthetic C++ project of the game's shape (3,000 #pragma once headers, each
+  including 25, and 2,000 .cpp files) 13.4, 13.9 and 14.3 s against 13.9, 14.4 and 14.4 s, 125 MB against 132 MB, the
+  same output. Where 200 of its files define a name that a header every file includes tests, 14.2 and 14.7 s against
+  15.1 and 14.1 s; where that name changes a macro the header defines, every header those files include after it is
+  preprocessed again there, as C may skip the #include of that header in each: 13.5 and 14.0 s against 37.0 and
+  36.7 s. The game's conversion time is to be measured on PRACOVNA.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
