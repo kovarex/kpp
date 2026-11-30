@@ -867,12 +867,17 @@ auto codegen::Emitter::packInitializerOf(const Ty* t, const Ty* baseTy, Span<Fun
     if (init.isPack)
       for (size_t k = 0; k < count; ++k)
       {
-        // The pattern's element k: each pack of the class bound to its element k (as the resolver
-        // converts a pack expansion's pattern, convertType).
+        // The pattern's element k: its mentions of the class's packs name their element k, the packs bound whole
+        // (TemplateArgs::elementPacks), so that `sizeof...(Types)` in `Element<Types, sizeof...(Types)>(values)...`
+        // counts them all, as in the list of bases (the resolver's convertType, wholePacks). Until 2026-11-30 each pack
+        // was bound to its element: sizeof... was no constant and no base matched, "names no direct base or data
+        // member" (Unreal's TTupleBase; spec templates/sizeof_pack_in_a_pack_expansion_of_base_initializers).
         TemplateArgs one = args;
+        one.elementPacks.clear();
         for (auto& [d, bound] : one.pairs)
           if (bound && bound->kind == TyKind::Pack && k < bound->args.size())
-            bound = bound->args[k];
+            one.elementPacks.push_back(d);
+        one.elementIndex = uint32_t(k);
         if (initializerClass(t, init, at, &one) == base)
         {
           element = k;
