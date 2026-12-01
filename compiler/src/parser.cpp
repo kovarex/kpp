@@ -6852,6 +6852,133 @@ namespace
       return b;
     }
 
+    // An asm statement, at asm, __asm or __asm__ (AsmStmt). GCC's: its qualifiers (volatile, inline and goto, in GCC's
+    // spellings too), then in parentheses its template, and after colons (`::` is two) its outputs, inputs, clobbers
+    // and an asm goto's labels; an operand is `[name] "constraint" (expression)`. MSVC's `__asm { ... }` and `__asm mov
+    // eax, 1` are skipped, as before 2026-12-01 every asm statement was (code generation refuses them).
+    Stmt* parseAsmStatement(uint32_t start)
+    {
+      advance();
+      AsmStmt* s = node<AsmStmt>(start);
+      for (;; advance())
+      {
+        std::string_view word = at(TokenKind::Keyword) || atIdent() ? spelling() : std::string_view();
+        if (word == "volatile" || word == "__volatile__" || word == "__volatile")
+          s->isVolatile = true;
+        else if (word == "goto")
+          s->isGoto = true;
+        else if (word != "inline" && word != "__inline__" && word != "__inline")
+          break;
+      }
+      if (!at(P::LParen))
+      {
+        if (at(P::LBrace))
+          skipBalanced();
+        else
+          while (!at(P::Semi) && !at(P::RBrace) && !at(TokenKind::End))
+            advance();
+        accept(P::Semi);
+        return s;
+      }
+      uint32_t open = pos;
+      advance();
+      // (after an error: the parentheses skipped, the ';' left to parseStatement's recovery, which skips past the next one)
+      auto failed = [&]
+      {
+        pos = open;
+        skipBalanced();
+        if (!inRecovery)
+          accept(P::Semi);
+        return s;
+      };
+      auto literal = [&](const char* what) -> LiteralExpr*
+      {
+        if (!at(TokenKind::String))
+        {
+          error(what);
+          return nullptr;
+        }
+        uint32_t strings = 0;
+        while (at(TokenKind::String, strings))
+          ++strings;
+        uint32_t first = pos;
+        auto* l = static_cast<LiteralExpr*>(parsePrimary());
+        if (pos == first + strings)
+          return l;
+        // (C's `"movl " REG ", %0"`, a macro the literal would lose: code generation reads its string tokens)
+        error("an asm statement's string is string literals alone, no name between them");
+        return nullptr;
+      };
+      if (!(s->templ = literal("an asm statement's template is a string literal: `asm volatile(\"pause\")`")))
+        return failed();
+      s->gnu = true;
+      std::vector<AsmStmt::Operand> operands[2];
+      std::vector<LiteralExpr*> clobbers;
+      int colons = 0;
+      bool ok = true;
+      while (ok && !at(P::RParen) && !at(TokenKind::End))
+      {
+        if (at(P::Colon) || at(P::ColonColon))
+        {
+          colons += at(P::ColonColon) ? 2 : 1;
+          if (colons > (s->isGoto ? 4 : 3))
+          {
+            error("an asm statement has its template, outputs, inputs, clobbers and an asm goto's labels, no more");
+            ok = false;
+            break;
+          }
+          advance();
+          continue;
+        }
+        if (colons == 1 || colons == 2)
+        {
+          AsmStmt::Operand o;
+          if (accept(P::LBracket))
+          {
+            if (atIdent())
+            {
+              o.name = tok().id;
+              advance();
+            }
+            ok = expect(P::RBracket, "expected ']' after an asm operand's name");
+          }
+          ok = ok && (o.constraint = literal("an asm operand is `\"constraint\" (expression)`: `\"=r\" (result)`"));
+          ok = ok && expect(P::LParen, "an asm operand is `\"constraint\" (expression)`: `\"=r\" (result)`");
+          if (ok)
+          {
+            o.expr = parseExpression();
+            ok = expect(P::RParen, "expected ')' after an asm operand's expression");
+          }
+          operands[colons - 1].push_back(o);
+        }
+        else if (colons == 3)
+        {
+          LiteralExpr* clobber = literal("an asm statement's clobbers are string literals: `\"memory\"`");
+          ok = clobber != nullptr;
+          clobbers.push_back(clobber);
+        }
+        else if (colons == 4 && atIdent())
+          advance(); // (an asm goto's label: code generation refuses asm goto)
+        else
+        {
+          error(colons == 0 ? "expected ':' or ')' after an asm statement's template"
+                            : "an asm goto's labels are names: `asm goto(\"jmp %l0\" : : : : done)`");
+          ok = false;
+        }
+        if (ok && !at(P::RParen) && !at(P::Colon) && !at(P::ColonColon))
+          ok = expect(P::Comma, "expected ',' or ':' in an asm statement");
+      }
+      if (!ok)
+        return failed();
+      s->basic = colons == 0;
+      s->outputs = makeSpanOf(operands[0]);
+      s->inputs = makeSpanOf(operands[1]);
+      s->clobbers = makeSpanOf(clobbers);
+      expect(P::RParen, "expected ')' at the end of an asm statement");
+      expect(P::Semi, "expected ';'");
+      return s;
+    }
+
     Stmt* parseStatement()
     {
       DepthGuard guard(*this);
@@ -7062,11 +7189,7 @@ namespace
             return s;
           }
           case Kw::asm_:
-            advance();
-            if (at(P::LParen))
-              skipBalanced();
-            accept(P::Semi);
-            return node<AsmStmt>(start);
+            return parseAsmStatement(start);
           case Kw::namespace_:
           case Kw::using_:
           case Kw::static_assert_:
@@ -7097,16 +7220,7 @@ namespace
         }
       }
       if (atIdent() && (spelling() == "__asm" || spelling() == "__asm__"))
-      {
-        advance();
-        if (at(P::LParen) || at(P::LBrace))
-          skipBalanced();
-        else
-          while (!at(P::Semi) && !at(P::RBrace) && !at(TokenKind::End))
-            advance();
-        accept(P::Semi);
-        return node<AsmStmt>(start);
-      }
+        return parseAsmStatement(start);
       if (atIdent(kwFallthrough) && at(P::Semi, 1))
       {
         noteWord(pos);

@@ -14059,6 +14059,22 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       }
       break;
     }
+    case NodeKind::AsmStmt:
+    {
+      // GCC's asm statement: its strings and its operands' expressions, an output's the lvalue it writes (code
+      // generation's asmStatement)
+      auto* a = static_cast<AsmStmt*>(s);
+      walkExpr(a->templ);
+      for (Span<AsmStmt::Operand> operands : {a->outputs, a->inputs})
+        for (const AsmStmt::Operand& o : operands)
+        {
+          walkExpr(o.constraint);
+          walkExpr(o.expr);
+        }
+      for (LiteralExpr* l : a->clobbers)
+        walkExpr(l);
+      break;
+    }
     default: break;
   }
 }

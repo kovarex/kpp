@@ -1,0 +1,322 @@
+// spec: GCC's asm statement, as clang 19 builds it: its template (C's adjacent literals joined; `%%`, `%=`, the dialects' `{ | }` as AT&T's, `$` itself, `%N`, `%[name]` and a modifier `%k1`, `%b1`, `%c1`), outputs in a register (`=r`, `=a` ... `=d`, `=S`, `=q`, `=&r` early, `=x`, `=t`) and in memory (`=m`, `=g`, `+m`, `+rm`), inputs in a register, in memory and constant (`r`, `m`, `g`, `i`, `n` and x86's ranges I, K, L, e, Z), `+` operands, inputs tied to an output by number and by [name], of another size than it (extended, truncated, a constant converted), bool, pointer, float and double operands, alternatives (`=r,m`), clobbers (registers, cc, memory) and qualifiers (volatile, inline; asm, __asm and __asm__), in free and member functions, a template's instances, a lambda and a C header's inline functions; each prints what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: SDL_cpuinfo.c's CPU_haveCPUID (pushfq and popfq, an `=m` output), cpuid (`=a`, `=S`, `=c`, `=d` from `a`), xgetbv (`.byte 0x0f, 0x01, 0xd0`) and SDL_spinlock.c's and SDL_timer.c's `pause`: kpp's parser skipped every asm statement, and code generation refused it ("codegen does not support the statement kind AsmStmt yet")
+// arch: x86_64 (x86's instructions in the templates)
+extern "C" import "gcc_asm_statements.h";
+extern "C" int printf(const char* format, ...);
+
+// SDL3's, as its SDL_cpuinfo.c has them
+i32 haveCpuid()
+{
+  i32 has = 0;
+  __asm__ (
+"        pushfq                      # Get original EFLAGS             \n"
+"        popq    %%rax                                                 \n"
+"        movq    %%rax,%%rcx                                           \n"
+"        xorl    $0x200000,%%eax     # Flip ID bit in EFLAGS           \n"
+"        pushq   %%rax               # Save new EFLAGS value on stack  \n"
+"        popfq                       # Replace current EFLAGS value    \n"
+"        pushfq                      # Get new EFLAGS                  \n"
+"        popq    %%rax               # Store new EFLAGS in EAX         \n"
+"        xorl    %%ecx,%%eax         # Can not toggle ID bit,          \n"
+"        jz      1f                  # Processor=80486                 \n"
+"        movl    $1,%0               # We have CPUID support           \n"
+"1:                                                                    \n"
+    : "=m" (has)
+    :
+    : "%rax", "%rcx"
+    );
+  return has;
+}
+
+struct Leaf
+{
+  i32 a = 0;
+  i32 b = 0;
+  i32 c = 0;
+  i32 d = 0;
+};
+
+Leaf cpuid(i32 leaf)
+{
+  Leaf r;
+  __asm__ __volatile__("        pushq %%rbx        \n" "        xorq %%rcx,%%rcx   \n" "        cpuid              \n"
+                       "        movq %%rbx, %%rsi  \n" "        popq %%rbx         \n"
+                       : "=a"(r.a), "=S"(r.b), "=c"(r.c), "=d"(r.d) : "a"(leaf));
+  return r;
+}
+
+i32 savedState()
+{
+  if (!(cpuid(1).c & 0x08000000))
+    return 1; // (no xgetbv without the OS's xsave: x87's state, which every one saves)
+  i32 a;
+  __asm__(".byte 0x0f, 0x01, 0xd0" : "=a"(a) : "c"(0) : "%edx");
+  return a & 1;
+}
+
+i32 plus(i32 x, i32 y)
+{
+  __asm__("addl %1, %0" : "+r"(x) : "r"(y));
+  return x;
+}
+
+i32 tied(i32 x, i32 y)
+{
+  i32 z;
+  __asm__("addl %2, %0" : "=r"(z) : "0"(x), "r"(y));
+  return z;
+}
+
+i32 named(i32 x, i32 y)
+{
+  i32 z;
+  asm("leal (%[a],%[b]), %[out]" : [out] "=r"(z) : [a] "r"(x), [b] "r"(y));
+  return z;
+}
+
+i32 tiedByName(i32 x)
+{
+  i32 z;
+  __asm("addl $5, %[v]" : [v] "=r"(z) : "[v]"(x));
+  return z;
+}
+
+i64 low32(i64 x)
+{
+  i64 r;
+  __asm__("movl %k1, %k0" : "=r"(r) : "r"(x));
+  return r;
+}
+
+i32 early(i32 x)
+{
+  i32 r;
+  __asm__("movl $7, %0\n\taddl %1, %0" : "=&r"(r) : "r"(x));
+  return r;
+}
+
+u8 lowByte(u32 x)
+{
+  u8 r;
+  __asm__("movb %b1, %0" : "=q"(r) : "q"(x));
+  return r;
+}
+
+i32 dollars()
+{
+  i32 r;
+  __asm__("movl $%c1, %0" : "=r"(r) : "i"(42));
+  return r;
+}
+
+i32 dialects(i32 x)
+{
+  i32 r;
+  __asm__("mov{l} {%1, %0|%0, %1}" : "=r"(r) : "r"(x));
+  return r;
+}
+
+i32 percent(i32 x)
+{
+  __asm__("addl %%eax, %%eax" : "+a"(x));
+  return x;
+}
+
+// `%=`, a number of its own for each asm statement the output has: two of its labels, one per inlined copy
+i32 uniqueLabels(i32 x)
+{
+  __asm__("cmpl $0, %0\n\tjge .Lpositive%=\n\tnegl %0\n.Lpositive%=:" : "+r"(x) : : "cc");
+  return x;
+}
+
+i32 constants(i32 x)
+{
+  __asm__("shll %1, %0" : "+r"(x) : "I"(3));
+  __asm__("addl %1, %0" : "+r"(x) : "K"(-5));
+  __asm__("andl %1, %0" : "+r"(x) : "L"(0xffff));
+  __asm__("addl %1, %0" : "+r"(x) : "e"(100000));
+  __asm__("addl %1, %0" : "+r"(x) : "Z"(7));
+  __asm__("addl %1, %0" : "+r"(x) : "n"(2 * 3));
+  return x;
+}
+
+i32 fromMemory(i32 m)
+{
+  i32 z;
+  __asm__("movl %1, %0" : "=r"(z) : "m"(m));
+  return z;
+}
+
+i32 general(i32 x)
+{
+  i32 r;
+  __asm__("movl %1, %0" : "=r"(r) : "g"(x));
+  i32 s;
+  __asm__("movl %1, %0" : "=g"(s) : "r"(r + 1));
+  return s;
+}
+
+i32 inMemory(i32 x)
+{
+  __asm__("incl %0" : "+m"(x));
+  __asm__("incl %0" : "+rm"(x));
+  __asm__("incl %0" : "+g"(x));
+  return x;
+}
+
+i32 alternatives(i32 x)
+{
+  i32 r;
+  __asm__("movl %1, %0" : "=r,m"(r) : "r,r"(x));
+  return r;
+}
+
+i32 mixed(i32 x)
+{
+  i32 kept = 10;
+  i64 wide = 1;
+  i32 r;
+  __asm__("movl %3, %0\n\taddl %3, %1\n\taddq $2, %2" : "=r"(r), "+m"(kept), "+r"(wide) : "r"(x));
+  return r + kept + i32(wide);
+}
+
+// an input tied to an output of another size: the smaller extended where the template names it not, a constant
+// converted to the output's type where it names the output
+u8 narrowed(i32 x)
+{
+  u8 c;
+  __asm__("" : "=r"(c) : "0"(x));
+  return c;
+}
+
+i64 widened(i32 x)
+{
+  i64 y;
+  __asm__("# %0" : "=r"(y) : "0"(x));
+  return y;
+}
+
+u8 convertedConstant()
+{
+  u8 c;
+  __asm__("addb $1, %0" : "=r"(c) : "0"(1000));
+  return c;
+}
+
+bool truth(bool b)
+{
+  bool r;
+  __asm__("movb %1, %0\n\txorb $1, %0" : "=q"(r) : "q"(b));
+  return r;
+}
+
+f32 floatSum(f32 a, f32 b)
+{
+  __asm__("addss %1, %0" : "+x"(a) : "x"(b));
+  return a;
+}
+
+f64 doubleRoot(f64 x)
+{
+  f64 r;
+  __asm__("fsqrt" : "=t"(r) : "0"(x));
+  return r;
+}
+
+f64 doubleWidened(f32 x)
+{
+  f64 r;
+  __asm__("" : "=x"(r) : "0"(x));
+  return r;
+}
+
+i32* pointer(i32* p)
+{
+  i32* r;
+  __asm__("leaq 4(%1), %0" : "=r"(r) : "r"(p));
+  return r;
+}
+
+i32 global = 0;
+volatile i32 volatileGlobal = 0;
+
+void globals()
+{
+  __asm__("movl $3, %0" : "=r"(global));
+  __asm__("movl $4, %0" : "=m"(volatileGlobal));
+  __asm__("addl $5, %0" : "+r"(volatileGlobal));
+}
+
+void throughReference(i32& out, i32* elements)
+{
+  __asm__("movl %1, %0" : "=r"(out) : "m"(elements[2]));
+  __asm__("movl $9, %0" : "=r"(*elements));
+}
+
+void barrier()
+{
+  __asm__ __volatile__("" ::: "memory");
+  asm inline volatile("nop");
+  __asm__("nop # $1");
+}
+
+void spin()
+{
+  __asm__ __volatile__("pause\n");
+}
+
+class Counter
+{
+public:
+  i32 next()
+  {
+    __asm__("incl %0" : "+r"(this.count));
+    return this.count;
+  }
+
+  i32 count = 0;
+};
+
+template<class T>
+T doubled(T v)
+{
+  __asm__("add %0, %0" : "+r"(v));
+  return v;
+}
+
+i32 viaLambda(i32 x)
+{
+  i32 r = 0;
+  auto add = [&](i32 y) { __asm__("addl %1, %0" : "+r"(r) : "r"(x + y)); };
+  add(1);
+  add(2);
+  return r;
+}
+
+int main()
+{
+  printf("%d %d %d\n", haveCpuid(), cpuid(0).a > 0, savedState());
+  printf("%d %d %d %d %lld %d %d %d %d\n", plus(2, 3), tied(4, 5), named(6, 7), tiedByName(8), low32(0x1234567887654321),
+         early(10), i32(lowByte(0x1234)), dollars(), dialects(11));
+  printf("%d %d %d %d\n", percent(21), uniqueLabels(-12), uniqueLabels(13), constants(2));
+  printf("%d %d %d %d %d\n", fromMemory(14), general(15), inMemory(16), alternatives(17), mixed(18));
+  printf("%d %lld %d %d %d\n", i32(narrowed(0x1234)), widened(19), i32(convertedConstant()), i32(truth(true)), i32(truth(false)));
+  printf("%g %g %g\n", f64(floatSum(1.5f, 2.25f)), doubleRoot(2.25), doubleWidened(0.5f));
+  i32 elements[4] = {1, 2, 3, 4};
+  printf("%d\n", i32(pointer(elements) == elements + 1));
+  globals();
+  i32 out = 0;
+  throughReference(out, elements);
+  printf("%d %d %d %d\n", global, volatileGlobal, out, elements[0]);
+  barrier();
+  spin();
+  Counter counter;
+  counter.next();
+  printf("%d %d %lld %d\n", counter.next(), doubled(i32(20)), doubled(i64(1) << 40), viaLambda(3));
+  printf("%u ", specRotateLeft8(0x12345678u));
+  i32 count = 5;
+  specCountUp(&count);
+  specCountUp(&count);
+  printf("%d\n", count);
+  return 0;
+}

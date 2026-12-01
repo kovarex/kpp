@@ -1,0 +1,58 @@
+// spec: a GCC asm statement that clang refuses is an error with clang's message: an output's constraint without '=' or '+', or x87's `f` as an output's, an input tied to a `+` output or to one past the outputs, an output that is no object or is const, a memory input that is no object, a clobber that names no register or an operand's register, a `%` in the template that is no escape, an operand number or name the statement has not, an immediate out of its constraint's range, constraints of different numbers of alternatives, and an input tied to a smaller output that the template names; and an `i` input that is no integer constant, which clang leaves to LLVM (refused unless optimization made it one) (gcc_asm_statements)
+// arch: x86_64 (x86's constraints and registers)
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:22: error: invalid output constraint 'r' in asm
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:23: error: invalid input constraint '0' in asm
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:24: error: invalid input constraint '1' in asm
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:25: error: invalid lvalue in asm output
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:26: error: invalid lvalue in asm output
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:27: error: invalid lvalue in asm input for constraint 'm'
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:28: error: unknown register name 'foo' in asm
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:29: error: asm-specifier for input or output variable conflicts with asm clobber list
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:30: error: invalid % escape in inline assembly string
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:31: error: invalid operand number in inline asm string
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:32: error: unknown symbolic operand name in inline asm string
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:33: error: value '40' out of range for constraint 'I'
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:34: error: asm constraint has an unexpected number of alternatives: 2 vs 1
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:35: error: unsupported inline asm: input with type 'int32' matching output with type 'uint8'
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:36: error: an asm input of constraint 'i' is an integer constant: the instruction holds it
+// error: gcc_asm_statement_clang_refuses_is_error.kpp:37: error: invalid output constraint '=f' in asm
+i32 global = 0;
+const i32 fixed = 1;
+
+void outputWithoutEquals(i32 x) { __asm__("" : "r"(x)); }
+void inputTiedToReadWrite(i32 x) { __asm__("" : "+r"(x) : "0"(x)); }
+void inputTiedPastOutputs(i32 x) { __asm__("" : "=r"(x) : "1"(x)); }
+void outputOfLiteral() { __asm__("" : "=r"(3)); }
+void outputOfConst() { __asm__("" : "=r"(fixed)); }
+void memoryInputOfValue(i32 x) { __asm__("" : : "m"(x + 1)); }
+void unknownClobber() { __asm__("" : : : "foo"); }
+void clobberOfOperand(i32 x) { __asm__("" : "=a"(x) : : "eax"); }
+void badEscape(i32 x) { __asm__("nop %|" : "+r"(x)); }
+void badOperand(i32 x) { __asm__("nop %2" : "+r"(x)); }
+void badName(i32 x) { __asm__("nop %[nope]" : "+r"(x)); }
+void outOfRange(i32 x) { __asm__("" : "=r"(x) : "I"(40)); }
+void alternativesDiffer(i32 x) { __asm__("" : "=r,m"(x) : "r"(1)); }
+void tiedMentioned(i32 x) { u8 c; __asm__("%0 %1" : "=r"(c) : "0"(x)); global = c; }
+void notConstant(i32 x) { __asm__("" : "=r"(x) : "i"(x)); }
+void x87Output(i32 x) { __asm__("" : "=f"(x)); }
+
+int main()
+{
+  outputWithoutEquals(1);
+  inputTiedToReadWrite(1);
+  inputTiedPastOutputs(1);
+  outputOfLiteral();
+  outputOfConst();
+  memoryInputOfValue(1);
+  unknownClobber();
+  clobberOfOperand(1);
+  badEscape(1);
+  badOperand(1);
+  badName(1);
+  outOfRange(1);
+  alternativesDiffer(1);
+  tiedMentioned(1);
+  notConstant(1);
+  x87Output(1);
+  return 0;
+}

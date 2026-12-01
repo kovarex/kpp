@@ -134,6 +134,7 @@ namespace codegen
 #include "Exceptions.hpp"
 #include "ItaniumExceptions.hpp"
 #include "Statements.hpp"
+#include "InlineAsm.hpp"
 #include "TypedUnions.hpp"
 #include "ControlFlow.hpp"
 #include "FunctionDefinitions.hpp"

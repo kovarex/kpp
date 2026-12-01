@@ -1,0 +1,49 @@
+// spec: a compile server's builds of a function holding GCC's asm statement, after an edit above it that moves its tokens (a comment line added, the function above edited) and after its template and a constraint are edited, are what a build from scratch gives: code generation reads the statement's strings from their tokens, which an edit moves, and the server's graft of a kept body moves them with its other literals (interop/gcc_asm_statements)
+// arch: x86_64 (x86's instruction in the template)
+//--- step: the program
+i32 other() { return 1; }
+
+i32 added(i32 x)
+{
+  __asm__("addl $5, %0" : "+r"(x));
+  return x;
+}
+
+int main()
+{
+  std::println(added(2), " ", other());
+  return 0;
+}
+// expect: 7 1
+//--- step: a comment line added above, and the function above edited
+// a line that moves what follows
+i32 other() { return 2; }
+
+i32 added(i32 x)
+{
+  __asm__("addl $5, %0" : "+r"(x));
+  return x;
+}
+
+int main()
+{
+  std::println(added(2), " ", other());
+  return 0;
+}
+// expect: 7 2
+//--- step: the template and a constraint edited
+// a line that moves what follows
+i32 other() { return 2; }
+
+i32 added(i32 x)
+{
+  __asm__("addl $9, %0" : "+rm"(x));
+  return x;
+}
+
+int main()
+{
+  std::println(added(2), " ", other());
+  return 0;
+}
+// expect: 11 2

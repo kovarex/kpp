@@ -57,6 +57,24 @@ struct LabelStmt : Stmt { uint32_t label; };
 // (codegen's tryBody) and whose handlers end in a rethrow (the parser's).
 struct TryStmt : Stmt { struct Handler { Decl* param; Stmt* body; }; Stmt* body; Span<Handler> handlers; bool constructorTry = false; };
 struct EmptyStmt : Stmt {};
-struct AsmStmt : Stmt {};
+// GCC's asm statement (2026-12-01, SDL3's cpuid, xgetbv and pause): `asm volatile ("template" : outputs : inputs :
+// clobbers)` after asm, __asm or __asm__, gnu, with its template (a string literal, the adjacent ones joined as C joins
+// them), its operands, each `[name] "constraint" (expression)` (name UINT32_MAX for none), and its clobbers; basic for one
+// without a colon, whose template names no operands (GCC's basic asm). Code generation builds it as clang does
+// (asmStatement). Not gnu: MSVC's `__asm { ... }` or `__asm mov eax, 1`, which the parser skips and code generation refuses.
+struct LiteralExpr;
+struct AsmStmt : Stmt
+{
+  struct Operand
+  {
+    uint32_t name = UINT32_MAX;
+    LiteralExpr* constraint = nullptr;
+    Expr* expr = nullptr;
+  };
+  LiteralExpr* templ = nullptr;
+  Span<Operand> outputs, inputs;
+  Span<LiteralExpr*> clobbers;
+  bool gnu = false, basic = false, isVolatile = false, isGoto = false;
+};
 struct ErrorStmt : Stmt { uint32_t endToken; };
 struct MacroStmt : Stmt { uint32_t name; };

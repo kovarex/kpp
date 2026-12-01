@@ -254,6 +254,21 @@ namespace
           }
           break;
         }
+        case NodeKind::AsmStmt:
+        {
+          // (its strings too: code generation reads their tokens, which a compile server's edit moves)
+          auto* c = static_cast<AsmStmt*>(s);
+          expr(c->templ);
+          for (Span<AsmStmt::Operand> operands : {c->outputs, c->inputs})
+            for (const AsmStmt::Operand& o : operands)
+            {
+              expr(o.constraint);
+              expr(o.expr);
+            }
+          for (LiteralExpr* l : c->clobbers)
+            expr(l);
+          break;
+        }
         default: break;
       }
     }

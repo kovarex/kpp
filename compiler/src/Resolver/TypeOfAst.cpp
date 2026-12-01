@@ -3146,6 +3146,11 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       break;
     case NodeKind::ReturnStmt: visit(static_cast<ReturnStmt*>(n)->value); break;
     case NodeKind::AssertStmt: visit(static_cast<AssertStmt*>(n)->cond); break;
+    case NodeKind::AsmStmt: // (what its operands write and read)
+      for (Span<AsmStmt::Operand> operands : {static_cast<AsmStmt*>(n)->outputs, static_cast<AsmStmt*>(n)->inputs})
+        for (const AsmStmt::Operand& o : operands)
+          visit(o.expr);
+      break;
     case NodeKind::TryStmt:
     {
       auto* t = static_cast<TryStmt*>(n);

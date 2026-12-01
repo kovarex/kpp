@@ -2273,8 +2273,10 @@ declared per platform:
   InterruptibleStdioStream's read with fgets) are source edits of the Windows branches, so Linux keeps
   its own code. The game's Linux code that assumed what kpp does not have: a path is wide text on
   every platform (its Path widens UTF-8 as on Windows), the last write time comes from stat, no C++
-  ABI names (demangle and the current exception's type), no inline assembly (zstd's cpuid), no long
-  double functions (trio's powl, a test's nexttoward as nextafter).
+  ABI names (demangle and the current exception's type), no inline assembly (zstd's cpuid: GCC's asm
+  statement is built since 2026-12-01, and zstd's source edit keeps x86's asm out until zstd is
+  converted for arm64 too, merged by config::arch), no long double functions (trio's powl, a test's
+  nexttoward as nextafter).
 - FreeBSD is converted too (`--convert-platform freebsd`): with the game's Linux code (its defines,
   LINUX among them: FreeBSD runs the POSIX code the game has for Linux) and clang's
   x86_64-unknown-freebsd14.3 predefines (freebsd-predefines.txt). Linux's and FreeBSD's conversions
@@ -6267,8 +6269,9 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   `32` and `64`, `__builtin_expect`, `__builtin_prefetch` and `__builtin_alloca`; the code generator
   emits each as clang does, beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
   `__get_cpuid` and `__get_cpuid_count`, inline functions whose bodies are inline asm (which codegen
-  refuses), are its cpuid instruction, as MSVC's `__cpuid` is: the game's SystemUtil on Linux. Specs
-  interop/c_gcc_builtins and interop/c_cpuid_header.
+  refused then, and builds since 2026-12-01: "GCC's asm statement" below), are its cpuid instruction, as
+  MSVC's `__cpuid` is: the game's SystemUtil on Linux; kpp's C++ back end writes that instruction and
+  no asm statement of a program's. Specs interop/c_gcc_builtins and interop/c_cpuid_header.
 - **GCC's atomic and memory builtins (2026-12-01, SDL3 on Linux):** SDL3's SDL_atomic.c and
   SDL_spinlock.c call GCC's `__sync_` and `__atomic_` builtins (`__sync_bool_compare_and_swap`,
   `__atomic_load_n`, ...), which clang declares itself, generic over the integer or pointer their
@@ -6301,6 +6304,36 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   call compiler-rt's __muloti4, which GCC's runtime has not. The fixed forms (`__builtin_sadd_overflow`
   and their kin) stay undeclared. Specs interop/gcc_overflow_builtins (each prints what clang 19
   builds of the same code prints, at -O0 and -O2) and interop/gcc_overflow_builtin_of_no_integer_is_error.
+- **GCC's asm statement (2026-12-01, SDL3 on Linux):** SDL_cpuinfo.c reads the processor with GCC's
+  asm statements (`pushfq` and `popfq` around the ID bit into an `=m` output, `cpuid` into `=a`, `=S`,
+  `=c` and `=d`, xgetbv as `.byte 0x0f, 0x01, 0xd0`), and SDL_spinlock.c and SDL_timer.c pause with
+  one; the parser skipped every asm statement and code generation refused it. Now the parser reads
+  GCC's form after asm, __asm or __asm__: the qualifiers volatile, inline and goto, then in
+  parentheses the template and after colons the outputs, inputs, clobbers and an asm goto's labels,
+  each operand `[name] "constraint" (expression)`; a string of it is string literals alone (adjacent
+  ones joined, as C joins them). The code generator builds it as clang 19 does (asmStatement), on
+  x86-64 and on arm64: one call of LLVM's inline asm, with clang's template (`%N`, `%[name]` and a
+  modifier's `%k1` as `$N`, `${1:k}`; `%%`, `%{`, `%}` and `%=`; `$` doubled; on x86-64 the dialects'
+  `{ | }`), clang's constraints (simplified as SimplifyConstraint does, x86's a to D as `{ax}` to
+  `{di}`, an output that allows memory by its address, a `+` output an input tied to it), the
+  clobbers (each register checked against the target's names, none an operand's register) after the
+  target's own (x86-64's `~{dirflag},~{fpsr},~{flags}`), and clang's attributes (a side effect where
+  the statement is volatile or has no outputs, else memory(none) or memory(read) by what it reads);
+  the register outputs stored after it, an input tied to an output of another size extended or the
+  result truncated, and an integer constant input in its type. What clang refuses is an error with
+  clang's message (an invalid constraint or lvalue, an unknown register, a template's bad `%`, an
+  immediate out of range, an input tied to a smaller output the template names); an `i` or `n` input
+  that is no integer constant is an error too, which clang leaves to LLVM (refused unless
+  optimization made it one). What clang builds and kpp does not yet is "codegen does not support ...
+  yet": asm goto, MSVC's `__asm` (which the parser skips), x86's flag outputs and its k, Y, W, s, C and
+  G, arm64's z, U, Y, Z and S, the constraints E, F, p, V, < and >, a class or a bit-field in a
+  register, an input tied to an output in memory, a float tied to an integer, the clobber "unwind".
+  A template is an IR string with `@`, `%` and `!` written as `\XX`, as the module's text is scanned
+  for globals', types' and metadata's names. kpp's C++ back end writes no asm statement of a
+  program's (a known failure of the snippet there). Specs interop/gcc_asm_statements (each prints
+  what clang 19 builds of the same code prints, at -O0 and -O2; its 51 asm calls are clang's IR, and
+  arm64's forms were compared the same way), interop/gcc_asm_statement_clang_refuses_is_error,
+  interop/gcc_asm_statement_forms_are_not_supported_yet and interop/gcc_asm_statement_malformed_is_error.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on

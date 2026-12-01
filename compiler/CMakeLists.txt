@@ -60,6 +60,7 @@ add_executable(kpp
   src/Codegen/Expressions.cpp
   src/Codegen/FunctionDefinitions.cpp
   src/Codegen/Functions.cpp
+  src/Codegen/InlineAsm.cpp
   src/Codegen/ItaniumExceptions.cpp
   src/Codegen/Lambdas.cpp
   src/Codegen/Layout.cpp

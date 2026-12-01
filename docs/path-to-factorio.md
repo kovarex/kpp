@@ -3000,6 +3000,20 @@ rules come as the libraries need them; ogg needed three:
   through a C header's inline functions as SDL3's and in kpp code; the previous kpp: "'__builtin_add_overflow' is not
   declared") and `interop/gcc_overflow_builtin_of_no_integer_is_error`. Code generation's errors went from 36 to 34,
   none new.
+- GCC's asm statement (2026-12-01, 8 of SDL3's 34 code generation errors): SDL_cpuinfo.c reads the processor with
+  inline asm (CPU_haveCPUID's `pushfq` and `popfq` around the ID bit into an `=m` output, its cpuid macro's `cpuid`
+  into `=a`, `=S`, `=c` and `=d` around a saved rbx, xgetbv as `.byte 0x0f, 0x01, 0xd0`), and SDL_spinlock.c's and
+  SDL_timer.c's spin loops pause with `__asm__ __volatile__("pause\n")`. kpp's parser skipped every asm statement,
+  and code generation refused it ("codegen does not support the statement kind AsmStmt yet"). Now the parser reads
+  GCC's asm statement and the code generator builds it as clang 19 does: LLVM's inline asm with clang's template,
+  constraints, clobbers and attributes, its register outputs stored after it (design.md, "GCC's asm statement").
+  What clang refuses is an error with clang's message, and what kpp does not build yet (asm goto, MSVC's `__asm`, x86's
+  flag outputs, a class in a register, ...) an error until it is. The parser's recovery after a malformed one no
+  longer skips the statement after it. Tests: spec `interop/gcc_asm_statements` (each prints what the same code built
+  by clang 19 prints, at -O0 and -O2; its 51 asm calls are clang's IR; the previous kpp: "codegen does not support the
+  statement kind AsmStmt yet"), `interop/gcc_asm_statement_clang_refuses_is_error`,
+  `interop/gcc_asm_statement_forms_are_not_supported_yet` and `interop/gcc_asm_statement_malformed_is_error`. Code
+  generation's errors went from 34 to 26, none new.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
