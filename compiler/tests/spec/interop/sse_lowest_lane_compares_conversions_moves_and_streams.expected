@@ -1,0 +1,49 @@
+cmpeq_ss 0 0 ffffffff 0, 5 6 7
+cmplt_ss ffffffff 0 0 0, 5 6 7
+cmple_ss ffffffff 0 ffffffff 0, 5 6 7
+cmpgt_ss 0 ffffffff 0 0, 5 6 7
+cmpge_ss 0 ffffffff ffffffff 0, 5 6 7
+cmpneq_ss ffffffff ffffffff 0 ffffffff, 5 6 7
+cmpnlt_ss 0 ffffffff ffffffff ffffffff, 5 6 7
+cmpnle_ss 0 ffffffff 0 ffffffff, 5 6 7
+cmpngt_ss ffffffff 0 ffffffff ffffffff, 5 6 7
+cmpnge_ss ffffffff 0 0 ffffffff, 5 6 7
+cmpord_ss ffffffff ffffffff ffffffff 0, 5 6 7
+cmpunord_ss 0 0 0 ffffffff, 5 6 7
+cmpeq_sd 0 0 ffffffffffffffff 0, 5
+cmplt_sd ffffffffffffffff 0 0 0, 5
+cmple_sd ffffffffffffffff 0 ffffffffffffffff 0, 5
+cmpgt_sd 0 ffffffffffffffff 0 0, 5
+cmpge_sd 0 ffffffffffffffff ffffffffffffffff 0, 5
+cmpneq_sd ffffffffffffffff ffffffffffffffff 0 ffffffffffffffff, 5
+cmpnlt_sd 0 ffffffffffffffff ffffffffffffffff ffffffffffffffff, 5
+cmpnle_sd 0 ffffffffffffffff 0 ffffffffffffffff, 5
+cmpngt_sd ffffffffffffffff 0 ffffffffffffffff ffffffffffffffff, 5
+cmpnge_sd ffffffffffffffff 0 0 ffffffffffffffff, 5
+cmpord_sd ffffffffffffffff ffffffffffffffff ffffffffffffffff 0, 5
+cmpunord_sd 0 0 0 ffffffffffffffff, 5
+cmpnlt_ps 0 ffffffff ffffffff ffffffff
+cmpnle_ps 0 ffffffff 0 ffffffff
+cmpngt_ps ffffffff 0 ffffffff ffffffff
+cmpnge_ps ffffffff 0 0 ffffffff
+cmpord_ps ffffffff ffffffff ffffffff 0
+cmpunord_ps 0 0 0 ffffffff
+cmpnlt_pd 0 ffffffffffffffff ffffffffffffffff ffffffffffffffff
+cmpnle_pd 0 ffffffffffffffff 0 ffffffffffffffff
+cmpngt_pd ffffffffffffffff 0 ffffffffffffffff ffffffffffffffff
+cmpnge_pd ffffffffffffffff 0 0 ffffffffffffffff
+cmpord_pd ffffffffffffffff ffffffffffffffff ffffffffffffffff 0
+cmpunord_pd 0 0 0 ffffffffffffffff
+cvtsi32_ss -3 8 7 6
+cvt_si2ss 16777216 8 7 6
+cvtsi64_ss 1099511758848 8 7 6
+cvtsi32_sd -2147483648 8
+cvtsi64_sd 9007199254740992 8
+cvtss_sd 0.10000000149011612 8
+cvtsd_ss 0.10000000149011612 8 7 6
+cvtsd_ss 1e300 inf 8 7 6
+move_ss 5 2 3 4
+move_sd 3 2
+movehl_ps 7 8 3 4
+movelh_ps 1 2 5 6
+stream 5 6 7 8 3 4 10 11 12 13 14 15

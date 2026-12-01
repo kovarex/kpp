@@ -939,7 +939,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return sseResult(lowLane(vt, sseScalar(c->args[0], laneScalar(vt), c)), vt, c);
   }
   if (name == "_mm_setr_ps" || name == "_mm_setr_pd" || name == "_mm_setr_epi32" || name == "_mm_setr_epi16" || name == "_mm_setr_epi8" ||
-      name == "_mm_set_epi16" || name == "_mm_set_epi8")
+      name == "_mm_set_epi16" || name == "_mm_set_epi8" || name == "_mm_set_epi64x")
   {
     const Ty* vt = name == "_mm_setr_ps" ? v4f : name == "_mm_setr_pd" ? v2d : lanes;
     need(vt->count);
@@ -1011,6 +1011,112 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string intrinsic = "llvm.x86.sse." + name.substr(4, name.size() - 7) + ".ss";
     std::string i = sseIntrinsic(intrinsic, ll(v4f), ll(v4f));
     return sseResult(sseCall(i, ll(v4f), ll(v4f) + " " + arg(0, v4f)), v4f, c);
+  }
+
+  // --- compares of the lowest lane, the other lanes the first operand's, and the packed ones that negate a compare
+  // or ask for order (the packed eq, lt, le, gt, ge and neq are sseBuiltin's): all ones where true, a NaN false to an
+  // ordered compare and true to a negated or unordered one (_mm_cmpngt_ss(a, b) is !(a > b), fcmp ule) ---
+  if (name.starts_with("_mm_cmp") && (suffix == "ss" || suffix == "sd" || suffix == "ps" || suffix == "pd"))
+  {
+    static const std::pair<std::string_view, const char*> predicates[] = {
+      {"eq", "oeq"},  {"lt", "olt"},  {"le", "ole"},  {"gt", "ogt"},  {"ge", "oge"},  {"neq", "une"},
+      {"nlt", "uge"}, {"nle", "ugt"}, {"ngt", "ule"}, {"nge", "ult"}, {"ord", "ord"}, {"unord", "uno"}};
+    std::string_view kind = std::string_view(name).substr(7, name.size() - 10); // (_mm_cmp, _ss)
+    const char* predicate = nullptr;
+    for (auto [known, p] : predicates)
+      if (kind == known)
+        predicate = p;
+    if (predicate)
+    {
+      need(2);
+      bool single = suffix == "ss" || suffix == "ps";
+      const Ty* vt = single ? v4f : v2d;
+      std::string a = arg(0, vt), b = arg(1, vt), cmp = newTemp(), mask = newTemp(), r = newTemp();
+      if (suffix == "ss" || suffix == "sd")
+      {
+        std::string x = extract(vt, a, 0), y = extract(vt, b, 0), lane = newTemp(), iN = single ? "i32" : "i64";
+        fn += "  " + cmp + " = fcmp " + predicate + " " + ll(laneScalar(vt)) + " " + x + ", " + y + "\n";
+        fn += "  " + mask + " = sext i1 " + cmp + " to " + iN + "\n";
+        fn += "  " + lane + " = bitcast " + iN + " " + mask + " to " + ll(laneScalar(vt)) + "\n";
+        fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + lane + ", i32 0\n";
+        return sseResult(r, vt, c);
+      }
+      const Ty* masks = single ? v4i : v2i64;
+      fn += "  " + cmp + " = fcmp " + predicate + " " + ll(vt) + " " + a + ", " + b + "\n";
+      fn += "  " + mask + " = sext <" + std::to_string(vt->count) + " x i1> " + cmp + " to " + ll(masks) + "\n";
+      fn += "  " + r + " = bitcast " + ll(masks) + " " + mask + " to " + ll(vt) + "\n";
+      return sseResult(r, vt, c);
+    }
+  }
+
+  // --- an integer, or a value of the other precision, converted into the lowest lane, the others the first operand's:
+  // rounded to nearest even as the instructions are in the default rounding mode (sitofp, as clang's `__a[0] = __b`),
+  // _mm_cvtsd_ss by the current one (the instruction's intrinsic, as clang's) ---
+  if (name == "_mm_cvtsi32_ss" || name == "_mm_cvt_si2ss" || name == "_mm_cvtsi64_ss" || name == "_mm_cvtsi64x_ss" ||
+      name == "_mm_cvtsi32_sd" || name == "_mm_cvtsi64_sd" || name == "_mm_cvtsi64x_sd")
+  {
+    need(2);
+    const Ty* vt = name.ends_with("ss") ? v4f : v2d; // (_mm_cvt_si2ss)
+    bool wide = name.find("64") != std::string::npos;
+    std::string a = arg(0, vt), i = sseScalar(c->args[1], types.intType(wide ? 64 : 32), c), f = newTemp(), r = newTemp();
+    fn += "  " + f + " = sitofp " + (wide ? "i64 " : "i32 ") + i + " to " + ll(laneScalar(vt)) + "\n";
+    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + f + ", i32 0\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_cvtss_sd")
+  {
+    need(2);
+    std::string a = arg(0, v2d), x = extract(v4f, arg(1, v4f), 0), f = newTemp(), r = newTemp();
+    fn += "  " + f + " = fpext float " + x + " to double\n";
+    fn += "  " + r + " = insertelement " + ll(v2d) + " " + a + ", double " + f + ", i32 0\n";
+    return sseResult(r, v2d, c);
+  }
+  if (name == "_mm_cvtsd_ss")
+  {
+    need(2);
+    std::string a = arg(0, v4f), b = arg(1, v2d);
+    std::string i = sseIntrinsic("llvm.x86.sse2.cvtsd2ss", ll(v4f), ll(v4f) + ", " + ll(v2d));
+    return sseResult(sseCall(i, ll(v4f), ll(v4f) + " " + a + ", " + ll(v2d) + " " + b), v4f, c);
+  }
+
+  // --- the lowest lane or a half of one vector into another (clang's shuffles) ---
+  if (name == "_mm_move_ss" || name == "_mm_move_sd" || name == "_mm_movehl_ps" || name == "_mm_movelh_ps")
+  {
+    need(2);
+    const Ty* vt = name == "_mm_move_sd" ? v2d : v4f;
+    const char* lanes = name == "_mm_move_ss"     ? "<4 x i32> <i32 4, i32 1, i32 2, i32 3>" // (b0, a1, a2, a3)
+                        : name == "_mm_move_sd"   ? "<2 x i32> <i32 2, i32 1>"               // (b0, a1)
+                        : name == "_mm_movehl_ps" ? "<4 x i32> <i32 6, i32 7, i32 2, i32 3>" // (b2, b3, a2, a3)
+                                                  : "<4 x i32> <i32 0, i32 1, i32 4, i32 5>"; // (a0, a1, b0, b1)
+    std::string a = arg(0, vt), b = arg(1, vt), r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + lanes + "\n";
+    return sseResult(r, vt, c);
+  }
+
+  // --- stores past the caches, nontemporal as clang's __builtin_nontemporal_store and movnti make them, and the
+  // fences that order them, and pause ---
+  if (name == "_mm_stream_ps" || name == "_mm_stream_pd" || name == "_mm_stream_si128" || name == "_mm_stream_si32" ||
+      name == "_mm_stream_si64")
+  {
+    need(2);
+    std::string p = rvalue(c->args[0]).text;
+    if (suffix == "si32" || suffix == "si64")
+    {
+      int bits = suffix == "si32" ? 32 : 64;
+      std::string v = sseScalar(c->args[1], types.intType(bits), c);
+      fn += "  store i" + std::to_string(bits) + " " + v + ", ptr " + p + ", align 1, !nontemporal !{i32 1}\n";
+      return Value{"", types.voidType(), false};
+    }
+    const Ty* vt = suffix == "ps" ? v4f : suffix == "pd" ? v2d : v4i;
+    std::string v = arg(1, vt);
+    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + ", align 16, !nontemporal !{i32 1}\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_sfence" || name == "_mm_lfence" || name == "_mm_mfence" || name == "_mm_pause")
+  {
+    std::string intrinsic = name == "_mm_sfence" ? "llvm.x86.sse.sfence" : "llvm.x86.sse2." + name.substr(4);
+    fn += "  call void " + sseIntrinsic(intrinsic, "void", "") + "()\n";
+    return Value{"", types.voidType(), false};
   }
 
   // --- the control register and cache hints ---

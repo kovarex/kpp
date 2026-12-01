@@ -2946,6 +2946,20 @@ rules come as the libraries need them; ogg needed three:
   conversions are unchanged; SDL3's changes in 13 places, and code generation's errors went from 55 to 51 (Xlib's
   XrmGetResource, which SDL3 calls through a pointer its X11_SYM macro declares, stays: the conversion does not see
   the declaration a macro writes).
+- SSE operations that clang's headers build from its builtins (2026-12-01, 5 of SDL3's 51 code generation errors): the
+  code generator builds each SSE operation by its name, and one it does not build is the C import's body of clang's
+  inline function, which it cannot compile where that is a builtin of clang's: SDL3's audio converters'
+  `_mm_cmpge_ss` (`__builtin_shufflevector`) and `_mm_cvt_si2ss` (`__a[0] = __b`), its resampler's `_mm_movehl_ps`
+  and `_mm_movelh_ps` and its blitter's `_mm_stream_ps` (`__builtin_nontemporal_store`) were "a call that did not
+  resolve yet" and "indexing a non-pointer". The code generator builds them with their kin: the compares of the
+  lowest lane (`_ss`, `_sd`; the other lanes the first operand's) and the packed ones that negate a compare or ask
+  for order, the conversions into the lowest lane, `_mm_move_ss` and `_mm_move_sd`, the streaming stores of a vector
+  or an integer (nontemporal, as clang's), the fences and `_mm_pause`, and `_mm_set_epi64x`. Test: spec
+  `interop/sse_lowest_lane_compares_conversions_moves_and_streams` (each prints what the same code built by clang 19
+  prints, at -O0 and -O2; the previous kpp: "a call that did not resolve yet"). Code generation's errors went from 51
+  to 46, none new. SDL3's SSE3, SSSE3 and AVX2 functions (`_mm_hadd_ps`, `_mm_shuffle_epi8`, `_mm_maddubs_epi16`,
+  `_mm256_*`) wait for the functions' target attributes: LLVM selects those instructions only in a function whose
+  features have them.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
