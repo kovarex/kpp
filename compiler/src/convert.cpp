@@ -61,18 +61,79 @@ namespace
 #include "Converter/AlignContinuations.inl"
 #include "Converter/FileConverter.hpp"
 
-  std::string relativeTo(const std::filesystem::path& p, const std::vector<std::filesystem::path>& roots)
+  // The conversion's roots and the names their files are keyed below (relativeTo: a file's key, by which its overrides
+  // are found and below which it is written): a root's directory's name (a file given alone: the directory it is in),
+  // and the names of the directories above it, as far as they tell it from another root's directory of that name.
+  // SDL3's config names the files of its Linux build, in src/audio/dummy/ and src/video/dummy/, src/gpu/vulkan/ and
+  // src/render/vulkan/, ...: keyed `dummy/...` and `vulkan/...`, the files of each name's directories were written into
+  // one of them, and a file of one name in two of them would have been one file. A root inside a directory given
+  // before it names nothing: its files are keyed below that directory (re2's re2/bitstate.cc, after libraries/re2).
+  struct ConvertRoots
+  {
+    std::vector<std::filesystem::path> paths;       // absolute and normal
+    std::vector<std::filesystem::path> directories; // paths[i]'s directory (a file given alone: the one it is in)
+    std::vector<std::string> names;                 // the start of the keys of paths[i]'s files: `dummy`, `audio/dummy`
+    std::vector<bool> naming;                       // paths[i] is inside no directory given before it
+  };
+
+  ConvertRoots convertRoots(const std::vector<std::filesystem::path>& given)
+  {
+    ConvertRoots roots;
+    std::error_code ec;
+    std::vector<std::vector<std::string>> above; // (directories[i]'s names, its own first)
+    for (const auto& root : given)
+    {
+      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
+      bool directory = std::filesystem::is_directory(r, ec);
+      bool naming = true;
+      for (size_t k = 0; k < roots.paths.size(); ++k)
+        if (std::filesystem::path inside = r.lexically_relative(roots.paths[k]);
+            roots.directories[k] == roots.paths[k] && !inside.empty() && inside.native()[0] != '.')
+          naming = false;
+      roots.paths.push_back(r);
+      roots.directories.push_back(directory ? r : r.parent_path());
+      roots.naming.push_back(naming);
+      // (`src\`, which lexically_normal leaves with an empty name: its files keyed by their path below it, as before)
+      roots.names.push_back(roots.directories.back().filename().generic_string());
+      std::vector<std::string> names;
+      for (const auto& name : roots.directories.back().relative_path())
+        if (!name.empty())
+          names.insert(names.begin(), name.generic_string());
+      above.push_back(names);
+    }
+    std::vector<size_t> depth(roots.paths.size(), 1);
+    for (bool longer = true; longer;)
+    {
+      longer = false;
+      std::map<std::string, std::vector<size_t>> byName;
+      for (size_t i = 0; i < roots.paths.size(); ++i)
+        if (roots.naming[i] && !roots.names[i].empty())
+          byName[roots.names[i]].push_back(i);
+      for (const auto& [name, named] : byName)
+        if (std::any_of(named.begin(), named.end(),
+                        [&](size_t i) { return roots.directories[i] != roots.directories[named[0]]; }))
+          for (size_t i : named)
+            if (depth[i] < above[i].size())
+            {
+              roots.names[i] = above[i][depth[i]++] + "/" + roots.names[i];
+              longer = true;
+            }
+    }
+    return roots;
+  }
+
+  std::string relativeTo(const std::filesystem::path& p, const ConvertRoots& roots)
   {
     std::error_code ec;
     std::filesystem::path abs = std::filesystem::absolute(p, ec).lexically_normal();
-    for (const auto& root : roots)
+    for (size_t i = 0; i < roots.paths.size(); ++i)
     {
-      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
+      const std::filesystem::path& r = roots.paths[i];
       if (abs == r && r.has_parent_path())
-        return (r.parent_path().filename() / r.filename()).generic_string(); // a file given alone keeps its directory (Lua/LuaCPPUtilities.hpp)
+        return (std::filesystem::path(roots.names[i]) / r.filename()).generic_string(); // a file given alone keeps its directory
       std::filesystem::path rel = abs.lexically_relative(r);
       if (!rel.empty() && rel.native()[0] != '.')
-        return (r.filename() / rel).generic_string();
+        return (std::filesystem::path(roots.names[i]) / rel).generic_string();
     }
     return abs.filename().generic_string();
   }

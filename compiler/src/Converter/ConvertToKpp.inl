@@ -18,6 +18,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::vector<std::string> scopeFunctions; // and its functions
   };
   std::map<std::string, std::vector<Piece>> outputs; // output path -> header piece(s) then source piece(s)
+  const ConvertRoots rootKeys = convertRoots(roots); // (the names the roots' files are keyed below: relativeTo)
   Counts total;
   // The C headers whose function-like macros the converted code uses (overrides/expand-macros.txt:
   // one path per line, # starts a comment). Those of a line `included PATH` are expanded only in the
@@ -278,11 +279,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     size_t header = SIZE_MAX;
     for (const auto& [key, k] : inputByPath)
-      if (relativeTo(inputs[k].path, roots) == forced)
+      if (relativeTo(inputs[k].path, rootKeys) == forced)
         header = k;
     if (header != SIZE_MAX)
       for (const auto& [key, k] : inputByPath)
-        if (k != header && relativeTo(inputs[k].path, roots).rfind(project, 0) == 0)
+        if (k != header && relativeTo(inputs[k].path, rootKeys).rfind(project, 0) == 0)
           includedInputs[k].insert(includedInputs[k].begin(), header);
   }
   for (const auto& [key, k] : inputByPath)
@@ -346,7 +347,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     size_t header = SIZE_MAX, macros = SIZE_MAX;
     for (const auto& [key, k] : inputByPath)
     {
-      std::string path = relativeTo(inputs[k].path, roots);
+      std::string path = relativeTo(inputs[k].path, rootKeys);
       if (path == user)
         header = k;
       else if (path == provider)
@@ -362,7 +363,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (at != included.end() && std::find(included.begin(), at, macros) == at)
       {
         fprintf(stderr, "convert: %s includes %s without including %s before it, whose macros that header uses (includerMacroHeaders)\n",
-                relativeTo(inputs[k].path, roots).c_str(), user.c_str(), provider.c_str());
+                relativeTo(inputs[k].path, rootKeys).c_str(), user.c_str(), provider.c_str());
         everyIncluder = false;
       }
     }
@@ -390,7 +391,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       const std::filesystem::path& path = inputs[k].path;
       std::string ext = path.extension().string();
-      std::string rel = relativeTo(path, roots);
+      std::string rel = relativeTo(path, rootKeys);
       bool built = !fileForOtherPlatform(rel) && !filesNotBuilt.count((path.parent_path().filename() / path.filename()).generic_string());
       if (((ext == ".cpp" || ext == ".cc" || ext == ".c") && built) || forceIncludedHeaders.count(rel))
         reach(k);
@@ -426,7 +427,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     std::map<std::string, std::string> unknown; // name -> where first
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (inputs[k].c && configuration->impl->results[k] && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (inputs[k].c && configuration->impl->results[k] && reached[k] &&
+          !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
       {
         const Preprocessed& p = *configuration->impl->results[k];
         for (size_t n = 0; n < p.noteNames.size() && n < p.notes.size(); ++n)
@@ -469,7 +471,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // reach, as above.)
   if (configuration)
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path);
+          p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
         for (const auto& [at, line] : p->unread)
         {
           size_t offset = std::min<size_t>(at, inputs[k].text.size());
@@ -494,7 +497,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // build does not find, and Linux's build includes no config-win32.h.)
   if (configuration)
     for (size_t k = 0; k < inputs.size(); ++k)
-      if (const Preprocessed* p = configuration->impl->find(inputs[k].path); p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, roots)))
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path);
+          p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
       {
         for (const auto& [at, message] : p->systemErrors)
         {
@@ -1450,7 +1454,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::set<const ParsedFile*> leftOutFiles;
   for (const ConvertInput& in : inputs)
   {
-    std::string rel = relativeTo(in.path, roots);
+    std::string rel = relativeTo(in.path, rootKeys);
     if (in.parsed && (fileForOtherPlatform(rel) || (inputByPath.count(pathKey(in.path)) && !reached[&in - inputs.data()]) ||
                       filesNotBuilt.count((in.path.parent_path().filename() / in.path.filename()).generic_string())))
       leftOutFiles.insert(in.parsed);
@@ -1472,7 +1476,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // A .c file is converted as the C++ the game compiles it as (Lua's, fbuild.bff's `/TP`).
     if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".cc" && ext != ".inl" && ext != ".c")
       continue;
-    std::string rel = relativeTo(in.path, roots);
+    std::string rel = relativeTo(in.path, rootKeys);
     if (fileForOtherPlatform(rel))
     {
       total.add("files of other platforms left out");
@@ -1661,8 +1665,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                 else if (at->second != macro && from.count(name))
                 {
                   fprintf(stderr, "error: %s: the system macro %s is otherwise in %s and in %s, which include it\n",
-                          relativeTo(in.path, roots).c_str(), name.c_str(), relativeTo(inputs[from[name]].path, roots).c_str(),
-                          relativeTo(inputs[k].path, roots).c_str());
+                          relativeTo(in.path, rootKeys).c_str(), name.c_str(),
+                          relativeTo(inputs[from[name]].path, rootKeys).c_str(),
+                          relativeTo(inputs[k].path, rootKeys).c_str());
                   ++convertErrors;
                   from.erase(name);
                 }
@@ -1713,36 +1718,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // directory given before it has its files keyed below that directory (relativeTo), so it names no
   // path: re2's re2/bitstate.cc, given after libraries/re2 (harness.cmd: the directory for the
   // headers, then the .cc files its sources.txt names), is in a directory named re2 too, and its
-  // path in place of the library's wrote util/util.h as libraries/re2/re2/util/util.kpp.
+  // path in place of the library's wrote util/util.h as libraries/re2/re2/util/util.kpp. A root's name
+  // is as many of its directories' names as tell it from the others' (convertRoots): `audio/dummy`.
+  std::set<std::string> rootNames;
+  for (size_t i = 0; i < rootKeys.paths.size(); ++i)
+    if (rootKeys.naming[i] && !rootKeys.names[i].empty())
+      rootNames.insert(rootKeys.names[i]);
+  // (the root name a key starts with: the longest before one of its slashes, else its first directory's name)
+  auto rootOf = [&](const std::string& key) -> std::string
+  {
+    for (size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0; slash = key.rfind('/', slash - 1))
+      if (rootNames.count(key.substr(0, slash)))
+        return key.substr(0, slash);
+    return key.find('/') == std::string::npos ? std::string() : key.substr(0, key.find('/'));
+  };
   std::map<std::string, std::string> rootPaths;
+  std::filesystem::path base;
   if (!baseDir.empty())
   {
     std::error_code ec;
-    std::filesystem::path base = std::filesystem::absolute(baseDir, ec).lexically_normal();
-    std::vector<std::filesystem::path> directories;
-    for (const auto& root : roots)
-    {
-      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
-      if (std::any_of(directories.begin(), directories.end(), [&](const std::filesystem::path& d) {
-            std::filesystem::path inside = r.lexically_relative(d);
-            return !inside.empty() && inside.native()[0] != '.';
-          }))
-        continue;
-      if (std::filesystem::is_directory(r, ec))
-        directories.push_back(r);
-      else
-        r = r.parent_path();
-      std::filesystem::path rel = r.lexically_relative(base);
-      if (!rel.empty() && rel.native()[0] != '.')
-        rootPaths[r.filename().generic_string()] = rel.generic_string();
-    }
+    base = std::filesystem::absolute(baseDir, ec).lexically_normal();
+    for (size_t i = 0; i < rootKeys.paths.size(); ++i)
+      if (std::filesystem::path rel = rootKeys.directories[i].lexically_relative(base);
+          rootKeys.naming[i] && !rootKeys.names[i].empty() && !rel.empty() && rel.native()[0] != '.')
+        rootPaths[rootKeys.names[i]] = rel.generic_string();
   }
   auto outputKey = [&](const std::string& key) -> std::string
   {
-    size_t slash = key.find('/');
-    if (slash != std::string::npos)
-      if (auto it = rootPaths.find(key.substr(0, slash)); it != rootPaths.end())
-        return it->second + key.substr(slash);
+    std::string root = rootOf(key);
+    if (auto it = rootPaths.find(root); !root.empty() && it != rootPaths.end())
+      return it->second + key.substr(root.size());
     return key;
   };
   // The configured imports' headers (c-headers.txt), beside the library's converted files.
@@ -1766,7 +1771,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const auto& directory : beside)
       if (std::filesystem::is_directory(directory, ec))
       {
-        std::filesystem::path outPath = outDir / outputKey(relativeTo(directory / configured, roots));
+        std::filesystem::path outPath = outDir / outputKey(relativeTo(directory / configured, rootKeys));
         std::filesystem::create_directories(outPath.parent_path(), ec);
         writeConvertedFile(outPath, text);
         total.add("configured imports written (c-headers.txt)");
@@ -1801,7 +1806,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (std::string addedText; entry.is_regular_file(ec) && readFile(entry.path(), addedText))
           noteNamespacesHolding(addedText, holdingNamespaces);
   }
-  auto rootOf = [](const std::string& key) { return key.find('/') == std::string::npos ? std::string() : key.substr(0, key.find('/')); };
   auto noteLibraryText = [&](const std::string& root, const std::string& text)
   {
     LibraryImports& library = libraryImports[root];
@@ -1816,6 +1820,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.header && !b.header; });
     std::filesystem::path outPath = outDir / outputKey(key);
     std::error_code ec;
+    // A key is one file's, with its header's: files of two directories under one key, or a file written elsewhere
+    // than at its path below the base, are an error, not one file of both or a file in another directory.
+    for (const Piece& p : pieces)
+    {
+      std::filesystem::path source = std::filesystem::absolute(p.source, ec).lexically_normal();
+      std::filesystem::path below = source.lexically_relative(base);
+      if (std::filesystem::path first = std::filesystem::absolute(pieces[0].source, ec).lexically_normal();
+          source.parent_path() != first.parent_path())
+      {
+        fprintf(stderr, "error: %s: the conversion of %s and of %s, files of two directories that the roots name alike\n",
+                outputKey(key).c_str(), first.generic_string().c_str(), source.generic_string().c_str());
+        ++convertErrors;
+      }
+      else if (!base.empty() && !below.empty() && below.native()[0] != '.' &&
+               below.replace_extension(".kpp").generic_string() != outputKey(key))
+      {
+        fprintf(stderr, "error: %s: the conversion of %s, written elsewhere than at its path below the base (--convert-base)\n",
+                outputKey(key).c_str(), source.generic_string().c_str());
+        ++convertErrors;
+      }
+    }
     std::filesystem::create_directories(outPath.parent_path(), ec);
     OverrideFile* ov = overrideFor(key);
     // (no line naming the sources: the file reads as the program's own, kovarex 2026-11-04;
