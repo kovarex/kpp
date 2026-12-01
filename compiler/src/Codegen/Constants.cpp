@@ -2036,7 +2036,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   for (const Shared::Definition* d : definitions)
     size += d->text.size();
   std::string out;
-  out.reserve(size);
+  out.reserve(size + debugMetadataRoom(sh, size));
   out += prefix;
   out += types;
   out += decls;
