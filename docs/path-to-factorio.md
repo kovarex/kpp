@@ -2617,6 +2617,20 @@ rules come as the libraries need them; ogg needed three:
   the previous converter's conversion does not build, "expected ')' in declarator"). SDL3's kpp check went from 1,827
   errors to 1,762 (599 after the game's unused-name pass, from 664). The 16 C libraries', sdl-mixer's, curl's and the
   C++ libraries' conversions are byte-identical.
+- A macro whose replacement names it, met inside another macro's expansion: an object-like one, or a function-like one
+  without arguments (2026-12-01): a silent wrong answer that the rescan of 3fce83414 left. The rescan marks such a name
+  where it meets it, so that no later pass replaces it, but a pass that changed nothing else gave back its input,
+  without the marks it had made: the rescan of an object-like macro's replacement is such a pass, and the outer rescan
+  replaced the name again in each of its passes, to the 16th. `#define level (level + 1)` in `#define addLevel(a) ((a) +
+  level)` made addLevel(0) `(0) + level` with sixteen `+ 1`s, a program that computes something else, and SDL3's
+  hidapi (linux/hid.c) wrote libudev's udev_list_entry_foreach, whose call of udev_list_entry_get_next
+  SDL_hidapi_linux.h makes `udev_ctx->udev_list_entry_get_next`, with `udev_ctx->` sixteen times. A pass's text is kept
+  now, also when it only marked a name or renamed a static. Test: cppinput
+  `c_object_macro_naming_itself_in_an_expansion.c` (an object-like macro, a function-like one without arguments and a
+  member access, each in another macro's expansion; the previous converter's conversion does not build, "Symbols has no
+  member 'ctx'", and computes addLevel(0) as level + 16). The 16 C libraries', sdl-mixer's, curl's and the C++
+  libraries' conversions are byte-identical, and so is SDL3's with its trial config; with hidapi's linux/hid.c in the
+  conversion too, that loop is the one line that changes (SDL3's kpp check: 1,548 errors, from 1,549).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

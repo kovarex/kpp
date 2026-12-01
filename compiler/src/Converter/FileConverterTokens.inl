@@ -1133,9 +1133,13 @@
           }
           next += result[i++];
         }
+        // (the pass's text, also where it only marked or renamed: the last pass's marks are what keeps a name C replaces no
+        // more as it is, in an outer rescan too; until 2026-12-01 a pass that changed nothing else gave back its input
+        // unmarked, and an object macro naming itself inside another's expansion, `#define level (level + 1)`, was
+        // replaced again in each outer pass, to the 16th)
+        result = std::move(next);
         if (!changed)
           break;
-        result = std::move(next);
       }
       return result;
     }
