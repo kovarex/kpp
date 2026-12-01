@@ -2685,6 +2685,31 @@ rules come as the libraries need them; ogg needed three:
   cppinput case `c_void_pointer_given_to_a_pointer_to_an_unnamed_struct.c` (calloc's result and a function's void*,
   through `.` and `->`, a pointer to a const one too; the previous converter's conversion does not build). The other
   conversions are byte-identical.
+- A system header's macros of type words and qualifiers (2026-12-01, 86 of SDL3's kpp check's errors): X11's Xlib.h
+  has `#define Bool int` and `#define Status int`, its Xfuncproto.h `#define _Xconst const`, and SDL3's X11 code names
+  them in its declarations (`static Bool isMapNotify(...)`, `Status status = 0;`) and in the arguments of its
+  SDL_X11_SYM, which declares each Xlib function it loads (`SDL_X11_SYM(int, XStoreName, (Display *a, Window b,
+  _Xconst char *c), ...)`). The conversion kept the names, of which kpp's C import declares nothing the converted code
+  could name: "'Bool' is a variable, not a type", and `_Xconst char *c` a parse error that left the function types
+  with such a parameter undeclared ("'SDL_DYNX11FN_XStoreName' is not declared"). Now:
+  - system-macros.py keeps a system header's object-like macro of type words and qualifiers (const, volatile, void,
+    char, short, int, long, float, double, signed, unsigned) that the library's code names, but stdbool.h's bool,
+    true and false, which the conversion writes as kpp's; one that kpp's C import has otherwise is an error of the
+    script, as the converted code compiles against the import's declarations.
+  - the converter writes such a macro out where a file that reaches it names it (systemTypeMacros: those of the
+    file's defines that a system header gave), its words read by the parse in the name's place where they fit
+    (`_Xconst char *c` is `const char *c` to it), and in the expansions of the file's macros; a header of the
+    library's has the ones of the files whose #include lines reach it, for the parse too (SDL3's xsettings-client.h
+    names Bool and includes nothing; its declaration of xsettings_client_process_event is the definition's, and goes,
+    as it did while both were Bool; two includers that differ are an error, as the header is converted once).
+  Test: cppinput case `c_system_type_macros/` (Bool, Status and _Xconst given to stddef.h in the case's system
+  headers: in declarations, a function pointer's, a cast, sizeof, a local macro's arguments, before and after what
+  they qualify, and in a header that includes nothing, whose declaration of a function main.c defines goes; the
+  previous converter's conversion fails, "expected ';' after expression"). The 16 C libraries', sdl-mixer's, curl's
+  and the C++ libraries' conversions are byte-identical (curl's and sdl-mixer's code names none of their system
+  headers' type macros). SDL3's, with its system-macros-linux.txt written again (29 `#define _Xconst const`), changes
+  in 8 of its X11 files, and its kpp check went from 1,431 errors to 1,345, none new, and 181 after the unused pass
+  (from 267).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -2729,10 +2754,11 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 - `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
   (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
   build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls,
-  as kpp's C import reads the headers ("A system header's function-like macros" above). An include of one of its
-  headers is imported, as C includes it: the converter imported the system headers it knew by name only, and removed
-  the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h and
-  libgen.h; cppinput c_system_header_macros' endian.h).
+  as kpp's C import reads the headers ("A system header's function-like macros" above), and their macros of type
+  words and qualifiers its code names ("A system header's macros of type words and qualifiers" above). An include of
+  one of its headers is imported, as C includes it: the converter imported the system headers it knew by name only,
+  and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h,
+  stdbool.h and libgen.h; cppinput c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C

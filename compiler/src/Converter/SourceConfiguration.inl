@@ -177,6 +177,40 @@ static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<s
   return out;
 }
 
+// The system headers' object-like macros of type words and qualifiers a C file reaches (those of its `defined` that a
+// system header gave, as systemFunctionMacros has the function-like ones): X11's Xlib.h `#define Bool int` and `#define
+// Status int`, its Xfuncproto.h `#define _Xconst const`, which SDL3's X11 code writes in its declarations (`static Bool
+// isMapNotify(...)`, `Status status = 0;`, `_Xconst char *name`). Written out where the code names them, as C expands them
+// there (blankForParse, and in the file's macros' expansions): kpp's C import declares nothing of such a name that the
+// converted code could name (Bool is a variable there, "'Bool' is a variable, not a type", and _Xconst nothing). Not C's
+// bool, true and false (stdbool.h's), which the conversion writes as kpp's. By name: the words, a space apart.
+using SystemTypes = std::map<std::string, std::string>;
+static SystemTypes systemTypeMacros(const Preprocessed& p)
+{
+  static const std::set<std::string> words = {"const", "volatile", "void", "char", "short", "int", "long", "float", "double",
+                                              "signed", "unsigned"};
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || isFunctionMacroEntry(entry->second) || name == "bool" || name == "true" || name == "false")
+      continue;
+    const std::string& body = entry->second;
+    std::string written;
+    bool typed = true;
+    for (size_t a = body.find_first_not_of(" \t"); typed && a != std::string::npos; a = body.find_first_not_of(" \t", a))
+    {
+      size_t e = std::min(body.find_first_of(" \t", a), body.size());
+      typed = words.count(body.substr(a, e - a)) != 0;
+      written += (written.empty() ? "" : " ") + body.substr(a, e - a);
+      a = e;
+    }
+    if (typed && !written.empty())
+      out[name] = written;
+  }
+  return out;
+}
+
 // A call of a system function-like macro (systemFunctionMacros) as C expands it: the arguments put in for the parameters
 // (their spellings where `#` stringizes or `##` pastes them, else expanded first), `##` pasting, then the result
 // rescanned for the others (not this one, nor one it is inside of).
@@ -334,10 +368,12 @@ static std::string expandSystemMacroCall(const SystemMacros& macros, const std::
 // the empty macros the converter drops (BEGIN_SUPPRESS_CONVERSIONS before a definition, FAR in a
 // cast; one used as a call with its arguments, FORMAT_ATTR(4, 5)), FORMAT_STRING( and its `)`
 // around a parameter, a C library's system macro that is a type where it is called (systemMacros: OpenSSL's
-// `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), and
+// `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), one of type words and qualifiers
+// (systemTypes: X11's `_Xconst char *name`, `const char *name`), and
 // MSVC's structured exception handling, `__try` (try) and `__except (filter)` (catch (...)), which
 // the parse reads as two blocks. Comments, literals and preprocessor lines are left alone.
-static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr)
+static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr,
+                          const SystemTypes* systemTypes = nullptr)
 {
   std::string& t = p.configured;
   auto blank = [&](size_t from, size_t to, std::string replacement)
@@ -531,6 +567,16 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         blank(close, close + 1, "");
       }
       end = open + 1;
+    }
+    else if (auto type = systemTypes ? systemTypes->find(name) : SystemTypes::const_iterator();
+             systemTypes && type != systemTypes->end() && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+    {
+      // C: a system header's macro of type words and qualifiers (systemTypeMacros: X11's `#define _Xconst const`), before
+      // a `(` too (`Bool (*predicate)()`): its words written, and read by the parse where they fit in the name's place,
+      // else the name, which the parse reads as a type's
+      blank(i, end, type->second);
+      const std::string& parsed = type->second.size() <= end - i ? type->second : name;
+      t.replace(i, parsed.size(), parsed);
     }
     else if (cMacros && cMacros->empty.count(name) && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
       blank(i, end, ""); // (C: FAR, ZEXPORT)
@@ -864,6 +910,8 @@ struct SourceConfiguration::Impl
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
+      if (j != SIZE_MAX)
+        includers[j].insert(i);
       return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
     }, &defines, base, cBuild, systemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
     if (result->pragmaOnce && result->guard.empty())
@@ -920,6 +968,45 @@ struct SourceConfiguration::Impl
   std::set<std::string> cSystemFunctions;            // and their function-like macros that are functions too (SystemHeaders)
   // The system headers' function-like macros a C file reaches, written out where its code calls them (systemFunctionMacros).
   SystemMacros systemMacros(const Preprocessed& p) const { return systemHeaders() ? systemFunctionMacros(p, cSystemFunctions) : SystemMacros(); }
+  // And file i's macros of type words and qualifiers (systemTypeMacros), and a header the ones of the files whose #include
+  // lines reach it, as it holds in their macros (SDL3's xsettings-client.h names Bool and includes nothing; its includer
+  // xsettings-client.c includes X11's headers first): the parse reads them so in it (blankForParse) and the conversion
+  // writes them out (convertToKpp). A name two of them have otherwise is none of them, in `differing` (an error of the
+  // conversion: the header is converted once).
+  SystemTypes systemTypesOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    if (!systemHeaders() || i >= results.size() || !results[i])
+      return SystemTypes();
+    SystemTypes out = ownSystemTypes(i), given;
+    std::set<std::string> otherwise;
+    for (size_t k : includers[i])
+      if (k != i && results[k])
+        for (const auto& [name, body] : ownSystemTypes(k))
+          if (!out.count(name))
+            if (auto [at, added] = given.emplace(name, body); !added && at->second != body)
+              otherwise.insert(name);
+    for (const auto& [name, body] : given)
+      if (!otherwise.count(name))
+        out.emplace(name, body);
+    if (differing)
+      *differing = otherwise;
+    return out;
+  }
+  // (file i's own, once: a header such as SDL3's SDL_internal.h has every file of the library as an includer)
+  const SystemTypes& ownSystemTypes(size_t i) const
+  {
+    if (ownTypes.size() != results.size())
+      ownTypes.assign(results.size(), std::nullopt);
+    if (!ownTypes[i])
+      ownTypes[i] = systemTypeMacros(*results[i]);
+    return *ownTypes[i];
+  }
+  mutable std::vector<std::optional<SystemTypes>> ownTypes;
+  size_t indexOf(const std::filesystem::path& p) const
+  {
+    auto it = byPath.find(pathKeyOf(p));
+    return it == byPath.end() ? SIZE_MAX : it->second;
+  }
   const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;
@@ -929,6 +1016,7 @@ struct SourceConfiguration::Impl
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done
   // C: the provider (includer-headers.txt) whose run reached the file, preprocessed where it did, or SIZE_MAX
   std::vector<size_t> runOf;
+  std::vector<std::set<size_t>> includers; // the files whose #include lines of a file `of` read, by the file's index
   std::set<std::string> defines; // every name a `#define` of some file names, in any branch (C: not one only a fallback defines)
   // The names whose value can differ by where a file is included: those a #define or #undef of some file names, in
   // any branch, fallbacks too, and those a system header's #include or math.h's defines or leaves undefined (any

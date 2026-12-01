@@ -2055,6 +2055,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && configuration && configuration->impl->systemHeaders())
         for (const auto& [name, body] : configuration->impl->cSystemStrings)
           fc.objectMacros.emplace(name, body);
+      // C: the system headers' macros of type words and qualifiers the file reaches, and a header those of the files that
+      // include it (SourceConfiguration's systemTypesOf), written out where the parse read their words (blankForParse) and
+      // in the expansions of its macros (SDL3's `SDL_X11_SYM(int, XStoreName, (Display *a, Window b, _Xconst char *c),
+      // ...)`). Two includers' otherwise is an error: the header is converted once.
+      if (in.c && configuration && configuration->impl->systemHeaders())
+      {
+        std::set<std::string> differing;
+        for (const auto& [name, body] : configuration->impl->systemTypesOf(configuration->impl->indexOf(in.path), &differing))
+          fc.objectMacros.emplace(name, body);
+        for (const std::string& name : differing)
+        {
+          fprintf(stderr, "error: %s: the system macro %s is otherwise in the files that include it\n",
+                  relativeTo(in.path, rootKeys).c_str(), name.c_str());
+          ++convertErrors;
+        }
+      }
       // C: the system headers' function-like macros the file reaches, written out where it calls them (systemFunctionMacros),
       // and a header the ones of the files that include it, as it holds in their macros. Two includers' otherwise is an
       // error: the header is converted once.

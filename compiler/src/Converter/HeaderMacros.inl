@@ -396,6 +396,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   impl->results.resize(paths.size());
   impl->state.assign(paths.size(), 0);
   impl->runOf.assign(paths.size(), SIZE_MAX);
+  impl->includers.assign(paths.size(), {});
   // C: a name whose every #define is a fallback is no name the library defines, which would make its
   // tests' answer the library's own: a header the conversion does not read may define it first
   // (`#ifndef M_PI` `#define M_PI ...`, which math.h answers), so its tests are decisions
@@ -581,11 +582,13 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     for (const char* restrictWord : {"restrict", "__restrict", "__restrict__"})
       impl->cMacros.empty.insert(restrictWord);
   }
-  for (auto& result : impl->results)
-    if (result)
+  for (size_t i = 0; i < impl->results.size(); ++i)
+    if (impl->results[i])
     {
-      SystemMacros systemMacros = impl->systemMacros(*result);
-      blankForParse(*result, cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros);
+      SystemMacros systemMacros = impl->systemMacros(*impl->results[i]);
+      SystemTypes systemTypes = impl->systemTypesOf(i);
+      blankForParse(*impl->results[i], cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros,
+                    systemTypes.empty() ? nullptr : &systemTypes);
     }
 }
 

@@ -4,8 +4,11 @@
 # compiler/src/Converter/PreprocessorConfiguration.inl; docs/path-to-factorio.md, "Converting the C libraries"):
 # for each system header the library's files include or ask about (__has_include), the macros an #include of it
 # defines, as clang's -dM of the header alone with the library's flags prints them, for the names the library's
-# #if lines test, its #define lines use and its code calls (and the names those macros' bodies use), its function-like
-# macros as kpp's C import reads the header (the converter writes them out where the code calls them, as C expands them,
+# #if lines test, its #define lines use and its code calls (and the names those macros' bodies use), and its object-like
+# macros of type words and qualifiers that the code names (X11's `#define Bool int`, `#define _Xconst const`: the
+# converter writes them out where the code names them, as kpp's C import declares nothing of such a name that the
+# converted code could name, systemTypeMacros; each as the import has it), its function-like macros as kpp's C import
+# reads the header (the converter writes them out where the code calls them, as C expands them,
 # and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
 # there, with _GNU_SOURCE, and ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that
 # the two have otherwise is an error); a C or POSIX header's function-like macros whose names it declares a function of
@@ -98,7 +101,7 @@ files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
 include = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 has_include = re.compile(r'__has_include\s*\(\s*([<"])([^>"]+)[>"]\s*\)')
 identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-headers, names, own, called = set(), set(), {}, set()
+headers, names, own, called, named = set(), set(), {}, set(), set()
 
 
 def kpp_own(name):
@@ -121,6 +124,8 @@ for path in files:
                   lambda m: "\n" * m.group(0).count("\n") if m.group(0)[0] == "/" else " ", text, flags=re.S)
     code = re.sub(r"^[ \t]*#[^\n]*", "", code, flags=re.M)
     called.update(m.group(1) for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", code))
+    # (and every name it has: a system header's macro of type words and qualifiers is written out where the code names it)
+    named.update(identifier.findall(code))
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
     here = os.path.dirname(path)
@@ -293,9 +298,24 @@ for p in (predefined, unoptimizedPredefined, importPredefined):
         sys.exit("system-macros.py: clang fails on an empty file: %s" % p)
 
 
+type_words = {"const", "volatile", "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned"}
+
+
+def type_macro(line):
+    # an object-like macro whose body is type words and qualifiers (X11's `#define Bool int`, `#define _Xconst const`),
+    # which the converter writes out where the code names it (MacroKinds.inl's systemTypeMacros), but C's bool, true and
+    # false (stdbool.h's), which it writes as kpp's
+    m = define.match(line)
+    words = (m.group(3) or "").split() if m and not m.group(2) else []
+    return bool(words) and m.group(1) not in ("bool", "true", "false") and all(w in type_words for w in words)
+
+
 def kept_of(found, predefined=predefined):
-    # the tested names a file's macros define otherwise than the predefines, and the names their bodies use
-    kept, todo = set(), [n for n in names if n in found and found[n] != predefined.get(n)]
+    # the tested names a file's macros define otherwise than the predefines, the names their bodies use, and the type
+    # macros the code names (type_macro)
+    kept = set()
+    todo = [n for n in names if n in found and found[n] != predefined.get(n)]
+    todo += [n for n in named - names if n in found and type_macro(found[n]) and found[n] != predefined.get(n)]
     while todo:
         n = todo.pop()
         if n in kept:
@@ -396,6 +416,12 @@ def as_imported(spelled, section, found, otherwise, context=""):
                 seen.add(u)
             elif u in imported and imported[u] != importPredefined.get(u):
                 out[u] = imported[u]
+    # (a type macro, written out where the code names it, is the import's too: the converted code compiles against its
+    # declarations)
+    for n, line in section.items():
+        if type_macro(line) and imported.get(n) != line:
+            importDifferences.append("%s%s: %s, which the converter writes out, is %s in the build, %s in kpp's C import" % (
+                                     spelled, context, n, line, imported.get(n) or "undefined"))
     return out
 
 
@@ -705,8 +731,8 @@ with open(out, "w", newline="\n") as f:
             % (args.name, args.platform + (" arm64" if args.arm64 else "")))
     f.write("// (`python system-macros.py %s %s%s`, clang's -dM of each header alone with the library's flags), for the\n"
             % (args.name, args.platform, " --arm64" if args.arm64 else ""))
-    f.write("// names the library's #if lines test, its #define lines use and its code calls. kpp's converter reads it\n")
-    f.write("// (SystemHeaders).\n")
+    f.write("// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words\n")
+    f.write("// that the code names. kpp's converter reads it (SystemHeaders).\n")
     for spelled in sorted(sections, key=lambda s: s[1:-1]):
         f.write("#include %s\n" % spelled)
         if dependencies[spelled]:
