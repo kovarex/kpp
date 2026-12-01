@@ -1360,6 +1360,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
   addInheritedNames(scopeNames, classBases);
+  collectAnonymousVariants(inputs, symbols, scopeNames, variants);
   // The .cpp files' namespace-scope aliases whose names another file declares as an alias too
   // (Cliff.cpp's and CliffPrototype.cpp's `using CO = CliffOrientation;`, EntityPrototypeFlags'
   // and ItemPrototypeFlags' different FlagPairTypes, the rocket silo's MyBinder beside 140

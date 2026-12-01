@@ -1,0 +1,83 @@
+// Anonymous std::Variant types, written where a type is and not as an alias or a member of their own (OpenTTD's
+// `void GfxFillRect(..., const std::Variant<PixelColour, PaletteID> &colour)`, `std::Variant<TileIndex, VehicleID>
+// focus`, `std::Array<std::Variant<CargoLabel, MixedCargoType>, N> accepts_cargo_label`): one union for each list of
+// alternatives as written, named after them and declared once, in the global namespace at the end of the file of the
+// first use; a member declared as a variant of the same alternatives has that union too (engine_type.h's cargo_label,
+// given to `GetActiveCargoLabel(const std::Variant<CargoLabel, MixedCargoType> &label)`): 13 errors in converted
+// OpenTTD, "'std::Variant' is not declared".
+
+struct Square { i32 side; };
+struct Circle { i32 radius; };
+
+struct Shape {
+	SquareOrCircle outline;
+};
+
+private i32 Area(const SquareOrCircle &shape)
+{
+	if (((shape) == ::SquareOrCircle::Circle)) return 3 * (shape)[::SquareOrCircle::Circle].radius * (shape)[::SquareOrCircle::Circle].radius;
+	return (shape)[::SquareOrCircle::Square].side * (shape)[::SquareOrCircle::Square].side;
+}
+
+struct Drawing {
+	std::Array<SquareOrCircle, 2> parts;
+	IntOrCircle marker;
+};
+
+private i32 Marker(IntOrCircle marker)
+{
+	if (const Circle *c = (*(&marker) == ::IntOrCircle::Circle ? &(*(&marker))[::IntOrCircle::Circle] : nullptr)) return c->radius;
+	return (marker)[::IntOrCircle::Int];
+}
+
+/* A header's table of them, visited through a range-for's `auto` variable over a row (cargotype.cpp's
+ * `for (const auto &cl : _default_climate_cargo[to_underlying(l)])` of table/cargo_const.h's table and
+ * `std::visit(visitor{}, cl)`). */
+
+private i32 MarkerRow(i32 row)
+{
+	i32 sum = 0;
+	for (const auto &value : _markers[row]) {
+		struct visitor {
+			i32 operator()(const i32 &number) { return number; }
+			i32 operator()(const Circle &circle) { return 10 * circle.radius; }
+		};
+		sum += [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::IntOrCircle::Int: return visitor(value[::IntOrCircle::Int]); case ::IntOrCircle::Circle: return visitor(value[::IntOrCircle::Circle]); } }(visitor{}, value);
+	}
+	return sum;
+}
+
+i32 main()
+{
+	Shape shape{Circle{2}};
+	Drawing drawing{{Square{3}, Circle{1}}, 7};
+	i32 total = Area(shape.outline) + Area(drawing.parts[0]) + Area(drawing.parts[1]) + Marker(drawing.marker) + Marker(Circle{5});
+	total += MarkerRow(0) + MarkerRow(1);
+	return total == 12 + 9 + 3 + 7 + 5 + 21 + 34 ? 0 : 1;
+}
+
+union enum SquareOrCircle
+{
+  { {Square, ::Square}, {Circle, ::Circle} }
+  template<typename Other> requires (std::isSame<Other, SquareOrCircle>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(SquareOrCircle))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(SquareOrCircle)) if constexpr (std::isSame<a.type, T>) { this->~SquareOrCircle(); new (this) SquareOrCircle(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+};

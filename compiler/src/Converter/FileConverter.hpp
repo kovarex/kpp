@@ -206,6 +206,10 @@
       bool member;                                     // a member: the union goes before it, its type becomes the union
       uint32_t memberStart;                            // where the member's declaration starts (its line)
       std::vector<std::pair<uint32_t, uint32_t>> args; // the alternatives' types, as offsets
+      // An anonymous variant's use (Variants::anonymous): its type becomes the union, which the program's first use
+      // declares at the end of its file, in the global namespace. A shared member declares none either.
+      bool anonymous = false;
+      bool declares = true;
     };
     // std::get<T>(x), std::holds_alternative<T>(x), std::get_if<T>(p), std::visit(f, x) on a variant.
     struct VariantUse
@@ -1190,11 +1194,34 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // The file's anonymous variants (Variants::anonymous): their uses, and the unions it declares.
+      if (variants)
+        if (auto anonymous = variants->anonymous.find(&in); anonymous != variants->anonymous.end())
+          for (const AnonymousVariantUse& use : anonymous->second)
+          {
+            VariantDeclaration v;
+            v.info = &variants->all[use.info];
+            v.member = true;
+            v.anonymous = true;
+            v.declares = use.declares;
+            v.begin = toks[use.start].offset;
+            v.end = toks[use.close].is(P::Shr) ? toks[use.close].offset + 1 : endOffset(use.close); // (`>>` closes another too)
+            v.memberStart = uint32_t(text.size());
+            for (auto [a0, a1] : use.args)
+              v.args.push_back({toks[a0].offset, endOffset(a1 - 1)});
+            variantDeclarations.push_back(std::move(v));
+            counts.add(use.declares ? "anonymous std::variant types to union enum" : "anonymous std::variant types written as their union");
+          }
       // std::variant declarations and uses, now that the edits inside their types and arguments are known.
       if (!variantDeclarations.empty() || !variantUses.empty())
       {
         for (const VariantDeclaration& v : variantDeclarations)
         {
+          if (!v.declares)
+          {
+            edits.push_back({v.begin, v.end - v.begin, unionNameAt(*v.info, v.begin)});
+            continue;
+          }
           size_t lineStart = v.memberStart;
           std::string indent;
           for (size_t p = lineStart; p < text.size() && (text[p] == ' ' || text[p] == '\t'); ++p)
@@ -1206,7 +1233,7 @@
             // A block's union names its blocks' classes as written (they have no qualified name),
             // the others qualified as any union's (an alternative named String hides the type).
             if (!v.info->localTypes.count(normalizedSpelling(type)))
-              type = qualifiedAlternativeType(type, *v.info, v.memberStart);
+              type = v.anonymous ? qualifiedAlternativeType(type, *v.info, v.begin, true) : qualifiedAlternativeType(type, *v.info, v.memberStart);
             list += std::string(list.empty() ? "" : ", ") + "{" + v.info->alternatives[a].name + ", " + type + "}";
           }
           // std::variant's ==, the same alternative with equal values; a template, so that as for
@@ -1232,7 +1259,12 @@
                                 "{ this->~" + u + "(); new (this) " + u + "(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }\n" + indent +
                                 "  size_t index() const { return size_t(this->tag()); }\n";
           std::string declaration = indent + "union enum " + u + "\n" + indent + "{\n" + indent + "  { " + list + " }\n" + equality + generic + indent + "};";
-          if (v.member)
+          if (v.anonymous)
+          {
+            edits.push_back({v.memberStart, 0, "\n" + declaration + "\n"});
+            edits.push_back({v.begin, v.end - v.begin, unionNameAt(*v.info, v.begin)});
+          }
+          else if (v.member)
           {
             edits.push_back({v.memberStart, 0, declaration + "\n"});
             edits.push_back({v.begin, v.end - v.begin, v.info->unionName});
@@ -1262,7 +1294,7 @@
           }
           if (!info && use.kind != "visit")
             for (const VariantInfo& v : variants->all)
-              if (alternativeFor(v, use.typeSpelling))
+              if (alternativeFor(v, use.typeSpelling) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
               {
                 if (info)
                 {
