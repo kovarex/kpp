@@ -353,6 +353,53 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
   return chosen;
 }
 
+auto GlobalScope::Impl::hasConversionOperator(const Ty* k, int level) -> bool
+{
+  ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
+  if (!kd || level > 8)
+    return false;
+  for (Decl* m : membersRead(kd))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
+      return true;
+  std::vector<const Ty*> bases;
+  if (directBases(k, kd, bases))
+    for (const Ty* b : bases)
+      if (hasConversionOperator(b, level + 1))
+        return true;
+  return false;
+}
+
+// The walker's error where a value converts so (Walker::checkCopyAmbiguity), and no conversion for a trait (convertsFromAnywhere).
+auto GlobalScope::Impl::ambiguousCopy(const Ty* from, const Ty* to, const std::vector<bool>* nullConstants) -> bool
+{
+  if (!from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) || mentionsUnknown(from) ||
+      mentionsUnknown(to))
+    return false;
+  const Ty* t = types.unqualified(types.stripRef(to));
+  const Ty* f = types.unqualified(types.stripRef(from));
+  if (t->kind != TyKind::Class || f == t || f->isBraceList() || f->kind == TyKind::Pack || lambdaOf(t) ||
+      (t->decl && (t->decl->attributes & ATTR_Draft)) || (f->kind == TyKind::Class && (isBaseClass(t, f) || hasConversionOperator(f))))
+    return false;
+  ClassDecl* def = classDefinition(t);
+  if (!def || def->isTypedUnion)
+    return false; // (a typed union's alternatives are no constructors: two of the value's type are codegen's error)
+  // (one constructor that converts a value alone ties with none: most classes, asked no further)
+  Subst s = substFor(t);
+  int converting = 0;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+      if (auto* c = static_cast<FunctionDecl*>(m);
+          takesArgumentCount(c, 1) && ((c->explicitCondition && !c->templateParams.empty()) || !isExplicit(c, s.empty() ? nullptr : &s)))
+        ++converting;
+  std::vector<const Ty*> inherited;
+  inheritedConstructorSources(def, t, inherited, 0);
+  if ((converting < 2 && inherited.empty()) || conversionRank(from, t, 0) >= NotViable)
+    return false;
+  bool ambiguous = false;
+  chooseConstructor(t, {from}, nullConstants, nullptr, true, &ambiguous);
+  return ambiguous;
+}
+
 // design.md 24: the one rule for which conversion operator a conversion runs (GlobalScope::
 // chooseConversion says what it does), for codegen, the interpreter and the checker.
 auto GlobalScope::Impl::chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,

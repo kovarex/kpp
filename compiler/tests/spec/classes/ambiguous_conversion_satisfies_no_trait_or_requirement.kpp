@@ -1,0 +1,41 @@
+// spec: a value that two converting constructors take equally well converts to nothing for a trait or a requirement, as C++ has it ([over.best.ics] 10: the ambiguous conversion sequence, whose call is ill-formed; [meta.rel] 5, [meta.unary.prop] 9, [expr.prim.req] 5): beside implicit Number(i64) and Number(f64), an i32 and an i16 do not convert to a Number (std::isConvertible), construct one (std::isConstructible), are assigned to one (std::isAssignable), are given to a function taking one (std::isInvocable) or give one as a result (std::isInvocableR), and a requirement `take(t)` or `n = t` of an i32 t is unmet, in a requires-expression, a concept and an if constexpr, where an i64, an f32 (promoted to f64) and an f64 take one constructor: `false true true false`, `false true true`, `false true true`, `false true false true`, `false true false false -1 1`, as clang and g++ print
+// found after making such a conversion an error (2026-12-01): kpp printed true for each (`true true true true` ...), and pick's if constexpr on the requirement took the branch whose call is that error
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+i32 take(Number n) { return n.kind; }
+
+template<typename T>
+concept Takes = requires(T t) { take(t); };
+
+template<typename T>
+bool takes() { return requires(T t) { take(t); }; }
+
+template<typename T>
+bool assigns() { return requires(Number n, T t) { n = t; }; }
+
+template<typename T>
+i32 pick(T value)
+{
+  if constexpr (requires { take(value); })
+    return take(value);
+  return -1;
+}
+
+int main()
+{
+  std::println(std::isConvertible<i32, Number>, " ", std::isConvertible<i64, Number>, " ", std::isConvertible<f32, Number>, " ",
+               std::isConvertible<i16, Number>);
+  std::println(std::isConstructible<Number, i32>, " ", std::isConstructible<Number, i64>, " ", std::isConstructible<Number, f32>);
+  std::println(std::isAssignable<Number&, i32>, " ", std::isAssignable<Number&, i64>, " ", std::isAssignable<Number&, f64>);
+  std::println(std::isInvocable<i32 (*)(Number), i32>, " ", std::isInvocable<i32 (*)(Number), i64>, " ",
+               std::isInvocableR<Number, i32 (*)()>, " ", std::isInvocableR<Number, i64 (*)()>);
+  std::println(takes<i32>(), " ", takes<i64>(), " ", Takes<i32>, " ", assigns<i32>(), " ", pick(3), " ", pick(i64(3)));
+  return 0;
+}

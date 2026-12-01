@@ -76,6 +76,13 @@
   // The one rule for which constructor a construction runs (design.md 24; GlobalScope::chooseConstructor).
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes, const std::vector<bool>* nullConstants,
                                   const Ty** inheritedFrom, bool implicitOnly = false, bool* ambiguous = nullptr);
+  // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
+  bool hasConversionOperator(const Ty* k, int level = 0);
+  // Whether a value of type `from` copy-initialises class `to` by an ambiguous conversion ([over.match.copy] 1.1,
+  // [over.best.ics] 10): two of its converting constructors take the value equally well. A value of the class or a class
+  // derived from it, of a class with a conversion operator (a candidate too, 1.2), one that does not convert and a typed
+  // union's are not asked: false. nullConstants: as chooseConstructor's (the literal 0 a null pointer for a pointer).
+  bool ambiguousCopy(const Ty* from, const Ty* to, const std::vector<bool>* nullConstants = nullptr);
   // The one rule for which conversion operator a conversion runs (design.md 24; GlobalScope::chooseConversion).
   // contextualBool: a conversion to bool may use an explicit operator bool (a condition); false for a
   // copy-initialization, an argument (C++ [class.conv.fct] 2).

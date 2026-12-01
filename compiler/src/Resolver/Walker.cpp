@@ -6390,7 +6390,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     // From a class with a conversion operator, own or a base's (an explicit one too, in a direct
     // initialization): it may make the T that the copy or move constructor takes (`SignalID(connector)`
     // through SignalIDConnector's `operator const SignalID&()`). Not checked here yet: left to codegen.
-    if (hasConversionOperator(a))
+    if (impl.hasConversionOperator(a))
       return;
   }
   bool ambiguous = false;
@@ -6675,7 +6675,7 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
   // CWG2327's `A x{b};` by B's `operator A()`: as checkConstruction leaves them)
   if (argTypes.size() == 1)
     if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
-        u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || hasConversionOperator(u))))
+        u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || impl.hasConversionOperator(u))))
       return;
   Subst s = impl.substFor(c);
   // (an InitializerList constructor the elements convert to, `std::Vector<i32> v{5};`, as checkExplicitListCopy finds it)
@@ -6737,22 +6737,6 @@ auto GlobalScope::Impl::Walker::checkArgumentCopies(const Ty* c, ClassDecl* def,
   }
 }
 
-auto GlobalScope::Impl::Walker::hasConversionOperator(const Ty* k, int level) -> bool
-{
-  ClassDecl* kd = k && k->kind == TyKind::Class ? impl.classDefinition(k) : nullptr;
-  if (!kd || level > 8)
-    return false;
-  for (Decl* m : membersRead(kd))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
-      return true;
-  std::vector<const Ty*> bases;
-  if (impl.directBases(k, kd, bases))
-    for (const Ty* b : bases)
-      if (hasConversionOperator(b, level + 1))
-        return true;
-  return false;
-}
-
 auto GlobalScope::Impl::Walker::listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes) -> std::string
 {
   std::string out;
@@ -6793,39 +6777,19 @@ auto GlobalScope::Impl::Walker::listedArguments(Span<Expr*> args, const std::vec
 // leaves it: the operator is a candidate as well (1.2).
 auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
 {
-  if (probing || !file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
-      Impl::mentionsUnknown(from) || Impl::mentionsUnknown(to) || (to->kind == TyKind::LRef && !to->inner->isConst))
+  // (while probing too, a requires-expression's probe having no file of its own: reportCheck counts it, and a requirement
+  // whose expression converts so is unmet, as in C++)
+  if ((!file && !probing) || !from || !to || (to->kind == TyKind::LRef && !to->inner->isConst))
     return; // (a non-const lvalue reference binds no converted temporary: another error)
-  const Ty* t = types.unqualified(types.stripRef(to));
-  const Ty* f = types.unqualified(types.stripRef(from));
-  if (t->kind != TyKind::Class || f == t || f->isBraceList() || f->kind == TyKind::Pack || Impl::lambdaOf(t) ||
-      (t->decl && (t->decl->attributes & ATTR_Draft)) || (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || hasConversionOperator(f))))
-    return;
-  ClassDecl* def = impl.classDefinition(t);
-  if (!def || def->isTypedUnion)
-    return; // (a typed union's alternatives are no constructors: two of the value's type are codegen's error)
-  // (one constructor that converts a value alone ties with none: most classes, asked no further)
-  Subst s = impl.substFor(t);
-  int converting = 0;
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
-      if (auto* c = static_cast<FunctionDecl*>(m);
-          impl.takesArgumentCount(c, 1) && ((c->explicitCondition && !c->templateParams.empty()) || !impl.isExplicit(c, s.empty() ? nullptr : &s)))
-        ++converting;
-  std::vector<const Ty*> inherited;
-  impl.inheritedConstructorSources(def, t, inherited, 0);
-  if ((converting < 2 && inherited.empty()) || impl.conversionRank(from, t, 0) >= NotViable)
-    return; // (a value that does not convert: another error)
   // The literal 0 is a null pointer for a constructor taking a pointer, as codegen chooses it.
   const Expr* value = source;
   while (value && value->kind == NodeKind::ParenExpr)
     value = static_cast<const ParenExpr*>(value)->inner;
   std::vector<bool> nulls{value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
                           isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)))};
-  bool ambiguous = false;
-  impl.chooseConstructor(t, {from}, nulls[0] ? &nulls : nullptr, nullptr, true, &ambiguous);
-  if (ambiguous)
-    reportCheck(token, "copy-initialising " + types.toString(t, &symbols) + " from " + types.toString(f, &symbols) +
+  if (impl.ambiguousCopy(from, to, nulls[0] ? &nulls : nullptr))
+    reportCheck(token, "copy-initialising " + types.toString(types.unqualified(types.stripRef(to)), &symbols) + " from " +
+                         types.toString(types.unqualified(types.stripRef(from)), &symbols) +
                          " is ambiguous: more than one of its constructors takes it as well");
 }
 
@@ -6833,7 +6797,12 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
 {
   // (in template code too, each instance: reportExplicitError; `It<T> m = this->find();` in a class template's member,
   // through It's explicit constructor template, built until 2026-11-08 without --explicit-by-default, C's spec)
-  if (probing || !file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
+  if (probing)
+  {
+    checkCopyAmbiguity(from, to, token, source); // (a requirement's `t = u`: unmet by an ambiguous conversion, as in C++)
+    return;
+  }
+  if (!file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
       Impl::mentionsUnknown(from) || Impl::mentionsUnknown(to))
     return;
   if (!to->isReference())
@@ -7901,6 +7870,14 @@ auto GlobalScope::Impl::Walker::checkExplicitArguments(FunctionDecl* f, const Ty
 {
   std::vector<bool> refused;
   checkBracedArguments(f, fnTy, args, &refused); // (before the exit below: a template's call too)
+  // A function template's parameter its own template parameters do not name (`put(T a, Number n)`'s n given 5), and a
+  // requirement's call (checkCopyAmbiguity: an argument converted ambiguously leaves it unmet); the rest below.
+  if (f && fnTy && fnTy->kind == TyKind::Function && (probing || !f->templateParams.empty()))
+    if (std::vector<const Ty*> argTypes = argTypesOf(args); argTypes.size() == args.size())
+      for (size_t i = 0; i < args.size() && i < fnTy->args.size() && fnTy->args[i] && fnTy->args[i]->kind != TyKind::Pack; ++i)
+        if (args[i] && args[i]->kind != NodeKind::BraceInitExpr && argTypes[i] && argTypes[i]->kind != TyKind::Pack &&
+            !types.isDependent(fnTy->args[i]))
+          checkCopyAmbiguity(argTypes[i], fnTy->args[i], args[i]->token, args[i]);
   if (probing || !f || !f->templateParams.empty() || !fnTy || fnTy->kind != TyKind::Function || types.isDependent(fnTy))
     return;
   std::vector<const Ty*> argTypes = argTypesOf(args);

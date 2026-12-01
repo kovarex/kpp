@@ -903,8 +903,10 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       // arguments as well as it does (chooseConstructor's rule): none of the declared ones, nor a deleted one
       // (`Pos(int, int) = delete;` turns it off).
       bool memberwise = memberwiseBesideConstructors(static_cast<ClassDecl*>(def));
+      // (two that take them equally well construct nothing: isConstructible<Number, i32> of implicit Number(i64) and Number(f64)
+      // was true until 2026-12-01, silently, the first of them taken)
       if ((taken || ambiguous) && !(memberwise && memberwiseOutranks(t, static_cast<ClassDecl*>(def), args, taken, tied, s)))
-        return taken != nullptr && outside(taken);
+        return taken != nullptr && !ambiguous && outside(taken);
       if (!memberwise)
         return false;
       std::vector<FunctionDecl*> deleted;
@@ -2947,7 +2949,11 @@ auto GlobalScope::Impl::convertsFromAnywhere(const Ty* from, const Ty* to) -> st
     return publicBaseOf(f, t, 0);
   // A user-defined conversion: the converting constructor or conversion operator it calls must be public. Until 2026-12-01
   // a private or protected one converted, silently: isConvertible<i32, Q> of a private `implicit Q(i32)`, isConvertible<P,
-  // i32> of a private `implicit operator i32()`.
+  // i32> of a private `implicit operator i32()`. And one alone: two converting constructors that take the value equally
+  // well make the ambiguous conversion sequence, which converts nothing ([over.best.ics] 10; until 2026-12-01
+  // isConvertible<i32, Number> of implicit Number(i64) and Number(f64) was true, silently).
+  if (ambiguousCopy(from, to))
+    return false;
   const FunctionDecl* fn = userConversionFunction(from, to);
   return !fn || (fn->access != Access::Private && fn->access != Access::Protected);
 }

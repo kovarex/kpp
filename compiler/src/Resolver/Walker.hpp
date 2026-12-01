@@ -858,8 +858,6 @@
     // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
     void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
                              int depth = 0);
-    // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
-    bool hasConversionOperator(const Ty* k, int level = 0);
     // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
     std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
     void checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth);
