@@ -20,7 +20,9 @@
 # converts a C++ library: its directory for the headers, then the .cc files its sources.txt names; a C case with one
 # is given those files alone, as convert.cmd converts a C library whose sources.txt names files (SDL3's). A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of that
-# file (a part of an error message; `#` starts a comment line).
+# file (a part of an error message; `#` starts a comment line). A case's NAME.cinclude names directories below its own
+# files (one to a line) that the run's C imports search (--cinclude), as the game's build.kpp gives cInclude: a C
+# library's interface headers (c-headers.txt), kept as C, which its converted files import.
 # run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
@@ -121,9 +123,19 @@ foreach ($case in $cases)
     if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected.kpp (the conversion wrote $converted)"; continue }
     if ($got -ne ((Get-Content -Raw $expected) -replace "`r`n", "`n")) { $failed += "${name}: the conversion differs from $name.expected.kpp (written to $converted)"; continue }
   }
+  # (the directories below the case's files that the program's C imports search, NAME.cinclude)
+  $cincludeOption = @()
+  $cinclude = Join-Path $PSScriptRoot "cppinput\$name.cinclude"
+  if (Test-Path $cinclude)
+  {
+    foreach ($directory in @(Get-Content $cinclude | Where-Object { $_ -and -not $_.StartsWith('#') }))
+    {
+      $cincludeOption += @('--cinclude', (Join-Path $in $directory))
+    }
+  }
   $ErrorActionPreference = 'Continue'
   # (--no-server: a compile server per case stayed idle for an hour after each gate, 41 of them, 2026-11-23)
-  if ($c) { $run = & $KppExe --quiet --no-server @rootsOption --run (Join-Path $out 'in') 2>&1 | Out-String }
+  if ($c) { $run = & $KppExe --quiet --no-server @rootsOption @cincludeOption --run (Join-Path $out 'in') 2>&1 | Out-String }
   else { $run = & $KppExe --this-pointer --quiet --no-server @rootsOption --run $converted 2>&1 | Out-String }
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { $failed += "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }

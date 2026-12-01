@@ -23,7 +23,8 @@
 #  define FORMAT 0
 #endif
 
-/* glibc's endian.h on Linux, the order a value through two of its macros; Windows' build finds none */
+/* glibc's endian.h on Linux, the order a value through two of its macros, and an import there (c-imports-linux.kpp:
+   the converter imported the system headers it knew by name only, and the include went); Windows' build finds none */
 #if __has_include(<endian.h>)
 #  include <endian.h>
 #  if __BYTE_ORDER == __LITTLE_ENDIAN

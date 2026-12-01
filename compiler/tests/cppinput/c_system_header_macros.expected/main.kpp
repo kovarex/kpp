@@ -11,7 +11,8 @@ private const auto FORMAT_EARLY = 0;
 
 private const auto FORMAT = 1;
 
-/* glibc's endian.h on Linux, the order a value through two of its macros; Windows' build finds none */
+/* glibc's endian.h on Linux, the order a value through two of its macros, and an import there (c-imports-linux.kpp:
+   the converter imported the system headers it knew by name only, and the include went); Windows' build finds none */
 if constexpr (config::platform == Platform::Windows)
 {
   private const auto ORDER = 1234;

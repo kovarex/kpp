@@ -1,0 +1,2 @@
+# The library's interface headers, kept as C: a path for one whose name another header of the library has too.
+include\thing\dialog.h

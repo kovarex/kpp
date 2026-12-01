@@ -31,6 +31,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // A C library's interface (overrides/c-headers.txt, file names: zlib's zlib.h and zconf.h): headers
   // that stay C. They are parsed with the library, not written, and an include of one imports it.
   std::set<std::string> cInterfaceHeaders;
+  // and those a line gives by a path, the end of the header's (`include/SDL3/SDL_dialog.h`): where another file of the
+  // conversion has its name (cInterfaceInputs), `/` between the directories
+  std::set<std::string> cInterfacePaths;
   // `zstd.h kpp_zstd.h`: an include of zstd.h imports kpp_zstd.h, a header of the overrides that
   // configures it as the library's files do before their includes (`#define
   // ZSTD_STATIC_LINKING_ONLY`), written beside the converted files: kpp's import has no defines.
@@ -52,6 +55,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           std::string entry = line.substr(a, b - a + 1);
           size_t space = entry.find_first_of(" \t");
           std::string header = entry.substr(0, space);
+          if (header.find_first_of("/\\") != std::string::npos)
+          {
+            std::replace(header.begin(), header.end(), '\\', '/');
+            cInterfacePaths.insert(header);
+            header = header.substr(header.rfind('/') + 1);
+          }
           cInterfaceHeaders.insert(header);
           if (space != std::string::npos)
             cConfiguredImports[header] = entry.substr(entry.find_first_not_of(" \t", space));
@@ -259,12 +268,57 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (size_t k = 0; k < inputs.size(); ++k)
     if (inputs[k].parsed && !inputs[k].parsed->isImported && inputs[k].path.string().rfind("<", 0) != 0)
       inputByPath[pathKey(inputs[k].path)] = k;
+  // C: the files that are the library's interface headers (c-headers.txt): those of a line's name, or the one of a line's
+  // path. A name that two files of the conversion have takes a path: SDL3's src/dialog/SDL_dialog.h, which its dialog
+  // drivers include, declares their function, beside its interface's include/SDL3/SDL_dialog.h, and was imported.
+  std::set<size_t> cInterfaceInputs;
+  std::vector<std::string> cInterfaceErrors;
+  {
+    auto endsWith = [](const std::string& path, const std::string& end)
+    {
+      return path.size() >= end.size() && path.compare(path.size() - end.size(), end.size(), end) == 0 &&
+             (path.size() == end.size() || path[path.size() - end.size() - 1] == '/');
+    };
+    std::map<std::string, std::vector<size_t>> byName;
+    for (const auto& [key, k] : inputByPath)
+      if (std::string name = inputs[k].path.filename().string(); cInterfaceHeaders.count(name))
+        byName[name].push_back(k);
+    for (const auto& [name, files] : byName)
+    {
+      std::vector<std::string> paths;
+      for (const std::string& path : cInterfacePaths)
+        if (endsWith(path, name))
+          paths.push_back(path);
+      if (paths.empty() && files.size() > 1)
+      {
+        std::string error = "c-headers.txt's " + name + " is the name of " + std::to_string(files.size()) +
+                            " files of the conversion (";
+        for (size_t f = 0; f < files.size(); ++f)
+          error += (f ? ", " : "") + relativeTo(inputs[files[f]].path, rootKeys);
+        cInterfaceErrors.push_back(error + "): name the interface header by its path, or its path's end");
+        continue;
+      }
+      for (size_t k : files)
+      {
+        std::string path = inputs[k].path.generic_string();
+        if (paths.empty() || std::any_of(paths.begin(), paths.end(), [&](const std::string& p) { return endsWith(path, p); }))
+          cInterfaceInputs.insert(k);
+      }
+    }
+  }
   const std::vector<std::filesystem::path> cIncludes = cIncludeDirectories(overridesDir, roots); // (C libraries)
+  // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's), as an #include names them
+  std::set<std::string> cSystemIncludes;
+  if (configuration && configuration->impl->systemHeaders())
+    for (const auto& [header, found] : configuration->impl->cSystem->found)
+      cSystemIncludes.insert(header);
   std::vector<std::vector<size_t>> includedInputs(inputs.size());
   std::vector<std::set<std::string>> externalIncludes(inputs.size()); // the file names of the other includes
   // The includes written as a file of the including file's own directory that is converted too (Lua's
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
   std::vector<std::set<std::string>> siblingIncludes(inputs.size());
+  // C: the includes of an interface header that its import spells otherwise, by how they are written (cImportSpellings)
+  std::vector<std::map<std::string, std::string>> importSpellings(inputs.size());
   // Only the library's source files: its headers are included by the game's files too, which the
   // build compiles without it (StringUtil.cpp's lua_number2str and Benchmark.cpp's printf are the
   // C runtime's, not trio's).
@@ -324,16 +378,45 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
       bool converted = false;
       for (const auto& c : candidates)
-        if (auto it = inputByPath.find(pathKey(c)); it != inputByPath.end() && it->second != k)
+        if (auto it = inputByPath.find(pathKey(c)); it != inputByPath.end())
         {
+          if (it->second == k)
+          {
+            // (a header's `#include "NAME"` of itself, which C finds beside it and its guard makes nothing, SDL3's
+            // SDL_x11toolkit.h's: the converted file, as another one beside it is; `<NAME>` looks elsewhere)
+            if (&c == &candidates[0] && t[open] == '"')
+            {
+              siblingIncludes[k].insert(name.string());
+              converted = true;
+              break;
+            }
+            continue;
+          }
           includedInputs[k].push_back(it->second);
           converted = true;
-          if (&c == &candidates[0] && !name.has_parent_path())
+          // A converted file beside it (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h",
+          // which the game's rule would take for zstd's interface by its prefix), but an interface header of the library
+          // (c-headers.txt), which stays C and is imported, whatever file of the conversion has its name too.
+          if (!cInterfaceInputs.count(it->second) && ((&c == &candidates[0] && !name.has_parent_path()) || inputs[k].c))
             siblingIncludes[k].insert(name.string());
-          // (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h", which
-          // the game's rule would take for zstd's interface by its prefix)
-          else if (inputs[k].c && !cInterfaceHeaders.count(name.filename().string()))
-            siblingIncludes[k].insert(name.string());
+          // (C: an interface header that the file includes by a path from its own directory that no include directory of
+          // the library gives, SDL3's "./khronos/vulkan/vulkan.h" and "../../video/khronos/vulkan/vulkan.h": imported by
+          // its path from the libraries' directory, as the game's own import names it, "SDL3/src/video/khronos/vulkan/
+          // vulkan.h", which the game's cInclude("libraries") finds; the includer's directory and `..` are nothing to
+          // the program's import)
+          if (inputs[k].c && &c == &candidates[0] && cInterfaceInputs.count(it->second))
+          {
+            std::filesystem::path header = std::filesystem::absolute(inputs[it->second].path).lexically_normal();
+            bool given = std::any_of(cIncludes.begin(), cIncludes.end(), [&](const std::filesystem::path& directory)
+                                     { return (std::filesystem::absolute(directory) / name).lexically_normal() == header; });
+            for (std::filesystem::path at = header; !given && at.has_parent_path() && at.parent_path() != at;
+                 at = at.parent_path())
+              if (at.parent_path().filename() == "libraries")
+              {
+                importSpellings[k][name.string()] = header.lexically_relative(at.parent_path()).generic_string();
+                break;
+              }
+          }
           break;
         }
       if (!converted)
@@ -409,6 +492,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
   }
   convertErrors = 0;
+  for (const std::string& error : cInterfaceErrors)
+  {
+    fprintf(stderr, "error: %s\n", error.c_str());
+    ++convertErrors;
+  }
   // C: a library's file that does not parse fails the conversion, its errors written already (the front end's): kpp's
   // parse of C refuses what the conversion has no kpp for, the address of a compound literal (C's lives to the end of
   // its block, kpp's `T{...}` to the end of its full expression), so that each is an error, not kpp of another meaning.
@@ -883,11 +971,29 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::set<size_t>> cInterfaceNames; // the functions the C interface headers declare: their parameter counts
   // (and a header-only library's: the declarations of a C header given alone, which holds its
   // implementation, stb_image.hpp's and fontstash.h's, which the game imports as C)
+  // (A header that a .c file of the library includes, through other headers too, is part of that file's text, not a
+  // header given alone, wherever the list of the library's files names it: SDL3's names each of its files, headers too.)
   std::set<size_t> givenCHeaders;
-  for (const auto& root : roots)
-    if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end() && inputs[given->second].c &&
-                                                     inputs[given->second].path.extension() != ".c")
-      givenCHeaders.insert(given->second);
+  {
+    std::set<size_t> includedByC;
+    std::vector<size_t> work;
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].c && inputs[k].path.extension() == ".c")
+        work.push_back(k);
+    while (!work.empty())
+    {
+      size_t k = work.back();
+      work.pop_back();
+      for (size_t header : includedInputs[k])
+        if (includedByC.insert(header).second)
+          work.push_back(header);
+    }
+    for (const auto& root : roots)
+      if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end() && inputs[given->second].c &&
+                                                       inputs[given->second].path.extension() != ".c" &&
+                                                       !includedByC.count(given->second))
+        givenCHeaders.insert(given->second);
+  }
   // C: what each .c file keeps to itself, written `private` (design.md 15): its statics (C's
   // file-level static: cover.c's and fastcover.c's g_displayLevel), the types it defines that no
   // header of the library declares (trio's math.c ieee_double_shape_type, beside Lua's
@@ -1024,7 +1130,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
   }
   for (const ConvertInput& in : inputs)
-    if (in.parsed && (cInterfaceHeaders.count(in.path.filename().string()) || givenCHeaders.count(size_t(&in - inputs.data()))))
+    if (in.parsed && (cInterfaceInputs.count(size_t(&in - inputs.data())) || givenCHeaders.count(size_t(&in - inputs.data()))))
       for (Decl* d : in.parsed->decls)
         if (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
             !(givenCHeaders.count(size_t(&in - inputs.data())) && static_cast<FunctionDecl*>(d)->body) &&
@@ -1567,7 +1673,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // header-only library's implementation, fontstash.h's under FONTSTASH_IMPLEMENTATION: converted,
     // without what its import declares. zlib.h, given to minizip's conversion, stays C.)
     std::string interfaceText;
-    if (cInterfaceHeaders.count(in.path.filename().string()))
+    if (cInterfaceInputs.count(size_t(&in - inputs.data())))
     {
       size_t index = size_t(&in - inputs.data());
       const Preprocessed* full = configuration && givenCHeaders.count(index) ? configuration->impl->of(index) : nullptr;
@@ -1737,6 +1843,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
       }
       fc.siblingIncludes = &siblingIncludes[ip->second];
+      fc.cImportSpellings = &importSpellings[ip->second];
+      if (in.c && configuration && configuration->impl->systemHeaders())
+        fc.cSystemIncludes = &cSystemIncludes;
       fc.includedElsewhere = includedElsewhere[ip->second];
       for (const auto& [name, body] : headerObjects)
         if (!knownMacros.count(name)) // the converter's own rewrite (SDL_PRIs64) stands

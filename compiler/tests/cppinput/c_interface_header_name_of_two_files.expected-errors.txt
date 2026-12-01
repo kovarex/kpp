@@ -1,0 +1,4 @@
+# The errors c_interface_header_name_of_two_files's conversion fails with, one a line (a part of the converter's
+# output): c-headers.txt's dialog.h, the name of include/thing/dialog.h and of src/dialog/dialog.h.
+error: c-headers.txt's dialog.h is the name of 2 files of the conversion (
+): name the interface header by its path, or its path's end

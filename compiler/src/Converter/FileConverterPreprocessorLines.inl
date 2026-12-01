@@ -829,10 +829,11 @@
                                                                     {"cstddef", "stddef.h"}, {"cassert", "assert.h"}, {"csignal", "signal.h"},
                                                                     {"clocale", "locale.h"}, {"cwctype", "wctype.h"}, {"cinttypes", "inttypes.h"}};
           bool cInterface = cInterfaceHeaders && cInterfaceHeaders->count(base);
-          if (siblingIncludes && siblingIncludes->count(header) && !cInterface)
+          if (siblingIncludes && siblingIncludes->count(header))
           {
             // A converted file of this file's directory (Lua's own headers, by names a C library's
-            // prefix would otherwise take for an import): its symbols are the program's.
+            // prefix would otherwise take for an import), never an interface header of the library (c-headers.txt),
+            // whatever its name: its symbols are the program's.
             remove(offset, removeLength);
             counts.add("includes removed");
             continue;
@@ -905,7 +906,9 @@
                                                            "setjmp.h", "cpuid.h", "pthread.h", "backtrace.h", "utime.h", "sys/mman.h", "sys/time.h",
                                                            "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h",
                                                            "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h", "sys/select.h"};
-          bool sysHeader = sysHeaders.count(header) != 0; // (zlib's gzguts.h: _S_IREAD for _wopen)
+          // (zlib's gzguts.h: _S_IREAD for _wopen; and C: any system header the library's C build finds,
+          // system-macros-PLATFORM.txt's: SDL3's X11, D-Bus, ALSA, libdrm and evdev headers)
+          bool sysHeader = sysHeaders.count(header) != 0 || (cSystemIncludes && cSystemIncludes->count(header));
           if (cHeaders.count(lowered) || cLibrary || cInterface || sysHeader) // Windows' headers by any case (<Psapi.h>, <TlHelp32.h>)
           {
             // A C library that the game configures with #defines before its include imports through a
@@ -915,6 +918,12 @@
                                                                                  {"stb_image/stb_dxt.h", "kpp_stb_dxt.h"}};
             auto configured = configuredImports.find(header);
             std::string imported = configured != configuredImports.end() ? configured->second : cLibrary || cInterface || sysHeader ? header : lowered;
+            if (cInterface && cImportSpellings)
+              if (auto spelled = cImportSpellings->find(header); spelled != cImportSpellings->end())
+              {
+                imported = spelled->second;
+                counts.add("includes of an interface header by a relative path, imported from the libraries' directory");
+              }
             if (cInterface && cConfiguredImports)
               if (auto c = cConfiguredImports->find(base); c != cConfiguredImports->end())
                 imported = c->second;

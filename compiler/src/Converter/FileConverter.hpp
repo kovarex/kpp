@@ -1708,6 +1708,10 @@
     std::vector<const std::map<std::string, std::pair<std::vector<std::string>, std::string>>*> includedMacros;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
+    // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)
+    const std::map<std::string, std::string>* cImportSpellings = nullptr;
+    // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported
+    const std::set<std::string>* cSystemIncludes = nullptr;
     const std::set<std::string>* cInterfaceHeaders = nullptr; // overrides/c-headers.txt: included, imported
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
     const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares

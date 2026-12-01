@@ -2538,7 +2538,13 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 **What zlib, glad, minizip and trio needed** (2026-11-01). Each library's directory
 `c-libraries/NAME` can also hold:
 - `c-headers.txt`: its interface headers (zlib.h, zconf.h). They are parsed with the library but
-  never written, and every include of one imports it.
+  never written, and every include of one imports it. A line that gives a path names the header of that path's end,
+  where another file of the library has its name: SDL3's `include\SDL3\SDL_dialog.h`, beside the dialog drivers'
+  src/dialog/SDL_dialog.h, which is converted; a name alone that two files have is an error. An include of one by a
+  path from its file that none of the library's include directories gives is imported by its path from the
+  libraries' directory, as the game's import names it: SDL3's `"../../video/khronos/vulkan/vulkan.h"`,
+  `SDL3/src/video/khronos/vulkan/vulkan.h` (2026-12-01, cppinput c_interface_header_named_by_its_path,
+  c_interface_header_included_by_a_relative_path).
 - `defines.txt`: the library's own defines from build.kpp, `NAME` or `NAME=VALUE` a line; one of some
   platforms only after their names and a colon, as build.kpp's `define(NAME, Platform::Linux)` gives it
   (`linux freebsd: HAVE_CONFIG_H`, curl's, which includes Linux's curl_config.h; the platforms are windows,
@@ -2549,7 +2555,10 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 - `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
   (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
   build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls,
-  as kpp's C import reads the headers ("A system header's function-like macros" above).
+  as kpp's C import reads the headers ("A system header's function-like macros" above). An include of one of its
+  headers is imported, as C includes it: the converter imported the system headers it knew by name only, and removed
+  the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h and
+  libgen.h; cppinput c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C
@@ -2673,7 +2682,10 @@ compiles that as C++ and imports fontstash.h as C. So the conversion takes the t
 (`sources.txt`) with the implementation's defines (`defines.txt`), and the C mode grew:
 - a header given alone is the library's interface, as c-headers.txt's are: the functions it
   declares get C linkage, also those taking a struct by value (`fonsAddFontSdfMem`'s
-  FONSsdfSettings, 12 bytes, which MS x64 passes as a pointer to a copy, as kpp does);
+  FONSsdfSettings, 12 bytes, which MS x64 passes as a pointer to a copy, as kpp does). A header that a .c file of
+  the library includes is that file's text, not one given alone, where the library's list of files names it too
+  (SDL3's sources.txt, 2026-12-01: its headers' statics were private to them, and a struct a .c file defines that
+  they name private to that file; cppinput c_listed_header_included_by_a_c_file);
 - a C++ overload of an interface function keeps kpp's linkage (fontstash.h's three-parameter
   `fonsAddFontSdf`, outside its `extern "C"`).
 
