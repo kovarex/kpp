@@ -40,6 +40,12 @@
     // its uses as kpp reads them as C does (an empty macro's dropped them: smb_header was C's size unpacked). A macro of
     // storage words and such attributes has them after its words (storage).
     std::map<std::string, std::string> layoutAttributes;
+    // object-like whose body is statements, used as one without a `;` after it (cStatementMacroEnds): SDL_gpu.c's
+    // `#define CHECK_COMMAND_BUFFER if (...) { ...; return; }` in `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_stretch.c's
+    // BILINEAR___START, whose declarations and statements open a function, SDL_triangle.c's TRIANGLE_BEGIN_LOOP and
+    // TRIANGLE_END_LOOP, whose braces open and close the loops around a block. Each definition of the name is such a body
+    // or nothing.
+    std::set<std::string> statement;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a

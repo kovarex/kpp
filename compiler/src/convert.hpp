@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,12 @@ struct ConvertInput
 void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
                       const std::map<std::string, std::string>* keywordMacros = nullptr);
 
+// A use of one of statementMacros (a C macro whose body is statements) where a statement stands, in a function's body,
+// without a `;` after it: a `;` of no length after it, for the parse, which reads the use as a statement of its own (SDL_gpu.c's
+// `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_triangle.c's `TRIANGLE_BEGIN_LOOP { ... } TRIANGLE_END_LOOP`); the
+// conversion writes the macro out, and nothing for the `;`.
+void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros);
+
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
 // The preprocessor configuration of a conversion: which #if branches of each C++ file stay, as
@@ -51,6 +58,8 @@ public:
   // With cSources: the object-like macros whose body is one keyword (zutil.h's `#define local
   // static`), by name: their uses lex as that keyword (cKeywordsAsNames).
   const std::map<std::string, std::string>& cKeywordMacros() const;
+  // With cSources: the object-like macros whose body is statements, by name (CMacros::statement, cStatementMacroEnds).
+  const std::set<std::string>& cStatementMacros() const;
   // File i's text with the #if branches the configuration drops, and every conditional directive
   // line, blanked (newlines and offsets kept), so that the front end parses the branches that are
   // written out.

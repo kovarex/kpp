@@ -1020,8 +1020,13 @@ int compile(int argc, char** argv)
     {
       results[i] = lex(i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols);
       if (options.cSources && isCSource(files[i].path))
+      {
         cKeywordsAsNames(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols,
                          configuration ? &configuration->cKeywordMacros() : nullptr);
+        if (configuration)
+          cStatementMacroEnds(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text,
+                              configuration->cStatementMacros());
+      }
       stats[i].bytes = files[i].text.size();
       stats[i].tokens = results[i].tokens.size();
       stats[i].lines = results[i].lineCount;

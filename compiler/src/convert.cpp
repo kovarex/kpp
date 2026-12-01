@@ -105,6 +105,56 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
       }
 }
 
+void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros)
+{
+  if (statementMacros.empty())
+    return;
+  std::vector<Token> out;
+  out.reserve(tokens.size());
+  // (each open brace: whether it opens code, a function's body or a block in one, not a struct's members or an initializer)
+  std::vector<bool> braces;
+  auto last = [&]() -> const Token* // the token before, past directives
+  {
+    for (size_t k = out.size(); k-- > 0;)
+      if (out[k].getKind() != TokenKind::Directive)
+        return &out[k];
+    return nullptr;
+  };
+  auto statementBefore = [](const Token* before) // a statement starts after it, in code (`:` ends a case's or a label)
+  {
+    return before->is(P::LBrace) || before->is(P::RBrace) || before->is(P::Semi) || before->is(P::Colon) ||
+           before->is(Kw::else_) || before->is(Kw::do_);
+  };
+  for (size_t i = 0; i < tokens.size(); ++i)
+  {
+    const Token& t = tokens[i];
+    const Token* before = last();
+    bool code = !braces.empty() && braces.back();
+    if (t.is(P::LBrace))
+      braces.push_back(before && (before->is(P::RParen) || (code && statementBefore(before))));
+    else if (t.is(P::RBrace) && !braces.empty())
+      braces.pop_back();
+    out.push_back(t);
+    if (!code || t.getKind() != TokenKind::Identifier || !statementMacros.count(std::string(text.substr(t.offset, t.length))))
+      continue;
+    size_t next = i + 1;
+    while (next < tokens.size() && tokens[next].getKind() == TokenKind::Directive)
+      ++next;
+    if (next < tokens.size() && (tokens[next].is(P::Semi) || tokens[next].is(P::LParen)))
+      continue;
+    if (!before || !(before->is(P::RParen) || statementBefore(before)))
+      continue;
+    Token end = t;
+    end.offset = t.offset + t.length;
+    end.length = 0;
+    end.kind = uint32_t(TokenKind::Punctuator);
+    end.spliced = 0;
+    end.id = uint32_t(P::Semi);
+    out.push_back(end);
+  }
+  tokens = std::move(out);
+}
+
 #include "Converter/CMacros.inl"
 #include "Converter/SourceConfiguration.inl"
 #include "Converter/NamespaceBlocks.inl"

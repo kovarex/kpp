@@ -199,6 +199,51 @@ namespace
         }
       }
     }
+    // body: statements (CMacros::statement), which start with a brace or a statement's keyword, or have a `;` outside
+    // parentheses (declarations and expression statements), and end with a `;` or a brace; their braces need not
+    // balance, as a macro's that opens loops another closes
+    {
+      auto isStatements = [](const std::string& body)
+      {
+        size_t first = body.find_first_not_of(" \t"), last = body.find_last_not_of(" \t");
+        if (first == std::string::npos || (body[last] != ';' && body[last] != '}'))
+          return false;
+        if (body[first] == '{' || body[first] == '}')
+          return true;
+        size_t wordEnd = first;
+        while (wordEnd < body.size() && isIdentChar(body[wordEnd]))
+          ++wordEnd;
+        static const std::set<std::string> statementWords = {"if", "for", "while", "switch", "do",
+                                                             "return", "break", "continue", "goto"};
+        if (statementWords.count(body.substr(first, wordEnd - first)))
+          return true;
+        int depth = 0;
+        for (size_t k = first; k < last; ++k)
+          if (body[k] == '"' || (body[k] == '\'' && !isDigitSeparator(body, k)))
+            for (char quote = body[k++]; k < body.size() && body[k] != quote; ++k)
+              k += body[k] == '\\';
+          else if (body[k] == '(' || body[k] == '[')
+            ++depth;
+          else if (body[k] == ')' || body[k] == ']')
+            --depth;
+          else if (body[k] == ';' && depth == 0)
+            return true;
+        return false;
+      };
+      for (const auto& [name, defined] : bodies)
+      {
+        bool statements = false, others = false;
+        for (const std::string& d : defined)
+          if (d[0] != ' ')
+            others = true;
+          else if (isStatements(d.substr(1)))
+            statements = true;
+          else if (d.find_first_not_of(" \t") != std::string::npos)
+            others = true;
+        if (statements && !others)
+          out.statement.insert(name);
+      }
+    }
     // body: one parameter, or an identity macro of one
     for (const auto& [name, defined] : bodies)
     {

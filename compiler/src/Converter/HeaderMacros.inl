@@ -587,6 +587,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
 }
 
 const std::map<std::string, std::string>& SourceConfiguration::cKeywordMacros() const { return impl->cMacros.keyword; }
+const std::set<std::string>& SourceConfiguration::cStatementMacros() const { return impl->cMacros.statement; }
 
 SourceConfiguration::~SourceConfiguration() = default;
 
