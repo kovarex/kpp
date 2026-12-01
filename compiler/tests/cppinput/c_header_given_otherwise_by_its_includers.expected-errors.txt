@@ -1,0 +1,12 @@
+# The errors c_header_given_otherwise_by_its_includers's conversion fails with, one a line (a part of the converter's
+# output): each header whose code uses a macro that two #include lines of it that C reads give otherwise, where the
+# converter, which converts a header once, would give it one of them: scale.h's FACTOR, which a.c and b.c define
+# otherwise before they include it, shape_impl.h's SHAPE_TYPE and AREA, which shapes.c defines otherwise before each of
+# its two #include lines of it (SDL3's SDL_rect.c and SDL_rect_impl.h), and level_user.h's LEVEL, which c.c gives it
+# through wrap.h and d.c at its own #include. The previous converter gave each header the values of the first file
+# that includes it, with no error: b.c's scaled multiplied by 2, c.c's level_plus added 2, and shape_impl.h was
+# area_float's alone.
+in/scale.h: its code uses FACTOR, which is `2` where in/a.c includes scale.h at line 2 and `3` where in/b.c includes scale.h at line 2
+in/shape_impl.h: its code uses SHAPE_TYPE, which is `int` where in/shapes.c includes shape_impl.h at line 3 and `float` where in/shapes.c includes shape_impl.h at line 7
+in/shape_impl.h: its code uses AREA, which is `area_int` where in/shapes.c includes shape_impl.h at line 3 and `area_float` where in/shapes.c includes shape_impl.h at line 7
+in/level_user.h: its code uses LEVEL, which is `1` where in/c.c includes wrap.h at line 2, which includes level_user.h at line 3 and `2` where in/d.c includes level_user.h at line 2

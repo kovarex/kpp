@@ -313,8 +313,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const auto& [header, found] : configuration->impl->cSystem->found)
       cSystemIncludes.insert(header);
   std::vector<std::vector<size_t>> includedInputs(inputs.size());
-  // Where a file's text, as the configuration keeps it, first includes each converted file (C: objectMacrosBefore)
+  // Where a file's text, as the configuration keeps it, first includes each converted file (C: objectMacrosBefore), and
+  // where each of its #include lines of it start (C: the macros its includers give a header, includerGiven)
   std::vector<std::map<size_t, size_t>> includedAt(inputs.size());
+  std::vector<std::map<size_t, std::vector<size_t>>> includeSites(inputs.size());
   std::vector<std::set<std::string>> externalIncludes(inputs.size()); // the file names of the other includes
   // The includes written as a file of the including file's own directory that is converted too (Lua's
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
@@ -396,6 +398,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
           includedInputs[k].push_back(it->second);
           includedAt[k].emplace(it->second, lineStart);
+          includeSites[k][it->second].push_back(lineStart);
           converted = true;
           // A converted file beside it (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h",
           // which the game's rule would take for zstd's interface by its prefix), but an interface header of the library
@@ -1600,12 +1603,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, std::map<std::string, std::string>> ownObjects; // and its string and name macros
   std::map<size_t, std::map<std::string, std::string>> definedObjects; // every string or name macro it defines
   std::map<size_t, std::set<std::string>> ownValues, definedValues;  // and its macros that are values, left defined and all
+  std::map<size_t, std::vector<MacroDirective>> macroDirectives;     // and its #define and #undef lines, in order
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
     if (it == ownMacros.end())
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
-                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k]))
+                                                 cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k],
+                                                 &definedValues[k], &macroDirectives[k]))
              .first;
     return it->second;
   };
@@ -1647,34 +1652,49 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       visit(provider);
     return out;
   };
-  // C: the string and name macros a file sees where it includes a header, which the header holds there, as C reads the file
-  // to that line: the headers it reads first (a forced one, an includer's provider), then each #include of a header that
-  // gives the macros the header leaves defined, each #define its own (the last of a name gives its text) and each #undef.
-  // (Until 2026-12-01 a header held all an includer sees: SDL_hidapi.c includes SDL_udev.h, then SDL_hidapi_linux.h,
-  // whose `#define udev_new udev_ctx->udev_new` C's SDL_udev.h never reads, and the converted SDL_UDEV_Symbols declared
-  // its member `(*udev_ctx->udev_new)(void)`.) A header the text does not include (a forced one) holds all the file sees.
-  auto objectMacrosBefore = [&](size_t k, size_t header)
+  // C: the names a file leaves undefined, those whose last #define or #undef in it gives no value (objectMacrosAt).
+  std::map<size_t, std::vector<std::string>> undefinedBy;
+  auto leftUndefined = [&](size_t i) -> const std::vector<std::string>&
   {
-    auto at = includedAt[k].find(header);
-    if (at == includedAt[k].end())
-      return visibleObjectMacros(k);
-    const Preprocessed* decided = configuration ? configuration->impl->find(inputs[k].path) : nullptr;
-    std::string_view before = (decided ? std::string_view(decided->configured) : inputs[k].text).substr(0, at->second);
+    auto [it, added] = undefinedBy.try_emplace(i);
+    if (added)
+    {
+      std::map<std::string, bool> last; // (whether its last #define or #undef of a name gives a value)
+      for (const MacroDirective& directive : macroDirectives[i])
+        last[directive.name] = directive.object.has_value();
+      for (const auto& [name, gives] : last)
+        if (!gives && !ownObjects[i].count(name))
+          it->second.push_back(name);
+    }
+    return it->second;
+  };
+  // C: the string and name macros a file sees at an offset of its text, as C reads the file to that line: the headers
+  // it reads first (a forced one, an includer's provider), then each #include of a header that gives the macros the
+  // header leaves defined, each #define its own (the value that #define gives) and each #undef, which leaves a name
+  // undefined (nullopt; so does a #define of another kind, a function-like one's). `names`: only those, where given.
+  auto objectMacrosAt = [&](size_t k, size_t offset, const std::set<std::string>* names)
+  {
+    std::map<std::string, std::optional<std::string>> out;
+    auto wanted = [&](const std::string& name) { return !names || names->count(name); };
     macrosOf(k);
-    std::map<std::string, std::string> out;
     std::set<size_t> seen = {k};
     // (a header read there: what it and the headers it reaches leave defined, its own first, as visibleObjectMacros has
     // them, over what the file had of the names, as C's redefinition)
     auto read = [&](size_t h)
     {
-      std::map<std::string, std::string> left;
+      std::map<std::string, std::optional<std::string>> left;
       std::function<void(size_t)> visit = [&](size_t i)
       {
         if (!seen.insert(i).second)
           return;
         macrosOf(i);
         for (const auto& [name, body] : ownObjects[i])
-          left.emplace(name, body);
+          if (wanted(name))
+            left.emplace(name, body);
+        // (and those it leaves undefined: SDL3's SDL_rect_impl.h #undefs its includer's RECTTYPE at its end)
+        for (const std::string& name : leftUndefined(i))
+          if (wanted(name))
+            left.emplace(name, std::nullopt);
         for (size_t inc : includedInputs[i])
           visit(inc);
       };
@@ -1688,40 +1708,427 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (size_t inc : includedInputs[k])
       if (auto incAt = includedAt[k].find(inc); incAt == includedAt[k].end())
         read(inc);
-      else if (incAt->second < at->second)
+      else if (incAt->second < offset)
         includesAt.emplace(incAt->second, inc);
-    for (size_t line = 0; line < before.size();)
+    auto include = includesAt.begin();
+    for (const MacroDirective& directive : macroDirectives[k])
     {
-      for (auto [first, last] = includesAt.equal_range(line); first != last; ++first)
-        read(first->second);
-      size_t end = std::min(before.find('\n', line), before.size());
-      std::string_view l = before.substr(line, end - line);
-      line = end + 1;
-      size_t hash = l.find_first_not_of(" \t");
-      if (hash == std::string_view::npos || l[hash] != '#')
-        continue;
-      size_t word = l.find_first_not_of(" \t", hash + 1);
-      size_t length = 0; // (of the directive's word: #define's, #undef's)
-      if (word != std::string_view::npos && l.compare(word, 6, "define") == 0)
-        length = 6;
-      else if (word != std::string_view::npos && l.compare(word, 5, "undef") == 0)
-        length = 5;
-      size_t name = length ? l.find_first_not_of(" \t", word + length) : std::string_view::npos;
-      if (name == std::string_view::npos || name == word + length)
-        continue;
-      size_t nameEnd = name;
-      while (nameEnd < l.size() && (isalnum((unsigned char)l[nameEnd]) || l[nameEnd] == '_'))
-        ++nameEnd;
-      std::string spelled(l.substr(name, nameEnd - name));
-      // (a #define of another kind, a number's or a function-like macro's, ends the name's text as an #undef does)
-      auto own = definedObjects[k].find(spelled);
-      if (length == 6 && own != definedObjects[k].end())
-        out[spelled] = own->second;
-      else
-        out.erase(spelled);
+      if (directive.at >= offset)
+        break;
+      for (; include != includesAt.end() && include->first < directive.at; ++include)
+        read(include->second);
+      if (wanted(directive.name))
+        out[directive.name] = directive.object;
     }
+    for (; include != includesAt.end(); ++include)
+      read(include->second);
     return out;
   };
+  // C: the string and name macros a file sees where it first includes a header, which the header holds there
+  // (objectMacrosAt). (Until 2026-12-01 a header held all an includer sees: SDL_hidapi.c includes SDL_udev.h, then
+  // SDL_hidapi_linux.h, whose `#define udev_new udev_ctx->udev_new` C's SDL_udev.h never reads, and the converted
+  // SDL_UDEV_Symbols declared its member `(*udev_ctx->udev_new)(void)`; and a name a file defines twice had the value
+  // of its last #define there.) A header the text does not include (a forced one) holds all the file sees.
+  auto objectMacrosBefore = [&](size_t k, size_t header)
+  {
+    auto at = includedAt[k].find(header);
+    if (at == includedAt[k].end())
+      return visibleObjectMacros(k);
+    std::map<std::string, std::string> out;
+    for (auto& [name, body] : objectMacrosAt(k, at->second, nullptr))
+      if (body)
+        out.emplace(name, std::move(*body));
+    return out;
+  };
+  // C: the macros a header's code uses that its includers give it, by header: each name, and the one value every
+  // #include of the header that C reads gives it there (nullopt: undefined). Such a name is one that its code uses (its
+  // lines that are no directive, and the bodies of its own macros those use, as C expands them there), that some file
+  // #defines, that the header does not #define nor #undef before that use (SDL3's SDL_rect_impl.h #undefs its
+  // includer's RECTTYPE after its code), and that no header it reaches gives it (nor its provider,
+  // includer-headers.txt). At an #include, it has the value its includer has there (objectMacrosAt), or, where the
+  // includer, a header, neither sets it nor reads a header that does before that line, each value its own includers
+  // give it (a source file has it undefined). A header with an include guard or `#pragma once` is read at a file's
+  // first #include of it, unless an #include before that reaches it; an #include in a block comment is none. Two values
+  // are an error: the converter converts a header once, with one value of each such name (in-place-includes.txt writes
+  // the header at each #include instead, as C reads it there). (Until 2026-12-01 a header had the values that the files
+  // including it have where they first include it, the first file's where two had a name, and a file's last #define of
+  // a name was its value there: SDL3's SDL_rect.c defines RECTTYPE SDL_Rect and includes SDL_rect_impl.h, then
+  // SDL_FRect and includes it again, and the converted header had SDL_FRect's functions alone, the link missing the int
+  // ones; scale.h, which a.c includes with FACTOR 2 and b.c with 3, multiplied by 2 in b.c's code too, without an
+  // error: cppinput's c_header_given_otherwise_by_its_includers.)
+  std::map<size_t, std::map<std::string, std::optional<std::string>>> includerGiven;
+  if (configuration)
+  {
+    auto textOf = [&](size_t k) -> std::string_view
+    {
+      const Preprocessed* p = configuration->impl->find(inputs[k].path);
+      return p ? std::string_view(p->configured) : std::string_view(inputs[k].text);
+    };
+    auto isHeaderInput = [&](size_t k)
+    {
+      std::string ext = inputs[k].path.extension().string();
+      return ext != ".cpp" && ext != ".cc" && ext != ".c";
+    };
+    // (each file's #include lines of each converted file but those in a block comment, which C does not read)
+    std::map<size_t, std::map<size_t, std::vector<size_t>>> readIncludes;
+    auto sitesOf = [&](size_t k) -> const std::map<size_t, std::vector<size_t>>&
+    {
+      auto [it, added] = readIncludes.try_emplace(k);
+      if (!added || includeSites[k].empty())
+        return it->second;
+      std::string_view t = textOf(k);
+      std::set<size_t> commented; // (the lines a block comment is open at the start of)
+      bool open = false;
+      for (size_t pos = 0; pos < t.size();)
+      {
+        if (open)
+          commented.insert(pos);
+        size_t end = logicalLineEnd(t, pos, open);
+        open = blockCommentOpenAfter(t.substr(pos, end - pos), open);
+        pos = end + 1;
+      }
+      for (const auto& [header, ats] : includeSites[k])
+        for (size_t at : ats)
+          if (!commented.count(at))
+            it->second[header].push_back(at);
+      return it->second;
+    };
+    std::vector<std::vector<size_t>> includersOf(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (const auto& [header, ats] : includeSites[k])
+        if (header != k && inputs[k].c)
+          includersOf[header].push_back(k);
+    // (whether C reads a place of a file at the first #include of it only: the file has an include guard or
+    // `#pragma once`, or the place is in a group that one holds, an #ifndef G or an #if of !defined(G) alone whose next
+    // line defines G as nothing, 1 or (1), to its #elif, #else or #endif: zstd.h's ZSTD_H_235446, which holds the most
+    // of it, as its ZSTD_STATIC_LINKING_ONLY part comes after)
+    std::map<size_t, std::vector<std::pair<size_t, size_t>>> guardGroups;
+    auto guardedAt = [&](size_t k, size_t offset)
+    {
+      auto [it, added] = guardGroups.try_emplace(k);
+      const Preprocessed* p = added ? configuration->impl->find(inputs[k].path) : nullptr;
+      size_t index = added ? configuration->impl->indexOf(inputs[k].path) : SIZE_MAX;
+      if (p && (!p->guard.empty() || p->pragmaOnce))
+        it->second.push_back({0, SIZE_MAX});
+      else if (index != SIZE_MAX)
+      {
+        std::string_view t = configuration->impl->texts[index];
+        struct Group
+        {
+          size_t begin;
+          bool guard;
+        };
+        std::vector<Group> groups;
+        std::string pending; // (G of an #ifndef G on the line before)
+        bool comment = false;
+        for (size_t pos = 0; pos < t.size();)
+        {
+          size_t end = logicalLineEnd(t, pos, comment);
+          size_t first = t.find_first_not_of(" \t\r", pos);
+          bool directive = !comment && first < end && t[first] == '#';
+          comment = blockCommentOpenAfter(t.substr(pos, end - pos), comment);
+          std::string guardName;
+          if (directive)
+          {
+            std::string line = std::string(t.substr(first + 1, end - first - 1));
+            line = collapsedSpaces(directiveWithoutComments(continuationsAsSpaces(line)));
+            size_t a = line.find_first_not_of(' '), w = a;
+            while (w < line.size() && isalpha((unsigned char)line[w]))
+              ++w;
+            std::string word = a < line.size() ? line.substr(a, w - a) : std::string();
+            size_t r = w < line.size() ? line.find_first_not_of(' ', w) : std::string::npos;
+            std::string rest = r == std::string::npos ? std::string() : line.substr(r);
+            while (!rest.empty() && rest.back() == ' ')
+              rest.pop_back();
+            auto name = [](const std::string& text)
+            {
+              return !text.empty() && !isdigit((unsigned char)text[0]) &&
+                     std::all_of(text.begin(), text.end(), [](char ch) { return isIdentChar(ch); });
+            };
+            if (word == "if" || word == "ifdef" || word == "ifndef")
+            {
+              groups.push_back({end + 1, false});
+              std::string tested = rest;
+              tested.erase(std::remove(tested.begin(), tested.end(), ' '), tested.end());
+              if (word == "ifndef" && name(rest))
+                guardName = rest;
+              else if (word == "if" && tested.rfind("!defined(", 0) == 0 && tested.back() == ')' &&
+                       name(tested.substr(9, tested.size() - 10)))
+                guardName = tested.substr(9, tested.size() - 10);
+              else if (word == "if" && tested.rfind("!defined", 0) == 0 && name(tested.substr(8)))
+                guardName = tested.substr(8);
+            }
+            else if (word == "define" && !pending.empty() && !groups.empty())
+            {
+              size_t n = rest.find(' ');
+              std::string defined = rest.substr(0, n), body = n == std::string::npos ? std::string() : rest.substr(n + 1);
+              if (defined == pending && (body.empty() || body == "1" || body == "(1)"))
+                groups.back().guard = true;
+            }
+            else if ((word == "elif" || word == "else" || word == "endif") && !groups.empty())
+            {
+              if (groups.back().guard)
+                it->second.push_back({groups.back().begin, pos});
+              groups.back().guard = false;
+              if (word == "endif")
+                groups.pop_back();
+            }
+          }
+          if (directive || first < end)
+            pending = guardName;
+          pos = end + 1;
+        }
+      }
+      for (const auto& [begin, end] : it->second)
+        if (begin <= offset && offset < end)
+          return true;
+      return false;
+    };
+    std::map<size_t, std::vector<bool>> reach; // (the files a file's #include lines reach, itself too)
+    auto reaches = [&](size_t from, size_t to)
+    {
+      auto [it, added] = reach.try_emplace(from);
+      if (added)
+      {
+        it->second.assign(inputs.size(), false);
+        for (std::vector<size_t> stack = {from}; !stack.empty();)
+        {
+          size_t i = stack.back();
+          stack.pop_back();
+          if (it->second[i])
+            continue;
+          it->second[i] = true;
+          for (size_t inc : includedInputs[i])
+            stack.push_back(inc);
+        }
+      }
+      return bool(it->second[to]);
+    };
+    // (where file z's #include lines first reach a file with an include guard or `#pragma once`, which C reads there
+    // only)
+    std::map<std::pair<size_t, size_t>, size_t> firstReach;
+    auto firstReaching = [&](size_t z, size_t g)
+    {
+      auto [it, added] = firstReach.try_emplace({z, g}, SIZE_MAX);
+      if (added)
+        for (const auto& [header, ats] : sitesOf(z))
+          if (reaches(header, g))
+            for (size_t at : ats)
+              it->second = std::min(it->second, at);
+      return it->second;
+    };
+    // The names each header's code uses that its includers may give it (as above, but for what reached headers give).
+    const std::set<std::string>& defined = configuration->impl->defines;
+    std::map<size_t, std::set<std::string>> candidates;
+    std::map<size_t, std::set<std::string>> unguarded; // (those of them it uses where C reads it at every #include)
+    std::set<std::string> anyCandidate;
+    for (size_t h = 0; h < inputs.size(); ++h)
+    {
+      if (!inputs[h].c || !isHeaderInput(h) || includersOf[h].empty())
+        continue;
+      std::string_view t = textOf(h);
+      std::map<std::string, size_t> used;           // (where it first uses each name)
+      std::set<std::string> everywhere;             // (the names it uses where no guard holds, guardedAt)
+      std::map<std::string, size_t> firstDirective; // (where its first #define or #undef of each name is)
+      std::map<std::string, std::set<std::string>> bodies; // (the names each of its macros' bodies names)
+      bool open = false;
+      for (size_t pos = 0; pos < t.size();)
+      {
+        size_t end = logicalLineEnd(t, pos, open);
+        size_t first = t.find_first_not_of(" \t\r", pos);
+        if (!open && first < end && t[first] == '#')
+        {
+          size_t w = t.find_first_not_of(" \t", first + 1), we = w;
+          while (we < end && isalpha((unsigned char)t[we]))
+            ++we;
+          std::string_view word = w < end ? t.substr(w, we - w) : std::string_view();
+          size_t n = word == "define" || word == "undef" ? t.find_first_not_of(" \t", we) : end, ne = n;
+          while (ne < end && isIdentChar(t[ne]))
+            ++ne;
+          if (n < ne)
+          {
+            std::string name(t.substr(n, ne - n));
+            firstDirective.emplace(name, pos);
+            if (word == "define")
+            {
+              std::set<std::string> parameters, &body = bodies[name];
+              size_t from = ne;
+              if (ne < end && t[ne] == '(')
+                if (size_t close = t.find(')', ne); close < end)
+                {
+                  identifiersIn(t, ne + 1, close, false,
+                                [&](const std::string& parameter, size_t) { parameters.insert(parameter); });
+                  from = close + 1;
+                }
+              identifiersIn(t, from, end, false, [&](const std::string& use, size_t)
+                            {
+                              if (!parameters.count(use))
+                                body.insert(use);
+                            });
+            }
+          }
+        }
+        else
+          identifiersIn(t, pos, end, open, [&](const std::string& use, size_t at)
+                        {
+                          used.emplace(use, at);
+                          if (!everywhere.count(use) && !guardedAt(h, at))
+                            everywhere.insert(use);
+                        });
+        open = blockCommentOpenAfter(t.substr(pos, end - pos), open);
+        pos = end + 1;
+      }
+      for (bool grew = true; grew;)
+      {
+        grew = false;
+        for (const auto& [macro, names] : bodies)
+          if (auto use = used.find(macro); use != used.end())
+            for (const std::string& name : names)
+            {
+              if (auto [at, added] = used.emplace(name, use->second); added || use->second < at->second)
+              {
+                at->second = use->second;
+                grew = true;
+              }
+              if (everywhere.count(macro) && everywhere.insert(name).second)
+                grew = true;
+            }
+      }
+      std::set<std::string>& names = candidates[h];
+      for (const auto& [name, at] : used)
+        if ((defined.count(name) || configuration->impl->cFallbacks.count(name)) && !bodies.count(name))
+          if (auto d = firstDirective.find(name); d == firstDirective.end() || d->second > at)
+            names.insert(name);
+      // (not what the headers it reaches give it, nor its provider and those that one reaches)
+      std::set<size_t> reached;
+      std::function<void(size_t)> visit = [&](size_t i)
+      {
+        if (!reached.insert(i).second)
+          return;
+        for (size_t inc : includedInputs[i])
+          visit(inc);
+      };
+      visit(h);
+      if (size_t provider = includerProvider(h); provider != SIZE_MAX)
+        visit(provider);
+      reached.erase(h);
+      for (size_t i : reached)
+      {
+        if (names.empty())
+          break;
+        const MacroMap& functions = macrosOf(i);
+        for (auto name = names.begin(); name != names.end();)
+          if (ownObjects[i].count(*name) || functions.count(*name))
+            name = names.erase(name);
+          else
+            ++name;
+      }
+      if (names.empty())
+        candidates.erase(h);
+      else
+      {
+        anyCandidate.insert(names.begin(), names.end());
+        for (const std::string& name : names)
+          if (everywhere.count(name))
+            unguarded[h].insert(name);
+      }
+    }
+    // (the values at an #include line of a file, of the names any header's code may be given, once)
+    std::map<std::pair<size_t, size_t>, std::map<std::string, std::optional<std::string>>> atLines;
+    auto valuesAtLine = [&](size_t k, size_t at) -> const std::map<std::string, std::optional<std::string>>&
+    {
+      auto [it, added] = atLines.try_emplace({k, at});
+      if (added)
+        it->second = objectMacrosAt(k, at, &anyCandidate);
+      return it->second;
+    };
+    // (the values a name has where C reads file y, each with where: the #include lines from a source file's to y's.
+    // `guard`: of the files from y to the header whose code uses the name, the one nearest that header that C reads at
+    // the first #include of it only, there (guardedAt: at the #include of the next one, the header where it uses the
+    // name), or none; an #include of y is a place that C reads them where it is the first #include of its file that
+    // reaches that one: an #include before it reached it already, the guard then skipping it. A file that sets the name
+    // before its #include of y is as far as they are followed.)
+    using Hops = std::vector<std::pair<size_t, size_t>>; // (each file and its #include line's offset)
+    using Values = std::map<std::optional<std::string>, Hops>;
+    std::map<std::tuple<size_t, std::string, size_t>, Values> valuesMemo;
+    std::set<std::tuple<size_t, std::string, size_t>> valuing;
+    const Values none;
+    std::function<const Values&(size_t, const std::string&, size_t)> valuesOf;
+    valuesOf = [&](size_t y, const std::string& name, size_t guard) -> const Values&
+    {
+      std::tuple<size_t, std::string, size_t> key(y, name, guard);
+      if (auto memo = valuesMemo.find(key); memo != valuesMemo.end())
+        return memo->second;
+      if (!valuing.insert(key).second)
+        return none; // (an include cycle, which C's guard ends)
+      Values out;
+      if (!isHeaderInput(y))
+        out.emplace(std::nullopt, Hops());
+      for (size_t z : includersOf[y])
+      {
+        auto sites = sitesOf(z).find(y);
+        if (sites == sitesOf(z).end())
+          continue;
+        for (size_t at : sites->second)
+        {
+          if (guard != SIZE_MAX && firstReaching(z, guard) != at)
+            continue;
+          const auto& here = valuesAtLine(z, at);
+          if (auto value = here.find(name); value != here.end())
+          {
+            if (!out.count(value->second))
+              out.emplace(value->second, Hops{{z, at}});
+            continue;
+          }
+          for (const auto& [value, hops] : valuesOf(z, name, guard != SIZE_MAX ? guard : guardedAt(z, at) ? z : SIZE_MAX))
+            if (!out.count(value))
+            {
+              Hops longer = hops;
+              longer.push_back({z, at});
+              out.emplace(value, std::move(longer));
+            }
+        }
+      }
+      valuing.erase(key);
+      return valuesMemo.emplace(key, std::move(out)).first->second;
+    };
+    auto where = [&](const Hops& hops, size_t h)
+    {
+      std::string out;
+      for (size_t n = 0; n < hops.size(); ++n)
+      {
+        auto [k, at] = hops[n];
+        std::string_view t = textOf(k);
+        std::string line = std::to_string(1 + std::count(t.begin(), t.begin() + std::min(at, t.size()), '\n'));
+        std::string next = inputs[n + 1 < hops.size() ? hops[n + 1].first : h].path.filename().string();
+        out += n == 0 ? relativeTo(inputs[k].path, rootKeys) + " includes " : std::string(", which includes ");
+        out += next + " at line " + line;
+      }
+      return out;
+    };
+    for (const auto& [h, names] : candidates)
+      for (const std::string& name : names)
+      {
+        const Values& values = valuesOf(h, name, unguarded[h].count(name) ? SIZE_MAX : h);
+        if (values.size() == 1)
+          includerGiven[h][name] = values.begin()->first;
+        else if (values.size() > 1)
+        {
+          // (the two whose #include lines come first, by the files' order and the lines')
+          std::vector<Values::const_iterator> byPlace;
+          for (auto value = values.begin(); value != values.end(); ++value)
+            byPlace.push_back(value);
+          std::sort(byPlace.begin(), byPlace.end(), [](auto a, auto b) { return a->second < b->second; });
+          fprintf(stderr,
+                  "error: %s: its code uses %s, which is %s where %s and %s where %s: the converter converts a header "
+                  "once, with one value of it (in-place-includes.txt writes the header at each #include, as C reads it there)\n",
+                  relativeTo(inputs[h].path, rootKeys).c_str(), name.c_str(), shownMacro(byPlace[0]->first).c_str(),
+                  where(byPlace[0]->second, h).c_str(), shownMacro(byPlace[1]->first).c_str(),
+                  where(byPlace[1]->second, h).c_str());
+          ++convertErrors;
+        }
+      }
+  }
   // C: the system headers' function-like macros an input reaches (systemFunctionMacros), each input's once.
   std::map<size_t, SystemMacros> systemMacrosOfInput;
   auto systemMacrosOf = [&](size_t k) -> const SystemMacros&
@@ -2332,10 +2739,21 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // C: a header holds in the files that include it, with what they define before it (trees.h's
       // tables are D_CODES long, deflate.h's macro, which trees.c includes first).
       if (in.c && fc.isHeader())
+      {
         for (size_t k = 0; k < inputs.size(); ++k)
           if (k != ip->second && std::find(includedInputs[k].begin(), includedInputs[k].end(), ip->second) != includedInputs[k].end())
             for (const auto& [name, body] : objectMacrosBefore(k, ip->second))
               fc.objectMacros.emplace(name, body);
+        // (and each name its code uses the value that every #include of it C reads gives it, includerGiven)
+        if (auto given = includerGiven.find(ip->second); given != includerGiven.end())
+          for (const auto& [name, value] : given->second)
+          {
+            if (value)
+              fc.objectMacros[name] = *value;
+            else
+              fc.objectMacros.erase(name);
+          }
+      }
       // C: a define of the library's that is a name holds in every file, written out at its uses
       // (stb_image_write's `STBIW_ZLIB_COMPRESS(data, data_len, out_len, quality)`)
       if (in.c && configuration)

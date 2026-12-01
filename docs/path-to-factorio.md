@@ -3197,6 +3197,33 @@ rules come as the libraries need them; ogg needed three:
   `X11_XrmGetResource(db, (char*)"Xft.dpi", (char*)"String", &type, &value)`; its code generation's errors went from 1
   to 0 (after the unused and nullptr passes, which convert.cmd runs too). The other libraries' conversions are
   unchanged.
+- A C header's code given its includers' object macros where C reads them (2026-12-01, a silent miscompile found
+  building SDL3): a C header is converted once, and its code gets the object macros that the files including it define
+  (a library header written for its includer to configure, as SDL_rect_impl.h is). The converter gave it those of the
+  first file that includes it, in input order, and of that file the last #define of each name, not the one in force at
+  the #include, with no error: SDL_rect.c defines RECTTYPE, SCALARTYPE and the functions' names and includes
+  SDL_rect_impl.h twice, for SDL_Rect's functions and then SDL_FRect's, and the conversion had SDL_FRect's alone (the
+  link missed SDL_GetRectIntersection, SDL_GetRectUnion and SDL_GetRectEnclosingPoints); a header that a.c includes
+  with FACTOR 2 and b.c with 3 was multiplied by 2 in b.c's code too. Now each name that the header's code uses and its
+  includers give it (an identifier of its code lines, or of the bodies of its own macros that the code uses, which the
+  library or its configuration defines somewhere, and which neither the header defines or undefines before its use nor
+  a header that it reaches gives) is read at each #include of it that C reads, up the include chain to the source
+  files: the value in force at that line, the file's #defines and #undefs and the headers it reads before it applied in
+  order. A header that an include guard or `#pragma once` holds counts at the #include that first reaches it in its
+  translation unit only, the innermost guarded file of the chain deciding; a guard group inside a header (`#ifndef G`
+  and `#define G` around a part of it, as zstd.h has) holds only the uses and #include lines inside it; an #include in
+  a comment is none. One value for every #include is given to the header's conversion (none undefines the name); two
+  different values are an error that names the two #include lines, and the remedy is in-place-includes.txt, the header
+  written in place at each #include as a template header is: SDL3's configuration has SDL_rect_impl.h in place in
+  SDL_rect.c. Tests: cppinput case `c_header_given_otherwise_by_its_includers` (its expected errors: scale.h given
+  FACTOR 2 and 3 by two sources, shape_impl.h included twice by one source with SHAPE_TYPE and AREA redefined between,
+  and level_user.h given LEVEL 1 through a guarded header and 2 directly), which the previous converter converts
+  without an error, and `c_header_given_its_includers_macros_where_read` (a guarded header included again after its
+  macro is redefined, which C skips; a header given a macro by its includer's includer; a guard group that a later
+  #include skips), where the previous converter wrote step.h's `x + STEP` as `x + 2`, not `x + 1`, and left user.h's
+  UNIT a name private to units.kpp. SDL3's conversion gave 13 such errors, all SDL_rect_impl.h's, and with it in place
+  none: its only changes are SDL_rect.kpp, which has both sets of functions now, and SDL_rect_impl.kpp, which is no
+  more, and its code generation's errors stay 0. The other libraries' conversions are byte for byte unchanged.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

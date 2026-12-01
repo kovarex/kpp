@@ -1,15 +1,22 @@
 // HeaderMacros.inl: the headers' macros, and SourceConfiguration.
 // Part of convert.cpp, included where it stood (a file of its own since 2026-11-05, moved without a change).
 
-std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHeaderMacros(const std::vector<std::filesystem::path>& paths,
-                                                                                       const SourceConfiguration* configuration,
-                                                                                       std::map<std::string, std::string>* aliases,
-                                                                                       std::map<std::string, std::string>* objects = nullptr,
-                                                                                       std::map<std::string, std::string>* definedObjects = nullptr,
-                                                                                       const std::set<std::string>* functionMacroNames = nullptr,
-                                                                                       const std::set<std::string>* writtenOut = nullptr,
-                                                                                       std::set<std::string>* values = nullptr,
-                                                                                       std::set<std::string>* definedValues = nullptr)
+// A file's #define or #undef line, as readHeaderMacros reads them in order (its `directives`): where the line starts in
+// the file's text (Preprocessed::configured), the name, and the value an object-like #define gives its definedObjects
+// there, none for an #undef, a function-like #define or one that gives none.
+struct MacroDirective
+{
+  size_t at;
+  std::string name;
+  std::optional<std::string> object;
+};
+
+std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHeaderMacros(
+  const std::vector<std::filesystem::path>& paths, const SourceConfiguration* configuration,
+  std::map<std::string, std::string>* aliases, std::map<std::string, std::string>* objects = nullptr,
+  std::map<std::string, std::string>* definedObjects = nullptr, const std::set<std::string>* functionMacroNames = nullptr,
+  const std::set<std::string>* writtenOut = nullptr, std::set<std::string>* values = nullptr,
+  std::set<std::string>* definedValues = nullptr, std::vector<MacroDirective>* directives = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
@@ -27,10 +34,12 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       fprintf(stderr, "convert: cannot read the macro header %s\n", path.string().c_str());
       continue;
     }
-    raw.erase(0, byteOrderMarkLength(raw));
+    size_t bom = byteOrderMarkLength(raw);
+    raw.erase(0, bom);
     // The dropped #if branches are blank; comments out (they may hold a #define or span lines). One that a directive's
     // line opens is a space, its line ends gone, so that the directive goes on after it, as C reads it (logicalLineEnd).
     std::string text;
+    std::set<size_t> joined; // (the line ends of raw gone so: each other one is one of text's, in order)
     for (size_t i = 0; i < raw.size();)
     {
       if (raw.compare(i, 2, "/*") == 0)
@@ -45,6 +54,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             text += raw[k] == '\n' ? '\n' : ' ';
           else if (raw[k] != '\n' && raw[k] != '\r')
             text += ' ';
+          else if (raw[k] == '\n')
+            joined.insert(k);
         i = end;
       }
       else if (raw.compare(i, 2, "//") == 0)
@@ -68,10 +79,21 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       else
         text += raw[i++];
     }
+    // (where each line of text starts in raw, for `directives`)
+    std::vector<size_t> lineAt;
+    if (directives)
+    {
+      lineAt.push_back(0);
+      for (size_t k = raw.find('\n'); k != std::string::npos; k = raw.find('\n', k + 1))
+        if (!joined.count(k))
+          lineAt.push_back(k + 1);
+    }
+    size_t textLine = 0;
     for (size_t pos = 0; pos < text.size();)
     {
       // A logical line, continuations joined.
       std::string line;
+      size_t at = bom + (textLine < lineAt.size() ? lineAt[textLine] : raw.size()); // (where it starts in the file's text)
       while (pos < text.size())
       {
         size_t end = text.find('\n', pos);
@@ -79,6 +101,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           end = text.size();
         std::string part = text.substr(pos, end - pos);
         pos = end + 1;
+        ++textLine;
         while (!part.empty() && (part.back() == '\r' || part.back() == ' ' || part.back() == '\t'))
           part.pop_back();
         bool continued = !part.empty() && part.back() == '\\';
@@ -105,6 +128,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             objects->erase(line.substr(n, e - n));
           if (values)
             values->erase(line.substr(n, e - n));
+          if (directives && e > n)
+            directives->push_back({at, line.substr(n, e - n), std::nullopt});
         }
         continue;
       }
@@ -182,10 +207,16 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               (*objects)[line.substr(p, nameEnd - p)] = body;
             if (definedObjects)
               (*definedObjects)[line.substr(p, nameEnd - p)] = body;
+            if (directives)
+              directives->push_back({at, line.substr(p, nameEnd - p), body});
           }
+          else if (directives)
+            directives->push_back({at, line.substr(p, nameEnd - p), std::nullopt});
         }
         continue;
       }
+      if (directives)
+        directives->push_back({at, line.substr(p, nameEnd - p), std::nullopt}); // (a function-like one)
       size_t close = line.find(')', nameEnd);
       if (close == std::string::npos)
         continue;

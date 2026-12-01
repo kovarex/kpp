@@ -1,0 +1,5 @@
+// macro written out at its uses: INTERNAL_H
+
+// macro written out at its uses: api_is_error
+
+int fast_is_error(int code) { return code < 0; }
