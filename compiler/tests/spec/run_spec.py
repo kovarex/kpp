@@ -310,6 +310,17 @@ def normalise(text):
     return "\n".join(l.rstrip() for l in text.replace("\r\n", "\n").split("\n")).strip("\n")
 
 
+def where_stopped(r):
+    """Where a program that ended as it should not stopped, for its FAIL note: the last line it printed and
+    what it said on stderr (an uncaught exception's `unhandled exception of type T: what()`), which its exit
+    code alone does not tell: Windows' 0xC0000409 is any abort (library/filesystem_times_links_and_recursion
+    in CI on 2026-12-01, where the run kept nothing else)."""
+    out = [l.strip() for l in r.stdout.replace("\r\n", "\n").split("\n") if l.strip()]
+    err = [l.strip() for l in r.stderr.replace("\r\n", "\n").split("\n") if l.strip()]
+    said = next((l for l in err if l.startswith("unhandled exception")), err[-1] if err else "")
+    return (f", after `{out[-1][:160]}`" if out else ", before any output") + (f": {said[:300]}" if said else "")
+
+
 def first_complaint(text):
     for line in text.replace("\r\n", "\n").split("\n"):
         s = line.strip()
@@ -493,8 +504,11 @@ def build_and_run(path, area, name, work):
     # (`// exit: N` without `run:`: the program's own, as a --target linux run checks it, where `run:` snippets
     # are skipped; ThreadSanitizer's 66 after a report)
     want = int(info["exit"]) if info["exit"] is not None else None
-    if want is not None and r.returncode != want or want is None and r.returncode != 0 and r.returncode > 1:
-        result["status"] = "FAIL"; result["note"] = f"program exited with 0x{r.returncode & 0xFFFFFFFF:X}" + (f", expected {want}" if want is not None else "")
+    # (a signal ends it with a negative code here on Linux and macOS: an abort or a crash fails, whatever it
+    # printed before, as run.sh's 128 + N fails on FreeBSD and Windows' 0xC0000409 fails)
+    if want is not None and r.returncode != want or want is None and (r.returncode < 0 or r.returncode > 1):
+        ended = f"was ended by signal {-r.returncode}" if r.returncode < 0 else f"exited with 0x{r.returncode & 0xFFFFFFFF:X}"
+        result["status"] = "FAIL"; result["note"] = f"program {ended}" + (f", expected {want}" if want is not None else "") + where_stopped(r)
         return finish(result)
     # (a --tests program names its tests by their files' paths, which a `test:` snippet's own run makes
     # relative: here the snippet's directory is taken out, so that its expected output holds on any machine)
