@@ -1,0 +1,44 @@
+// spec: a member function's call in a fold's pattern (`(this.add(values), ...)`, `(..., this.add(values))`, `(this.add(values), ..., this.add(this.one))`) is checked for each element of the pack, as a function's is (language/call_in_a_fold_without_a_matching_overload_is_error): with add(i32&) and add(i32*), the elements an overload takes are no error, nor an empty pack's fold, and an element no overload takes is the error at the call, naming that element's type, as C++'s "no matching member function for call" in the instantiation ([temp.variadic] 9, [over.match.viable])
+// found checking constructor templates (2026-12-01): the member's call was checked as one call with every element, "no overload of Adder::add takes (int32, int32*)", and "takes ()" for an empty pack, errors where each element's call has its overload (the game's OutputInventories and CreateEntityData)
+// error: member_call_in_a_fold_without_a_matching_overload_is_error.kpp:16: error: no overload of Adder::add takes (double) (in Args = int32&, double&)
+class Adder
+{
+public:
+  template<typename... Args>
+  void addAll(Args&&... values)
+  {
+    (this.add(values), ...);
+  }
+
+  template<typename... Args>
+  void addRight(Args&&... values)
+  {
+    (..., this.add(values));
+  }
+
+  template<typename... Args>
+  void addBinary(Args&&... values)
+  {
+    (this.add(values), ..., this.add(this.one));
+  }
+
+  void add(i32& v) { this.total += v; }
+  void add(i32* v) { this.total += *v; }
+
+  i32 total = 0;
+  i32 one = 1;
+};
+
+int main()
+{
+  i32 one = 1;
+  i32 two = 2;
+  f64 half = 0.5;
+  Adder a;
+  a.addAll(one, &two);
+  a.addAll();
+  a.addRight(one, &two);
+  a.addBinary(one, &two);
+  a.addRight(one, half);
+  return a.total;
+}

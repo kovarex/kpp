@@ -1924,7 +1924,8 @@ auto GlobalScope::Impl::Walker::reportNotByType(const std::string& called, const
 }
 
 auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std::vector<Entry>* overloads, const Ty* objectTy, uint32_t symbol,
-                                                     const std::vector<const Ty*>& argTypes, uint32_t token) -> void
+                                                     const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs, const Subst* subst,
+                                                     const Ty* category, const NamePart* last, uint32_t token) -> void
 {
   // (only where every type is known: an unknown one is reported where it comes from, and a dependent
   // one is the instances' to judge; and only among plain functions: a function template's deduction
@@ -1939,16 +1940,84 @@ auto GlobalScope::Impl::Walker::reportNoMatchingMember(Decl* primary, const std:
   const Ty* o = objectTy ? types.unqualified(types.stripRef(objectTy)) : nullptr;
   if (!o || o->kind != TyKind::Class || !o->isKnown() || types.isDependent(o) || Impl::mentionsUnknown(o))
     return;
-  std::string list;
-  for (const Ty* a : argTypes)
+  auto report = [&](const std::vector<const Ty*>& given)
   {
-    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+    std::string list;
+    for (const Ty* a : given)
+    {
+      if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+        return;
+      list += (list.empty() ? "" : ", ") + types.toString(types.stripRef(a), &impl.symbols);
+    }
+    const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
+    reportCheck(token, "no overload of " + types.toString(o, &impl.symbols) + "::" + std::string(impl.symbols.name(symbol)) + " takes (" + list +
+                         ")" + (byType.empty() ? "" : ": " + byType));
+  };
+  // An argument typed as a whole pack (`(this.add(values), ...)`): each element's call is its own, as a function's
+  // (reportNoMatchingFunction). Until 2026-12-01 a member's was the whole pack's, "no overload of Adder::add takes (int32,
+  // int32*)" for a fold over add(i32&) and add(i32*), and "takes ()" for an empty pack, where each element's call had one.
+  std::vector<std::vector<const Ty*>> calls;
+  switch (elementCalls(argTypes, callArgs, calls))
+  {
+    case ElementCalls::None:
+      report(argTypes);
       return;
-    list += (list.empty() ? "" : ", ") + types.toString(types.stripRef(a), &impl.symbols);
+    case ElementCalls::Unknown:
+      return;
+    case ElementCalls::Each:
+      for (const std::vector<const Ty*>& one : calls)
+      {
+        bool ambiguous = false;
+        if (!pickOverload(primary, overloads, one, subst, category, ambiguous, last, callArgs, nullptr))
+        {
+          report(one);
+          return;
+        }
+      }
+      return;
   }
-  const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
-  reportCheck(token, "no overload of " + types.toString(o, &impl.symbols) + "::" + std::string(impl.symbols.name(symbol)) + " takes (" + list + ")" +
-                       (byType.empty() ? "" : ": " + byType));
+}
+
+// The calls a call's walk stands for where an argument is typed as a whole pack (the walk of a fold's pattern, `(show(ts),
+// ...)`, or of a `for constexpr` body over a pack's types, `show(E{5})`, sees every element at once as the call's
+// arguments): one per element, each its own call (Each, the lists in calls); None where no argument is such a pack
+// (argTypes are the call's); Unknown where two such packs differ in length or one beside them expands a pack itself
+// (`f(ts...)`).
+auto GlobalScope::Impl::Walker::elementCalls(const std::vector<const Ty*>& argTypes, Span<Expr*> callArgs,
+                                             std::vector<std::vector<const Ty*>>& calls) -> ElementCalls
+{
+  bool walked = walkedArgs && callArgs.data == walkedArgs && callArgs.size() == walkedArgTypes.size();
+  std::vector<const Ty*> own;
+  size_t elements = SIZE_MAX;
+  bool expands = false;
+  for (size_t i = 0; i < callArgs.size(); ++i)
+  {
+    Expr* a = callArgs[i];
+    const Ty* t = walked ? walkedArgTypes[i] : a ? a->ty : nullptr;
+    if (a && a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
+        P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis)
+      expands = true;
+    else if (t && t->kind == TyKind::Pack)
+    {
+      if (elements != SIZE_MAX && elements != t->args.size())
+        return ElementCalls::Unknown;
+      elements = t->args.size();
+    }
+    own.push_back(t);
+  }
+  if (elements == SIZE_MAX)
+    return ElementCalls::None;
+  if (expands)
+    return ElementCalls::Unknown;
+  for (size_t k = 0; k < elements; ++k)
+  {
+    std::vector<const Ty*> one;
+    for (size_t i = 0; i < callArgs.size(); ++i)
+      one.push_back(own[i] && own[i]->kind == TyKind::Pack ? argumentType(callArgs[i], own[i]->args[k], types)
+                                                          : argumentType(callArgs[i], own[i], types));
+    calls.push_back(std::move(one));
+  }
+  return ElementCalls::Each;
 }
 
 auto GlobalScope::Impl::Walker::reportNoMatchingFunction(Decl* primary, const std::vector<Entry>* overloads, const QualifiedName& name,
@@ -1978,46 +2047,33 @@ auto GlobalScope::Impl::Walker::reportNoMatchingFunction(Decl* primary, const st
     const std::string& byType = impl.lastArgumentsByType.why; // (why none took them by type either, design.md 32)
     reportCheck(token, "no overload of " + called + " takes (" + list + ")" + (byType.empty() ? "" : ": " + byType));
   };
-  // An argument typed as a whole pack (the walk of a fold's pattern, `(show(ts), ...)`, or of a `for constexpr` body
-  // over a pack's types, `show(E{5})`, sees every element at once as the call's arguments, argTypes): each element's
-  // call is its own, the error the first element's that no overload takes. Not where an argument expands a pack
-  // itself (`f(ts...)`).
-  bool walked = walkedArgs && callArgs.data == walkedArgs && callArgs.size() == walkedArgTypes.size();
-  std::vector<const Ty*> own;
-  size_t elements = SIZE_MAX;
-  for (size_t i = 0; i < callArgs.size(); ++i)
-  {
-    Expr* a = callArgs[i];
-    const Ty* t = walked ? walkedArgTypes[i] : a ? a->ty : nullptr;
+  // (an argument typed as a whole pack: each element's call its own, the error the first element's that no overload takes,
+  // elementCalls; not where an argument expands a pack itself, `f(ts...)`)
+  for (Expr* a : callArgs)
     if (!a || a->kind == NodeKind::BraceInitExpr || namesFunctionsWithoutTarget(a) ||
         (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
          P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis))
       return;
-    if (t && t->kind == TyKind::Pack)
-    {
-      if (elements != SIZE_MAX && elements != t->args.size())
-        return;
-      elements = t->args.size();
-    }
-    own.push_back(t);
-  }
-  if (elements == SIZE_MAX)
+  std::vector<std::vector<const Ty*>> calls;
+  switch (elementCalls(argTypes, callArgs, calls))
   {
-    if (argTypes.size() == callArgs.size())
-      report(argTypes);
-    return;
-  }
-  for (size_t k = 0; k < elements; ++k)
-  {
-    std::vector<const Ty*> one;
-    for (size_t i = 0; i < callArgs.size(); ++i)
-      one.push_back(own[i] && own[i]->kind == TyKind::Pack ? argumentType(callArgs[i], own[i]->args[k], types) : argumentType(callArgs[i], own[i], types));
-    bool ambiguous = false;
-    if (!pickOverload(primary, overloads, one, classSubst, objectTy, ambiguous, &name.last(), callArgs, nullptr))
-    {
-      report(one);
+    case ElementCalls::None:
+      if (argTypes.size() == callArgs.size())
+        report(argTypes);
       return;
-    }
+    case ElementCalls::Unknown:
+      return;
+    case ElementCalls::Each:
+      for (const std::vector<const Ty*>& one : calls)
+      {
+        bool ambiguous = false;
+        if (!pickOverload(primary, overloads, one, classSubst, objectTy, ambiguous, &name.last(), callArgs, nullptr))
+        {
+          report(one);
+          return;
+        }
+      }
+      return;
   }
 }
 
@@ -10087,7 +10143,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         {
           m->resolved = nullptr;
           if (!constObjectError) // (`items.push_back(1)` on a const Vector is that error alone, not "no overload" too)
-            reportNoMatchingMember(r.decl, r.overloads, object, symbol, argTypes, m->token); // `s.find("x", 0, 5)`: String has no find of three
+            reportNoMatchingMember(r.decl, r.overloads, object, symbol, argTypes, c->args, &r.subst, category, &last,
+                                   m->token); // `s.find("x", 0, 5)`: String has no find of three
           reportDeductionConflict(r.decl, r.overloads, argTypes, last, object, m->token); // `box.both(1, 'c')` for `both(T, T)`
           reportTemplatesRejected(r.decl, r.overloads, argTypes, c->args, last, &r.subst, object, m->token); // `box.wide(1)` for `wide(T) requires (sizeof(T) > 4)`
         }

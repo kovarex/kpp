@@ -1,0 +1,45 @@
+// spec: a member function's call in a fold's pattern takes each element's overload, as a function's does: with add(i32&) and add(i32*), `(this.add(values), ...)` of (one, &two) adds 1 and 2, `(..., this.add(values))` the same, a binary fold `(this.add(values), ..., this.add(this.one))` 1, 2 and 1, and an empty pack's fold nothing (clang's output for its C++ transliteration; language/member_call_in_a_fold_without_a_matching_overload_is_error has the element no overload takes)
+// found checking constructor templates (2026-12-01): the checker took the member's call for one call with every element, "no overload of Adder::add takes (int32, int32*)", and "takes ()" for the empty pack (the game's OutputInventories and CreateEntityData)
+class Adder
+{
+public:
+  template<typename... Args>
+  void addAll(Args&&... values)
+  {
+    (this.add(values), ...);
+  }
+
+  template<typename... Args>
+  void addRight(Args&&... values)
+  {
+    (..., this.add(values));
+  }
+
+  template<typename... Args>
+  void addBinary(Args&&... values)
+  {
+    (this.add(values), ..., this.add(this.one));
+  }
+
+  void add(i32& v) { this.total += v; }
+  void add(i32* v) { this.total += *v; }
+
+  i32 total = 0;
+  i32 one = 1;
+};
+
+int main()
+{
+  i32 one = 1;
+  i32 two = 2;
+  Adder a;
+  a.addAll(one, &two);
+  std::println(a.total);
+  a.addAll();
+  std::println(a.total);
+  a.addRight(one, &two);
+  std::println(a.total);
+  a.addBinary(one, &two);
+  std::println(a.total);
+  return 0;
+}
