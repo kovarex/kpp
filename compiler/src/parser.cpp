@@ -2826,6 +2826,27 @@ namespace
         }
         restore(save);
       }
+      // In the C or C++ the converter reads, a call of a name in any case at namespace scope that no declaration goes on
+      // after (the next declaration's keyword or name follows, another such call, or the file's end): a macro's use that
+      // defines functions, which the conversion writes out. zstd's cpu.h, `C(sse3, 0)` of `#define C(name, bit) X(name,
+      // f1c, bit)`, X a function's definition, and SDL's `SDL_EGL_MakeCurrent_impl(X11)`. (Not before a `;` or a brace: C's
+      // `main() {` is a function.)
+      if (!isKpp() && scope == Scope::Namespace && atIdent() && at(P::LParen, 1) && !spelling().starts_with("__"))
+      {
+        uint32_t save = pos;
+        uint32_t name = tok().id;
+        advance();
+        skipBalanced();
+        if (at(TokenKind::End) || at(TokenKind::Keyword) || (atIdent() && !at(P::ColonColon, 1) && !at(P::Less, 1)))
+        {
+          MacroDecl* m = decl<MacroDecl>(start);
+          m->name = name;
+          m->endToken = pos;
+          pushDecl(m);
+          return;
+        }
+        restore(save);
+      }
       // Bare ALL_CAPS macro statement at class/namespace scope: `MACRO;` or `MACRO` on its own line.
       if (atMacroName() && at(P::Semi, 1))
       {
