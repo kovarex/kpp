@@ -1126,7 +1126,15 @@
           walkStmt(l->body, owner);
           break;
         }
-        case NodeKind::BraceInitExpr: walkExprs(static_cast<BraceInitExpr*>(e)->args, owner); break;
+        case NodeKind::BraceInitExpr:
+          // (C++ has no array designators, C's `[N] = value`, which the parse reads and clang takes in C++ too: C's are
+          // cArrayDesignators')
+          for (Expr* index : static_cast<BraceInitExpr*>(e)->indexes)
+            if (index && !in.c)
+              error(toks[index->token].offset, "an array designator, C's `[N] = value`, which C++ does not have: kpp's braces "
+                    "give an array its elements in order, without designators");
+          walkExprs(static_cast<BraceInitExpr*>(e)->args, owner);
+          break;
         case NodeKind::ThrowExpr: walkExpr(static_cast<ThrowExpr*>(e)->operand, owner); break;
         case NodeKind::FunctionalCastExpr:
         {

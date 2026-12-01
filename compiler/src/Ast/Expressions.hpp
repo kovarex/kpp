@@ -110,8 +110,10 @@ struct LambdaExpr : Expr
   Expr* noexceptCondition = nullptr;
 };
 // designators: the member named per argument (`.x = 1`), UINT32_MAX for none; empty when no argument has one.
+// indexes: in the C the converter reads, the element's index per argument (C's `[N] = value`), null for none; empty when
+// no argument has one.
 // text: the arguments a call gives a Text parameter (design.md 14), packed by the type checker, the Text built from them.
-struct BraceInitExpr : Expr { Span<Expr*> args; Span<uint32_t> designators; bool text = false; };
+struct BraceInitExpr : Expr { Span<Expr*> args; Span<uint32_t> designators; Span<Expr*> indexes; bool text = false; };
 struct ThrowExpr : Expr { Expr* operand; };
 struct FunctionalCastExpr : Expr { Type* type; Span<Expr*> args; bool braced; };
 // operandType and operandDecl are filled by the type checker: the type named, or the variable the

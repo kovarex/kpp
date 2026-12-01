@@ -903,6 +903,11 @@
       counts.add("todo");
     }
 
+    void error(uint32_t offset, const std::string& what)
+    {
+      errors.push_back(std::to_string(lineOf(offset)) + ": error: " + what);
+    }
+
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
@@ -1709,6 +1714,8 @@
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too
     // C: the enumerators of an enumeration in a struct, by the struct's name (cQualifyStructEnumerators)
     const std::map<std::string, std::string>* cStructEnumerators = nullptr;
+    // C: the library's enumerators whose values its literals give, by name (cArrayDesignators)
+    const std::map<std::string, int64_t>* cEnumeratorValues = nullptr;
     // C: the tags a variable or a function of the library also names (cRenameTags)
     const std::set<std::string>* cRenamedTags = nullptr;
     bool cGivenHeader = false; // C: a header given alone, which holds a header-only library's implementation (stb_truetype.h)
@@ -1882,6 +1889,7 @@
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
     std::vector<std::string> todos; // "line: text"
+    std::vector<std::string> errors; // "line: text": what the conversion has no kpp for, each an error of the conversion
     std::string_view text;
     const std::vector<Token>& toks;
   };

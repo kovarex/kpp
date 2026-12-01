@@ -7736,9 +7736,25 @@ namespace
       expect(P::LBrace, "expected '{'");
       size_t mark = scratch.size();
       std::vector<uint32_t> designators;
+      std::vector<Expr*> indexes;
       bool designated = false;
+      bool indexed = false;
       while (!at(P::RBrace) && !at(TokenKind::End))
       {
+        // C's array designator, `[N] = value`, in the C the converter reads (a lambda's `[` is followed by no `=` after
+        // its `]`): N kept per argument, which the conversion drops where it is the element's place (cArrayDesignators).
+        if (!isKpp())
+        {
+          indexes.push_back(nullptr);
+          if (at(P::LBracket) && arrayDesignatorAhead())
+          {
+            advance();
+            indexes.back() = parseAssignment();
+            indexed = true;
+            expect(P::RBracket, "expected ']' after an array designator");
+            expect(P::Assign, "expected '=' after an array designator");
+          }
+        }
         // Designated initializer `.x = 1` (or `.x{...}`): the member's name is kept per argument.
         uint32_t designator = UINT32_MAX;
         if (at(P::Dot) && atIdent(1))
@@ -7779,8 +7795,28 @@ namespace
       b->args = makeSpan<Expr*>(mark);
       if (designated)
         b->designators = makeSpanOf(designators);
+      if (indexed)
+      {
+        indexes.resize(b->args.size());
+        b->indexes = makeSpanOf(indexes);
+      }
       expect(P::RBrace, "expected '}' to close initializer");
       return b;
+    }
+
+    // At `[` in braces: brackets and `=` after them, C's array designator (`[VERT_SHADER_LINEPOINT] = {...}`).
+    bool arrayDesignatorAhead() const
+    {
+      int ahead = 0;
+      for (int depth = 0;; ++ahead)
+      {
+        if (at(TokenKind::End, ahead))
+          return false;
+        if (at(P::LBracket, ahead))
+          ++depth;
+        else if (at(P::RBracket, ahead) && --depth == 0)
+          return at(P::Assign, ahead + 1);
+      }
     }
 
     // A fold's operator as FoldExpr keeps it: the punctuator of one spelled as a word (`(a and ...)` is `(a && ...)`).

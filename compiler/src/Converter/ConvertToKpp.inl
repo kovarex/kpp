@@ -798,6 +798,66 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             cStructEnumerators.emplace(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)), name);
     }
   }
+  // C: the values of the library's enumerators that its literals give, written or counted on from the one before
+  // (SDL_shaders_gpu.h's `VERT_SHADER_INVALID = -1, VERT_SHADER_LINEPOINT, ...`), by name, for an array designator's
+  // index (cArrayDesignators). One the conversion does not evaluate has none, nor have those counted on from it or from
+  // a macro's enumerators. A value may name an enumerator of its own enumeration before it (`LAST = BLUE`), which no
+  // macro can be (C would paste the macro over the enumerator's declaration too). A name has none where two enumerations
+  // give it two values, or where an enumeration in a function gives it (C scopes that one to its block).
+  std::map<std::string, int64_t> cEnumeratorValues;
+  {
+    std::set<std::string> twice;
+    std::set<const Node*> fileScope; // (the enumerations collected)
+    for (const ConvertInput& in : inputs)
+    {
+      if (!in.c || !in.parsed || !in.tokens)
+        continue;
+      std::function<void(Span<Decl*>)> collect = [&](Span<Decl*> decls)
+      {
+        for (Decl* d : decls)
+          if (d->kind == NodeKind::EnumDecl)
+          {
+            fileScope.insert(d);
+            std::map<std::string, int64_t> own;
+            std::optional<int64_t> next = 0;
+            for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+            {
+              if (e->kind != NodeKind::EnumeratorDecl) // (enumerators a macro writes, curl.h's CURLOPT(...): of no value known)
+              {
+                next.reset();
+                continue;
+              }
+              auto* enumerator = static_cast<EnumeratorDecl*>(e);
+              if (enumerator->value)
+                next = cIntegerConstant(enumerator->value, *in.tokens, in.text, own);
+              if (!next)
+                continue;
+              std::string name(symbols.name(enumerator->name));
+              own.emplace(name, *next);
+              if (!twice.count(name))
+                if (auto [at, added] = cEnumeratorValues.emplace(name, *next); !added && at->second != *next)
+                {
+                  cEnumeratorValues.erase(at);
+                  twice.insert(name);
+                }
+              ++*next;
+            }
+          }
+          else if (d->kind == NodeKind::ClassDecl)
+            collect(static_cast<ClassDecl*>(d)->members);
+      };
+      collect(in.parsed->decls);
+    }
+    for (const ConvertInput& in : inputs)
+      if (in.c && in.parsed)
+        forEachNode(in.parsed->decls, [&](Node* n)
+        {
+          if (n->kind == NodeKind::EnumDecl && !fileScope.count(n))
+            for (Decl* e : static_cast<EnumDecl*>(n)->enumerators)
+              if (e->kind == NodeKind::EnumeratorDecl)
+                cEnumeratorValues.erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
+        });
+  }
   // C: the struct, union and enum tags that a variable or a function of the library also names at file scope (curl's
   // vtls.h, `struct Curl_ssl { ... };` and `extern const struct Curl_ssl *Curl_ssl;`): C keeps tags apart from other
   // names, kpp has one name for both, so the tag is written with its keyword after it, `struct Curl_ssl_struct`
@@ -1547,6 +1607,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto renames = cStaticRenames.find(&in); renames != cStaticRenames.end())
       fc.cStaticRenames = &renames->second;
     fc.cStructEnumerators = &cStructEnumerators;
+    fc.cEnumeratorValues = &cEnumeratorValues;
     fc.cRenamedTags = &cRenamedTags;
     if (auto own = cPrivate.find(&in); own != cPrivate.end())
       fc.cPrivate = &own->second;
@@ -1690,6 +1751,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     Piece piece;
     piece.text = fc.run();
+    for (const std::string& error : fc.errors)
+    {
+      fprintf(stderr, "%s:%s\n", in.path.generic_string().c_str(), error.c_str());
+      ++convertErrors;
+    }
     piece.counts = fc.counts;
     piece.todos = fc.todos;
     piece.cImports = fc.cImports;

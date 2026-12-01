@@ -1964,10 +1964,15 @@
           break;
         }
         case NodeKind::SizeofExpr: cWalkExpr(static_cast<SizeofExpr*>(e)->operand); break;
-        case NodeKind::BraceInitExpr: cWalkExprs(static_cast<BraceInitExpr*>(e)->args); break;
+        case NodeKind::BraceInitExpr:
+          cArrayDesignators(static_cast<BraceInitExpr*>(e));
+          cWalkExprs(static_cast<BraceInitExpr*>(e)->args);
+          break;
         case NodeKind::FunctionalCastExpr:
         {
           auto* literal = static_cast<FunctionalCastExpr*>(e);
+          if (literal->braced && literal->args.size() == 1 && literal->args[0]->kind == NodeKind::BraceInitExpr)
+            cBracesTypes.emplace(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
           cWalkExprs(literal->args);
           if (literal->braced && literal->token < toks.size() && toks[literal->token].is(P::LParen))
             cCompoundLiteral(literal);
@@ -1998,11 +2003,79 @@
       cBracedInitializer(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
       counts.add("compound literals written T{...} (C)");
     }
+    // C: an array's elements designated, `[N] = value` (SDL_shaders_gpu.c's shader tables, `[VERT_SHADER_LINEPOINT] = {`):
+    // kpp's braces give an array its elements in order, so a designator goes where N is the element's place, the one
+    // after the element before it (the first's 0), N an integer written as one or an enumerator whose value is known
+    // (cEnumeratorValues; not a name that is a macro there). A value is one element where it has braces of its own, or
+    // where the elements are scalars; any other may run on into an element's members (C's brace elision: `{ 1, [1] = 3, 4 }`
+    // of an array of pairs gives the first pair's x and the second pair), so its place is not known. The types of braces
+    // known: a variable's, a compound literal's and an element's of those that are arrays (cBracesTypes). Any other
+    // designator is an error: an element out of its place, or one that leaves others to C's zeroes before it, has no kpp
+    // of that meaning.
+    std::map<const BraceInitExpr*, Type*> cBracesTypes;
+    void cArrayDesignators(BraceInitExpr* braces)
+    {
+      auto known = cBracesTypes.find(braces);
+      Type* type = known == cBracesTypes.end() ? nullptr : cWithoutQualifiers(cUnaliased(known->second));
+      Type* element = type && type->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(type)->element : nullptr;
+      if (element)
+        for (Expr* a : braces->args)
+          if (a && a->kind == NodeKind::BraceInitExpr)
+            cBracesTypes.emplace(static_cast<BraceInitExpr*>(a), element);
+      if (braces->indexes.empty())
+        return;
+      Type* scalar = element ? cWithoutQualifiers(cUnaliased(element)) : nullptr;
+      auto braced = [](Expr* a) { return a && a->kind == NodeKind::BraceInitExpr; };
+      bool elements = (scalar && (scalar->kind == NodeKind::PointerType || cArithmeticOfType(scalar) != CArithmetic::Unknown)) ||
+                      std::all_of(braces->args.begin(), braces->args.end(), braced);
+      int64_t place = 0;
+      for (size_t a = 0; a < braces->indexes.size() && a < braces->args.size(); ++a, ++place)
+      {
+        Expr* index = braces->indexes[a];
+        if (!index)
+          continue;
+        uint32_t open = index->token;
+        while (open > 0 && !toks[open].is(P::LBracket))
+          --open;
+        uint32_t close = open;
+        for (int depth = 0; close < toks.size(); ++close)
+          if (toks[close].is(P::LBracket))
+            ++depth;
+          else if (toks[close].is(P::RBracket) && --depth == 0)
+            break;
+        std::string designator = "an array designator, `" + std::string(text.substr(toks[open].offset, toks[close].offset + 1 -
+                                 toks[open].offset)) + "`, ";
+        bool macro = false;
+        for (uint32_t k = open + 1; k < close; ++k)
+          if (toks[k].getKind() == TokenKind::Identifier)
+            if (std::string name(spelling(k)); objectMacros.count(name) && macroHoldsAt(name, toks[k].offset))
+              macro = true;
+        std::optional<int64_t> value =
+          cEnumeratorValues && !macro ? cIntegerConstant(index, toks, text, *cEnumeratorValues) : std::nullopt;
+        if (!elements)
+          error(toks[open].offset, designator + "among values that the conversion does not count as the array's elements (a "
+                "value without braces of its own is one element of an array of scalars, of a variable's or a compound "
+                "literal's own type): kpp's braces give an array its elements in order, without designators");
+        else if (!value)
+          error(toks[open].offset, designator + "whose index the conversion does not read (an integer written as one, or an "
+                "enumerator of literals): kpp's braces give an array its elements in order, without designators");
+        else if (*value != place)
+          error(toks[open].offset, designator + "of element " + std::to_string(*value) + " where the braces are at element " +
+                std::to_string(place) + ": kpp's braces give an array its elements in order, without designators");
+        else if (close + 2 < toks.size() && toks[close + 1].is(P::Assign))
+        {
+          remove(toks[open].offset, toks[close + 2].offset - toks[open].offset);
+          counts.add("array designators of elements in their place dropped (C)");
+        }
+      }
+    }
     void cWalkVariable(Decl* d)
     {
       if (d->kind != NodeKind::VariableDecl)
         return;
       auto* v = static_cast<VariableDecl*>(d);
+      if (v->init && v->init->kind == NodeKind::BraceInitExpr)
+        cBracesTypes.emplace(static_cast<BraceInitExpr*>(v->init), v->type);
       cWalkExpr(v->init);
       if (v->init && v->init->kind == NodeKind::BraceInitExpr)
         cBracedInitializer(static_cast<BraceInitExpr*>(v->init), v->type);

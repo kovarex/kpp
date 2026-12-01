@@ -4,7 +4,9 @@
 #include "source.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -48,6 +50,50 @@ namespace
 
     std::map<std::string, int> values;
   };
+
+  // A C integer constant that the conversion reads (cEnumeratorValues, cArrayDesignators): an integer literal (with u or
+  // l after it), signed or parenthesized, or an enumerator whose value is known, by its name (C's enumerators are the
+  // file's names, and the resolver does not see an array designator's index). Anything else has no value here.
+  std::optional<int64_t> cIntegerConstant(Expr* e, const std::vector<Token>& tokens, std::string_view text,
+                                          const std::map<std::string, int64_t>& enumerators)
+  {
+    if (!e)
+      return std::nullopt;
+    switch (e->kind)
+    {
+      case NodeKind::ParenExpr:
+        return cIntegerConstant(static_cast<ParenExpr*>(e)->inner, tokens, text, enumerators);
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(e);
+        if (u->isKeyword || u->postfix || (P(u->op) != P::Minus && P(u->op) != P::Plus))
+          return std::nullopt;
+        std::optional<int64_t> value = cIntegerConstant(u->operand, tokens, text, enumerators);
+        return value && P(u->op) == P::Minus ? std::optional<int64_t>(-*value) : value;
+      }
+      case NodeKind::LiteralExpr:
+      {
+        if (static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number || e->token >= tokens.size())
+          return std::nullopt;
+        std::string spelled(text.substr(tokens[e->token].offset, tokens[e->token].length));
+        char* end = nullptr;
+        errno = 0;
+        long long value = std::strtoll(spelled.c_str(), &end, 0);
+        if (errno || end == spelled.c_str() || std::string_view(end).find_first_not_of("uUlL") != std::string_view::npos)
+          return std::nullopt;
+        return int64_t(value);
+      }
+      case NodeKind::NameExpr:
+        if (e->token >= tokens.size() || tokens[e->token].getKind() != TokenKind::Identifier)
+          return std::nullopt;
+        if (auto it = enumerators.find(std::string(text.substr(tokens[e->token].offset, tokens[e->token].length)));
+            it != enumerators.end())
+          return it->second;
+        return std::nullopt;
+      default:
+        return std::nullopt;
+    }
+  }
 
 #include "Converter/PreprocessorConfiguration.inl"
 #include "Converter/IfEval.inl"

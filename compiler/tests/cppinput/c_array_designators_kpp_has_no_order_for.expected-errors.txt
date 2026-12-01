@@ -1,0 +1,12 @@
+# The errors c_array_designators_kpp_has_no_order_for.c's conversion fails with, one a line (a part of the converter's
+# output): the designators out of their places, the one that leaves elements to C's zeroes, those whose index the
+# conversion does not read (an expression, an enumerator after a macro's, a name a function's enumeration gives too, an
+# enumerator's name a macro takes) and the one among values C's brace elision runs on into an element's members.
+c_array_designators_kpp_has_no_order_for.c:15: error: an array designator, `[C]`, of element 2 where the braces are at element 0
+c_array_designators_kpp_has_no_order_for.c:15: error: an array designator, `[A]`, of element 0 where the braces are at element 2
+c_array_designators_kpp_has_no_order_for.c:16: error: an array designator, `[2]`, of element 2 where the braces are at element 0
+c_array_designators_kpp_has_no_order_for.c:17: error: an array designator, `[1 + 1]`, whose index the conversion does not read
+c_array_designators_kpp_has_no_order_for.c:20: error: an array designator, `[G_F]`, whose index the conversion does not read
+c_array_designators_kpp_has_no_order_for.c:23: error: an array designator, `[SECOND]`, whose index the conversion does not read
+c_array_designators_kpp_has_no_order_for.c:33: error: an array designator, `[ONE]`, whose index the conversion does not read
+c_array_designators_kpp_has_no_order_for.c:41: error: an array designator, `[1]`, among values that the conversion does not count as the array's elements
