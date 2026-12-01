@@ -2665,13 +2665,45 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
 // A constructor of a class template's instance that a construction chose: its member initializers and body are checked in that
 // instance, as a member function's body is where it is called (demandMember). Until 2026-12-01 none was: an instance's
 // constructor was typed for code generation alone, and what only the checker finds in it passed silently (`: held(x)` of a
-// `T held` that two constructors take equally well ran the first, `: small{y}` narrowed).
-auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* chosen) -> void
+// `T held` that two constructors take equally well ran the first, `: small{y}` narrowed). A constructor template, of any
+// class: its instance for the arguments, deduced as a call's (returnTypeOfCall), checked as a function template's instance
+// is (instantiateFunction), which until 2026-12-01 none was either (`template<typename U> Plain(U u) : held(u) {}` for
+// `Plain p(4)` ran Number(i64), silently).
+auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes) -> void
 {
-  if (!chosen || !c || c->kind != TyKind::Class || c->args.empty() || !c->decl || !c->decl->isTemplate)
+  if (!chosen || !c || c->kind != TyKind::Class || !c->decl || probing)
     return;
-  Subst subst = impl.substFor(c);
-  demandMember(chosen, &subst);
+  bool instance = !c->args.empty() && c->decl->isTemplate;
+  Subst classSubst = instance ? impl.substFor(c) : Subst{};
+  if (chosen->templateParams.empty())
+  {
+    if (instance)
+      demandMember(chosen, &classSubst);
+    return;
+  }
+  // (an inherited constructor template is its base's: not here)
+  ClassDecl* def = impl.classDefinition(c);
+  if (!def || impl.owningClassOf(chosen) != def || instantiationDepth > 16)
+    return;
+  const Ty* fnTy = impl.declaredTypeOf(chosen, classSubst.empty() ? nullptr : &classSubst, 0);
+  if (!fnTy || fnTy->kind != TyKind::Function)
+    return;
+  Subst s = classSubst;
+  impl.deduceCall(chosen, fnTy, argTypes, s);
+  impl.fillDefaultTemplateArgs(chosen, s);
+  for (Decl* p : chosen->templateParams)
+    if (!s.find(p) && static_cast<TemplateParamDecl*>(p)->isPack)
+      s.pairs.push_back({p, types.pack({})}); // (a pack no argument deduces is empty, as code generation deduces it)
+  instantiateFunction(chosen, s, false, classSubst.empty() ? nullptr : &classSubst);
+}
+
+// Whether class def declares a constructor template (whose instances demandConstructor checks, a plain class's too).
+auto GlobalScope::Impl::Walker::declaresConstructorTemplate(ClassDecl* def) -> bool
+{
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !m->templateParams.empty())
+      return true;
+  return false;
 }
 
 // The default construction of class t (`Holder<Number> h;`, `Holder<Number>()`, a member or base a constructor leaves to it):
@@ -2683,11 +2715,13 @@ auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
   t = types.unqualified(t);
   while (t->kind == TyKind::Array && t->inner)
     t = types.unqualified(t->inner);
-  if (t->kind != TyKind::Class || t->args.empty() || !t->decl || !t->decl->isTemplate || !t->isKnown() || types.isDependent(t) ||
-      Impl::mentionsUnknown(t))
+  if (t->kind != TyKind::Class || !t->decl || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
     return;
+  if (t->args.empty() || !t->decl->isTemplate)
+    if (ClassDecl* def = impl.classDefinition(t); !def || !declaresConstructorTemplate(def))
+      return; // (a plain class's default constructor is checked with its class: one of its constructor templates is not)
   if (FunctionDecl* chosen = impl.chooseConstructor(t, {}, nullptr, nullptr); chosen && !(chosen->flags & DF_Default))
-    demandConstructor(t, chosen);
+    demandConstructor(t, chosen, {});
 }
 
 // The class a base's initializer names, template arguments and all (`: Holder<T>(x)`, `: Leaf<B>(b)` beside a Leaf<A>,
@@ -6560,7 +6594,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
   if (chosen && !ambiguous)
   {
-    demandConstructor(c, chosen);
+    demandConstructor(c, chosen, argTypes);
     checkArgumentCopies(c, def, chosen, args, argTypes); // `Holder h(5);` of a Holder(Number)
     return;
   }
@@ -6877,7 +6911,8 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
     for (size_t i = 0; i < elements.size(); ++i)
       if (elements[i]->kind != NodeKind::BraceInitExpr)
         checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
-    demandConstructor(c, f);
+    if (f->templateParams.empty())
+      demandConstructor(c, f, {});
     return;
   }
   bool ambiguous = false;
@@ -6888,7 +6923,7 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
                          ") is ambiguous: more than one constructor takes it as well");
     return;
   }
-  demandConstructor(c, chosen);
+  demandConstructor(c, chosen, argTypes);
   checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
 }
 
@@ -6979,19 +7014,23 @@ auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to,
                          " is ambiguous: more than one of its constructors takes it as well");
     return;
   }
-  // The converting constructor of a class template's instance it runs: checked in that instance (`Holder<Number> h = 6;`).
+  // The converting constructor it runs, of a class template's instance or a constructor template: checked in that instance
+  // (`Holder<Number> h = 6;`, `Wrap w = 7;` of a `template<typename U> implicit Wrap(U u)`).
   const Ty* t = types.unqualified(types.stripRef(to));
   const Ty* f = types.unqualified(types.stripRef(from));
-  if (probing || t->kind != TyKind::Class || t->args.empty() || !t->decl || !t->decl->isTemplate || f == t || !t->isKnown() ||
-      !f->isKnown() || types.isDependent(t) || types.isDependent(f) || Impl::mentionsUnknown(t) || Impl::mentionsUnknown(f) ||
-      f->isBraceList() || f->kind == TyKind::Pack ||
-      (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || impl.hasConversionOperator(f))) ||
-      impl.conversionRank(from, t, 0) >= NotViable)
+  if (probing || t->kind != TyKind::Class || !t->decl || f == t || !t->isKnown() || !f->isKnown() || types.isDependent(t) ||
+      types.isDependent(f) || Impl::mentionsUnknown(t) || Impl::mentionsUnknown(f) || f->isBraceList() || f->kind == TyKind::Pack ||
+      (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || impl.hasConversionOperator(f))))
+    return;
+  if (t->args.empty() || !t->decl->isTemplate)
+    if (ClassDecl* def = impl.classDefinition(t); !def || !declaresConstructorTemplate(def))
+      return;
+  if (impl.conversionRank(from, t, 0) >= NotViable)
     return;
   bool ambiguous = false;
   FunctionDecl* c = impl.chooseConstructor(t, {from}, nulls[0] ? &nulls : nullptr, nullptr, true, &ambiguous);
-  if (c && !ambiguous)
-    demandConstructor(t, c);
+  if (c && !ambiguous && !(c->explicitCondition && !c->templateParams.empty())) // (an explicit(cond) one: the caller's to decide)
+    demandConstructor(t, c, {from});
 }
 
 auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void

@@ -846,8 +846,10 @@
     // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
     // takes): codegen still reports those.
     void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token);
-    // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember).
-    void demandConstructor(const Ty* c, FunctionDecl* chosen);
+    // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember); a
+    // constructor template's instance for the arguments' types (instantiateFunction).
+    void demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes);
+    bool declaresConstructorTemplate(ClassDecl* def);
     // A default construction of class t, and what constructor f leaves to them (the members and bases its initializers do
     // not name): their default constructors demanded where a class template's instance declares one.
     void demandDefaultConstruction(const Ty* t);

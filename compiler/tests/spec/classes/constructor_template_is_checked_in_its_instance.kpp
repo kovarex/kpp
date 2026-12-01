@@ -1,0 +1,79 @@
+// spec: a constructor template is checked in each instance a construction chooses, its member initializers and its body, as a function template's body is where it is called and as C++ instantiates it ([temp.inst] 11, [temp.deduct.call]): beside implicit Number(i64) and Number(f64), Holder<Number>'s `template<typename U> Holder(U u) : held(u)` (`Holder<Number> h(3);`, `Holder<Number> b{11};`), a plain class's `template<typename U> Plain(U u) : held(u)` (`Plain p(4);`, `new Plain(8)`, a derived class's `: Plain(9)`), a body's `Number n(u + v);` (`Maker m(5, 6);`) and an implicit one's `: held{u}` for a copy-initialization (`Wrap w = 7;`) are errors, each once for its instance (U = int32); `Plain p2(i64(10))`'s instance, which Number(i64) takes, and a constructor template no construction chooses (`Holder(U*, U*) : held(0)`) are not
+// found after the previous commit, whose message named it as the next fix (2026-12-01): a constructor template's instance was typed for code generation alone, so kpp ran Number(i64) for each, silently, where clang and g++ give the four errors
+// error: constructor_template_is_checked_in_its_instance.kpp:22: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in T = Number, U = int32)
+// error: constructor_template_is_checked_in_its_instance.kpp:33: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in U = int32)
+// error: constructor_template_is_checked_in_its_instance.kpp:44: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in U = int32)
+// error: constructor_template_is_checked_in_its_instance.kpp:55: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in U = int32)
+// no-warning: constructor_template_is_checked_in_its_instance.kpp:24:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Holder
+{
+public:
+  template<typename U>
+  Holder(U u) : held(u) {}
+  template<typename U>
+  Holder(U*, U*) : held(0) {}
+
+  T held;
+};
+
+class Plain
+{
+public:
+  template<typename U>
+  Plain(U u) : held(u) {}
+
+  Number held;
+};
+
+class Maker
+{
+public:
+  template<typename U>
+  Maker(U u, U v)
+  {
+    Number n(u + v);
+    this.held = n;
+  }
+
+  Number held;
+};
+
+class Wrap
+{
+public:
+  template<typename U>
+  implicit Wrap(U u) : held{u} {}
+
+  Number held;
+};
+
+class Derived : public Plain
+{
+public:
+  Derived() : Plain(9) {}
+};
+
+int main()
+{
+  Holder<Number> h(3);
+  Plain p(4);
+  Maker m(5, 6);
+  Wrap w = 7;
+  Plain* q = new Plain(8);
+  Derived d;
+  Plain p2(i64(10));
+  Holder<Number> b{11};
+  i32 kinds = h.held.kind + p.held.kind + m.held.kind + w.held.kind + q->held.kind + d.held.kind + p2.held.kind + b.held.kind;
+  delete q;
+  return kinds;
+}
