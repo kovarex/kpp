@@ -7665,7 +7665,7 @@ namespace
         return;
       for (;;)
       {
-        Expr* e = at(P::LBrace) ? parseBraceInit() : parseAssignment();
+        Expr* e = at(P::LBrace) ? parseBraceInit() : pointerTypeArgument(close) ? parseTypeAsExpr(pos) : parseAssignment();
         if (accept(P::Ellipsis))
         {
           UnaryExpr* u = node<UnaryExpr>(pos - 1);
@@ -7681,6 +7681,18 @@ namespace
         if (at(close))
           break;
       }
+    }
+
+    // In the C or C++ the converter reads, a name and `*`s that end an argument are a pointer type, a macro's type argument
+    // (SDL's `SDL_static_cast(Uint32 *, dst)`): no expression ends in `*`.
+    bool pointerTypeArgument(P close) const
+    {
+      if (isKpp() || !atIdent() || !at(P::Star, 1))
+        return false;
+      int ahead = 1;
+      while (at(P::Star, ahead))
+        ++ahead;
+      return at(P::Comma, ahead) || at(close, ahead);
     }
 
     Expr* parseBraceInit()
@@ -8706,6 +8718,13 @@ namespace
             case Kw::union_:
             case Kw::enum_:
               return parseTypeAsExpr(start);
+            case Kw::const_:
+            case Kw::volatile_:
+              if (!isKpp())
+                return parseTypeAsExpr(start); // a macro's type argument in the C or C++ the converter reads: SDL's
+                                               // `SDL_stack_alloc(const char *, n)`
+              error("unexpected keyword in expression");
+              return node<ErrorExpr>(start);
             case Kw::operator_:
               return parseNameExpr(start); // `operator==(l, r)`: the operator function by name
             default:
