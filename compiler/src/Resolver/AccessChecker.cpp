@@ -1542,6 +1542,14 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
     if (const Ty* t = convertType(type, ctx, depth + 1); t && types.unqualified(t)->kind == TyKind::Int)
       if (std::optional<int64_t> offset = constMemberOffset(static_cast<UnaryExpr*>(operand)->operand, ctx, depth + 1))
         return constConverted(ConstValue::integer(*offset, types.intType(64, true)), t); // offsetof(T, member)
+  // `(T)x` and `static_cast<T>(x)` to a class: a temporary T direct-initialized from x ([expr.static.cast] 4, [expr.cast] 4),
+  // as `T(x)` is: by T's copy constructor from an object of T, its base's part from an object of a derived class, else by
+  // the constructor x chooses. Until 2026-12-01 a copy skipped T's copy constructor (`((Counter)c).n` 5 where run time and
+  // C++ have 105, silently) and from any other type it was no constant (`static_cast<Base>(derived).x`).
+  if (form != CastForm::Reinterpret && type && operand)
+    if (const Ty* t = convertType(type, ctx, depth + 1);
+        t && !t->isReference() && t->isKnown() && !types.isDependent(t) && types.unqualified(t)->kind == TyKind::Class)
+      return constConstructFrom(t, Span<Expr*>{&operand, 1}, ctx, depth);
   std::optional<ConstValue> v = constValue(operand, ctx, depth + 1);
   if (!v || !type)
     return v;

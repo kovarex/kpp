@@ -975,6 +975,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         std::string addr = lvalue(static_cast<CastExpr*>(e)->operand);
         return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
       }
+      if (const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr; t && !e->ty->isReference() && isClass(t))
+      {
+        // `(T)x` to a class is static_cast<T>(x) ([expr.cast] 4): a temporary T direct-initialized from x, by an explicit
+        // constructor too, never x itself. Until 2026-12-01 it was x's own object, or its base's part: `((Base)d).bump()`
+        // bumped d's Base and `((T)t).f()` t, a reference to const bound to `(Base)d` read d's later changes (silent wrong
+        // answers), and a constructor's conversion (Unreal's `(FPlane)Matrix.TransformVector(V)`) was "a conversion from
+        // TVector4<double> to TPlane<double>".
+        std::string addr = newObjectSlot(t, e);
+        Expr* one = static_cast<CastExpr*>(e)->operand;
+        directInitialize(addr, t, Span<Expr*>{&one, 1}, false, e, true);
+        statementTemps.push_back({addr, t});
+        return {addr, t, true};
+      }
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {

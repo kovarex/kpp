@@ -3707,11 +3707,12 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
                        !static_cast<FunctionalCastExpr*>(init)->braced);
       return;
     }
-    if (init->kind == NodeKind::NamedCastExpr && sameClass && static_cast<NamedCastExpr*>(init)->castKind == Kw::static_cast_ && !init->ty->isReference())
+    if (sameClass && !init->ty->isReference() &&
+        ((init->kind == NodeKind::NamedCastExpr && static_cast<NamedCastExpr*>(init)->castKind == Kw::static_cast_) || init->kind == NodeKind::CastExpr))
     {
-      // `static_cast<T>(e)`, a prvalue of T: the object itself direct-initialized from e, as `T(e)`
+      // `static_cast<T>(e)` and `(T)e`, a prvalue of T: the object itself direct-initialized from e, as `T(e)`
       // is (C++17's guaranteed elision), never a temporary moved into it.
-      Expr* operand = static_cast<NamedCastExpr*>(init)->operand;
+      Expr* operand = init->kind == NodeKind::CastExpr ? static_cast<CastExpr*>(init)->operand : static_cast<NamedCastExpr*>(init)->operand;
       directInitialize(addr, t, Span<Expr*>{&operand, 1}, false, at, true);
       return;
     }

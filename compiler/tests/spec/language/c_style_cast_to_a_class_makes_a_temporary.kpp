@@ -1,0 +1,153 @@
+// spec: a C-style cast to a class, `(T)x`, is static_cast<T>(x) ([expr.cast] 4): a temporary T direct-initialized from x, never x itself; from an object of the class a copy and from one of a derived class a copy of its base's part, which a member function called on the cast changes (`((Base)d).bump()` leaves d as it was), a reference to const bound to the cast or a parameter given it keeps the copy's value while x changes, and a variable or argument initialized by it is the object built in place (one copy, none from a prvalue); from another type by a constructor of the class, `implicit` or not, a template's too, or by the other class's conversion operator; at run time and at compile time, where a static_cast's copy runs the copy constructor too; clang and g++ print the same
+// found converting Unreal Engine's Core: FMath::ComputeBaryCentric3D's `(FPlane)InvSolvMat.TransformVector(V)`, a TVector4 to a TPlane by its constructor, was "codegen does not support a conversion from TVector4<double> to TPlane<double> yet"; looking at it, `((Base)d).bump()` bumped d's own Base (11 where C++ prints 1), and at compile time `((Counter)c).n` and `static_cast<Counter>(c).n` skipped the copy constructor (5 for 105), silently
+struct Base
+{
+  void bump() { this.x += 10; }
+  i32 bumped() const { return this.x + 100; }
+
+  i32 x = 1;
+};
+
+struct Derived : public Base
+{
+  i32 y = 2;
+};
+
+struct Counter
+{
+  Counter() = default;
+  Counter(const Counter& other) : n(other.n + 100) {}
+  Counter(Counter&& other) : n(other.n + 1000) {}
+
+  i32 n = 0;
+};
+
+struct Strict
+{
+  Strict(i32 v) : v(v * 2) {}
+
+  i32 v = 0;
+};
+
+template <typename T>
+struct Vec4
+{
+  T x = 0;
+  T w = 0;
+};
+
+template <typename T>
+struct Plane : public Base
+{
+  Plane() = default;
+  implicit Plane(const Vec4<T>& v);
+
+  T w = 0;
+};
+
+template <typename T>
+implicit Plane<T>::Plane(const Vec4<T>& v) : w(v.w)
+{
+  this.x = i32(v.x);
+}
+
+struct Feet
+{
+  i32 f = 0;
+};
+
+struct Meters
+{
+  implicit operator Feet() const { return Feet{this.m * 3}; }
+
+  i32 m = 0;
+};
+
+class Tracked
+{
+public:
+  Tracked(i32 id) : id(id) {}
+  Tracked(const Tracked& other) : id(other.id + 1) {}
+
+  ~Tracked() { This::destroyed += this.id; }
+
+  static i32 destroyed = 0;
+  i32 id = 0;
+};
+
+Counter makeCounter() { return Counter(); }
+i32 takeCounter(Counter c) { return c.n; }
+Vec4<f64> transform(f64 s) { return Vec4<f64>{s, 4 * s}; }
+
+i32 readAfter(const Base& copy, Derived& d)
+{
+  d.x = 50;
+  return copy.x;
+}
+
+template <typename T>
+i32 bumpCopy(T& object)
+{
+  ((Base)object).bump();
+  return object.x + ((Base)object).bumped();
+}
+
+constexpr i32 atCompileTime()
+{
+  Derived d;
+  ((Base)d).bump();
+  Base b;
+  ((Base)b).bump();
+  return d.x * 10 + b.x;
+}
+
+constexpr i32 copiesAtCompileTime()
+{
+  Counter c;
+  c.n = 5;
+  Derived d;
+  return ((Counter)c).n * 10000 + static_cast<Counter>(c).n * 10 + static_cast<Base>(d).bumped() - 100;
+}
+
+constexpr i32 COMPILED = atCompileTime();
+constexpr i32 COPIED = copiesAtCompileTime();
+
+int main()
+{
+  Derived d;
+  ((Base)d).bump();
+  Derived e;
+  ((Derived)e).bump();
+  Base b;
+  ((Base)b).bump();
+  std::println(d.x, " ", e.x, " ", b.x, " ", bumpCopy(d), " ", atCompileTime(), " ", COMPILED);
+
+  Derived aliased;
+  i32 read = readAfter((Base)aliased, aliased);
+  Derived later;
+  const Base& kept = (Base)later;
+  later.x = 60;
+  std::println(read, " ", aliased.x, " ", kept.x, " ", later.x);
+
+  Counter c;
+  c.n = 5;
+  Counter copied = (Counter)c;
+  Counter built = (Counter)makeCounter();
+  std::println(copied.n, " ", built.n, " ", takeCounter((Counter)c), " ", ((Counter)c).n, " ", COPIED, " ", copiesAtCompileTime());
+
+  Plane<f64> plane = (Plane<f64>)transform(1.5);
+  const Plane<f64> constant = (Plane<f64>)transform(2.0);
+  std::println(((Strict)9).v, " ", plane.x, " ", plane.w, " ", constant.w, " ", ((Plane<f64>)transform(3.0)).bumped());
+  Meters meters{4};
+  Feet feet = (Feet)meters;
+  std::println(feet.f, " ", ((Feet)meters).f);
+
+  {
+    Tracked t(1);
+    i32 id = ((Tracked)t).id;
+    const Tracked& held = (Tracked)t;
+    std::println(id, " ", held.id, " ", Tracked::destroyed);
+  }
+  std::println(Tracked::destroyed);
+  return 0;
+}
