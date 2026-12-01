@@ -4390,30 +4390,53 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
   if (!primary || primary->kind != TyKind::Function)
     return nullptr;
   for (FunctionDecl* spec : candidates)
-  {
-    TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
-    const Ty* st = declaredTypeOf(spec, nullptr, 0);
-    if (!st || st->kind != TyKind::Function)
-      continue;
-    Subst written;
-    TypeContext ctx{lexicalScopeOf(spec), nullptr, nullptr, spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view()};
-    const NamePart& last = spec->name.last();
-    for (size_t i = 0; i < last.templateArgs.size() && i < f->templateParams.size(); ++i)
-      written.pairs.push_back({f->templateParams[i], templateArgument(last.templateArgs[i], f->templateParams[i], ctx, 0)});
-    deduceCall(f, primary, std::vector<const Ty*>(st->args.begin(), st->args.end()), written);
-    // `template<> SpriteDrawOrder* DrawOrderProvider::allocate()`: T only in the result type.
-    bool allBound = true;
-    for (Decl* p : f->templateParams)
-      allBound = allBound && written.find(p);
-    if (!allBound && primary->inner && st->inner)
-      deduce(primary->inner, st->inner, written, 0);
-    bool same = true;
-    for (Decl* p : f->templateParams)
-      same = same && written.find(p) && written.find(p) == args.find(p);
-    if (same && substitute(primary, written) == st)
+    if (specializationMatches(f, primary, spec, &args))
       return spec;
-  }
   return nullptr;
+}
+
+auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary, FunctionDecl* spec, const Subst* args) -> bool
+{
+  TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
+  const Ty* st = declaredTypeOf(spec, nullptr, 0);
+  if (!st || st->kind != TyKind::Function)
+    return false;
+  Subst written;
+  TypeContext ctx{lexicalScopeOf(spec), nullptr, nullptr, spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view()};
+  const NamePart& last = spec->name.last();
+  for (size_t i = 0; i < last.templateArgs.size() && i < f->templateParams.size(); ++i)
+    written.pairs.push_back({f->templateParams[i], templateArgument(last.templateArgs[i], f->templateParams[i], ctx, 0)});
+  deduceCall(f, primary, std::vector<const Ty*>(st->args.begin(), st->args.end()), written);
+  // `template<> SpriteDrawOrder* DrawOrderProvider::allocate()`: T only in the result type.
+  bool allBound = true;
+  for (Decl* p : f->templateParams)
+    allBound = allBound && written.find(p);
+  if (!allBound && primary->inner && st->inner)
+    deduce(primary->inner, st->inner, written, 0);
+  for (Decl* p : f->templateParams)
+    if (!written.find(p) || (args && written.find(p) != args->find(p)))
+      return false;
+  return substitute(primary, written) == st;
+}
+
+auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*
+{
+  if (spec->name.parts.size() != 1)
+    return nullptr;
+  uint32_t symbol = functionSymbol(spec->name);
+  if (symbol == UINT32_MAX)
+    return nullptr;
+  FunctionDecl* found = nullptr;
+  forEachDeclarationAt(lexicalScopeOf(spec), symbol, [&](Decl* d)
+  {
+    auto* f = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    if (found || !f || f == spec || f->templateParams.empty() || (f->flags & DF_Specialization))
+      return;
+    const Ty* primary = declaredTypeOf(f, nullptr, 0);
+    if (primary && primary->kind == TyKind::Function && specializationMatches(f, primary, spec, nullptr))
+      found = f;
+  });
+  return found;
 }
 
 auto GlobalScope::Impl::typeAs(FunctionDecl* candidate, FunctionDecl* f) -> const Ty*

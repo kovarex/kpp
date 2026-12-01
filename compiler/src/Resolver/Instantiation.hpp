@@ -462,6 +462,13 @@
   // parameters (`parse<ForceID>`, or deduced from its parameter types as in `template<> const
   // char* kind(bool)`) whose signature is f's with them; null when there is none.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
+  // Whether spec, an explicit specialisation, specializes function template f (primary: f's declared type): the
+  // arguments its name writes for f's parameters and those deduced from its type give f's type spec's (and are args,
+  // when given).
+  bool specializationMatches(FunctionDecl* f, const Ty* primary, FunctionDecl* spec, const Subst* args);
+  // The function template an explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32)`) of an unqualified
+  // name specializes, among its scope's templates of the name; null when none does (`template<>` beside no template).
+  FunctionDecl* specializedTemplateOf(FunctionDecl* spec);
 
   const Ty* typeAs(FunctionDecl* candidate, FunctionDecl* f);
 

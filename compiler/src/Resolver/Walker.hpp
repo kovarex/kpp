@@ -319,6 +319,9 @@
     // (their specialisations and instances have bodies of their own) nor a `conditional(...)` one
     // (alternatives of which one exists).
     void checkDefinedOnce(FunctionDecl* f);
+    // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
+    // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
+    void checkSpecializesTemplate(FunctionDecl* f);
     // A ref-qualified member function called on an object its implicit object parameter does not
     // bind ([over.match.funcs] 4): `f() &&` on an lvalue, a non-const `f() &` on an rvalue, is an
     // error at the call, as in C++. objectTy: the object with its value category (T& or T&&).

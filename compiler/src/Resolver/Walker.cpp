@@ -2048,6 +2048,22 @@ auto GlobalScope::Impl::Walker::checkTestDeclaration(FunctionDecl* f) -> void
     compare(look.decl);
 }
 
+// Until 2026-12-01 such a specialisation was a function of its own, which a call of the name with any arguments ran:
+// beside `template<> i32 times<3>(i32)` and `template<> i32 times<4>(i32)` and no template, `times<4>(10)` was 30,
+// silently; the converter had dropped Unreal's declared-only `template<ENameCase S> FNameHash HashName(FNameStringView);`.
+// Only an unqualified name of a function's own (a member's is the class's to find, isMemberSpecialization).
+auto GlobalScope::Impl::Walker::checkSpecializesTemplate(FunctionDecl* f) -> void
+{
+  if (!Impl::isFunctionSpecialization(f) || !f->body || activeSubst || probing || !file || file->isImported || f->name.parts.size() != 1 ||
+      f->name.last().special != 0 || f->name.last().symbol == UINT32_MAX || (f->parent && f->parent->kind == NodeKind::ClassDecl) ||
+      inGenericTemplate() || impl.specializedTemplateOf(f))
+    return;
+  std::string name(symbols.name(f->name.last().symbol));
+  impl.reportCheckerError(file, f->token, "an explicit specialization of " + name + " (`template<>`), but no function template " + name +
+                                              " of its scope has its type: declare the template it specializes (a declaration without a body is one), "
+                                              "or drop `template<>` for a function of its own");
+}
+
 auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
 {
   // (an instance's own member, `template<> int Converter<double>::kind() const`, is no second
@@ -13175,6 +13191,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
       checkDefinedOnce(f);
+      checkSpecializesTemplate(f);
       checkTestDeclaration(f);
       checkRefQualifierMix(f);
       checkTextSignature(f);
