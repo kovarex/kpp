@@ -99,6 +99,25 @@
       }
     }
     // The C library's functions that return void*.
+    // Whether a macro's body is C's null pointer as a cast of 0 to void* (`((void*)0)`, `(void *) 0`).
+    static bool cNullPointerCast(const std::string& body)
+    {
+      std::string compact;
+      for (char c : body)
+        if (c != ' ' && c != '\t')
+          compact += c;
+      return compact == "((void*)0)" || compact == "(void*)0";
+    }
+    // Whether name is a library's object-like macro whose body is C's null pointer as a cast of 0 to void* (vulkan_core.h's
+    // `#define VK_NULL_HANDLE ((void*)0)`): not a system header's, which kpp's C import has, and which another platform
+    // defines otherwise (glibc's RTLD_DEFAULT is ((void *) 0), FreeBSD's ((void *) -2)).
+    bool cLibraryNullPointer(const std::string& name) const
+    {
+      if (!preprocessed)
+        return false;
+      auto macro = preprocessed->defined.find(name);
+      return macro != preprocessed->defined.end() && cNullPointerCast(macro->second) && !preprocessed->systemDefined.count(name);
+    }
     static bool cReturnsVoidPointer(std::string_view name)
     {
       static const std::set<std::string_view> names = {"malloc", "calloc", "realloc", "aligned_alloc", "_aligned_malloc",

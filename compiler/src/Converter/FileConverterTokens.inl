@@ -881,6 +881,15 @@
               i = j;
               continue;
             }
+            // (C: a library's name for C's null pointer as a cast of 0 to void*, nullptr as convertTokens writes it in
+            // the text: vulkan_core.h's VK_NULL_HANDLE in SDL3's VULKAN_GLOBAL_FUNCTION)
+            if (in.c && !(i > 0 && (result[i - 1] == '.' || result[i - 1] == '>')) && cLibraryNullPointer(name))
+            {
+              next += "nullptr";
+              changed = true;
+              i = j;
+              continue;
+            }
             if (in.c && cWrittenOutMacros && cWrittenOutMacros->count("*") && !cOwnConstant(name))
               if (const std::string* own = cOwnObjectAt(name, useOffset))
               {
@@ -3199,6 +3208,16 @@
           {
             // C's null pointer by another name (zlib.h's `#define Z_NULL 0`): kpp imports the macro
             // as an int constant, which is no null pointer.
+            replace(t.offset, t.length, "nullptr");
+            counts.add("C null pointer macros written as nullptr");
+            continue;
+          }
+        if (in.c && t.getKind() == TokenKind::Identifier && !memberAccessAt(i) && cLibraryNullPointer(std::string(spelling(i))))
+          {
+            // A library's name for C's null pointer as a cast of 0 to void* (vulkan_core.h's `#define VK_NULL_HANDLE
+            // ((void*)0)`, which SDL3's Vulkan code gives its handles, pointers to structs: `rendererData->swapchain =
+            // VK_NULL_HANDLE`): nullptr, which kpp converts to any pointer, where the expansion is a void* that does not
+            // convert to the handle's type without a cast (cLibraryNullPointer; inside an expansion too, rescanPainted).
             replace(t.offset, t.length, "nullptr");
             counts.add("C null pointer macros written as nullptr");
             continue;

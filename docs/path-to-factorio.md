@@ -2872,6 +2872,20 @@ rules come as the libraries need them; ogg needed three:
   generation, whose checks find 149: 69 void* not cast to an object pointer and 17 between void* and function
   pointers, 21 integers not cast to an enumeration, 8 gotos past an initialization, 8 inline asm statements, 5 const
   char* given to a char*, 15 in the SSE intrinsics of the imported headers and 6 more.
+- A library's null pointer as a cast (2026-12-01, 40 of SDL3's 149 code generation errors): vulkan_core.h's
+  `#define VK_NULL_HANDLE ((void*)0)`, which SDL3's Vulkan code gives its handles, pointers to structs it never
+  defines (`VkSwapchainKHR` is a `struct VkSwapchainKHR_T *`): `rendererData->swapchain = VK_NULL_HANDLE;`,
+  `return VK_NULL_HANDLE;`, and VULKAN_GLOBAL_FUNCTION's `vkGetInstanceProcAddr(VK_NULL_HANDLE, #name)`. The
+  conversion wrote the expansion, a void* that kpp does not convert to the handle's type without a cast ("a pointer
+  (void*) does not convert to VkSwapchainKHR_T* without a cast"); a macro's expansion gets no cast. A use of a
+  library's object-like macro whose body is a cast of 0 to void* (`((void*)0)`, `(void *) 0`) is nullptr now, in the
+  text and inside another macro's expansion (cLibraryNullPointer), as one of 0 named *NULL is (zlib's Z_NULL); a
+  system header's stays, which kpp's C import has and another platform defines otherwise (glibc's RTLD_DEFAULT is
+  `((void *) 0)`, FreeBSD's `((void *) -2)`). Test: cppinput case `c_null_pointer_cast_macros/` (the previous
+  converter's output: "a pointer (void*) does not convert to thing_T* without a cast"). The library conversions are
+  unchanged; SDL3's changes in the 200 uses of VK_NULL_HANDLE, and code generation's errors after the unused pass went
+  from 149 to 109, and to 107 after a nullptr pass as convert.cmd's (SDL3's runner had none: a `= { 0 }` of a struct
+  whose first member is a handle, which had an error before it in its function).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
