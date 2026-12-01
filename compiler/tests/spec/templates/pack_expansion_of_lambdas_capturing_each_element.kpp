@@ -1,0 +1,19 @@
+// spec: a lambda in a pack expansion is a closure per element, each capturing its own element (`sumOf([&args] { return i32(args) * 10; }...)`), as Unreal's TStaticArray's per-element constructor writes it (`TStaticArray{PerElement, [&Args] { return InElementType(Forward<ArgTypes>(Args)); }...}`); clang and g++ print the same
+// pending: codegen does not support a pack expansion that does not name a parameter pack yet (the pattern is the lambda, whose capture names the pack)
+template <typename... Generators>
+i32 sumOf(Generators... generators)
+{
+  return (generators() + ... + 0);
+}
+
+template <typename... ArgTypes>
+i32 viaLambdas(ArgTypes&&... args)
+{
+  return sumOf([&args] { return i32(args) * 10; }...);
+}
+
+int main()
+{
+  std::println(viaLambdas(1, 2, 3), " ", viaLambdas(4));
+  return 0;
+}

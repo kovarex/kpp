@@ -1,0 +1,94 @@
+// spec: a lambda written in a constructor's member initializers or delegating initializer is the constructor's, as one in its body is: it captures the constructor's parameter pack by reference or by value (`[&args...]`, `[values...]`), in a constructor template's instance and in an out-of-line one of a class template, and the class's members through `this` (`[&this]`, and `[&]` where the body uses it) and a parameter by value; its closure is laid out wherever it is first used, a private constructor's instance that takes it as a template argument too; clang and g++ print the same
+// found converting Unreal Engine's Core: TStaticArray's `TStaticArray(EInPlace, ArgTypes&&... Args) : TStaticArray{InPlace, TMakeIntegerSequence<uint32, NumElements>(), [&Args...](uint32) { return InElementType(Args...); }}` was "the closure of TStaticArray::__lambda_0 could not be laid out (codegen does not support a capture of a parameter pack whose elements are not known yet)": the closure was the class's, not the constructor's, and the arguments of the constructor's instance, which give the pack's elements, were not found from it
+enum class InPlaceTag { Value };
+
+class Tracked
+{
+public:
+  Tracked(i32 value, const std::String& name) : value(value + This::made), name(name) { ++This::made; }
+
+  static i32 made = 0;
+  i32 value;
+  std::String name;
+};
+
+template <typename T, u32 N>
+class StaticArray
+{
+public:
+  T elements[N];
+
+  // Unreal's TStaticArray: each element made from the same arguments, by a lambda capturing them.
+  template <typename... ArgTypes>
+  StaticArray(InPlaceTag, ArgTypes&&... args)
+    : StaticArray{InPlaceTag::Value, std::MakeIndexSequence<i32(N)>(), [&args...](i32) { return T(args...); }}
+  {
+  }
+
+private:
+  template <i32... Indices, typename Generator>
+  StaticArray(InPlaceTag, std::IndexSequence<Indices...>, Generator generator) : elements{generator(Indices)...}
+  {
+  }
+};
+
+class Summed
+{
+public:
+  template <typename... Values>
+  Summed(Values... values)
+    : total([&values...] { return (values + ... + 0); }()), later([values...] { return (values * ... * 1); })
+  {
+  }
+
+  i32 total;
+  std::Function<i32()> later;
+};
+
+template <typename T>
+class Holder
+{
+public:
+  template <typename... Args>
+  Holder(Args... args);
+
+  T sum;
+};
+
+template <typename T>
+template <typename... Args>
+Holder<T>::Holder(Args... args) : sum([&args...] { return T((args + ...)); }())
+{
+}
+
+class Doubled
+{
+public:
+  Doubled(i32 base)
+    : base(base), twice([&this] { return this.base * 2; }()), plus([base](i32 n) { return base + n; }(5)),
+      thrice([&] { return this.base * 3; }()), fromBoth([&] { return base + this.twice; }()), alone([&] { return base - 1; }())
+  {
+  }
+
+  i32 base;
+  i32 twice;
+  i32 plus;
+  i32 thrice;
+  i32 fromBoth;
+  i32 alone;
+};
+
+int main()
+{
+  StaticArray<i32, 4> counts(InPlaceTag::Value, 40);
+  std::String label = "lbl";
+  StaticArray<Tracked, 3> tracked(InPlaceTag::Value, 100, label);
+  std::println(counts.elements[0], " ", counts.elements[3], " ", tracked.elements[0].value, " ", tracked.elements[2].value, " ",
+               tracked.elements[1].name, " ", Tracked::made);
+  Summed summed(2, 3, 4);
+  Holder<i64> held(5, 6, 7);
+  Doubled doubled(10);
+  std::println(summed.total, " ", summed.later(), " ", held.sum, " ", doubled.twice, " ", doubled.plus, " ", doubled.thrice, " ",
+               doubled.fromBoth, " ", doubled.alone);
+  return 0;
+}

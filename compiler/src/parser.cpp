@@ -3775,6 +3775,11 @@ namespace
       if (at(P::Colon))
       {
         advance();
+        // Part of the function's body ([dcl.fct.def.general] 1): a closure made there is the function's, as one of its
+        // block's is (its parent, and so an instance's copy of it: the elements of a pack it captures, `[&args...]` of
+        // `TStaticArray(EInPlace, ArgTypes&&... Args) : TStaticArray{..., [&Args...](uint32) {...}}`).
+        Decl* initsParent = currentParent;
+        currentParent = f;
         std::vector<FunctionDecl::CtorInit> inits;
         for (;;)
         {
@@ -3816,6 +3821,7 @@ namespace
             break;
         }
         f->ctorInits = makeSpanOf(inits);
+        currentParent = initsParent;
       }
       if (functionTry || at(Kw::try_))
       {

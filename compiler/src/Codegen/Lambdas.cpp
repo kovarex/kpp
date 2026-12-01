@@ -851,9 +851,9 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     Decl* savedLambda;
     Decl* savedInitializer;
   } contextRestore{lambdaContext, initializerOf, lambdaContext, initializerOf};
-  // One written in a function body (whose declarations the closure's context reaches); one in
-  // a constructor's initializer list or a member's initializer is typed as before, from the
-  // function or the initializer being emitted.
+  // One written in a function, its body or its constructor's initializer list (whose declarations
+  // the closure's context reaches); one in a member's initializer is typed as before, from the
+  // initializer being emitted.
   if (l->closure && l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)
   {
     lambdaContext = l->closure;
