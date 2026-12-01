@@ -49,6 +49,39 @@
     return out;
   }
 
+  // Where a directive's line comment starts, outside its literals and block comments, or npos: a `//` in a string is the
+  // string's (SDL's shader sources, `"uniform vec4 texel_size; // texel size\n" \`, a #define's line that a cut there
+  // ended inside its literal, its next lines taken for the comment's).
+  size_t lineCommentAt(std::string_view text)
+  {
+    for (size_t i = 0; i < text.size();)
+    {
+      char ch = text[i];
+      size_t number = i; // (a digit separator, as in directiveWithoutComments)
+      while (ch == '\'' && number > 0 && (isIdentChar(text[number - 1]) || text[number - 1] == '\''))
+        --number;
+      if (ch == '\'' && number < i && isdigit((unsigned char)text[number]))
+        ++i;
+      else if (ch == '"' || ch == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != ch && text[j] != '\n')
+          j += text[j] == '\\' && j + 1 < text.size() ? 2 : 1;
+        i = std::min(j + 1, text.size());
+      }
+      else if (text.compare(i, 2, "//") == 0)
+        return i;
+      else if (text.compare(i, 2, "/*") == 0)
+      {
+        size_t close = text.find("*/", i + 2);
+        i = close == std::string_view::npos ? text.size() : close + 2;
+      }
+      else
+        ++i;
+    }
+    return std::string_view::npos;
+  }
+
   // The end of the logical line that starts at `start` (the offset of the '\n' that ends it, or the text's size), as C
   // reads its lines: the continuations joined, and a directive's line (one whose first character is `#`, and which does
   // not start inside a block comment: commentAtStart) going on with a block comment it opens to the end of the line the

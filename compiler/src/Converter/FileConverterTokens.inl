@@ -2934,14 +2934,7 @@
             body = &macro->second;
         if (!body)
           return nullptr;
-        std::string target = *body;
-        for (size_t c = target.find("/*"); c != std::string::npos; c = target.find("/*", c))
-        {
-          size_t e = target.find("*/", c + 2);
-          target.erase(c, e == std::string::npos ? std::string::npos : e + 2 - c);
-        }
-        if (size_t c = target.find("//"); c != std::string::npos)
-          target.erase(c);
+        std::string target = directiveWithoutComments(*body);
         size_t a = target.find_first_not_of(" \t\r\n"), b = target.find_last_not_of(" \t\r\n");
         if (a == std::string::npos)
           return nullptr;

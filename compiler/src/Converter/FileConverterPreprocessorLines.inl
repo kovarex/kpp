@@ -14,15 +14,7 @@
         ++p;
       std::string name = line.substr(nameStart, p - nameStart);
       bool functionLike = p < line.size() && line[p] == '(';
-      std::string body = collapsedSpaces(continuationsAsSpaces(line.substr(p)));
-      for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-      {
-        size_t e = body.find("*/", c + 2);
-        body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-      }
-      if (size_t c = body.find("//"); c != std::string::npos)
-        body = body.substr(0, c);
-      body = collapsedSpaces(body);
+      std::string body = collapsedSpaces(directiveWithoutComments(collapsedSpaces(continuationsAsSpaces(line.substr(p)))));
       std::vector<std::string> params;
       if (functionLike)
       {
@@ -285,7 +277,7 @@
       std::string name = line.substr(nameStart, p - nameStart);
       bool functionLike = p < line.size() && line[p] == '(';
       std::string body = line.substr(p);
-      size_t comment = body.find("//");
+      size_t comment = lineCommentAt(body); // (outside literals: SDL's shader sources)
       std::string trailing;
       if (comment != std::string::npos)
       {
@@ -436,12 +428,7 @@
         // Checked without its comments, with tabs and line ends as spaces (lstate.h's `#define
         // CIST_LUA\t(1<<0)\t/* ... */`) and with what a character literal holds as `x`
         // (lstrlib.c's `#define L_ESC '%'`).
-        std::string checked = body;
-        for (size_t c = checked.find("/*"); c != std::string::npos; c = checked.find("/*", c))
-        {
-          size_t e = checked.find("*/", c + 2);
-          checked.replace(c, (e == std::string::npos ? checked.size() : e + 2) - c, " ");
-        }
+        std::string checked = directiveWithoutComments(body);
         for (char& c : checked)
           if (c == '\t' || c == '\r' || c == '\n')
             c = ' ';
@@ -778,7 +765,7 @@
           ++p;
         std::string word = line.substr(ws, p - ws);
         std::string rest = line.substr(p);
-        size_t c = rest.find("//");
+        size_t c = lineCommentAt(rest);
         if (c != std::string::npos)
           rest = rest.substr(0, c);
         for (char& ch : rest)

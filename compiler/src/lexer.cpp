@@ -210,7 +210,9 @@ namespace
 
     void lexDirective(const char* start)
     {
-      // Consume to end of line, honouring backslash continuations and comments.
+      // Consume to end of line, honouring backslash continuations, comments and literals: a `//` in a string literal is
+      // the string's (SDL's shader sources, `"uniform vec4 texel_size; // texel size\n" \`, whose next line was read as
+      // code), and a line comment goes on past a backslash at its end, as C splices the lines before it reads comments.
       for (;;)
       {
         char c = *p;
@@ -218,10 +220,20 @@ namespace
           break;
         if (c == '\n')
           break;
-        if (c == '\\' && (p[1] == '\n' || (p[1] == '\r' && p[2] == '\n')))
+        if (skipSplice())
+          continue;
+        // (a `'` in a number is a digit separator, 1'000, no character literal: the number starts with a digit)
+        const char* number = p;
+        while (c == '\'' && number > start && (isIdentChar(uint8_t(number[-1])) || number[-1] == '\''))
+          --number;
+        if (c == '"' || (c == '\'' && !(number < p && isDigit(uint8_t(*number)))))
         {
-          p += p[1] == '\r' ? 3 : 2;
-          ++result.lineCount;
+          // (to its closing quote, or to the end of the line: `#error don't` is no literal that goes on)
+          for (++p; *p && *p != c && *p != '\n';)
+            if (!skipSplice())
+              p += *p == '\\' && p[1] && p[1] != '\n' && !(p[1] == '\r' && p[2] == '\n') ? 2 : 1;
+          if (*p == c)
+            ++p;
           continue;
         }
         if (c == '/' && p[1] == '*')
@@ -240,7 +252,8 @@ namespace
         if (c == '/' && p[1] == '/')
         {
           while (*p && *p != '\n')
-            ++p;
+            if (!skipSplice())
+              ++p;
           break;
         }
         ++p;

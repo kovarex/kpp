@@ -697,14 +697,8 @@
           }
           if (!define || (n < line.size() && line[n] == '('))
             continue;
-          std::string body = line.substr(n);
-          for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-          {
-            size_t e = body.find("*/", c + 2);
-            body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-          }
-          if (size_t c = body.find("//"); c != std::string::npos)
-            body.erase(c);
+          // (a `//` or `/*` in a literal is the literal's: SDL's shader sources)
+          std::string body = directiveWithoutComments(line.substr(n));
           size_t a = body.find_first_not_of(" \t\r"), b = body.find_last_not_of(" \t\r");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
           if (body.empty())

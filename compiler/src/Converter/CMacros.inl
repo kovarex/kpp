@@ -124,14 +124,9 @@ namespace
           params = line.substr(n + 1, close - n - 1);
           n = close + 1;
         }
+        // (its comments are blanked already: a `//` or `/*` left is a literal's, SDL's shader sources'
+        // `"uniform vec4 texel_size; // texel size\n" \`)
         std::string body = line.substr(n);
-        for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-        {
-          size_t e = body.find("*/", c + 2);
-          body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-        }
-        if (size_t c = body.find("//"); c != std::string::npos)
-          body.erase(c);
         size_t a = body.find_first_not_of(" \t\r"), b = body.find_last_not_of(" \t\r");
         body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
         size_t pa = params.find_first_not_of(" \t"), pb = params.find_last_not_of(" \t");
