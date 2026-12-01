@@ -88,6 +88,9 @@
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
     bool probing = false;
+    // Where a requirement's probe keeps the operator functions it chose, which it records on no node (recordOperatorCall)
+    // under an instance's arguments: their access is checked as a named function's (Impl::namesOnlyAccessible).
+    ProbedOperatorCalls* probedOperatorCalls = nullptr;
     // An expression statement's expression, whose value nothing uses: a `?->` there gives nothing (design.md 23a).
     const Expr* unusedValue = nullptr;
     // Reporting the names a requires-expression's requirements did not find (reportUndeclared): a class's member it has
@@ -1261,12 +1264,17 @@
 
     // Records on an operator's node what it calls: call as the class branch decided it, else the
     // built-in operator when both operands are known and not dependent (a template's own walk leaves
-    // its dependent operators undecided). A probe of shared nodes records nothing.
+    // its dependent operators undecided). A probe of shared nodes records nothing on them; a requirement's
+    // probe keeps a function it chose in probedOperatorCalls, for its access.
     template<class E>
     void recordOperatorCall(E* e, const Ty* t, Expr* lhs, Expr* rhs, OperatorCall call, FunctionDecl* callee, bool member)
     {
       if (probesSharedNodes())
+      {
+        if (probedOperatorCalls && call == OperatorCall::Function && callee)
+          (*probedOperatorCalls)[e] = {callee, member};
         return;
+      }
       if (call == OperatorCall::Undecided && t && t->isKnown() && !types.isDependent(t))
       {
         auto plain = [&](Expr* x) { return !x || (x->ty && x->ty->isKnown() && !types.isDependent(x->ty)); };

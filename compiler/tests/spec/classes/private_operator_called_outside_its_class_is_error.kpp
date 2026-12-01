@@ -1,0 +1,32 @@
+// spec: an operator's function is accessible as a named one is ([over.match.oper], [class.access] 4): a private operator called outside its class and its friends is an error, as in C++, whether binary (`a = b`, `a < b`) or unary (`-a`); in its class and in a friend it is fine
+// found checking kpp's type traits against clang's and g++'s (2026-12-01): no operator's access was checked, so `a = b` of a private operator= compiled, and std::isAssignable said true where C++ says false (classes/private_operator_or_constructor_satisfies_no_trait)
+// error: private_operator_called_outside_its_class_is_error.kpp:26: error: Locked::operator= is private, named in the function main
+// error: private_operator_called_outside_its_class_is_error.kpp:27: error: Locked::operator< is private, named in the function main
+// error: private_operator_called_outside_its_class_is_error.kpp:28: error: Locked::operator- is private, named in the function main
+class Locked
+{
+public:
+  Locked() {}
+  void copyFrom(const Locked& other) { this = other; }
+
+private:
+  Locked& operator=(const Locked&) { return this; }
+  bool operator<(const Locked&) const { return false; }
+  Locked operator-() const { return Locked(); }
+
+  friend bool before(const Locked& a, const Locked& b);
+};
+
+bool before(const Locked& a, const Locked& b) { return a < b; }
+
+int main()
+{
+  Locked a;
+  Locked b;
+  a = b;
+  bool less = a < b;
+  Locked c = -a;
+  c.copyFrom(a);
+  std::println(less, " ", before(a, b));
+  return 0;
+}

@@ -68,10 +68,17 @@
   // null when not known (an operator-> returning auto).
   const Ty* arrowObject(const Ty* t, int depth = 0);
 
+  // The operator functions a requirement's probe chose on its copy of the requirement, by node: the function and whether it
+  // is a member. Such a probe, under an instance's arguments, records no operator's call on the nodes it walks
+  // (Walker::recordOperatorCall), so it keeps them here for namesOnlyAccessible.
+  using ProbedOperatorCalls = std::unordered_map<const Node*, std::pair<FunctionDecl*, bool>>;
+
   // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
   // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
   // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent).
-  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr);
+  // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
+  // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
+  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr);
 
   // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
   // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
@@ -81,7 +88,8 @@
   // It also converts a derived class's object, reference or pointer to a base only where that base is accessible
   // (convertsOnlyToAccessibleBases): `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's
   // FCbFieldView a protected base.
-  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self);
+  bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                           const ProbedOperatorCalls* probed = nullptr);
 
   // Whether base, a base class of derived, is accessible from the code of fn in the classes of context ([class.access.base]
   // 4): through a public path; else from a member or friend of derived, of a class between them or of a class deriving from

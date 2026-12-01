@@ -109,6 +109,11 @@ auto GlobalScope::Impl::namePartText(const NamePart& p) const -> std::string
 {
   if (p.special == 1)
     return "~" + debugName(p.symbol);
+  if (p.special == 2 && p.opToken < uint32_t(P::Count)) // (`operator=`, `operator[]`, an access error's name)
+  {
+    P op = P(p.opToken);
+    return op == P::LBracket ? "operator[]" : op == P::LParen ? "operator()" : "operator" + std::string(punctuatorSpelling(op));
+  }
   if (p.special == 2)
     return "operator";
   if (p.special == 3)
@@ -298,13 +303,54 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
   return arrowObject(ft->inner, depth + 1);
 }
 
-auto GlobalScope::Impl::usedAt(Node* n, Scope*& naming, const Ty* self) -> Decl*
+auto GlobalScope::Impl::usedAt(Node* n, Scope*& naming, const Ty* self, const ProbedOperatorCalls* probed) -> Decl*
 {
   naming = nullptr;
   if (n->kind == NodeKind::NameExpr)
     return static_cast<NameExpr*>(n)->resolved;
   if (n->kind == NodeKind::NamedType)
     return static_cast<NamedType*>(n)->resolved;
+  // The class an object of type t names a member through: under self's arguments where t is dependent.
+  auto namingOf = [&](const Ty* object) -> Scope*
+  {
+    // `this.elements.Num()` in a class template's body, elements an Array<T> whose `public: using SuperType::Num;`
+    // makes its base's protected Num public: the object's class under the instance's arguments (self's), else the
+    // template's own (the walk of an instance named the member in the template's body; without a naming class
+    // the using-declaration was not seen, "Base::Num is protected", Unreal's TSet naming TSparseArray's Num).
+    if (object && object->kind == TyKind::Class && types.isDependent(object) && self && self->kind == TyKind::Class && !types.isDependent(self))
+      if (Subst s = substFor(self); !s.empty())
+        if (const Ty* bound = substitute(object, s); bound && !types.isDependent(bound))
+          object = bound;
+    if (object && object->kind == TyKind::Class && !types.isDependent(object))
+      return classScopeOf(object);
+    if (object && object->kind == TyKind::Class && object->decl)
+      return object->decl->ownScope;
+    return nullptr;
+  };
+  // An operator that calls a function (`a = b` of a class's operator=, `a < b`, `-a`): that function, whose access C++
+  // checks as a named one's once overload resolution has chosen it ([over.match.oper], [class.access] 4), a member named
+  // through its left operand's class. Until 2026-12-01 none was checked: `a = b` of a private operator= compiled, and a
+  // requirement calling one was satisfied, std::isAssignable true where C++ answers false (an if constexpr on it taking
+  // its other branch, silently).
+  if (n->kind == NodeKind::BinaryExpr || n->kind == NodeKind::UnaryExpr)
+  {
+    bool binary = n->kind == NodeKind::BinaryExpr;
+    OperatorCall call = binary ? static_cast<BinaryExpr*>(n)->call : static_cast<UnaryExpr*>(n)->call;
+    FunctionDecl* callee = binary ? static_cast<BinaryExpr*>(n)->callee : static_cast<UnaryExpr*>(n)->callee;
+    bool member = binary ? static_cast<BinaryExpr*>(n)->calleeMember : static_cast<UnaryExpr*>(n)->calleeMember;
+    if (call != OperatorCall::Function || !callee)
+    {
+      auto it = probed ? probed->find(n) : ProbedOperatorCalls::const_iterator();
+      if (!probed || it == probed->end())
+        return nullptr;
+      callee = it->second.first;
+      member = it->second.second;
+    }
+    Expr* object = binary ? static_cast<BinaryExpr*>(n)->lhs : static_cast<UnaryExpr*>(n)->operand;
+    if (member && object && object->ty && object->ty->isKnown())
+      naming = namingOf(types.unqualified(types.stripRef(object->ty)));
+    return callee;
+  }
   if (n->kind != NodeKind::MemberExpr)
     return nullptr;
   auto* m = static_cast<MemberExpr*>(n);
@@ -317,24 +363,13 @@ auto GlobalScope::Impl::usedAt(Node* n, Scope*& naming, const Ty* self) -> Decl*
   {
     if (m->op == P::Arrow)
       object = arrowObject(object);
-    object = object ? types.unqualified(types.stripRef(object)) : nullptr;
-    // `this.elements.Num()` in a class template's body, elements an Array<T> whose `public: using SuperType::Num;`
-    // makes its base's protected Num public: the object's class under the instance's arguments (self's), else the
-    // template's own (the walk of an instance named the member in the template's body; without a naming class
-    // the using-declaration was not seen, "Base::Num is protected", Unreal's TSet naming TSparseArray's Num).
-    if (object && object->kind == TyKind::Class && types.isDependent(object) && self && self->kind == TyKind::Class && !types.isDependent(self))
-      if (Subst s = substFor(self); !s.empty())
-        if (const Ty* bound = substitute(object, s); bound && !types.isDependent(bound))
-          object = bound;
-    if (object && object->kind == TyKind::Class && !types.isDependent(object))
-      naming = classScopeOf(object);
-    else if (object && object->kind == TyKind::Class && object->decl)
-      naming = object->decl->ownScope;
+    naming = namingOf(object ? types.unqualified(types.stripRef(object)) : nullptr);
   }
   return m->resolved;
 }
 
-auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self) -> bool
+auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                                            const ProbedOperatorCalls* probed) -> bool
 {
   bool accessible = true;
   forEachNode(n, [&](Node* node)
@@ -342,7 +377,7 @@ auto GlobalScope::Impl::namesOnlyAccessible(Node* n, FunctionDecl* fn, const std
     if (!accessible)
       return;
     Scope* naming;
-    if (Decl* used = usedAt(node, naming, self))
+    if (Decl* used = usedAt(node, naming, self, probed))
       accessible = accessOf(used, fn, context, naming, self).allowed;
     if (accessible)
       accessible = convertsOnlyToAccessibleBases(node, fn, context);

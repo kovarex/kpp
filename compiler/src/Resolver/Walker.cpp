@@ -15467,6 +15467,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       probe.thisType = thisType;
       probe.probing = true;
       probe.probedFile = file ? file : probedFile;
+      Impl::ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
+      probe.probedOperatorCalls = &operatorCalls;
       // In a template's own walk (or a function that is no template): a name nothing declares, unless a call's arguments
       // depend on the parameters (argument-dependent lookup finds its function in an instance, or none: the requirement
       // false), is this walk's error. An instance's probe sees the arguments, no longer what depends on them.
@@ -15509,7 +15511,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         probe.walkType(copy); // (its names resolved, for their access)
         // (`typename W<int>::Short` with W<int> no such member: a dependent member of a class that is not, namesMissingMember)
         if (const Ty* ty = probe.typeOf(copy); !ty || !ty->isKnown() || probe.probeErrors != errorsBefore || impl.namesMissingMember(ty, 0) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
           satisfied = false;
       }
       std::vector<const Ty*> resultTypes;
@@ -15520,7 +15522,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         uint32_t errorsBefore = probe.probeErrors;
         const Ty* ty = probe.walkExpr(copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self)))
+            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, &operatorCalls)))
           satisfied = false;
         else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !impl.types.isDependent(ty) && !probe.inGenericTemplate())
         {

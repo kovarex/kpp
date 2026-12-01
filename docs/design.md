@@ -4636,6 +4636,22 @@ one it declares takes its class alone (an implicit one too). Plain code still ac
 or member use (accepting what C++ refuses, as before): checking it there is a front-end change over the
 whole game, left for a thread that can convert it. Spec classes/requirement_reaches_a_base_only_where_it_is_accessible.
 
+**An operator's function, and the traits' constructors and assignments (2026-12-01).** An operator whose walk
+chose a function (`a = b` of a class's operator=, `a < b`, `-a`) names that function, its access checked as a named
+member's, through its left operand's class ([over.match.oper], [class.access] 4): in plain code a use its code may not
+name is an error ("Locked::operator= is private, named in the function main"), in a requirement it leaves the requirement
+unmet. A requirement's probe under an instance's arguments records no operator's call on its nodes, so it keeps the
+functions it chose aside for the check (Impl::ProbedOperatorCalls). The library's traits answer as if asked from a
+context unrelated to the class ([meta.unary.prop] 9), inside the class too: isConstructible is false where the
+constructor overload resolution chooses is private or protected, isCopyAssignable, isMoveAssignable and their Nothrow
+and Trivially forms where the operator= is (assignableFromSelf itself, which the evaluator and triviallyCopyable ask,
+still takes the class's own whatever its access). Until then none of it was checked: `a = b` of a private operator=
+compiled, and isAssignable, isCopyAssignable and isConstructible of such a class were true, an if constexpr on them
+taking the branch C++ does not (silent wrong answers). Not checked yet: an object's operator[] and operator(), a
+conversion operator or converting constructor an implicit conversion calls, and a comparison C++ rewrites (`a != b` as
+`!(a == b)`). Specs classes/private_operator_or_constructor_satisfies_no_trait,
+classes/private_operator_called_outside_its_class_is_error.
+
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 
 **Today.** A template's body exists once, in the parsed tree. Whatever types it for a set of

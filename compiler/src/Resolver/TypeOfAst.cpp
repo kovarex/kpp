@@ -561,6 +561,25 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
 auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
 {
   auto one = [&]() { return a.size() == 1 ? a[0] : nullptr; };
+  // std::is_copy_assignable and its kin check access as if from a context unrelated to the class ([meta.unary.prop] 9): a
+  // private or protected operator= that the assignment chooses makes none. (assignableFromSelf, which the evaluator and
+  // triviallyCopyable ask as well, looks at the access of a base's or member's only, which the class's implicit one
+  // calls: until 2026-12-01 isCopyAssignable of a class with a private operator= was true, silently.)
+  auto assignTrait = [&](bool move, TraitForm form) -> std::optional<bool>
+  {
+    const Ty* t = one();
+    if (!t)
+      return std::nullopt;
+    if (const Ty* u = t->isKnown() && !types.isDependent(t) ? types.unqualified(types.stripRef(t)) : nullptr; u && u->kind == TyKind::Class)
+      if (ClassDecl* def = classDefinition(u))
+      {
+        SpecialMembers s = specialMembersOf(def, u);
+        FunctionDecl* chosen = move && !t->isReference() && s.moveAssign ? s.moveAssign : s.copyAssign;
+        if (chosen && (chosen->access == Access::Private || chosen->access == Access::Protected))
+          return false;
+      }
+    return assignableFromSelf(t, move, form);
+  };
   if (name == "isArray") return one() && one()->kind == TyKind::Array;
   if (name == "isPointer") return one() && one()->kind == TyKind::Pointer;
   if (name == "isEnum") return one() && one()->kind == TyKind::Enum;
@@ -772,6 +791,10 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       declaredConstructors(t, static_cast<ClassDecl*>(def), s, ctors);
       if (copy)
         return true;
+      // The constructor overload resolution chooses must be public: std::is_constructible checks access as if from a
+      // context unrelated to T and the arguments ([meta.unary.prop] 9), so a private or protected one makes no construction
+      // (until 2026-12-01 isConstructible<Hidden, i32> of a private `Hidden(i32)` was true, silently).
+      auto outside = [](const FunctionDecl* f) { return f->access != Access::Private && f->access != Access::Protected; };
       // Direct-initialization from a class whose conversion operator (kpp's are explicit, which it takes), own or a base's,
       // gives a T: `T t(r)` (until 2026-11-20 false for a class T, the game's Deserialiser converting to any struct).
       if (args.size() == 1 && !static_cast<ClassDecl*>(def)->isTypedUnion)
@@ -787,8 +810,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         // 2026-11-18 a typed union was an aggregate here, constructible from its tag).
         auto* u = static_cast<ClassDecl*>(def);
         bool ambiguous = false;
-        if (!ctors.empty() && chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguous))
-          return true;
+        if (FunctionDecl* f = ctors.empty() ? nullptr : chooseAmong(ctors, args, s.pairs.empty() ? nullptr : &s, nullptr, ambiguous))
+          return outside(f);
         const Ty* first = types.unqualified(types.stripRef(args[0]));
         if (args.size() == 1)
         {
@@ -838,15 +861,23 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
           // constructible from an FCbObjectView, its derived class through a protected base)
           bool selfOwn = own && own->templateParams.empty() && own->params.size() >= 1 && selfParameter(own->params[0], static_cast<ClassDecl*>(def));
           bool byUserConversion = false;
+          // (and one that takes a base of the class, farther from the derived object, loses to the copy or move constructor,
+          // whose derived-to-base conversion to the class itself is the better ([over.ics.rank] 4.4.4): Unreal's
+          // FCbObjectView's private `FCbObjectView(const FCbFieldView&)` is not what an FCbObject is constructed by)
+          bool fartherBase = false;
           if (own && !selfOwn && own->templateParams.empty() && !own->params.empty())
             if (const Ty* p = declaredTypeOf(own->params[0], s.pairs.empty() ? nullptr : &s, 0); p && p->isKnown() && !types.isDependent(p))
+            {
               byUserConversion = conversionRank(args[0], p) >= 4;
-          if (own && !selfOwn && !byUserConversion)
-            return true;
+              const Ty* pc = types.unqualified(types.stripRef(p));
+              fartherBase = !byUserConversion && pc->kind == TyKind::Class && pc != t && isBaseClass(pc, t);
+            }
+          if (own && !selfOwn && !byUserConversion && !fartherBase)
+            return outside(own);
           if (!*reached)
             return false;
-          if (own && !byUserConversion)
-            return true;
+          if (own && !byUserConversion && !fartherBase)
+            return outside(own);
           return constructibleFromSelf(t, args[0]->kind != TyKind::LRef && !types.stripRef(args[0])->isConst, TraitForm::Plain);
         }
       // (an aggregate; a struct whose constructors are all deleted keeps its member-wise construction, below)
@@ -868,7 +899,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       // (`Pos(int, int) = delete;` turns it off).
       bool memberwise = memberwiseBesideConstructors(static_cast<ClassDecl*>(def));
       if ((taken || ambiguous) && !(memberwise && memberwiseOutranks(t, static_cast<ClassDecl*>(def), args, taken, tied, s)))
-        return taken != nullptr;
+        return taken != nullptr && outside(taken);
       if (!memberwise)
         return false;
       std::vector<FunctionDecl*> deleted;
@@ -993,7 +1024,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     return triviallyDestructible(one());
   };
   if (name == "isTriviallyCopyConstructible") return one() ? endsTrivially(constructibleFromSelf(one(), false, TraitForm::Trivially)) : std::nullopt;
-  if (name == "isTriviallyCopyAssignable") return one() ? assignableFromSelf(one(), false, TraitForm::Trivially) : std::nullopt;
+  if (name == "isTriviallyCopyAssignable") return assignTrait(false, TraitForm::Trivially);
   if (name == "isTriviallyDefaultConstructible") return one() ? endsTrivially(triviallyDefaultConstructible(one())) : std::nullopt;
   // std::is_trivial_v ([class.prop] 2): trivially copyable, with a trivial default constructor. kpp keeps a class's implicit
   // one beside its other constructors (design.md 29), so a class with only others is trivial, where C++ has it not; a
@@ -1105,16 +1136,16 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     return throws ? std::optional<bool>(!*throws) : std::nullopt;
   }
   if (name == "nothrowDefaultConstruction") return one() ? nothrowDefaultConstructionUncached(one()) : std::nullopt; // (no trait of the language: its cache)
-  if (name == "isNothrowCopyAssignable") return one() ? assignableFromSelf(one(), false, TraitForm::Nothrow) : std::nullopt;
+  if (name == "isNothrowCopyAssignable") return assignTrait(false, TraitForm::Nothrow);
   if (name == "isTriviallyMoveConstructible")
   {
     std::optional<bool> constructs = one() ? constructibleFromSelf(one(), true, TraitForm::Trivially) : std::nullopt;
     return constructs && *constructs ? triviallyDestructible(one()) : constructs;
   }
-  if (name == "isMoveAssignable") return one() ? assignableFromSelf(one(), true, TraitForm::Plain) : std::nullopt;
-  if (name == "isCopyAssignable") return one() ? assignableFromSelf(one(), false, TraitForm::Plain) : std::nullopt;
-  if (name == "isNothrowMoveAssignable") return one() ? assignableFromSelf(one(), true, TraitForm::Nothrow) : std::nullopt;
-  if (name == "isTriviallyMoveAssignable") return one() ? assignableFromSelf(one(), true, TraitForm::Trivially) : std::nullopt;
+  if (name == "isMoveAssignable") return assignTrait(true, TraitForm::Plain);
+  if (name == "isCopyAssignable") return assignTrait(false, TraitForm::Plain);
+  if (name == "isNothrowMoveAssignable") return assignTrait(true, TraitForm::Nothrow);
+  if (name == "isTriviallyMoveAssignable") return assignTrait(true, TraitForm::Trivially);
   if (name == "isMemberPointer" || name == "isMemberFunctionPointer" || name == "isMemberObjectPointer")
   {
     if (!one() || !one()->isKnown() || types.isDependent(one()))
