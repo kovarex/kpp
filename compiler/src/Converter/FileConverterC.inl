@@ -236,6 +236,19 @@
         return CDriverSide::None;
       while (e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
+      // (a conditional's is its values': the core's where one is and the other is none, X11's `SDL_WindowData
+      // *parent_data = parent ? parent->internal : NULL;`; none where they differ)
+      if (e->kind == NodeKind::ConditionalExpr)
+      {
+        auto* c = static_cast<ConditionalExpr*>(e);
+        std::string thenTag, elseTag;
+        CDriverSide thenSide = cDriverSideOf(c->then ? c->then : c->cond, &thenTag), elseSide = cDriverSideOf(c->else_, &elseTag);
+        if (thenSide != CDriverSide::None && elseSide != CDriverSide::None && (thenSide != elseSide || thenTag != elseTag))
+          return CDriverSide::None;
+        if (tagOut)
+          *tagOut = thenSide != CDriverSide::None ? thenTag : elseTag;
+        return thenSide != CDriverSide::None ? thenSide : elseSide;
+      }
       Decl* d = nullptr;
       Type* type = nullptr;
       if (e->kind == NodeKind::NameExpr)
@@ -1394,13 +1407,21 @@
           innermost = &r;
       return innermost && innermost->classBody;
     }
+    // What a value is assigned to, by its first and last tokens (cConvertPointer's spelling by decltype): none by default.
+    struct CAssigned
+    {
+      CAssigned() : first(UINT32_MAX), last(UINT32_MAX) {} // (no default initializers: a default argument of the class's)
+      CAssigned(uint32_t first, uint32_t last) : first(first), last(last) {}
+      uint32_t first, last;
+    };
     // value converted to target as C converts it on assignment: a void* to an object pointer
     // gets the cast kpp needs, and so do an integer division for a floating target and an
     // integer for an enumeration.
     // (targetSide: whose the target is where it points to a struct each driver defines, cDriverSideOf: a local's, a
-    // parameter's, a member's of the driver's own structs are this file's driver's. assigned: the expression target is
-    // the type of, an assignment's left side, cConvertPointer's spelling of a pointer to an unnamed struct.)
-    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, Expr* assigned = nullptr)
+    // parameter's, a member's of the driver's own structs are this file's driver's. assigned: the tokens, first and last,
+    // of what target is the type of, an assignment's left side or a declaration's name, cConvertPointer's spelling of a
+    // type the cast could not name.)
+    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, CAssigned assigned = {})
     {
       if (!value || !target)
         return;
@@ -1433,9 +1454,12 @@
     // `info.path = "nintendo_joycons_combined";`). The cast is to the
     // target's type without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
     // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
-    // (`__anon53_...`) none the program has: assigned, the expression it is the type of, gives it, `(decltype(item->slots))`,
-    // once the edits inside it are known (cDecltypeCasts); elsewhere it stays, an error.
-    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, Expr* assigned = nullptr)
+    // (`__anon53_...`) none the program has, and a pointer to a function declared without a typedef has no spelling of
+    // cSpelling's (SDL3's tray keeps `dlsym(libappindicator, "app_indicator_new")` in its `static AppIndicator
+    // *(*app_indicator_new)(...)`): assigned, the expression or the declaration's name it is the type of, gives it,
+    // `(decltype(item->slots))`, `(decltype(app_indicator_new))`, once the edits inside it are known (cDecltypeCasts);
+    // elsewhere it stays, an error.
+    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, CAssigned assigned = {})
     {
       if (!value || !target)
         return;
@@ -1453,8 +1477,9 @@
       if (!label)
         return;
       std::string spelled = cDriverSpelling(cWithoutQualifiers(target), targetSide);
-      uint32_t first = assigned ? cFirstToken(assigned) : UINT32_MAX, last = assigned ? cLastToken(assigned) : UINT32_MAX;
-      if (spelled.find("__anon") != std::string::npos && first < toks.size() && last < toks.size() && first <= last)
+      auto [first, last] = assigned;
+      bool unnamed = spelled.empty() || spelled.find("__anon") != std::string::npos;
+      if (unnamed && first < toks.size() && last < toks.size() && first <= last)
         cDecltypeCasts.push_back({value, toks[first].offset, endOffset(last), label});
       else
         cWriteCast(value, spelled, label);
@@ -2256,11 +2281,26 @@
       for (size_t a = 0; a < call->args.size() && a < params.size(); ++a)
         if (params[a]->kind == NodeKind::ParamDecl)
         {
-          Type* type = static_cast<ParamDecl*>(params[a])->type;
+          Type* type = cParameterType(static_cast<ParamDecl*>(params[a])->type);
           bool core = d && cDeclOfTheCore(d, cDriverTagPointee(type));
           cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
         }
     }
+    // A parameter's type as C adjusts it: an array of T a pointer to T (C11 6.7.6.3 7), as cArrayParameters writes it
+    // (hidapi's Steam driver gives its `const void *data` to `SetFeatureReport(SDL_HIDAPI_Device *dev, const unsigned char
+    // uBuffer[65], ...)`, which C converts as to a `const unsigned char *`); any other as it is.
+    Type* cParameterType(Type* t)
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      if (!bare || bare->kind != NodeKind::ArrayType)
+        return t;
+      PointerType& pointer = cAdjustedParameters.emplace_back();
+      pointer.kind = NodeKind::PointerType;
+      pointer.token = bare->token;
+      pointer.pointee = static_cast<ArrayType*>(bare)->element;
+      return &pointer;
+    }
+    std::deque<PointerType> cAdjustedParameters; // (cParameterType's pointers, which stay where they are)
     // A call of C's math functions: each double parameter's argument that is not a double already is
     // converted to one, as C converts it (see cMathDoubleParameters).
     void cMathArguments(CallExpr* call, std::string_view function)
@@ -2470,7 +2510,7 @@
             {
               for (size_t a = 0; a < call->args.size() && a < declared->second->params.size(); ++a)
                 if (declared->second->params[a]->kind == NodeKind::ParamDecl)
-                  cConvertPointer(call->args[a], static_cast<ParamDecl*>(declared->second->params[a])->type);
+                  cConvertPointer(call->args[a], cParameterType(static_cast<ParamDecl*>(declared->second->params[a])->type));
             }
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)
@@ -2486,7 +2526,7 @@
             for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
               if (f->params[a]->kind == NodeKind::ParamDecl)
               {
-                Type* type = static_cast<ParamDecl*>(f->params[a])->type;
+                Type* type = cParameterType(static_cast<ParamDecl*>(f->params[a])->type);
                 bool core = cDeclOfTheCore(f, cDriverTagPointee(type));
                 cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
               }
@@ -2519,7 +2559,7 @@
           cWalkExpr(b->lhs);
           cWalkExpr(b->rhs);
           if (!b->isKeyword && b->op == uint32_t(P::Assign))
-            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs), b->lhs);
+            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs), {cFirstToken(b->lhs), cLastToken(b->lhs)});
           if (!b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq))
             cDriverComparison(b->lhs, b->rhs);
           break;
@@ -2805,7 +2845,18 @@
       if (v->init && v->init->kind == NodeKind::BraceInitExpr)
         cBracedInitializer(static_cast<BraceInitExpr*>(v->init), v->type);
       else if (!v->bracedInit)
-        cConvert(v->init, v->type);
+        cConvert(v->init, v->type, CDriverSide::Driver, cDeclaredName(v));
+    }
+    // The token of a variable's name in its declaration, before its initializer (`void (*handler)(int) = ...`), or none.
+    CAssigned cDeclaredName(VariableDecl* v) const
+    {
+      if (!v->init || v->name.empty() || v->name.last().symbol == UINT32_MAX)
+        return {};
+      uint32_t end = cFirstToken(v->init);
+      for (uint32_t k = v->token; k < end && k < toks.size(); ++k)
+        if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == symbols.name(v->name.last().symbol))
+          return {k, k};
+      return {};
     }
     // C: an enumeration's value stepped by ++ or -- where the value goes unused, a statement's or a for's step (curl's
     // `for(i = (enum dupstring)0; i < STRING_LAST; i++)`, http.c's `http->sending++` of a member's anonymous enumeration):

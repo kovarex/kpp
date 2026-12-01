@@ -1,0 +1,28 @@
+// macro written out at its uses: A_WINDOW_H
+
+struct a_DriverData
+{
+  int width;
+};
+
+extern "C" int create_a(Window *window)
+{
+  a_DriverData *data = (a_DriverData*)calloc(1, sizeof(*data));
+  if (!data)
+    return 0;
+  data->width = window->id * 10;
+  window->internal = (DriverData*)data;
+  return 1;
+}
+
+extern "C" int parent_width_a(Window *window)
+{
+  a_DriverData *parent_data = (a_DriverData*)(window->parent ? window->parent->internal : nullptr);
+  return parent_data ? parent_data->width : -1;
+}
+
+extern "C" void destroy_a(Window *window)
+{
+  free(window->internal);
+  window->internal = nullptr;
+}

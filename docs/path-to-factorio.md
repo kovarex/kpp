@@ -3014,6 +3014,18 @@ rules come as the libraries need them; ogg needed three:
   statement kind AsmStmt yet"), `interop/gcc_asm_statement_clang_refuses_is_error`,
   `interop/gcc_asm_statement_forms_are_not_supported_yet` and `interop/gcc_asm_statement_malformed_is_error`. Code
   generation's errors went from 34 to 26, none new.
+- Three of C's conversions the conversion did not write (2026-12-01, 3 of SDL3's 26 code generation errors): a void*
+  given to a pointer to a function declared without a typedef, whose type cSpelling does not spell (SDL3's tray keeps
+  `dlsym(libappindicator, "app_indicator_new")` in its `static AppIndicator *(*app_indicator_new)(...)`), is cast to
+  `decltype` of what is assigned, or of the declaration's name, as a pointer to an unnamed struct is; a parameter
+  declared as an array is a pointer to its element, as C adjusts it (hidapi's Steam driver gives its `const void *data`
+  to `SetFeatureReport(..., const unsigned char uBuffer[65], ...)`); and a conditional that chooses between a pointer
+  of the core's declarations to a struct each driver completes and NULL is the core's pointer, cast where the driver's
+  code keeps it (X11's `SDL_WindowData *parent_data = parent ? parent->internal : NULL;`). Test: cppinput case
+  `c_casts_to_function_pointers_array_parameters_and_driver_conditionals` (the previous converter's output: "a pointer
+  (void*) does not convert to int32(int32)* without a cast", "a pointer (const void*) does not convert to const uint8*
+  without a cast", "a pointer (DriverData*) does not convert to a_DriverData* without a cast"). The library
+  conversions are unchanged; SDL3's changes in 6 lines, and code generation's errors went from 26 to 23, none new.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
