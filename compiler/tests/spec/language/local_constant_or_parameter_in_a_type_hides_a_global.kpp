@@ -1,0 +1,127 @@
+// spec: a name written in a type in a function's body, a template argument (`std::Array<i8, count>`), a decltype's or a sizeof's operand, means the function's local constant, parameter or structured binding of that name, which hides a global of the name, also where code generation computes the type again under a template's arguments: in a function and a function template, a static local, a typedef and an alias, a constant's initializer and an array's length, a generic lambda's parameter and a class template's member function; clang and g++ print the same
+// found converting Unreal Engine's Core: GraphConvert's ConvertToSingleBufferGraph names its vertices' edges' type `typedef decltype(Proj(std::declval<const InEdgeRangeType&>())) ProjectedEdgeRangeType;`, which code generation typed again without the function's parameters: no type ("codegen does not support converting a value of unknown type to const FAnsiString" for `GetNum(VertexEdges)`, twice), and beside a global named as the parameter, that global's type, silently; a local constant as a template argument (`std::Array<i8, count>`) was a global count's value the same way, silently
+constexpr usize count = 50;
+constexpr usize total = 60;
+
+struct Box
+{
+  i32 n = 0;
+};
+
+struct Wide
+{
+  i64 operator()(const Box& b) const { return b.n * 2; }
+};
+
+struct Narrow
+{
+  i16 operator()(const Box& b) const { return i16(b.n); }
+};
+
+Wide proj;
+Box box;
+
+struct Pair
+{
+  i16 first = 0;
+  i64 second = 0;
+};
+
+i64 first = 0;
+
+usize localConstant()
+{
+  constexpr usize count = 7;
+  std::Array<i8, count> bytes;
+  return bytes.size() * 100 + sizeof(std::Array<i8, count>);
+}
+
+template <typename T>
+usize localConstantInTemplate()
+{
+  constexpr usize total = sizeof(T) * 2;
+  std::Array<i8, total> bytes;
+  return bytes.size() * 100 + sizeof(std::Array<i8, total>);
+}
+
+template <typename P, typename T>
+usize parameterInDecltype(P proj)
+{
+  using R = decltype(proj(T()));
+  typedef decltype(proj(std::declval<const T&>())) S;
+  return sizeof(R) * 100 + sizeof(S) * 10 + sizeof(decltype(proj(std::declval<const T&>())));
+}
+
+template <typename P, typename T>
+usize parameterInSizeof(P proj)
+{
+  constexpr usize size = sizeof(proj(T()));
+  i8 bytes[sizeof(proj(T()))];
+  return size * 100 + sizeof(bytes) * 10 + sizeof(proj(T()));
+}
+
+template <typename P, typename T>
+usize localInDecltype(P proj)
+{
+  T box;
+  using R = decltype(proj(box) + T().n);
+  return sizeof(R);
+}
+
+template <typename T>
+usize measure(const T& value) { return sizeof(value); }
+usize measure(const std::String& text) { return text.size() + 1000; }
+
+template <typename RangeType, typename ProjectionType>
+usize measureAll(RangeType&& range, ProjectionType proj)
+{
+  typedef std::RemoveCvRef<decltype(*range.begin())> Element;
+  typedef decltype(proj(std::declval<const Element&>())) Projected;
+  usize sum = 0;
+  for (const Element& element : range)
+  {
+    Projected projected = proj(element);
+    sum += measure(projected);
+  }
+  return sum;
+}
+
+template <typename T>
+usize inLambda()
+{
+  auto f = [](auto proj) { return sizeof(decltype(proj(std::declval<const T&>()))); };
+  return f(Narrow());
+}
+
+template <typename P>
+struct Holder
+{
+  usize sizeWith(P proj) const { return sizeof(decltype(proj(std::declval<const Box&>()))); }
+};
+
+usize staticLocal()
+{
+  static constexpr usize count = 3;
+  std::Array<i8, count> bytes;
+  return bytes.size();
+}
+
+template <typename T>
+usize binding(T value)
+{
+  auto [first, second] = value;
+  (void)second;
+  return sizeof(decltype(first + T().first));
+}
+
+i32 main()
+{
+  std::Vector<Box> boxes{Box{1}, Box{2}, Box{3}};
+  std::println(localConstant(), " ", localConstantInTemplate<i16>(), " ", localConstantInTemplate<i64>(), " ",
+               parameterInDecltype<Narrow, Box>(Narrow()), " ", parameterInSizeof<Narrow, Box>(Narrow()));
+  std::println(localInDecltype<Narrow, Box>(Narrow()), " ", measureAll(boxes, Narrow()), " ", measureAll(boxes, Wide()), " ",
+               inLambda<Box>(), " ", Holder<Narrow>().sizeWith(Narrow()));
+  std::println(sizeof(decltype(proj(box))), " ", count, " ", total, " ", staticLocal(), " ", binding(Pair{1, 2}), " ",
+               sizeof(first));
+  return 0;
+}

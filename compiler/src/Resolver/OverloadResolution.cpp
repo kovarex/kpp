@@ -2448,6 +2448,25 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
+  // The parameters and locals of a function that e names, as the walk bound them, where the context does not hold them (a
+  // type in a function's body typed anew under an instance's arguments where the code generator or the evaluator asks,
+  // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
+  // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
+  // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
+  forEachNode(e, [&](Node* n) {
+    if (n->kind != NodeKind::NameExpr)
+      return;
+    auto* x = static_cast<NameExpr*>(n);
+    Decl* r = x->resolved;
+    if (!r || x->name.parts.size() != 1 || x->name.typeQualifier)
+      return;
+    bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
+    if (r->kind != NodeKind::ParamDecl && !local)
+      return;
+    if (Decl* held = probe.locals.find(x->name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
+      return;
+    probe.locals.push(x->name.parts[0].symbol, r);
+  });
   const Ty* t = probe.walkExpr(copy);
   --nesting.depth;
   if (typed)

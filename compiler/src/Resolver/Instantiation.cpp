@@ -732,9 +732,14 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     Lookup l = lookupQualified(an, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
     if (ownMemberOfItsType(l, static_cast<NamedType*>(arg))) // (`Box<Value> Value;`: the Value around the class, lookupTypeName)
       l = lookupQualified(an, l.decl->parent->ownScope->parent, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
-    if (!l.decl && an.parts.size() == 1)
-      if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::FunctionDecl)
-        l.decl = r; // `Flag<sign>` with a local constant, where the context has no locals: what the walk found
+    // `Flag<sign>` with a local constant, where the context has no locals (the code generator's): what the walk found, as
+    // constName has a name the context cannot see; also over a global of the name the local hides, which the lookup
+    // finds there (until 2026-12-01 taken, silently: `constexpr usize count = 7; std::Array<i8, count> bytes;` beside a
+    // global count of 50 was an Array of 50).
+    if (an.parts.size() == 1 && l.found != Found::Local)
+      if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent &&
+                                                            r->parent->kind == NodeKind::FunctionDecl)
+        l = Lookup{Found::Local, r};
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(l, param, depth); // `BinaryOperation<Add, Functions::add>`
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
