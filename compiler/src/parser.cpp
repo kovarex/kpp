@@ -8794,6 +8794,31 @@ namespace
           advance();
         return l;
       }
+      // In the C or C++ the converter reads, names in capitals side by side are a string's pieces too, macros of literals
+      // (SDL's shader sources, `PALETTE_SHADER_PROLOGUE PALETTE_SHADER_FUNCTIONS "\n" ...`, and
+      // `YUV_SHADER_PROLOGUE NV12_RA_SHADER_BODY;`): no other expression has two names side by side. Without a literal
+      // among them, only before what ends an expression (`if (Type name = value)` declares).
+      if (!isKpp() && n->name.parts.size() == 1 && isAllCaps(spelling(toks[start])) && atMacroName() && !at(P::LParen, 1) &&
+          !at(P::ColonColon, 1))
+      {
+        int ahead = 0;
+        bool literal = false;
+        for (;; ++ahead)
+          if (at(TokenKind::String, ahead))
+            literal = true;
+          else if (!atMacroName(ahead) || at(P::LParen, ahead + 1) || at(P::ColonColon, ahead + 1))
+            break;
+        if (literal || at(P::Semi, ahead) || at(P::Comma, ahead) || at(P::RParen, ahead) || at(P::RBrace, ahead) ||
+            at(P::RBracket, ahead))
+        {
+          LiteralExpr* l = node<LiteralExpr>(start);
+          l->literalKind = TokenKind::String;
+          l->keyword = Kw::Count;
+          for (int k = 0; k < ahead; ++k)
+            advance();
+          return l;
+        }
+      }
       // `Name{...}` is a braced functional cast / aggregate construction (not in a requires
       // clause, where the brace after the constraint opens the function's body); in a template
       // argument too (`scaled<Fixed{3, 14}>()`, a class-type template argument).
