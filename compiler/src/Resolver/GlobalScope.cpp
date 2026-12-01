@@ -1915,16 +1915,23 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
   if (!file)
     file = context ? context->file : nullptr;
   if (context && context->kind == NodeKind::FunctionDecl && file == context->file)
+  {
     if (Stmt* body = static_cast<FunctionDecl*>(context)->body; body && body->token < e->token && (!context->endToken || e->token < context->endToken))
       impl->collectVisibleLocalAliases(body, e->token, dc.params, 0, Impl::elementMarkAround(context));
+    else
+      impl->collectInitializerLambdaAliases(static_cast<FunctionDecl*>(context), e->token, dc.params, Impl::elementMarkAround(context));
+  }
   if (context && file == context->file)
   {
-    // In a lambda's body (the closure as the context): the function around it, then the body.
+    // In a lambda's body (the closure as the context): the function around it (its body, or its constructor initializer
+    // the lambda is in), then the body.
     for (Decl* p = context->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(context)->isClosure ? context->parent : nullptr; p; p = p->parent)
       if (p->kind == NodeKind::FunctionDecl)
       {
         if (Stmt* body = static_cast<FunctionDecl*>(p)->body; body && body->token < e->token && (!p->endToken || e->token < p->endToken))
           impl->collectVisibleLocalAliases(body, e->token, dc.params, 0, Impl::elementMarkAround(context));
+        else
+          impl->collectInitializerLambdaAliases(static_cast<FunctionDecl*>(p), e->token, dc.params, Impl::elementMarkAround(context));
         break;
       }
     impl->collectLambdaBodyAliases(context, e->token, dc.params);
@@ -1980,13 +1987,16 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
   // inner alias hides an outer one of its name.
   if (t)
   {
+    // (A constructor's also when t is in a lambda of its initializers, which are before its body.)
     std::vector<FunctionDecl*> around;
     for (Decl* p = context; p; p = p->parent)
       if (p->kind == NodeKind::FunctionDecl)
-        if (Stmt* body = static_cast<FunctionDecl*>(p)->body; body && body->token < t->token && (!p->endToken || t->token < p->endToken))
-          around.push_back(static_cast<FunctionDecl*>(p));
+        around.push_back(static_cast<FunctionDecl*>(p));
     for (size_t i = around.size(); i-- > 0;)
-      impl->collectVisibleLocalAliases(around[i]->body, t->token, dc.params, 0, Impl::elementMarkAround(context));
+      if (Stmt* body = around[i]->body; body && body->token < t->token && (!around[i]->endToken || t->token < around[i]->endToken))
+        impl->collectVisibleLocalAliases(body, t->token, dc.params, 0, Impl::elementMarkAround(context));
+      else
+        impl->collectInitializerLambdaAliases(around[i], t->token, dc.params, Impl::elementMarkAround(context));
     impl->collectLambdaBodyAliases(context, t->token, dc.params); // innermost: they hide the function's
   }
   ParsedFile* file = context ? context->file : nullptr;
@@ -2187,8 +2197,8 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     w.thisType = impl.thisTypeOf(objectType);
   else if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
-  if (nodes != f && nodes->body)
-    impl.indexLocalTypes(nodes->body, w.scope, nodes); // the copy's local classes and enums: scopes of their own members
+  if (nodes != f)
+    impl.indexFunctionLocalTypes(nodes, w.scope); // the copy's local classes and enums: scopes of their own members
   w.returnFrames.push_back(nullptr);
   w.walkDecl(nodes);
   const Ty* deduced = w.returnFrames.back();
@@ -2345,6 +2355,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   w.activeSubst = &subst;
   if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
+  impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(copy);
   record->state.store(2, std::memory_order_release);
   record->state.notify_all();
@@ -3651,7 +3662,7 @@ void GlobalScope::indexGraftedBody(FunctionDecl* f)
     return;
   auto outOfLine = impl->outOfLineScope.find(f);
   Scope* scope = outOfLine != impl->outOfLineScope.end() ? outOfLine->second : impl->lexicalScopeOf(f);
-  impl->indexLocalTypes(f->body, scope, f);
+  impl->indexFunctionLocalTypes(f, scope);
   std::lock_guard lock(impl->deferredMutex);
   impl->localTypesOfOutOfLine.erase(f); // (their parent is the class's scope already)
 }

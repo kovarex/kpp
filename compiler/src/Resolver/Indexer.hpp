@@ -52,6 +52,11 @@
   // around the lambda, whose statements do not reach into it.
   void collectLambdaBodyAliases(Decl* context, uint32_t at, LocalStack& out);
 
+  // Those visible at token `at` in the body of a lambda in f's constructor initializers (`Built() : value([] { struct Box
+  // {...}; Box box; ... }()) {}`): the declarations before it there, which the body of f does not hold. Nothing for an `at`
+  // anywhere else.
+  void collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element = 0);
+
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).
   void pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals);
@@ -110,4 +115,11 @@
 
   // The scope of a class or enum defined in a function body, its members indexed in it.
   Scope* indexLocalType(Decl* d, Scope* scope);
+  // The local classes and enumerations of the lambdas written outside any function in e (LambdaExpr::ownFunction). e an
+  // instantiation's copy (of a class template's member default, a variable template's initializer) under instance: their
+  // functions are that instantiation's own (ATTR_InstanceCopy), whose arguments their classes have (instanceSubstOf).
+  void indexLambdaBodies(Expr* e, Scope* scope, const Subst* instance = nullptr);
+  // f's local classes and enumerations: its body's (indexLocalTypes), its constructor initializers' lambdas', which are
+  // f's too, and those of the lambdas in its default arguments, each its own function's.
+  void indexFunctionLocalTypes(FunctionDecl* f, Scope* scope);
 

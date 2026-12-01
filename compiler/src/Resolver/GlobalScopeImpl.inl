@@ -593,8 +593,7 @@
     copier.keepClosures = keepClosures;
     FunctionDecl* copy = copier.function(f);
     copy->instanceMark = instanceMarkOf(subst);
-    if (copy->body)
-      indexLocalTypes(copy->body, scope, copy);
+    indexFunctionLocalTypes(copy, scope);
     return copy;
   }
 

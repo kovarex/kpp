@@ -1,0 +1,380 @@
+// spec: a class, an enumeration or an alias declared in a lambda's body is the body's own and hides the program's of that name, as one declared in a function's body does: in a lambda written in a function (a function template's too, two in one function, in a condition of an if, for, while, do or switch, a range-for's range and an assert) and in a constructor's initializer list (a class template's, a lambda inside naming it), and in one written outside any function (a global's initializer, a static member's, a data member's default, a default argument, and a class template's member default, static member and member function's default argument and a function template's default argument, each instance with its own): a local of it, its size and alignment, its members' defaults and functions, braces and a temporary of it, a Vector of it, an enumerator, and a lambda inside naming it; clang and g++ print the same
+// found beside language/lambda_outside_a_function_has_locals_of_its_own: such a class was the program's class of its name to the code generator, silently (`Box box;` in a lambda in a function laid out as the program's Box of three i64, its `a` 1 where the local Box's default 7 is written; `sizeof(Box)` in a global's lambda 24 where it is 1; a `while` whose condition's lambda tests the local Box's `a`, 0, looped for ever on the program's Box's 1), or not declared ("Box is only declared" in a data member's default and a default argument, "'Mode::Done' is not declared" in a global's lambda), and `std::Vector<Box>` of a lambda in a function was "no constructor of std::Vector takes (std::Vector<Box>)"
+struct Box
+{
+  i64 a = 1;
+  i64 b = 2;
+  i64 c = 3;
+};
+
+enum class Mode : i64
+{
+  Off,
+  On
+};
+
+using Cell = i64;
+
+usize classInFunction()
+{
+  auto f = []
+  {
+    struct Box
+    {
+      i8 a = 7;
+
+      i32 twice() const { return this.a * 2; }
+    };
+    Box box;
+    Box other{9};
+    return sizeof(Box) * 10000 + sizeof(box) * 1000 + alignof(Box) * 100 + usize(box.a) * 10 + usize(other.a) +
+           usize(box.twice()) * 100000;
+  };
+  return f();
+}
+
+usize vectorInFunction()
+{
+  auto f = []
+  {
+    struct Box
+    {
+      i8 a = 7;
+    };
+    std::Vector<Box> boxes(2);
+    return boxes.size() * 10 + usize(boxes[1].a);
+  };
+  return f();
+}
+
+usize enumInFunction()
+{
+  auto f = []
+  {
+    enum class Mode : u8
+    {
+      Idle,
+      Busy,
+      Done
+    };
+    Mode mode = Mode::Done;
+    std::Vector<Mode> modes(2);
+    return sizeof(mode) * 100 + usize(u8(mode)) * 10 + sizeof(modes[0]);
+  };
+  return f();
+}
+
+usize aliasInFunction()
+{
+  auto f = []
+  {
+    using Cell = i8;
+    Cell cells[3];
+    std::Vector<Cell> more(4);
+    return sizeof(cells) * 10 + sizeof(more[0]);
+  };
+  return f();
+}
+
+usize nestedInFunction()
+{
+  auto f = []
+  {
+    struct Box
+    {
+      i8 a = 7;
+    };
+    auto g = []
+    {
+      Box box;
+      return sizeof(box) * 10 + usize(box.a);
+    };
+    return g();
+  };
+  return f();
+}
+
+template <typename T>
+usize inFunctionTemplate()
+{
+  auto f = []
+  {
+    struct Box
+    {
+      T a = T(7);
+    };
+    Box box;
+    return sizeof(box) * 10 + usize(box.a);
+  };
+  return f();
+}
+
+auto direct = []
+{
+  struct Box
+  {
+    i8 a = 7;
+  };
+  Box box;
+  return sizeof(Box) * 100 + sizeof(box) * 10 + alignof(Box);
+};
+
+auto ofTemporary = []
+{
+  struct Box
+  {
+    i8 a = 7;
+  };
+  return sizeof(Box{}) + usize(Box{}.a) * 10;
+};
+
+auto ofNested = []
+{
+  struct Box
+  {
+    i8 a = 7;
+  };
+  auto inner = [] { return sizeof(Box); };
+  return inner();
+};
+
+auto asTemplateArgument = []
+{
+  struct Box
+  {
+    i8 a = 7;
+  };
+  std::Vector<Box> boxes(2);
+  return boxes.size() * 10 + usize(boxes[1].a);
+};
+
+auto ofEnum = []
+{
+  enum class Mode : u8
+  {
+    Idle,
+    Busy,
+    Done
+  };
+  Mode mode = Mode::Done;
+  return sizeof(mode) * 100 + usize(u8(mode)) * 10 + sizeof(Mode);
+};
+
+std::Function<usize()> typed = []() -> usize
+{
+  struct Box
+  {
+    i8 a = 7;
+  };
+  return sizeof(Box);
+};
+
+class Holder
+{
+public:
+  static usize viaStatic() { return This::measure(); }
+
+  std::Function<usize()> member = []
+  {
+    struct Box
+    {
+      i16 a = 7;
+    };
+    Box box;
+    return sizeof(box) * 10 + usize(box.a);
+  };
+
+private:
+  static std::Function<usize()> measure = []
+  {
+    struct Box
+    {
+      i32 a;
+    };
+    return sizeof(Box) * 10 + usize(Box{7}.a);
+  };
+};
+
+usize measured(std::Function<usize()> f = []
+               {
+                 struct Box
+                 {
+                   i8 a = 7;
+                 };
+                 return sizeof(Box) * 10 + usize(Box{}.a);
+               })
+{
+  return f();
+}
+
+usize twoInOneFunction()
+{
+  auto f = []
+  {
+    struct Box
+    {
+      i8 a = 7;
+    };
+    Box box;
+    return sizeof(box) * 10 + usize(box.a);
+  };
+  auto g = []
+  {
+    struct Box
+    {
+      i32 a = 9;
+    };
+    Box box;
+    return sizeof(box) * 10 + usize(box.a);
+  };
+  return f() * 1000 + g();
+}
+
+usize inConditions(i32 n)
+{
+  usize total = 0;
+  if (auto f = [] { struct Box { i8 a = 1; }; Box box; return sizeof(box) + usize(box.a); }; n > 0)
+    total += f();
+  if ([] { struct Box { i8 a = 0; }; Box box; return box.a == 0; }())
+    total += 1000000;
+  for (usize i = [] { struct Box { i16 a = 2; }; Box box; return sizeof(box) + usize(box.a); }(); i < 5; ++i)
+    total += 10;
+  while ([] { struct Box { i8 a = 0; }; Box box; return box.a != 0; }())
+    total += 1000;
+  do
+    total += 10000000;
+  while ([] { struct Box { i8 a = 0; }; Box box; return box.a != 0; }());
+  switch ([] { struct Box { i32 a = 3; }; Box box; return box.a; }())
+  {
+    case 3:
+      total += 100;
+    default:
+      total += 7000;
+  }
+  for (i32 v : []
+       {
+         struct Box
+         {
+           i32 a = 5;
+         };
+         std::Vector<Box> boxes(2);
+         std::Vector<i32> out;
+         for (Box b : boxes)
+           out.push_back(b.a);
+         return out;
+       }())
+    total += usize(v) * 10000;
+  return total;
+}
+
+usize asserted()
+{
+  assert([] { struct Box { i8 a = 7; }; return Box{}.a == 7; }(), "the local Box");
+  usize total = 0;
+  do
+    total += [] { struct Box { i16 a = 6; }; Box box; return sizeof(box) * 10 + usize(box.a); }();
+  while (total < 20);
+  return total;
+}
+
+template <typename T>
+class Keeper
+{
+public:
+  std::Function<usize()> member = []
+  {
+    struct Box
+    {
+      T a = T(7);
+    };
+    Box box;
+    return sizeof(box) * 10 + usize(box.a);
+  };
+
+  static std::Function<usize()> shared = []
+  {
+    struct Box
+    {
+      T a;
+    };
+    return sizeof(Box) * 10 + usize(Box{T(8)}.a);
+  };
+
+  usize measure(std::Function<usize()> f = []
+                {
+                  struct Box
+                  {
+                    T a = T(5);
+                  };
+                  return sizeof(Box) * 10 + usize(Box{}.a);
+                }) const
+  {
+    return f();
+  }
+};
+
+template <typename T>
+usize defaulted(std::Function<usize()> f = []
+                {
+                  struct Box
+                  {
+                    T a = T(3);
+                  };
+                  Box box;
+                  return sizeof(box) * 10 + usize(box.a);
+                })
+{
+  return f();
+}
+
+class Built
+{
+public:
+  Built()
+    : value([] { struct Box { i16 a = 4; }; Box box; return sizeof(box) * 10 + usize(box.a); }())
+  {
+  }
+
+  usize value = 0;
+};
+
+template <typename T>
+class Made
+{
+public:
+  Made()
+    : value([]
+            {
+              struct Box
+              {
+                T a = T(4);
+              };
+              auto inner = [] { Box box; return sizeof(box) * 10 + usize(box.a); };
+              return inner();
+            }())
+  {
+  }
+
+  usize value = 0;
+};
+
+int main()
+{
+  std::println(classInFunction(), " ", vectorInFunction(), " ", enumInFunction(), " ", aliasInFunction(), " ", nestedInFunction(),
+               " ", inFunctionTemplate<i16>());
+  std::println(twoInOneFunction(), " ", inConditions(1), " ", asserted());
+  std::println(direct(), " ", ofTemporary(), " ", ofNested(), " ", asTemplateArgument(), " ", ofEnum(), " ", typed());
+  Holder holder;
+  Box box;
+  std::println(holder.member(), " ", Holder::viaStatic(), " ", measured(), " ", sizeof(Box), " ", box.c, " ", sizeof(Mode), " ",
+               u8(Mode::On), " ", sizeof(Cell));
+  Keeper<i16> small;
+  Keeper<i64> big;
+  std::println(small.member(), " ", big.member(), " ", small.measure(), " ", big.measure(), " ", Keeper<i16>::shared(), " ",
+               Keeper<i64>::shared(), " ", defaulted<i16>(), " ", defaulted<i64>());
+  Built built;
+  Made<i16> made16;
+  Made<i64> made64;
+  std::println(built.value, " ", made16.value, " ", made64.value);
+  return 0;
+}

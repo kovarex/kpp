@@ -2755,10 +2755,15 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
   // railWithDirection;` with `using RailWithDirection = ...;` before the class): the aliases,
   // classes and enums the bodies declare before it, outermost first.
   uint32_t element = elementMarkAround(d);
+  // (Or in a lambda of a constructor's initializers, whose declarations are the constructor's.)
   for (size_t i = chain.size(); i-- > 1;)
     if (chain[i]->kind == NodeKind::FunctionDecl)
+    {
       if (Stmt* body = static_cast<FunctionDecl*>(chain[i])->body; body && body->token < d->token)
         collectVisibleLocalAliases(body, d->token, out.params, 0, element);
+      else
+        collectInitializerLambdaAliases(static_cast<FunctionDecl*>(chain[i]), d->token, out.params, element);
+    }
 }
 
 auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*/) -> const Ty*

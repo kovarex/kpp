@@ -3687,7 +3687,9 @@ namespace
         else
         {
           bool outer = inDefaultArgument;
+          Restore<ParamDecl*> defaultOfRestore(defaultArgumentOf);
           inDefaultArgument = true; // (`caller.line()` in it: the call site's line)
+          defaultArgumentOf = p;
           p->defaultValue = parseAssignment();
           inDefaultArgument = outer;
         }
@@ -3730,6 +3732,18 @@ namespace
         split = split || (defaulted && !param->defaultValue && !param->isPack) || (param->defaultValue && d.name.parts.size() > 1);
         defaulted = defaulted || param->defaultValue;
       }
+      // And so do the functions of the lambdas in their default arguments (LambdaExpr::ownFunction): the classes such a
+      // lambda's body declares see those template parameters, and an instance's copy of the function has its own copies of
+      // them, its arguments theirs (`struct Box { T a; };` in `template <typename T> usize f(std::Function<usize()> g = [] {
+      // ... })`, or in a default argument of a class template's member function).
+      if (!defaultArgumentFunctions.empty())
+        std::erase_if(defaultArgumentFunctions, [&](const std::pair<ParamDecl*, FunctionDecl*>& entry)
+        {
+          if (std::find(d.params.begin(), d.params.end(), entry.first) == d.params.end())
+            return false;
+          entry.second->parent = f;
+          return true;
+        });
       if (split)
         out.splitDefaults.push_back(f);
       f->flags |= flags | d.flags;
@@ -9059,6 +9073,8 @@ namespace
             c.decl->parent = own;
         l->ownFunction = own;
         currentParent = own;
+        if (defaultArgumentOf)
+          defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
       }
       l->body = parseBlock();
       if (own)
@@ -9186,6 +9202,10 @@ namespace
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwTestSuite, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
+    ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
+    // The functions of the lambdas outside any function in default arguments (LambdaExpr::ownFunction), each with its
+    // parameter, until finishFunction makes that parameter's function their parent.
+    std::vector<std::pair<ParamDecl*, FunctionDecl*>> defaultArgumentFunctions;
     std::unordered_set<uint32_t> testBodies; // The '{' of the bodies spliceAround wrote around (a test's).
     ParsedFile::TestSuite* currentSuite = nullptr; // The suite being parsed (design.md 8.7).
     // The test-related declarations parsed so far in this file, by name (testSuffix): a count of their own, so that a test added,

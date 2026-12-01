@@ -318,13 +318,13 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
         std::lock_guard lock(deferredMutex);
         deferredFunctions.push_back({f, scope});
       }
-      if (f->body)
-        indexLocalTypes(f->body, scope, f);
+      indexFunctionLocalTypes(f, scope);
       break;
     }
     case NodeKind::VariableDecl:
     {
       auto* v = static_cast<VariableDecl*>(d);
+      indexLambdaBodies(v->init, scope);
       if (v->name.parts.size() == 1)
       {
         uint32_t symbol = simpleName(v->name);
@@ -406,6 +406,39 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
   }
 }
 
+auto GlobalScope::Impl::indexLambdaBodies(Expr* e, Scope* scope, const Subst* instance) -> void
+{
+  // A lambda written outside any function (a global's or a member's initializer, a default argument): the classes and
+  // enumerations of its body, as a function's body has them indexed (the function its declarations belong to,
+  // LambdaExpr::ownFunction). Until 2026-12-01 none was: a class its body declared was only declared to every use, or
+  // the program's class of its name where there was one.
+  forEachLambda(e, [&](LambdaExpr* l)
+  {
+    if (!l->ownFunction || !l->body)
+      return;
+    auto* own = static_cast<FunctionDecl*>(l->ownFunction);
+    if (instance && !instance->empty())
+    {
+      own->attributes |= ATTR_InstanceCopy; // (`struct Box { T a = T(7); };` in Holder<T>'s member default: Holder<i16>'s T)
+      recordInstanceSubst(own, *instance);
+    }
+    indexLocalTypes(l->body, scope, own);
+  });
+}
+
+auto GlobalScope::Impl::indexFunctionLocalTypes(FunctionDecl* f, Scope* scope) -> void
+{
+  if (f->body)
+    indexLocalTypes(f->body, scope, f);
+  // (a constructor initializer's lambda is the constructor's, as one in its body is: parser.cpp's ctorInits)
+  for (const FunctionDecl::CtorInit& init : f->ctorInits)
+    for (Expr* a : init.args)
+      forEachLambda(a, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
+  for (Decl* p : f->params)
+    if (p->kind == NodeKind::ParamDecl)
+      indexLambdaBodies(static_cast<ParamDecl*>(p)->defaultValue, scope);
+}
+
 auto GlobalScope::Impl::localUsingTarget(UsingNameDecl* u, Scope* scope, const LocalStack* locals) -> Decl*
 {
   Lookup l = lookupQualified(u->name, scope, locals, 0);
@@ -440,6 +473,19 @@ auto GlobalScope::Impl::collectLambdaBodyAliases(Decl* context, uint32_t at, Loc
   LambdaExpr* l = static_cast<ClassDecl*>(context)->lambda;
   if (l && l->body && l->body->token < at)
     collectVisibleLocalAliases(l->body, at, out);
+}
+
+auto GlobalScope::Impl::collectInitializerLambdaAliases(FunctionDecl* f, uint32_t at, LocalStack& out, uint32_t element) -> void
+{
+  if (!f || f->ctorInits.empty() || (f->body && f->body->token <= at))
+    return;
+  for (const FunctionDecl::CtorInit& init : f->ctorInits)
+    for (Expr* a : init.args)
+      forEachLambda(a, [&](LambdaExpr* l)
+      {
+        if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+          collectVisibleLocalAliases(l->body, at, out, 0, element);
+      });
 }
 
 auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, LocalStack& locals) -> void
@@ -498,6 +544,33 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     return found;
   };
   auto inner = [&](Stmt* st) { collectVisibleLocalAliases(st, at, out, depth + 1, element); };
+  // The body of a lambda in the statement's own expressions (an initializer, an argument, a condition) that `at` is in:
+  // what it declares before `at` is seen there too, after what is declared around the lambda, as a function's body
+  // declares it (its classes indexed with the body: indexLocalTypes). Until 2026-12-01 none was, so `Box box;` in a
+  // lambda whose body declares `struct Box` was of the program's Box, which the lookup found instead, silently: its
+  // layout, its members and their default initializers (a lambda's aliases had the walk's own, convertType).
+  auto lambdaBodies = [&](Node* e)
+  {
+    if (e && e->kind == NodeKind::VariableDecl)
+      e = static_cast<VariableDecl*>(e)->init; // (a condition's declaration: `if (auto f = [] {...}; ...)`)
+    bool found = false;
+    forEachLambda(e, [&](LambdaExpr* l)
+    {
+      if (l->body && l->body->kind == NodeKind::BlockStmt && l->body->token <= at && at <= static_cast<BlockStmt*>(l->body)->endToken)
+      {
+        inner(l->body);
+        found = true;
+      }
+    });
+    return found;
+  };
+  auto declaredLambdaBodies = [&](Stmt* st)
+  {
+    if (st && st->kind == NodeKind::DeclStmt)
+      for (Decl* d : static_cast<DeclStmt*>(st)->decls)
+        if (d->kind == NodeKind::VariableDecl)
+          lambdaBodies(static_cast<VariableDecl*>(d)->init);
+  };
   switch (s->kind)
   {
     case NodeKind::BlockStmt:
@@ -517,14 +590,38 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* i = static_cast<IfStmt*>(s);
       declared(i->init);
-      inner(enclosing({i->then, i->else_}));
+      if (Stmt* branch = enclosing({i->then, i->else_}))
+        inner(branch);
+      else
+      {
+        declaredLambdaBodies(i->init);
+        lambdaBodies(i->cond);
+      }
       break;
     }
     case NodeKind::ForStmt:
-      declared(static_cast<ForStmt*>(s)->init);
-      inner(static_cast<ForStmt*>(s)->body);
+    {
+      auto* f = static_cast<ForStmt*>(s);
+      declared(f->init);
+      if (f->body && f->body->token <= at)
+        inner(f->body);
+      else
+      {
+        declaredLambdaBodies(f->init);
+        lambdaBodies(f->cond);
+        lambdaBodies(f->step);
+      }
       break;
-    case NodeKind::RangeForStmt: inner(static_cast<RangeForStmt*>(s)->body); break;
+    }
+    case NodeKind::RangeForStmt:
+    {
+      auto* f = static_cast<RangeForStmt*>(s);
+      if (f->body && f->body->token <= at)
+        inner(f->body);
+      else
+        lambdaBodies(f->range);
+      break;
+    }
     case NodeKind::ForConstexprStmt:
     {
       // In one element's copy of the body: that copy (the one holding a declaration of the element's mark, a nested loop's
@@ -549,12 +646,29 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       inner(body);
       break;
     }
-    case NodeKind::WhileStmt: inner(static_cast<WhileStmt*>(s)->body); break;
-    case NodeKind::DoStmt: inner(static_cast<DoStmt*>(s)->body); break;
-    case NodeKind::SwitchStmt:
-      declared(static_cast<SwitchStmt*>(s)->init);
-      inner(static_cast<SwitchStmt*>(s)->body);
+    case NodeKind::WhileStmt:
+      if (Stmt* body = static_cast<WhileStmt*>(s)->body; body && body->token <= at)
+        inner(body);
+      else
+        lambdaBodies(static_cast<WhileStmt*>(s)->cond);
       break;
+    case NodeKind::DoStmt:
+      if (!lambdaBodies(static_cast<DoStmt*>(s)->cond)) // (the condition after the body; a call's token is its `(`)
+        inner(static_cast<DoStmt*>(s)->body);
+      break;
+    case NodeKind::SwitchStmt:
+    {
+      auto* w = static_cast<SwitchStmt*>(s);
+      declared(w->init);
+      if (w->body && w->body->token <= at)
+        inner(w->body);
+      else
+      {
+        declaredLambdaBodies(w->init);
+        lambdaBodies(w->cond);
+      }
+      break;
+    }
     case NodeKind::TryStmt:
     {
       auto* t = static_cast<TryStmt*>(s);
@@ -565,6 +679,10 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       inner(found);
       break;
     }
+    case NodeKind::DeclStmt: declaredLambdaBodies(s); break;
+    case NodeKind::ExprStmt: lambdaBodies(static_cast<ExprStmt*>(s)->expr); break;
+    case NodeKind::ReturnStmt: lambdaBodies(static_cast<ReturnStmt*>(s)->value); break;
+    case NodeKind::AssertStmt: lambdaBodies(static_cast<AssertStmt*>(s)->cond); break;
     default:
       break;
   }
@@ -578,6 +696,15 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
   if (!forward)
     forward = &declaredAhead;
   auto indexLocalTypes = [&](Stmt* inner, Scope* sc, FunctionDecl* fn) { this->indexLocalTypes(inner, sc, fn, forward); };
+  // The lambdas of a statement's own expressions (a condition, a loop's step and range): their bodies' classes and enums
+  // are the function's too. Until 2026-12-01 only those of a declaration's initializer, an expression statement and a
+  // return were indexed, so a class declared in a lambda called in a `while` condition was the program's of its name.
+  auto lambdasOf = [&](Node* e)
+  {
+    if (e && e->kind == NodeKind::VariableDecl)
+      e = static_cast<VariableDecl*>(e)->init; // (a condition's declaration)
+    forEachLambda(e, [&](LambdaExpr* l) { indexLocalTypes(l->body, scope, f); });
+  };
   switch (s->kind)
   {
     case NodeKind::BlockStmt:
@@ -618,20 +745,34 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
     {
       auto* i = static_cast<IfStmt*>(s);
       indexLocalTypes(i->init, scope, f);
+      lambdasOf(i->cond);
       indexLocalTypes(i->then, scope, f);
       indexLocalTypes(i->else_, scope, f);
       break;
     }
+    case NodeKind::AssertStmt: lambdasOf(static_cast<AssertStmt*>(s)->cond); break;
     case NodeKind::ForStmt:
       indexLocalTypes(static_cast<ForStmt*>(s)->init, scope, f);
+      lambdasOf(static_cast<ForStmt*>(s)->cond);
+      lambdasOf(static_cast<ForStmt*>(s)->step);
       indexLocalTypes(static_cast<ForStmt*>(s)->body, scope, f);
       break;
-    case NodeKind::RangeForStmt: indexLocalTypes(static_cast<RangeForStmt*>(s)->body, scope, f); break;
+    case NodeKind::RangeForStmt:
+      lambdasOf(static_cast<RangeForStmt*>(s)->range);
+      indexLocalTypes(static_cast<RangeForStmt*>(s)->body, scope, f);
+      break;
     case NodeKind::ForConstexprStmt: indexLocalTypes(static_cast<ForConstexprStmt*>(s)->body, scope, f); break;
-    case NodeKind::WhileStmt: indexLocalTypes(static_cast<WhileStmt*>(s)->body, scope, f); break;
-    case NodeKind::DoStmt: indexLocalTypes(static_cast<DoStmt*>(s)->body, scope, f); break;
+    case NodeKind::WhileStmt:
+      lambdasOf(static_cast<WhileStmt*>(s)->cond);
+      indexLocalTypes(static_cast<WhileStmt*>(s)->body, scope, f);
+      break;
+    case NodeKind::DoStmt:
+      indexLocalTypes(static_cast<DoStmt*>(s)->body, scope, f);
+      lambdasOf(static_cast<DoStmt*>(s)->cond);
+      break;
     case NodeKind::SwitchStmt:
       indexLocalTypes(static_cast<SwitchStmt*>(s)->init, scope, f);
+      lambdasOf(static_cast<SwitchStmt*>(s)->cond);
       indexLocalTypes(static_cast<SwitchStmt*>(s)->body, scope, f);
       break;
     case NodeKind::TryStmt:

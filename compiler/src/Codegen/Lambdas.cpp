@@ -852,12 +852,17 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     Decl* savedInitializer;
   } contextRestore{lambdaContext, initializerOf, lambdaContext, initializerOf};
   // One written in a function, its body or its constructor's initializer list (whose declarations
-  // the closure's context reaches); one in a member's initializer is typed as before, from the
-  // initializer being emitted.
-  if (l->closure && l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)
+  // the closure's context reaches), and one written outside any function, whose body is a function
+  // of its own (LambdaExpr::ownFunction): a class its body declares is the class a name there finds,
+  // its constants folded there too, not in the initializer of the global or member being emitted
+  // (`sizeof(Box)`: until 2026-12-01 the program's Box).
+  Restore<Decl*> constContextRestore(constContext);
+  if (l->closure && (l->ownFunction || (l->closure->parent && l->closure->parent->kind == NodeKind::FunctionDecl)))
   {
     lambdaContext = l->closure;
     initializerOf = nullptr;
+    if (l->ownFunction)
+      constContext = nullptr;
   }
   resetFunctionState();
   if (args)

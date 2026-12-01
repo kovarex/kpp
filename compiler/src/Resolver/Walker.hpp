@@ -1771,6 +1771,7 @@
       w.activeSubst = &s;
     if (Decl* cls = enclosingClassDecl(w.scope))
       w.thisType = types.pointer(s.empty() ? selfType(cls) : substitute(selfType(cls), s));
+    indexLambdaBodies(copy, scope, &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     w.walkExpr(copy);
     record->state.store(2, std::memory_order_release);
     record->state.notify_all();
