@@ -4647,10 +4647,28 @@ constructor overload resolution chooses is private or protected, isCopyAssignabl
 and Trivially forms where the operator= is (assignableFromSelf itself, which the evaluator and triviallyCopyable ask,
 still takes the class's own whatever its access). Until then none of it was checked: `a = b` of a private operator=
 compiled, and isAssignable, isCopyAssignable and isConstructible of such a class were true, an if constexpr on them
-taking the branch C++ does not (silent wrong answers). Not checked yet: an object's operator[] and operator(), a
-conversion operator or converting constructor an implicit conversion calls, and a comparison C++ rewrites (`a != b` as
-`!(a == b)`). Specs classes/private_operator_or_constructor_satisfies_no_trait,
+taking the branch C++ does not (silent wrong answers). Specs classes/private_operator_or_constructor_satisfies_no_trait,
 classes/private_operator_called_outside_its_class_is_error.
+
+**An object's operator[] and operator(), conversions, using-declarations between (2026-12-01).** A subscript or a
+call of an object of a class (`box[1]`, `box(2)`) names the operator[] or operator() its walk chose, recorded on the
+node (IndexExpr::callee, CallExpr::callOperator; a requirement's probe keeps it aside, as an operator's), its access
+checked as an operator's ([over.sub], [over.call]): an error in plain code, in a template's instance too, an unmet
+requirement, and in a requirement the base it is reached through must be accessible as for a named member (an
+operator's function too, the probe's included). std::isInvocable is false where the chosen operator() is private or
+protected or reached through a base that is not public, isConvertible where the conversion's function, a converting
+constructor or a conversion operator, is private or protected ([meta.rel] 5). A using-declaration in a class between
+the naming class and the member's (`class C : public M`, M's `public: using B::get;` of B's protected get) makes the
+member public in that class, and so named through it, where only the naming class's own was seen (`c.get()` was "B::get
+is protected", valid C++ an error), and a using-declaration of an operator (`public: using Base::operator[];`) is seen,
+where none was (the name part of an operator has no symbol of its own: functionSymbol); reachesMember follows the path to
+such a class as to the member's. Until then a private operator[] or operator() was called from anywhere, and a concept
+requiring `t[0]` or `t(0)` of one, isInvocable and isConvertible of a private one were true, an if constexpr or a
+constrained overload on them taking what C++ does not take (the template subscripting Box's private operator[]; silent
+wrong answers). Not checked yet: a conversion operator or converting constructor an implicit conversion calls in plain
+code (`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites (`a != b` as `!(a == b)`). Specs
+classes/private_subscript_call_or_conversion_satisfies_no_trait,
+classes/private_subscript_or_call_operator_used_outside_its_class_is_error.
 
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 

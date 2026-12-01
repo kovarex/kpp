@@ -1286,6 +1286,20 @@
       e->calleeMember = call == OperatorCall::Function && member;
     }
 
+    // Records the operator[] a subscript, or the operator() a call of an object, chose (IndexExpr::callee,
+    // CallExpr::callOperator), as recordOperatorCall records an operator's function: a probe of shared nodes keeps it in
+    // probedOperatorCalls instead, for its access. Null: none chosen (ambiguous, or left to the instances).
+    void recordObjectOperator(Expr* e, FunctionDecl*& slot, FunctionDecl* f)
+    {
+      if (probesSharedNodes())
+      {
+        if (probedOperatorCalls && f)
+          (*probedOperatorCalls)[e] = {f, true};
+        return;
+      }
+      slot = f;
+    }
+
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
     // `o.*p`, `q->*p` of a pointer to a member: the member, an lvalue. A member function's only as a call's callee.

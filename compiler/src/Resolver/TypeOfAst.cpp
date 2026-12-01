@@ -1093,7 +1093,27 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         return constructibleFromSelf(types.qualified(t, types.stripRef(from)->isConst, false), !lvalue, TraitForm::Plain);
       }
     }
-    return conversionRank(from, to) < NotViable;
+    int rank = conversionRank(from, to);
+    if (rank != 4)
+      return rank < NotViable;
+    // A user-defined conversion: the converting constructor or conversion operator it calls must be public, std::is_convertible
+    // checking access as if from a context unrelated to both types ([meta.rel] 5). Until 2026-12-01 a private or protected one
+    // converted, silently: isConvertible<i32, Q> of a private `implicit Q(i32)`, isConvertible<P, i32> of a private
+    // `implicit operator i32()`.
+    auto outside = [](const FunctionDecl* f) { return f->access != Access::Private && f->access != Access::Protected; };
+    if (const Ty* t = types.unqualified(types.stripRef(to)); t->kind == TyKind::Class && !t->isBraceList())
+    {
+      bool ambiguous = false;
+      if (FunctionDecl* c = chooseConstructor(t, {from}, nullptr, nullptr, true, &ambiguous); c && !neverConversion(c))
+        return outside(c);
+    }
+    if (types.unqualified(types.stripRef(from))->kind == TyKind::Class)
+    {
+      bool ambiguous = false;
+      if (FunctionDecl* op = chooseConversion(conversionObject(from), to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous))
+        return outside(op);
+    }
+    return true;
   }
   // The traits that need a class's members, answered as C++'s intrinsics answer them; nullopt
   // where that cannot be decided here (unknown or dependent types, a class without definition).
@@ -3085,6 +3105,11 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     bool ambiguous = false;
     FunctionDecl* chosen = chooseAmong(candidates, args, s.pairs.empty() ? nullptr : &s, f, ambiguous);
     if (!chosen || ambiguous)
+      return false;
+    // A private or protected one is no call from outside the class, where the trait asks ([meta.rel] 5), nor one of a base
+    // that is not public: until 2026-12-01 isInvocable<Box, i32> of a private operator() was true. (A base's made public by
+    // a using-declaration, in the class or a class between them, is public: accessOf and reachesMember say so.)
+    if (!accessOf(chosen, nullptr, {}, classScopeOf(c), nullptr).allowed || !reachesMember(c, chosen, nullptr, {}))
       return false;
     if (result)
     {

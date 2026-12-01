@@ -1,0 +1,39 @@
+// spec: an object's operator[] and operator() are accessible as named members are ([over.sub], [over.call], [class.access] 4): a private one subscripted or called outside its class and its friends is an error, as in C++, in plain code, through a pointer (`(*p)(3)`) and in a template's instance, and so is a base's protected one outside the classes derived from it
+// found checking kpp's type traits against clang's and g++'s (2026-12-01): neither operator's access was checked, so `b[1]` and `b(2)` of private ones compiled (classes/private_subscript_call_or_conversion_satisfies_no_trait)
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:27: error: Box::operator() is private, named in the function first
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:27: error: Box::operator[] is private, named in the function first
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:33: error: Box::operator[] is private, named in the function main
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:34: error: Box::operator() is private, named in the function main
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:36: error: Box::operator() is private, named in the function main
+// error: private_subscript_or_call_operator_used_outside_its_class_is_error.kpp:37: error: Base::operator[] is protected, named in the function main
+class Box
+{
+private:
+  i32 operator[](i32 i) const { return i; }
+  i32 operator()(i32 i) const { return i; }
+};
+
+class Base
+{
+protected:
+  i32 operator[](i32 i) const { return i; }
+};
+
+class Derived : public Base
+{
+};
+
+template <typename T>
+i32 first(const T& t) { return t[0] + t(0); }
+
+int main()
+{
+  Box b;
+  Derived d;
+  i32 x = b[1];
+  i32 y = b(2);
+  Box* p = &b;
+  i32 z = (*p)(3);
+  i32 w = d[4];
+  return x + y + z + w + first(b);
+}

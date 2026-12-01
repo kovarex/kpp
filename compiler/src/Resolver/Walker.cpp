@@ -9988,6 +9988,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       {
         if (!ambiguous)
           checkConstObjectCall(f, t, c->token);
+        if (c)
+          recordObjectOperator(c, c->callOperator, ambiguous ? nullptr : f);
         // A closure base's call operator (`using Ts::operator()...;`, the overload-set idiom): the
         // lambda's call, as on the closure itself. Two that take the arguments alike (`[](int)
         // {...}` twice) are an ambiguous call, as in C++, never the first one's.
@@ -14774,6 +14776,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           if (FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, objectOperand(i->base, b), ambiguous))
           {
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
+            recordObjectOperator(i, i->callee, ambiguous ? nullptr : f);
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));
           }
         }

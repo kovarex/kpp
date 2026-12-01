@@ -91,6 +91,18 @@
   bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
                            const ProbedOperatorCalls* probed = nullptr);
 
+  // The symbol a using-declaration names member by: its name's, an operator's by functionSymbol (its name part has none);
+  // none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with the base's access.
+  uint32_t usingSymbol(Decl* member) const;
+  // The using-declarations of a member named symbol (usingSymbol) in the class naming it and in each
+  // class between that one and owner, the member's class, with the class declaring each: `class C : public M` naming B's
+  // operator[], M's `public: using B::operator[];`. The bases' own accesses on the way are not followed.
+  void usingsOnPath(Scope* naming, Scope* owner, uint32_t symbol, std::vector<std::pair<UsingNameDecl*, Scope*>>& out);
+  // Whether member, named through an object of class object, is reached through bases accessible from the code of fn in the
+  // classes of context ([class.access.base] 5, 6): a member of the object's class itself, or of a base on an accessible
+  // path (baseAccessibleAt), or one a class on such a path makes its own public member by a using-declaration (`class C :
+  // public M`, M's `public: using B::get;`; C's own as well). Not known: reached.
+  bool reachesMember(const Ty* object, Decl* member, FunctionDecl* fn, const std::vector<Scope*>& context);
   // Whether base, a base class of derived, is accessible from the code of fn in the classes of context ([class.access.base]
   // 4): through a public path; else from a member or friend of derived, of a class between them or of a class deriving from
   // one of them, taken as accessible without following the accesses along the path (4.2 to 4.4 would). Not known (an
@@ -102,7 +114,8 @@
   // base is accessible (baseAccessibleAt), C++ checking it where the requirement is written ([class.access.base] 4 to 6,
   // [conv.ptr] 3, [dcl.init.ref] 5): an argument given to a parameter of the base's class, the right side of a class's
   // assignment, the object an operator or member of a base is called on or named through.
-  bool convertsOnlyToAccessibleBases(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // An operator's function a requirement's probe chose under an instance's arguments is in probed (usedAt).
+  bool convertsOnlyToAccessibleBases(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const ProbedOperatorCalls* probed = nullptr);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its

@@ -20,8 +20,13 @@ struct CallExpr : Expr
   // the type checker; at most 8, which is all code generation supports).
   const Ty* templateArgs[8] = {};
   uint8_t templateArgCount = 0;
+  // A call of an object of a class (`box(2)`): the operator() its walk chose, as an operator's callee is recorded, for
+  // its access (an instance's copy has its own walk's).
+  FunctionDecl* callOperator = nullptr;
 };
-struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; }; // indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first.
+// indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first. callee: the class's operator[] the walk
+// chose (`box[1]`), as an operator's is recorded, for its access.
+struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; FunctionDecl* callee = nullptr; };
 // dynamicMember: `object.[m]`, the member a reflection descriptor names (design.md 8.3); member is then empty.
 // objectQualifiers: what the walk that typed it added to the member's type from its object's (1 const, 2 volatile), which
 // decltype of it leaves out: an unparenthesized member access is the member's declared type ([dcl.type.decltype] 1.3).

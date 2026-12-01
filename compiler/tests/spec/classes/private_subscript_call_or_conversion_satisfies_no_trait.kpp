@@ -1,0 +1,129 @@
+// spec: an object's operator[] and operator(), and the function a conversion calls, are checked for access as a named member is ([over.sub], [over.call], [class.access] 4): std::isConvertible is false through a private or protected conversion operator or a private converting constructor, and std::isInvocable through a private operator() or one of a base that is not public, as clang's and g++'s libraries check access as if from a context unrelated to the class ([meta.rel] 5); a requirement subscripting, calling or comparing an object is unmet through a private or protected operator, and through a base's public one reached by a private base; the class, its friend and a derived class's member call them; a using-declaration making a base's protected member public, in the class or in a class between it and the base, makes it public there; an if constexpr and a constrained overload on them take what C++ takes (`false false false false false`, `43 21 101 202 303 103 204 5`, `false false true true false false true true`, `true true false false false true false`, `true false true false true false true`, `-1 105 -1 5 -2 206 -2 6 7`, as clang and g++ print)
+// found checking kpp's type traits against clang's and g++'s (2026-12-01): kpp printed `true true true false true`, `true true true true true true true true`, `true false true true false true true`, `true true true true true true true` and `5 105 105 5 60 206 206 6 7` (the template subscripting and calling Box's private operators), and `f.get()` of the using-declaration in Opened, a class between Further and Base, was "Base::get is protected"
+class Box
+{
+public:
+  i32 twice() const { return this[3] + this(4); }
+
+private:
+  i32 operator[](i32 i) const { return i; }
+  i32 operator()(i32 i) const { return i * 10; }
+
+  friend i32 peek(const Box& b);
+};
+
+i32 peek(const Box& b) { return b[1] + b(2); }
+
+class Narrowing
+{
+private:
+  implicit operator i32() const { return 1; }
+};
+
+class Sealed
+{
+  implicit Sealed(i32) {}
+};
+
+class Guarded
+{
+protected:
+  implicit operator bool() const { return true; }
+};
+
+class Base
+{
+protected:
+  i32 operator[](i32 i) const { return i + 100; }
+  i32 operator()(i32 i) const { return i + 200; }
+  i32 get() const { return 5; }
+};
+
+class Opened : public Base
+{
+public:
+  using Base::operator[];
+  using Base::operator();
+  using Base::get;
+};
+
+class Derived : public Base
+{
+public:
+  i32 both() const { return this[1] + this(2); }
+};
+
+class Further : public Opened
+{
+};
+
+class Hidden : private Opened
+{
+};
+
+struct Plain
+{
+  i32 operator[](i32 i) const { return i; }
+  i32 operator()(i32 i) const { return i; }
+  bool operator<(const Plain&) const { return true; }
+};
+
+class Unordered : private Plain
+{
+};
+
+template <typename T>
+concept Indexable = requires(const T& t) { t[0]; };
+
+template <typename T>
+concept Callable = requires(const T& t) { t(0); };
+
+template <typename T>
+concept Gettable = requires(const T& t) { t.get(); };
+
+template <typename T>
+concept Ordered = requires(const T& a, const T& b) { a < b; };
+
+template <typename T>
+i32 pick(const T& t)
+{
+  if constexpr (Indexable<T>)
+    return t[5];
+  return -1;
+}
+
+template <typename T>
+i32 call(const T& t)
+  requires Callable<T>
+{
+  return t(6);
+}
+
+template <typename T>
+i32 call(const T&)
+{
+  return -2;
+}
+
+int main()
+{
+  Box b;
+  Opened o;
+  Derived d;
+  Further f;
+  Plain p;
+  auto lambda = [](i32 x) { return x + 1; };
+  std::println(std::isConvertible<Narrowing, i32>, " ", std::isConvertible<i32, Sealed>, " ",
+               std::isConvertible<Guarded, bool>, " ", std::isConstructible<Sealed, i32>, " ", std::isInvocable<Box, i32>);
+  std::println(b.twice(), " ", peek(b), " ", o[1], " ", o(2), " ", d.both(), " ", f[3], " ", f(4), " ", f.get());
+  std::println(Indexable<Box>, " ", Callable<Box>, " ", Indexable<Opened>, " ", Callable<Opened>, " ",
+               Indexable<Derived>, " ", Callable<Derived>, " ", Indexable<Plain>, " ", Callable<Plain>);
+  std::println(Indexable<Further>, " ", Gettable<Further>, " ", Indexable<Hidden>, " ", Callable<Hidden>, " ",
+               Gettable<Hidden>, " ", Ordered<Plain>, " ", Ordered<Unordered>);
+  std::println(std::isInvocable<Opened, i32>, " ", std::isInvocable<Derived, i32>, " ", std::isInvocable<Further, i32>, " ",
+               std::isInvocable<Hidden, i32>, " ", std::isInvocable<Plain, i32>, " ", std::isInvocable<Unordered, i32>, " ",
+               std::isInvocable<decltype(lambda), i32>);
+  std::println(pick(b), " ", pick(o), " ", pick(d), " ", pick(p), " ", call(b), " ", call(o), " ", call(d), " ", call(p), " ",
+               call(lambda));
+  return 0;
+}
