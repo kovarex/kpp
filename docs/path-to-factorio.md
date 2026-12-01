@@ -2707,7 +2707,7 @@ rules come as the libraries need them; ogg needed three:
   they qualify, and in a header that includes nothing, whose declaration of a function main.c defines goes; the
   previous converter's conversion fails, "expected ';' after expression"). The 16 C libraries', sdl-mixer's, curl's
   and the C++ libraries' conversions are byte-identical (curl's and sdl-mixer's code names none of their system
-  headers' type macros). SDL3's, with its system-macros-linux.txt written again (29 `#define _Xconst const`), changes
+  headers' type macros). SDL3's, with its system-macros-linux.txt written again (27 `#define _Xconst const`), changes
   in 8 of its X11 files, and its kpp check went from 1,431 errors to 1,345, none new, and 181 after the unused pass
   (from 267).
 
