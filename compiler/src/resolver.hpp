@@ -731,8 +731,10 @@ public:
   // parameters decide, names none.
   std::vector<Decl*> packsNamedIn(Node* written, const TemplateArgs& args);
   // The template argument arg written in context for parameter param under args, as an instantiation takes it: a type, or a
-  // constant's value type (`&call<&Obj::weight>`: the member pointer's value, functionValue).
-  const Ty* templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args);
+  // constant's value type (`&call<&Obj::weight>`: the member pointer's value, functionValue). earlier: the arguments of the
+  // template's parameters before param, which its type may name (`&viaTyped<double, &Obj::weight>` of `template<typename R,
+  // R (Obj::*m)()>`).
+  const Ty* templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier = nullptr);
   // methods(T)'s descriptors of class cls, in declaration order (design.md 8.3); false when the compiler cannot list them.
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.
@@ -923,7 +925,7 @@ public:
   std::optional<bool> typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args);
 private:
   struct Impl;
-  const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args);
+  const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, const TemplateArgs* earlier = nullptr);
   // aliasNameOf's table, made again after the index changed (under Impl::aliasNamesMutex).
   void makeAliasNames();
   // Types `nodes` (f itself, or an instantiation's copy of f's nodes) for one instantiation of f;

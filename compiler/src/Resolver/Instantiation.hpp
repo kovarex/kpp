@@ -135,14 +135,29 @@
   // (foundIn); empty when there is none. qualifierOut: the qualifier's type, when it was converted.
   Subst qualifierSubst(const QualifiedName& name, const TypeContext& ctx, int depth, Scope* foundIn = nullptr, const Ty** qualifierOut = nullptr);
 
+  // The arguments of a template's parameters before the one an argument is converted for, which that parameter's type
+  // may name (`template<typename R, R (Obj::*m)()>` given `<double, &Obj::weight>`): the template's parameters from its
+  // first (a member template's enclosing classes' first) and the arguments converted so far, one per parameter, or the
+  // ones bound so far as pairs (bound).
+  struct EarlierArguments
+  {
+    Span<Decl*> params;
+    Span<const Ty* const> args;
+    const Subst* bound = nullptr;
+  };
+  // A constant template parameter's type, the earlier parameters it names given their arguments, as C++ substitutes them
+  // into it; those earlier does not give (none, or not one argument per parameter before this one: an expansion before
+  // it gave its elements) stay parameters. Null for a parameter that is no constant's.
+  const Ty* constantParamType(Decl* param, const EarlierArguments* earlier, int depth);
+
   // A written template argument: a type, or a constant expression for a non-type parameter
   // (a Value type of the parameter's declared type), or unknown.
   // A function named as a constant template argument, for a parameter `float (*func)(float,
   // float)`: the function value (TypeTable::functionValue) of the overload whose type the
   // parameter points to; unknown when none fits or the parameter takes no function.
-  const Ty* functionArgument(const Lookup& l, Decl* param, int depth);
+  const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const EarlierArguments* earlier = nullptr);
 
-  const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth);
+  const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const EarlierArguments* earlier = nullptr);
   // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
   // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
   // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.

@@ -67,7 +67,7 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
     Decl* param = i < count ? v->templateParams[i] : lastParam && lastParam->isPack ? lastParam : nullptr;
     const Ty* t = nullptr;
     if (arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none); // `tally<Color::Red>`: a name the parser read as a type
+      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `tally<Color::Red>`: a name the parser read as a type
     else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
       t = global.typeOfAstIn(static_cast<Type*>(arg), context, currentArgs ? *currentArgs : none);
     else if (std::optional<int64_t> c = evalConst(static_cast<Expr*>(arg)))
@@ -76,7 +76,7 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
         t = types.valueType(of, *c);
     }
     else if (param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none); // `takes<Code{7}>`: an object, the value an instance takes
+      t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `takes<Code{7}>`: an object, the value an instance takes
     if (!t || !t->isKnown())
       unsupported(at, "an argument of " + qualifiedName(v) + " that is not a type or a constant");
     if (lastParam && lastParam->isPack && i + 1 >= count)

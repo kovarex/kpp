@@ -744,7 +744,7 @@
     // An explicit template argument of a call (`forward<Args>(args)`): under an instantiation that
     // binds the pack Args to one element, a non-pack parameter of the callee gets that element,
     // not a pack of one. An expansion (`typeIndex<T, Tail...>`) stays the pack it expands.
-    const Ty* explicitArgument(Node* written, Decl* param);
+    const Ty* explicitArgument(Node* written, Decl* param, const EarlierArguments* earlier = nullptr);
 
     // Records f's deduced template arguments on the call for the code generator: built aside and
     // stored with the count last, since instantiations checked on other threads type the same call

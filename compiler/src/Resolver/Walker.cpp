@@ -2904,7 +2904,8 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   {
     auto* p = static_cast<TemplateParamDecl*>(impl.parameterFor(primary, i));
     Impl::constWhy().clear();
-    const Ty* a = impl.templateArgument(last.templateArgs[i], p, ctx(), 0);
+    EarlierArguments earlier{primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(args.size())}};
+    const Ty* a = impl.templateArgument(last.templateArgs[i], p, ctx(), 0, &earlier);
     if (a && a->isKnown() && types.isDependent(a))
       return;
     if ((!a || !a->isKnown()) && !undecided && p && !p->isType && p->name != UINT32_MAX)
@@ -5453,7 +5454,8 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
   for (Node* written : namePart.templateArgs)
   {
     Decl* param = n ? templateParams[std::min(std::min(given.size(), n - 1), firstPack)] : nullptr;
-    const Ty* t = explicitArgument(written, param);
+    EarlierArguments earlier{templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())}};
+    const Ty* t = explicitArgument(written, param, &earlier);
     bool expansion = written && written->kind == NodeKind::PackType;
     if (expansion && t && t->kind == TyKind::Pack)
     {
@@ -5510,9 +5512,9 @@ auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplatePara
   return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
 }
 
-auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param) -> const Ty*
+auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param, const EarlierArguments* earlier) -> const Ty*
 {
-  const Ty* t = impl.templateArgument(written, param, ctx(), 0);
+  const Ty* t = impl.templateArgument(written, param, ctx(), 0, earlier);
   bool packParam = param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isPack;
   if (t && t->kind == TyKind::Pack && t->args.size() == 1 && !packParam && !(written && written->kind == NodeKind::PackType))
     return t->args[0];

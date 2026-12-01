@@ -57,14 +57,14 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       {
         // `&call<&Obj::weight>`, `&viaTyped<double, &Obj::weight>`: a function or a member as the argument, the value an
         // instantiation takes for it (until 2026-11-23 "a constant argument the compiler could not evaluate").
-        t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none);
+        t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs);
         if (!t || !t->isKnown() || types.isDependent(t) || !t->decl)
           unsupported(e, "a constant argument the compiler could not evaluate in the address of a function template");
       }
     }
     else if (Decl* param = f->templateParams.empty() ? nullptr : f->templateParams[std::min(i, f->templateParams.size() - 1)];
              arg->kind == NodeKind::NamedType && param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none); // `&bytes<Color::Red>`: a name the parser read as a type
+      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`: a name the parser read as a type
     else
       t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
     if (packLast && i + 1 >= f->templateParams.size())

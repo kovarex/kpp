@@ -1413,8 +1413,9 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     Node* a = part.templateArgs[i];
+    EarlierArguments earlier{primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{out.data(), uint32_t(out.size())}};
     const Ty* t = a && a->kind == NodeKind::PackType ? convertType(static_cast<PackType*>(a)->pattern, sctx, depth + 1)
-                                                     : templateArgument(a, parameterFor(primary, i), sctx, depth);
+                                                     : templateArgument(a, parameterFor(primary, i), sctx, depth, &earlier);
     if (!t || !t->isKnown())
     {
       // `Width<T, EnableIfT<(sizeof(T) > 2)>>`: a value the parameters decide, which no type of the template's own
@@ -1465,7 +1466,8 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
         s.pairs.push_back(p);
     TypeContext dctx{lexicalScopeOf(holder), &own, &s, holder->file ? holder->file->tokens : nullptr,
                      holder->file ? holder->file->text : std::string_view()};
-    const Ty* t = templateArgument(p->defaultArg, p, dctx, depth + 1);
+    EarlierArguments earlier{{}, {}, &s};
+    const Ty* t = templateArgument(p->defaultArg, p, dctx, depth + 1, &earlier);
     if (!t || !t->isKnown())
       return;
     out.push_back(t);
@@ -1670,7 +1672,9 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
     TypeContext sctx{lexicalScopeOf(c), &own, &s, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     for (size_t i : deferred)
     {
-      const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1);
+      // (the earlier parameters' arguments the instance's, which the patterns before matched)
+      EarlierArguments earlier{primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))}};
+      const Ty* retyped = templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth + 1, &earlier);
       if (!retyped || !retyped->isKnown() || types.isDependent(retyped) || !sameArgument(retyped, args[i]))
         return false;
     }
@@ -1769,7 +1773,8 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
   std::vector<const Ty*> args;
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
-    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1);
+    EarlierArguments earlier{primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(args.size())}};
+    const Ty* a = templateArgument(part.templateArgs[i], parameterFor(primary, i), ctx, depth + 1, &earlier);
     args.push_back(a ? a : types.unknown());
   }
   return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
@@ -1852,7 +1857,10 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       TypeContext sctx{lexicalScopeOf(c), nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
       std::vector<const Ty*> full;
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
-        full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth));
+      {
+        EarlierArguments earlier{primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{full.data(), uint32_t(full.size())}};
+        full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, &earlier));
+      }
       appendDefaultPatterns(primary, full, depth);
       if (full.size() != args.size())
         continue;
@@ -2142,7 +2150,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       const TypeContext& actx = own;
       Decl* primary = step.overloads ? primaryOf(*step.overloads) : step.decl;
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
-        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1)); // types, and constants for value parameters
+      {
+        EarlierArguments earlier{primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(args.size())}};
+        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1, &earlier)); // types, and constants for value parameters
+      }
       // `typename Nest<I - 1, T*>::Type` in a member of Nest's primary: the injected class name,
       // written with arguments, names the template, whose specialisations they may pick (in a file with private names,
       // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).

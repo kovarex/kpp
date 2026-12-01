@@ -116,7 +116,8 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         continue;
       }
       Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
-      const Ty* pattern = templateArgument(written[i], param, sctx, 0);
+      EarlierArguments earlier{primary->templateParams, Span<const Ty* const>{m.patterns.data(), uint32_t(m.patterns.size())}};
+      const Ty* pattern = templateArgument(written[i], param, sctx, 0, &earlier);
       m.patterns.push_back(pattern);
       if (!pattern || !pattern->isKnown())
         ok = false;

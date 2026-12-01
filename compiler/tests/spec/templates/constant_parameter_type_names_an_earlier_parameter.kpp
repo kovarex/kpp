@@ -1,0 +1,100 @@
+// spec: a constant template parameter whose type names an earlier parameter (`template<typename T, T (Field::*as)(T)>`) takes its argument under the earlier arguments: a member function of that type, of a class template (and its static constant initialized from it), through an alias template, an explicit specialization and a partial specialization that such an argument picks, an overload the earlier argument picks in a function template's instance, a member template whose parameter's type names its class template's parameter, a default argument picking an overloaded free function, and a function template given a free function; clang and g++ print the same
+// found converting Unreal Engine's Core: CompactBinaryTest's `TCbIntegerAccessors<int8, &FCbFieldView::AsInt8>()` of `template <typename T, T (FCbFieldView::*InAsTypeFn)(T)>` was "emitting the function template FCbFieldTestBase::TestField without its argument AccessorsType (TCbIntegerAccessors<int8, <unknown>>)"
+struct Field
+{
+  i64 raw = 300;
+
+  i8 asI8(i8 fallback) { return this.raw < 128 ? i8(this.raw) : fallback; }
+  i16 asI16(i16 fallback) { return this.raw < 32768 ? i16(this.raw) : fallback; }
+  i32 asI32(i32 fallback) { return this.raw < 1000 ? i32(this.raw) : fallback; }
+  i32 pick(i32 x) { return x + 1; }
+  f64 pick(f64 x) { return x * 2; }
+};
+
+template <typename T, T (Field::*as)(T)>
+struct Accessors
+{
+  static constexpr T (Field::*get)(T) = as;
+  static constexpr i32 tag = 1;
+};
+
+template <>
+struct Accessors<i16, &Field::asI16>
+{
+  static constexpr i16 (Field::*get)(i16) = &Field::asI16;
+  static constexpr i32 tag = 99;
+};
+
+template <typename T, T (Field::*as)(T)>
+using Acc = Accessors<T, as>;
+
+template <typename T, typename A>
+T read(Field& field, T fallback, A)
+{
+  return (field.*A::get)(fallback);
+}
+
+template <typename T>
+T pickVia(Field& field, T x)
+{
+  return (field.*Accessors<T, &Field::pick>::get)(x);
+}
+
+template <typename T, T (Field::*as)(T)>
+struct Width
+{
+  static constexpr i32 bits = 0;
+};
+
+template <i32 (Field::*as)(i32)>
+struct Width<i32, as>
+{
+  static constexpr i32 bits = 32;
+};
+
+template <typename T>
+struct Outer
+{
+  template <T (Field::*as)(T)>
+  struct Inner
+  {
+    static T call(Field& field, T x) { return (field.*as)(x); }
+  };
+};
+
+i32 recorded = 0;
+
+void record(i32 x) { recorded += x; }
+void record(f64 x) { recorded += i32(x * 10); }
+
+template <typename T, void (*sink)(T) = &record>
+struct Sink
+{
+  static void put(T value) { sink(value); }
+};
+
+i32 seven() { return 7; }
+f64 half() { return 0.5; }
+
+template <typename T, T (*make)()>
+T callMade()
+{
+  return make();
+}
+
+i32 main()
+{
+  Field field;
+  Field small;
+  small.raw = 100;
+  std::println(read(field, i8(-1), Accessors<i8, &Field::asI8>()), " ", read(small, i8(-1), Accessors<i8, &Field::asI8>()), " ",
+               read(field, i16(-1), Accessors<i16, &Field::asI16>()), " ", read(field, i32(-1), Acc<i32, &Field::asI32>()), " ",
+               read(small, i32(-1), Acc<i32, &Field::asI32>()));
+  std::println(Accessors<i8, &Field::asI8>::tag, " ", Accessors<i16, &Field::asI16>::tag, " ", Width<i32, &Field::asI32>::bits, " ",
+               Width<i8, &Field::asI8>::bits, " ", pickVia(field, 1.25), " ", pickVia(field, 2));
+  Sink<i32>::put(3);
+  Sink<f64>::put(0.5);
+  std::println(recorded, " ", Outer<f64>::Inner<&Field::pick>::call(field, 1.5), " ", Outer<i32>::Inner<&Field::pick>::call(field, 4), " ",
+               callMade<i32, &seven>(), " ", callMade<f64, &half>());
+  return 0;
+}
