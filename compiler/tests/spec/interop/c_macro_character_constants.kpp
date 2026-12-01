@@ -1,0 +1,10 @@
+// spec: an imported C macro whose body is a character constant, alone, cast, escaped or in a sum, is a constant of C's type for one, int (`115 120 10 39 65 98 4 4`)
+// found by the library thread (2026-12-01): none was a constant, the constant's letter read as a name: "'DBUS_TYPE_STRING' is not declared" (dbus-protocol.h's `((int) 's')`, 96 of SDL3's kpp check)
+extern "C" import "c_macro_character_constants.h";
+
+int main()
+{
+  std::println(CC_TYPE_STRING, " ", CC_LETTER, " ", CC_NEWLINE, " ", CC_QUOTE, " ", CC_HEX, " ", CC_NEXT, " ", sizeof(CC_LETTER), " ",
+               sizeof(CC_TYPE_STRING));
+  return 0;
+}

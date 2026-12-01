@@ -504,6 +504,22 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     {
       char c = body[i];
       bool prevIdent = i > 0 && (isalnum((unsigned char)body[i - 1]) || body[i - 1] == '_');
+      if (c == '\'' && quotes % 2 == 0)
+      {
+        // A character constant, a number, C's int: its characters are no names (dbus-protocol.h's `#define
+        // DBUS_TYPE_STRING ((int) 's')`; until 2026-12-01 the letter was one, and none of these was a constant).
+        size_t close = i + 1;
+        while (close < body.size() && body[close] != '\'')
+          close += body[close] == '\\' ? 2 : 1;
+        if (close >= body.size())
+        {
+          ok = false;
+          break;
+        }
+        hasNumber = true;
+        i = close;
+        continue;
+      }
       if (c == '"')
         ++quotes;
       else if (isdigit((unsigned char)c))
@@ -626,7 +642,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
           i = j;
           continue;
         }
-        if (c == '.' || c == '"' || c == '\'')
+        if (c == '\'') // (a character constant, an int)
+        {
+          size_t close = i + 1;
+          while (close < body.size() && body[close] != '\'')
+            close += body[close] == '\\' ? 2 : 1;
+          i = close + 1;
+          continue;
+        }
+        if (c == '.' || c == '"')
           integer = false;
         ++i;
       }
@@ -1299,7 +1323,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 16\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 17\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

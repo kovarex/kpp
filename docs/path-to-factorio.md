@@ -2564,6 +2564,17 @@ rules come as the libraries need them; ogg needed three:
   2,637 errors to 2,382, none of them these: its converted code has 345 such labels in 41 functions, each label once in
   its function and each with one jump. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
   byte-identical.
+- A C header's macro whose body is a character constant (2026-12-01, 137 of SDL3's kpp check's 2,098 errors, with the
+  OpenGL renderers' function lists written in place in its trial config: in-place-includes.txt, from 2,382). kpp's C
+  import makes a constant of an object-like macro that looks like one (macroConstants), and read a character
+  constant's letters as names, so none of these was one: D-Bus's `#define DBUS_TYPE_STRING ((int) 's')`
+  (dbus-protocol.h, 96), gbm.h's formats (`GBM_FORMAT_XRGB8888`, `__gbm_fourcc_code('X', 'R', '2', '4')`, 28), V4L2's
+  (6) and the evdev, joystick and V4L2 ioctl numbers (`EVIOCRMFF`, `_IOW('E', 0x81, int)`, 7). A character constant is
+  a number now, an int as C has it (the import cache's version is 17). Test: spec `interop/c_macro_character_constants`
+  (alone, cast, escaped, a quote, in a sum, and a letter that a macro of the header names; on the previous kpp
+  "'CC_HEX' is not declared"). SDL3's kpp check went from 2,098 errors to 1,961, none of them these, and 798 after the
+  game's unused-name pass (from 935). The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
+  byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
