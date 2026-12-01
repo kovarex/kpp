@@ -2597,6 +2597,26 @@ rules come as the libraries need them; ogg needed three:
   object-like one stops at SDL_assert, a function nothing declares, where the previous rescan came back to assert in
   its 16th pass. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are byte-identical, and
   SDL3's takes as long (23.2 and 22.9 s with the previous converter, 23.2 and 22.8 s with this one, interleaved).
+- A C header holds the string and name macros its includer has where it includes it (2026-12-01, 88 of SDL3's kpp
+  check's 1,827 errors). C reads a header at its #include line, with the macros defined before that line; the converter
+  gave a header every string and name macro its includers have anywhere (visibleObjectMacros):
+  - SDL_hidapi.c includes SDL_udev.h, then SDL_hidapi_linux.h, whose `#define udev_new udev_ctx->udev_new` and 16 more
+    wrote SDL_UDEV_Symbols' members `(*udev_ctx->udev_new)(void)`, which kpp does not parse (58 errors);
+  - SDL_hidapi.c includes hidapi.h before its `#define hid_device PLATFORM_hid_device` and the other names of hidapi's
+    Linux backend, and the converted hidapi.h declared PLATFORM_hid_device where C declares hid_device, which
+    SDL_hidapi.c's code after its #undefs names (30 errors).
+  Now a header holds what its includer has at its first #include of it (objectMacrosBefore): the includer's text is read
+  to that line, each #include of a converted header giving what that header leaves defined, and each #define of the
+  includer's own and each #undef in order; a header that no line includes (a forced one) holds all the includer sees, as
+  before. A header that C reads again with other macros is converted once, as its first #include reads it: hidapi.h,
+  which linux/hid.c includes again after SDL_hidapi_linux.h's `#undef HIDAPI_H__`, declares the plain names, and the
+  backend's PLATFORM_ names are those of its definitions (SDL3's trial config leaves linux/hid.c out of the conversion,
+  so 23 calls of them, which the previous hidapi.h declared and nothing defined, are errors now). Test: cppinput
+  `c_header_macro_its_includer_defines_after_it` (a header's struct whose members a later header's macros name, a name
+  macro its includer defines before the #include, which holds, and one the includer #undefs before it, which does not;
+  the previous converter's conversion does not build, "expected ')' in declarator"). SDL3's kpp check went from 1,827
+  errors to 1,762 (599 after the game's unused-name pass, from 664). The 16 C libraries', sdl-mixer's, curl's and the
+  C++ libraries' conversions are byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

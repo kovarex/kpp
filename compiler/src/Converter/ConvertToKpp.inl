@@ -313,6 +313,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const auto& [header, found] : configuration->impl->cSystem->found)
       cSystemIncludes.insert(header);
   std::vector<std::vector<size_t>> includedInputs(inputs.size());
+  // Where a file's text, as the configuration keeps it, first includes each converted file (C: objectMacrosBefore)
+  std::vector<std::map<size_t, size_t>> includedAt(inputs.size());
   std::vector<std::set<std::string>> externalIncludes(inputs.size()); // the file names of the other includes
   // The includes written as a file of the including file's own directory that is converted too (Lua's
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
@@ -393,6 +395,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             continue;
           }
           includedInputs[k].push_back(it->second);
+          includedAt[k].emplace(it->second, lineStart);
           converted = true;
           // A converted file beside it (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h",
           // which the game's rule would take for zstd's interface by its prefix), but an interface header of the library
@@ -1344,6 +1347,81 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       visit(provider);
     return out;
   };
+  // C: the string and name macros a file sees where it includes a header, which the header holds there, as C reads the file
+  // to that line: the headers it reads first (a forced one, an includer's provider), then each #include of a header that
+  // gives the macros the header leaves defined, each #define its own (the last of a name gives its text) and each #undef.
+  // (Until 2026-12-01 a header held all an includer sees: SDL_hidapi.c includes SDL_udev.h, then SDL_hidapi_linux.h,
+  // whose `#define udev_new udev_ctx->udev_new` C's SDL_udev.h never reads, and the converted SDL_UDEV_Symbols declared
+  // its member `(*udev_ctx->udev_new)(void)`.) A header the text does not include (a forced one) holds all the file sees.
+  auto objectMacrosBefore = [&](size_t k, size_t header)
+  {
+    auto at = includedAt[k].find(header);
+    if (at == includedAt[k].end())
+      return visibleObjectMacros(k);
+    const Preprocessed* decided = configuration ? configuration->impl->find(inputs[k].path) : nullptr;
+    std::string_view before = (decided ? std::string_view(decided->configured) : inputs[k].text).substr(0, at->second);
+    macrosOf(k);
+    std::map<std::string, std::string> out;
+    std::set<size_t> seen = {k};
+    // (a header read there: what it and the headers it reaches leave defined, its own first, as visibleObjectMacros has
+    // them, over what the file had of the names, as C's redefinition)
+    auto read = [&](size_t h)
+    {
+      std::map<std::string, std::string> left;
+      std::function<void(size_t)> visit = [&](size_t i)
+      {
+        if (!seen.insert(i).second)
+          return;
+        macrosOf(i);
+        for (const auto& [name, body] : ownObjects[i])
+          left.emplace(name, body);
+        for (size_t inc : includedInputs[i])
+          visit(inc);
+      };
+      visit(h);
+      for (auto& [name, body] : left)
+        out[name] = std::move(body);
+    };
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX)
+      read(provider);
+    std::multimap<size_t, size_t> includesAt; // (the converted files its lines include, by where each line starts)
+    for (size_t inc : includedInputs[k])
+      if (auto incAt = includedAt[k].find(inc); incAt == includedAt[k].end())
+        read(inc);
+      else if (incAt->second < at->second)
+        includesAt.emplace(incAt->second, inc);
+    for (size_t line = 0; line < before.size();)
+    {
+      for (auto [first, last] = includesAt.equal_range(line); first != last; ++first)
+        read(first->second);
+      size_t end = std::min(before.find('\n', line), before.size());
+      std::string_view l = before.substr(line, end - line);
+      line = end + 1;
+      size_t hash = l.find_first_not_of(" \t");
+      if (hash == std::string_view::npos || l[hash] != '#')
+        continue;
+      size_t word = l.find_first_not_of(" \t", hash + 1);
+      size_t length = 0; // (of the directive's word: #define's, #undef's)
+      if (word != std::string_view::npos && l.compare(word, 6, "define") == 0)
+        length = 6;
+      else if (word != std::string_view::npos && l.compare(word, 5, "undef") == 0)
+        length = 5;
+      size_t name = length ? l.find_first_not_of(" \t", word + length) : std::string_view::npos;
+      if (name == std::string_view::npos || name == word + length)
+        continue;
+      size_t nameEnd = name;
+      while (nameEnd < l.size() && (isalnum((unsigned char)l[nameEnd]) || l[nameEnd] == '_'))
+        ++nameEnd;
+      std::string spelled(l.substr(name, nameEnd - name));
+      // (a #define of another kind, a number's or a function-like macro's, ends the name's text as an #undef does)
+      auto own = definedObjects[k].find(spelled);
+      if (length == 6 && own != definedObjects[k].end())
+        out[spelled] = own->second;
+      else
+        out.erase(spelled);
+    }
+    return out;
+  };
   // C: the system headers' function-like macros an input reaches (systemFunctionMacros), each input's once.
   std::map<size_t, SystemMacros> systemMacrosOfInput;
   auto systemMacrosOf = [&](size_t k) -> const SystemMacros&
@@ -1950,7 +2028,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && fc.isHeader())
         for (size_t k = 0; k < inputs.size(); ++k)
           if (k != ip->second && std::find(includedInputs[k].begin(), includedInputs[k].end(), ip->second) != includedInputs[k].end())
-            for (const auto& [name, body] : visibleObjectMacros(k))
+            for (const auto& [name, body] : objectMacrosBefore(k, ip->second))
               fc.objectMacros.emplace(name, body);
       // C: a define of the library's that is a name holds in every file, written out at its uses
       // (stb_image_write's `STBIW_ZLIB_COMPRESS(data, data_len, out_len, quality)`)
