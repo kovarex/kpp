@@ -2768,6 +2768,13 @@ rules come as the libraries need them; ogg needed three:
   after return". They go as a compound literal's do, `VkComponentMapping{ ... }` (cCompoundLiteralOfMacro). Cppinput
   case `c_compound_literal_of_a_macro`. The library conversions are byte-identical; SDL3's kpp check went from 1,191
   errors to 1,189, none new, and 25 after the unused pass (from 27).
+- A global that the definition of its file's own struct or union declares (2026-12-01, 2 of SDL3's kpp check's
+  errors): e_exp.c's `union { Uint64 u64; double d; } inf_union = {...};` was `private extern "C" union { ... }
+  inf_union`, the union's `private` and the variable's C linkage, which kpp refuses together. Such a variable is its
+  file's, as the type is, with kpp's linkage: no other file can declare it without the type. One declared apart from
+  the definition keeps C's linkage (a header's extern declaration names it). Cppinput case `c_variables_of_a_file_type`.
+  The library conversions are byte-identical; SDL3's kpp check went from 1,189 errors to 1,187, none new, and 23 after
+  the unused pass (from 25).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

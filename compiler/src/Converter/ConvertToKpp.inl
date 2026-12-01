@@ -1111,6 +1111,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         };
         visit(i);
       }
+      std::set<uint32_t> privateDefinitions; // the first tokens of the declarations of its private classes and enumerations
       for (Decl* d : in.parsed->decls)
       {
         std::string name = declName(d);
@@ -1123,6 +1124,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           {
             own.insert(FileConverter::cWrittenTag(d, name, &cRenamedTags));
             types.insert(name);
+            if (d->kind != NodeKind::VariableDecl)
+              privateDefinitions.insert(d->token);
             // (and the tags defined in it that C declares at file scope, which the conversion writes there, private too)
             std::vector<Decl*> nested;
             if (d->kind == NodeKind::ClassDecl)
@@ -1132,7 +1135,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                 types.insert(nameText(FileConverter::cTagOf(n), symbols));
           }
           else if (name.empty() && d->kind == NodeKind::EnumDecl)
+          {
             own.insert("");
+            privateDefinitions.insert(d->token);
+          }
         }
       }
       if (!types.empty())
@@ -1146,6 +1152,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (named && !declName(d).empty())
               own.insert(declName(d));
           }
+      // And a variable the declaration of a private class or enumeration declares (its first token the class's), which
+      // no other file can declare without the type: SDL3's e_exp.c's `union { Uint64 u64; double d; } inf_union = {...};`,
+      // whose declaration the union's `private` begins, was `private extern "C"`. (A variable of such a type declared
+      // apart from it keeps C's linkage: curl's `const struct Curl_ssl *Curl_ssl`, a header's extern declaration's.)
+      for (Decl* d : in.parsed->decls)
+        if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Extern | DF_ExternC | DF_Typedef)) &&
+            privateDefinitions.count(d->token) && !declName(d).empty())
+          own.insert(declName(d));
     }
   }
   // C: a struct that the library's core declares and each of its drivers defines in its own files (SDL3's SDL_WindowData:

@@ -3134,6 +3134,13 @@
         counts.add("C variables of several declarators kept kpp's linkage");
         return;
       }
+      // A variable its file keeps (cPrivate: one the definition of a private struct or union declares, e_exp.c's
+      // `union { Uint64 u64; double d; } inf_union`, whose `private` cMakePrivate wrote) keeps kpp's linkage.
+      if (cPrivate && cPrivate->count(cDeclName(v)))
+      {
+        counts.add("C variables of their file's types kept to their file");
+        return;
+      }
       cInsertBefore(toks[v->token].offset, "extern \"C\" ");
       if (!v->init && !v->bracedInit)
         insert(toks[end].offset, " = {}");
