@@ -845,9 +845,19 @@
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
-    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0);
+    // A list's elements for class t (token: the list's, UINT32_MAX for the first element's): an aggregate's members take them,
+    // and a class with constructors one of those (checkListConstruction).
+    void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX);
     // A braced list for a class: checkAggregateElements by position, checkDesignatedElements for one naming members.
     void checkAggregateList(const Ty* t, BraceInitExpr* list, int depth = 0);
+    // A list's construction of class c by a constructor ([over.match.list]): an InitializerList constructor that takes the
+    // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
+    // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
+    void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
+    bool hasConversionOperator(const Ty* k, int level = 0);
+    // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
+    std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
     void checkDesignatedElements(const Ty* t, BraceInitExpr* list, int depth);
     // `new T`, `new T()`, `new (p) T()`, `new T[n]`: T's default constructor, one class t does not have an error, in
     // an instance too (as that instance's), where codegen said it "does not support" it, and inside the noexcept

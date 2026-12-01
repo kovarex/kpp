@@ -6390,22 +6390,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     // From a class with a conversion operator, own or a base's (an explicit one too, in a direct
     // initialization): it may make the T that the copy or move constructor takes (`SignalID(connector)`
     // through SignalIDConnector's `operator const SignalID&()`). Not checked here yet: left to codegen.
-    std::function<bool(const Ty*, int)> converts = [&](const Ty* k, int level) -> bool
-    {
-      ClassDecl* kd = k && k->kind == TyKind::Class ? impl.classDefinition(k) : nullptr;
-      if (!kd || level > 8)
-        return false;
-      for (Decl* m : membersRead(kd))
-        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
-          return true;
-      std::vector<const Ty*> bases;
-      if (impl.directBases(k, kd, bases))
-        for (const Ty* b : bases)
-          if (converts(b, level + 1))
-            return true;
-      return false;
-    };
-    if (converts(a, 0))
+    if (hasConversionOperator(a))
       return;
   }
   bool ambiguous = false;
@@ -6463,7 +6448,7 @@ auto GlobalScope::Impl::Walker::checkImplicitAssignmentVolatile(const Ty* l, con
 // tick left 0, was a silent wrong answer; clang: "no viable conversion"). A brace list element is checked against its
 // member the same way; checking stops at an element that may begin a brace elision (a member that is an aggregate or an
 // array, given no list of its own). A copy or move of the aggregate itself is its own constructor's.
-auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth) -> void
+auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth, uint32_t token) -> void
 {
   if (probing || !file || file->isImported || inGenericTemplate() || !t || !t->isKnown() || types.isDependent(t) || depth > 16 || elements.empty())
     return;
@@ -6481,13 +6466,20 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
   ClassDecl* def = impl.classDefinition(c);
   if (!def || def->isTypedUnion || def->isClosure)
     return;
+  uint32_t at = token != UINT32_MAX ? token : elements[0] ? elements[0]->token : 0;
   for (Decl* m : membersRead(def))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
-      return; // (no aggregate: its constructors take the elements)
+    {
+      checkListConstruction(c, elements, depth, at); // (no aggregate: its constructors take the elements)
+      return;
+    }
   std::vector<const Ty*> inherited;
   impl.inheritedConstructorSources(def, c, inherited, 0);
   if (!inherited.empty())
+  {
+    checkListConstruction(c, elements, depth, at);
     return;
+  }
   auto typeOf = [&](Expr* e) -> const Ty*
   {
     return e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->isKnown() && !types.isDependent(e->ty) && !Impl::mentionsUnknown(e->ty) &&
@@ -6551,7 +6543,7 @@ auto GlobalScope::Impl::Walker::checkAggregateList(const Ty* t, BraceInitExpr* l
   if (!list || list->text)
     return;
   if (list->designators.empty())
-    checkAggregateElements(t, list->args, depth);
+    checkAggregateElements(t, list->args, depth, list->token);
   else
     checkDesignatedElements(t, list, depth);
 }
@@ -6631,6 +6623,124 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
     }
     checkExplicitCopy(a, part, e->token, e);
   }
+}
+
+// A list's construction of class c by a constructor ([over.match.list]): `Number n{1};`, `Number{1}`, `new Number{1}`,
+// `Number n = {1};`, `return {1};`, `: number{1}`, a list given to an aggregate's member or to a constructor's parameter
+// (`Wrapper w{{1}};` of a Wrapper(Number)). An InitializerList constructor that takes the elements is chosen first (1.1),
+// else the constructor that takes them as its arguments (1.2), as chooseConstructor chooses for codegen and the
+// interpreter (design.md 24): two that take them equally well are an error, as in parentheses (checkConstruction) and in
+// C++ ([over.match.best] 2). Until 2026-12-01 no list's construction was checked so, and codegen took the first of them,
+// silently: `Number n{1};` beside Number(i64) and Number(f64) ran Number(i64), and `Either e{{1}};` beside
+// Either(const First&) and Either(const Second&), of two aggregates, ran the first, where clang and g++ refuse both.
+auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token) -> void
+{
+  if (probing || !file || file->isImported || inGenericTemplate() || !c || !c->isKnown() || types.isDependent(c) || depth > 16 ||
+      elements.empty())
+    return;
+  c = types.unqualified(types.stripRef(c));
+  if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || impl.isInitializerList(c) ||
+      (c->decl && (c->decl->attributes & ATTR_Draft)))
+    return;
+  ClassDecl* def = impl.classDefinition(c);
+  if (!def || def->isTypedUnion || def->isClosure)
+    return;
+  std::vector<const Ty*> argTypes = argTypesOf(elements);
+  if (argTypes.size() != elements.size())
+    return; // (a pack's expansion among them, `T{forward<A>(a)...}`: an instance's elements)
+  for (size_t i = 0; i < argTypes.size(); ++i)
+  {
+    const Ty* a = argTypes[i];
+    if (!elements[i] || !a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a) || a->kind == TyKind::Pack)
+      return;
+    if (a->isBraceList() && !a->inner && !static_cast<BraceInitExpr*>(elements[i])->args.empty())
+      return; // (a list whose elements are not all known)
+  }
+  // (a copy or move, from a derived class, or from a class with a conversion operator, which may build the object itself,
+  // CWG2327's `A x{b};` by B's `operator A()`: as checkConstruction leaves them)
+  if (argTypes.size() == 1)
+    if (const Ty* u = types.unqualified(types.stripRef(argTypes[0]));
+        u == c || (u->kind == TyKind::Class && !u->isBraceList() && (impl.isBaseClass(c, u) || hasConversionOperator(u))))
+      return;
+  Subst s = impl.substFor(c);
+  // (an InitializerList constructor the elements convert to, `std::Vector<i32> v{5};`, as checkExplicitListCopy finds it)
+  for (Decl* m : membersRead(def))
+  {
+    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) ? static_cast<FunctionDecl*>(m) : nullptr;
+    const Ty* first = f && !f->params.empty() ? impl.declaredTypeOf(f->params[0], s.empty() ? nullptr : &s, 0) : nullptr;
+    const Ty* list = first ? types.unqualified(types.stripRef(first)) : nullptr;
+    if (!list || !impl.isInitializerList(list) || list->args.empty() || !impl.takesArgumentCount(f, 1))
+      continue;
+    bool converts = true;
+    for (const Ty* a : argTypes)
+      converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
+    if (converts)
+      return;
+  }
+  bool ambiguous = false;
+  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+  if (ambiguous)
+  {
+    reportCheck(token, "the construction of " + types.toString(c, &symbols) + " from (" + listedArguments(elements, argTypes) +
+                         ") is ambiguous: more than one constructor takes it as well");
+    return;
+  }
+  if (!chosen || !chosen->templateParams.empty())
+    return;
+  // A list among the elements: the class its parameter takes builds from it in turn (a constructor the class inherits is
+  // left alone: its parameters are its base's).
+  bool own = false;
+  for (Decl* m : membersRead(def))
+    own = own || m == chosen;
+  for (size_t i = 0; own && i < elements.size() && i < chosen->params.size(); ++i)
+    if (elements[i]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(elements[i])->designators.empty() &&
+        !static_cast<BraceInitExpr*>(elements[i])->text)
+      if (const Ty* p = impl.declaredTypeOf(chosen->params[i], s.empty() ? nullptr : &s, 0); p && p->isKnown() && !types.isDependent(p))
+        checkListConstruction(p, static_cast<BraceInitExpr*>(elements[i])->args, depth + 1, elements[i]->token);
+}
+
+auto GlobalScope::Impl::Walker::hasConversionOperator(const Ty* k, int level) -> bool
+{
+  ClassDecl* kd = k && k->kind == TyKind::Class ? impl.classDefinition(k) : nullptr;
+  if (!kd || level > 8)
+    return false;
+  for (Decl* m : membersRead(kd))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
+      return true;
+  std::vector<const Ty*> bases;
+  if (impl.directBases(k, kd, bases))
+    for (const Ty* b : bases)
+      if (hasConversionOperator(b, level + 1))
+        return true;
+  return false;
+}
+
+auto GlobalScope::Impl::Walker::listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes) -> std::string
+{
+  std::string out;
+  for (size_t i = 0; i < args.size(); ++i)
+  {
+    out += i ? ", " : "";
+    auto* list = args[i] && args[i]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(args[i]) : nullptr;
+    if (!list)
+    {
+      out += i < argTypes.size() && argTypes[i] ? types.toString(argTypes[i], &symbols) : "?";
+      continue;
+    }
+    std::vector<const Ty*> inner;
+    for (Expr* e : list->args)
+      inner.push_back(e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->kind != TyKind::Pack ? argumentType(e, e->ty, types)
+                                                                                                     : nullptr);
+    std::string elements;
+    for (size_t k = 0; k < list->args.size(); ++k)
+    {
+      uint32_t designator = k < list->designators.size() ? list->designators[k] : UINT32_MAX;
+      elements += (k ? ", " : "") + (designator != UINT32_MAX ? "." + std::string(symbols.name(designator)) + " = " : std::string()) +
+                  listedArguments(Span<Expr*>{&list->args[k], 1}, {inner[k]});
+    }
+    out += "{" + elements + "}";
+  }
+  return out;
 }
 
 auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
@@ -13331,6 +13441,8 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
           {
             packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
             checkListNarrowing(elements, target);
+            if (!init.designated && !init.isPack)
+              checkListConstruction(target, elements, 0, !elements.empty() && elements[0] ? elements[0]->token : f->token); // `: number{1}`
           }
         }
         // `: f(l2)` for a member `const decltype(l1)& f`.

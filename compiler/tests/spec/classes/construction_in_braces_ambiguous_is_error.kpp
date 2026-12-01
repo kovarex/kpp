@@ -1,0 +1,87 @@
+// spec: a construction in braces that two constructors take equally well is an error, as one in parentheses is (classes/construction_ambiguous) and as C++ has it ([over.match.list] 1.2, [over.match.best] 2), in each form: a variable's `Number a{1}` and `Number f = {7}`, `Number{2}`, `new Number{4}`, a member's and a base's initializer (`: number{3}`, `: Number{4}`), a list of two aggregates' members (`Either d{{1}}`, `Either e{{.x = 1}}`) and a list given to a constructor's parameter (`Wrapper w{{5}}`); an InitializerList constructor that takes the elements is chosen before the others and is no ambiguity (`Listed l{6}`)
+// found checking braced constructions after designated lists (2026-12-01): kpp ran the first constructor of each, silently (Number(i64), Either(const First&)), where clang says "call to constructor of 'Number' is ambiguous" and g++ "call of overloaded 'Number(<brace-enclosed initializer list>)' is ambiguous"
+// error: construction_in_braces_ambiguous_is_error.kpp:44: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:52: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:75: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:76: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:77: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:78: error: the construction of Either from ({int32}) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:79: error: the construction of Either from ({.x = int32}) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:82: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: construction_in_braces_ambiguous_is_error.kpp:84: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// no-warning: construction_in_braces_ambiguous_is_error.kpp:83:
+struct First
+{
+  i32 x = 0;
+};
+
+struct Second
+{
+  i32 x = 0;
+};
+
+class Either
+{
+public:
+  Either(const First&) : kind(1) {}
+  Either(const Second&) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+class Holder
+{
+public:
+  Holder() : number{3} {}
+
+  Number number;
+};
+
+class Derived : public Number
+{
+public:
+  Derived() : Number{4} {}
+};
+
+class Wrapper
+{
+public:
+  Wrapper(Number n) : kind(n.kind) {}
+
+  i32 kind = 0;
+};
+
+class Listed
+{
+public:
+  Listed(std::InitializerList<i32>) : kind(1) {}
+  Listed(i64) : kind(2) {}
+  Listed(f64) : kind(3) {}
+
+  i32 kind = 0;
+};
+
+int main()
+{
+  Number a{1};
+  Number b = Number{2};
+  Number* c = new Number{4};
+  Either d{{1}};
+  Either e{{.x = 1}};
+  Holder h;
+  Derived g;
+  Wrapper w{{5}};
+  Listed l{6};
+  Number f = {7};
+  delete c;
+  return a.kind + b.kind + d.kind + e.kind + h.number.kind + g.kind + w.kind + l.kind + f.kind;
+}
