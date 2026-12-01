@@ -2602,7 +2602,15 @@ auto GlobalScope::Impl::Walker::checkedWithClass(Impl& impl, Decl* m, const Ty* 
     return false;
   if (Impl::isMemberSpecialization(static_cast<FunctionDecl*>(m)))
     return impl.memberSpecializationIsFor(static_cast<FunctionDecl*>(m), classTy); // `template<> R Button<RecipeID>::f()`: for its instantiation only
-  return allMembers || (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Destructor));
+  if (allMembers || (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Destructor)))
+    return true;
+  // A copy or move constructor (`Holder(const Holder& other)`, `Holder(Holder&& other)`): code generation runs it wherever an
+  // instance is copied or moved, which no call names (a variable's initializer, an argument, a return, the implicit copy of a
+  // class holding one), so it is checked with the class, as a destructor is; its errors count where code generation emits it
+  // (GlobalScope::functionEmitted). Until 2026-12-01 none was checked: `: held(other.raw)` of a `T held` that two
+  // constructors take equally well ran the first, silently.
+  auto* f = static_cast<FunctionDecl*>(m);
+  return (f->flags & DF_Constructor) && !f->params.empty() && impl.neverConversion(f);
 }
 
 auto GlobalScope::Impl::Walker::checkClassMembers(Walker& sub, const Ty* classTy, const Subst& subst, bool allMembers) -> void

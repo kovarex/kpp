@@ -1,0 +1,57 @@
+// spec: a class template's user-declared copy and move constructors are checked in each instance whose copy or move code generation emits, as C++ instantiates them where they are used ([temp.inst] 11; [class.copy.ctor] 14: an implicitly defined copy constructor copies each member by its own): beside implicit Number(i64) and Number(f64), Holder<Number>'s `Holder(const Holder& other) : held(other.raw)` (`Holder<Number> b = a;`, and Owner's implicit copy constructor, `Owner o2 = o;`) and `Holder(Holder&& other) : held(other.raw + 1)` (`return h;` of a by-value parameter, which moves it) are errors, once each; Kept<Number>'s, an instance never copied nor moved, are not (as clang and g++ have it for its C++ transliteration with a Number() beside, which a kpp class keeps)
+// found after the previous commit, whose message named it as the next fix (2026-12-01): a copy or move constructor is called by no name, so no walk asked for an instance's, and kpp ran Number(i64) for each, silently, where clang and g++ give the two errors
+// error: class_template_copy_constructor_is_checked_where_it_is_used.kpp:21: error: the construction of Number from (const int32&) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_copy_constructor_is_checked_where_it_is_used.kpp:22: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: class_template_copy_constructor_is_checked_where_it_is_used.kpp:33:
+// no-warning: class_template_copy_constructor_is_checked_where_it_is_used.kpp:34:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Holder
+{
+public:
+  Holder(i64 x) : held(x), raw(i32(x)) {}
+  Holder(const Holder& other) : held(other.raw) {}
+  Holder(Holder&& other) : held(other.raw + 1) {}
+
+  T held;
+  i32 raw = 0;
+};
+
+template<typename T>
+class Kept
+{
+public:
+  Kept(i64 x) : held(x), raw(i32(x)) {}
+  Kept(const Kept& other) : held(other.raw) {}
+  Kept(Kept&& other) : held(other.raw + 1) {}
+
+  T held;
+  i32 raw = 0;
+};
+
+class Owner
+{
+public:
+  Holder<Number> h = Holder<Number>(i64(3));
+};
+
+Holder<Number> pass(Holder<Number> h) { return h; }
+
+int main()
+{
+  Holder<Number> a(i64(1));
+  Holder<Number> b = a;
+  Owner o;
+  Owner o2 = o;
+  Holder<Number> c = pass(Holder<Number>(i64(2)));
+  Kept<Number> k(i64(4));
+  return b.held.kind + o2.h.held.kind + c.held.kind + k.held.kind;
+}
