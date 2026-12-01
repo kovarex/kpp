@@ -3,6 +3,7 @@
 #include "GlobalScopeImpl.hpp"
 #include "../Ast/AstWalk.hpp"
 #include "../tests.hpp"
+#include "gcc_atomics.hpp"
 #include "sse_macros.hpp"
 #include <cmath> // std::isnan, isinf, fabs (MSVC's headers brought it in by chance; libstdc++'s do not)
 
@@ -605,10 +606,11 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   if (name.parts.size() != 1)
     return; // (the C import's inline bodies name the C compiler's builtins: codegen's to judge, if emitted)
   // What the code generator implements by name, macros of the C headers: va_start and its kin,
-  // the SSE intrinsics and their _MM_ helpers (one it does not implement is its error).
+  // the SSE intrinsics and their _MM_ helpers, and GCC's atomic builtins, which clang declares itself
+  // (gcc_atomics.hpp; one it does not implement is its error).
   std::string_view spelled = symbols.name(name.parts[0].symbol);
   if (spelled == "va_start" || spelled == "va_end" || spelled == "va_copy" || spelled == "va_arg" || spelled.starts_with("_mm_") ||
-      spelled.starts_with("_MM_"))
+      spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_"))
     return;
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
@@ -9053,6 +9055,23 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX)
           if (const Ty* t = sseMacroResult(symbols.name(n->name.parts[0].symbol), types))
             return t;
+        // GCC's atomic builtins (gcc_atomics.hpp): bool, void, or the type the first argument points to, as clang types
+        // `__sync_fetch_and_add(&count, 1)`.
+        if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX)
+          switch (gccAtomic(symbols.name(n->name.parts[0].symbol)))
+          {
+            case GccAtomic::None:
+              break;
+            case GccAtomic::Bool:
+              return types.boolType();
+            case GccAtomic::Void:
+              return types.voidType();
+            case GccAtomic::Operand:
+              if (std::vector<const Ty*> args = argTypesOf(c->args); !args.empty() && args[0])
+                if (const Ty* p = types.unqualified(types.stripRef(args[0])); p && p->kind == TyKind::Pointer && p->inner)
+                  return types.unqualified(p->inner);
+              break;
+          }
         return types.unknown();
       case Found::Local: ++stats.namesLocal; break;
       case Found::Member: ++stats.namesMember; break;

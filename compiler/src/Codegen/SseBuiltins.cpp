@@ -2,6 +2,7 @@
 // SseBuiltins.hpp, part of the struct's body in Codegen/Emitter.hpp. A translation unit of its own
 // since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
+#include "../gcc_atomics.hpp"
 
 auto codegen::Emitter::sseTypeByName(const std::string& name) -> const Ty*
 {
@@ -1620,6 +1621,30 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     fn += "  call void @llvm.debugtrap()\n";
     return Value{"", types.voidType(), false};
   }
+  if (base == "memcpy" || base == "memmove" || base == "memset")
+  {
+    // The C library's functions, as clang emits them: llvm.memcpy, llvm.memmove and llvm.memset (a call of the
+    // function, or a few moves of a small constant size), each giving the destination.
+    arguments(3, 3);
+    const Ty* voidPointer = types.pointer(types.voidType());
+    std::string to = convert(rvalue(c->args[0]), voidPointer, c, true).text;
+    std::string from = base == "memset" ? convert(rvalue(c->args[1]), types.intType(32), c).text
+                                        : convert(rvalue(c->args[1]), voidPointer, c, true).text;
+    std::string size = convert(rvalue(c->args[2]), types.intType(64, true), c).text;
+    if (base == "memset")
+    {
+      std::string byte = newTemp();
+      fn += "  " + byte + " = trunc i32 " + from + " to i8\n";
+      std::string set = sseIntrinsic("llvm.memset.p0.i64", "void", "ptr, i8, i64, i1");
+      fn += "  call void " + set + "(ptr " + to + ", i8 " + byte + ", i64 " + size + ", i1 false)\n";
+    }
+    else
+    {
+      std::string copy = sseIntrinsic("llvm." + base + ".p0.p0.i64", "void", "ptr, ptr, i64, i1");
+      fn += "  call void " + copy + "(ptr " + to + ", ptr " + from + ", i64 " + size + ", i1 false)\n";
+    }
+    return Value{to, voidPointer, false};
+  }
   if (base == "alloca")
   {
     // Stack memory for the rest of the function, as _alloca's (aligned to 16 bytes, as clang's).
@@ -1629,4 +1654,195 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     return Value{r, types.pointer(types.voidType()), false};
   }
   return std::nullopt;
+}
+
+// GCC's atomic builtins (gcc_atomics.hpp) on an integer or a pointer of 1, 2, 4 or 8 bytes, each the LLVM instruction
+// clang emits for it: cmpxchg, atomicrmw, an atomic load or store, a fence. The __sync_ forms are sequentially
+// consistent, but __sync_lock_test_and_set, which acquires, and __sync_lock_release, which releases; the __atomic_
+// forms take their memory order (__ATOMIC_RELAXED 0 to __ATOMIC_SEQ_CST 5), one that is no constant as
+// __ATOMIC_SEQ_CST, the strongest; an order the operation has none of (a load's release) is an error, where GCC warns.
+auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  GccAtomic kind = gccAtomic(name);
+  if (kind == GccAtomic::None)
+  {
+    if (name.starts_with("__sync_") || name.starts_with("__atomic_"))
+      unsupported(c, "GCC's atomic builtin " + name);
+    return std::nullopt;
+  }
+  auto arguments = [&](size_t count)
+  {
+    if (c->args.size() != count)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // A memory order, LLVM's name of it (a relaxed one is monotonic). What GCC refuses of an operation is an error: a
+  // load's release or acq_rel, a store's acquire, consume or acq_rel, a failed compare-exchange's release or acq_rel.
+  auto order = [&](size_t i, std::initializer_list<int64_t> refused) -> std::string
+  {
+    std::optional<int64_t> k = evalConst(c->args[i], 0);
+    if (!k)
+    {
+      rvalue(c->args[i]);
+      return "seq_cst";
+    }
+    static const char* const names[] = {"monotonic", "acquire", "acquire", "release", "acq_rel", "seq_cst"};
+    static const char* const spelled[] = {"RELAXED", "CONSUME", "ACQUIRE", "RELEASE", "ACQ_REL", "SEQ_CST"};
+    if (*k < 0 || *k > 5)
+      fail(c, name + " with the memory order " + std::to_string(*k) + ", none of __ATOMIC_RELAXED (0) to __ATOMIC_SEQ_CST (5)");
+    for (int64_t r : refused)
+      if (*k == r)
+        fail(c, name + " with the memory order __ATOMIC_" + spelled[*k] + ", which GCC refuses for it");
+    return names[*k];
+  };
+  if (name == "__sync_synchronize" || name == "__atomic_thread_fence" || name == "__atomic_signal_fence")
+  {
+    bool sync = name == "__sync_synchronize";
+    arguments(sync ? 0 : 1);
+    std::string o = sync ? "seq_cst" : order(0, {});
+    if (o != "monotonic") // (a relaxed fence orders nothing)
+      fn += std::string("  fence ") + (name == "__atomic_signal_fence" ? "syncscope(\"singlethread\") " : "") + o + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
+  {
+    // An object of 1, 2, 4 or 8 bytes is, on every target kpp builds for (16 only with cmpxchg16b, which clang does
+    // not assume either).
+    arguments(2);
+    std::optional<int64_t> size = evalConst(c->args[0], 0);
+    if (!size)
+      unsupported(c, name + " of a size that is no constant");
+    rvalue(c->args[1]);
+    return Value{*size == 1 || *size == 2 || *size == 4 || *size == 8 ? "true" : "false", types.boolType(), false};
+  }
+  if (name == "__atomic_test_and_set" || name == "__atomic_clear")
+  {
+    // The byte the pointer points to, whatever its type: set to 1, whether it was set; or cleared.
+    arguments(2);
+    std::string place = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
+    if (name == "__atomic_clear")
+    {
+      fn += "  store atomic i8 0, ptr " + place + " " + order(1, {1, 2, 4}) + ", align 1\n";
+      return Value{"", types.voidType(), false};
+    }
+    std::string old = newTemp(), r = newTemp();
+    fn += "  " + old + " = atomicrmw xchg ptr " + place + ", i8 1 " + order(1, {}) + ", align 1\n";
+    fn += "  " + r + " = icmp ne i8 " + old + ", 0\n";
+    return Value{r, types.boolType(), false};
+  }
+  // The others act on the object the first argument points to: an integer or a pointer of 1, 2, 4 or 8 bytes, at its
+  // own alignment (as GCC asks).
+  if (c->args.empty())
+    unsupported(c, name + " without arguments");
+  const Ty* place = c->args[0]->ty ? types.unqualified(types.stripRef(c->args[0]->ty)) : nullptr;
+  if (!place || place->kind != TyKind::Pointer || !place->inner)
+    fail(c, name + " of something that is no pointer");
+  const Ty* t = types.unqualified(place->inner);
+  bool pointer = t->kind == TyKind::Pointer;
+  uint64_t size = pointer || t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum ? sizeOf(t, c) : 0;
+  if (size != 1 && size != 2 && size != 4 && size != 8)
+    unsupported(c, name + " of " + types.toString(t, &symbols) + " (an integer or a pointer of 1, 2, 4 or 8 bytes it builds)");
+  std::string ty = llType(t, c), align = ", align " + std::to_string(size);
+  std::string at = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
+  auto value = [&](size_t i) { return convert(rvalue(c->args[i]), t, c).text; };
+  // __sync_fetch_and_add and __atomic_fetch_add give the value before, __sync_add_and_fetch and __atomic_add_fetch the
+  // value after (nand: ~(old & v))
+  std::string op;
+  bool after = false;
+  for (const char* o : {"add", "sub", "or", "and", "xor", "nand"})
+    for (const std::string& form : {"__sync_fetch_and_" + std::string(o), "__atomic_fetch_" + std::string(o)})
+      if (name == form)
+        op = o;
+  for (const char* o : {"add", "sub", "or", "and", "xor", "nand"})
+    for (const std::string& form : {"__sync_" + std::string(o) + "_and_fetch", "__atomic_" + std::string(o) + "_fetch"})
+      if (name == form)
+        op = o, after = true;
+  if (!op.empty())
+  {
+    if (pointer)
+      unsupported(c, name + " of a pointer");
+    bool sync = name.starts_with("__sync_");
+    arguments(sync ? 2 : 3);
+    std::string v = value(1), old = newTemp();
+    std::string o = sync ? "seq_cst" : order(2, {});
+    fn += "  " + old + " = atomicrmw " + op + " ptr " + at + ", " + ty + " " + v + " " + o + align + "\n";
+    if (!after)
+      return Value{old, t, false};
+    std::string r = newTemp();
+    if (op == "nand")
+    {
+      std::string both = newTemp();
+      fn += "  " + both + " = and " + ty + " " + old + ", " + v + "\n";
+      fn += "  " + r + " = xor " + ty + " " + both + ", -1\n";
+    }
+    else
+      fn += "  " + r + " = " + op + " " + ty + " " + old + ", " + v + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__sync_bool_compare_and_swap" || name == "__sync_val_compare_and_swap")
+  {
+    arguments(3);
+    std::string expected = value(1), desired = value(2), pair = newTemp(), r = newTemp();
+    fn += "  " + pair + " = cmpxchg ptr " + at + ", " + ty + " " + expected + ", " + ty + " " + desired + " seq_cst seq_cst" +
+          align + "\n";
+    bool success = name == "__sync_bool_compare_and_swap";
+    fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + (success ? ", 1\n" : ", 0\n");
+    return Value{r, success ? types.boolType() : t, false};
+  }
+  if (name == "__sync_lock_test_and_set" || name == "__atomic_exchange_n")
+  {
+    bool sync = name == "__sync_lock_test_and_set";
+    arguments(sync ? 2 : 3);
+    std::string v = value(1), r = newTemp();
+    fn += "  " + r + " = atomicrmw xchg ptr " + at + ", " + ty + " " + v + " " + (sync ? "acquire" : order(2, {})) + align + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__sync_lock_release")
+  {
+    arguments(1);
+    fn += "  store atomic " + ty + " " + (pointer ? "null" : "0") + ", ptr " + at + " release" + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_load_n")
+  {
+    arguments(2);
+    std::string r = newTemp();
+    fn += "  " + r + " = load atomic " + ty + ", ptr " + at + " " + order(1, {3, 4}) + align + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__atomic_store_n")
+  {
+    arguments(3);
+    std::string v = value(1);
+    fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_compare_exchange_n")
+  {
+    // (place, expected's address, desired, weak, success's order, failure's order): whether *place held *expected
+    // and now holds desired; where it did not, *expected is what it held, as clang branches to store it
+    arguments(6);
+    std::string expectedAt = convert(rvalue(c->args[1]), types.pointer(types.voidType()), c, true).text;
+    std::string desired = value(2);
+    std::optional<int64_t> weak = evalConst(c->args[3], 0);
+    if (!weak)
+      rvalue(c->args[3]); // (a strong one where it is no constant: it does what a weak one may)
+    std::string success = order(4, {}), failure = order(5, {3, 4});
+    std::string expected = newTemp(), pair = newTemp(), old = newTemp(), held = newTemp();
+    fn += "  " + expected + " = load " + ty + ", ptr " + expectedAt + align + "\n";
+    fn += "  " + pair + " = cmpxchg " + (weak && *weak ? "weak " : "") + "ptr " + at + ", " + ty + " " + expected + ", " + ty +
+          " " + desired + " " + success + " " + failure + align + "\n";
+    fn += "  " + old + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+    fn += "  " + held + " = extractvalue { " + ty + ", i1 } " + pair + ", 1\n";
+    std::string storeL = newLabel("cmpxchg.store"), doneL = newLabel("cmpxchg.done");
+    fn += "  br i1 " + held + ", label %" + doneL + ", label %" + storeL + "\n";
+    startBlock(storeL);
+    fn += "  store " + ty + " " + old + ", ptr " + expectedAt + align + "\n";
+    emitBranch(doneL);
+    startBlock(doneL);
+    return Value{held, types.boolType(), false};
+  }
+  unsupported(c, "GCC's atomic builtin " + name);
 }

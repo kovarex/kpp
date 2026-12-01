@@ -1365,6 +1365,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "unsigned short __builtin_bswap16(unsigned short)", "unsigned int __builtin_bswap32(unsigned int)",
         "unsigned long long __builtin_bswap64(unsigned long long)", "long __builtin_expect(long, long)",
         "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)", "void __builtin_debugtrap(void)",
+        // (the C library's functions, as SDL3's SDL_memcpy, SDL_memmove and SDL_memset call them on Linux)
+        "void* __builtin_memcpy(void*, const void*, __SIZE_TYPE__)", "void* __builtin_memmove(void*, const void*, __SIZE_TYPE__)",
+        "void* __builtin_memset(void*, int, __SIZE_TYPE__)",
         // (the tzcnt instruction, clang's bmiintrin.h's __tzcnt_u64 is a call of)
         "unsigned short __builtin_ia32_tzcnt_u16(unsigned short)", "unsigned int __builtin_ia32_tzcnt_u32(unsigned int)",
         "unsigned long long __builtin_ia32_tzcnt_u64(unsigned long long)"})

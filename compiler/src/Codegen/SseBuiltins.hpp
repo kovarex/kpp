@@ -57,7 +57,12 @@
     // GCC's builtins that C code calls, which the import declares (clang declares them itself, so no
     // header does): __builtin_clz, __builtin_ctz and __builtin_popcount on unsigned int, unsigned
     // long (the target's C long) and unsigned long long, __builtin_bswap16, 32 and 64,
-    // __builtin_expect, __builtin_prefetch, __builtin_alloca and __builtin_debugtrap, as clang emits them.
+    // __builtin_expect, __builtin_prefetch, __builtin_alloca, __builtin_debugtrap, __builtin_memcpy, __builtin_memmove
+    // and __builtin_memset, as clang emits them.
     // Nothing for other names.
     std::optional<Value> gccBuiltin(NameExpr* n, CallExpr* c);
+
+    // GCC's atomic builtins (gcc_atomics.hpp), which no declaration names: the __sync_ and __atomic_ operations on an
+    // integer or a pointer, as clang emits them. Nothing for other names; an error for another __sync_ or __atomic_ one.
+    std::optional<Value> atomicBuiltin(NameExpr* n, CallExpr* c);
 

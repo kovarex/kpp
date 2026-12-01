@@ -6236,6 +6236,23 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   `__get_cpuid` and `__get_cpuid_count`, inline functions whose bodies are inline asm (which codegen
   refuses), are its cpuid instruction, as MSVC's `__cpuid` is: the game's SystemUtil on Linux. Specs
   interop/c_gcc_builtins and interop/c_cpuid_header.
+- **GCC's atomic and memory builtins (2026-12-01, SDL3 on Linux):** SDL3's SDL_atomic.c and
+  SDL_spinlock.c call GCC's `__sync_` and `__atomic_` builtins (`__sync_bool_compare_and_swap`,
+  `__atomic_load_n`, ...), which clang declares itself, generic over the integer or pointer their
+  first argument points to, as no C declaration could be; its SDL_memcpy, SDL_memmove and SDL_memset
+  call `__builtin_memcpy`, `__builtin_memmove` and `__builtin_memset`. The import declares the memory
+  ones beside the others, the C library's functions (llvm.memcpy, llvm.memmove, llvm.memset). The
+  atomic ones are names the walker leaves undeclared without an error, as the SSE macros, and types
+  a call to by what it gives (gcc_atomics.hpp: the type the first argument points to, bool or void);
+  the code generator builds each as clang does (atomicBuiltin: cmpxchg, atomicrmw, an atomic load or
+  store, a fence) on an integer or a pointer of 1, 2, 4 or 8 bytes. The __sync_ forms are
+  sequentially consistent, but lock_test_and_set (acquire) and lock_release (release); the __atomic_
+  ones take their memory order, one that is no constant as __ATOMIC_SEQ_CST, and an order the
+  operation has none of (a load's release) is an error, where GCC warns and takes another. The
+  generic forms that pass values through pointers (`__atomic_load`, `__atomic_compare_exchange`) and
+  arithmetic on a pointer are "codegen does not support ... yet". Specs interop/gcc_atomic_builtins
+  (each prints what clang 19 builds of the same code prints, at -O0 and -O2),
+  interop/gcc_atomic_order_refused_is_error and interop/gcc_memory_builtins.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on

@@ -1,0 +1,43 @@
+#pragma once
+// GCC's atomic builtins, the __sync_ and __atomic_ functions that C code calls on an integer or a pointer (SDL3's
+// SDL_atomic.c and SDL_spinlock.c on Linux, where its MSVC build calls _InterlockedCompareExchange and its kin):
+// clang declares them itself, generic, as no C declaration could (their operands are of the type the first
+// argument points to), so no header does. The walker leaves every `__sync_` and `__atomic_` name undeclared without
+// an error and types a call to one of these by what it gives; the code generator builds each
+// (Codegen/SseBuiltins.cpp's atomicBuiltin), and one it does not build is its error.
+#include <string_view>
+
+enum class GccAtomic
+{
+  None,    // no GCC atomic builtin of these
+  Operand, // the value of the type the first argument points to (__sync_fetch_and_add, __atomic_load_n)
+  Bool,    // whether it did (__sync_bool_compare_and_swap, __atomic_compare_exchange_n, __atomic_test_and_set)
+  Void     // nothing (__sync_lock_release, __atomic_store_n, the fences)
+};
+
+// What a call to the GCC atomic builtin named name gives.
+inline GccAtomic gccAtomic(std::string_view name)
+{
+  for (std::string_view op : {"add", "sub", "or", "and", "xor", "nand"})
+  {
+    // __sync_fetch_and_add, __sync_add_and_fetch, __atomic_fetch_add, __atomic_add_fetch
+    for (std::string_view prefix : {"__sync_fetch_and_", "__atomic_fetch_"})
+      if (name.size() == prefix.size() + op.size() && name.starts_with(prefix) && name.ends_with(op))
+        return GccAtomic::Operand;
+    for (std::string_view prefix : {"__sync_", "__atomic_"})
+      if (std::string_view suffix = prefix == "__sync_" ? "_and_fetch" : "_fetch";
+          name.size() == prefix.size() + op.size() + suffix.size() && name.starts_with(prefix) && name.ends_with(suffix) &&
+          name.substr(prefix.size(), op.size()) == op)
+        return GccAtomic::Operand;
+  }
+  if (name == "__sync_val_compare_and_swap" || name == "__sync_lock_test_and_set" || name == "__atomic_load_n" ||
+      name == "__atomic_exchange_n")
+    return GccAtomic::Operand;
+  if (name == "__sync_bool_compare_and_swap" || name == "__atomic_compare_exchange_n" || name == "__atomic_test_and_set" ||
+      name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
+    return GccAtomic::Bool;
+  if (name == "__sync_lock_release" || name == "__sync_synchronize" || name == "__atomic_store_n" || name == "__atomic_clear" ||
+      name == "__atomic_thread_fence" || name == "__atomic_signal_fence")
+    return GccAtomic::Void;
+  return GccAtomic::None;
+}

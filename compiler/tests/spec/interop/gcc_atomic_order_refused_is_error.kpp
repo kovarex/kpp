@@ -1,0 +1,21 @@
+// spec: a GCC atomic builtin in a memory order its operation has none of is an error, where GCC warns and takes another: a load's release, a store's acquire, a failed compare-exchange's acq_rel (gcc_atomic_builtins)
+// error: gcc_atomic_order_refused_is_error.kpp:7: error: __atomic_load_n with the memory order __ATOMIC_RELEASE, which GCC refuses for it
+// error: gcc_atomic_order_refused_is_error.kpp:8: error: __atomic_store_n with the memory order __ATOMIC_ACQUIRE, which GCC refuses for it
+// error: gcc_atomic_order_refused_is_error.kpp:12: error: __atomic_compare_exchange_n with the memory order __ATOMIC_ACQ_REL, which GCC refuses for it
+extern "C" import "stdint.h";
+
+i32 loadReleased(i32* x) { return __atomic_load_n(x, __ATOMIC_RELEASE); }
+void storeAcquired(i32* x) { __atomic_store_n(x, 1, __ATOMIC_ACQUIRE); }
+
+bool failedAcqRel(i32* x, i32* expected)
+{
+  return __atomic_compare_exchange_n(x, expected, 1, false, __ATOMIC_SEQ_CST, __ATOMIC_ACQ_REL);
+}
+
+int main()
+{
+  i32 x = 0;
+  i32 e = 0;
+  storeAcquired(&x);
+  return loadReleased(&x) + i32(failedAcqRel(&x, &e));
+}

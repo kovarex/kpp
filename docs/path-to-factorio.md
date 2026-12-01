@@ -2742,6 +2742,17 @@ rules come as the libraries need them; ogg needed three:
   (its harness prints C's bytes in debug and release); curl's loses openssl.c's two `private ;`, sdl-mixer's and the
   C++ libraries' are byte-identical. SDL3's kpp check went from 1,256 errors to 1,227, none new, and 63 after the
   unused pass (from 92).
+- GCC's atomic and memory builtins (2026-12-01, 18 of SDL3's kpp check's errors): on Linux SDL3's SDL_atomic.c and
+  SDL_spinlock.c call `__sync_bool_compare_and_swap`, `__sync_fetch_and_add`, `__sync_lock_test_and_set`,
+  `__sync_lock_release`, `__atomic_load_n`, `__atomic_exchange_n` and `__atomic_thread_fence` (its Windows build
+  MSVC's _Interlocked functions), and SDL_memcpy, SDL_memmove and SDL_memset `__builtin_memcpy` and its kin: "is not
+  declared", as clang declares them itself. The memory ones are declared by the import beside the others; the atomic
+  ones, generic over what their first argument points to, are names the walker types by what they give, and the code
+  generator builds every __sync_ and __atomic_ operation on an integer or a pointer of 1 to 8 bytes as clang does
+  (design.md, "GCC's atomic and memory builtins"). Specs `interop/gcc_atomic_builtins` (each operation prints what
+  clang 19 builds of the same code prints, at -O0 and -O2), `interop/gcc_atomic_order_refused_is_error` and
+  `interop/gcc_memory_builtins`. The library conversions are byte-identical, and SDL3's kpp check went from 1,227
+  errors to 1,209, none new, and 45 after the unused pass (from 63).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

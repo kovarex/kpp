@@ -1,0 +1,19 @@
+// spec: GCC's __builtin_memcpy, __builtin_memmove and __builtin_memset, which C code calls and clang declares itself, are the C library's functions, each giving the destination, of a constant size or another; each prints what the snippet's code built by clang 19 prints
+// found converting SDL3 for Linux: SDL_memcpy, SDL_memmove and SDL_memset call them where the compiler is GCC's kind, "'__builtin_memcpy' is not declared"
+extern "C" import "stdio.h";
+volatile int count = 5;
+
+int main()
+{
+  char text[16] = "abcdefghij";
+  char copy[16];
+  void* r = __builtin_memcpy(copy, text, 11);
+  printf("%s %d\n", copy, int(r == (void*)copy));
+  r = __builtin_memmove(text + 2, text, count);
+  printf("%s %d\n", text, int(r == (void*)(text + 2)));
+  r = __builtin_memset(text + 1, 'z', 3);
+  printf("%s %d ", text, int(r == (void*)(text + 1)));
+  __builtin_memset(copy, 0x141, count);
+  printf("%d %s\n", copy[0], copy + 5);
+  return 0;
+}
