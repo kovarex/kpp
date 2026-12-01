@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 # Writes a C library's system headers as its C build finds them on a platform,
 # programs/factorio/c-libraries/NAME/system-macros-PLATFORM.txt, which kpp's converter reads (SystemHeaders,
-# compiler/src/Converter/PreprocessorConfiguration.inl; docs/path-to-factorio.md, "Converting the C libraries"):
-# for each system header the library's files include or ask about (__has_include), the macros an #include of it
-# defines, as clang's -dM of the header alone with the library's flags prints them, for the names the library's
-# #if lines test, its #define lines use and its code calls (and the names those macros' bodies use), and its object-like
-# macros of type words and qualifiers that the code names (X11's `#define Bool int`, `#define _Xconst const`: the
-# converter writes them out where the code names them, as kpp's C import declares nothing of such a name that the
-# converted code could name, systemTypeMacros; each as the import has it) and those that call a function the import
-# declares or are members' paths (glibc's `#define SIGRTMAX (__libc_current_sigrtmax ())`, linux/input.h's `#define
-# input_event_sec time.tv_sec`: systemExpressionMacros, written out too), its function-like macros as kpp's C import
-# reads the header (the converter writes them out where the code calls them, as C expands them,
-# and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
+# compiler/src/Converter/PreprocessorConfiguration.inl; docs/path-to-factorio.md, "Converting the C libraries"): for
+# each system header the library's files include or ask about (__has_include), the macros an #include of it defines, as
+# clang's -dM of the header alone with the library's flags prints them, for the names the library's #if lines test, its
+# #define lines use, its code calls and the arguments of its code's uses of its function-like macros have (C expands a
+# system macro there before a macro stringizes or pastes it, and so does the converter), and the names those macros'
+# bodies use, and its object-like macros of type words and qualifiers that the code names (X11's `#define Bool int`,
+# `#define _Xconst const`: the converter writes them out where the code names them, as kpp's C import declares nothing
+# of such a name that the converted code could name, systemTypeMacros; each as the import has it) and those that call a
+# function the import declares or are members' paths (glibc's `#define SIGRTMAX (__libc_current_sigrtmax ())`,
+# linux/input.h's `#define input_event_sec time.tv_sec`: systemExpressionMacros, written out too), its function-like
+# macros as kpp's C import reads the header (the converter writes them out where the code calls them, as C expands
+# them, and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
 # there, with _GNU_SOURCE, and ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that
 # the two have otherwise is an error); a C or POSIX header's function-like macros whose names it declares a function of
-# too (`functions NAME ...`: the converter keeps a call of one the function's, C11 7.1.4); the library's own macros that
-# change them, which the header's #if lines test (`depends NAME ...`: each of the library's #defines of the name
-# before the header, and of the names its body uses, makes the -dM of the two differ from the converter's
-# reading, the library's macro and then the header's); the headers the build does not find (`missing <H>`), and
-# those it finds that do not compile alone (`failing <H>`, an #error off their platform). The converter reads no
-# system header itself: what an #if of a system macro answers comes from this file, made where the platform's
-# headers are, and an #include of a missing or failing header, or of one whose `depends` macro the library has
-# made otherwise than the build's flags, is an error, but where the library's files include the header so: each
-# such context has a section of its own after the header's (`with #define NAME BODY` or `with #undef NAME` lines, the
-# library's values it holds for, then the -dM of the header after them), as clang's -E -dD of the library's .c files
-# finds the contexts (SDL3's SDL_internal.h, which each of its files includes first, defines _GNU_SOURCE before any
-# system header, which glibc's features.h reads).
+# too (`functions NAME ...`: the converter keeps a call of one the function's, C11 7.1.4); the library's own macros
+# that change them, which the header's #if lines test (`depends NAME ...`: each of the library's #defines of the name
+# before the header, and of the names its body uses, makes the -dM of the two differ from the converter's reading, the
+# library's macro and then the header's); the headers the build does not find (`missing <H>`), and those it finds that
+# do not compile alone (`failing <H>`, an #error off their platform). The converter reads no system header itself: what
+# an #if of a system macro answers comes from this file, made where the platform's headers are, and an #include of a
+# missing or failing header, or of one whose `depends` macro the library has made otherwise than the build's flags, is
+# an error, but where the library's files include the header so: each such context has a section of its own after the
+# header's (`with #define NAME BODY` or `with #undef NAME` lines, the library's values it holds for, then the -dM of
+# the header after them), as clang's -E -dD of the library's .c files finds the contexts (SDL3's SDL_internal.h, which
+# each of its files includes first, defines _GNU_SOURCE before any system header, which glibc's features.h reads).
 #
 #   python system-macros.py NAME PLATFORM --factorio DIR --flags FILE [--arm64] [--clang CLANG] [--config DIR]
 #
@@ -103,7 +103,7 @@ files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
 include = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 has_include = re.compile(r'__has_include\s*\(\s*([<"])([^>"]+)[>"]\s*\)')
 identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-headers, names, own, called, named = set(), set(), {}, set(), set()
+headers, names, own, called, named, codes = set(), set(), {}, set(), set(), []
 
 
 def kpp_own(name):
@@ -128,6 +128,7 @@ for path in files:
     called.update(m.group(1) for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", code))
     # (and every name it has: a system header's macro of type words and qualifiers is written out where the code names it)
     named.update(identifier.findall(code))
+    codes.append(code)
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
     here = os.path.dirname(path)
@@ -161,6 +162,20 @@ for path in files:
             rest = definition.group(2) if definition else ""
         names.update(n for n in identifier.findall(rest) if n != "defined")
 names |= {n for n in called if not kpp_own(n)}
+# And the names in the arguments of the code's uses of the library's function-like macros: C expands a system header's
+# macro there before it puts the argument in, where the macro passes it on to one that stringizes or pastes it, and the
+# converter does so with the macros this file has (SDL3's `SDL_assert_release(viewport != NULL)`, which
+# SDL_enabled_assert stringizes: "viewport != ((void*)0)").
+function_like = {n for n, texts in own.items() if any(t is not None and t[len(n):].startswith("(") for t in texts)}
+for code in codes:
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", code):
+        if m.group(1) not in function_like:
+            continue
+        depth, end = 1, m.end()
+        while end < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+        names.update(n for n in identifier.findall(code[m.end():end - 1]) if not kpp_own(n))
 
 # A header both spelled "H" and <H>, which the library's directories do not have, is one: clang looks for "H" where <H>
 # is found once the includer's directory and the library's do not have it (SDL3's libm/s_isnan.c's "math.h" and
