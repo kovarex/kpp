@@ -1,0 +1,65 @@
+// spec: the traits that convert check a derived-to-base conversion and a conversion function as C++'s do, as if from a context unrelated to both types ([meta.rel] 5, [meta.unary.prop] 9): a derived class's reference or pointer to a base reached through a private or protected base, and a value through a private conversion operator, make std::isConstructible of a reference, std::isAssignable of a pointer, std::isInvocable's arguments and a member function pointer's object, and std::isInvocableR's result false, as isConvertible already was; through a public base and a public conversion they hold, and an if constexpr on them takes what C++ takes (`false false true false false false`, `false true false false false true`, `false false true false true false true`, `false false true true`, `0 1`, as clang and g++ print)
+// found checking kpp's type traits against clang's and g++'s (2026-12-01): kpp printed `true true true false true true`, `true true true true true true true`, `true true true true` and `1 1`, conversionRank's answer, which looks at no access
+class Base
+{
+public:
+  void poke() {}
+
+  i32 value = 1;
+};
+
+class Hidden : private Base
+{
+};
+
+class Guarded : protected Base
+{
+};
+
+class Shown : public Base
+{
+};
+
+class Narrowing
+{
+private:
+  implicit operator i32() const { return 1; }
+};
+
+class Widening
+{
+public:
+  implicit operator i32() const { return 1; }
+};
+
+Hidden* makeHidden() { return nullptr; }
+Narrowing makeNarrowing() { return Narrowing(); }
+Widening makeWidening() { return Widening(); }
+
+template <typename T>
+i32 pass(T*)
+{
+  if constexpr (std::isInvocable<void (*)(Base*), T*>)
+    return 1;
+  return 0;
+}
+
+int main()
+{
+  std::println(std::isConvertible<Hidden*, Base*>, " ", std::isConvertible<Guarded*, Base*>, " ",
+               std::isConvertible<Shown*, Base*>, " ", std::isConvertible<Hidden&, Base&>, " ",
+               std::isConvertible<Guarded&, Base&>, " ", std::isConvertible<Hidden, Base>);
+  std::println(std::isConstructible<const Base&, Hidden&>, " ", std::isConstructible<const Base&, Shown&>, " ",
+               std::isConstructible<Base&&, Hidden>, " ", std::isConstructible<Base*, Hidden*>, " ",
+               std::isAssignable<Base*&, Hidden*>, " ", std::isAssignable<Base*&, Shown*>);
+  std::println(std::isInvocable<void (*)(Base*), Hidden*>, " ", std::isInvocable<void (*)(const Base&), Hidden>, " ",
+               std::isInvocable<void (*)(Base*), Shown*>, " ", std::isInvocable<void (*)(i32), Narrowing>, " ",
+               std::isInvocable<void (*)(i32), Widening>, " ", std::isInvocable<void (Base::*)(), Hidden&>, " ",
+               std::isInvocable<void (Base::*)(), Shown&>);
+  std::println(std::isInvocableR<Base*, decltype(&makeHidden)>, " ", std::isInvocableR<i32, decltype(&makeNarrowing)>, " ",
+               std::isInvocableR<i32, decltype(&makeWidening)>, " ", std::isInvocableR<void, decltype(&makeNarrowing)>);
+  Hidden hidden;
+  Shown shown;
+  std::println(pass(&hidden), " ", pass(&shown));
+  return 0;
+}

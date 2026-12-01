@@ -749,7 +749,12 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       // Tuple element forwardAsTuple gives; `int&` binds no int&&).
       if (a.size() != 2 || !a[1])
         return false;
-      return conversionRank(a[1]->isReference() ? a[1] : types.rref(a[1]), a[0]) < NotViable;
+      // (through a public base alone, and a public conversion function: until 2026-12-01 `const Base&` from a Hidden&,
+      // Base a private base of Hidden, was constructible, silently)
+      const Ty* from = a[1]->isReference() ? a[1] : types.rref(a[1]);
+      if (conversionRank(from, a[0]) >= NotViable)
+        return false;
+      return types.isDependent(from) || types.isDependent(a[0]) || convertsFromAnywhere(from, a[0]).value_or(true);
     }
     const Ty* t = types.unqualified(types.stripRef(a[0]));
     std::vector<const Ty*> args(a.begin() + 1, a.end());
@@ -1070,15 +1075,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       return false; // an rvalue binds no non-const lvalue reference
     // A derived class's object, reference or pointer to its base's only through a public base (until 2026-11-22 through
     // a protected or private one too).
-    {
-      const Ty* f = types.unqualified(types.stripRef(from));
-      const Ty* t = types.unqualified(types.stripRef(to));
-      if (f->kind == TyKind::Pointer && t->kind == TyKind::Pointer && f->inner && t->inner)
-        f = types.unqualified(f->inner), t = types.unqualified(t->inner);
-      if (f->kind == TyKind::Class && t->kind == TyKind::Class && f != t && !types.isDependent(f) && !types.isDependent(t) && isBaseClass(t, f))
-        if (std::optional<bool> reached = publicBaseOf(f, t, 0); !reached || !*reached)
-          return reached;
-    }
+    if (std::optional<bool> anywhere = convertsFromAnywhere(from, to); !anywhere || !*anywhere)
+      return anywhere;
     // A class's object to its own class or a base by value: the copy or move construction that declval's value chooses
     // ([dcl.init.general] 16.6.2), none when that constructor is deleted or private: isConvertible<NotCopyable, NotCopyable>
     // (its copy constructor deleted, which leaves it no move constructor) held until 2026-11-29, the conversion ranked as the
@@ -1093,27 +1091,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         return constructibleFromSelf(types.qualified(t, types.stripRef(from)->isConst, false), !lvalue, TraitForm::Plain);
       }
     }
-    int rank = conversionRank(from, to);
-    if (rank != 4)
-      return rank < NotViable;
-    // A user-defined conversion: the converting constructor or conversion operator it calls must be public, std::is_convertible
-    // checking access as if from a context unrelated to both types ([meta.rel] 5). Until 2026-12-01 a private or protected one
-    // converted, silently: isConvertible<i32, Q> of a private `implicit Q(i32)`, isConvertible<P, i32> of a private
-    // `implicit operator i32()`.
-    auto outside = [](const FunctionDecl* f) { return f->access != Access::Private && f->access != Access::Protected; };
-    if (const Ty* t = types.unqualified(types.stripRef(to)); t->kind == TyKind::Class && !t->isBraceList())
-    {
-      bool ambiguous = false;
-      if (FunctionDecl* c = chooseConstructor(t, {from}, nullptr, nullptr, true, &ambiguous); c && !neverConversion(c))
-        return outside(c);
-    }
-    if (types.unqualified(types.stripRef(from))->kind == TyKind::Class)
-    {
-      bool ambiguous = false;
-      if (FunctionDecl* op = chooseConversion(conversionObject(from), to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous))
-        return outside(op);
-    }
-    return true;
+    return conversionRank(from, to) < NotViable; // (and what it calls public: convertsFromAnywhere above)
   }
   // The traits that need a class's members, answered as C++'s intrinsics answer them; nullopt
   // where that cannot be decided here (unknown or dependent types, a class without definition).
@@ -1197,7 +1175,10 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       return true;
     if (!result || !result->isKnown() || types.isDependent(result))
       return std::nullopt;
-    return conversionRank(result, a[0]) < NotViable;
+    if (conversionRank(result, a[0]) >= NotViable)
+      return false;
+    // (until 2026-12-01 through a private base or conversion operator too)
+    return types.isDependent(a[0]) || convertsFromAnywhere(result, a[0]).value_or(true);
   }
   return std::nullopt;
 }
@@ -2949,6 +2930,43 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
   return answer;
 }
 
+auto GlobalScope::Impl::convertsFromAnywhere(const Ty* from, const Ty* to) -> std::optional<bool>
+{
+  if (!from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to))
+    return std::nullopt;
+  const Ty* f = types.unqualified(types.stripRef(from));
+  const Ty* t = types.unqualified(types.stripRef(to));
+  if (f->kind == TyKind::Pointer && t->kind == TyKind::Pointer && f->inner && t->inner)
+  {
+    const Ty* fi = types.unqualified(f->inner);
+    const Ty* ti = types.unqualified(t->inner);
+    if (fi->kind == TyKind::Class && ti->kind == TyKind::Class && fi != ti && !types.isDependent(fi) && !types.isDependent(ti) && isBaseClass(ti, fi))
+      return publicBaseOf(fi, ti, 0);
+    return true;
+  }
+  if (f->kind == TyKind::Class && t->kind == TyKind::Class && f != t && !types.isDependent(f) && !types.isDependent(t) && isBaseClass(t, f))
+    return publicBaseOf(f, t, 0);
+  if (conversionRank(from, to) != 4)
+    return true;
+  // A user-defined conversion: the converting constructor or conversion operator it calls must be public. Until 2026-12-01
+  // a private or protected one converted, silently: isConvertible<i32, Q> of a private `implicit Q(i32)`, isConvertible<P,
+  // i32> of a private `implicit operator i32()`.
+  auto outside = [](const FunctionDecl* fn) { return fn->access != Access::Private && fn->access != Access::Protected; };
+  if (t->kind == TyKind::Class && !t->isBraceList())
+  {
+    bool ambiguous = false;
+    if (FunctionDecl* c = chooseConstructor(t, {from}, nullptr, nullptr, true, &ambiguous); c && !neverConversion(c))
+      return outside(c);
+  }
+  if (f->kind == TyKind::Class)
+  {
+    bool ambiguous = false;
+    if (FunctionDecl* op = chooseConversion(conversionObject(from), to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous))
+      return outside(op);
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result) -> std::optional<bool>
 {
   for (const Ty* a : args)
@@ -2973,6 +2991,10 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
         return std::nullopt;
       if (conversionRank(args[first + i], params[i]) >= NotViable)
         return false;
+      // (through a public base alone, by a public conversion function: until 2026-12-01 isInvocable<void (*)(Base*),
+      // Hidden*> of a private base, and of an argument whose conversion operator is private, were true, silently)
+      if (std::optional<bool> anywhere = convertsFromAnywhere(args[first + i], params[i]); !anywhere || !*anywhere)
+        return anywhere;
     }
     return true;
   };
@@ -3133,6 +3155,9 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       return object->kind == TyKind::Class || object->kind == TyKind::Unknown ? std::nullopt : std::optional<bool>(false);
     if (object != cls && !isBaseClass(cls, object))
       return false;
+    if (object != cls) // (a base's member through a public base alone: `(hidden.*f)()` of a private base's is no call)
+      if (std::optional<bool> reached = publicBaseOf(object, cls, 0); !reached || !*reached)
+        return reached;
     if (result)
       *result = c->inner->inner;
     return accepts(c->inner->args, c->inner->variadic, 1);

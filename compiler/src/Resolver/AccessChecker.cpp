@@ -653,6 +653,11 @@ auto GlobalScope::Impl::convertsOnlyToAccessibleBases(Node* node, FunctionDecl* 
       // takes its own class alone (`std::isAssignable<FCbFieldView, const FCbObjectView&>`, FCbFieldView declaring none).
       if (P(b->op) != P::Assign || (b->call != OperatorCall::Builtin && b->call != OperatorCall::Undecided))
         return true;
+      // A pointer's built-in assignment: a derived class's pointer to its base's (`std::isAssignable<Base*&, Hidden*>`, true
+      // until 2026-12-01 of a private base, silently).
+      if (const Ty* lt = b->lhs && b->lhs->ty && b->lhs->ty->isKnown() ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
+          lt && lt->kind == TyKind::Pointer)
+        return toBase(b->rhs ? b->rhs->ty : nullptr, lt);
       const Ty* l = classOf(b->lhs, false);
       ClassDecl* def = l ? classDefinition(l) : nullptr;
       if (!def)

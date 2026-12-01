@@ -211,6 +211,11 @@
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
   // std::is_constructible ask; nullopt where a class on the way has no definition.
   std::optional<bool> publicBaseOf(const Ty* derived, const Ty* base, int depth = 0);
+  // Whether converting a value of type from to type to, which conversionRank ranks viable, uses only what any code may use,
+  // as the traits ask from a context unrelated to both types ([meta.rel] 5, [meta.unary.prop] 9): a derived class's
+  // object, reference or pointer to its base's through public bases alone (publicBaseOf), and a user-defined conversion's
+  // converting constructor or conversion operator public. nullopt where that is not known.
+  std::optional<bool> convertsFromAnywhere(const Ty* from, const Ty* to);
 
   // Whether aggregate t takes args in parentheses (`Pod(1, 2.5f)`, [dcl.init] 17.6.2.2), and
   // false for a class that is no aggregate.

@@ -4670,6 +4670,17 @@ code (`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewr
 classes/private_subscript_call_or_conversion_satisfies_no_trait,
 classes/private_subscript_or_call_operator_used_outside_its_class_is_error.
 
+**The traits' conversions through bases and conversion functions (2026-12-01).** The traits that convert a value
+(std::isConstructible of a reference, std::isInvocable's arguments and a member function pointer's object,
+std::isInvocableR's result) take a derived class's reference or pointer to a base only through public bases, and a
+user-defined conversion only by a public converting constructor or conversion operator, as isConvertible does
+(convertsFromAnywhere; [meta.rel] 5, [meta.unary.prop] 9); a requirement's built-in assignment of a pointer
+(std::isAssignable<Base*&, Hidden*>) converts a derived class's pointer through an accessible base alone. Until then they
+asked conversionRank, which looks at no access: isInvocable<void (*)(Base*), Hidden*> of a private base,
+isInvocable<void (*)(i32), Narrowing> of a private conversion operator and isInvocableR<Base*, Hidden* (*)()> were true,
+an if constexpr on them taking the branch C++ does not (silent wrong answers). Spec
+classes/conversion_through_a_private_base_or_private_conversion_satisfies_no_trait.
+
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 
 **Today.** A template's body exists once, in the parsed tree. Whatever types it for a set of
