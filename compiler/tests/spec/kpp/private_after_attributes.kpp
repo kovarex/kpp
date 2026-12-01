@@ -1,0 +1,25 @@
+// spec: attributes may stand before a file's `private`, as C++ writes them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's, as after it (design.md 15): fail's noreturn ends checked, which returns its value on no other path; another file's `private [[noreturn]]`, the order kpp had, is the same
+// factorio: SDL3's SDL_stretch.c, `#ifdef __clang__ __attribute__((noinline)) #endif static void get_scaler_datas(...)`: the conversion writes the `private` of the static after the attribute, apart from it by the #endif ("expected declaration", 4 of SDL3's kpp check errors)
+// exit: 3
+extern "C" import "stdlib.h";
+
+[[noreturn]] private void fail(i32 code)
+{
+  std::println("failed with ", code);
+  exit(code);
+}
+
+__attribute__((noinline)) private i32 twice(i32 x) { return 2 * x; }
+
+i32 checked(i32 x)
+{
+  if (x > 0)
+    return twice(x);
+  fail(3);
+}
+
+i32 main()
+{
+  std::println(checked(4), " ", fromThere(5));
+  return checked(0);
+}

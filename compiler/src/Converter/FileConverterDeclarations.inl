@@ -44,6 +44,37 @@
       return false;
     }
 
+    // The declaration of d, a function's through its type's alias (functionDeclaredByType), to its `;`, once for the
+    // names it declares when each is such a function (SDL3's `static k_handler_fn k_self, k_fn, ...;`); one beside
+    // another kind of name stays, a todo. (removeDecl took the name alone: the `;` stayed, and C's `private` with it.)
+    std::set<uint32_t> removedTypeDeclarations;
+    void removeFunctionsDeclaredByType(Decl* d, Span<Decl*> decls)
+    {
+      uint32_t start = declStart(d);
+      if (removedTypeDeclarations.count(start))
+        return;
+      uint32_t semi = d->token;
+      for (int depth = 0; semi < toks.size(); ++semi)
+        if (toks[semi].is(P::LParen) || toks[semi].is(P::LBrace) || toks[semi].is(P::LBracket))
+          ++depth;
+        else if (toks[semi].is(P::RParen) || toks[semi].is(P::RBrace) || toks[semi].is(P::RBracket))
+          --depth;
+        else if (depth == 0 && toks[semi].is(P::Semi))
+          break;
+      if (semi >= toks.size())
+        return;
+      for (Decl* other : decls)
+        if (other != d && other->token > d->token && other->token < semi && !functionDeclaredByType(other, decls))
+        {
+          todo(toks[d->token].offset,
+               "a declaration of functions through their type's alias beside another name: written as it was");
+          return;
+        }
+      removedTypeDeclarations.insert(start);
+      remove(start, lineEndAfter(endOffset(semi)) - start);
+      removeAttributesBefore(start);
+    }
+
     // Whether d declares a function through a function type's alias (`typedef void AesFunc(const uint8* Key);`
     // then `static AesFunc AesEncryptSW;`, which C++ reads as a function's declaration, not a variable's)
     // that one of decls defines with a body.
@@ -65,14 +96,40 @@
       }
       if (!t || t->kind != NodeKind::FunctionType)
         return false;
-      for (Decl* other : decls)
-        if (other->kind == NodeKind::FunctionDecl)
+      // (in C the name may be a macro of the file whose body is the names, each such a function: SDL3's `static
+      // k_handler_fn K_HANDLERS;`, K_HANDLERS `k_self, k_fn, ...`, which the conversion wrote out there)
+      std::vector<std::string> names{std::string(symbols.name(v->name.last().symbol))};
+      if (const std::string* body = in.c && d->token < toks.size() ? cOwnObjectAt(names[0], toks[d->token].offset) : nullptr)
+      {
+        std::string expanded = cExpandedObject(*body, toks[d->token].offset);
+        names.clear();
+        for (size_t a = 0; a <= expanded.size();)
         {
-          auto* f = static_cast<FunctionDecl*>(other);
-          if (f->body && f->name.parts.size() == 1 && f->name.last().symbol == v->name.last().symbol)
-            return true;
+          size_t b = std::min(expanded.find(',', a), expanded.size());
+          std::string name = expanded.substr(a, b - a);
+          name.erase(0, std::min(name.find_first_not_of(" \t\r\n"), name.size()));
+          name.erase(name.find_last_not_of(" \t\r\n") + 1);
+          if (name.empty() || isdigit((unsigned char)name[0]) || !std::all_of(name.begin(), name.end(), isIdentChar))
+            return false;
+          names.push_back(name);
+          a = b + 1;
         }
-      return false;
+      }
+      for (const std::string& name : names)
+      {
+        bool defined = false;
+        for (Decl* other : decls)
+          if (other->kind == NodeKind::FunctionDecl)
+          {
+            auto* f = static_cast<FunctionDecl*>(other);
+            if (f->body && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX &&
+                symbols.name(f->name.last().symbol) == name)
+              defined = true;
+          }
+        if (!defined)
+          return false;
+      }
+      return true;
     }
 
     void convertDecls(Span<Decl*> decls, bool namespaceScope, const std::string& prefix = "")
@@ -119,7 +176,7 @@
         {
           // `static AesFunc AesEncryptSW;` (a typedef of a function type): a function's forward declaration,
           // defined further on (AES.cpp), which goes as one written with its parameters does
-          removeDecl(d);
+          removeFunctionsDeclaredByType(d, decls);
           counts.add("forward declarations removed");
           continue;
         }
@@ -1880,6 +1937,39 @@
       uint32_t start = declStart(d);
       uint32_t end = d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : start;
       remove(start, lineEndAfter(end) - start);
+      removeAttributesBefore(start);
+    }
+
+    // The attributes before the declaration from start (declStart's) that the parse gives it, apart from it by a line
+    // the configuration blanks or a comment (`#ifdef __clang__ __attribute__((noreturn)) #endif static void fail(void);`):
+    // they go with it, as those on the lines just above it do (declStart), or they would be the next declaration's.
+    void removeAttributesBefore(uint32_t start)
+    {
+      auto at = std::lower_bound(toks.begin(), toks.end(), start, [](const Token& t, uint32_t o) { return t.offset < o; });
+      for (uint32_t k = uint32_t(at - toks.begin()); k > 0;)
+      {
+        uint32_t open = k - 1;
+        if (!toks[open].is(P::RParen) && !toks[open].is(P::RBracket))
+          return;
+        for (int depth = 0;; --open)
+        {
+          if (toks[open].is(P::RParen) || toks[open].is(P::RBracket))
+            ++depth;
+          else if ((toks[open].is(P::LParen) || toks[open].is(P::LBracket)) && --depth == 0)
+            break;
+          if (open == 0)
+            return;
+        }
+        bool square = toks[open].is(P::LBracket) && open + 1 < k && toks[open + 1].is(P::LBracket) && toks[k - 2].is(P::RBracket);
+        bool gnu = open > 0 && toks[open].is(P::LParen) &&
+                   (spelling(open - 1) == "__attribute__" || spelling(open - 1) == "__declspec");
+        if (!square && !gnu)
+          return;
+        uint32_t first = square ? open : open - 1;
+        removeWholeLine(toks[first].offset, endOffset(k - 1));
+        counts.add("attributes removed with the declaration they were written for, apart from it");
+        k = first;
+      }
     }
 
     // From `from` to `end` and the rest of its line, when nothing else is on it; then its indentation goes too, which
@@ -1931,8 +2021,12 @@
           prev.remove_suffix(1);
         bool header = prev.size() > 8 && prev.substr(0, 8) == "template" && prev.back() == '>';
         bool attribute = prev.size() > 4 && prev.substr(0, 2) == "[[" && prev.substr(prev.size() - 2) == "]]";
-        // (`__declspec(noinline) // To help profiling`, Unreal's FORCENOINLINE, with or without a comment after it)
-        if (std::string_view spec = prev.substr(0, prev.find("//")); spec.substr(0, 11) == "__declspec(")
+        // (`__declspec(noinline) // To help profiling`, Unreal's FORCENOINLINE, with or without a comment after it; GCC's
+        // `__attribute__((noinline))`, SDL3's, which stayed before the next declaration when this one was removed)
+        std::string_view spec = prev.substr(0, prev.find("//"));
+        size_t word = spec.starts_with("__declspec") ? 10 : spec.starts_with("__attribute__") ? 13 : 0;
+        size_t open = word ? spec.find_first_not_of(" \t", word) : std::string_view::npos;
+        if (open != std::string_view::npos && spec[open] == '(')
         {
           while (!spec.empty() && isspace((unsigned char)spec.back()))
             spec.remove_suffix(1);

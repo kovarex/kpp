@@ -2625,6 +2625,10 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - `private` goes before the whole declaration (`private template<typename T> struct Box {...};`)
   and applies to every name it declares: a function, a variable or constant, a class, an enum, an
   alias, a template. A member defined out of line (`int Packer::add(int)`) is its class's.
+  Attributes may stand before it as well as after it, as C++ writes them before `static`
+  (`[[noreturn]] private void fail(int code)`), and are the declaration's either way (2026-12-01:
+  SDL3's SDL_stretch.c is converted with `__attribute__((noinline))`, an #endif, then the `private`
+  of its static; it was "expected declaration"; spec kpp/private_after_attributes).
 - Only in the global namespace: `private` inside a namespace is an error ("private is for a file's
   top-level declarations, not a namespace's"; the game's 7 anonymous namespaces are all at file
   scope), and so is a private namespace, import or `extern "C"` declaration.

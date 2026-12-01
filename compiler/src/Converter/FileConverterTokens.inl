@@ -3308,7 +3308,12 @@
           if (before.getKind() == TokenKind::Identifier || (before.getKind() == TokenKind::Keyword && typeWords.count(spelling(i - 1))) ||
               before.is(P::Star) || before.is(P::Amp) || before.is(P::AndAnd) || before.is(P::Greater))
           {
-            remove(t.offset, t.length);
+            // (a space where nothing stood between the type and the parenthesis, SDL3's `typedef void(k_handler_fn)(...)`,
+            // which was `voidk_handler_fn`)
+            if (t.offset > 0 && isIdentChar(text[t.offset - 1]))
+              replace(t.offset, t.length, " ");
+            else
+              remove(t.offset, t.length);
             remove(toks[i + 2].offset, toks[i + 2].length);
             counts.add("parenthesized declarator names unwrapped");
             i += 2;

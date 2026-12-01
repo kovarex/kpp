@@ -1,0 +1,45 @@
+/* Functions declared through a typedef of their function type, as SDL3's evdev keyboard code declares its key
+   handlers (`typedef void(k_handler_fn)(SDL_EVDEV_keyboard_state *kbd, unsigned char value, char up_flag);`, then
+   `static k_handler_fn K_HANDLERS;`, K_HANDLERS a macro of their names, `k_self, k_fn, k_spec, ...`): the typedef is
+   a using of the function type, its name in parentheses or not, and such a declaration goes as any forward
+   declaration of a function, the whole statement to its `;`, its names written or a macro's. The conversion wrote
+   `private typedef voidparen_fn(...)` of a parenthesized name, `private ;` where the names were static and
+   `extern "C"  = {};` where they were not, and kept the macro's, whose functions were then declared twice. */
+private typedef struct state
+{
+  int total;
+} state;
+
+using paren_fn = void(state *s, int value);
+
+using plain_fn = void (state *s);
+
+using counted_fn = int (int);
+
+// macro written out at its uses: HANDLERS
+
+private paren_fn *handlers[2] = { sixth, seventh };
+
+private void first(state *s, int value) { s->total += value; }
+private void third(state *s) { s->total *= 2; }
+private void fourth(state *s) { s->total *= 4; }
+
+extern "C" int fifth(int x)
+{
+  return x;
+}
+
+private void sixth(state *s, int value) { s->total -= value; }
+private void seventh(state *s, int value) { s->total /= value; }
+
+int main(void)
+{
+  state s = {0};
+  paren_fn *p = first;
+  p(&s, 5);
+  third(&s);
+  fourth(&s);
+  handlers[0](&s, 4);
+  handlers[1](&s, 3);
+  return fifth(s.total) == 12 ? 0 : 1;
+}

@@ -596,6 +596,30 @@ namespace
 
     // --- attributes and other things we skip ---
 
+    // The tokens from pos that attributes take (`[[...]]`, `__attribute__((...))`, `__declspec(...)`), read without
+    // their effects; 0 when none, or when one is not closed.
+    int attributesAhead() const
+    {
+      int i = 0;
+      for (;;)
+      {
+        int open = at(P::LBracket, i) && at(P::LBracket, i + 1)                                                  ? i
+                   : atIdent(i) && (spelling(i) == "__attribute__" || spelling(i) == "__declspec") && at(P::LParen, i + 1) ? i + 1
+                                                                                                                          : -1;
+        if (open < 0)
+          return i;
+        int depth = 0;
+        for (i = open; !at(TokenKind::End, i); ++i)
+          if (at(P::LBracket, i) || at(P::LParen, i))
+            ++depth;
+          else if ((at(P::RBracket, i) || at(P::RParen, i)) && --depth == 0)
+            break;
+        if (at(TokenKind::End, i))
+          return 0;
+        ++i;
+      }
+    }
+
     void skipAttributes()
     {
       for (;;)
@@ -2335,6 +2359,17 @@ namespace
       pendingGnuMode = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
+      // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
+      // declaration's, carried to it as a template header carries those after it; SDL3's converted `#ifdef __clang__
+      // __attribute__((noinline)) #endif static void get_scaler_datas(...)`, whose #endif kept the attribute from the
+      // `private` written for its `static`)
+      if (int after = scope == Scope::Namespace && isKpp() ? attributesAhead() : 0;
+          after && at(Kw::private_, after) && !at(P::Colon, after + 1))
+      {
+        pendingAttributes = 0;
+        skipAttributes();
+        carriedAttributes |= pendingAttributes;
+      }
       if (scope == Scope::Namespace && at(Kw::private_) && !at(P::Colon, 1))
       {
         if (currentParent || isC())

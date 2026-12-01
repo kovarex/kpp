@@ -2722,6 +2722,26 @@ rules come as the libraries need them; ogg needed three:
   `interop/mmx_vector_of_another_size_is_error`. SDL3's conversion is byte-identical, and its kpp check went from
   1,277 errors (with the trial config's private-names.txt and SDL_INTERNAL) to 1,256, none new, and 92 after the
   unused pass (from 113).
+- Functions declared through their type's typedef, and attributes on lines of their own (2026-12-01, 29 of SDL3's kpp
+  check's errors): SDL3's evdev keyboard code declares its key handlers through a typedef of their function type whose
+  name is in parentheses, `typedef void(k_handler_fn)(SDL_EVDEV_keyboard_state *kbd, ...);`, then `static k_handler_fn
+  K_HANDLERS;`, K_HANDLERS a macro of their names. The conversion glued the name to the type (`voidk_handler_fn`),
+  wrote such a declaration `private ;` (and `extern "C"  = {};` where it was not static; curl's openssl.c had two,
+  `static Curl_recv ossl_recv;`), and kept the macro's, whose functions were then declared twice. Now the typedef is a
+  using of the function type, its name in parentheses or not (stb_image_resize's `typedef float
+  (stbir__kernel_fn)(float x, float scale);` too, which stayed a typedef), and such a declaration goes as a forward
+  declaration does, to its `;`, its names written or a macro's. SDL_stretch.c has `#ifdef __clang__
+  __attribute__((noinline)) #endif static void get_scaler_datas(...)`, whose conversion wrote the `private` of its
+  static after the attribute: "expected declaration". kpp reads attributes before `private` as C++ reads them before
+  `static`, the declaration's (design.md 15), and the conversion writes `private` before an attribute line just above
+  the declaration. A forward declaration that goes takes its attributes with it, those on the lines above it and those
+  apart from it by a blank line, a comment or a preprocessor line, which stayed and would be the next declaration's.
+  Tests: cppinput cases `c_function_typedef_declarations` and `c_attribute_lines_before_declarations` (the previous
+  converter's conversions fail, "the declaration declares nothing" and "expected declaration"), spec
+  `kpp/private_after_attributes`. Of the 16 C libraries' conversions only stb_image_resize's changes, its two typedefs
+  (its harness prints C's bytes in debug and release); curl's loses openssl.c's two `private ;`, sdl-mixer's and the
+  C++ libraries' are byte-identical. SDL3's kpp check went from 1,256 errors to 1,227, none new, and 63 after the
+  unused pass (from 92).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

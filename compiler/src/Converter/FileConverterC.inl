@@ -785,9 +785,9 @@
         --k;
       uint32_t first = k;
       for (; k < toks.size() && !toks[k].is(P::LParen) && !toks[k].is(P::Assign) && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi); ++k)
-        if (spelling(k) == "__declspec" && k + 1 < toks.size() && toks[k + 1].is(P::LParen))
+        if ((spelling(k) == "__declspec" || spelling(k) == "__attribute__") && k + 1 < toks.size() && toks[k + 1].is(P::LParen))
         {
-          // (`__declspec(noinline) static int f()`: the static after it)
+          // (`__declspec(noinline) static int f()`, `__attribute__((noinline)) static int f()`: the static after it)
           for (int depth = 0; ++k < toks.size();)
             if (toks[k].is(P::LParen))
               ++depth;
@@ -1202,7 +1202,8 @@
     }
     // C's typedef of a function type, `typedef void stbi_write_func(void *context, void *data, int size);`
     // (stb_image_write's): `using stbi_write_func = void(void *context, void *data, int size);`, the
-    // form kpp resolves (language/typedef_of_function_type, pending).
+    // form kpp resolves (language/typedef_of_function_type, pending). Its name may be in parentheses, `typedef
+    // void(k_handler_fn)(SDL_EVDEV_keyboard_state *kbd, ...);` (SDL3's evdev keyboard code), which go with it.
     void cFunctionTypedefs()
     {
       for (uint32_t i = 0; i + 4 < toks.size(); ++i)
@@ -1213,9 +1214,15 @@
         while (name + 1 < toks.size() && !toks[name].is(P::Semi) && !toks[name].is(P::LBrace) && !toks[name].is(P::LParen) &&
                !(toks[name].getKind() == TokenKind::Identifier && toks[name + 1].is(P::LParen)))
           ++name;
-        if (name == i + 1 || name + 1 >= toks.size() || toks[name].getKind() != TokenKind::Identifier || !toks[name + 1].is(P::LParen))
+        bool parenthesized = name > i + 1 && name + 3 < toks.size() && toks[name].is(P::LParen) &&
+                             toks[name + 1].getKind() == TokenKind::Identifier && toks[name + 2].is(P::RParen) &&
+                             toks[name + 3].is(P::LParen);
+        if (parenthesized)
+          ++name;
+        uint32_t open = parenthesized ? name + 2 : name + 1;
+        if (name == i + 1 || open >= toks.size() || toks[name].getKind() != TokenKind::Identifier || !toks[open].is(P::LParen))
           continue;
-        uint32_t close = name + 1;
+        uint32_t close = open;
         for (int depth = 0; close < toks.size(); ++close)
           if (toks[close].is(P::LParen))
             ++depth;
@@ -1230,6 +1237,12 @@
             spelled = e.text;
         cReplace(toks[i].offset, toks[i].length, "using " + spelled + " =");
         cReplace(toks[name].offset, toks[name].length, "");
+        if (parenthesized)
+        {
+          // (which the conversion of a parenthesized declarator name may have written as a space)
+          cReplace(toks[name - 1].offset, toks[name - 1].length, "");
+          cReplace(toks[name + 1].offset, toks[name + 1].length, "");
+        }
         counts.add("C typedefs of function types written as using");
       }
     }
@@ -2916,6 +2929,11 @@
       }
       for (Decl* d : decls)
       {
+        // A function's declaration through its type's alias, which convertDecls removes (functionDeclaredByType): no
+        // `private` and no C linkage is written on it (`static k_handler_fn k_self;` was `private ;`, and `counted_fn
+        // fifth;` without static `extern "C"  = {};`)
+        if (functionDeclaredByType(d, decls))
+          continue;
         if (cInterfaceText && !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body) && d->token < toks.size())
         {
           const Token& name = toks[d->token];
