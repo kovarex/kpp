@@ -1636,7 +1636,11 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       addr = newObjectSlot(element.ty, v);
       fn += "  store " + llType(element.ty, v) + " " + element.text + ", ptr " + addr + "\n";
     }
-    if (elementMadeInto(element.ty, vt))
+    bool constructs = elementConstructsInto(element.ty, vt, v); // (an element of another class a constructor takes)
+    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
+      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(element.ty, &symbols) +
+                  ": a non-const lvalue reference binds only an element of its type");
+    if (constructs || elementMadeInto(element.ty, vt))
     {
       // `for (const String& name : names)` over a Vector<const char*>: a String made from the
       // element, the reference's (it lives for the iteration).
@@ -1661,9 +1665,10 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(element.ty, vt))
+    if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v))
     {
-      // `for (String name : names)` over a Vector<const char*>: made from the element.
+      // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`
+      // over Vectors: by Span's constructor).
       std::string addr = resultAddress(element, v);
       makeFromElement(slot, vt, addr, element.ty, v);
     }

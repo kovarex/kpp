@@ -375,6 +375,11 @@
     // object (`for (String name : {"stone-wall", "transport-belt"})`): the variable is made from it.
     bool elementMadeInto(const Ty* elementTy, const Ty* vt);
 
+    // Whether a loop variable of type vt (or referring to one) is of a class that an element of another class converts to
+    // neither as its base's object nor by a conversion operator (elementAs's): by a constructor of vt's class, which makes
+    // the variable from it (makeFromElement), as `TArrayView<T> view = array;` makes it.
+    bool elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at);
+
     // Builds the loop variable's object of class cls at slot from the element at elementAddr as
     // `String name = element;` would (a converting constructor), never from the element's bytes:
     // TestDragBuilding's `for (std::string blockingEntity : {"stone-wall", ...})` read each

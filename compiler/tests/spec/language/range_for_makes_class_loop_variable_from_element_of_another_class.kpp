@@ -1,0 +1,73 @@
+// spec: a range-for's loop variable of a class type is made from each element of another class by a constructor of its class, as a declaration with that initializer would be (`Span<i32> shard = vector;`): `for (Span<i32> shard : shards)` over an array and over a Vector of Vectors, Span's constructor a template taking any range, a `const Span<i32>&` bound to the made temporary, and a non-template converting constructor (`implicit Meters(const Feet& feet)`); each made object is destroyed once, at the end of its iteration; `709 907 1221 8 8 36`; clang and g++ print the same
+// found converting Unreal Engine's Core: LoadDisplayNames' `for (TArrayView<FNameDisplayLoad> LoadShard : LoadShards)` over TArrays was code generation's "codegen does not support a conversion from TArray<FNameDisplayLoad, FDefaultAllocator> to TArrayView<FNameDisplayLoad, int32> yet": the element was converted as a base's object or by a conversion operator only
+i32 made = 0;
+i32 destroyed = 0;
+
+template <typename T>
+class Span
+{
+public:
+  Span() = default;
+
+  template <typename R>
+    requires (!std::isSame<std::RemoveCvRef<R>, Span>)
+  implicit Span(R&& range) : first(range.data()), count(i32(range.size()))
+  {
+    ++made;
+  }
+
+  Span(const Span& other) : first(other.first), count(other.count) { ++made; }
+  ~Span() { ++destroyed; }
+
+  i32 total() const
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < this.count; ++i)
+      sum += this.first[i];
+    return sum;
+  }
+
+  const T* first = nullptr;
+  i32 count = 0;
+};
+
+struct Feet
+{
+  i32 value = 0;
+};
+
+struct Meters
+{
+  Meters() = default;
+  implicit Meters(const Feet& feet) : value(feet.value * 3) {}
+
+  i32 value = 0;
+};
+
+int main()
+{
+  std::Vector<i32> shards[2];
+  shards[0].push_back(3);
+  shards[0].push_back(4);
+  shards[1].push_back(9);
+  std::Vector<std::Vector<i32>> nested;
+  nested.push_back(shards[1]);
+  nested.push_back(shards[0]);
+  i32 overArray = 0;
+  for (Span<i32> shard : shards)
+    overArray = overArray * 100 + shard.total();
+  i32 overVector = 0;
+  for (Span<i32> shard : nested)
+    overVector = overVector * 100 + shard.total();
+  i32 bound = 0;
+  for (const Span<i32>& shard : nested)
+    bound = bound * 10 + shard.count;
+  for (const Span<i32>& shard : shards)
+    bound = bound * 10 + shard.count;
+  Feet lengths[2] = {Feet{1}, Feet{2}};
+  i32 converted = 0;
+  for (Meters meters : lengths)
+    converted = converted * 10 + meters.value;
+  std::println(overArray, " ", overVector, " ", bound, " ", made, " ", destroyed, " ", converted);
+  return 0;
+}

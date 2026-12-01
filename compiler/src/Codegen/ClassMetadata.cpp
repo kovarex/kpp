@@ -2603,6 +2603,19 @@ auto codegen::Emitter::elementMadeInto(const Ty* elementTy, const Ty* vt) -> boo
   return isClass(types.unqualified(types.stripRef(vt))) && elementTy && !isAggregate(types.unqualified(types.stripRef(elementTy)));
 }
 
+auto codegen::Emitter::elementConstructsInto(const Ty* elementTy, const Ty* vt, Node* at) -> bool
+{
+  // (Until 2026-12-01 every element of another class went to elementAs, whose conversion takes a base's object and a
+  // conversion operator only: Unreal's `for (TArrayView<FNameDisplayLoad> LoadShard : LoadShards)` over TArrays was "a
+  // conversion from TArray<FNameDisplayLoad, FDefaultAllocator> to TArrayView<FNameDisplayLoad, int32>".)
+  if (!elementOfOtherClass(elementTy, vt, at))
+    return false;
+  const Ty* target = types.unqualified(types.stripRef(vt));
+  const Ty* et = types.unqualified(types.stripRef(elementTy));
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return !basePath(et, target, path, at) && !conversionOperator(elementTy, target, at);
+}
+
 auto codegen::Emitter::makeFromElement(const std::string& slot, const Ty* cls, const std::string& elementAddr, const Ty* elementTy, Node* at) -> void
 {
   VariableDecl element{};

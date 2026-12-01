@@ -541,8 +541,14 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   std::string slot = "%v" + std::to_string(temp++);
   if (vt->isReference())
   {
-    std::string target = elementAs(element, elementTy, vt, v);
-    if (elementMadeInto(elementTy, vt))
+    // (an element of another class that a constructor of the variable's class takes: no elementAs of it, which converts
+    // to a base or by a conversion operator only)
+    bool constructs = elementConstructsInto(elementTy, vt, v);
+    if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
+      fail(v, "the loop variable of type " + types.toString(vt, &symbols) + " over elements of type " + types.toString(elementTy, &symbols) +
+                  ": a non-const lvalue reference binds only an element of its type");
+    std::string target = constructs ? element : elementAs(element, elementTy, vt, v);
+    if (constructs || elementMadeInto(elementTy, vt))
     {
       // `for (const String& name : {"ref"})`: a String made from the element, the reference's
       // (it lives for the iteration).
@@ -564,8 +570,8 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
       allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
-    if (elementMadeInto(elementTy, vt))
-      makeFromElement(slot, vt, element, elementTy, v);
+    if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v))
+      makeFromElement(slot, vt, element, elementTy, v); // (`for (Span<i32> shard : vectors)`: by Span's constructor)
     else if (isClass(vt))
       copyConstruct(slot, elementAs(element, elementTy, vt, v), vt, v);
     else if (const Ty* array = types.unqualified(vt); array->kind == TyKind::Array)
