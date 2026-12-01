@@ -374,6 +374,80 @@ namespace
         }
       }
     }
+    // body: nothing but calls of function-like macros that are nothing and object-like macros that are nothing, also
+    // through others: nothing too, as C expands it (SDL_mutex.h's `#define SDL_GUARDED_BY(x)
+    // SDL_THREAD_ANNOTATION_ATTRIBUTE__(guarded_by(x))`, whose attribute macro is nothing without
+    // SDL_THREAD_SAFETY_ANALYSIS, and SDL_syssensor.h's `#define _guarded SDL_GUARDED_BY(SDL_sensor_lock)` after a
+    // member's declarator, which the parse took for a second name)
+    {
+      auto nothingBut = [&](const std::string& body)
+      {
+        size_t k = 0, items = 0;
+        for (;;)
+        {
+          k = body.find_first_not_of(" \t", k);
+          if (k == std::string::npos)
+            return items > 0;
+          size_t e = k;
+          while (e < body.size() && isIdentChar(body[e]))
+            ++e;
+          if (e == k)
+            return false;
+          std::string word = body.substr(k, e - k);
+          ++items;
+          if (out.empty.count(word))
+          {
+            k = e;
+            continue;
+          }
+          if (!out.emptyCall.count(word))
+            return false;
+          k = body.find_first_not_of(" \t", e);
+          if (k == std::string::npos || body[k] != '(')
+            return false;
+          int depth = 0;
+          for (; k < body.size(); ++k)
+          {
+            if (body[k] == '"' || body[k] == '\'')
+            {
+              char quote = body[k];
+              for (++k; k < body.size() && body[k] != quote; ++k)
+                k += body[k] == '\\';
+              continue;
+            }
+            if (body[k] == '(')
+              ++depth;
+            else if (body[k] == ')' && --depth == 0)
+              break;
+          }
+          if (k >= body.size())
+            return false;
+          ++k;
+        }
+      };
+      // (a name defined several times is nothing where each definition is, of one kind: SDL_sysjoystick.h,
+      // SDL_syssensor.h and SDL_gamepad.c each define a `_guarded` of their own lock, and #undef it at their end)
+      for (bool grew = true; grew;)
+      {
+        grew = false;
+        for (const auto& [name, defined] : bodies)
+        {
+          if (out.empty.count(name) || out.emptyCall.count(name))
+            continue;
+          bool function = (*defined.begin())[0] == '(', nothing = true;
+          for (const std::string& d : defined)
+          {
+            std::string body = d[0] == '(' ? d.substr(d.find(") ") + 2) : d.substr(1);
+            nothing = nothing && (d[0] == '(') == function &&
+                      (body.find_first_not_of(" \t") == std::string::npos || nothingBut(body));
+          }
+          if (!nothing)
+            continue;
+          (function ? out.emptyCall : out.empty).insert(name);
+          grew = true;
+        }
+      }
+    }
     // `*(...)`
     for (const auto& [name, defined] : bodies)
       if (defined.size() == 1 && (*defined.begin())[0] == ' ')

@@ -1,0 +1,34 @@
+/* A macro whose body is nothing but uses of macros that are nothing is nothing too, as C expands it: SDL_mutex.h's
+   `#define SDL_GUARDED_BY(x) SDL_THREAD_ANNOTATION_ATTRIBUTE__(guarded_by(x))`, whose attribute macro is nothing
+   without SDL_THREAD_SAFETY_ANALYSIS, and SDL_syssensor.h's `#define _guarded SDL_GUARDED_BY(SDL_sensor_lock)` after a
+   member's declarator, which the parse took for a second name ("expected ';' after declaration"). A name defined
+   several times is nothing where each of its definitions is: SDL_sysjoystick.h, SDL_syssensor.h and SDL_gamepad.c
+   each define a `_guarded` of their own lock, and #undef it at their end. */
+// macro written out at its uses: NO_ANNOTATION
+
+private struct Lock
+{
+  int held;
+};
+private struct Lock sensor_lock, joystick_lock;
+
+private struct Sensor
+{
+  int id ;
+  int count ;
+};
+
+private struct Joystick
+{
+  int buttons ;
+};
+
+private void lock_sensors(void) { sensor_lock.held = 1; }
+
+int main(void)
+{
+  struct Sensor sensor = {1, 2};
+  struct Joystick joystick = {3};
+  lock_sensors();
+  return sensor.id + sensor.count + joystick.buttons - 6 + sensor_lock.held - 1 + joystick_lock.held;
+}
