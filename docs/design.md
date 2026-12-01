@@ -393,7 +393,10 @@ builds win less unless machine code is cached per function.
     alignment 1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it
     keeps; the class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed,
     aligned(2)))` is 6 bytes). An attribute after a class's name is an error, as in C and C++;
-  - after a declarator's name, that declarator's alone (`int a __attribute__((aligned(16))), b;` aligns a);
+  - after a declarator's name or its array's bounds, that declarator's alone (`int a __attribute__((aligned(16))), b;`
+    aligns a, stb_image's `short data[64] __attribute__((aligned(16)));` data). Until 2026-12-01 only an imported
+    header took one after the bounds: SDL3's SDL_stb.c on Linux was "expected ';' after declaration", in the C the
+    converter reads and in kpp code (spec classes/gcc_aligned_attribute_after_array_bounds);
   - before the keyword or the type, each declarator's of the declaration: packed there packs a data member (alignment
     1, the others keep theirs), and does nothing to a variable, as GCC has it.
   A union is as large as its largest member and has their largest alignment, a packed member's being 1; a packed

@@ -3384,10 +3384,11 @@ namespace
       if (at(P::LBracket) && !at(P::LBracket, 1))
       {
         d.type = parseArraySuffixes(d.type);
-        // C's attributes after the bounds: `long mc_fpstate[64] __attribute__((__aligned__(16)))`
-        // (FreeBSD's machine/ucontext.h), whose alignment the member takes (pushDecl).
-        if (isC())
-          skipAttributes();
+        // Attributes after the bounds are the declarator's, as after its name: `long mc_fpstate[64]
+        // __attribute__((__aligned__(16)))` (FreeBSD's machine/ucontext.h), a member's alignment (pushDecl), and
+        // stb_image's `short data[64] __attribute__((aligned(16)))` (its STBI_SIMD_ALIGN for GCC and clang) in the C
+        // the converter reads and in kpp code, a local's (until 2026-12-01 an imported header's alone).
+        skipAttributes();
       }
       if (at(P::LParen) && !d.name.empty())
       {

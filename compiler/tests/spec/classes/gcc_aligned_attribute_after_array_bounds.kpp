@@ -1,0 +1,29 @@
+// spec: GCC's aligned attribute after an array's bounds, as after a declarator's name, is that declarator's alone: a local, a global and a data member start at a multiple of it (stb_image's `short data[64] __attribute__((aligned(16)));`, its STBI_SIMD_ALIGN for GCC and clang), and the declarators after it in the declaration keep their own alignment, as clang 19 lays them out
+// found converting SDL3 on Linux (2026-12-01): SDL_stb.c's stb_image JPEG decoder, where STBI_SIMD_ALIGN is written out, was "expected ';' after declaration" in kpp code and in the C the converter reads (only an imported header took an attribute there)
+struct Block
+{
+  u8 tag = 0;
+  u8 bytes[3] __attribute__((aligned(8))), after[1];
+};
+
+u16 table[4] __attribute__((aligned(64))) = {1, 2, 3, 4};
+
+i32 main()
+{
+  u8 pad = 1;
+  i16 data[64] __attribute__((aligned(256)));
+  i16 other[8] __attribute__((__aligned__(256))), plain[3];
+  for (i32 i = 0; i < 64; ++i)
+    data[i] = i16(i);
+  for (i32 i = 0; i < 8; ++i)
+    other[i] = i16(i * 2);
+  for (i32 i = 0; i < 3; ++i)
+    plain[i] = i16(i + 1);
+  i32 sum = 0;
+  for (i32 i = 0; i < 64; ++i)
+    sum += data[i];
+  std::println(usize(&table[0]) % 64, " ", usize(&data[0]) % 256, " ", usize(&other[0]) % 256, " ", sum, " ", other[7], " ",
+               plain[0] + plain[1] + plain[2] + table[3]);
+  std::println(sizeof(Block), " ", alignof(Block), " ", offsetof(Block, bytes), " ", offsetof(Block, after));
+  return pad - 1;
+}

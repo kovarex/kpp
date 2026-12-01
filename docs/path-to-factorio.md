@@ -2753,6 +2753,15 @@ rules come as the libraries need them; ogg needed three:
   clang 19 builds of the same code prints, at -O0 and -O2), `interop/gcc_atomic_order_refused_is_error` and
   `interop/gcc_memory_builtins`. The library conversions are byte-identical, and SDL3's kpp check went from 1,227
   errors to 1,209, none new, and 45 after the unused pass (from 63).
+- GCC's aligned attribute after an array's bounds (2026-12-01, 6 of SDL3's kpp check's errors): SDL3's SDL_stb.c holds
+  stb_image, whose STBI_SIMD_ALIGN is written out for GCC and clang on Linux, `short data[64]
+  __attribute__((aligned(16)));`: "expected ';' after declaration" in kpp code and in the C the converter reads, where
+  only an imported header took an attribute after the bounds. It is the declarator's alignment there, as after its
+  name (design.md, GCC's packed and aligned attributes). Spec `classes/gcc_aligned_attribute_after_array_bounds` (a
+  local, a global and a member, laid out as clang 19 lays them out), cppinput case
+  `c_aligned_attribute_after_array_bounds`. The library conversions are byte-identical; SDL3's kpp check, with Vulkan's
+  Xlib and xcb surfaces in the trial configuration's import defines on Linux and FreeBSD (12 errors fewer, 1,197), went
+  to 1,191 errors, none new, and 27 after the unused pass (from 33).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
