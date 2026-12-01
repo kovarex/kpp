@@ -1,0 +1,13 @@
+// spec: a bool converts to no pointer without a cast, as C++'s ([conv.ptr] 1: false is no null pointer constant), where a cast makes it one (language/cast_of_a_bool_to_a_pointer); until 2026-12-01 "codegen does not support a conversion from bool to void* yet"
+// error: bool_to_a_pointer_without_a_cast_is_error.kpp:6: error: a bool does not convert to void* without a cast
+// error: bool_to_a_pointer_without_a_cast_is_error.kpp:7: error: a bool does not convert to const int32* without a cast
+// error: bool_to_a_pointer_without_a_cast_is_error.kpp:11: error: a bool does not convert to const void* without a cast
+private bool yes = true;
+private void* fromVariable() { return yes; }
+private const i32* fromFalse() { return false; }
+private void take(const void* p) { (void)p; }
+i32 main()
+{
+  take(true);
+  return fromVariable() == nullptr && fromFalse() == nullptr ? 0 : 1;
+}

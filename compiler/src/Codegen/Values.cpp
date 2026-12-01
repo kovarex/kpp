@@ -558,6 +558,19 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     fn += "  " + result() + " = inttoptr " + valueT + " " + value + " to ptr\n";
     return {r, to};
   }
+  if (tk == TyKind::Pointer && fk == TyKind::Bool)
+  {
+    // A cast makes a bool the pointer of its integer, false the null pointer and true the address 1 ([expr.reinterpret.cast]
+    // 5: bool is an integral type), as clang's zext and inttoptr: SDL3's SDL_gamepad.c keeps `(const void *)true` in a hash
+    // table as a set's value. No conversion otherwise ([conv.ptr] 1: false is no null pointer constant); until 2026-12-01
+    // "codegen does not support a conversion from bool to const void* yet". Imported C converts it, as an integer.
+    if (!explicitCast && !(currentFile && currentFile->isImported))
+      fail(at, "a bool does not convert to " + types.toString(to, &symbols) + " without a cast");
+    std::string wide = newTemp();
+    fn += "  " + wide + " = zext i1 " + v.text + " to i64\n";
+    fn += "  " + result() + " = inttoptr i64 " + wide + " to ptr\n";
+    return {r, to};
+  }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Int)
   {
     // Only a cast turns a pointer into an integer (`(uintptr_t)p`, reinterpret_cast); `int y =

@@ -3026,6 +3026,12 @@ rules come as the libraries need them; ogg needed three:
   (void*) does not convert to int32(int32)* without a cast", "a pointer (const void*) does not convert to const uint8*
   without a cast", "a pointer (DriverData*) does not convert to a_DriverData* without a cast"). The library
   conversions are unchanged; SDL3's changes in 6 lines, and code generation's errors went from 26 to 23, none new.
+- A bool cast to a pointer (2026-12-01, 1 of SDL3's 26 code generation errors): SDL_gamepad.c keeps `(const void
+  *)true` in a hash table as a set's value, which C++ reads as reinterpret_cast of an integral value, the address 1,
+  and code generation refused ("codegen does not support a conversion from bool to const void* yet"). It is built as
+  clang builds it, and the conversion without a cast is an error, as C++'s. Tests: spec
+  `language/cast_of_a_bool_to_a_pointer` (it prints what the same code built by clang 19 prints, at -O0 and -O2) and
+  `language/bool_to_a_pointer_without_a_cast_is_error`. Code generation's errors went from 23 to 22, none new.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
