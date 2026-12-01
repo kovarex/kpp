@@ -7,9 +7,10 @@
    (a_DriverData), in the files that read its definition and the headers that only such files include (b_util.h), and
    the core's declarations keep the struct's name, declared and not defined. Where a driver's code reads a pointer of
    the core's declarations (`window->internal`, window_data's result) it is cast to the driver's struct, and where it
-   gives one its own (`window->internal = data`), to the core's: the two are one type in C. An enumerator of the
-   driver's struct is qualified by the driver's name for it. kpp found the struct declared twice and the second
-   driver's members not in the first's. */
+   gives one its own (`window->internal = data`), to the core's: the two are one type in C. An assignment's value is
+   its left side's (`made = window->internal = ...`, as SDL_pulseaudio.c's `h = device->hidden = ...`: the core's,
+   cast to the driver's for made). An enumerator of the driver's struct is qualified by the driver's name for it. kpp
+   found the struct declared twice and the second driver's members not in the first's. */
 
 int main(void)
 {

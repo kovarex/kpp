@@ -9,8 +9,9 @@ struct b_DriverData
 
 extern "C" int create_b(Window *window)
 {
-  window->internal = (DriverData*)((b_DriverData *)calloc(1, sizeof(b_DriverData)));
-  if (!window->internal)
+  b_DriverData *made;
+  made = (b_DriverData*)(window->internal = (DriverData*)((b_DriverData *)calloc(1, sizeof(b_DriverData))));
+  if (!made)
     return 0;
   b_DriverData *data = (b_DriverData*)window->internal;
   data->scale = 0.5;

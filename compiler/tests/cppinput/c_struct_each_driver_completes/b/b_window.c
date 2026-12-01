@@ -5,8 +5,9 @@
 
 int create_b(Window *window)
 {
-  window->internal = (DriverData *)calloc(1, sizeof(DriverData));
-  if (!window->internal)
+  DriverData *made;
+  made = window->internal = (DriverData *)calloc(1, sizeof(DriverData));
+  if (!made)
     return 0;
   DriverData *data = window->internal;
   data->scale = 0.5;

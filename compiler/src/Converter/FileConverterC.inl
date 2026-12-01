@@ -258,6 +258,11 @@
         return CDriverSide::None;
       while (e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
+      // (an assignment's is its left side's, whose value it is: SDL_pulseaudio.c's `h = device->hidden = (struct
+      // SDL_PrivateAudioData *)SDL_calloc(...)` gives its driver's h the core's pointer)
+      if (auto* assign = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
+          assign && !assign->isKeyword && P(assign->op) == P::Assign)
+        return cDriverSideOf(assign->lhs, tagOut);
       // (a conditional's is its values': the core's where one is and the other is none, X11's `SDL_WindowData
       // *parent_data = parent ? parent->internal : NULL;`; none where they differ)
       if (e->kind == NodeKind::ConditionalExpr)

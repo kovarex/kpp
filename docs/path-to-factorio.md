@@ -3114,6 +3114,16 @@ rules come as the libraries need them; ogg needed three:
   SDL3's conversion changes in 11 lines and its code generation's errors went from 9 to 4: the 6 are fixed, and one
   that was behind one of them shows (code generation names a function's first error), which the next change fixes. The
   other libraries' conversions are unchanged, curl's and sdl-mixer's with their files written again too.
+- An assignment's value where a C library's drivers each complete a struct of the core (2026-12-01): SDL_pulseaudio.c's
+  `h = device->hidden = (struct SDL_PrivateAudioData *)SDL_calloc(...)` gives its h, a pointer to its driver's struct,
+  the value of an assignment to the core's member, which the converter took for the driver's (an expression's side was
+  its own: a local's, a cast's, a member's), so it wrote no cast ("a pointer (SDL_PrivateAudioData*) does not convert
+  to pulseaudio_SDL_PrivateAudioData* without a cast"). An assignment's side is now its left side's (cDriverSideOf),
+  whose type C gives it. Test: cppinput case `c_struct_each_driver_completes` (its b driver's
+  `made = window->internal = ...`; the previous converter's output: "a pointer (DriverData*) does not convert to
+  b_DriverData* without a cast"). The library conversions are unchanged; SDL3's changes in that line, and its code
+  generation's errors stay 4: one that was behind it shows, pulseaudio's `paspec.format = format;`, an int given to the
+  enumeration that a system struct's member is.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
