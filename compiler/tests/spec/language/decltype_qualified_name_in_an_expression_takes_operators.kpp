@@ -1,0 +1,41 @@
+// spec: in an expression, a name qualified by a decltype (`decltype(p)::size`) is a value's name, and the `*`, `&` or `&&` after it belongs to the expression: a product, a bitwise and and a logical and, in a function and a function template, beside a call of a static member function; where a type is written, the same name is still a type with its pointer (a local's type, a template argument, a sizeof's operand, a cast); clang and g++ print the same
+// found writing templates/decltype_qualified_static_member_in_a_function_template: `decltype(p)::size * 1000` was "a type where a value is expected", the `*` read as a pointer's
+struct Plain
+{
+  static constexpr i32 size = 7;
+  static constexpr bool enabled = true;
+
+  struct Inner
+  {
+    i32 v = 3;
+  };
+
+  static i32 make() { return 5; }
+};
+
+i32 values(Plain p, bool flag)
+{
+  return decltype(p)::size * 1000 + (decltype(p)::size & 3) * 100 + (decltype(p)::enabled && flag ? 10 : 0) + decltype(p)::make() * 2;
+}
+
+template <typename T>
+i32 inTemplate(T value)
+{
+  return decltype(value)::size * 2;
+}
+
+usize types(Plain p)
+{
+  decltype(p)::Inner* none = nullptr;
+  decltype(p)::Inner inner;
+  decltype(p)::Inner* some = &inner;
+  std::Vector<decltype(p)::Inner*> pointers{some, none};
+  return sizeof(decltype(p)::Inner*) + pointers.size() * 100 + usize(((decltype(p)::Inner*)some)->v) * 1000;
+}
+
+i32 main()
+{
+  Plain p;
+  std::println(values(p, true), " ", values(p, false), " ", inTemplate(p), " ", types(p));
+  return 0;
+}

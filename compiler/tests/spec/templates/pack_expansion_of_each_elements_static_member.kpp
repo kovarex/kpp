@@ -1,0 +1,28 @@
+// spec: a pack expansion whose pattern names a static member of each element of a template's type pack (`sum(Ts::size...)`) or of the class each function parameter's decltype names (`sum(decltype(args)::size...)`), and a fold over the latter, expand once per element; clang and g++ print the same
+// pending: codegen does not support a pack expansion that does not name a parameter pack yet, the pack named only in the name's qualifier (a fold over `Ts::size` works); `decltype(args)::size` in an instance is "'size' is not declared"
+// found writing language/decltype_qualified_name_in_an_expression_takes_operators, as kpp's parser now reads `decltype(args)::size...`
+template <i32 N>
+struct Sized
+{
+  static constexpr i32 size = N;
+};
+
+i32 sum(i32 a, i32 b, i32 c) { return a + b + c; }
+
+template <typename... Ts>
+i32 viaTypes()
+{
+  return sum(Ts::size...);
+}
+
+template <typename... Ts>
+i32 viaDecltype(Ts... args)
+{
+  return sum(decltype(args)::size...) + (decltype(args)::size * ... * 1);
+}
+
+i32 main()
+{
+  std::println(viaTypes<Sized<2>, Sized<3>, Sized<4>>(), " ", viaDecltype(Sized<2>(), Sized<3>(), Sized<4>()));
+  return 0;
+}

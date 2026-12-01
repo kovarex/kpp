@@ -1457,7 +1457,7 @@ namespace
         c->isConst = isConst;
         type = c;
       }
-      return parseTypeSuffixes(type);
+      return bareTypeDepth == depth ? type : parseTypeSuffixes(type);
     }
 
     // Whether the `^` at pos ends a type (`T^`, design.md "T^") rather than being exclusive or: what
@@ -8626,6 +8626,11 @@ namespace
     // `int(x)`, `typename T::type{...}`, `decltype(x)::f()`, `Foo<T>::bar` where the name is a type-ish keyword.
     Expr* parseTypeAsExpr(uint32_t start)
     {
+      // `decltype(p)::size * 1000`: a decltype's member in an expression is a value's name, and the `*`, `&` or `...` after
+      // it the expression's, not a pointer's, reference's or pack's (until 2026-12-01 "a type where a value is expected").
+      Restore<int> bareRestore(bareTypeDepth);
+      if (at(Kw::decltype_))
+        bareTypeDepth = depth + 1;
       Type* t = parseType();
       if (!t)
       {
@@ -9271,6 +9276,9 @@ namespace
     // parseClassOrElaborated).
     std::vector<Diagnostic> allErrors;
     int depth = 0;
+    // The depth of the parseType whose type leaves its `*`, `&` and `...` to the expression around it (parseTypeAsExpr's of
+    // `decltype(p)::size * 1000`), or -1.
+    int bareTypeDepth = -1;
   public:
     bool externC = false; // Inside extern "C".
     Dialect dialect = Dialect::Cpp; // what the file is written in (parser.hpp)
