@@ -304,8 +304,9 @@
   }
 
   // The class `class ScaleTag` declares where nothing named ScaleTag is visible: one per namespace
-  // scope and name, an empty class (only its identity matters to a tag) with its name and
-  // namespace, so that it mangles and prints as written.
+  // scope and name, with its name and namespace, so that it mangles and prints as written, and no
+  // definition, as C++'s is incomplete (only its identity matters to a tag). Until 2026-12-01 it was
+  // an empty class, and `sizeof(struct Missing)` of a name nothing declares, a misspelt class's, 1.
   ClassDecl* getOrCreateTag(Scope* scope, uint32_t symbol)
   {
     DraftKey key{scope, symbol};
@@ -318,9 +319,7 @@
     auto cd = std::make_unique<ClassDecl>();
     cd->kind = NodeKind::ClassDecl;
     cd->keyword = Kw::class_;
-    cd->isDefinition = true;
     cd->parent = scope->owner;
-    cd->ownScope = new Scope(ScopeKind::Class, scope, cd.get(), 1);
     ClassDecl* raw = cd.get();
     {
       std::lock_guard lock(draftStorageMutex);

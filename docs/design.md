@@ -33,7 +33,10 @@ that differ from C++, for a reader who knows it, are in
   in one file and `Cache* getCache() { ... }` in another are one function, and Cache is opaque
   unless a file defines it. Its lookup sees the whole program, so a class declared after it or in
   another file is the one it names; in a function body it is the walk's, as before (2026-11-29;
-  spec classes/elaborated_type_specifier_declares_the_class).
+  spec classes/elaborated_type_specifier_declares_the_class), and the class it declares where it
+  finds none is opaque too, as C++'s is incomplete: `sizeof(struct Missing)` is an error (until
+  2026-12-01 that class was an empty one, of size 1; spec
+  classes/elaborated_type_specifier_naming_nothing_is_incomplete).
 - **Order-independent.** Declaration order does not matter (except runtime static
   initialization order within a file). Circular dependencies that cannot be resolved
   (e.g. type A contains B by value and B contains A) are reported as errors.
