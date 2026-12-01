@@ -620,6 +620,9 @@
   // that is an object of the class itself copied or moved by the class's constructor
   // (constFromObject), which constConstruct, given values without their categories, takes as it is.
   std::optional<ConstValue> constConstructFrom(const Ty* t, Span<Expr*> args, const TypeContext& ctx, int depth, const ConstPlace* target = nullptr);
+  // The type a functional cast names: its written type, or for a class template written without
+  // its arguments (`Pair{1, 2}`) the instance the walk deduced.
+  const Ty* constCastType(FunctionalCastExpr* f, const TypeContext& ctx, int depth);
   // `T(args)`, `T{args}`, `T()` of a class type t (a FunctionalCastExpr, also `T x(args)`'s): the
   // object made (none when it is no constant), or nullopt when t is no class. target: where it
   // lives, its constructor run there (constRunConstructor).

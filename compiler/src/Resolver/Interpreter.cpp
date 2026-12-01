@@ -1074,14 +1074,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       auto* f = static_cast<FunctionalCastExpr*>(e);
       bool noValue = f->args.empty() || (f->args.size() == 1 && f->args[0] && f->args[0]->kind == NodeKind::BraceInitExpr &&
                                          static_cast<BraceInitExpr*>(f->args[0])->args.empty());
-      const Ty* t = f->type ? convertType(f->type, ctx, depth + 1) : nullptr;
-      // `Pair { "mask", X }`, `Array { ... }`: a class template named without its arguments, the
-      // ones the walk deduced (class template argument deduction), unless they depend on an
-      // instance's.
-      if ((!t || !t->isKnown() || isUndeducedClassTemplate(types.unqualified(t))) && f->ty)
-        if (const Ty* deduced = types.unqualified(types.stripRef(f->ty));
-            deduced->kind == TyKind::Class && deduced->isKnown() && !types.isDependent(deduced) && !mentionsUnknown(deduced))
-          t = deduced;
+      const Ty* t = constCastType(f, ctx, depth);
       if (std::optional<std::optional<ConstValue>> made = constClassCast(f, t, ctx, depth))
         return *made;
       if (enumWithConstructors(t) && (noValue || f->args.size() > 1))
@@ -4864,6 +4857,19 @@ auto GlobalScope::Impl::constFromObject(const Ty* u, const ConstValue& v, const 
   return constCopyConstruct(u, v, at, category == 2, depth + 1, target);
 }
 
+auto GlobalScope::Impl::constCastType(FunctionalCastExpr* f, const TypeContext& ctx, int depth) -> const Ty*
+{
+  const Ty* t = f->type ? convertType(f->type, ctx, depth + 1) : nullptr;
+  // `Pair { "mask", X }`, `Array { ... }`: a class template named without its arguments, the
+  // ones the walk deduced (class template argument deduction), unless they depend on an
+  // instance's.
+  if ((!t || !t->isKnown() || isUndeducedClassTemplate(types.unqualified(t))) && f->ty)
+    if (const Ty* deduced = types.unqualified(types.stripRef(f->ty));
+        deduced->kind == TyKind::Class && deduced->isKnown() && !types.isDependent(deduced) && !mentionsUnknown(deduced))
+      t = deduced;
+  return t;
+}
+
 auto GlobalScope::Impl::constClassCast(FunctionalCastExpr* f, const Ty* t, const TypeContext& ctx, int depth, const ConstPlace* target)
   -> std::optional<std::optional<ConstValue>>
 {
@@ -4956,13 +4962,23 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
         return converted(*evaluated);
       if (evaluated)
         return constConvertTo(evaluated, u, depth); // (evaluated once: `C c = *it++;`)
-      // `T x(args)`, `T x = T(args)`: the constructor run where the object lives (target).
+      // `T x(args)`, `T x = T(args)`: the constructor run where the object lives (target). A cast to
+      // another type is a value converted below: `B b = A{1, 2};` ran B(i32, i32) with A's
+      // arguments (31 where run time gave B(A)'s 122), `Base b = Derived{5};` Base(5), and
+      // `Data d = u32{4};` of a typed union was no constant, until 2026-12-01 (spec
+      // language/consteval_local_from_another_class_converts).
       Expr* bare = init;
       while (bare && bare->kind == NodeKind::ParenExpr)
         bare = static_cast<ParenExpr*>(bare)->inner;
       if (target && bare && bare->kind == NodeKind::FunctionalCastExpr && u->kind == TyKind::Class)
-        if (std::optional<std::optional<ConstValue>> made = constClassCast(static_cast<FunctionalCastExpr*>(bare), u, ctx, depth, target))
-          return *made;
+      {
+        auto* cast = static_cast<FunctionalCastExpr*>(bare);
+        const Ty* named = constCastType(cast, ctx, depth);
+        named = named ? types.unqualified(types.stripRef(named)) : nullptr;
+        if (named && (named == u || (isUndeducedClassTemplate(named) && named->decl == u->decl)))
+          if (std::optional<std::optional<ConstValue>> made = constClassCast(cast, u, ctx, depth, target))
+            return *made;
+      }
       if (target && bare && bare->kind == NodeKind::CallExpr && u->kind == TyKind::Class)
       {
         // `Ring q = Ring(4);`: a call naming the class (constCall's class branch), of this class.
