@@ -1129,6 +1129,147 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
     }
   }
+  // C: a struct that the library's core declares and each of its drivers defines in its own files (SDL3's SDL_WindowData:
+  // SDL_sysvideo.h's `typedef struct SDL_WindowData SDL_WindowData;` and SDL_Window's `SDL_WindowData *internal;`, the X11
+  // driver's in SDL_x11window.h, Wayland's in SDL_waylandwindow.h; joystick_hwdata, SDL_PrivateAudioData): C completes
+  // the one name differently in each driver's translation units, kpp has one scope for the program. Each driver's struct
+  // is named after its directory (x11_SDL_WindowData) in the files that see its definition, a .c file that includes it,
+  // a header that includes it or that only such .c files include, and the core's stays declared, defined nowhere; where a
+  // driver's code reads the core's pointer, the conversion casts (FileConverter's cDriverBaseCast, cDriverValueCast). A
+  // file of the conversion's that sees two of them is an error, as C's is. Only the files of the build count: a header of
+  // another platform's, which none of its files includes (curl's config-win32.h beside curl_config.h), is none of them.
+  std::vector<std::map<std::string, FileConverter::CDriverTag>> cDriverTags(inputs.size());
+  std::map<std::string, std::vector<size_t>> cDriverTagDefiners;
+  std::unordered_map<const Decl*, size_t> cDeclFiles;
+  {
+    std::map<std::string, std::map<size_t, ClassDecl*>> definitions;
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      if (!inputs[k].c || !inputs[k].parsed || cInterfaceInputs.count(k) || !reached[k])
+        continue;
+      auto own = cPrivate.find(&inputs[k]);
+      for (Decl* d : inputs[k].parsed->decls)
+      {
+        auto* c = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+        if (!c || !c->isDefinition || c->name.empty() || c->name.last().symbol == UINT32_MAX)
+          continue;
+        std::string tag = nameText(c->name, symbols);
+        // (a .c file's own, `private`, which no other file names, and a tag another name of the library has too)
+        if ((own != cPrivate.end() && own->second.count(tag)) || cRenamedTags.count(tag))
+          continue;
+        definitions[tag].emplace(k, c);
+      }
+    }
+    for (auto it = definitions.begin(); it != definitions.end();)
+      it = it->second.size() < 2 ? definitions.erase(it) : std::next(it);
+    if (!definitions.empty())
+    {
+      // every file each file of the conversion reads, itself and what it includes; the translation units: the .c files and
+      // the headers given alone
+      std::vector<std::set<size_t>> reads(inputs.size());
+      for (size_t k = 0; k < inputs.size(); ++k)
+      {
+        std::vector<size_t> work = {k};
+        while (!work.empty())
+        {
+          size_t f = work.back();
+          work.pop_back();
+          if (reads[k].insert(f).second)
+            for (size_t inc : includedInputs[f])
+              work.push_back(inc);
+        }
+      }
+      auto unit = [&](size_t k)
+      { return inputs[k].c && reached[k] && (inputs[k].path.extension() == ".c" || givenCHeaders.count(k)); };
+      for (const auto& [tag, definers] : definitions)
+      {
+        // the definition a file reads itself (SIZE_MAX: none; an error: several)
+        auto seen = [&](size_t k) -> size_t
+        {
+          size_t found = SIZE_MAX;
+          for (const auto& [definer, decl] : definers)
+            if (reads[k].count(definer))
+            {
+              if (found != SIZE_MAX)
+                return SIZE_MAX - 1;
+              found = definer;
+            }
+          return found;
+        };
+        std::vector<size_t>& definerOf = cDriverTagDefiners[tag];
+        definerOf.assign(inputs.size(), SIZE_MAX);
+        std::vector<size_t> units(inputs.size(), SIZE_MAX); // a translation unit's
+        for (size_t k = 0; k < inputs.size(); ++k)
+          if (unit(k))
+            units[k] = seen(k);
+        for (size_t k = 0; k < inputs.size(); ++k)
+        {
+          if (!inputs[k].c || !inputs[k].parsed)
+            continue;
+          size_t own = seen(k);
+          if (own == SIZE_MAX - 1)
+          {
+            std::string files;
+            for (const auto& [definer, decl] : definers)
+              if (reads[k].count(definer))
+                files += (files.empty() ? "" : ", ") + relativeTo(inputs[definer].path, rootKeys);
+            fprintf(stderr, "error: %s: reads the definitions of struct %s of %s, which the conversion names after each "
+                    "driver's directory: one is C's\n", relativeTo(inputs[k].path, rootKeys).c_str(), tag.c_str(), files.c_str());
+            ++convertErrors;
+            continue;
+          }
+          if (own == SIZE_MAX && !unit(k))
+          {
+            // (a header that no definition's file includes, only translation units that read one: theirs)
+            for (size_t u = 0; u < inputs.size(); ++u)
+              if (units[u] != SIZE_MAX - 1 && reads[u].count(k) && u != k)
+              {
+                if (units[u] == SIZE_MAX || (own != SIZE_MAX && own != units[u]))
+                {
+                  own = SIZE_MAX;
+                  break;
+                }
+                own = units[u];
+              }
+          }
+          definerOf[k] = own;
+        }
+        // each definition's name: its directory's (x11_SDL_WindowData), its file's where two have one directory's name
+        std::map<size_t, std::string> names;
+        std::map<std::string, int> directories;
+        for (const auto& [definer, decl] : definers)
+          ++directories[inputs[definer].path.parent_path().filename().string()];
+        for (const auto& [definer, decl] : definers)
+        {
+          std::string prefix = inputs[definer].path.parent_path().filename().string();
+          if (prefix.empty() || directories[prefix] > 1)
+            prefix = inputs[definer].path.stem().string();
+          for (char& ch : prefix)
+            if (!isIdentChar(ch))
+              ch = '_';
+          names[definer] = prefix + "_" + tag;
+        }
+        for (size_t k = 0; k < inputs.size(); ++k)
+          if (definerOf[k] != SIZE_MAX)
+          {
+            cDriverTags[k][tag] = FileConverter::CDriverTag{names[definerOf[k]], definers.at(definerOf[k]), definerOf[k]};
+            cStaticRenames[&inputs[k]][tag] = names[definerOf[k]];
+          }
+      }
+      auto declare = [&](auto& self, Span<Decl*> decls, size_t k) -> void
+      {
+        for (Decl* d : decls)
+        {
+          cDeclFiles.emplace(d, k);
+          if (d->kind == NodeKind::ClassDecl)
+            self(self, static_cast<ClassDecl*>(d)->members, k);
+        }
+      };
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].c && inputs[k].parsed)
+          declare(declare, inputs[k].parsed->decls, k);
+    }
+  }
   for (const ConvertInput& in : inputs)
     if (in.parsed && (cInterfaceInputs.count(size_t(&in - inputs.data())) || givenCHeaders.count(size_t(&in - inputs.data()))))
       for (Decl* d : in.parsed->decls)
@@ -1713,6 +1854,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cPrivateNames = &configuration->impl->cPrivateNames;
     if (auto renames = cStaticRenames.find(&in); renames != cStaticRenames.end())
       fc.cStaticRenames = &renames->second;
+    if (!cDriverTags[size_t(&in - inputs.data())].empty())
+    {
+      fc.cDriverTags = &cDriverTags[size_t(&in - inputs.data())];
+      fc.cDriverTagDefiners = &cDriverTagDefiners;
+      fc.cDeclFiles = &cDeclFiles;
+    }
     fc.cStructEnumerators = &cStructEnumerators;
     fc.cEnumeratorValues = &cEnumeratorValues;
     fc.cRenamedTags = &cRenamedTags;

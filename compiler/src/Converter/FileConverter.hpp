@@ -86,6 +86,14 @@
 
   struct FileConverter
   {
+    // C: a struct each driver of the library completes in its own files, as a file sees it (cDriverTags): its driver's
+    // name for it (x11_SDL_WindowData, in cStaticRenames too), its definition, and the file of the definition.
+    struct CDriverTag
+    {
+      std::string renamed;
+      ClassDecl* completion = nullptr;
+      size_t definer = SIZE_MAX;
+    };
     // Whether another converted file includes this one (a source included by another: its macros are that file's too).
     bool includedElsewhere = false;
     // The `>` (or `>>`) that ends the template arguments of the qualified name starting at token k (`TVariantSize_V<T>`,
@@ -1716,6 +1724,13 @@
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
     const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too
+    // C: a struct the library's core declares and each of its drivers completes in its own files (SDL3's SDL_WindowData,
+    // ConvertToKpp's cDriverTags), as this file sees it (CDriverTag)
+    const std::map<std::string, CDriverTag>* cDriverTags = nullptr;
+    // and of each such struct the definition each file of the conversion sees (its file; SIZE_MAX: none, the core's), and
+    // the file of each declaration of the conversion at file scope or in a struct (where a pointer to it is the core's)
+    const std::map<std::string, std::vector<size_t>>* cDriverTagDefiners = nullptr;
+    const std::unordered_map<const Decl*, size_t>* cDeclFiles = nullptr;
     // C: the enumerators of an enumeration in a struct, by the struct's name (cQualifyStructEnumerators)
     const std::map<std::string, std::string>* cStructEnumerators = nullptr;
     // C: the library's enumerators whose values its literals give, by name (cArrayDesignators)

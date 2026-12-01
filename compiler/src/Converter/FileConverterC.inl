@@ -130,6 +130,9 @@
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
       Decl* d = static_cast<NamedType*>(t)->resolved;
+      // (a struct each driver completes: the completion this file sees, as C's file does, whichever one the parse found)
+      if (const CDriverTag* tag = cDriverTagNamed(static_cast<NamedType*>(t)))
+        d = tag->completion;
       if (!d || d->kind != NodeKind::ClassDecl)
         return nullptr;
       std::function<Decl*(ClassDecl*)> find = [&](ClassDecl* c) -> Decl*
@@ -145,6 +148,209 @@
         return nullptr;
       };
       return find(static_cast<ClassDecl*>(d));
+    }
+    // C: the struct of cDriverTags (a struct each driver of the library completes in its own files) that a type names, or
+    // null.
+    const CDriverTag* cDriverTagNamed(const NamedType* n) const
+    {
+      if (!cDriverTags || cDriverTags->empty() || n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+        return nullptr;
+      auto tag = cDriverTags->find(std::string(symbols.name(n->name.parts[0].symbol)));
+      return tag != cDriverTags->end() ? &tag->second : nullptr;
+    }
+    // The struct of cDriverTags that a pointer type points to, through typedefs (`SDL_WindowData *`, `struct
+    // joystick_hwdata *`), or empty.
+    std::string cDriverTagPointee(Type* t) const
+    {
+      if (!cDriverTags || cDriverTags->empty())
+        return {};
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::PointerType)
+        return {};
+      Type* pointee = static_cast<PointerType*>(t)->pointee;
+      for (int depth = 0; depth < 16; ++depth)
+      {
+        pointee = cWithoutQualifiers(pointee);
+        if (!pointee || pointee->kind != NodeKind::NamedType)
+          return {};
+        auto* named = static_cast<NamedType*>(pointee);
+        if (cDriverTagNamed(named))
+          return std::string(symbols.name(named->name.parts[0].symbol));
+        Decl* d = named->resolved;
+        if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
+          return {};
+        pointee = static_cast<VariableDecl*>(d)->type;
+      }
+      return {};
+    }
+    // Whose a pointer to a struct of cDriverTags is where a driver's code has it: the core's, a declaration in a file that
+    // sees no driver's definition of it (SDL_Window's `SDL_WindowData *internal`, read as `window->internal`; a core
+    // function's result), or this file's driver's (any other here: a local, a parameter, a cast, a member of the driver's
+    // own structs). The two are one type in C, two in kpp. None: no such pointer.
+    enum class CDriverSide { None, Core, Driver };
+    CDriverSide cDriverSideOf(Expr* e, std::string* tagOut = nullptr)
+    {
+      if (!e || !cDriverTags || cDriverTags->empty())
+        return CDriverSide::None;
+      while (e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      Decl* d = nullptr;
+      Type* type = nullptr;
+      if (e->kind == NodeKind::NameExpr)
+        type = cDeclType(d = static_cast<NameExpr*>(e)->resolved);
+      else if (e->kind == NodeKind::MemberExpr)
+      {
+        auto* m = static_cast<MemberExpr*>(e);
+        if (m->member.parts.size() == 1)
+          d = cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow);
+        type = cDeclType(d ? d : (d = m->resolved));
+      }
+      else if (e->kind == NodeKind::CallExpr)
+      {
+        Expr* callee = static_cast<CallExpr*>(e)->callee;
+        while (callee->kind == NodeKind::ParenExpr)
+          callee = static_cast<ParenExpr*>(callee)->inner;
+        if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
+            static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
+          type = static_cast<FunctionDecl*>(d = static_cast<NameExpr*>(callee)->resolved)->returnType;
+        else
+          type = cTypeOf(e);
+      }
+      else
+        type = cTypeOf(e);
+      std::string tag = cDriverTagPointee(type);
+      if (tag.empty())
+        return CDriverSide::None;
+      if (tagOut)
+        *tagOut = tag;
+      return d && cDeclOfTheCore(d, tag) ? CDriverSide::Core : CDriverSide::Driver;
+    }
+    // Whether a declaration is in a file that sees another definition of the struct tag than this file's driver's: the
+    // core's, which sees none.
+    bool cDeclOfTheCore(const Decl* d, const std::string& tag) const
+    {
+      if (!cDeclFiles || !cDriverTagDefiners)
+        return false;
+      auto file = cDeclFiles->find(d);
+      auto definers = cDriverTagDefiners->find(tag);
+      return file != cDeclFiles->end() && definers != cDriverTagDefiners->end() &&
+             definers->second[file->second] != cDriverTags->at(tag).definer;
+    }
+    // A pointer type as a cast to it writes it on a side: this file's driver's struct by its name here (x11_SDL_WindowData),
+    // the core's by the struct's own (inserted text, which no rename reaches).
+    std::string cDriverSpelling(Type* t, CDriverSide side) const
+    {
+      std::string spelled = cSpelling(t);
+      std::string tag = side == CDriverSide::Core ? std::string() : cDriverTagPointee(t);
+      if (tag.empty() || spelled.empty())
+        return spelled;
+      for (size_t at = spelled.find(tag); at != std::string::npos; at = spelled.find(tag, at + 1))
+        if ((at == 0 || !isIdentChar(spelled[at - 1])) &&
+            (at + tag.size() == spelled.size() || !isIdentChar(spelled[at + tag.size()])))
+          return spelled.replace(at, tag.size(), cDriverTags->at(tag).renamed);
+      return spelled;
+    }
+    // The last token of an expression that ends in a name or a bracket (a name, a member, a call, an index, a parenthesized
+    // expression), or UINT32_MAX.
+    uint32_t cLastToken(Expr* e) const
+    {
+      auto closing = [&](uint32_t open) -> uint32_t
+      {
+        int depth = 0;
+        for (uint32_t i = open; i < toks.size(); ++i)
+          if (toks[i].is(P::LParen) || toks[i].is(P::LBracket))
+            ++depth;
+          else if ((toks[i].is(P::RParen) || toks[i].is(P::RBracket)) && --depth == 0)
+            return i;
+        return UINT32_MAX;
+      };
+      switch (e->kind)
+      {
+        case NodeKind::NameExpr: return static_cast<NameExpr*>(e)->name.parts.size() == 1 ? e->token : UINT32_MAX;
+        case NodeKind::ParenExpr: return e->token < toks.size() && toks[e->token].is(P::LParen) ? closing(e->token) : UINT32_MAX;
+        case NodeKind::MemberExpr:
+        {
+          uint32_t base = cLastToken(static_cast<MemberExpr*>(e)->base);
+          return base + 2 < toks.size() && (toks[base + 1].is(P::Arrow) || toks[base + 1].is(P::Dot)) &&
+                 toks[base + 2].getKind() == TokenKind::Identifier ? base + 2 : UINT32_MAX;
+        }
+        case NodeKind::CallExpr:
+        {
+          uint32_t callee = cLastToken(static_cast<CallExpr*>(e)->callee);
+          return callee + 1 < toks.size() && toks[callee + 1].is(P::LParen) ? closing(callee + 1) : UINT32_MAX;
+        }
+        case NodeKind::IndexExpr:
+        {
+          uint32_t base = cLastToken(static_cast<IndexExpr*>(e)->base);
+          return base + 1 < toks.size() && toks[base + 1].is(P::LBracket) ? closing(base + 1) : UINT32_MAX;
+        }
+        default: return UINT32_MAX;
+      }
+    }
+    // A pointer of the core's to a struct of cDriverTags where this file's driver's code goes through it, the base of
+    // `->` or `[]`: cast to the driver's struct, `((x11_SDL_WindowData *)window->internal)->xwindow`.
+    void cDriverBaseCast(Expr* base)
+    {
+      std::string tag;
+      if (cDriverSideOf(base, &tag) != CDriverSide::Core)
+        return;
+      uint32_t first = cFirstToken(base), last = cLastToken(base);
+      if (last == UINT32_MAX || first >= toks.size())
+        return; // (kpp's error then: the core's struct, declared and not defined, has no members)
+      cInsertOuter(toks[first].offset, "((" + cDriverTags->at(tag).renamed + " *)");
+      cInsertClosing(toks[last].offset + toks[last].length, ")");
+      counts.add("pointers of the core to a struct each driver defines cast to the driver's where it reads its members (C)");
+    }
+    // `*p` of such a pointer of the core's (`sizeof(*window->internal)`): the driver's struct,
+    // `sizeof(*(x11_SDL_WindowData *)window->internal)`.
+    void cDriverDerefCast(Expr* operand)
+    {
+      std::string tag;
+      if (cDriverSideOf(operand, &tag) != CDriverSide::Core)
+        return;
+      cWriteCast(operand, cDriverTags->at(tag).renamed + " *",
+                 "pointers of the core to a struct each driver defines cast to the driver's where it reads its members (C)");
+    }
+    // A cast's operand, a postfix expression, that now starts with a cast of its own, put at its first token (cDriverBaseCast:
+    // `(NativeDisplayType)_this->internal->gbm_dev`, `_this->internal` the core's SDL_VideoData): `(T)((U *)x)->m` is
+    // `(T)(x)` followed by `->` to kpp, which reads it as C++ does and refuses it ("is a cast of the whole postfix
+    // expression in C++"). The operand gets parentheses of its own, as cCastOfPostfix gives C's: `(T)(((U *)x)->m)`.
+    void cParenthesizedCastOperand(Expr* operand)
+    {
+      if (!cDriverTags || cDriverTags->empty() ||
+          (operand->kind != NodeKind::MemberExpr && operand->kind != NodeKind::IndexExpr && operand->kind != NodeKind::CallExpr))
+        return;
+      uint32_t first = cFirstToken(operand), last = cLastToken(operand);
+      if (first >= toks.size() || last == UINT32_MAX)
+        return;
+      uint32_t at = toks[first].offset;
+      if (std::none_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == at && e.text.rfind("((", 0) == 0; }))
+        return;
+      cInsertOuter(at, "(");
+      cInsertClosing(endOffset(last), ")");
+      counts.add("C casts of postfix expressions parenthesized");
+    }
+    // A pointer value given to a pointer of the other side (cDriverSideOf): cast to it, as C's one type takes it. Whether
+    // it was.
+    bool cDriverValueCast(Expr* value, Type* target, CDriverSide targetSide)
+    {
+      std::string valueTag, targetTag = cDriverTagPointee(target);
+      CDriverSide valueSide = cDriverSideOf(value, &valueTag);
+      if (valueSide == CDriverSide::None || targetSide == CDriverSide::None || valueSide == targetSide || valueTag != targetTag)
+        return false;
+      cWriteCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide), cDriverCastLabel);
+      return true;
+    }
+    static constexpr const char* cDriverCastLabel =
+      "pointers to a struct each driver defines given from the core's declarations to a driver's or back, cast (C)";
+    // Two such pointers compared, one the core's and one the driver's: the core's cast to the driver's.
+    void cDriverComparison(Expr* a, Expr* b)
+    {
+      std::string tagA, tagB;
+      CDriverSide sideA = cDriverSideOf(a, &tagA), sideB = cDriverSideOf(b, &tagB);
+      if (sideA == CDriverSide::None || sideB == CDriverSide::None || sideA == sideB || tagA != tagB)
+        return;
+      cWriteCast(sideA == CDriverSide::Core ? a : b, cDriverTags->at(tagA).renamed + " *", cDriverCastLabel);
     }
     // The type a C function or variable of a function pointer type returns when called, or null.
     Type* cResultOfDecl(Decl* d) const
@@ -401,6 +607,32 @@
     // An insertion before the token at offset, which a rewrite of that token (a header's name macro
     // written out: `_ogg_malloc` as `malloc`) would cancel: then it goes into the rewrite's text.
     void cInsertBefore(uint32_t offset, const std::string& s)
+    {
+      for (Edit& e : edits)
+        if (e.offset == offset && e.length > 0)
+        {
+          e.text = s + e.text;
+          return;
+        }
+      insert(offset, s);
+    }
+    // An insertion before the token at offset that encloses what earlier ones put there (a cast of an expression that
+    // starts with a cast inserted already, cWalkExpr's operands coming first): before them, or into a rewrite of the
+    // token as cInsertBefore puts it.
+    void cInsertOuter(uint32_t offset, const std::string& s)
+    {
+      for (Edit& e : edits)
+        if (e.offset == offset && e.length > 0)
+        {
+          e.text = s + e.text;
+          return;
+        }
+      auto at = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == offset && e.length == 0; });
+      edits.insert(at, Edit{offset, 0, s});
+    }
+    // A closing after the token that ends before offset, which a rewrite of the token at offset would cancel: then it goes
+    // first into the rewrite's text.
+    void cInsertClosing(uint32_t offset, const std::string& s)
     {
       for (Edit& e : edits)
         if (e.offset == offset && e.length > 0)
@@ -1110,28 +1342,33 @@
     // value converted to target as C converts it on assignment: a void* to an object pointer
     // gets the cast kpp needs, and so do an integer division for a floating target and an
     // integer for an enumeration.
-    void cConvert(Expr* value, Type* target)
+    // (targetSide: whose the target is where it points to a struct each driver defines, cDriverSideOf: a local's, a
+    // parameter's, a member's of the driver's own structs are this file's driver's.)
+    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver)
     {
       if (!value || !target)
         return;
+      if (cDriverValueCast(value, target, targetSide))
+        return;
       if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target))
         return;
-      cConvertPointer(value, target);
+      cConvertPointer(value, target, targetSide);
     }
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
     // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
     // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops). The cast is to the target's type
     // without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
-    void cConvertPointer(Expr* value, Type* target)
+    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver)
     {
       if (!value || !target)
         return;
       Type* type = cTypeOf(value);
       if (cIsVoidPointer(type) && (cIsObjectPointer(target) || cMacroObjectPointer(target, toks[cFirstToken(value)].offset)))
-        cCast(value, cSpelling(cWithoutQualifiers(target)));
+        cCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide));
       else if (cIsObjectPointer(type) && cIsObjectPointer(target) && cPointsToConst(type) && !cPointsToConst(target))
-        cWriteCast(value, cSpelling(cWithoutQualifiers(target)), "pointers to const given to pointers to non-const, cast as C converts them (C)");
+        cWriteCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide),
+                   "pointers to const given to pointers to non-const, cast as C converts them (C)");
     }
     // Whether t is a pointer to a const type (a typedef's const too).
     bool cPointsToConst(Type* t) const
@@ -1437,7 +1674,7 @@
           localMacroAt(std::string(spelling(first)), toks[first].offset))
         cBeforeMacroUse[toks[first].offset] += cast;
       else
-        cInsertBefore(toks[first].offset, cast);
+        cInsertOuter(toks[first].offset, cast);
       if (!postfix)
         insert(cExpressionEnd(first), ")");
       counts.add(label);
@@ -1930,23 +2167,41 @@
             auto* f = static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved);
             for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
               if (f->params[a]->kind == NodeKind::ParamDecl)
-                cConvert(call->args[a], static_cast<ParamDecl*>(f->params[a])->type);
+              {
+                Type* type = static_cast<ParamDecl*>(f->params[a])->type;
+                bool core = cDeclOfTheCore(f, cDriverTagPointee(type));
+                cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
+              }
           }
           break;
         }
         case NodeKind::IndexExpr:
           cWalkExpr(static_cast<IndexExpr*>(e)->base);
           cWalkExprs(static_cast<IndexExpr*>(e)->args);
+          cDriverBaseCast(static_cast<IndexExpr*>(e)->base);
           break;
-        case NodeKind::MemberExpr: cWalkExpr(static_cast<MemberExpr*>(e)->base); break;
-        case NodeKind::UnaryExpr: cWalkExpr(static_cast<UnaryExpr*>(e)->operand); break;
+        case NodeKind::MemberExpr:
+          cWalkExpr(static_cast<MemberExpr*>(e)->base);
+          if (static_cast<MemberExpr*>(e)->op == P::Arrow)
+            cDriverBaseCast(static_cast<MemberExpr*>(e)->base);
+          break;
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(e);
+          cWalkExpr(u->operand);
+          if (!u->isKeyword && !u->postfix && P(u->op) == P::Star)
+            cDriverDerefCast(u->operand);
+          break;
+        }
         case NodeKind::BinaryExpr:
         {
           auto* b = static_cast<BinaryExpr*>(e);
           cWalkExpr(b->lhs);
           cWalkExpr(b->rhs);
           if (!b->isKeyword && b->op == uint32_t(P::Assign))
-            cConvert(b->rhs, cTypeOf(b->lhs));
+            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs));
+          if (!b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq))
+            cDriverComparison(b->lhs, b->rhs);
           break;
         }
         case NodeKind::ConditionalExpr:
@@ -1961,6 +2216,7 @@
         {
           auto* cast = static_cast<CastExpr*>(e);
           cWalkExpr(cast->operand);
+          cParenthesizedCastOperand(cast->operand);
           break;
         }
         case NodeKind::SizeofExpr: cWalkExpr(static_cast<SizeofExpr*>(e)->operand); break;
@@ -2350,7 +2606,9 @@
         if (qualifier == cStructEnumerators->end() || declaredCloser(qualifier->first, at) ||
             std::any_of(classes.begin(), classes.end(), [&](std::pair<uint32_t, uint32_t> c) { return c.first <= at && at < c.second; }))
           continue;
-        insert(at, qualifier->second + "::");
+        // (a struct each driver defines by this file's driver's name for it: x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)
+        auto driver = cDriverTags ? cDriverTags->find(qualifier->second) : std::map<std::string, CDriverTag>::const_iterator();
+        insert(at, (cDriverTags && driver != cDriverTags->end() ? driver->second.renamed : qualifier->second) + "::");
         counts.add("C enumerators of a struct's enumeration written qualified by it");
       }
     }

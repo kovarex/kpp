@@ -2511,6 +2511,27 @@ rules come as the libraries need them; ogg needed three:
   to connect to 127.0.0.1 port 1: Connection refused"). The 16 C libraries', sdl-mixer's (its regenerated file
   declares 35 functions more), re2's, imgui's, open-vcdiff's and SDL3's conversions are byte-identical, and curl's with
   its previous file differs in cookie.kpp and curl_threads.kpp, 4 casts through its own macros.
+- A struct that a C library's core declares and each of its drivers defines in its own files (2026-12-01, SDL3's kpp
+  check). SDL_sysvideo.h declares `typedef struct SDL_WindowData SDL_WindowData;` and SDL_Window's `SDL_WindowData
+  *internal`; the X11, KMS/DRM and offscreen drivers of the game's Linux build define SDL_WindowData each in a header of
+  their own, and C completes the one name in each driver's translation units with that driver's members. kpp has one
+  scope for the program: the three definitions were one name declared three times, and the drivers' members were not
+  found in the first (SDL_WindowData, SDL_VideoData, SDL_DisplayData, SDL_DisplayModeData, SDL_CursorData,
+  joystick_hwdata and SDL_PrivateAudioData: 2,045 of the check's 5,290 errors). Now a struct of the conversion's files
+  that two or more of them define (but a .c file's own, which no header names, and a file of another platform's build,
+  which none of the build's files includes):
+  - is named after its directory in the files that see its definition, a file that includes the definition's and a
+    header that only such files include (`x11_SDL_WindowData`, `hidapi_joystick_hwdata`; the file's name where two
+    definitions have one directory's), its enumerators qualified so; a file that sees two of them is an error;
+  - keeps its name in the core's files, declared and defined nowhere, as C's core sees it;
+  - is cast where a driver's code reads a pointer of the core's declarations (`((x11_SDL_WindowData *)window->internal)
+    ->xwindow`, `sizeof(*(x11_SDL_WindowData *)window->internal)`, a core function's result), gives one its own
+    (`window->internal = (SDL_WindowData*)data`), or compares the two: one pointer type in C, two in kpp.
+  Test: cppinput `c_struct_each_driver_completes/` (two drivers complete the core's struct; the previous converter's
+  conversion does not build). SDL3's kpp check went from 5,290 errors to 3,245. A macro of the core's that defines a
+  driver's function, written out at its use (SDL_egl_c.h's SDL_EGL_MakeCurrent_impl and SDL_EGL_CreateContext_impl, 3
+  uses), reads the core's pointer uncast: still an error. The 16 C libraries', sdl-mixer's, curl's and the C++
+  libraries' conversions are byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
