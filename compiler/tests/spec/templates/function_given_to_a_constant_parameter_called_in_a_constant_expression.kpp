@@ -1,0 +1,42 @@
+// spec: a constant template parameter given a function, called in a constant expression (`make()` of `template<i32 (*make)()>`), is that function's call: a variable template's initializer, of a parameter of a fixed type and of a type an earlier parameter names, an auto parameter's, a static constant of a class template, a constexpr local, a static assertion and an if constexpr's condition in a function template, and a function given an argument through its parameter; clang and g++ print the same
+// found writing templates/constant_parameter_type_names_an_earlier_parameter: `template<i32 (*make)()> constexpr i32 madeFixed = make();` was "codegen does not support a variable template whose value is not a constant yet", the call through the parameter not evaluated
+i32 seven() { return 7; }
+i32 eight() { return 8; }
+f64 half() { return 0.5; }
+i32 twice(i32 x) { return x * 2; }
+
+template <i32 (*make)()>
+constexpr i32 madeFixed = make();
+
+template <typename T, T (*make)()>
+constexpr T made = make();
+
+template <auto make>
+constexpr auto madeAuto = make() + 100;
+
+template <i32 (*apply)(i32)>
+constexpr i32 appliedTwice = apply(apply(3));
+
+template <i32 (*make)()>
+struct Holder
+{
+  static constexpr i32 value = make() * 10;
+};
+
+template <i32 (*make)()>
+i32 inFunction()
+{
+  constexpr i32 local = make() + 1;
+  static_assert(make() > 0);
+  if constexpr (make() == 7)
+    return local * 100;
+  return local;
+}
+
+i32 main()
+{
+  std::println(madeFixed<&seven>, " ", madeFixed<&eight>, " ", made<i32, &seven>, " ", made<f64, &half>, " ", madeAuto<&eight>, " ",
+               appliedTwice<&twice>);
+  std::println(Holder<&seven>::value, " ", Holder<&eight>::value, " ", inFunction<&seven>(), " ", inFunction<&eight>());
+  return 0;
+}

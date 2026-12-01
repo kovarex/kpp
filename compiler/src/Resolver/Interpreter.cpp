@@ -2443,8 +2443,12 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       d = chosen;
     }
   }
-  // `f(v)` with f a parameter, local or constant holding a function's address.
-  if (constLocal(callee, ctx) || (d && (d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)))))
+  // `f(v)` with f a parameter, local or constant holding a function's address, or a constant template parameter given a
+  // function (`make()` of `template<i32 (*make)()>`, its value the function's address: until 2026-12-01 no constant, so that
+  // `template<i32 (*make)()> constexpr i32 made = make();` was "a variable template whose value is not a constant").
+  if (constLocal(callee, ctx) ||
+      (d && (d->kind == NodeKind::ParamDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) ||
+             (d->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(d)->isType))))
   {
     std::optional<ConstValue> fn = constValue(callee, ctx, depth + 1);
     if (fn && fn->isObject())
