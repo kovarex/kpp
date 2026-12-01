@@ -65,16 +65,18 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   for (const Ty* a : args)
     if (!a || !a->isKnown() || types.isDependent(a))
       return primary;
-  Lookup l;
-  if (!lookupInScope(lexicalScopeOf(primary), primary->name.last().symbol, l, 0) || !l.overloads)
-    return primary;
+  // Its specializations: the declarations of its name where it is, in a file with private names beyond them too
+  // (forEachDeclarationAt; until 2026-12-01 the private names' alone there, none, and `width<f64>` was the template's 4
+  // where `template<> constexpr i32 width<f64> = 8;` gives 8, silently).
+  std::vector<Decl*> beside;
+  forEachDeclarationAt(lexicalScopeOf(primary), primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
   struct Match { VariableDecl* v; Subst s; std::vector<const Ty*> patterns; };
   std::vector<Match> matches;
-  for (const Entry& e : *l.overloads)
+  for (Decl* d : beside)
   {
-    if (!e.decl || e.decl == primary || e.decl->kind != NodeKind::VariableDecl)
+    if (!d || d == primary || d->kind != NodeKind::VariableDecl)
       continue;
-    auto* v = static_cast<VariableDecl*>(e.decl);
+    auto* v = static_cast<VariableDecl*>(d);
     if (v->name.empty() || !v->name.last().hasTemplateArgs)
       continue;
     Span<Node*> written = v->name.last().templateArgs;
@@ -596,7 +598,9 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   {
     // `isInstanceOf<T, Template>` (kovarex 2026-11-19, a serialiser's one `if constexpr` chain over containers): T,
     // through const and a reference, is an instance of the class template, an instance of one of its partial or explicit
-    // specializations counting as the primary's (as deduction of a template template parameter takes it).
+    // specializations counting as the primary's (as deduction of a template template parameter takes it). The primary
+    // is found where the specialization is, in a file with private names beyond them too (lookupAt; until 2026-12-01
+    // not there, and an explicit specialization's instance was no instance of its template, silently).
     if (a.size() != 2 || !a[0] || !a[1])
       return std::nullopt;
     const Ty* given = a[1];
@@ -611,7 +615,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     if ((of->flags & DF_Specialization) && !static_cast<ClassDecl*>(of)->name.empty())
     {
       Lookup l;
-      if (lookupInScope(lexicalScopeOf(of), static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
+      if (lookupAt(lexicalScopeOf(of), static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
         if (Decl* primary = primaryOf(*l.overloads))
           of = primary;
     }
@@ -621,7 +625,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     {
       Lookup l;
       if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty() &&
-          lookupInScope(lexicalScopeOf(d), static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
+          lookupAt(lexicalScopeOf(d), static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
         return l.scope->owner;
       return d;
     };

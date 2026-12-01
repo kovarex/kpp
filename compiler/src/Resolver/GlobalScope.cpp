@@ -394,11 +394,7 @@ void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
         add(m);
   }
   else if (f->name.parts.size() == 1)
-  {
-    if (const std::vector<Entry>* entries = impl->lexicalScopeOf(f)->find(symbol))
-      for (const Entry& e : *entries)
-        add(e.decl);
-  }
+    impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, add);
   // (As in C++ ([dcl.fct.default] 4): an instance's defaults are its declaration's, in terms of that
   // declaration's template parameters.)
   if (declarations.size() > 1 && (!f->templateParams.empty() || isTemplateContext(f)))
@@ -1554,14 +1550,17 @@ Decl* GlobalScope::definitionOf(Decl* d)
     else if (!cls && f->name.parts.size() == 1)
     {
       // A free function declared and defined separately: find the entry with a body.
-      Scope* s = impl->lexicalScopeOf(f);
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
-      if (const std::vector<Entry>* entries = s->find(symbol))
-        for (const Entry& e : *entries)
-          if (e.decl->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(e.decl)->body &&
-              impl->typeAs(static_cast<FunctionDecl*>(e.decl), f) == ft)
-            return e.decl;
+      Decl* definition = nullptr;
+      impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, [&](Decl* d)
+      {
+        if (!definition && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
+            impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
+          definition = d;
+      });
+      if (definition)
+        return definition;
     }
     return f;
   }

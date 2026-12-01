@@ -744,16 +744,18 @@ auto GlobalScope::Impl::Walker::declaredNoReturn(FunctionDecl* g) -> bool
     return true;
   if (FunctionDecl* d = impl.declarationOfDefinition(g)) // (an out-of-line member's: its declaration in the class says it)
     return (d->attributes & ATTR_NoReturn) != 0;
-  // A free function's other declaration (`[[noreturn]] void fatal(const char* why);` and its definition below).
+  // A free function's other declaration (`[[noreturn]] void fatal(const char* why);` and its definition below; in a file
+  // with private names, beyond them too: forEachDeclarationAt, until 2026-12-01 not there, and such a definition that
+  // could return was no error).
   if (g->name.parts.size() != 1 || g->name.last().special || g->name.last().symbol == UINT32_MAX)
     return false;
-  Scope* s = impl.lexicalScopeOf(g);
-  if (const std::vector<Entry>* entries = s ? s->find(g->name.last().symbol) : nullptr)
-    for (const Entry& e : *entries)
-      if (e.decl && e.decl != g && e.decl->kind == NodeKind::FunctionDecl && (e.decl->attributes & ATTR_NoReturn) &&
-          impl.sameFunction(g, static_cast<FunctionDecl*>(e.decl)))
-        return true;
-  return false;
+  bool noReturn = false;
+  impl.forEachDeclarationAt(impl.lexicalScopeOf(g), g->name.last().symbol, [&](Decl* d)
+  {
+    noReturn = noReturn || (d && d != g && d->kind == NodeKind::FunctionDecl && (d->attributes & ATTR_NoReturn) &&
+                            impl.sameFunction(g, static_cast<FunctionDecl*>(d)));
+  });
+  return noReturn;
 }
 
 auto GlobalScope::Impl::Walker::statementBreaks(Stmt* s) -> bool

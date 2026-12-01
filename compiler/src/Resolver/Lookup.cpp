@@ -121,6 +121,18 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
   return &root;
 }
 
+auto GlobalScope::Impl::lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing) -> bool
+{
+  if (!lexical)
+    return false;
+  if (lookupInScope(lexical, symbol, out, depth, withUsing))
+    return true;
+  if (!lexical->privateTo || !lexical->parent)
+    return false;
+  out = Lookup();
+  return lookupInScope(lexical->parent, symbol, out, depth, withUsing);
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -192,19 +204,21 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   }
   if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
   {
-    // Forward declaration: find the definition through the lexical scope.
-    Scope* s = lexicalScopeOf(d);
+    // Forward declaration: find the definition through the lexical scope, and in a file with private names beyond them,
+    // where a class not private itself is (forEachDeclarationAt; until 2026-12-01 the private names' alone: none).
     uint32_t symbol = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name.parts[0].symbol
                                                      : static_cast<EnumDecl*>(d)->name.parts[0].symbol;
-    if (const std::vector<Entry>* entries = s->find(symbol))
-    {
-      Entry best = pick(*entries);
-      // (a class template's declaration names the primary: its definition's scope, never a specialization's, another class;
-      // until 2026-11-30 `Id<f32>::value` with Id's primary only declared was Id<i16>'s, silently, where C++ has Id<f32>
-      // incomplete)
-      if (best.scope && !(d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) && best.decl && (best.decl->flags & DF_Specialization)))
-        return best.scope;
-    }
+    Scope* lexical = lexicalScopeOf(d);
+    for (Scope* s : {lexical, lexical->privateTo ? lexical->parent : nullptr})
+      if (const std::vector<Entry>* entries = s ? s->find(symbol) : nullptr)
+      {
+        Entry best = pick(*entries);
+        // (a class template's declaration names the primary: its definition's scope, never a specialization's, another
+        // class; until 2026-11-30 `Id<f32>::value` with Id's primary only declared was Id<i16>'s, silently, where C++ has
+        // Id<f32> incomplete)
+        if (best.scope && !(d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) && best.decl && (best.decl->flags & DF_Specialization)))
+          return best.scope;
+      }
   }
   return nullptr;
 }
@@ -2130,10 +2144,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       for (size_t i = 0; i < part.templateArgs.size(); ++i)
         args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1)); // types, and constants for value parameters
       // `typename Nest<I - 1, T*>::Type` in a member of Nest's primary: the injected class name,
-      // written with arguments, names the template, whose specialisations they may pick.
+      // written with arguments, names the template, whose specialisations they may pick (in a file with private names,
+      // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).
       Lookup entries = step;
       if (!entries.overloads && primary && (primary->attributes & ATTR_Specialized))
-        if (Lookup home; lookupInScope(lexicalScopeOf(primary), part.symbol, home, depth + 1, false) && home.overloads)
+        if (Lookup home; lookupAt(lexicalScopeOf(primary), part.symbol, home, depth + 1, false) && home.overloads)
         {
           entries = home;
           if (primary->kind == NodeKind::ClassDecl)

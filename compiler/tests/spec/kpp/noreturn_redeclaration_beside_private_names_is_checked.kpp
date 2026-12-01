@@ -1,0 +1,26 @@
+// spec: a function that another of its declarations says is [[noreturn]] is checked as one in a file with `private` names (design.md 15) too, as in any other file (language/noreturn_function_that_returns_is_error): its definition may not reach its end
+// until 2026-12-01 a file with private names looked for the definition's other declarations among those names alone: fail's definition was no [[noreturn]] function's, and a call that came back from it ran on past it (a debug build's "control reached the end of a function that returns a value")
+// error: noreturn_redeclaration_beside_private_names_is_checked.kpp:13: error: fail is [[noreturn]] and can reach its end: end it with a throw or a call of a [[noreturn]] function
+private i32 failures = 0;
+
+[[noreturn]] void fail(i32 code);
+
+void fail(i32 code)
+{
+  ++failures;
+  if (code > 0)
+    throw code;
+}
+
+i32 checked(i32 x)
+{
+  if (x >= 0)
+    return x;
+  fail(-x);
+}
+
+int main()
+{
+  std::println(checked(4));
+  return 0;
+}

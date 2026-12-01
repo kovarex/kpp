@@ -27,6 +27,24 @@
 
   Scope* lexicalScopeOf(Decl* d);
 
+  // The declarations of symbol where a declaration whose lexical scope is lexical has its others (its redeclarations, a
+  // template's specializations): lexical's and, when lexical is a file's private names (lexicalScopeOf: a top-level
+  // declaration's in a file with private names, design.md 15), the scope around them, where a declaration not private
+  // itself is (homeScope). Until 2026-12-01 lexical's alone: in a file with a private helper a public template's
+  // specializations and a function's other declarations were none, silently (`kind(2.0)` ran the template where
+  // `template<> i32 kind<f64>(f64)` gives 102, `width<f64>` was the template's 4 where its specialization gives 8).
+  template<class Each>
+  void forEachDeclarationAt(Scope* lexical, uint32_t symbol, Each&& each)
+  {
+    for (Scope* s : {lexical, lexical && lexical->privateTo ? lexical->parent : nullptr})
+      if (const std::vector<Entry>* entries = s ? s->find(symbol) : nullptr)
+        for (const Entry& e : *entries)
+          each(e.decl);
+  }
+
+  // lookupInScope in lexical, and where it finds nothing beyond a file's private names (forEachDeclarationAt).
+  bool lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
+
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 

@@ -40,14 +40,14 @@ auto GlobalScope::Impl::templateDefaultHolder(Decl* def, size_t i) -> Decl*
     return def;
   if (def->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(def)->name.parts.size() != 1)
     return nullptr;
-  Scope* scope = lexicalScopeOf(def);
-  const std::vector<Entry>* entries = scope ? scope->find(static_cast<ClassDecl*>(def)->name.last().symbol) : nullptr;
-  if (entries)
-    for (const Entry& e : *entries)
-      if (e.decl && e.decl != def && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization) &&
-          e.decl->templateParams.size() == def->templateParams.size() && static_cast<TemplateParamDecl*>(e.decl->templateParams[i])->defaultArg)
-        return e.decl;
-  return nullptr;
+  Decl* holder = nullptr;
+  forEachDeclarationAt(lexicalScopeOf(def), static_cast<ClassDecl*>(def)->name.last().symbol, [&](Decl* d)
+  {
+    if (!holder && d && d != def && d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) &&
+        d->templateParams.size() == def->templateParams.size() && static_cast<TemplateParamDecl*>(d->templateParams[i])->defaultArg)
+      holder = d;
+  });
+  return holder;
 }
 
 auto GlobalScope::Impl::enclosingParamCount(Decl* cls) -> size_t
@@ -1899,7 +1899,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // arguments, names the template, whose specialisations they may pick (where it is declared).
         Lookup entries = l;
         if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
-          if (Lookup home; lookupInScope(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
+          if (Lookup home; lookupAt(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
             entries = home;
         // A member template's specialisations are matched by its own arguments, the enclosing instance's bound to the
         // enclosing template's parameters: `Outer<i32>::Impl<f64, false>` is `template<typename T> struct Impl<T, false>` of
@@ -3900,7 +3900,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     {
       auto* c = static_cast<ClassDecl*>(a->decl);
       Lookup l;
-      if (lookupInScope(lexicalScopeOf(c), c->name.last().symbol, l, 0) && l.overloads)
+      if (lookupAt(lexicalScopeOf(c), c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
         if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
           if (std::vector<const Ty*> args = primaryArgumentsOf(a, primary, depth + 1); !args.empty())
             a = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
@@ -4382,10 +4382,7 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
         static_cast<FunctionDecl*>(d)->body && functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol)
       candidates.push_back(static_cast<FunctionDecl*>(d));
   };
-  if (Scope* s = lexicalScopeOf(f))
-    if (const std::vector<Entry>* entries = s->find(symbol))
-      for (const Entry& e : *entries)
-        consider(e.decl);
+  forEachDeclarationAt(lexicalScopeOf(f), symbol, consider); // (in a file with private names, beyond them too)
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
     for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
       consider(m);
@@ -4624,7 +4621,9 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
   if (!evaluation.ok)
     return classTy;
   Lookup l;
-  if (!lookupInScope(lexicalScopeOf(d), name.last().symbol, l, 1) || !l.overloads)
+  // (in a file with private names, beyond them too: lookupAt; until 2026-12-01 none there, and such an instance stayed the
+  // primary's where its arguments pick a specialization)
+  if (!lookupAt(lexicalScopeOf(d), name.last().symbol, l, 1) || !l.overloads)
     return classTy;
   std::vector<const Ty*> args(classTy->args.begin(), classTy->args.end());
   // A member template's instance: the enclosing instance's arguments first, bound to the enclosing template's parameters
