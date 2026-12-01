@@ -2789,6 +2789,18 @@ rules come as the libraries need them; ogg needed three:
   `c_file_scope_macro_statics`. Of the library conversions only sdl-mixer's SDL_mixer.c and zstd's huf_decompress.c
   change, as described (zstd's kpp check is unchanged); SDL3's kpp check went from 1,187 errors to 1,184, none new,
   and 20 after the unused pass (from 23).
+- Integer operations narrowed in braces (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's SDL_hidapi_gip.c builds a
+  packet's bytes as `Uint8 buffer[] = { ..., header->flags & GIP_FLAG_SYSTEM, ..., fragment_offset >> 24, ...,
+  bytes_remaining >> 8 }`, values that are an unsigned int, a Uint32 and an int in C, which converts them to the
+  element's type as an assignment would. The conversion knew no type for an operator's value and wrote them as they
+  were, and kpp's brace initialization refuses the narrowing of a value that is not a constant, as C++'s does: "a brace
+  initialization narrows ... to uint8". An operator's value has the type C gives it now (cIntegerTypeOfValue: a
+  shift's its promoted left operand's, an arithmetic or bitwise operator's its promoted operands' after the usual
+  arithmetic conversions, a macro constant's by its text), one whose operands' types are not known is an int at least,
+  and a value that narrows is cast to the element's type, `(Uint8)(fragment_offset >> 24)`. A constant (literals,
+  enumerators and macro constants under operators, cConstantInteger) stays as it is written, as kpp takes one where it
+  fits. Cppinput case `c_integer_operations_narrowed_in_braces`. The library conversions are unchanged; SDL3's kpp
+  check went from 1,184 errors to 1,181, none new, and 17 after the unused pass (from 20).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

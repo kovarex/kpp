@@ -1505,29 +1505,213 @@
     // no constant: SDL_mixer's `const char key[4] = { buffer[0], ... }` of a Uint8 buffer, its Ogg Vorbis decoder's
     // `{ format, vi->channels, vi->rate }` of a long rate for an int freq. C's long counts as 64 bits in the value and
     // as 32 in the target, so that a cast one platform's long asks for is written on every platform (the platforms'
-    // merge makes one text of them; on the others it converts nothing). Not a literal, which kpp takes where it fits.
+    // merge makes one text of them; on the others it converts nothing). An operator's value has the type C gives it
+    // (cIntegerTypeOfValue): SDL_hidapi_gip.c's `Uint8 buffer[] = { ..., header->flags & GIP_FLAG_SYSTEM, ...,
+    // fragment_offset >> 24, ..., bytes_remaining >> 8 }`, an unsigned int, a Uint32 and an int; one whose operand's type
+    // is not known is an int at least (C's integer promotions), which narrows to a smaller type. Not a literal or another
+    // constant (cConstantInteger), which kpp takes where it fits.
     bool cIntegerNarrows(Expr* value, Type* target)
     {
-      if (cIntegerLiteral(value))
+      if (cIntegerLiteral(value) || cConstantInteger(value))
         return false;
-      std::string from = cIntegerName(cTypeOf(value)), to = cIntegerName(target);
-      if (from.empty() || to.empty() || from == to)
+      std::string from = cIntegerTypeOfValue(value), to = cIntegerName(target);
+      if (to.empty() || from == to)
         return false;
-      auto bits = [](const std::string& name, bool ofTarget)
+      if (from.empty())
       {
-        if (name == "long" || name == "unsigned long")
-          return ofTarget ? 32 : 64;
-        if (name == "char")
-          return 8;
-        return name == "size_t" ? 64 : atoi(name.c_str() + (name[0] == 'u' ? 4 : 3));
-      };
-      auto isSigned = [](const std::string& name) { return name == "char" || name == "long" || name.compare(0, 3, "int") == 0; };
-      int fromBits = bits(from, false), toBits = bits(to, true);
+        Type* type = cWithoutQualifiers(cUnaliased(cTypeOf(value)));
+        return cIntegerOperation(value) && cIntegerBits(to, true) < 32 && !(type && type->kind == NodeKind::PointerType);
+      }
+      int fromBits = cIntegerBits(from, false), toBits = cIntegerBits(to, true);
       if (fromBits <= 0 || toBits <= 0)
         return false;
-      if (isSigned(from) == isSigned(to))
+      if (cIntegerSigned(from) == cIntegerSigned(to))
         return toBits < fromBits;
-      return isSigned(from) || toBits <= fromBits; // (a signed value's negatives, or one bit more for an unsigned one)
+      return cIntegerSigned(from) || toBits <= fromBits; // (a signed value's negatives, or one bit more for an unsigned one)
+    }
+    // The bits of an integer type cIntegerName names, C's long's counting as 64 in a value and 32 in a target (as
+    // cIntegerNarrows reads them), and whether it is signed.
+    static int cIntegerBits(const std::string& name, bool ofTarget)
+    {
+      if (name == "long" || name == "unsigned long")
+        return ofTarget ? 32 : 64;
+      if (name == "char")
+        return 8;
+      return name == "size_t" ? 64 : atoi(name.c_str() + (name[0] == 'u' ? 4 : 3));
+    }
+    static bool cIntegerSigned(const std::string& name)
+    {
+      return name == "char" || name == "long" || name.compare(0, 3, "int") == 0;
+    }
+    // An integer type after C's integer promotions: one smaller than an int is an int.
+    static std::string cPromotedInteger(const std::string& name)
+    {
+      return name.empty() || cIntegerBits(name, false) >= 32 ? name : std::string("int32_t");
+    }
+    // The type C's usual arithmetic conversions give two promoted integer types: the wider, or of one width the unsigned.
+    static std::string cUsualIntegers(const std::string& a, const std::string& b)
+    {
+      if (a.empty() || b.empty() || a == b)
+        return a.empty() || b.empty() ? std::string() : a;
+      int aBits = cIntegerBits(a, false), bBits = cIntegerBits(b, false);
+      if (cIntegerSigned(a) == cIntegerSigned(b))
+        return aBits >= bBits ? a : b;
+      const std::string& u = cIntegerSigned(a) ? b : a;
+      const std::string& s = cIntegerSigned(a) ? a : b;
+      return cIntegerBits(u, false) >= cIntegerBits(s, false) ? u : s;
+    }
+    // The type of a C integer constant's text, a literal's by its suffix and value (one beyond an int's range is a long
+    // long, a hexadecimal or octal one an unsigned int where it fits one), a macro's of several literals and operators
+    // theirs after the usual arithmetic conversions (`(1u << 5)` an unsigned int). Empty for a text with a name in it.
+    static std::string cIntegerTextType(std::string_view text)
+    {
+      std::string type;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '\'')
+          return {}; // (a character's literal, which the parse's literals type)
+        if (isalpha((unsigned char)c) || c == '_')
+          return {};
+        if (!isdigit((unsigned char)c))
+        {
+          ++i;
+          continue;
+        }
+        size_t end = i;
+        while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '\''))
+          ++end;
+        std::string number(text.substr(i, end - i));
+        number.erase(std::remove(number.begin(), number.end(), '\''), number.end());
+        bool isUnsigned = false;
+        int longs = 0;
+        while (!number.empty() && strchr("uUlL", number.back()))
+        {
+          if (number.back() == 'u' || number.back() == 'U')
+            isUnsigned = true;
+          else
+            ++longs;
+          number.pop_back();
+        }
+        if (number.find_first_of(".eEpP") != std::string::npos && !(number.size() > 1 && (number[1] == 'x' || number[1] == 'X')))
+          return {}; // (a floating literal)
+        unsigned long long v = strtoull(number.c_str(), nullptr, 0);
+        bool decimal = number.size() < 2 || number[0] != '0';
+        std::string literal = longs >= 2 ? (isUnsigned || (!decimal && v > INT64_MAX) ? "uint64_t" : "int64_t")
+                              : longs == 1 ? (isUnsigned ? "unsigned long" : "long")
+                              : isUnsigned ? (v <= UINT32_MAX ? "uint32_t" : "uint64_t")
+                              : v <= INT32_MAX ? "int32_t"
+                              : !decimal && v <= UINT32_MAX ? "uint32_t"
+                                                            : "int64_t";
+        type = type.empty() ? literal : cUsualIntegers(type, literal);
+        i = end;
+      }
+      return type;
+    }
+    // The C type of an integer value as cIntegerName names one, an operator's as C makes it: a shift's its promoted left
+    // operand's, a unary minus's or complement's its promoted operand's, an arithmetic or bitwise operator's its promoted
+    // operands' after the usual arithmetic conversions, a literal's or a macro constant's by its text (cIntegerTextType).
+    // Empty when it is not known.
+    std::string cIntegerTypeOfValue(Expr* value)
+    {
+      Expr* bare = value;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return {};
+      if (bare->kind == NodeKind::LiteralExpr)
+      {
+        TokenKind kind = static_cast<LiteralExpr*>(bare)->literalKind;
+        if (kind == TokenKind::Char)
+          return "int32_t";
+        return kind == TokenKind::Number && bare->token < toks.size() ? cIntegerTextType(spelling(bare->token)) : std::string();
+      }
+      if (bare->kind == NodeKind::NameExpr)
+      {
+        auto* name = static_cast<NameExpr*>(bare);
+        uint32_t symbol = name->name.parts.size() == 1 ? name->name.parts[0].symbol : UINT32_MAX;
+        if (!name->resolved && bare->token < toks.size() && symbol != UINT32_MAX)
+        {
+          std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(symbol)), toks[bare->token].offset);
+          return text ? cIntegerTextType(*text) : std::string();
+        }
+      }
+      if (bare->kind == NodeKind::UnaryExpr)
+      {
+        auto* u = static_cast<UnaryExpr*>(bare);
+        if (!u->isKeyword && !u->postfix && (P(u->op) == P::Minus || P(u->op) == P::Plus || P(u->op) == P::Tilde))
+          return cPromotedInteger(cIntegerTypeOfValue(u->operand));
+      }
+      if (bare->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(bare)->isKeyword)
+      {
+        auto* b = static_cast<BinaryExpr*>(bare);
+        if (P(b->op) == P::Shl || P(b->op) == P::Shr)
+          return cPromotedInteger(cIntegerTypeOfValue(b->lhs));
+        if (cIntegerOperation(b))
+          return cUsualIntegers(cPromotedInteger(cIntegerTypeOfValue(b->lhs)), cPromotedInteger(cIntegerTypeOfValue(b->rhs)));
+      }
+      return cIntegerName(cTypeOf(bare));
+    }
+    // Whether a C value is an integer operator's: an arithmetic, bitwise or shift operator's, a unary minus's or
+    // complement's (not a comparison's or a logical one's, which kpp makes a bool).
+    static bool cIntegerOperation(Expr* value)
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (value && value->kind == NodeKind::UnaryExpr)
+      {
+        auto* u = static_cast<UnaryExpr*>(value);
+        return !u->isKeyword && !u->postfix && (P(u->op) == P::Minus || P(u->op) == P::Tilde);
+      }
+      if (!value || value->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(value)->isKeyword)
+        return false;
+      static const std::set<P> operators = {P::Amp,   P::Pipe,  P::Caret,   P::Plus, P::Minus,
+                                            P::Star,  P::Slash, P::Percent, P::Shl,  P::Shr};
+      return operators.count(P(static_cast<BinaryExpr*>(value)->op)) > 0;
+    }
+    // Whether a C value is an integer constant expression kpp reads as one: literals, enumerators and macro constants of
+    // literals (cIntegerTextType) under operators, sizeof, and conditionals of them (not a cast, which kpp's checker
+    // does not read through).
+    bool cConstantInteger(Expr* value)
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value)
+        return false;
+      switch (value->kind)
+      {
+        case NodeKind::LiteralExpr:
+          return static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Number ||
+                 static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Char;
+        case NodeKind::SizeofExpr: return true;
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(value);
+          if (name->resolved)
+            return name->resolved->kind == NodeKind::EnumeratorDecl;
+          return !cIntegerTypeOfValue(value).empty();
+        }
+        case NodeKind::UnaryExpr:
+          return !static_cast<UnaryExpr*>(value)->isKeyword && !static_cast<UnaryExpr*>(value)->postfix &&
+                 (P(static_cast<UnaryExpr*>(value)->op) == P::Minus || P(static_cast<UnaryExpr*>(value)->op) == P::Plus ||
+                  P(static_cast<UnaryExpr*>(value)->op) == P::Tilde || P(static_cast<UnaryExpr*>(value)->op) == P::Bang) &&
+                 cConstantInteger(static_cast<UnaryExpr*>(value)->operand);
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(value);
+          static const std::set<P> assignments = {P::Assign,        P::PlusAssign, P::MinusAssign, P::StarAssign,
+                                                  P::SlashAssign,   P::Comma,      P::AmpAssign,   P::PipeAssign,
+                                                  P::PercentAssign, P::ShlAssign,  P::ShrAssign,   P::CaretAssign};
+          return !b->isKeyword && !assignments.count(P(b->op)) && cConstantInteger(b->lhs) && cConstantInteger(b->rhs);
+        }
+        case NodeKind::ConditionalExpr:
+        {
+          auto* c = static_cast<ConditionalExpr*>(value);
+          return c->then && cConstantInteger(c->cond) && cConstantInteger(c->then) && cConstantInteger(c->else_);
+        }
+        default:
+          return false;
+      }
     }
     // The text of the C macro constant name in force at offset, its macros written out (a header's,
     // codec_internal.h's `#define PACKETBLOBS 15`, or the file's own), or nothing.
