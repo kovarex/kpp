@@ -1,0 +1,113 @@
+// Temporary, for one diagnostic run and reverted before review: library/filesystem_times_links_and_recursion's
+// steps as the snippet has them, one variant by its argument: 0 as they are, 1 without the walk of the root that
+// leaves `a` unentered, 2 without the last listing of `a`, 3 with the popped iterator gone before the last
+// remove_all, 4 without the current directory moved into the root (and relative and proximate, which need it).
+// When the last remove_all fails, it prints
+// what is left (each name and GetFileAttributes' error: 0 there, 5 delete pending) and exits with 3.
+
+// 0 when p is there, else GetFileAttributes' error: 2 gone, 5 a name left behind (delete pending)
+u32 stateOf(const std::filesystem::path& p)
+{
+  if (std::win32::GetFileAttributesW(p.c_str()) != (unsigned long)0xFFFFFFFFu)
+    return 0;
+  return (u32)std::win32::GetLastError();
+}
+
+void listLeft(const std::filesystem::path& p, i32 depth, std::String& out)
+{
+  std::ErrorCode ec;
+  for (std::filesystem::directory_iterator it(p, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+  {
+    std::filesystem::path entry = it->path();
+    u32 state = stateOf(entry);
+    out << " " << std::String(depth * 2, '/') << entry.filename().string() << ":" << state;
+    if (state == 0 && depth < 4 && std::filesystem::is_directory(std::filesystem::symlink_status(entry)))
+      listLeft(entry, depth + 1, out);
+  }
+  if (ec)
+    out << " (listing " << p.filename().string() << ": " << ec.value() << ")";
+}
+
+int main(int argc, char** argv)
+{
+  i32 variant = argc > 1 ? argv[1][0] - '0' : 0;
+  using namespace std::filesystem;
+  path root = temp_directory_path() / "kpp-spec-times-links";
+  remove_all(root);
+  create_directories(root / "a" / "b" / "c");
+  create_directories(root / "d");
+  {
+    std::OutFileStream out((root / "a" / "one.txt").string());
+    out << "hello";
+  }
+  {
+    std::OutFileStream out((root / "a" / "b" / "two.txt").string());
+  }
+  if (variant != 4)
+  {
+    path here = current_path();
+    current_path(root);
+    std::println("relative [", relative(root / "a" / "b", root / "d").generic_string(), "] [", relative("a/b/c").generic_string(), "] [",
+                 relative(root / "a", root / "a").generic_string(), "]");
+    std::println("proximate [", proximate("a/./b/../one.txt", root / "d").generic_string(), "] [", proximate(root / "a", root / "a" / "b").generic_string(), "]");
+    current_path(here);
+  }
+  path one = root / "a" / "one.txt";
+  file_time_type before = last_write_time(one);
+  file_time_type yearBack = before - std::Seconds(3600 * 24 * 365);
+  last_write_time(one, yearBack);
+  std::println("time ", last_write_time(one) == yearBack, " ", before - last_write_time(one) == std::Seconds(3600 * 24 * 365));
+  for (const directory_entry& e : directory_iterator(root / "a"))
+    if (e.path().filename() == path("one.txt"))
+      std::println("entry ", e.last_write_time() == yearBack);
+  resize_file(one, 2);
+  u64 cut = file_size(one);
+  resize_file(one, 10);
+  std::println("resize ", cut, " ", file_size(one));
+  create_hard_link(one, root / "d" / "same.txt");
+  std::println("hard links ", hard_link_count(one), " ", hard_link_count(root / "d" / "same.txt"), " ", equivalent(one, root / "d" / "same.txt"), " ",
+               hard_link_count(root / "a" / "b" / "two.txt"));
+  i32 count = 0, deepest = 0;
+  for (recursive_directory_iterator it(root / "a"), end; it != end; ++it)
+  {
+    ++count;
+    deepest = it.depth() > deepest ? it.depth() : deepest;
+  }
+  i32 shallow = 0;
+  if (variant != 1)
+    for (recursive_directory_iterator it(root), end; it != end; ++it)
+    {
+      if (it->path().filename() == path("a"))
+        it.disable_recursion_pending();
+      ++shallow;
+    }
+  recursive_directory_iterator it(root / "a");
+  while (it != recursive_directory_iterator() && it.depth() == 0)
+    ++it;
+  i32 depthBeforePop = it.depth();
+  it.pop();
+  path lastOfA;
+  if (variant != 2)
+    for (const directory_entry& e : directory_iterator(root / "a"))
+      lastOfA = e.path().filename();
+  std::println("recursive ", count, " ", deepest, " ", shallow, " ", depthBeforePop, " ", lastOfA.string());
+  if (variant == 3)
+    it = recursive_directory_iterator();
+  std::ErrorCode ec;
+  u64 removed = remove_all(root, ec);
+  if (!ec)
+  {
+    std::println("removed ", removed);
+    return 0;
+  }
+  std::String left;
+  listLeft(root, 0, left);
+  it = recursive_directory_iterator();
+  std::String leftAfter;
+  listLeft(root, 0, leftAfter);
+  std::ErrorCode again;
+  u64 removedAgain = remove_all(root, again);
+  std::println("LEFT variant ", variant, ": ", ec.message(), " (", ec.value(), "): [", left, " ], with the iterator gone [", leftAfter, " ], remove_all again: ",
+               removedAgain, " ", again.value());
+  return 3;
+}
