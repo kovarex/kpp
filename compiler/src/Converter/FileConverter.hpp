@@ -1135,6 +1135,17 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // C: a void* given to a pointer to an unnamed struct (cConvertPointer), cast to the type of what it is assigned to,
+      // now that the edits inside that are known: `(decltype(item->slots))SDL_calloc(...)`.
+      if (!cDecltypeCasts.empty())
+      {
+        for (const CDecltypeCast& cast : cDecltypeCasts)
+        {
+          std::string assigned = applyEdits(edits, cast.assignedBegin, cast.assignedEnd, true);
+          cWriteCast(cast.value, "decltype(" + assigned + ")", cast.label, true);
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
       // is part of that argument. (The uses are in source order: one inside another comes after it.)

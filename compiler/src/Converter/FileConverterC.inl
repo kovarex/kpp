@@ -1343,8 +1343,9 @@
     // gets the cast kpp needs, and so do an integer division for a floating target and an
     // integer for an enumeration.
     // (targetSide: whose the target is where it points to a struct each driver defines, cDriverSideOf: a local's, a
-    // parameter's, a member's of the driver's own structs are this file's driver's.)
-    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver)
+    // parameter's, a member's of the driver's own structs are this file's driver's. assigned: the expression target is
+    // the type of, an assignment's left side, cConvertPointer's spelling of a pointer to an unnamed struct.)
+    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, Expr* assigned = nullptr)
     {
       if (!value || !target)
         return;
@@ -1352,24 +1353,43 @@
         return;
       if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target))
         return;
-      cConvertPointer(value, target, targetSide);
+      cConvertPointer(value, target, targetSide, assigned);
     }
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
     // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
     // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops). The cast is to the target's type
     // without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
-    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver)
+    // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
+    // (`__anon53_...`) none the program has: assigned, the expression it is the type of, gives it, `(decltype(item->slots))`,
+    // once the edits inside it are known (cDecltypeCasts); elsewhere it stays, an error.
+    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, Expr* assigned = nullptr)
     {
       if (!value || !target)
         return;
       Type* type = cTypeOf(value);
+      const char* label = nullptr;
       if (cIsVoidPointer(type) && (cIsObjectPointer(target) || cMacroObjectPointer(target, toks[cFirstToken(value)].offset)))
-        cCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide));
+        label = "void* converted to object pointers with a cast (C)";
       else if (cIsObjectPointer(type) && cIsObjectPointer(target) && cPointsToConst(type) && !cPointsToConst(target))
-        cWriteCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide),
-                   "pointers to const given to pointers to non-const, cast as C converts them (C)");
+        label = "pointers to const given to pointers to non-const, cast as C converts them (C)";
+      if (!label)
+        return;
+      std::string spelled = cDriverSpelling(cWithoutQualifiers(target), targetSide);
+      uint32_t first = assigned ? cFirstToken(assigned) : UINT32_MAX, last = assigned ? cLastToken(assigned) : UINT32_MAX;
+      if (spelled.find("__anon") != std::string::npos && first < toks.size() && last < toks.size() && first <= last)
+        cDecltypeCasts.push_back({value, toks[first].offset, endOffset(last), label});
+      else
+        cWriteCast(value, spelled, label);
     }
+    // A cast cConvertPointer writes once the edits inside the expression its type is spelled from are known (run()).
+    struct CDecltypeCast
+    {
+      Expr* value;
+      uint32_t assignedBegin, assignedEnd;
+      const char* label;
+    };
+    std::vector<CDecltypeCast> cDecltypeCasts;
     // Whether t is a pointer to a const type (a typedef's const too).
     bool cPointsToConst(Type* t) const
     {
@@ -1657,8 +1677,8 @@
     // value, a void*, cast to the object pointer type spelled.
     void cCast(Expr* value, const std::string& typeSpelled) { cWriteCast(value, typeSpelled, "void* converted to object pointers with a cast (C)"); }
     // value cast to the type spelled, the macros it names written out (`(T)value`, or `(T)(value)` where the
-    // cast would take less than all of it), counted as label.
-    void cWriteCast(Expr* value, const std::string& typeSpelled, const char* label)
+    // cast would take less than all of it), counted as label. (written: the spelling is the conversion's text already)
+    void cWriteCast(Expr* value, const std::string& typeSpelled, const char* label, bool written = false)
     {
       if (typeSpelled.empty())
         return;
@@ -1666,7 +1686,7 @@
       while (bare->kind == NodeKind::ParenExpr)
         bare = static_cast<ParenExpr*>(bare)->inner;
       uint32_t first = cFirstToken(value);
-      std::string spelled = cMacrosWrittenOut(typeSpelled, toks[first].offset);
+      std::string spelled = written ? typeSpelled : cMacrosWrittenOut(typeSpelled, toks[first].offset);
       bool postfix = bare->kind == NodeKind::NameExpr || bare->kind == NodeKind::MemberExpr || bare->kind == NodeKind::CallExpr ||
                      bare->kind == NodeKind::IndexExpr || bare->kind == NodeKind::LiteralExpr || value->kind == NodeKind::ParenExpr;
       std::string cast = "(" + spelled + ")" + (postfix ? "" : "(");
@@ -2200,7 +2220,7 @@
           cWalkExpr(b->lhs);
           cWalkExpr(b->rhs);
           if (!b->isKeyword && b->op == uint32_t(P::Assign))
-            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs));
+            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs), b->lhs);
           if (!b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq))
             cDriverComparison(b->lhs, b->rhs);
           break;

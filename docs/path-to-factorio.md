@@ -2676,6 +2676,15 @@ rules come as the libraries need them; ogg needed three:
   byte-identical; curl's writes two structs at file scope, http.h's struct back and urldata.h's
   dynamically_allocated_data, and its kpp check stays clean. SDL3's kpp check went from 1,497 errors to 1,433, none
   new, and 269 after the unused pass (from 333).
+- A void* given to a pointer to an unnamed struct (2026-12-01, 2 of SDL3's kpp check's errors): kpp, as C++, asks for
+  the cast C's conversion makes, and the conversion wrote the parser's name of the struct in it, which no program has:
+  SDL3's evdev code's `item->touchscreen_data = SDL_calloc(1, sizeof(*item->touchscreen_data));`, whose member is
+  `struct { ... } *touchscreen_data;` ("'__anon20_484172308' is not declared"), and its slots in it. The cast names the
+  type by what the value is assigned to, as the conversion writes that, `(decltype(item->touchscreen_data))`, once the
+  edits inside it are known (cDecltypeCasts); elsewhere, an argument's or a return value's, it stays an error. Test:
+  cppinput case `c_void_pointer_given_to_a_pointer_to_an_unnamed_struct.c` (calloc's result and a function's void*,
+  through `.` and `->`, a pointer to a const one too; the previous converter's conversion does not build). The other
+  conversions are byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
