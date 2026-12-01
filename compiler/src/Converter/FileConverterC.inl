@@ -41,6 +41,29 @@
       Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
       return pointee && pointee->kind != NodeKind::FunctionType;
     }
+    bool cIsFunctionPointer(Type* t) const
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      if (!bare || bare->kind != NodeKind::PointerType)
+        return false;
+      Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
+      return pointee && pointee->kind == NodeKind::FunctionType;
+    }
+    // Whether a C expression is a pointer to a function: functionPointer (its type is a pointer to one), or a function's
+    // name (`compare_ints`, `&compare_ints`).
+    static bool cIsFunctionAddress(Expr* value, bool functionPointer)
+    {
+      if (functionPointer || !value)
+        return functionPointer;
+      while (value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (value->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(value)->isKeyword &&
+          !static_cast<UnaryExpr*>(value)->postfix && P(static_cast<UnaryExpr*>(value)->op) == P::Amp)
+        for (value = static_cast<UnaryExpr*>(value)->operand; value->kind == NodeKind::ParenExpr;)
+          value = static_cast<ParenExpr*>(value)->inner;
+      return value->kind == NodeKind::NameExpr && static_cast<NameExpr*>(value)->resolved &&
+             static_cast<NameExpr*>(value)->resolved->kind == NodeKind::FunctionDecl;
+    }
     // A type as kpp source: what a cast to it writes. Empty for a type this does not spell (a
     // function pointer).
     std::string cSpelling(Type* t) const
@@ -1390,8 +1413,10 @@
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
     // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
-    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops). The cast is to the target's type
-    // without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
+    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops), and a void* and a pointer to a function
+    // to each other, as C compilers convert them (an extension of C that POSIX's dlsym needs: SDL3's SDL_LoadFunction
+    // returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`). The cast is to the
+    // target's type without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
     // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
     // (`__anon53_...`) none the program has: assigned, the expression it is the type of, gives it, `(decltype(item->slots))`,
     // once the edits inside it are known (cDecltypeCasts); elsewhere it stays, an error.
@@ -1405,6 +1430,9 @@
         label = "void* converted to object pointers with a cast (C)";
       else if (cIsObjectPointer(type) && cIsObjectPointer(target) && cPointsToConst(type) && !cPointsToConst(target))
         label = "pointers to const given to pointers to non-const, cast as C converts them (C)";
+      else if ((cIsVoidPointer(type) && cIsFunctionPointer(target)) ||
+               (cIsVoidPointer(target) && cIsFunctionAddress(value, cIsFunctionPointer(type))))
+        label = "void* and pointers to functions converted to each other with a cast (C)";
       if (!label)
         return;
       std::string spelled = cDriverSpelling(cWithoutQualifiers(target), targetSide);

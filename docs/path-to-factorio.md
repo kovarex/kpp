@@ -2896,6 +2896,18 @@ rules come as the libraries need them; ogg needed three:
   integer division to a double. Test: cppinput case `c_calls_through_function_pointers.c` (the previous converter's
   output: "a pointer (void*) does not convert to thing_* without a cast"). The library conversions are unchanged;
   SDL3's changes in those 14 calls, and code generation's errors went from 107 to 93.
+- void* and pointers to functions (2026-12-01, 16 of SDL3's 93 code generation errors): C compilers convert each to
+  the other, an extension of C that POSIX's dlsym needs (its void* is the function's address). SDL3's
+  SDL_LoadFunction returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`
+  (`*addr = SDL_LoadFunction(handle, fn);`), SDL_qsort gives its comparison function to SDL_qsort_r as the
+  `void *userdata`, and the gtk tray gives a function's name to g_signal_connect's `void *` handler, through a
+  pointer. The conversion wrote them as they were, which kpp refuses ("a pointer (void*) does not convert to void()*
+  without a cast"). cConvertPointer casts either to the other as it casts a void* to an object pointer, a function's
+  name (`f`, `&f`) as a pointer to it; a target that is a pointer to a function of no typedef's name, which the cast
+  could not spell, stays an error. Test: cppinput case `c_void_pointers_and_function_pointers.c` (the previous
+  converter's output: "a pointer (void*) does not convert to void()* without a cast"). The library conversions are
+  unchanged; SDL3's changes in those 16 places and 2 more where a function had an error before, and code
+  generation's errors went from 93 to 78 (a goto past an initialization in the gtk tray's function shows now).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
