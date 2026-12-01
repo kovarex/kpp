@@ -1410,12 +1410,27 @@
         return;
       cConvertPointer(value, target, targetSide, assigned);
     }
+    // Whether a C expression is a string literal, or a conditional one of whose values is one (`window->title ?
+    // window->title : ""`): C types a literal char[N], whose characters the program must not change but may point to
+    // as a `char *`, kpp as C++ does, const char[N].
+    static bool cStringLiteral(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e)
+        return false;
+      if (e->kind == NodeKind::ConditionalExpr)
+        return cStringLiteral(static_cast<ConditionalExpr*>(e)->then) || cStringLiteral(static_cast<ConditionalExpr*>(e)->else_);
+      return e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String;
+    }
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
     // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
-    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops), and a void* and a pointer to a function
+    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops), a void* and a pointer to a function
     // to each other, as C compilers convert them (an extension of C that POSIX's dlsym needs: SDL3's SDL_LoadFunction
-    // returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`). The cast is to the
+    // returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`), and a string
+    // literal to a pointer to non-const (cStringLiteral: SDL3's `char *title = window->title ? window->title : "";`,
+    // `info.path = "nintendo_joycons_combined";`). The cast is to the
     // target's type without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
     // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
     // (`__anon53_...`) none the program has: assigned, the expression it is the type of, gives it, `(decltype(item->slots))`,
@@ -1433,6 +1448,8 @@
       else if ((cIsVoidPointer(type) && cIsFunctionPointer(target)) ||
                (cIsVoidPointer(target) && cIsFunctionAddress(value, cIsFunctionPointer(type))))
         label = "void* and pointers to functions converted to each other with a cast (C)";
+      else if ((cIsObjectPointer(target) || cIsVoidPointer(target)) && !cPointsToConst(target) && cStringLiteral(value))
+        label = "string literals given to pointers to non-const, cast as C converts them (C)";
       if (!label)
         return;
       std::string spelled = cDriverSpelling(cWithoutQualifiers(target), targetSide);
@@ -2974,8 +2991,8 @@
             type->kind == NodeKind::ArrayType || v->name.empty() || v->name.last().symbol == UINT32_MAX)
           continue;
         uint32_t first = cFirstToken(v->init);
-        if (first < 2 || first >= toks.size() || !toks[first - 1].is(P::Assign) || toks[first - 2].getKind() != TokenKind::Identifier ||
-            spelling(first - 2) != symbols.name(v->name.last().symbol))
+        if (first < 2 || first >= toks.size() || !toks[first - 1].is(P::Assign) ||
+            toks[first - 2].getKind() != TokenKind::Identifier || spelling(first - 2) != symbols.name(v->name.last().symbol))
           continue;
         cSplitInitializations.push_back({toks[first - 2].offset, endOffset(first - 2), toks[first - 1].offset});
         counts.add("C locals a goto jumps past the initialization of declared, then assigned (C)");

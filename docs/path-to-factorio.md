@@ -2935,6 +2935,17 @@ rules come as the libraries need them; ogg needed three:
   previous converter's output: "the goto to cleanup skips the initialization of a variable in scope at the label").
   The library conversions are unchanged; SDL3's changes in the 20 declarations its gotos jump past, and code
   generation's errors went from 64 to 55.
+- String literals given to a pointer to non-const (2026-12-01, 4 of SDL3's 55 code generation errors): C types a
+  string literal char[N], whose characters the program must not change but may point to as a `char *`, which SDL3
+  does for a default or a name it keeps: `char *title = window->title ? window->title : "";`, `info.path =
+  "nintendo_joycons_combined";`, X11's `atom_names[1] = "_XSETTINGS_SETTINGS";`. kpp types it as C++ does, const
+  char[N] ("a pointer (const char*) does not convert to char* without a cast"). cConvertPointer casts a string
+  literal, or a conditional one of whose values is one (cStringLiteral), given to a pointer to non-const, an object's
+  or void, as it casts a pointer to const given to one. Test: cppinput case `c_string_literals_to_char_pointers.c`
+  (the previous converter's output: "a pointer (const char*) does not convert to char* without a cast"). The library
+  conversions are unchanged; SDL3's changes in 13 places, and code generation's errors went from 55 to 51 (Xlib's
+  XrmGetResource, which SDL3 calls through a pointer its X11_SYM macro declares, stays: the conversion does not see
+  the declaration a macro writes).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
