@@ -1,0 +1,24 @@
+// spec: an array of const elements is a const type, as C++ has it ([basic.type.qualifier] 3: an array whose elements are cv-qualified has their cv-qualifiers): std::isConst<const u8[4]> and std::IsConst<const u8[2][3]> are true, not std::isConst<const u8 (&)[4]>, a reference; std::RemoveCv, std::RemoveConst and std::RemoveCvRef take the elements' const off ([meta.trans.cv]: `const u8[4]` is u8[4]), and std::RemoveConst leaves volatile on (`const volatile i32` is `volatile i32`); and a partial specialization `Contig<const T[N]>` is more specialized than `Contig<const T>`, whose T `const u8[10]` deduces as u8[10], so it is taken for a `const u8[10]` and a `const u8[2][3]` ([temp.class.order]), as `Contig<T[N]>` is beside `Contig<T>` (clang's and g++'s output for its C++ transliteration)
+// found checking constructor templates in Unreal Engine's Core (2026-12-01): TArrayView's asks TIsContiguousContainer<const uint8[10]>, whose `const T` and `const T[N]` specializations kpp called ambiguous (deducing `const T` from the other's `const T[N]` lost its bound N); and std::RemoveCv<const u8[4]> was const u8[4], std::isConst<const u8[4]> false, std::RemoveConst<const volatile i32> i32, silently
+template <typename T>
+struct Contig
+{
+  static constexpr i32 value = 0;
+};
+
+template <typename T> struct Contig<T&> : Contig<T> {};
+template <typename T> struct Contig<const T> : Contig<T> {};
+template <typename T, usize N> struct Contig<T[N]> { static constexpr i32 value = 1; };
+template <typename T, usize N> struct Contig<const T[N]> { static constexpr i32 value = 2; };
+
+int main()
+{
+  std::println(Contig<const u8[10]>::value, " ", Contig<u8[10]>::value, " ", Contig<const i32>::value, " ", Contig<const u8 (&)[3]>::value, " ",
+               Contig<const u8[2][3]>::value);
+  std::println(Contig<std::RemoveCv<const u8[4]>>::value);
+  std::println(std::isSame<std::RemoveCv<const u8[4]>, u8[4]>, " ", std::isSame<std::RemoveConst<const u8[2][3]>, u8[2][3]>, " ",
+               std::isSame<std::RemoveCvRef<const u8 (&)[4]>, u8[4]>, " ", std::isSame<std::RemoveCv<const volatile u8[4]>, u8[4]>, " ",
+               std::isSame<std::RemoveConst<const volatile i32>, volatile i32>);
+  std::println(std::isConst<const u8[4]>, " ", std::isConst<u8[4]>, " ", std::IsConst<const u8[2][3]>::value, " ", std::isConst<const u8 (&)[4]>);
+  return 0;
+}

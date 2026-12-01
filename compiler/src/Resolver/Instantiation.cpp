@@ -3863,7 +3863,9 @@ auto GlobalScope::Impl::arrayQualifiersOff(const Ty* a, bool isConst, bool isVol
     return a;
   const Ty* e = a->inner->kind == TyKind::Array ? arrayQualifiersOff(a->inner, isConst, isVolatile)
                 : types.qualified(types.unqualified(a->inner), a->inner->isConst && !isConst, a->inner->isVolatile && !isVolatile);
-  return e == a->inner ? a : types.array(e, a->count);
+  // (an array whose bound is a parameter keeps it: `const T` deduced from partial ordering's `const U[N]` is U[N], which
+  // until 2026-12-01 lost N, so that neither of `S<const T>` and `S<const T[N]>` was at least as specialized as the other)
+  return e == a->inner ? a : a->decl ? types.dependentArray(e, a->decl) : types.array(e, a->count);
 }
 
 auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int depth) -> void

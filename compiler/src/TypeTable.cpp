@@ -566,8 +566,8 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
       mapped.push_back(qualified(e, isConst, isVolatile));
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
-  if (t->kind == TyKind::Array)
-    return array(qualified(t->inner, isConst, isVolatile), t->count);
+  if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
+    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : array(qualified(t->inner, isConst, isVolatile), t->count);
   Ty copy = *t;
   copy.isConst |= isConst;
   copy.isVolatile |= isVolatile;

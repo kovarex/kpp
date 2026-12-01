@@ -400,12 +400,16 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
 auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth) -> const Ty*
 {
   std::string_view name = symbols.name(symbol);
-  if (name == "RemoveConst" || name == "RemoveCv")
-    return types.unqualified(t);
+  // (an array's qualifiers are its elements', [basic.type.qualifier] 3: `const u8[4]` is u8[4], as std::remove_cv_t has it;
+  // until 2026-12-01 it stayed `const u8[4]`, silently, and RemoveConst took volatile off too)
+  if (name == "RemoveConst")
+    return arrayQualifiersOff(types.qualified(types.unqualified(t), false, t->isVolatile), true, false);
+  if (name == "RemoveCv")
+    return arrayQualifiersOff(types.unqualified(t), true, true);
   if (name == "RemoveReference")
     return types.stripRef(t);
   if (name == "RemoveCvRef")
-    return types.unqualified(types.stripRef(t));
+    return arrayQualifiersOff(types.unqualified(types.stripRef(t)), true, true);
   if (name == "RemoveExtent")
     return t->kind == TyKind::Array ? t->inner : t;
   if (name == "RemoveAllExtents") // (std::remove_all_extents_t: every array's, `int[2][3]` is int)
@@ -653,7 +657,14 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   }
   if (name == "isVoid") return one() && one()->kind == TyKind::Void;
   if (name == "isReference") return one() && one()->isReference();
-  if (name == "isConst") return one() && one()->isConst;
+  if (name == "isConst")
+  {
+    // (an array of const elements too, [basic.type.qualifier] 3, as isVolatile; until 2026-12-01 false)
+    const Ty* t = one();
+    while (t && t->kind == TyKind::Array && t->inner)
+      t = t->inner;
+    return t && t->isConst;
+  }
   if (name == "isNullPointer") return one() && one() == types.nullptrType();
   if (name == "isIntegral") return one() && (one()->kind == TyKind::Int || one()->kind == TyKind::Char || one()->kind == TyKind::Bool);
   if (name == "isFloatingPoint") return one() && one()->kind == TyKind::Float;
