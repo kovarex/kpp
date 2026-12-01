@@ -752,6 +752,12 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       Subst qs; // `Array<int, Bits<int16_t>::valueBits>`: the member under the instantiation's arguments
       if (an.parts.size() > 1 && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
         qs = qualifierSubst(an, ctx, depth + 1, l.foundIn);
+      // `Instance<T, decltype(object->AsShared())::Mode>`: a static member of the class the decltype names (or of its base),
+      // under that instance's arguments, as constName has it in an expression (Unreal's TDelegate::CreateSP; until
+      // 2026-12-01 the member's initializer without them, no constant).
+      if (an.parts.size() == 1 && an.typeQualifier && l.foundIn && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
+        if (const Ty* q = convertType(an.typeQualifier, ctx, depth + 1); q && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
+          qs = memberSubst(types.unqualified(types.stripRef(q)), l.foundIn, depth + 1);
       // (a member of a class whose arguments still depend on a parameter is no value yet: `IsSame<T, int>::value` in a
       // partial specialization's pattern was the primary's false whatever T, found in its base FalseType, until 2026-11-10)
       if (an.parts.size() > 1 && !an.typeQualifier && std::any_of(an.parts.begin(), an.parts.end() - 1, [](const NamePart& p) { return p.hasTemplateArgs; }))

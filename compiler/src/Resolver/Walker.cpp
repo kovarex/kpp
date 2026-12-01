@@ -616,6 +616,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   }
   if (name.parts.size() != 1)
     return; // (the C import's inline bodies name the C compiler's builtins: codegen's to judge, if emitted)
+  // `decltype(object->AsShared())::Mode` in a template's own walk, the operand having no type there (a member of an object
+  // whose type depends on the template's parameters): its instances judge the name, in the class the operand has there.
+  // (Until 2026-12-01 "'Mode' is not declared", Unreal's TDelegate::CreateSP.)
+  if (name.typeQualifier && inGenericTemplate() && !activeSubst)
+    if (const Ty* q = typeOf(name.typeQualifier); !q || !q->isKnown() || types.isDependent(q))
+      return;
   // What the code generator implements by name, macros of the C headers: va_start and its kin,
   // the SSE intrinsics and their _MM_ helpers (one it does not implement is its error).
   std::string_view spelled = symbols.name(name.parts[0].symbol);

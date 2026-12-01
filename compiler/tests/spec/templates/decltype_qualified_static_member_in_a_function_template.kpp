@@ -1,0 +1,63 @@
+// spec: a name qualified by the decltype of an expression that depends on a function template's parameters (`decltype(object->asShared())::mode`), a static member of the class the expression has, is judged in each instance, where that class is known: as a value, a constant's initializer and a template argument, through a parameter (a global of its name beside it) and a local; clang and g++ print the same
+// found converting Unreal Engine's Core: TDelegate::CreateSP names its shared pointer's mode `decltype(InUserObject->AsShared())::Mode` as TBaseSPMethodDelegateInstance's template argument: "the argument for SPMode, which picks among TBaseSPMethodDelegateInstance's specializations, is a constant the compiler could not evaluate"; as a value the template's own walk said "'Mode' is not declared"
+enum class Mode : u8
+{
+  { Fast, Safe }
+};
+
+template <Mode M>
+struct Ref
+{
+  static constexpr Mode mode = M;
+  static constexpr i32 weight = i32(M) * 10 + 5;
+};
+
+struct Plain
+{
+  static constexpr i32 size = 7;
+};
+
+template <Mode M>
+struct Thing
+{
+  Ref<M> asShared() const { return Ref<M>(); }
+  Plain plain() const { return Plain(); }
+};
+
+template <typename T, Mode M>
+struct Instance
+{
+  i32 value() const { return M == Mode::Safe ? 2 : 1; }
+};
+
+Thing<Mode::Safe>* object = nullptr;
+
+template <typename T>
+i32 asArgument(T* object)
+{
+  return Instance<T, decltype(object->asShared())::mode>().value();
+}
+
+template <typename T>
+i32 asValue(T* object)
+{
+  constexpr Mode m = decltype(object->asShared())::mode;
+  return 100 * i32(m) + decltype(object->asShared())::weight + 1000 * decltype(object->plain())::size;
+}
+
+template <typename T>
+i32 throughLocal()
+{
+  T thing;
+  std::Array<i8, decltype(thing.asShared())::weight> bytes;
+  return i32(bytes.size());
+}
+
+i32 main()
+{
+  Thing<Mode::Fast> fast;
+  Thing<Mode::Safe> safe;
+  std::println(asArgument(&fast), " ", asArgument(&safe), " ", asValue(&fast), " ", asValue(&safe), " ", throughLocal<Thing<Mode::Safe>>(), " ",
+               object == nullptr);
+  return 0;
+}
