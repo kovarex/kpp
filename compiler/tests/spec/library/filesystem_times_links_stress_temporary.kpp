@@ -1,0 +1,77 @@
+// spec: temporary, for one diagnostic CI run and never merged: library/filesystem_times_links_and_recursion's steps 300 times, saying which one fails and how (it aborted with 0xC0000409 in Windows CI on 2026-12-01, saying nothing)
+i32 main()
+{
+  using namespace std::filesystem;
+  path root = temp_directory_path() / "kpp-spec-times-links-stress";
+  i32 failures = 0;
+  for (i32 round = 0; round < 300; ++round)
+  {
+    std::String step = "start";
+    try
+    {
+      step = "remove_all before";
+      remove_all(root);
+      step = "create_directories";
+      create_directories(root / "a" / "b" / "c");
+      create_directories(root / "d");
+      step = "write";
+      {
+        std::OutFileStream out((root / "a" / "one.txt").string());
+        out << "hello";
+      }
+      {
+        std::OutFileStream out((root / "a" / "b" / "two.txt").string());
+      }
+      step = "current_path";
+      path here = current_path();
+      current_path(root);
+      step = "relative";
+      path r1 = relative(root / "a" / "b", root / "d");
+      path r2 = relative("a/b/c");
+      step = "proximate";
+      path r3 = proximate("a/./b/../one.txt", root / "d");
+      step = "current_path back";
+      current_path(here);
+      path one = root / "a" / "one.txt";
+      step = "last_write_time read";
+      file_time_type before = last_write_time(one);
+      step = "last_write_time set";
+      last_write_time(one, before - std::Seconds(3600 * 24 * 365));
+      step = "directory_iterator";
+      i32 entries = 0;
+      for (const directory_entry& e : directory_iterator(root / "a"))
+        if (e.last_write_time() < before)
+          ++entries;
+      step = "resize_file";
+      resize_file(one, 2);
+      u64 cut = file_size(one);
+      resize_file(one, 10);
+      step = "create_hard_link";
+      create_hard_link(one, root / "d" / "same.txt");
+      step = "hard_link_count";
+      u64 links = hard_link_count(one);
+      step = "equivalent";
+      bool same = equivalent(one, root / "d" / "same.txt");
+      step = "recursive_directory_iterator";
+      i32 count = 0;
+      for (recursive_directory_iterator it(root / "a"), end; it != end; ++it)
+        count += it.depth();
+      recursive_directory_iterator it(root / "a");
+      while (it != recursive_directory_iterator() && it.depth() == 0)
+        ++it;
+      step = "pop";
+      it.pop();
+      step = "remove_all after";
+      u64 removed = remove_all(root);
+      if (removed != 8 || cut != 2 || links != 2 || !same || entries != 1 || r1.empty() || r2.empty() || r3.empty() || count < 0)
+        std::println("round ", round, ": removed ", removed, ", cut ", cut, ", links ", links, ", same ", same, ", entries ", entries);
+    }
+    catch (const filesystem_error& e)
+    {
+      if (failures++ < 8)
+        std::println("round ", round, ", ", step, ": ", e.what());
+    }
+  }
+  std::println("failures ", failures);
+  return 0;
+}
