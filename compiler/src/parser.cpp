@@ -7157,6 +7157,8 @@ namespace
         s->expr = parseExpression();
         if (!inRecovery && accept(P::Semi))
           return s;
+        if (!inRecovery && at(Kw::else_))
+          return macroElse(s, start);
         if (!inRecovery && (at(P::RBrace) || atIdent() || at(TokenKind::Keyword)))
           return s; // Macro statement without ';', e.g. `WHEN_X(...)` on its own line.
         // Arguments that are not expressions (statements, types...): swallow the macro.
@@ -7179,7 +7181,7 @@ namespace
       if (!isKpp() && !at(P::Semi) && !inRecovery && s->expr->kind == NodeKind::CallExpr &&
           static_cast<CallExpr*>(s->expr)->callee->kind == NodeKind::NameExpr &&
           (at(P::LBrace) || at(P::RBrace) || atIdent() || at(TokenKind::Keyword)))
-        return s; // Function-like macro expanding to a statement, used without ';'.
+        return at(Kw::else_) ? macroElse(s, start) : s; // Function-like macro expanding to a statement, used without ';'.
       expect(P::Semi, "expected ';' after expression");
       return s;
     }
@@ -7802,6 +7804,20 @@ namespace
       }
       expect(P::RBrace, "expected '}' to close initializer");
       return b;
+    }
+
+    // The else after a macro's use without ';', in the C or C++ the converter reads: the else of the if statement that the
+    // macro is, as C pastes it (SDL_gpu_vulkan.c's `#define CHECK(ext) if (SDL_strcmp(name, "VK_" #ext) == 0) { ... }` in
+    // `CHECK(KHR_swapchain) else CHECK(KHR_maintenance1) else ...`). To the parse, an if whose condition is the use and
+    // whose branch is empty; the conversion writes the macro out over the use.
+    Stmt* macroElse(ExprStmt* use, uint32_t start)
+    {
+      IfStmt* i = node<IfStmt>(start);
+      i->cond = use->expr;
+      i->then = node<EmptyStmt>(pos);
+      advance();
+      i->else_ = parseStatement();
+      return i;
     }
 
     // At `[` in braces: brackets and `=` after them, C's array designator (`[VERT_SHADER_LINEPOINT] = {...}`).
