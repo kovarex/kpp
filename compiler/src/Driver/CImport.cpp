@@ -363,8 +363,46 @@ std::set<std::string> valueNames(const std::string& text)
   return names;
 }
 
+std::set<std::string> tagNames(const std::string& text)
+{
+  std::set<std::string> names;
+  auto identChar = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+  auto spaces = [&](size_t k)
+  {
+    while (k < text.size() && isspace((unsigned char)text[k]))
+      ++k;
+    return k;
+  };
+  for (std::string keyword : {"struct", "union"})
+    for (size_t at = text.find(keyword); at != std::string::npos; at = text.find(keyword, at + keyword.size()))
+    {
+      if ((at > 0 && identChar(text[at - 1])) || (at + keyword.size() < text.size() && identChar(text[at + keyword.size()])))
+        continue;
+      size_t k = spaces(at + keyword.size());
+      // (an attribute before the tag: `struct __attribute__((aligned(8))) name {`)
+      while (text.compare(k, 13, "__attribute__") == 0 || text.compare(k, 10, "__declspec") == 0)
+      {
+        size_t close = text.find('(', k);
+        for (int depth = 0; close < text.size(); ++close)
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            break;
+        if (close >= text.size())
+          break;
+        k = spaces(close + 1);
+      }
+      size_t end = k;
+      while (end < text.size() && identChar(text[end]))
+        ++end;
+      if (end > k && !isdigit((unsigned char)text[k]) && spaces(end) < text.size() && text[spaces(end)] == '{')
+        names.insert(text.substr(k, end - k));
+    }
+  return names;
+}
+
 std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                           const std::set<std::string>& values)
+                           const std::set<std::string>& values, const std::set<std::string>& tags)
 {
   std::string out = "\n// Object-like macros, as constants.\n";
   // Names of object-like macros with a body: a body may refer to them (INFINITY uses _HUGE_ENUF).
@@ -498,8 +536,18 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     if (name.empty() || body.empty() || (internal && body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(body)))
       continue;
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
+    bool tagNext = false; // `struct` or `union` read in a sizeof's parentheses: its tag is the next name
+    int depth = 0, sizeofDepth = -1; // the parentheses open, and their number outside the sizeof's that the text is in
     int quotes = 0;
     std::string stringPrefix; // L before the body's string literal
+    // (whether a sizeof ends where the text before `at` does, spaces skipped)
+    auto sizeofBefore = [&](size_t at)
+    {
+      while (at > 0 && body[at - 1] == ' ')
+        --at;
+      return at >= 6 && body.compare(at - 6, 6, "sizeof") == 0 &&
+             (at == 6 || !(isalnum((unsigned char)body[at - 7]) || body[at - 7] == '_'));
+    };
     for (size_t i = 0; i < body.size(); ++i)
     {
       char c = body[i];
@@ -524,7 +572,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         ++quotes;
       else if (isdigit((unsigned char)c))
         hasNumber = hasNumber || !prevIdent; // a digit inside a name (_SAL1_1_) is not a number
-      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/()<>|&~!^,'\\xX", c)))
+      // (an array type's brackets in a sizeof: linux/joystick.h's `#define JSIOCGAXMAP _IOR('j', 0x32, __u8[ABS_CNT])`)
+      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/()<>|&~!^,'\\xX", c)) &&
+               !((c == '[' || c == ']') && sizeofDepth >= 0))
         ok = false;
       if ((isalpha((unsigned char)c) || c == '_') && !prevIdent && quotes % 2 == 0)
       {
@@ -540,7 +590,17 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         bool prefix = j < body.size() && body[j] == '"' && word == "L";
         if (prefix)
           stringPrefix = word;
-        if (!prefix && !typeWords.count(word) && !typedefs.count(word) && !candidates.count(word) && !values.count(word))
+        // (the size of a struct or a union by its tag, `sizeof(struct hidraw_report_descriptor)`, which Linux's _IOR and _IOWR
+        // write in ioctl numbers: linux/hidraw.h's HIDIOCGRDESC, V4L2's VIDIOC_QBUF, evdev's EVIOCGID; until 2026-12-01 no
+        // constant, "'HIDIOCGRDESC' is not declared", 30 of SDL3's kpp check. A tag that the headers do not define has no size.)
+        bool tag = tagNext;
+        size_t k = i;
+        while (k > 0 && body[k - 1] == ' ')
+          --k;
+        tagNext = (word == "struct" || word == "union") && k > 0 && body[k - 1] == '(' && sizeofBefore(k - 1);
+        bool known =
+          tagNext || prefix || typeWords.count(word) || typedefs.count(word) || candidates.count(word) || values.count(word);
+        if (tag ? !tags.count(word) : !known)
           namesKnown = false;
       }
       if (c == '(')
@@ -549,10 +609,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         while (j > 0 && body[j - 1] == ' ')
           --j;
         // (`sizeof(DLGPROC)` is no call: winuser.h's `#define DWLP_USER DWLP_DLGPROC + sizeof(DLGPROC)`)
-        bool isSizeof = j >= 6 && body.compare(j - 6, 6, "sizeof") == 0 && (j == 6 || !(isalnum((unsigned char)body[j - 7]) || body[j - 7] == '_'));
+        bool isSizeof = sizeofBefore(i);
         if (j > 0 && (isalnum((unsigned char)body[j - 1]) || body[j - 1] == '_') && !isSizeof)
           call = true; // `name(`: a function-like macro or a call, not a constant; `)(` in casts is fine
+        if (isSizeof && sizeofDepth < 0)
+          sizeofDepth = depth;
+        ++depth;
       }
+      else if (c == ')' && --depth == sizeofDepth)
+        sizeofDepth = -1;
     }
     bool aliasOfInteger = integerTypes.count(body) != 0; // DBL_MANT_DIG = __DBL_MANT_DIG__
     bool aliasOfFloat = floatTypes.count(body) != 0;     // FLT_MAX = __FLT_MAX__
@@ -1323,7 +1388,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 17\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 18\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -1393,7 +1458,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     std::string definesText = readWholeFile(defines);
     std::map<std::string, std::string> expansions = expandMacroCalls(definesText, wrapper, cacheDir / (own + ".x.c"), clang, includeArgs);
     text = readWholeFile(preprocessed);
-    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text));
+    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text), tagNames(text));
     std::string packProblem = applyPragmaPack(text);
     if (!packProblem.empty())
     {

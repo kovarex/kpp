@@ -2631,6 +2631,19 @@ rules come as the libraries need them; ogg needed three:
   member 'ctx'", and computes addLevel(0) as level + 16). The 16 C libraries', sdl-mixer's, curl's and the C++
   libraries' conversions are byte-identical, and so is SDL3's with its trial config; with hidapi's linux/hid.c in the
   conversion too, that loop is the one line that changes (SDL3's kpp check: 1,548 errors, from 1,549).
+- An ioctl number whose macro takes the size of a struct, a union or an array type (2026-12-01, 30 of SDL3's kpp check's
+  1,548 errors). kpp's C import makes a constant of an object-like macro whose body names only type words, typedefs,
+  constants and enumerators (macroConstants), and Linux's _IOR and _IOWR write `sizeof(struct hidraw_report_descriptor)`
+  (linux/hidraw.h's HIDIOCGRDESC), a tag, and `sizeof(__u8[ABS_CNT])` (linux/joystick.h's JSIOCGAXMAP), brackets, so
+  none of these was one: V4L2's VIDIOC_ numbers (20), evdev's EVIOCSFF and EVIOCGID (7), JSIOCGAXMAP and JSIOCGBTNMAP
+  (2) and HIDIOCGRDESC (1). A tag in a sizeof's parentheses is a name of the import now where the headers define its
+  struct or union (tagNames: one they only declare has no size, and its macro no constant), and so are an array type's
+  brackets in them (the import cache's version is 18). Test: spec `interop/c_macro_struct_size` (a struct's, a union's
+  and an array type's size, alone and in an ioctl number's macro, beside a macro of a struct the header only declares;
+  on the previous kpp "'CS_PAIR_SIZE' is not declared"). The 26 object-like ioctl numbers that SDL3's sources use (19 of
+  them no constant before) are C's values, gcc's with the system's headers (in which `__signed__`, which kpp's C import
+  does not read yet, was spelled `signed`). SDL3's kpp check went from 1,548 errors to 1,518, none of them these, and
+  354 after the game's unused-name pass (from 384).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

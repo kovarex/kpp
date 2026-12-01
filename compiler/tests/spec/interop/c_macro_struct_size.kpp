@@ -1,0 +1,9 @@
+// spec: an imported C macro whose body takes the size of a struct or a union by its tag (`sizeof(struct cs_pair)`, as Linux's ioctl numbers do) or of an array type (`sizeof(cs_u16[CS_LAST - CS_FIRST + 1])`) is a constant (`8 8 2148026370 2214619700`)
+// found by the library thread (2026-12-01): no constant, the tag read as a name the header does not declare and an array type's brackets as no constant's: "'HIDIOCGRDESC' is not declared" (linux/hidraw.h, V4L2's VIDIOC_QBUF, evdev's EVIOCGID, linux/joystick.h's JSIOCGAXMAP: 30 of SDL3's kpp check)
+extern "C" import "c_macro_struct_size.h";
+
+int main()
+{
+  std::println(CS_PAIR_SIZE, " ", CS_WORD_SIZE, " ", CS_REQUEST, " ", CS_MAP);
+  return 0;
+}

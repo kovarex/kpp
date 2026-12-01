@@ -44,8 +44,11 @@
   // The names the preprocessed headers declare as functions or enumerators, which an object-like
   // macro may alias (`#define res_ninit __res_ninit`).
   std::set<std::string> valueNames(const std::string& text);
+  // The tags of the structs and unions that the preprocessed headers define (`struct v4l2_buffer {`), whose size an
+  // object-like macro may take (`sizeof(struct v4l2_buffer)`); a tag that they only declare (`struct v4l2_buffer;`) is none.
+  std::set<std::string> tagNames(const std::string& text);
   std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                             const std::set<std::string>& values);
+                             const std::set<std::string>& values, const std::set<std::string>& tags);
 
 
   // Lexes one large text on several threads: the C import, 10 MB of preprocessed headers (the
