@@ -25,7 +25,8 @@ enum class TyKind : uint8_t
            // bits 2 to 5 a member function's qualifiers (TypeTable::function);
            // decl = the bool template parameter N of `noexcept(N)`, a pattern (TypeTable::function)
   Class,   // decl = ClassDecl (definition if known), args = template arguments (empty for non-templates);
-           // count = 1 marks a brace list argument (TypeTable::braceList)
+           // count = 1 marks a brace list argument (TypeTable::braceList), whose value then holds the members its
+           // elements name, if any (`{.x = 1}`, TypeTable::designatorsOf)
   Enum,    // decl = EnumDecl
   Param,   // decl = TemplateParamDecl: dependent on a template parameter
   DependentMember, // inner = a dependent type, value = a member's symbol: `T::Unit`, resolved when T is substituted;
@@ -67,7 +68,7 @@ struct Ty
   // (GlobalScope::Impl::directBases). No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint16_t instanceBases = 0;
   uint32_t count = 0;
-  int64_t value = 0; // Value kinds only.
+  int64_t value = 0; // Value kinds; a brace list's designators (TypeTable::designatorsOf)
   const Ty* inner = nullptr;
   Span<const Ty*> args;
   Decl* decl = nullptr;

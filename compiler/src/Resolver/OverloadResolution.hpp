@@ -83,7 +83,17 @@
   FunctionDecl* chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,
                                  bool contextualBool = true, bool* ambiguous = nullptr);
 
+  // How brace list `list` (TypeTable::braceList) converts to p, a parameter's type without its reference ([over.ics.list]):
+  // a conversion rank, NotViable, or 2 where that is not known.
   int listInitRank(const Ty* list, const Ty* p, int depth);
+  // A list naming members (`{.uri = path, .detached = true}`, names its TypeTable::designatorsOf), [over.ics.list] 2: only
+  // an aggregate class takes it (aggregateClass: no class with constructors, nor a struct with them, though `S{.x = 1}` is
+  // its member-wise construction, design.md 30), by a user-defined conversion (4): each value converting to the member its
+  // designator names, or to the one after the last named (as code generation places a value naming none), no member twice,
+  // and none left out a reference without an initializer. Until 2026-12-01 the values were matched with the members in
+  // order: Unreal Engine's Core's `FProcess Process{{.Uri = path, .Arguments = args, .bDetached = true, .bInheritHandles =
+  // true}, ProcessId}` found no constructor taking its FProcessStartInfo, whose third member is no bool.
+  int designatedListRank(const std::vector<const Ty*>& elems, const Ty* names, const Ty* p, int depth);
 
   // Whether constructor f (of a class whose arguments s binds) takes these arguments: their count,
   // its template's deduction, and each converts to its parameter (one not known is taken as

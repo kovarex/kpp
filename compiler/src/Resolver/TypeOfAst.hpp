@@ -221,6 +221,13 @@
   // conversion, or none known.
   FunctionDecl* userConversionFunction(const Ty* from, const Ty* to);
 
+  // Whether class u is an aggregate ([dcl.init.aggr] 1, C++20): no constructor declared or inherited (`using Base::Base;`),
+  // no private or protected data member, no virtual function of its own or of a base and no private or protected base (kpp
+  // has no virtual one); nullopt where not known. A closure and a typed union are none, nor is a struct with constructors,
+  // though it keeps its member-wise construction (design.md 30): C++'s answer, which converted code asks (std::isAggregate,
+  // Unreal Engine's TIsImplicitlyConstructible's `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`), and the class a
+  // list naming members initializes (listInitRank).
+  std::optional<bool> aggregateClass(const Ty* u);
   // Whether aggregate t takes args in parentheses (`Pod(1, 2.5f)`, [dcl.init] 17.6.2.2), and
   // false for a class that is no aggregate.
   bool aggregateTakes(const Ty* t, ClassDecl* def, const std::vector<const Ty*>& args, bool besideConstructors = false);

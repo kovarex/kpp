@@ -641,6 +641,8 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   for (const Ty* e : elems)
     if (!e || !e->isKnown() || types.isDependent(e))
       return 2;
+  if (const Ty* names = TypeTable::designatorsOf(list))
+    return designatedListRank(elems, names, p, depth);
   if (p->kind == TyKind::Array && p->inner)
   {
     // `take({1, 2, 3})` for a `const int (&)[3]`: an array the list initializes, each element
@@ -763,6 +765,53 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
     if (conversionRank(elems[i], members[i], depth + 1) >= NotViable && !elisionMayFill(members[i]))
       return NotViable;
   }
+  return 4;
+}
+
+auto GlobalScope::Impl::designatedListRank(const std::vector<const Ty*>& elems, const Ty* names, const Ty* p, int depth) -> int
+{
+  if (p->kind != TyKind::Class || p->isBraceList() || isInitializerList(p) || isFunctionImpl(p))
+    return NotViable;
+  ClassDecl* def = classDefinition(p);
+  if (!def || (def->attributes & ATTR_Draft))
+    return 2;
+  std::optional<bool> aggregate = aggregateClass(p);
+  if (!aggregate)
+    return 2;
+  if (!*aggregate || names->args.size() != elems.size() || (def->keyword == Kw::union_ && elems.size() > 1))
+    return NotViable; // (a union's one member is initialized)
+  Subst s = substFor(p);
+  std::vector<VariableDecl*> fields;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+      fields.push_back(static_cast<VariableDecl*>(m));
+  bool anonymous = std::any_of(fields.begin(), fields.end(), [](VariableDecl* v) { return v->name.empty(); });
+  std::vector<bool> given(fields.size(), false);
+  size_t next = 0;
+  for (size_t i = 0; i < elems.size(); ++i)
+  {
+    size_t k = next; // (a value naming no member: the one after the last named, as code generation places it)
+    if (int64_t name = names->args[i] ? names->args[i]->value : -1; name >= 0)
+    {
+      k = fields.size();
+      for (size_t j = 0; j < fields.size(); ++j)
+        if (!fields[j]->name.empty() && fields[j]->name.last().symbol == uint32_t(name))
+          k = j;
+      if (k == fields.size())
+        return anonymous ? 4 : NotViable; // (a member of an anonymous union or struct in it: not looked into here)
+    }
+    if (k >= fields.size() || given[k])
+      return NotViable;
+    given[k] = true;
+    next = k + 1;
+    if (conversionRank(elems[i], declaredTypeOf(fields[k], s.pairs.empty() ? nullptr : &s, 0), depth + 1) >= NotViable)
+      return NotViable;
+  }
+  // (a member left out is initialized by its initializer, else from `{}`, which initializes no reference)
+  for (size_t j = 0; j < fields.size(); ++j)
+    if (const Ty* member = !given[j] && !fields[j]->init ? declaredTypeOf(fields[j], s.pairs.empty() ? nullptr : &s, 0) : nullptr;
+        member && member->isReference())
+      return NotViable;
   return 4;
 }
 
@@ -940,6 +989,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     // `{"ab", text}` for an InitializerList<StringView>: as its elements convert, the worst of
     // them (the first one's type stands for them all when they are not known).
     const Ty* p = types.unqualified(types.stripRef(param));
+    if (TypeTable::designatorsOf(a))
+      return NotViable; // (`{.x = 1}` names members, which no InitializerList has: [over.ics.list] 2)
     if (p->args.empty() || a->args.empty())
       return 2;
     if (!a->inner || a->inner->kind != TyKind::Pack)

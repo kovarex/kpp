@@ -275,8 +275,12 @@ inline const Ty* braceListType(const Expr* e, Decl* initializerList, TypeTable& 
   }
   if (!known)
     elements.clear();
+  // A list naming members (`{.uri = path, .detached = true}`) says which, as only an aggregate having them takes it
+  // ([over.ics.list] 2); a pack's expansion among its values, which no name lines up with, is no list C++ has.
+  if (!b->designators.empty() && known && elements.size() != b->args.size())
+    return nullptr;
   return types.braceList(initializerList, lvalues ? argumentType(firstElement, first, types) : types.decay(first),
-                         Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+                         Span<const Ty*>{elements.data(), uint32_t(elements.size())}, b->designators);
 }
 
 #include "ResolveStats.hpp"

@@ -86,8 +86,13 @@ public:
   // a type of its own, since it deduces only an InitializerList<P> parameter (C++: any other
   // parameter is a non-deduced context) where an InitializerList object deduces any. inner: a
   // pack of each element's type (a class the list initializes takes them one by one), or null
-  // when one is not known.
-  const Ty* braceList(Decl* initializerList, const Ty* element, Span<const Ty*> elements = {});
+  // when one is not known. designators: the member each element names (`{.x = 1, .y = 2}`), UINT32_MAX
+  // for one naming none, as BraceInitExpr has them; none for a list naming none. A part of the type,
+  // which designatorsOf reads.
+  const Ty* braceList(Decl* initializerList, const Ty* element, Span<const Ty*> elements = {}, Span<uint32_t> designators = {});
+  // The members brace list `list` names (braceList's designators): a pack of values, one per element,
+  // each the member's symbol, -1 for an element naming none; null for a list naming none.
+  static const Ty* designatorsOf(const Ty* list);
   // `{}`: a brace list known to have no elements (an empty pack of them, its element type unknown:
   // it deduces nothing).
   const Ty* emptyBraceList(Decl* initializerList);

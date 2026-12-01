@@ -982,11 +982,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   }
   if (name == "isDefaultConstructible")
     return one() ? traitValue("isConstructible", {one()}) : std::nullopt;
-  // std::is_aggregate_v ([dcl.init.aggr] 1, C++20): an array, or a class or union with no constructor declared or inherited
-  // (`using Base::Base;`), no private or protected data member, no virtual function of its own or of a base and no private
-  // or protected base (kpp has no virtual one); cv-qualifiers aside. A closure and a typed union are none. A struct with
-  // constructors is none, though it keeps its member-wise construction (design.md 30): C++'s answer, which converted code asks
-  // (Unreal Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`).
+  // std::is_aggregate_v ([dcl.init.aggr] 1, C++20): an array, or a class that is one (aggregateClass); cv-qualifiers aside.
   if (name == "isAggregate")
   {
     const Ty* t = one();
@@ -995,29 +991,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     const Ty* u = types.unqualified(t);
     if (u->kind == TyKind::Array)
       return true;
-    if (u->kind != TyKind::Class)
-      return false;
-    ClassDecl* def = classDefinition(u);
-    if (!def)
-      return std::nullopt;
-    if (def->isTypedUnion || def->isClosure)
-      return false;
-    auto hidden = [&](Access access) { return access == Access::Private || access == Access::Protected || (access == Access::Default && def->keyword == Kw::class_); };
-    for (Decl* m : membersRead(def))
-    {
-      if ((m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor)) ||
-          (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), def)))
-        return false;
-      bool data = (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
-                  (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition);
-      if (data && hidden(m->access))
-        return false;
-    }
-    for (const ClassDecl::Base& b : def->bases)
-      if (b.isVirtual || hidden(b.access))
-        return false;
-    std::optional<bool> polymorphic = polymorphicClass(u);
-    return polymorphic ? std::optional<bool>(!*polymorphic) : std::nullopt;
+    return u->kind == TyKind::Class ? aggregateClass(u) : std::optional<bool>(false);
   }
   if (name == "isTriviallyDestructible") return one() ? triviallyDestructible(one()) : std::nullopt;
   if (name == "destructorMayThrow") return one() ? destructorMayThrowUncached(one()) : std::nullopt; // (no trait of the language: destructorMayThrow's cache)
@@ -1793,6 +1767,31 @@ auto GlobalScope::Impl::implicitEqualityOf(const Ty* t, int depth, const std::st
       return why;
   }
   return std::string();
+}
+
+auto GlobalScope::Impl::aggregateClass(const Ty* u) -> std::optional<bool>
+{
+  ClassDecl* def = u && u->kind == TyKind::Class && !u->isBraceList() ? classDefinition(u) : nullptr;
+  if (!def)
+    return std::nullopt;
+  if (def->isTypedUnion || def->isClosure)
+    return false;
+  auto hidden = [&](Access access) { return access == Access::Private || access == Access::Protected || (access == Access::Default && def->keyword == Kw::class_); };
+  for (Decl* m : membersRead(def))
+  {
+    if ((m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor)) ||
+        (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), def)))
+      return false;
+    bool data = (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+                (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition);
+    if (data && hidden(m->access))
+      return false;
+  }
+  for (const ClassDecl::Base& b : def->bases)
+    if (b.isVirtual || hidden(b.access))
+      return false;
+  std::optional<bool> polymorphic = polymorphicClass(u);
+  return polymorphic ? std::optional<bool>(!*polymorphic) : std::nullopt;
 }
 
 auto GlobalScope::Impl::aggregateTakes(const Ty* t, ClassDecl* def, const std::vector<const Ty*>& args, bool besideConstructors) -> bool

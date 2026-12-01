@@ -381,14 +381,27 @@ const Ty* TypeTable::classType(Decl* decl, Span<const Ty*> args)
   return intern(t);
 }
 
-const Ty* TypeTable::braceList(Decl* initializerList, const Ty* element, Span<const Ty*> elements)
+const Ty* TypeTable::braceList(Decl* initializerList, const Ty* element, Span<const Ty*> elements, Span<uint32_t> designators)
 {
   Ty t{TyKind::Class};
   t.decl = initializerList;
   t.args = Span<const Ty*>{&element, 1};
   t.count = 1;
   t.inner = elements.empty() ? nullptr : pack(elements);
+  if (!designators.empty())
+  {
+    // (an interned pack, so that two lists naming the same members are one type)
+    std::vector<const Ty*> names;
+    for (uint32_t d : designators)
+      names.push_back(valueType(nullptr, d == UINT32_MAX ? -1 : int64_t(d)));
+    t.value = int64_t(reinterpret_cast<intptr_t>(pack(Span<const Ty*>{names.data(), uint32_t(names.size())})));
+  }
   return intern(t);
+}
+
+const Ty* TypeTable::designatorsOf(const Ty* list)
+{
+  return list && list->isBraceList() && list->value ? reinterpret_cast<const Ty*>(intptr_t(list->value)) : nullptr;
 }
 
 const Ty* TypeTable::emptyBraceList(Decl* initializerList)

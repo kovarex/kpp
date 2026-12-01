@@ -4110,6 +4110,12 @@ class with constructors that none takes (`Loaded b{3, 4};`) is still codegen's e
 std::isAggregate (std::is_aggregate_v, 2026-11-29) keeps C++'s answer: a struct with constructors is no aggregate, though
 it keeps its member-wise construction, since the code that asks is converted C++, which means C++'s aggregate (Unreal
 Engine's TIsImplicitlyConstructible, `!std::is_aggregate_v<T> || sizeof...(ArgTypes) == 0`). Spec library/is_aggregate.
+A list naming members given as an argument, an element of braces (Unreal's `FProcess Process{{.Uri = path, .bDetached =
+true}, ProcessId}`), converts in overload resolution to an aggregate alone, as in C++ ([over.ics.list] 2, 2026-12-01):
+a struct with constructors is none there either, so that converted code chooses the constructor C++ chooses where another
+takes an aggregate naming the same members. Given only such a struct, the construction is an error ("no constructor of
+Takes takes (<unknown>)" for `Takes t{{.x = 2}};` and `Takes(const Built&)`), where `Built b = {.x = 2};` builds one
+member by member. Spec classes/designated_list_converts_only_to_the_aggregate_naming_its_members.
 
 ### 31. A struct has an implicit `==` (decided 2026-11-21, built)
 kovarex, 2026-11-21, after the study "Default == and <=> for kpp structs" (Claude Doc): "do only == implicit and not with

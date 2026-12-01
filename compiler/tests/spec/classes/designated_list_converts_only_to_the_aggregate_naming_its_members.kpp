@@ -1,0 +1,185 @@
+// spec: a list naming members (`{.uri = "crash", .detached = true}`) converts to an aggregate class having the members it names, by a user-defined conversion, and to nothing else ([over.ics.list] 2, [dcl.init.aggr] 3.1): of the constructors it picks the one taking that class (Process's taking a StartInfo beside one taking an i32, Widget's taking a Size or a Place by the names given, Tag's a Labelled or a Counted, Nest's an Outer or an OuterSize by the nested list's names, Shape's a union Number, a Box<i32> or a Size), never one taking a class with constructors (Meters), an i32 or an InitializerList (Length and Listed take a Feet), in a constructor's initializer too, and a Vector<Size> takes such lists as its elements (`110 3`, `1 30 2 4 2 12 1 5`, `1 6 2 9 2 2`, `1 1 2 1 2 7 1 8`, `1 7 2 2 3 51 3 2 3 2`, as clang and g++ print)
+// found in Unreal Engine's Core (2026-12-01), whose `FProcess Process{{.Uri = ..., .bDetached = true, ...}, ProcessId}` was "no constructor of UE::HAL::FProcess takes (<unknown>, EProcessId)": the values were matched with the members in order. kpp gave first and second that error, b, c, t, o and the Holder's widget "a designator naming no member of" the class the order chose (Size's y, Counted's x, Place's height), l "codegen does not support a brace list of 1 values as a value of int32 yet", and built m by its InitializerList constructor (kind 1), silently
+struct StartInfo
+{
+  const char* uri = nullptr;
+  const char* arguments = "";
+  const char* directory = nullptr;
+  i32 priority = 0;
+  bool detached = false;
+  bool hidden = false;
+};
+
+struct Size
+{
+  i32 width = 0;
+  i32 height = 0;
+};
+
+struct Place
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Labelled
+{
+  const char* label = nullptr;
+  i32 x = 0;
+};
+
+struct Counted
+{
+  i32 count = 0;
+};
+
+struct Feet
+{
+  i32 v = 0;
+};
+
+class Meters
+{
+public:
+  implicit Meters(i32 v) : v(v) {}
+
+  i32 v = 0;
+};
+
+struct Outer
+{
+  Place at;
+  i32 z = 0;
+};
+
+struct OuterSize
+{
+  Size at;
+  i32 z = 0;
+};
+
+class Process
+{
+public:
+  Process(const StartInfo& info, i32& id)
+  {
+    id = (info.detached ? 100 : 0) + (info.hidden ? 10 : 0) + (info.directory ? 5 : 0) + info.priority;
+  }
+
+  Process(i32, i32&) {}
+};
+
+class Widget
+{
+public:
+  Widget(const Size& s) : kind(1), value(s.width * 10 + s.height) {}
+  Widget(const Place& p) : kind(2), value(p.x * 10 + p.y) {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+class Tag
+{
+public:
+  Tag(const Labelled& l) : kind(1), value(l.x) {}
+  Tag(const Counted& c) : kind(2), value(c.count) {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+class Length
+{
+public:
+  Length(Meters) : kind(1) {}
+  Length(Feet) : kind(2) {}
+  Length(i32) : kind(3) {}
+
+  i32 kind = 0;
+};
+
+class Listed
+{
+public:
+  Listed(std::InitializerList<i32>) : kind(1) {}
+  Listed(Feet) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+class Nest
+{
+public:
+  Nest(const Outer& o) : kind(1), value(o.at.x + o.z) {}
+  Nest(const OuterSize& o) : kind(2), value(o.at.width + o.z) {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+union Number
+{
+  i32 whole;
+  f32 real;
+};
+
+template<class T>
+struct Box
+{
+  T value;
+  i32 count = 1;
+};
+
+class Shape
+{
+public:
+  Shape(const Number& n, i32 k) : kind(k), value(k == 1 ? n.whole : i32(n.real)) {}
+  Shape(const Box<i32>& b) : kind(3), value(b.value * 10 + b.count) {}
+  Shape(const Size& s) : kind(4), value(s.width * 10 + s.height) {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+class Holder
+{
+public:
+  Holder() : widget{{.y = 7}}, tag{{.x = 8}} {}
+
+  Widget widget;
+  Tag tag;
+};
+
+int main()
+{
+  i32 id = 0;
+  Process first{{.uri = "crash", .arguments = "-x", .detached = true, .hidden = true}, id};
+  std::print(id, " ");
+  Process second{{.uri = "crash", .priority = 3}, id};
+  std::println(id);
+  Widget a{{.width = 3}};
+  Widget b{{.y = 4}};
+  Widget c{{.x = 1, .y = 2}};
+  Widget* d = new Widget{{.height = 5}};
+  std::println(a.kind, " ", a.value, " ", b.kind, " ", b.value, " ", c.kind, " ", c.value, " ", d->kind, " ", d->value);
+  delete d;
+  Tag t{{.x = 6}};
+  Tag u{{.count = 9}};
+  Length l{{.v = 3}};
+  Listed m{{.v = 4}};
+  std::println(t.kind, " ", t.value, " ", u.kind, " ", u.value, " ", l.kind, " ", m.kind);
+  Nest n{{.at = {.y = 2}, .z = 1}};
+  Nest o{{.at = {.height = 3}, .z = 1}};
+  Holder h;
+  std::println(n.kind, " ", n.value, " ", o.kind, " ", o.value, " ", h.widget.kind, " ", h.widget.value, " ", h.tag.kind, " ",
+               h.tag.value);
+  Shape p{{.whole = 7}, 1};
+  Shape q{{.real = 2.5f}, 2};
+  Shape r{{.value = 5}};
+  Shape s{{.count = 2}};
+  std::Vector<Size> sizes{{.width = 1}, {.height = 2}, {.width = 3, .height = 4}};
+  std::println(p.kind, " ", p.value, " ", q.kind, " ", q.value, " ", r.kind, " ", r.value, " ", s.kind, " ", s.value, " ",
+               sizes.size(), " ", sizes[1].height);
+  return 0;
+}
