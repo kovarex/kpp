@@ -159,7 +159,9 @@ struct EnumDecl : Decl
 struct ParamDecl : Decl { Type* type; uint32_t name = UINT32_MAX; Expr* defaultValue = nullptr; bool isPack = false; bool inheritedDefault = false; };
 struct FunctionDecl : Decl
 {
-  struct CtorInit { QualifiedName member; Span<Expr*> args; bool braced; bool isPack; };
+  // braced: `m{a, b}`, args the list's elements (`m{{3, 4}}`'s one element a list); designated: `m{.x = 1}`, braced too,
+  // its one argument the list itself, whose designators name m's members (in `m{{.x = 1}}` that list is m's argument).
+  struct CtorInit { QualifiedName member; Span<Expr*> args; bool braced; bool isPack; bool designated = false; };
 
   Type* returnType = nullptr; // Null for constructors, destructors, conversion operators.
   QualifiedName name;

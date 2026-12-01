@@ -1,0 +1,112 @@
+// spec: a constructor's initializer in braces list-initializes its member, base or whole object as `T m{...};` does ([class.base.init] 7, [dcl.init.list] 3), in code and at compile time alike: an InitializerList constructor first (a Vector member's `one{5}` holds one element, `two{5, 6}` two and `three{1, 2, 3}` three, a base's `std::Vector<i32>{7}` one), a lone list one element of the list (`widget{{3, 4}}`, `Widget{{3, 4}}` of a base and a delegating `Delegating{{5, 6}}` give the constructor taking a Size the list {3, 4}, not the one taking two i32s), `{.height = 7}` the list naming the member's members and `{{.height = 8}}` its first member's (`1 2 3 5 1 34`, `1 34 1 56 1`, `1 2 0 7 6 7 9 0 8 9`, `1 34 1 1 1 2` twice, as clang and g++ print)
+// found checking constructor initializers beside the designated lists of Unreal Engine's Core (2026-12-01): kpp printed `5 5 5 2 304` (without three, "no constructor of std::Vector takes (int32, int32, int32)"), `2 304 2 506 7`, `2 304 1 1 3 5` at compile time (the static assertion failing) and `2 304 2 5 3 5` in code, braces taken for parentheses, and `nested{{.height = 8}}` was "a designator naming no member of Outer (height)"
+struct Size
+{
+  i32 width = 0;
+  i32 height = 0;
+};
+
+struct Outer
+{
+  Size size;
+  i32 depth = 9;
+};
+
+class Widget
+{
+public:
+  constexpr Widget(const Size& s) : kind(1), value(s.width * 10 + s.height) {}
+  constexpr Widget(i32 a, i32 b) : kind(2), value(a * 100 + b) {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+class Counts
+{
+public:
+  constexpr Counts(std::InitializerList<i32> values) : kind(1), count(i32(values.size())) {}
+  constexpr Counts(i32 n) : kind(2), count(n) {}
+  constexpr Counts(i32 n, i32) : kind(3), count(n) {}
+
+  i32 kind = 0;
+  i32 count = 0;
+};
+
+class Members
+{
+public:
+  Members() : one{5}, two{5, 6}, three{1, 2, 3}, counted(5), widget{{3, 4}} {}
+
+  std::Vector<i32> one;
+  std::Vector<i32> two;
+  std::Vector<i32> three;
+  std::Vector<i32> counted;
+  Widget widget;
+};
+
+class Derived : public Widget
+{
+public:
+  Derived() : Widget{{3, 4}} {}
+};
+
+class Delegating
+{
+public:
+  Delegating(const Size& s) : kind(1), value(s.width * 10 + s.height) {}
+  Delegating(i32 a, i32 b) : kind(2), value(a * 100 + b) {}
+  Delegating() : Delegating{{5, 6}} {}
+
+  i32 kind = 0;
+  i32 value = 0;
+};
+
+class Stack : public std::Vector<i32>
+{
+public:
+  Stack() : std::Vector<i32>{7} {}
+};
+
+class Aggregates
+{
+public:
+  Aggregates() : size{1, 2}, named{.height = 7}, outer{{6, 7}}, nested{{.height = 8}} {}
+
+  Size size;
+  Size named;
+  Outer outer;
+  Outer nested;
+};
+
+class Constant
+{
+public:
+  constexpr Constant() : widget{{3, 4}}, one{5}, two{5, 6} {}
+
+  Widget widget;
+  Counts one;
+  Counts two;
+};
+
+constexpr Constant made;
+static_assert(made.widget.kind == 1 && made.one.kind == 1 && made.two.count == 2);
+
+int main()
+{
+  Members m;
+  std::println(m.one.size(), " ", m.two.size(), " ", m.three.size(), " ", m.counted.size(), " ", m.widget.kind, " ",
+               m.widget.value);
+  Derived d;
+  Delegating g;
+  Stack s;
+  std::println(d.kind, " ", d.value, " ", g.kind, " ", g.value, " ", s.size());
+  Aggregates a;
+  std::println(a.size.width, " ", a.size.height, " ", a.named.width, " ", a.named.height, " ", a.outer.size.width, " ",
+               a.outer.size.height, " ", a.outer.depth, " ", a.nested.size.width, " ", a.nested.size.height, " ", a.nested.depth);
+  Constant c;
+  std::println(made.widget.kind, " ", made.widget.value, " ", made.one.kind, " ", made.one.count, " ", made.two.kind, " ",
+               made.two.count);
+  std::println(c.widget.kind, " ", c.widget.value, " ", c.one.kind, " ", c.one.count, " ", c.two.kind, " ", c.two.count);
+  return 0;
+}

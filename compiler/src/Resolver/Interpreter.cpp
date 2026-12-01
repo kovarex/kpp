@@ -6959,6 +6959,18 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
         !constIsExpansion(init.args[0]))
       if (std::optional<std::optional<ConstValue>> referred = constReferenceTo(init.args[0], target, fctx, depth + 1))
         return *referred;
+    // `m{a, b}` of a class: the list the braces are, as `T m{a, b};` has it ([dcl.init.list] 3: an InitializerList
+    // constructor first, `m{{3, 4}}`'s lone list one element, a constructor's argument); `m{.x = 1}`'s one argument is the
+    // list itself (designated). Until 2026-12-01 they were a constructor's arguments, as code generation had them: `: two{5,
+    // 6}` of a class with an InitializerList constructor called its (i32, i32) one, `: w{{3, 4}}` took {3, 4} for w's own list.
+    if (init.braced && !init.designated && !target->isReference() && types.unqualified(target)->kind == TyKind::Class)
+    {
+      BraceInitExpr list{};
+      list.kind = NodeKind::BraceInitExpr;
+      list.token = init.args[0] ? init.args[0]->token : ctor->token;
+      list.args = init.args;
+      return constBraceInit(types.unqualified(target), &list, fctx, depth + 1, delegatedTo);
+    }
     bool expands = false;
     for (Expr* a : init.args)
       expands = expands || constIsExpansion(a);

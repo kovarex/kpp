@@ -3813,9 +3813,10 @@ namespace
           else if (at(P::LBrace) && at(P::Dot, 1) && atIdent(2))
           {
             // `either{.ansi = literal}`, designators (Unreal's NameTypes.h): the braced list the member is
-            // made from, as the list of `either{{.ansi = literal}}` is
+            // made from, its one argument (designated; `either{{.ansi = literal}}`'s list is the member's argument)
             scratch.push_back(parseBraceInit());
             init.braced = true;
+            init.designated = true;
           }
           else if (accept(P::LBrace))
           {

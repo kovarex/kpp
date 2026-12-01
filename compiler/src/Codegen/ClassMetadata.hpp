@@ -293,6 +293,12 @@
     // initializer or the body throwing), as C++ does.
     void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false);
 
+    // A constructor initializer's object of class type t (a base's, a member's, the whole object's where the constructor
+    // delegates): `m(a, b)` gives a constructor its arguments; `m{a, b}` is a list, as `T m{a, b};` has it ([dcl.init.list]
+    // 3: an InitializerList constructor first, and `m{{3, 4}}`'s lone list one element, a constructor's argument);
+    // `m{.x = 1}` (designated) is the list it names.
+    void constructFromInitializer(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init, Node* at);
+
     // Fails unless each constructor initializer of a constructor of class t (layout info) names one
     // of its direct bases or data members.
     void checkInitializersNamed(const Ty* t, const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at);

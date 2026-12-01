@@ -1084,6 +1084,24 @@ auto codegen::Emitter::vptrAddresses(const std::string& addr, const StructInfo& 
   return out;
 }
 
+auto codegen::Emitter::constructFromInitializer(const std::string& addr, const Ty* t, const FunctionDecl::CtorInit& init,
+                                             Node* at) -> void
+{
+  // (until 2026-12-01 braces were taken for parentheses: `: values{5}` of a Vector made five elements and `: w{{3, 4}}`
+  // called W(i32, i32), where C++ calls W(const Size&), silently)
+  if (!init.braced || init.designated || init.isPack)
+  {
+    constructInto(addr, t, init.args, at);
+    return;
+  }
+  BraceInitExpr list{};
+  list.kind = NodeKind::BraceInitExpr;
+  list.token = !init.args.empty() && init.args[0] ? init.args[0]->token : at ? at->token : 0;
+  list.args = init.args;
+  Expr* whole = &list;
+  constructInto(addr, t, Span<Expr*>{&whole, 1}, at);
+}
+
 auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built) -> void
 {
   const StructInfo& info = structFor(t, at);
@@ -1139,7 +1157,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     const QualifiedName& own = classDef(t->decl, at)->name;
     if (const FunctionDecl::CtorInit* self = own.empty() ? nullptr : initFor(own.last().symbol); self && !initializerNamesOther(t, *self, t, at))
     {
-      constructInto(addr, t, self->args, at);
+      constructFromInitializer(addr, t, *self, at);
       builtPart(addr, t); // (whole now: if the body throws, its destructor runs, [except.ctor] 4)
       return;
     }
@@ -1193,7 +1211,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     else if (init && isLambda(bt) && init->args.size() == 1)
       withSingleElement(init->args[0], at, [&](Expr* one) { initializeFrom(baseAddr, bt, one, at); }); // `F(f)`: the closure's values, as a member's
     else if (init)
-      constructInto(baseAddr, bt, init->args, at);
+      constructFromInitializer(baseAddr, bt, *init, at);
     else if (hasUserConstructors(static_cast<ClassDecl*>(baseDef)))
       defaultConstruct(baseAddr, bt, at);
     else
@@ -1228,7 +1246,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
               break;
             }
             if (isClass(ft))
-              constructInto(addr, ft, init->args, at);
+              constructFromInitializer(addr, ft, *init, at);
             else if (enumConstructs(ft, init->args))
               constructEnum(addr, ft, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
             else if (init->args.empty())
@@ -1308,7 +1326,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     if (init)
     {
       if (isClass(ft))
-        constructInto(fieldAddr, ft, init->args, at);
+        constructFromInitializer(fieldAddr, ft, *init, at);
       else if (enumConstructs(ft, init->args))
         constructEnum(fieldAddr, ft, init->args, at); // `made(a, 1)`, `made()`: a kpp enum's constructor (kovarex, 2026-11-11)
       else if (isLambda(ft) && init->args.size() == 1)
@@ -1491,7 +1509,7 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     return;
   }
   if (isClass(mt))
-    constructInto(addr, mt, init->args, at);
+    constructFromInitializer(addr, mt, *init, at);
   else if (enumConstructs(mt, init->args))
     constructEnum(addr, mt, init->args, at); // a kpp enum's constructor (kovarex, 2026-11-11)
   else if (size_t values = expandedCount(init->args, at); values == 0)

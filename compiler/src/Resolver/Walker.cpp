@@ -13322,9 +13322,12 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         if (init.braced && !init.isPack && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ClassDecl))
         {
           const Ty* target = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0) : impl.selfType(l.decl);
-          bool nested = init.args.size() == 1 && init.args[0] && init.args[0]->kind == NodeKind::BraceInitExpr;
-          Span<Expr*>& elements = nested ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
-          if (target && !(nested && static_cast<BraceInitExpr*>(init.args[0])->text))
+          // (`m{.x = 1}`'s one argument is the member's list itself; `m{{3, 4}}`'s list is an element of it, which until
+          // 2026-12-01 was taken for the list as well)
+          bool packed = init.args.size() == 1 && init.args[0] && init.args[0]->kind == NodeKind::BraceInitExpr &&
+                        static_cast<BraceInitExpr*>(init.args[0])->text;
+          Span<Expr*>& elements = init.designated ? static_cast<BraceInitExpr*>(init.args[0])->args : init.args;
+          if (target && !packed)
           {
             packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
             checkListNarrowing(elements, target);
