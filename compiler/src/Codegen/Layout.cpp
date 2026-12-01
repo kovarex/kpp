@@ -591,6 +591,32 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     info.name = irTypeName("%struct.", key);
     info.isUnion = true;
     uint64_t size = 1, align = 1;
+    // A member that is an array without a length, `u8 data[0]` (the zero-length array clang, g++ and MSVC take in a
+    // union) or `u8 data[]` (clang's): it has no size of its own and its alignment counts, so its elements are the union's
+    // storage from its start and what follows the union (Unreal's FNameEntry reads and writes its names through `uint8
+    // NameData[0]`). Its length as declared, under the instance's arguments: absent or 0. One whose length is no constant
+    // the compiler could evaluate is an error, never 0, and so is such an array alone in a union (C++'s union of no size).
+    auto zeroLength = [&](Decl* m)
+    {
+      Type* declared = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->type : nullptr;
+      if (!declared || declared->kind != NodeKind::ArrayType)
+        return false;
+      Expr* length = static_cast<ArrayType*>(declared)->size;
+      if (!length)
+        return true;
+      ParsedFile* savedFile = currentFile;
+      currentFile = c->file ? c->file : currentFile;
+      std::optional<int64_t> n;
+      {
+        ArgsScope lengthArgs(*this, &args);
+        ConstContextScope lengthContext(*this, c);
+        n = evalConst(length);
+      }
+      currentFile = savedFile;
+      return n && *n == 0;
+    };
+    Decl* lengthless = nullptr; // (the first such array)
+    bool sized = false;         // (a member that is none)
     for (Decl* m : c->members)
     {
       const Ty* ft = nullptr;
@@ -614,9 +640,19 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         layoutError("the member " + memberName(m) + " has an unknown type");
       if (const Ty* draft = draftHeld(ft))
         undeclared("the member " + memberName(m), draft);
+      bool withoutLength = false;
       for (const Ty* a = types.unqualified(ft); a->kind == TyKind::Array; a = types.unqualified(a->inner))
         if (a->count == 0 && !(c->file && c->file->isImported))
-          fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is an array without a length in a union (no flexible array member there)");
+        {
+          if (a != types.unqualified(ft) || !zeroLength(m))
+            fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
+                         " is an array whose length is no constant the compiler could evaluate");
+          withoutLength = true;
+        }
+      if (!withoutLength)
+        sized = true;
+      else if (!lengthless)
+        lengthless = m;
       if (m->kind == NodeKind::ClassDecl)
         info.anonymous.push_back({m, 0});
       // `uint32 childBits : 6;` in a union: its low bits at the union's start, read and written there as an integer of its
@@ -664,6 +700,9 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         info.requiredAlign = std::max(info.requiredAlign, declared);
       }
     }
+    if (lengthless && !sized)
+      fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(lengthless) +
+                   " is an array without a length alone in a union, which so has no size (0 in C++, where every kpp object has one)");
     info.requiredAlign = std::max(info.requiredAlign, c->alignment ? declaredAlignment(key, at) : 1);
     // #pragma pack(n): as in a struct (alignPadding).
     if (c->pack)

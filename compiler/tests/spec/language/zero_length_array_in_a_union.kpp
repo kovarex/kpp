@@ -1,0 +1,100 @@
+// spec: a union's member may be an array without a length, `T data[0]` (the zero-length array clang, g++ and MSVC take in a union) or `T data[]` (clang's): it adds no size of its own, its alignment counts, and its elements are the union's storage from its start and whatever follows the union, as a flexible array member's follow a struct; offsetof gives that start, sizeof of a `[0]` one is 0 and a range-for over it takes no element
+// factorio: Unreal Engine's Core, FNameEntry's `union { ANSICHAR AnsiName[NAME_SIZE]; WIDECHAR WideName[NAME_SIZE]; uint8 NameData[0]; FNumberedData NumberedName; };` (UnrealNames' names are read and written through NameData)
+extern "C" import "stdlib.h";
+extern "C" import "string.h";
+extern "C" import "stddef.h";
+
+struct Header
+{
+  u16 isWide : 1;
+  u16 length : 15;
+};
+
+struct Numbered
+{
+  u32 id = 0;
+  u32 number = 0;
+};
+
+class alignas(4) Entry
+{
+public:
+  static constexpr i32 dataOffset() { return i32(offsetof(Entry, nameData)); }
+
+  // An entry allocated as large as its name needs: the header and the characters, written through nameData.
+  static Entry* make(const char* name)
+  {
+    i32 length = i32(strlen(name));
+    auto* entry = (Entry*)malloc(usize(Entry::dataOffset() + length));
+    entry->header.isWide = 0;
+    entry->header.length = u16(length);
+    memcpy(entry->nameData, name, usize(length));
+    return entry;
+  }
+
+  i32 sum() const
+  {
+    i32 total = 0;
+    for (i32 i = 0; i < this.header.length; ++i)
+      total += this.nameData[i];
+    return total;
+  }
+
+  Header header;
+  union
+  {
+    char ansiName[64];
+    char16_t wideName[64];
+    u8 nameData[0];
+    Numbered numberedName;
+  };
+};
+
+// `[]` beside a wider member: the union is as large and as aligned as its largest member and its array's elements.
+union Wide
+{
+  u8 small;
+  u64 words[];
+};
+
+struct Packet
+{
+  i32 kind = 0;
+  union
+  {
+    i32 value;
+    u8 bytes[0];
+  };
+  i32 after = 0;
+};
+
+i32 countBytes(const Packet& packet)
+{
+  i32 count = 0;
+  for (u8 b : packet.bytes)
+    count += b + 1;
+  return count;
+}
+
+int main()
+{
+  std::println(sizeof(Entry), " ", Entry::dataOffset(), " ", alignof(Entry));
+  Entry* entry = Entry::make("Hello");
+  std::println(entry->header.length, " ", entry->ansiName[0], entry->ansiName[4], " ", entry->nameData[1], " ", entry->sum());
+  entry->nameData[0] = u8('J');
+  std::println(entry->ansiName[0], " ", (i32)((char*)&entry->nameData[3] - (char*)entry));
+  free(entry);
+  std::println(sizeof(Wide), " ", alignof(Wide), " ", offsetof(Wide, words));
+  Wide* wide = (Wide*)malloc(3 * sizeof(u64));
+  wide->words[2] = 77;
+  wide->words[0] = 5;
+  std::println(wide->small, " ", wide->words[2]);
+  free(wide);
+  Packet packet;
+  packet.kind = 1;
+  packet.value = 0x01020304;
+  packet.after = 9;
+  std::println(sizeof(Packet), " ", offsetof(Packet, bytes), " ", offsetof(Packet, after), " ", sizeof(packet.bytes), " ", countBytes(packet));
+  std::println(packet.bytes[0], " ", packet.bytes[3], " ", packet.after);
+  return 0;
+}

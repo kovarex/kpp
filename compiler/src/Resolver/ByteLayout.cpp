@@ -286,6 +286,20 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     // One block of storage, every member at its start (buildStruct's union): integers of the union's alignment up to
     // i128, over-aligned past 16.
     int64_t size = 1, align = 1, required = 1;
+    // An array without a length, `u8 data[0]` or `u8 data[]`, beside the union's other members: no size of its own
+    // (buildStruct's union). Its length as declared, under the class's arguments: absent or 0.
+    auto zeroLength = [&](Decl* m)
+    {
+      Type* declared = static_cast<VariableDecl*>(m)->type;
+      if (!declared || declared->kind != NodeKind::ArrayType)
+        return false;
+      Expr* length = static_cast<ArrayType*>(declared)->size;
+      if (!length)
+        return true;
+      std::optional<int64_t> n = constEval(length, ctx, 0);
+      return n && *n == 0;
+    };
+    bool lengthless = false, sized = false;
     for (Decl* m : members)
     {
       const Ty* ft = nullptr;
@@ -318,9 +332,15 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         continue;
       if (!known(ft))
         return std::nullopt;
+      bool withoutLength = false;
       for (const Ty* a = types.unqualified(ft); a->kind == TyKind::Array; a = types.unqualified(a->inner))
         if (a->count == 0 && !(c->file && c->file->isImported))
-          return std::nullopt; // (no flexible array member in a union)
+        {
+          if (a != types.unqualified(ft) || !isDataMember(m) || !zeroLength(m))
+            return std::nullopt; // (a length that is no constant: the code generator's error)
+          withoutLength = true;
+        }
+      (withoutLength ? lengthless : sized) = true;
       std::optional<FieldBytes> f = facts(ft);
       if (!f)
         return std::nullopt;
@@ -337,6 +357,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       }
       out.members.push_back({m, 0});
     }
+    if (lengthless && !sized)
+      return std::nullopt; // (such an array alone in a union: the code generator's error)
     required = std::max(required, *classAlignment);
     if (c->pack)
       align = std::max(std::min<int64_t>(align, c->pack), msvcAbi ? required : 1);
