@@ -61,6 +61,10 @@ int main()
     lastOfA = e.path().filename();
   bool popped = it == recursive_directory_iterator() ? lastOfA == path("b") : it.depth() == 0 && lastOfA != path("b");
   std::println("recursive ", count, " ", deepest, " ", shallow, " ", depthBeforePop, " ", popped);
+  // (the iterator ends first: it holds a open, and on a file system without POSIX deletes, as ReFS, a
+  // directory deleted while open keeps its name until it is closed, so the root would not be empty;
+  // MSVC's std::filesystem fails there too. Some of CI's Windows runners have a ReFS D:, 2026-12-01)
+  it = recursive_directory_iterator();
   std::println("removed ", remove_all(root));
   return 0;
 }

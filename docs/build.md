@@ -1570,7 +1570,13 @@ or on the runner named by the repository variable `KPP_CI_RUNNER`, as parallel j
   headers as a table: a pull request that adds a snippet, renames one or edits a header and does not
   commit the file as `python compiler\tests\spec\run_spec.py --doc` writes it (nothing is built)
   fails there, with the rows that differ and that command (since 2026-11-25: the file was a whole
-  local run's before, and went stale once the suite ran here alone).
+  local run's before, and went stale once the suite ran here alone). A snippet's program has its build
+  directory's tmp as TEMP, on the runner's D:, which is NTFS on some windows-2022 runners and ReFS on
+  others (seen 2026-12-01). ReFS has no POSIX deletes: a file or directory deleted while a handle to it
+  is open keeps its name until the handle closes, and its directory cannot be removed until then ("The
+  directory is not empty"). So a snippet closes its streams and ends its iterators before it removes
+  what they hold: library/filesystem_times_links_and_recursion removed its root while a
+  recursive_directory_iterator still listed a directory in it, and was red on the ReFS runners alone.
 - **linux_build, linux_spec, linux_host:** kpp on a Linux host (ubuntu-24.04, 4 CPUs). linux_build
   builds kpp with clang 19 and hands it on as the artifact `kpp-linux-compiler`; after it, at once,
   linux_spec runs the spec in debug (2 shards) and in `--release` (4 shards) and linux_host its smoke tests (hello
