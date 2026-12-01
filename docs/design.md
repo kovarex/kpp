@@ -3511,7 +3511,14 @@ kovarex, 2026-11-07:
   outside every class it is "`This` names the class the code is in, and this code is in none". Imported C
   keeps it a name. Specs language/this_names_the_class, language/this_outside_a_class_is_error.
 - **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no
-  value of the object).
+  value of the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
+  unevaluated operand (`sizeof id`, Unreal's FIoChunkId's friend GetTypeHash), is named by its class too, `This::id`,
+  the bare member error's fix saying so, and `this` there is an error, as in C++ ([expr.prim.this] 3). Until 2026-12-01
+  the fix said `this.id`, which such a function has none of: `sizeof this.id` was the code generator's "this sizeof", or
+  in a static constexpr function a silent wrong constant (FSHAHash::GetStringLen's
+  `(sizeof(UEArrayCountHelper(this.Hash)) - 1) * 2` was -2, not 40). Specs
+  kpp/required_this_data_member_in_a_static_or_friend_function_is_named_by_its_class,
+  kpp/this_in_a_static_or_friend_function_is_error.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member** (Q10: "required this is the point of
   this, to make it very clear what is meant by saying just speed"). `void setX(i32 x) { this.x = x; }` is

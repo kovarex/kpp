@@ -1,0 +1,28 @@
+// spec: `this` in a static member function or a friend function, which has no object, is an error, as in C++ ([expr.prim.this] 3); a data member named bare in such a function's unevaluated operand is the bare member error, whose fix is its class's, `This::id` (design.md 23c), never `this.id`
+// found converting Unreal Engine's Core: FIoChunkId's friend GetTypeHash (`sizeof Id`): the fix said `this.Id`, and `sizeof this.Id` was "codegen does not support this sizeof yet"; in a static constexpr function (FSHAHash::GetStringLen) `(sizeof(UEArrayCountHelper(this.Hash)) - 1) * 2` was silently -2, where C++ gives 40
+// error: this_in_a_static_or_friend_function_is_error.kpp:11: error: id is a data member: write `This::id`, not `id` (design.md 23c)
+// error: this_in_a_static_or_friend_function_is_error.kpp:12: error: id is a data member: write `This::id`, not `id` (design.md 23c)
+// error: this_in_a_static_or_friend_function_is_error.kpp:13: error: `this` in first, a friend function, which has no object
+// error: this_in_a_static_or_friend_function_is_error.kpp:14: error: `this` in size, a static member function, which has no object
+// error: this_in_a_static_or_friend_function_is_error.kpp:15: error: `this` in digits, a static member function, which has no object
+class Chunk
+{
+public:
+  friend usize bytes(const Chunk&) { return sizeof id; }
+  static usize count() { return sizeof id; }
+  friend u32 first(const Chunk& chunk) { return this.id[0] + chunk.id[0]; }
+  static usize size() { return sizeof this.id; }
+  static constexpr i32 digits() { return (sizeof(countHelper(this.id)) - 1) * 2; }
+
+  u8 id[12] = {};
+};
+
+template <typename T, u32 N>
+char (&countHelper(const T (&)[N]))[N + 1];
+
+int main()
+{
+  Chunk chunk;
+  std::println(bytes(chunk), " ", Chunk::count(), " ", first(chunk), " ", Chunk::size(), " ", Chunk::digits());
+  return 0;
+}

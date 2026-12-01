@@ -3595,7 +3595,12 @@ auto GlobalScope::Impl::Walker::bareMemberQualifier(const Decl* d, const Lookup&
   bool staticBody = bodyOf && (bodyOf->flags & DF_Static); // (a static function's body has no object: its static overload)
   isStatic = ((d->flags & DF_Static) != 0 && !anyNonStatic) ||
              (d->kind == NodeKind::FunctionDecl && !thisType && !(anyNonStatic && ownClass && !staticBody));
-  if (!isStatic)
+  // A data member named in a static or a friend function's body, which has no object: C++ names one there in an
+  // unevaluated operand alone (`sizeof Id`, Unreal's FIoChunkId's friend GetTypeHash), and its fix is its class's, as a
+  // static's is, never `this.`, which such a function has none of (the --this-warnings pass wrote `sizeof this.Id`).
+  bool noObject = !isStatic && d->kind == NodeKind::VariableDecl && !thisType && bodyOf &&
+                  (bodyOf->flags & (DF_Static | DF_Friend));
+  if (!isStatic && !noObject)
     return "this.";
   Scope* innermost = nullptr;
   for (Scope* s = scope; s; s = s->parent)
@@ -14569,7 +14574,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       return record(e, formedOnly(types.boolType(), n->operand));
     }
     case NodeKind::LiteralExpr: return record(e, typeOfLiteral(static_cast<LiteralExpr*>(e)));
-    case NodeKind::ThisExpr: return record(e, thisType ? thisType : unknown(Why::Unsupported));
+    case NodeKind::ThisExpr:
+      // A static or a friend function's body has no object: `this` there is an error ([expr.prim.this] 3), never the
+      // code generator's "a member used outside a method" or "this sizeof".
+      if (!thisType && bodyOf && (bodyOf->flags & (DF_Static | DF_Friend)) && file && !probing && !substituting)
+        impl.reportCheckerError(file, e->token, "`this` in " + std::string(symbols.name(bodyOf->name.last().symbol)) + ", a " +
+                                                    ((bodyOf->flags & DF_Friend) ? "friend" : "static member") +
+                                                    " function, which has no object: name the object, or a data member in an "
+                                                    "unevaluated operand by its class (`sizeof This::x`)");
+      return record(e, thisType ? thisType : unknown(Why::Unsupported));
     case NodeKind::HeldExpr: return record(e, static_cast<HeldExpr*>(e)->holder->ty);
     case NodeKind::CallExpr: return record(e, typeOfCall(static_cast<CallExpr*>(e)));
     case NodeKind::IndexExpr:
