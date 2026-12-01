@@ -1862,10 +1862,11 @@
     // `declare` lines), by name, and the library's own functions and variables, all the declarations of each name: what a
     // call is typed by where the code names no declaration of its file (cTypeOf, cWalkExpr).
     const std::map<std::string, FunctionDecl*>* cSystemDeclarations = nullptr;
-    // C: the typedefs and enumerations of its system headers that the library's code names, as kpp's C import declares
-    // them (`declare` lines too), by name, an enumeration's by its tag, and their enumerators, by name: what a type of
-    // such a name is where the library's files declare none of it (cNamedTypeDecl: glibc's __rlimit_resource_t is an
-    // enumeration, X11's GC a pointer and its CARD8 an unsigned char).
+    // C: the typedefs, enumerations, structs and unions of its system headers that the library's code names, as kpp's C
+    // import declares them (`declare` lines too), by name, an enumeration's by its tag, a struct's or union's by its tag as
+    // "struct TAG", and the enumerators, by name: what a type of such a name is where the library's files declare none of
+    // it (cNamedTypeDecl: glibc's __rlimit_resource_t is an enumeration, X11's GC a pointer and its CARD8 an unsigned
+    // char; cMemberOf: PulseAudio's pa_sample_spec's members).
     const std::map<std::string, Decl*>* cSystemTypes = nullptr;
     const std::map<std::string, EnumDecl*>* cSystemEnumerators = nullptr;
     const std::map<std::string, std::vector<Decl*>>* cLibraryCallees = nullptr;

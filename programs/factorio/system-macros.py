@@ -392,16 +392,19 @@ cpp_keywords = set("""alignas alignof and and_eq asm bitand bitor bool catch cha
     friend mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public reinterpret_cast
     requires static_assert static_cast template this thread_local throw true try typeid typename using virtual wchar_t
     when xor xor_eq""".split())
+cpp_type_words = {"wchar_t", "char8_t", "char16_t", "char32_t"}  # (C's typedefs, kpp's types: a member's type may be one)
 
 
 def printed_types(printed):
-    # the top-level typedefs and enumerations of clang's -ast-print, each as a `declare` line writes it, on one line and
-    # without its `;` and attributes: name -> declaration, an enumeration's tag as "enum TAG" (`typedef enum X {...} Y`
-    # under both). A typedef of a struct or union is written without its members (`typedef struct _XDisplay Display`),
-    # one of an unnamed struct or union is left out (the converter knows nothing of it, as before), and so is one of a
-    # vector or of a mode attribute's type (__m128i's `__attribute__((__vector_size__(16)))`, which is no integer), one
-    # whose declarator this does not read (a function type's: `typedef void handler(int)`) and one that declares a name
-    # kpp has as a keyword (cpp_keywords).
+    # the top-level typedefs, enumerations, structs and unions of clang's -ast-print, each as a `declare` line writes it,
+    # on one line and without its `;` and attributes: name -> declaration, an enumeration's tag as "enum TAG" (`typedef
+    # enum X {...} Y` under both), a struct's or union's as "struct TAG" (C has one namespace of their tags). A struct's
+    # or union's definition is its own (`struct X {...}`, and `typedef struct X Y` beside it for Y), one without a tag
+    # its typedef's (`typedef struct {...} Y`); one whose members name a word kpp has as a keyword is left out, a typedef
+    # of its tag kept (X11's XVisualInfo, a `typedef struct {...}` with an `int class;`, whole). Left out too: a typedef
+    # of a vector or of a mode attribute's type (__m128i's `__attribute__((__vector_size__(16)))`, which is no integer),
+    # one whose declarator this does not read (a function type's: `typedef void handler(int)`, or several: `} A, *PA;`)
+    # and one that declares a name kpp has as a keyword (cpp_keywords).
     out, lines, k = {}, printed.split("\n"), 0
     while k < len(lines):
         line, k = lines[k], k + 1
@@ -413,7 +416,7 @@ def printed_types(printed):
                 break
             head = " ".join(without_attributes(line.rstrip()[:-1]).split())
             body = " ".join(without_attributes(" ".join(lines[k:end])).split())
-            tail = " ".join(without_attributes(lines[end]).split())
+            tail = re.sub(r"\s+;$", ";", " ".join(without_attributes(lines[end]).split()))
             k = end + 1
             m = re.match(r"^(typedef )?(enum|struct|union)(?: ([A-Za-z_][A-Za-z0-9_]*))?$", head)
             name = re.match(r"^\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;$", tail)
@@ -427,8 +430,14 @@ def printed_types(printed):
                                                name.group(1) if m.group(1) else "")
                 for key in ([name.group(1)] if m.group(1) else []) + (["enum " + m.group(3)] if m.group(3) else []):
                     out[key] = text.rstrip()
-            elif m.group(1) and m.group(3):
+                continue
+            members = not (set(identifier.findall(body)) & (cpp_keywords - cpp_type_words))
+            if m.group(3) and members:
+                out["struct " + m.group(3)] = "%s %s { %s }" % (m.group(2), m.group(3), body)
+            if m.group(1) and m.group(3):
                 out[name.group(1)] = "typedef %s %s %s" % (m.group(2), m.group(3), name.group(1))
+            elif m.group(1) and members:
+                out[name.group(1)] = "typedef %s { %s } %s" % (m.group(2), body, name.group(1))
             continue
         if not line.startswith("typedef ") or not line.rstrip().endswith(";") or re.search(r"vector|__mode__|\bmode\b", line):
             continue
@@ -835,12 +844,12 @@ for name, (spelled, where, built, imported) in sorted(differing.items()):
 for name in sorted(set(accepted) - set(differing)):
     importDifferences.append("import-differences-%s.txt accepts %s, which the build and kpp's C import declare alike" % (platform_name, name))
 
-# The typedefs and enumerations of the system headers that the library's code names, but those it declares itself, and
-# those that the `declare` lines' prototypes and they themselves name, as kpp's C import reads the headers
-# (printed_types; a declaration a line, those it names before it): the converter knows a type of such a name by them where
-# the library's files declare none of it (glibc's `__rlimit_resource_t`, getrlimit's parameter, is `enum
+# The typedefs, enumerations, structs and unions of the system headers that the library's code names, but those it
+# declares itself, and those that the `declare` lines' prototypes and they themselves name, as kpp's C import reads the
+# headers (printed_types; a declaration a line, those it names before it): the converter knows a type of such a name by
+# them where the library's files declare none of it (glibc's `__rlimit_resource_t`, getrlimit's parameter, is `enum
 # __rlimit_resource` with _GNU_SOURCE, whose integer C converts where kpp asks for a cast; X11's `GC` is a `struct _XGC
-# *`, its CARD8 an unsigned char).
+# *`, its CARD8 an unsigned char; PulseAudio's pa_sample_spec has a member `pa_sample_format_t format`).
 type_texts = {}  # name -> its declarations in the headers kpp's C import reads
 for spelled in sorted(sections, key=lambda s: s[1:-1]):
     printed("#include %s\n" % spelled, "import")
@@ -879,15 +888,22 @@ def typedef_names(code):
     return out
 
 
-# (not a name the library's files declare a typedef of, which the converter reads from them: SDL_opengl.h has the
-# PFNGL...PROC typedefs of the system's GL/glext.h)
+# (not a name the library's files declare a typedef of, or define a tag of, which the converter reads from them:
+# SDL_opengl.h has the PFNGL...PROC typedefs of the system's GL/glext.h)
 library_typedefs = {n for code in codes for n in typedef_names(code)}
+library_tags = {("enum " if kind == "enum" else "struct ") + tag for code in codes
+                for kind, tag in re.findall(r"\b(enum|struct|union)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", code)}
+
+
+def tags_of(text):
+    # the tags a text names, as type_declarations keys them: "enum TAG", "struct TAG" (a union's too)
+    return {("enum " if kind == "enum" else "struct ") + tag
+            for kind, tag in re.findall(r"\b(enum|struct|union)\s+([A-Za-z_][A-Za-z0-9_]*)", text)}
 
 
 def names_of_type(text):
-    # the names of type_declarations that a declaration names, an enumeration's by its tag
-    tags = {"enum " + tag for tag in re.findall(r"\benum\s+([A-Za-z_][A-Za-z0-9_]*)", text)}
-    return sorted({n for n in identifier.findall(text) if n in type_declarations} | (tags & type_declarations.keys()))
+    # the names of type_declarations that a declaration names, an enumeration's, a struct's and a union's by its tag
+    return sorted({n for n in identifier.findall(text) if n in type_declarations} | (tags_of(text) & type_declarations.keys()))
 
 
 written_types, type_lines = set(), []
@@ -906,6 +922,7 @@ def write_type(name):
 
 
 for name in sorted({n for n in named - library_typedefs if n in type_declarations} |
+                   {t for code in codes for t in tags_of(code) - library_tags if t in type_declarations} |
                    {n for prototypes in declarations.values() for p in prototypes for n in names_of_type(p[0])}):
     write_type(name)
 

@@ -3124,6 +3124,26 @@ rules come as the libraries need them; ogg needed three:
   b_DriverData* without a cast"). The library conversions are unchanged; SDL3's changes in that line, and its code
   generation's errors stay 4: one that was behind it shows, pulseaudio's `paspec.format = format;`, an int given to the
   enumeration that a system struct's member is.
+- A C library's system headers' structs and unions (2026-12-01, 1 of SDL3's 4 code generation errors): SDL3's
+  PulseAudio driver gives an int to `paspec.format`, whose struct pa_sample_spec is PulseAudio's, its format a
+  pa_sample_format_t ("a value of type int32 does not convert to the enumeration pa_sample_format without a cast"): the
+  converter knew the typedefs and enumerations of the system headers, not the members of their structs. Now
+  system-macros.py writes a `declare` line for each struct and union of the library's system headers that its code
+  names, by its tag (`struct timeval`) or a typedef's name (`pa_sample_spec`), with its members, as kpp's C import
+  declares it (`struct X { ... }` beside `typedef struct X Y`, and `typedef struct { ... } Y` for one without a tag),
+  and for the types its members name, but not one that the library defines itself, nor one with a member of a name kpp
+  has as a keyword (X11's XVisualInfo's `int class;`), whose members the converter does not know, as before; the
+  converter keys a struct's or union's definition by "struct TAG" (C has one namespace of their tags) and finds a
+  member of a system header's struct by it (cNamedTypeDecl, cMemberOf): an integer given to a member of a system
+  enumeration type, a member given to the library's enumeration and a void* member given to an object pointer get the
+  casts, as with the library's own. Test: cppinput case `c_system_struct_members` (on Linux, with _GNU_SOURCE: an int
+  given to fcntl.h's f_owner_ex's `enum __pid_type type`, a void* of sys/uio.h's iovec and of sys/epoll.h's
+  epoll_event's union epoll_data_t, stdlib.h's div_t's rem given to the library's enumeration): the previous converter
+  refuses its struct lines, and without them its output fails kpp's check ("a value of type int32 does not convert to
+  the enumeration __pid_type without a cast"). SDL3's conversion changes in that line and in ALSA's table of
+  `enum snd_pcm_chmap_position` initialized with 0, now `(snd_pcm_chmap_position)0`, and its code generation's errors
+  went from 4 to 3, none new. The other libraries' conversions are unchanged, curl's and sdl-mixer's with their files
+  written again too (curl's has 40 struct and union definitions).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -3170,11 +3190,12 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
   build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls, as
   kpp's C import reads the headers ("A system header's function-like macros" above), and their macros of type words and
   qualifiers its code names ("A system header's macros of type words and qualifiers" above), and the declarations of
-  its system functions, typedefs and enumerations that its code names, as kpp's C import has them ("The declarations of
-  the system functions a C library calls", "A C library's system headers' typedefs and enumerations" above). An include
-  of one of its headers is imported, as C includes it: the converter imported the system headers it knew by name only,
-  and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h
-  and libgen.h; cppinput c_system_header_macros' endian.h).
+  its system functions and types (typedefs, enumerations, structs, unions) that its code names, as kpp's C import has
+  them ("The declarations of the system functions a C library calls", "A C library's system headers' typedefs and
+  enumerations", "A C library's system headers' structs and unions" above). An include of one of its headers is
+  imported, as C includes it: the converter imported the system headers it knew by name only, and removed the other
+  includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h and libgen.h; cppinput
+  c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C

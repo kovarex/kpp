@@ -785,11 +785,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
   // declarations of each (FileConverter::cLibraryCallees): what a call written out from a macro's body calls (curl's
   // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`).
-  // And the system headers' typedefs and enumerations that the library's code names, and those the functions' declarations
-  // and they themselves name (`declare` lines too), by name, an enumeration's by its tag, and their enumerators:
-  // FileConverter's cSystemTypes and cSystemEnumerators (glibc's `typedef enum __rlimit_resource __rlimit_resource_t`,
-  // X11's `typedef unsigned char CARD8`). A name that is a typedef's and another's tag is none of them (C keeps the two
-  // apart, the lookup by name cannot), but the typedef of an enumeration of its own name, `typedef enum X X`, the tag's.
+  // And the system headers' typedefs, enumerations, structs and unions that the library's code names, and those the
+  // functions' declarations and they themselves name (`declare` lines too), by name, an enumeration's by its tag, a
+  // struct's or union's by its tag as "struct TAG" (C has one namespace of their tags, apart from the typedefs'), and the
+  // enumerators, by name: FileConverter's cSystemTypes and cSystemEnumerators (glibc's `typedef enum __rlimit_resource
+  // __rlimit_resource_t`, X11's `typedef unsigned char CARD8`, PulseAudio's `struct pa_sample_spec { pa_sample_format_t
+  // format; ... }`). A name that is a typedef's and another's enumeration tag is none of them (C keeps the two apart, the
+  // lookup by name cannot), but the typedef of an enumeration of its own name, `typedef enum X X`, the tag's.
   std::map<std::string, FunctionDecl*> cSystemDeclarations;
   std::map<std::string, Decl*> cSystemTypes;
   std::map<std::string, EnumDecl*> cSystemEnumerators;
@@ -813,7 +815,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               line < system.declarations.size() ? system.declarations[line].c_str() : "", d.message);
       ++convertErrors;
     }
-    // (each line declares a function, a typedef or an enumeration of a name no other line declares)
+    // (each line declares a function, a typedef, an enumeration, a struct or a union of a name no other line declares)
     std::vector<bool> declaring(system.declarations.size());
     std::set<std::string> twice, typedefs, tags, enumeratorsTwice;
     auto lineOf = [&](const Decl* d)
@@ -833,7 +835,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
       auto* e = d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
       auto* t = d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) ? static_cast<VariableDecl*>(d) : nullptr;
-      const QualifiedName* name = f ? &f->name : e ? &e->name : t ? &t->name : nullptr;
+      auto* c = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+      const QualifiedName* name = f ? &f->name : e ? &e->name : t ? &t->name : c ? &c->name : nullptr;
       if (!name || name->parts.size() != 1 || name->last().symbol == UINT32_MAX || (f && !f->returnType))
         continue;
       std::string spelled(symbols.name(name->last().symbol));
@@ -850,6 +853,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (!cSystemEnumerators.emplace(named, e).second)
               enumeratorsTwice.insert(named);
           }
+      }
+      else if (c)
+      {
+        // (`struct X { ... }` by its tag, the structs it defines among its members too, whose tags C has at file scope;
+        // `typedef struct { ... } N`, which the parse names N, by N, as a typedef)
+        size_t line = lineOf(c);
+        if (line < system.declarations.size() && system.declarations[line].rfind("typedef ", 0) == 0)
+        {
+          typedefs.insert(spelled);
+          declare(cSystemTypes, spelled, static_cast<Decl*>(c));
+          continue;
+        }
+        auto declareTags = [&](auto& self, ClassDecl* tagged) -> void
+        {
+          if (!tagged->name.empty() && tagged->name.parts.size() == 1 && tagged->name.last().symbol != UINT32_MAX)
+            declare(cSystemTypes, "struct " + std::string(symbols.name(tagged->name.last().symbol)), static_cast<Decl*>(tagged));
+          for (Decl* member : tagged->members)
+            if (member->kind == NodeKind::ClassDecl)
+              self(self, static_cast<ClassDecl*>(member));
+        };
+        declareTags(declareTags, c);
       }
       else
       {
@@ -881,7 +905,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (size_t line = 0; line < declaring.size() && cSystemDeclarationFile.diagnostics.empty(); ++line)
       if (!declaring[line])
       {
-        fprintf(stderr, "error: %s: its declaration `%s` declares no function, typedef or enumeration of a name of its own\n",
+        fprintf(stderr, "error: %s: its declaration `%s` declares no function or type of a name of its own\n",
                 system.file.c_str(), system.declarations[line].c_str());
         ++convertErrors;
       }

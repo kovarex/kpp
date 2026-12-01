@@ -1,0 +1,22 @@
+// c_system_struct_members's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39).
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/epoll.h>
+#include <sys/uio.h>
+declare typedef struct { int quot; int rem; } div_t;
+declare typedef unsigned int __uint32_t;
+declare typedef __uint32_t uint32_t;
+declare typedef unsigned long __uint64_t;
+declare typedef __uint64_t uint64_t;
+declare union epoll_data { void *ptr; int fd; uint32_t u32; uint64_t u64; };
+declare typedef union epoll_data epoll_data_t;
+declare struct epoll_event { uint32_t events; epoll_data_t data; };
+declare typedef int __pid_t;
+declare enum __pid_type { F_OWNER_TID = 0, F_OWNER_PID, F_OWNER_PGRP, F_OWNER_GID = F_OWNER_PGRP };
+declare struct f_owner_ex { enum __pid_type type; __pid_t pid; };
+declare typedef unsigned long size_t;
+declare struct iovec { void *iov_base; size_t iov_len; };
+declare div_t div(int __numer, int __denom);
+declare int printf(const char *__format, ...);

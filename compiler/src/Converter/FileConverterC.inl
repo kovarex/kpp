@@ -2,13 +2,14 @@
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
     // The declaration a type's name names: the one the library's files have, or where they have none, a system header's
-    // typedef or enumeration of the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC), not a struct's or a union's.
+    // typedef, enumeration, struct or union of the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC, `struct
+    // timeval` by its tag, "struct timeval").
     Decl* cNamedTypeDecl(const NamedType* n) const
     {
-      if (n->resolved || !cSystemTypes || n->elaborated || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
+      if (n->resolved || !cSystemTypes || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
           n->name.parts[0].symbol == UINT32_MAX || n->name.parts[0].hasTemplateArgs)
         return n->resolved;
-      auto found = cSystemTypes->find(std::string(symbols.name(n->name.parts[0].symbol)));
+      auto found = cSystemTypes->find((n->elaborated ? "struct " : "") + std::string(symbols.name(n->name.parts[0].symbol)));
       return found != cSystemTypes->end() ? found->second : nullptr;
     }
     // The enumeration of a system header that the name of a C expression's enumerator is in, where the library's files
@@ -181,7 +182,8 @@
         return static_cast<ParamDecl*>(d)->type;
       return nullptr;
     }
-    // The member named `member` of the struct or union t (a pointer to it with ->), or null.
+    // The member named `member` of the struct or union t (a pointer to it with ->), or null: of the library's, or of a
+    // system header's (cNamedTypeDecl: PulseAudio's pa_sample_spec, whose format is a pa_sample_format_t).
     Decl* cMemberOf(Type* t, uint32_t member, bool arrow) const
     {
       t = cWithoutQualifiers(cUnaliased(t));
@@ -193,7 +195,7 @@
       }
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
-      Decl* d = static_cast<NamedType*>(t)->resolved;
+      Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
       // (a struct each driver completes: the completion this file sees, as C's file does, whichever one the parse found)
       if (const CDriverTag* tag = cDriverTagNamed(static_cast<NamedType*>(t)))
         d = tag->completion;
