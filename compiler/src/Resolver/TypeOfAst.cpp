@@ -2969,24 +2969,88 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
   }
   if (c->kind == TyKind::Class)
   {
-    // A function object: its call operators, its bases' too, by overload resolution.
-    std::vector<FunctionDecl*> candidates;
-    std::vector<const Ty*> classes{c};
-    for (size_t i = 0; i < classes.size() && i < 32; ++i)
+    // A function object: the call operators its lookup finds ([class.member.lookup]), by overload resolution. A class's own
+    // hide its bases' (beside those a using-declaration of operator() brings in, its bases'); a class with none has its
+    // bases', which two bases with different ones make an ambiguous lookup, no call. Each is read under the arguments of the
+    // instance that declares it, as a call through the bases has them (Walker::withUsingOverloads): until 2026-12-01 every
+    // one was read under the class's own, so that a base template's call operator took any argument and gave an unknown
+    // result (`template<typename T> struct Wrap : Base<T, f32>`: isInvocable<Wrap<bool>, Other> true, and isInvocableR
+    // no constant, as Unreal's TFunction<bool(float)> constructor's requires clause for a TUniqueFunction<bool(float)>), and
+    // every base's as well as the class's own were candidates.
+    std::vector<std::pair<FunctionDecl*, const Ty*>> found; // (each with the instance that declares it)
+    bool ambiguousLookup = false;
+    auto callOperators = [&](auto& self, const Ty* cls, std::vector<std::pair<FunctionDecl*, const Ty*>>& out, int depth) -> bool
     {
-      ClassDecl* def = classDefinition(classes[i]);
+      ClassDecl* def = depth < 32 ? classDefinition(cls) : nullptr;
       if (!def)
-        return std::nullopt;
+        return false;
+      bool usingBases = false;
       for (Decl* m : membersRead(def))
         if (m->kind == NodeKind::FunctionDecl)
+        {
           if (auto* fn = static_cast<FunctionDecl*>(m); !fn->name.empty() && fn->name.last().special == 2 && fn->name.last().opToken == uint32_t(P::LParen))
-            candidates.push_back(fn);
-      if (!directBases(classes[i], def, classes))
-        return std::nullopt;
-    }
-    if (candidates.empty())
+            out.push_back({fn, cls});
+        }
+        else if (m->kind == NodeKind::UsingNameDecl)
+        {
+          auto* u = static_cast<UsingNameDecl*>(m);
+          usingBases = usingBases || (!u->isEnum && u->name.parts.size() >= 2 && u->name.last().special == 2 && u->name.last().opToken == uint32_t(P::LParen));
+        }
+      if (!out.empty() && !usingBases)
+        return true;
+      std::vector<const Ty*> bases;
+      if (!directBases(cls, def, bases))
+        return false;
+      // (a base's that one of the class's own takes the place of: the same parameters and qualifiers, [namespace.udecl] 15,
+      // where neither is a template and their types name no template parameter, as Walker::withUsingOverloads hides them)
+      size_t ownCount = out.size();
+      auto hidden = [&](FunctionDecl* base)
+      {
+        const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
+        const Ty* bt = base->templateParams.empty() ? declaredTypeOf(base, nullptr, 0) : nullptr;
+        if (!bt || bt->kind != TyKind::Function || types.isDependent(bt))
+          return false;
+        for (size_t i = 0; i < ownCount; ++i)
+        {
+          FunctionDecl* own = out[i].first;
+          const Ty* ot = own->templateParams.empty() ? declaredTypeOf(own, nullptr, 0) : nullptr;
+          if (ot && (own->flags & quals) == (base->flags & quals) && own->refQualifier == base->refQualifier && ot->kind == TyKind::Function &&
+              ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()))
+            return true;
+        }
+        return false;
+      };
+      std::vector<std::pair<FunctionDecl*, const Ty*>> first;
+      for (const Ty* b : bases)
+      {
+        std::vector<std::pair<FunctionDecl*, const Ty*>> inBase;
+        if (!self(self, types.unqualified(b), inBase, depth + 1))
+          return false;
+        if (inBase.empty())
+          continue;
+        if (!usingBases && !first.empty() && inBase != first)
+          ambiguousLookup = true; // (the same ones through two bases, a virtual base's, are one lookup)
+        if (first.empty())
+          first = inBase;
+        for (const auto& candidate : inBase)
+          if (std::find(out.begin(), out.end(), candidate) == out.end() && !hidden(candidate.first))
+            out.push_back(candidate);
+      }
+      return true;
+    };
+    if (!callOperators(callOperators, c, found, 0))
+      return std::nullopt;
+    if (found.empty() || ambiguousLookup)
       return false;
-    Subst s = substFor(c);
+    std::vector<FunctionDecl*> candidates;
+    Subst s;
+    for (const auto& [fn, owner] : found)
+    {
+      candidates.push_back(fn);
+      for (const Subst::Pair& p : substFor(owner).pairs)
+        if (!s.find(p.param))
+          s.pairs.push_back(p);
+    }
     bool ambiguous = false;
     FunctionDecl* chosen = chooseAmong(candidates, args, s.pairs.empty() ? nullptr : &s, f, ambiguous);
     if (!chosen || ambiguous)

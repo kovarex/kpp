@@ -1,0 +1,170 @@
+// spec: std::isInvocable and isInvocableR of a class ask the call operators C++'s lookup finds ([class.member.lookup]), each under the arguments of the instance that declares it: a base template's (`template<typename T> struct Wrap : Caller<T, f32>`), a partial specialization's (the pieces of a function type, as a function wrapper's base), the class's own, which hide its base's unless a using-declaration brings those in, and none for two bases with call operators of their own (an ambiguous lookup); a function wrapper's constrained constructor from any callable (`requires isInvocableR<Ret, Decay<F>, Ps...>`) asked for another wrapper whose move it is a candidate for, and an if constexpr on the trait; clang and g++ print the same
+// found converting Unreal Engine's Core: TFunction's constructor from a callable (`requires (!TIsTFunction<Decay<FunctorType>>::Value && std::isInvocableR<Ret, Decay<FunctorType>, ParamTypes...>)`), asked for a TUniqueFunction<bool(float)>, whose constructor from a TFunction&& is a candidate where it is moved (FTSTicker's FElement), was "the requires clause of TFunction cannot be evaluated": the base's call operator was read under the class's arguments, its result unknown; and isInvocable took any argument (`isInvocable<Wrap<bool>, Other>` true, so that an if constexpr took the other branch, silently), and a class's own call operator did not hide its base's
+struct Other
+{
+  i32 x = 0;
+};
+
+template <typename Ret, typename P>
+struct Caller
+{
+  Ret operator()(P p) const { return this.call(p); }
+
+  Ret (*call)(P) = nullptr;
+};
+
+template <typename T>
+struct Wrap : Caller<T, f32>
+{
+};
+
+template <bool Nullable>
+struct Storage
+{
+  static constexpr bool canBeNull = Nullable;
+};
+
+template <typename S, typename F>
+struct RefBase;
+
+template <typename S, typename Ret, typename... Ps>
+struct RefBase<S, Ret(Ps...)>
+{
+  Ret operator()(Ps... ps) const { return this.call(ps...); }
+
+  Ret (*call)(Ps...) = nullptr;
+};
+
+template <typename F>
+class Fn;
+template <typename F>
+class UniqueFn;
+
+template <typename T>
+struct IsFn
+{
+  static constexpr bool value = false;
+};
+
+template <typename T>
+struct IsFn<Fn<T>>
+{
+  static constexpr bool value = true;
+};
+
+template <typename T>
+struct IsUniqueFn
+{
+  static constexpr bool value = false;
+};
+
+template <typename T>
+struct IsUniqueFn<UniqueFn<T>>
+{
+  static constexpr bool value = true;
+};
+
+template <typename Ret, typename... Ps>
+class Fn<Ret(Ps...)> final : public RefBase<Storage<false>, Ret(Ps...)>
+{
+public:
+  Fn() {}
+
+  template <typename F>
+    requires (!IsFn<std::Decay<F>>::value && std::isInvocableR<Ret, std::Decay<F>, Ps...>)
+  implicit Fn(F&&)
+  {
+    std::println("Fn from a callable");
+  }
+
+  Fn(Fn&&) = default;
+};
+
+template <typename Ret, typename... Ps>
+class UniqueFn<Ret(Ps...)> final : public RefBase<Storage<true>, Ret(Ps...)>
+{
+public:
+  UniqueFn() {}
+
+  template <typename F>
+    requires (!IsUniqueFn<std::Decay<F>>::value && !IsFn<std::Decay<F>>::value && std::isInvocableR<Ret, std::Decay<F>, Ps...>)
+  implicit UniqueFn(F&&)
+  {
+    std::println("UniqueFn from a callable");
+  }
+
+  implicit UniqueFn(Fn<Ret(Ps...)>&&) { std::println("UniqueFn from an Fn"); }
+
+  UniqueFn(UniqueFn&& other)
+  {
+    this.call = other.call;
+    std::println("UniqueFn moved");
+  }
+
+  UniqueFn(const UniqueFn&) = delete;
+};
+
+struct Ticker
+{
+  UniqueFn<bool(f32)> function;
+
+  Ticker(UniqueFn<bool(f32)>&& f) : function(std::move(f)) {}
+};
+
+struct TakesFloat
+{
+  bool operator()(f32 f) const { return f > 0; }
+};
+
+struct TakesOther
+{
+  i32 operator()(Other o) const { return o.x; }
+};
+
+struct Hides : TakesFloat
+{
+  i32 operator()(Other o) const { return o.x; }
+};
+
+struct Brings : TakesFloat
+{
+  using TakesFloat::operator();
+
+  i32 operator()(Other o) const { return o.x; }
+};
+
+struct Both : TakesFloat, TakesOther
+{
+};
+
+struct Through : Hides
+{
+};
+
+template <typename F>
+i32 kind(const F&)
+{
+  if constexpr (std::isInvocable<const F&, Other>)
+    return 1;
+  return 2;
+}
+
+bool positive(f32 f) { return f > 0; }
+
+i32 main()
+{
+  std::println(std::isInvocable<Wrap<bool>, f32>, " ", std::isInvocable<Wrap<bool>, Other>, " ", std::isInvocableR<bool, Wrap<bool>, f32>, " ",
+               std::isInvocableR<Other, Wrap<bool>, f32>);
+  std::println(std::isInvocableR<bool, UniqueFn<bool(f32)>, f32>, " ", std::isInvocable<UniqueFn<bool(f32)>, Other>, " ", std::isInvocableR<bool, Fn<bool(f32)>, f32>);
+  std::println(std::isInvocable<Hides, f32>, " ", std::isInvocable<Hides, Other>, " ", std::isInvocable<Brings, f32>, " ", std::isInvocable<Brings, Other>, " ",
+               std::isInvocable<Both, f32>, " ", std::isInvocableR<i32, Through, Other>);
+  Wrap<bool> w;
+  w.call = &positive;
+  Hides h;
+  std::println(kind(w), " ", kind(h), " ", w(2.5f) ? 7 : 0);
+  UniqueFn<bool(f32)> u;
+  u.call = &positive;
+  Ticker t(std::move(u));
+  std::println(t.function(1.5f));
+  return 0;
+}
