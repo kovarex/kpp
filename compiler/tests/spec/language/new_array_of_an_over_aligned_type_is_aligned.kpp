@@ -1,0 +1,103 @@
+// spec: new[] of a type aligned to more than malloc's 16 bytes (`struct alignas(64) Big`) gives a block of its alignment and builds every element at an address of it, a count of none and an array of arrays of it too, with a cookie of the alignment before elements that have a destructor, which delete[] destroys, the last first; an element's constructor that throws destroys those built and gives the block back; a class's own operator new[] taking std::align_val_t after the size is called with the alignment, and its operator delete[] taking it ([expr.new] 19, [expr.delete] 10, C++17); clang and g++ print the same
+// found converting Unreal Engine's Core (2026-12-01): OodleDataCompression's `new OodleScratchBuffer[n]` of an alignas(64) class with a destructor was "new[] of OodleScratchBuffer, aligned to 64 bytes (more than malloc's 16)"; and of an element without a destructor, new[] took malloc's block as it came, 16-aligned, silently (37 of 50 arrays of `Big` misplaced)
+struct alignas(64) Big
+{
+  i32 x = 1;
+};
+
+i32 made = 0;
+
+struct alignas(64) Tracked
+{
+  i32 x = 0;
+
+  Tracked() : x(++made) {}
+  ~Tracked() { std::println("~Tracked ", this.x); }
+};
+
+i32 built = 0;
+i32 destroyed = 0;
+
+struct alignas(128) Throws
+{
+  i32 t = 0;
+
+  Throws()
+  {
+    if (++built == 3)
+      throw 7;
+  }
+
+  ~Throws() { ++destroyed; }
+};
+
+struct alignas(32) Pooled
+{
+  i32 p = 5;
+
+  static void* operator new[](usize size)
+  {
+    std::println("new[] ", size);
+    return std::malloc(size);
+  }
+
+  static void* operator new[](usize size, std::align_val_t align)
+  {
+    std::println("aligned new[] ", size, " ", usize(align));
+    return std::allocateBytes(size, usize(align));
+  }
+
+  static void operator delete[](void* block)
+  {
+    std::println("delete[]");
+    std::free(block);
+  }
+
+  static void operator delete[](void* block, std::align_val_t align)
+  {
+    std::println("aligned delete[] ", usize(align));
+    std::freeBytes(block, usize(align));
+  }
+};
+
+i32 main(i32 argc, char**)
+{
+  i32 misplaced = 0;
+  std::Vector<char*> spacers;
+  std::Vector<Big*> bigs;
+  for (i32 round = 0; round < 40; ++round)
+  {
+    spacers.push_back(new char[usize(round % 5 * 16 + 8)]); // (moves malloc's next block by 16 bytes at a time)
+    Big* some = new Big[usize(argc + 2)];
+    if (u64(some) % 64 != 0 || some[2].x != 1)
+      ++misplaced;
+    bigs.push_back(some);
+  }
+  for (Big* some : bigs)
+    delete[] some;
+  for (char* spacer : spacers)
+    delete[] spacer;
+  Big* none = new Big[usize(argc - 1)];
+  auto grid = new Big[usize(argc + 1)][3];
+  std::println("misplaced ", misplaced, ", none ", u64(none) % 64, ", grid ", u64(grid) % 64, " ", grid[1][2].x);
+  delete[] none;
+  delete[] grid;
+  char* spacer = new char[24];
+  Tracked* tracked = new Tracked[usize(argc + 2)];
+  std::println("tracked ", u64(tracked) % 64, " ", tracked[0].x, " ", tracked[2].x);
+  delete[] tracked;
+  delete[] spacer;
+  try
+  {
+    Throws* throws = new Throws[usize(argc + 4)];
+    delete[] throws;
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x, ", destroyed ", destroyed);
+  }
+  Pooled* pooled = new Pooled[usize(argc + 1)];
+  std::println("pooled ", u64(pooled) % 32, " ", pooled[1].p);
+  delete[] pooled;
+  return 0;
+}

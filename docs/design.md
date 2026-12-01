@@ -1847,7 +1847,14 @@ whether or not they say so; the type checker chooses them and records them on th
 hides the global ones (`new (p) T` it does not take is an error), and `::new` and `::delete` pass
 the class's by. The library declares the global ones, `::operator new(n)`, `operator new[](n)`,
 `::operator delete(p)` (sized or not: stdlib/core/Sizes.kpp), malloc and free with BadAlloc, calling
-each other as C++'s do (new[] is new, a sized one the unsized one, delete[] delete). A program may
+each other as C++'s do (new[] is new, a sized one the unsized one, delete[] delete), and their aligned
+forms taking a std::align_val_t after the size (2026-12-01; stdlib/clib/AllocationFunctions.kpp), which
+take and give back a block of that alignment (allocateBytes, freeBytes) and call each other alike. For
+a type aligned to more than 16 bytes, new and new[] call the form taking its alignment, a class's own
+or the global one, and a placement form's too when there is one, as C++17's do ([expr.new] 19); the
+memory goes back through the forms taking it: delete through the sized one, delete[] through the sized
+one with a cookie and the unsized one without, a throwing constructor's unwinding through the unsized
+one (as clang and g++ do), a class's own the unsized one first ([expr.delete] 10). A program may
 replace any of them by defining it ([replacement.functions]): its definition is that function (the
 library's is never a candidate, nor emitted), and it may declare placement forms of its own. When a
 program declares any global allocation function, every new-expression and delete-expression without
@@ -1858,7 +1865,10 @@ allocate with malloc either way (docs/stdlib-conformance.md). Not supported yet,
 operator new that is a template. Specs: classes/class_operator_new_and_delete_are_called,
 classes/class_operator_delete_when_the_constructor_throws, classes/class_template_operator_new_and_delete,
 classes/class_operator_new_array_and_delete_array, classes/polymorphic_class_operator_delete,
-library/global_operator_new_and_delete, library/program_replaces_global_operator_new_and_delete, and the errors
+library/global_operator_new_and_delete, library/program_replaces_global_operator_new_and_delete,
+library/program_replaces_the_aligned_allocation_functions,
+library/program_allocation_functions_leave_over_aligned_blocks_to_the_aligned_ones,
+language/new_array_of_an_over_aligned_type_is_aligned, language/aligned_operator_new_with_align_val_t, and the errors
 classes/placement_new_without_the_class_operator_new, classes/delete_without_a_usual_class_operator_delete.
 
 An assignment used as an lvalue (`int& r = (a[i++] = v);`) is the place it stored to; its left
@@ -4821,7 +4831,9 @@ as the emitted code does, and never takes the erroring path.
   malloc's 16 bytes; `new` of a type aligned to more (2026-11-27, C++17's aligned allocation) takes a block of its
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
-  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error.
+  one too (2026-12-01), with a cookie of the element's alignment before elements that have a destructor, as clang's.
+  In a program with allocation functions of its own they are the global ones taking a std::align_val_t after the
+  size, the library's (allocateBytes and freeBytes) or the program's (see "Allocation functions").
   The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
   `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
   allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file

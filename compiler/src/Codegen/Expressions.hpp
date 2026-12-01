@@ -75,8 +75,10 @@
     // The call (for emitCall) that gives back the block a new-expression allocated without a class's
     // own operator new: free, or, when the program declares its own allocation functions, the global
     // operator delete (array: delete[]), the one that takes the size when size is given and there is
-    // one ([expr.delete] 10; as clang's sized deallocation).
-    std::string globalFreeCall(const std::string& block, const std::string& size, bool array, Node* at);
+    // one ([expr.delete] 10; as clang's sized deallocation). alignment: an over-aligned type's (more than
+    // 16 bytes), whose block is given back by the one taking a std::align_val_t last, with it (or, without
+    // the program's functions, as alignedFreeCall gives it back); 0 for any other.
+    std::string globalFreeCall(const std::string& block, const std::string& size, bool array, Node* at, uint64_t alignment = 0);
     void ensureMalloc();
     // An object aligned to more than malloc's 16 bytes (`struct alignas(64) Big`) is allocated on a block of its own
     // alignment (_aligned_malloc on Windows, aligned_alloc elsewhere) and given back by the matching call (_aligned_free,
@@ -84,6 +86,9 @@
     bool heapOverAligned(const Ty* t, Node* at);
     std::string alignedAllocCall(const Ty* t, Node* at);
     std::string alignedFreeCall(const std::string& block);
+    // new[]'s block of an over-aligned element type, bytes (an i64 value) aligned to align: emits the size's rounding and
+    // returns the call, as alignedAllocCall's for one object.
+    std::string alignedAllocBytesCall(const std::string& bytes, uint64_t align);
     // A new-expression that cannot have its block, as C++'s throws std::bad_alloc (or its
     // bad_array_new_length, [expr.new] 8): BadAlloc thrown (the library's throwBadAlloc), and
     // without the library the program stopped saying `stop`. Ends the current block.
@@ -102,8 +107,9 @@
     [[noreturn]] void missingOperator(Node* at, const Ty* cls, const std::string& name);
 
     // The bytes before the elements of `new T[n]`: a cookie whose last 8 hold n, when T needs
-    // destroying (as MSVC's runtime lays it out), so that delete[] destroys all n; 16 for an element
-    // aligned to 16, malloc's alignment. A type that needs no destroying has none (delete[] frees).
+    // destroying (as MSVC's runtime lays it out), so that delete[] destroys all n; the element's
+    // alignment when that is more than 8 (16, malloc's; 64 for an alignas(64) one, whose block is
+    // aligned to it), as clang's. A type that needs no destroying has none (delete[] frees).
     // sizedDelete: the class's usual operator delete[] takes the size (the type checker's
     // sizedDeallocation), which needs the count however t is destroyed (at least 8 then).
     uint64_t arrayCookie(const Ty* t, Node* at, bool sizedDelete = false);
@@ -154,8 +160,9 @@
     // `delete[] p`: with a cookie (arrayCookie), the n elements destroyed, the last first, then the
     // block freed; nothing for null. Without one, the block freed.
     // dealloc: the class's own operator delete[] the type checker chose (DeleteExpr::deallocator), in
-    // place of free, with the block's size after it when sized.
-    void arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc = nullptr, bool sized = false);
+    // place of free, with the block's size after it when sized and the element's alignment after that
+    // when aligned (DeleteExpr::alignedDeallocation).
+    void arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc = nullptr, bool sized = false, bool aligned = false);
 
     // The call (for emitCall: "void @f(ptr %b, i64 8)") of a class's own operator delete f, which
     // the type checker chose for an object of class t (DeleteExpr::deallocator, NewExpr::deallocator),

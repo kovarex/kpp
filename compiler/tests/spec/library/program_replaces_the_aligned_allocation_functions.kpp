@@ -1,0 +1,165 @@
+// spec: a program that replaces the aligned allocation functions as well (as Unreal's module boilerplate does) has its own called for a type aligned to more than 16 bytes, with the type's alignment after the size: new calls operator new(size_t, std::align_val_t) and delete the sized operator delete taking it, new[] calls operator new[](size_t, std::align_val_t) with the size the elements and a cookie of the alignment take (of arrays of them too), and delete[] the sized operator delete[] taking it when there is a cookie, the unsized one otherwise; a constructor that throws gives the block back through the unsized aligned one, a delete through a base's virtual destructor with the whole object's size and alignment, and a type of 16 bytes' alignment or less goes to the unaligned ones ([expr.new] 19, [expr.delete] 10, C++17); clang and g++ print the same
+// found converting Unreal Engine's Core (2026-12-01): `new FNamedTaskThread` of an alignas(64) class was codegen's refusal in a program with allocation functions of its own
+void* operator new(usize size)
+{
+  std::println("new ", size);
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void* operator new[](usize size)
+{
+  std::println("new[] ", size);
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p)
+{
+  std::println("delete");
+  std::free(p);
+}
+
+void operator delete[](void* p)
+{
+  std::println("delete[]");
+  std::free(p);
+}
+
+void operator delete(void* p, usize size)
+{
+  std::println("sized delete ", size);
+  std::free(p);
+}
+
+void operator delete[](void* p, usize size)
+{
+  std::println("sized delete[] ", size);
+  std::free(p);
+}
+
+void* operator new(usize size, std::align_val_t align)
+{
+  std::println("aligned new ", size, " ", usize(align));
+  return std::allocateBytes(size, usize(align));
+}
+
+void* operator new[](usize size, std::align_val_t align)
+{
+  std::println("aligned new[] ", size, " ", usize(align));
+  return std::allocateBytes(size, usize(align));
+}
+
+void operator delete(void* p, std::align_val_t align)
+{
+  std::println("aligned delete ", usize(align));
+  std::freeBytes(p, usize(align));
+}
+
+void operator delete[](void* p, std::align_val_t align)
+{
+  std::println("aligned delete[] ", usize(align));
+  std::freeBytes(p, usize(align));
+}
+
+void operator delete(void* p, usize size, std::align_val_t align)
+{
+  std::println("sized aligned delete ", size, " ", usize(align));
+  std::freeBytes(p, usize(align));
+}
+
+void operator delete[](void* p, usize size, std::align_val_t align)
+{
+  std::println("sized aligned delete[] ", size, " ", usize(align));
+  std::freeBytes(p, usize(align));
+}
+
+struct alignas(64) Big
+{
+  i32 x = 1;
+};
+
+struct alignas(64) Tracked
+{
+  i32 x = 2;
+
+  ~Tracked() { std::println("~Tracked ", this.x); }
+};
+
+i32 made = 0;
+
+struct alignas(128) Throws
+{
+  i32 t = 0;
+
+  Throws()
+  {
+    if (++made == 2)
+      throw 7;
+  }
+
+  ~Throws() { std::println("~Throws"); }
+};
+
+class Base
+{
+public:
+  virtual ~Base() {}
+
+  i32 b = 2;
+};
+
+class alignas(256) Derived : public Base
+{
+public:
+  i32 d = 3;
+};
+
+struct Small
+{
+  i32 s = 4;
+};
+
+i32 main()
+{
+  Big* big = new Big;
+  std::println(big->x, " ", u64(big) % 64);
+  delete big;
+  Big* bigs = new Big[3];
+  std::println(bigs[2].x, " ", u64(bigs) % 64);
+  delete[] bigs;
+  Tracked* tracked = new Tracked[2];
+  std::println(tracked[1].x, " ", u64(tracked) % 64);
+  delete[] tracked;
+  auto grid = new Tracked[1][2];
+  std::println(grid[0][1].x, " ", u64(grid) % 64);
+  delete[] grid;
+  try
+  {
+    Throws* first = new Throws;
+    delete first;
+    Throws* second = new Throws;
+    delete second;
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  made = 0;
+  try
+  {
+    Throws* three = new Throws[3];
+    delete[] three;
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  Base* base = new Derived;
+  std::println(u64(base) % 256);
+  delete base;
+  Small* small = new Small;
+  Small* smalls = new Small[2];
+  std::println(small->s, " ", smalls[1].s);
+  delete small;
+  delete[] smalls;
+  return 0;
+}

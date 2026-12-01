@@ -1402,12 +1402,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, e) : nullptr;
         if (global.owningClass(n->allocator) && !in)
           unsupported(e, "the operator new chosen for a class that does not declare it");
-        // (the program's global operator new(size) for an over-aligned type: C++17 would call the library's aligned
-        // operator new and the matching delete, which kpp has not built; a class's own or a placement form gives its
-        // own block, as C++'s fallback does)
-        if (!global.owningClass(n->allocator) && n->placement.empty() && heapOverAligned(t, e))
+        // (a global operator new(size) for an over-aligned type: the type checker found no aligned one, which the
+        // library declares, so only without the library; a class's own or a placement form gives its own block, as
+        // C++'s fallback does)
+        if (!global.owningClass(n->allocator) && n->placement.empty() && heapOverAligned(t, e) && !n->alignedAllocation)
           unsupported(e, "new of " + types.toString(t, &symbols) + ", aligned to " + std::to_string(alignOf(t, e)) +
-                           " bytes, in a program with its own operator new (std::align_val_t's aligned operator new)");
+                           " bytes, in a program with its own operator new and no operator new taking std::align_val_t");
         // (the aligned form: the type's alignment, a std::align_val_t, after the size)
         std::vector<std::string> leading{"i64 " + std::to_string(sizeOf(t, e))};
         if (n->alignedAllocation)
@@ -1459,7 +1459,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
                                                  n->deallocatorArgs);
         }
         else if (programAllocationFunctions())
-          allocation.freeCall = globalFreeCall(r, std::to_string(sizeOf(t, e)), false, e);
+          // (an over-aligned type's block by the aligned operator delete without the size, as clang and g++ give it
+          // back from a constructor that throws; any other's with it)
+          allocation.freeCall = heapOverAligned(t, e) ? globalFreeCall(r, "", false, e, alignOf(t, e)) : globalFreeCall(r, std::to_string(sizeOf(t, e)), false, e);
         else if (heapOverAligned(t, e))
           allocation.freeCall = alignedFreeCall(r);
         statementTemps.push_back(allocation);
@@ -1523,7 +1525,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       ensureMalloc();
       if (d->isArray)
       {
-        arrayDelete(p.text, p.ty->inner, e, d->deallocator, d->sizedDeallocation);
+        arrayDelete(p.text, p.ty->inner, e, d->deallocator, d->sizedDeallocation, d->alignedDeallocation);
         return {"", types.voidType()};
       }
       if (isClass(p.ty->inner) && (needsDestruction(p.ty->inner, e) || structFor(p.ty->inner, e).polymorphic))
@@ -1573,8 +1575,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
                                                        d->alignedDeallocation ? std::vector<std::string>{"i64 " + std::to_string(alignOf(p.ty->inner, e))}
                                                                               : std::vector<std::string>{},
                                                        e)
-                    : !programAllocationFunctions() && heapOverAligned(p.ty->inner, e) ? alignedFreeCall(block)
-                                    : globalFreeCall(block, std::to_string(sizeOf(p.ty->inner, e)), false, e),
+                    : globalFreeCall(block, std::to_string(sizeOf(p.ty->inner, e)), false, e, heapOverAligned(p.ty->inner, e) ? alignOf(p.ty->inner, e) : 0),
                  false);
         emitBranch(endL);
         startBlock(endL);
@@ -1620,7 +1621,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         blockTerminated = true;
         startBlock(objectL);
         const Ty* pointee = types.unqualified(p.ty->inner);
-        emitCall("", globalFreeCall(p.text, pointee->kind == TyKind::Void ? "" : std::to_string(sizeOf(pointee, e)), false, e), false);
+        emitCall("", globalFreeCall(p.text, pointee->kind == TyKind::Void ? "" : std::to_string(sizeOf(pointee, e)), false, e,
+                                    heapOverAligned(pointee, e) ? alignOf(pointee, e) : 0),
+                 false);
         emitBranch(endL);
         startBlock(endL);
         return {"", types.voidType()};
@@ -1744,9 +1747,8 @@ auto codegen::Emitter::deleterFor(const Ty* key, const std::string& irName, std:
   if (!f && !programAllocationFunctions() && !aligned)
     return "null";
   std::string name = "@\"delete." + irName + "\"";
-  std::string call = f         ? deallocationCall(f, sized ? std::to_string(sizeOf(key, at)) : "", owner, "%block", {}, at)
-                   : aligned ? alignedFreeCall("%block")
-                             : globalFreeCall("%block", std::to_string(sizeOf(key, at)), false, at);
+  std::string call = f ? deallocationCall(f, sized ? std::to_string(sizeOf(key, at)) : "", owner, "%block", {}, at)
+                       : globalFreeCall("%block", std::to_string(sizeOf(key, at)), false, at, heapOverAligned(key, at) ? alignOf(key, at) : 0);
   definitions += "$" + name.substr(1) + " = comdat any\ndefine linkonce_odr void " + name + "(ptr %block) comdat {\nentry:\n  call " + call + "\n  ret void\n}\n";
   return name;
 }
@@ -1808,6 +1810,27 @@ auto codegen::Emitter::alignedAllocCall(const Ty* t, Node* at) -> std::string
   return "ptr @aligned_alloc(i64 " + std::to_string(align) + ", i64 " + std::to_string(rounded) + ")";
 }
 
+auto codegen::Emitter::alignedAllocBytesCall(const std::string& bytes, uint64_t align) -> std::string
+{
+  // (at least one byte, as malloc's block for new[] of no elements: aligned_alloc of 0 may give null, which is BadAlloc)
+  std::string isEmpty = newTemp(), size = newTemp();
+  fn += "  " + isEmpty + " = icmp eq i64 " + bytes + ", 0\n";
+  fn += "  " + size + " = select i1 " + isEmpty + ", i64 1, i64 " + bytes + "\n";
+  if (sh.target.windows())
+  {
+    if (declaredNames.claim("@_aligned_malloc"))
+      decls += "declare ptr @_aligned_malloc(i64, i64)\n";
+    return "ptr @_aligned_malloc(i64 " + size + ", i64 " + std::to_string(align) + ")";
+  }
+  if (declaredNames.claim("@aligned_alloc"))
+    decls += "declare ptr @aligned_alloc(i64, i64)\n";
+  // (C11's aligned_alloc: a size its alignment divides; new[]'s byte count is below 2^63, so the rounding cannot wrap)
+  std::string up = newTemp(), rounded = newTemp();
+  fn += "  " + up + " = add i64 " + size + ", " + std::to_string(align - 1) + "\n";
+  fn += "  " + rounded + " = and i64 " + up + ", " + std::to_string(~(align - 1)) + "\n";
+  return "ptr @aligned_alloc(i64 " + std::to_string(align) + ", i64 " + rounded + ")";
+}
+
 auto codegen::Emitter::alignedFreeCall(const std::string& block) -> std::string
 {
   if (!sh.target.windows())
@@ -1820,20 +1843,23 @@ auto codegen::Emitter::alignedFreeCall(const std::string& block) -> std::string
   return "void @_aligned_free(ptr " + block + ")";
 }
 
-auto codegen::Emitter::globalFreeCall(const std::string& block, const std::string& size, bool array, Node* at) -> std::string
+auto codegen::Emitter::globalFreeCall(const std::string& block, const std::string& size, bool array, Node* at, uint64_t alignment) -> std::string
 {
   if (!programAllocationFunctions())
   {
+    if (alignment)
+      return alignedFreeCall(block);
     ensureMalloc();
     return "void @free(ptr " + block + ")";
   }
-  FunctionDecl* f = size.empty() ? nullptr : global.globalDeallocation(array, true);
+  FunctionDecl* f = size.empty() ? nullptr : global.globalDeallocation(array, true, alignment != 0);
   std::string passed = f ? size : "";
   if (!f)
-    f = global.globalDeallocation(array, false);
+    f = global.globalDeallocation(array, false, alignment != 0);
   if (!f)
-    unsupported(at, std::string("no global ") + (array ? "operator delete[]" : "operator delete") + " to give the block back with");
-  return deallocationCall(f, passed, nullptr, block, {}, at);
+    unsupported(at, std::string("no global ") + (array ? "operator delete[]" : "operator delete") + (alignment ? " taking std::align_val_t" : "") +
+                        " to give the block back with");
+  return deallocationCall(f, passed, nullptr, block, alignment ? std::vector<std::string>{"i64 " + std::to_string(alignment)} : std::vector<std::string>{}, at);
 }
 
 auto codegen::Emitter::bitfieldNamed(Expr* e) -> const BitfieldInfo*
@@ -2021,8 +2047,10 @@ auto codegen::Emitter::arrayCookie(const Ty* t, Node* at, bool sizedDelete) -> u
   while (inner->kind == TyKind::Array)
     inner = inner->inner;
   uint64_t align = isClass(inner) ? classSizeAndAlign(inner, at).second : sizeOf(inner, at);
+  // (an element aligned to more than 16 bytes: a cookie of its alignment, on a block of it, as clang's; until 2026-12-01
+  // codegen's refusal, Unreal's OodleScratchBuffer, alignas(64))
   if (align > 16)
-    unsupported(at, "new[] of " + types.toString(t, &symbols) + ", aligned to " + std::to_string(align) + " bytes (more than malloc's 16)");
+    return std::max<uint64_t>(alignOf(inner, at), 16);
   return align > 8 ? 16 : 8;
 }
 
@@ -2106,7 +2134,23 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, n) : nullptr;
     if (global.owningClass(n->allocator) && !in)
       unsupported(n, "the operator new[] chosen for a class that does not declare it");
-    block = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, n), in, "", "", n->placement, n, "", {"i64 " + total}, &placed).text;
+    // (a global operator new[](size) for an over-aligned element: the type checker found no aligned one, as for one object)
+    if (!global.owningClass(n->allocator) && n->placement.empty() && heapOverAligned(t, n) && !n->alignedAllocation)
+      unsupported(n, "new[] of " + types.toString(t, &symbols) + ", aligned to " + std::to_string(alignOf(t, n)) +
+                       " bytes, in a program with its own operator new and no operator new[] taking std::align_val_t");
+    // (the aligned form: the element's alignment, a std::align_val_t, after the size)
+    std::vector<std::string> leading{"i64 " + total};
+    if (n->alignedAllocation)
+      leading.push_back("i64 " + std::to_string(alignOf(t, n)));
+    block = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, n), in, "", "", n->placement, n, "", leading, &placed).text;
+  }
+  else if (heapOverAligned(t, n))
+  {
+    // (malloc's block is aligned to 16: until 2026-12-01 the elements of new[] of a type aligned to more, alignas(64),
+    // were built at places of the wrong alignment, silently)
+    block = newTemp();
+    emitCall(block + " = ", alignedAllocBytesCall(total, alignOf(t, n)), false);
+    checkAllocation(block, n);
   }
   else
   {
@@ -2132,9 +2176,19 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   allocation.unwindOnly = true;
   allocation.freeMemory = true;
   if (n->deallocator)
-    allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? total : "", t, block, placed, n, n->deallocatorArgs);
+  {
+    // (the alignment after the size, as for one object: a placement form's when its operator new[] took it, a usual
+    // one's when it takes it)
+    std::vector<std::string> extra = placed;
+    if (n->placement.empty() ? n->alignedDeallocation : n->alignedAllocation)
+      extra.insert(extra.begin(), "i64 " + std::to_string(alignOf(t, n)));
+    allocation.freeCall = deallocationCall(n->deallocator, n->sizedDeallocation && n->placement.empty() ? total : "", t, block, extra, n, n->deallocatorArgs);
+  }
   else if (programAllocationFunctions() && n->placement.empty())
-    allocation.freeCall = globalFreeCall(block, cookie ? total : "", true, n);
+    // (an over-aligned element's block by the aligned operator delete[] without the size, as clang and g++ give it back)
+    allocation.freeCall = heapOverAligned(t, n) ? globalFreeCall(block, "", true, n, alignOf(t, n)) : globalFreeCall(block, cookie ? total : "", true, n);
+  else if (!n->allocator && heapOverAligned(t, n))
+    allocation.freeCall = alignedFreeCall(block);
   bool released = !n->allocator || n->deallocator || n->placement.empty(); // (a placement form without its operator delete[] gives nothing back)
   if (released)
     statementTemps.push_back(allocation);
@@ -2204,12 +2258,18 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   return base;
 }
 
-auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc, bool sized) -> void
+auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc, bool sized, bool aligned) -> void
 {
   uint64_t cookie = arrayCookie(t, at, dealloc && sized);
+  // (an over-aligned element's block: given back as it was allocated, by the global operator delete[] taking its
+  // alignment or _aligned_free; the class's own takes it when aligned)
+  uint64_t overAligned = heapOverAligned(t, at) ? alignOf(t, at) : 0;
+  std::vector<std::string> alignment;
+  if (dealloc && aligned)
+    alignment.push_back("i64 " + std::to_string(alignOf(t, at)));
   if (!cookie && !dealloc && !programAllocationFunctions())
   {
-    emitCall("", "void @free(ptr " + p + ")", false); // free(null) does nothing
+    emitCall("", overAligned ? alignedFreeCall(p) : "void @free(ptr " + p + ")", false); // free(null) and _aligned_free(null) do nothing
     return;
   }
   if (!cookie)
@@ -2220,7 +2280,7 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
     fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + callL + "\n";
     blockTerminated = true;
     startBlock(callL);
-    emitCall("", dealloc ? deallocationCall(dealloc, "", t, p, {}, at) : globalFreeCall(p, "", true, at), false);
+    emitCall("", dealloc ? deallocationCall(dealloc, "", t, p, alignment, at) : globalFreeCall(p, "", true, at, overAligned), false);
     emitBranch(endL);
     startBlock(endL);
     return;
@@ -2247,7 +2307,7 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
       fn += "  " + bytes + " = mul i64 " + count + ", " + std::to_string(sizeOf(t, at)) + "\n";
       fn += "  " + size + " = add i64 " + bytes + ", " + std::to_string(cookie) + "\n";
     }
-    emitCall("", deallocationCall(dealloc, size, t, block, {}, at), false);
+    emitCall("", deallocationCall(dealloc, size, t, block, alignment, at), false);
   }
   else if (programAllocationFunctions())
   {
@@ -2255,10 +2315,10 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
     std::string bytes = newTemp(), size = newTemp();
     fn += "  " + bytes + " = mul i64 " + count + ", " + std::to_string(sizeOf(t, at)) + "\n";
     fn += "  " + size + " = add i64 " + bytes + ", " + std::to_string(cookie) + "\n";
-    emitCall("", globalFreeCall(block, size, true, at), false);
+    emitCall("", globalFreeCall(block, size, true, at, overAligned), false);
   }
   else
-    emitCall("", "void @free(ptr " + block + ")", false);
+    emitCall("", overAligned ? alignedFreeCall(block) : "void @free(ptr " + block + ")", false);
   emitBranch(endL);
   startBlock(endL);
 }

@@ -1,0 +1,92 @@
+// spec: in a program that replaces the library's unaligned allocation functions alone, a new-expression and a delete-expression of a type aligned to more than 16 bytes call the library's aligned ones, which take a block of the type's alignment and give it back as they took it, never the program's: new and delete, new[] and delete[] of elements with and without a destructor, a delete through a base's virtual destructor and a constructor that throws ([expr.new] 19, [expr.delete] 10, [new.delete.single] 11, C++17); clang and g++ print the same
+// found converting Unreal Engine's Core (2026-12-01): its placement forms make it a program with allocation functions of its own, so that TaskGraph's `new FNamedTaskThread` (alignas(64)) and `new TLocalQueue<1024, 1024>` (alignas(128)) were codegen's "new of FNamedTaskThread, aligned to 64 bytes, in a program with its own operator new (std::align_val_t's aligned operator new)", which the library did not declare; and new[] of one went to operator new[](size_t), malloc's block, 16-aligned, silently
+i32 news = 0;
+i32 deletes = 0;
+
+void* operator new(usize size)
+{
+  ++news;
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p)
+{
+  ++deletes;
+  std::free(p);
+}
+
+struct alignas(64) Big
+{
+  i32 x = 1;
+};
+
+struct alignas(64) Tracked
+{
+  i32 x = 2;
+
+  ~Tracked() { std::println("~Tracked ", this.x); }
+};
+
+class Base
+{
+public:
+  virtual ~Base() {}
+
+  i32 b = 2;
+};
+
+class alignas(128) Derived : public Base
+{
+public:
+  ~Derived() override { std::println("~Derived ", this.d); }
+
+  i32 d = 3;
+};
+
+i32 built = 0;
+
+struct alignas(32) Throws
+{
+  i32 t = 0;
+
+  Throws()
+  {
+    if (++built == 2)
+      throw 9;
+  }
+};
+
+struct Small
+{
+  i32 s = 4;
+};
+
+i32 main()
+{
+  Big* big = new Big;
+  Big* bigs = new Big[3];
+  Tracked* tracked = new Tracked[2];
+  Base* base = new Derived;
+  std::println(u64(big) % 64, " ", u64(bigs) % 64, " ", u64(tracked) % 64, " ", u64(base) % 128, ", ", big->x, " ", bigs[2].x, " ", tracked[1].x);
+  delete big;
+  delete[] bigs;
+  delete[] tracked;
+  delete base;
+  try
+  {
+    Throws* first = new Throws;
+    delete first;
+    Throws* second = new Throws;
+    delete second;
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  std::println(news, " ", deletes);
+  Small* small = new Small;
+  std::println(small->s);
+  delete small;
+  std::println(news, " ", deletes);
+  return 0;
+}

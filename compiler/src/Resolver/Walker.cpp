@@ -5006,9 +5006,9 @@ auto GlobalScope::Impl::Walker::usualDeallocation(const Ty* t, uint32_t token, b
   }
   else
     candidates.push_back(static_cast<FunctionDecl*>(r.decl));
-  // An object aligned to more than 16 bytes: the forms taking std::align_val_t last, `(void*, align_val_t)` before
-  // `(void*, size_t, align_val_t)`, when the class declares one ([expr.delete] 10); else the others
-  const Ty* alignTy = aligned && !array && newExtended(t) ? alignValType() : nullptr;
+  // An object aligned to more than 16 bytes, or an array of them: the forms taking std::align_val_t last, `(void*,
+  // align_val_t)` before `(void*, size_t, align_val_t)`, when the class declares one ([expr.delete] 10); else the others
+  const Ty* alignTy = aligned && newExtended(t) ? alignValType() : nullptr;
   auto paramIs = [&](FunctionDecl* f, size_t i, const Ty* want)
   {
     const Ty* p = impl.declaredTypeOf(f->params[i], &r.subst, 0);
@@ -5073,8 +5073,9 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
     argTypes.push_back(a);
   bool ambiguous = false;
   FunctionDecl* f = nullptr;
-  // A type aligned to more than 16 bytes: the form with its alignment after the size first ([expr.new] 19, C++17)
-  if (const Ty* alignTy = !array && newExtended(t) ? alignValType() : nullptr)
+  // A type aligned to more than 16 bytes, an array's element type too: the form with its alignment after the size first
+  // ([expr.new] 19, C++17)
+  if (const Ty* alignTy = newExtended(t) ? alignValType() : nullptr)
   {
     std::vector<const Ty*> alignedTypes = argTypes;
     alignedTypes.insert(alignedTypes.begin() + 1, alignTy);
@@ -5158,9 +5159,13 @@ auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, 
   bool ambiguous = false;
   FunctionDecl* f = nullptr;
   std::vector<const Ty*> chosenFor = argTypes; // (the argument types f was chosen for: the aligned form's with the alignment)
-  // (a placement form aligned to more than 16 bytes: the program's with its alignment after the size first, Unreal's
-  // `operator new(size_t, std::align_val_t, FMemStackBase&, int32)`; the usual aligned one is not built, codegen's refusal)
-  if (const Ty* alignTy = !array && !n->placement.empty() && newExtended(t) ? alignValType() : nullptr)
+  // A type aligned to more than 16 bytes, an array's element type too: the form with its alignment, a std::align_val_t,
+  // after the size first ([expr.new] 19, C++17), the library's `operator new(size_t, std::align_val_t)` or the program's
+  // own, and a placement form's (Unreal's `operator new(size_t, std::align_val_t, FMemStackBase&, int32)`). Until
+  // 2026-12-01 only a placement form's: `new T` of such a type in a program with allocation functions of its own was
+  // codegen's refusal (Unreal's FNamedTaskThread, alignas(64)), and new[] of one operator new[](size_t)'s block, 16-aligned,
+  // silently.
+  if (const Ty* alignTy = newExtended(t) ? alignValType() : nullptr)
   {
     std::vector<const Ty*> alignedTypes = argTypes;
     alignedTypes.insert(alignedTypes.begin() + 1, alignTy);

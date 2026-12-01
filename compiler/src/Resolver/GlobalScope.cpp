@@ -1368,7 +1368,7 @@ Decl* GlobalScope::owningClass(Decl* d) { return impl->owningClassOf(d); }
 bool GlobalScope::programAllocationFunctions() { return impl->programAllocationFunctions(); }
 std::optional<ConstValue> GlobalScope::argumentObject(const Ty* t) { return impl->argumentObject(t); }
 bool GlobalScope::replacedAllocation(const FunctionDecl* f) { return impl->replacedAllocation(f); }
-FunctionDecl* GlobalScope::globalDeallocation(bool array, bool sized) { return impl->globalDeallocation(array, sized); }
+FunctionDecl* GlobalScope::globalDeallocation(bool array, bool sized, bool aligned) { return impl->globalDeallocation(array, sized, aligned); }
 
 TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArgs)
 {

@@ -12,3 +12,14 @@ void operator delete(void* block) { std::free(block); }
 void operator delete[](void* block) { operator delete(block); }
 void operator delete(void* block, usize) { operator delete(block); }
 void operator delete[](void* block, usize) { operator delete[](block); }
+
+// The aligned forms (C++17), which a new-expression of a type aligned to more than malloc's 16 bytes calls with the type's
+// alignment (new[] with the element's), and a delete-expression of one, when the program declares allocation functions
+// of its own: a block of that alignment, given back as it was taken (allocateBytes and freeBytes; on Windows
+// _aligned_malloc's by _aligned_free). They call each other as the others do, never the unaligned ones.
+void* operator new(usize bytes, std::align_val_t alignment) { return std::allocateBytes(bytes, usize(alignment)); }
+void* operator new[](usize bytes, std::align_val_t alignment) { return operator new(bytes, alignment); }
+void operator delete(void* block, std::align_val_t alignment) { std::freeBytes(block, usize(alignment)); }
+void operator delete[](void* block, std::align_val_t alignment) { operator delete(block, alignment); }
+void operator delete(void* block, usize, std::align_val_t alignment) { operator delete(block, alignment); }
+void operator delete[](void* block, usize, std::align_val_t alignment) { operator delete[](block, alignment); }

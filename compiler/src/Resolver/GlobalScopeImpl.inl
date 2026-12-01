@@ -690,7 +690,7 @@
     return false;
   }
 
-  FunctionDecl* globalDeallocation(bool array, bool sized)
+  FunctionDecl* globalDeallocation(bool array, bool sized, bool aligned)
   {
     Lookup l;
     if (!lookupInScope(&root, array ? symOperatorDeleteArray : symOperatorDelete, l, 0))
@@ -703,16 +703,25 @@
       all.push_back(l.decl);
     // A usual one: `operator delete(void*)`, or `operator delete(void*, size_t)` when sized, never a placement form of two
     // parameters (until 2026-11-29 the first of those was called with the size: Unreal's `operator delete(void*, const
-    // FSparseArrayAllocationInfo&)`; library/usual_operator_delete_is_never_a_placement_form)
+    // FSparseArrayAllocationInfo&)`; library/usual_operator_delete_is_never_a_placement_form); for an over-aligned type's
+    // block, aligned, the ones taking a std::align_val_t last, `(void*, align_val_t)` and `(void*, size_t, align_val_t)`
+    Decl* alignDecl = aligned ? libraryDecl("align_val_t", NodeKind::EnumDecl) : nullptr;
+    const Ty* alignTy = alignDecl ? selfType(alignDecl) : nullptr;
+    if (aligned && !alignTy)
+      return nullptr;
+    auto paramIs = [&](FunctionDecl* f, size_t i, const Ty* want)
+    {
+      const Ty* p = declaredTypeOf(f->params[i], nullptr, 0);
+      return p && types.unqualified(types.stripRef(p)) == want;
+    };
     for (Decl* d : all)
     {
       if (!d || d->kind != NodeKind::FunctionDecl || replacedAllocation(static_cast<FunctionDecl*>(d)))
         continue;
       auto* f = static_cast<FunctionDecl*>(d);
-      if (f->params.size() != (sized ? 2u : 1u) || !f->templateParams.empty())
+      if (f->params.size() != 1u + (sized ? 1u : 0u) + (aligned ? 1u : 0u) || !f->templateParams.empty())
         continue;
-      const Ty* second = sized ? declaredTypeOf(f->params[1], nullptr, 0) : nullptr;
-      if (!sized || (second && types.unqualified(types.stripRef(second)) == types.sizeType()))
+      if ((!sized || paramIs(f, 1, types.sizeType())) && (!aligned || paramIs(f, f->params.size() - 1, alignTy)))
         return f;
     }
     return nullptr;
