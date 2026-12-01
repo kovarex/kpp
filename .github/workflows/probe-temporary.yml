@@ -1,0 +1,74 @@
+# Temporary, for one diagnostic run and reverted before review (2026-12-01): what the windows-2022 runner's
+# DeleteFileW and RemoveDirectoryW leave behind while another handle is open, and how often the steps of
+# library/filesystem_times_links_and_recursion fail there (its last remove_all said "The directory is not empty"
+# in CI). kpp is the latest release's; the probe is .github/probe-temporary/probe.kpp.
+name: probe-temporary
+
+on:
+  push:
+    branches: [claude/project-thread-q3p76l]
+    paths: ['.github/probe-temporary/**', '.github/workflows/probe-temporary.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: kpp from the latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo kovarex/kpp --pattern 'kpp-*.zip' --dir "$env:RUNNER_TEMP\zip"
+          Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP\zip\*.zip").FullName "$env:RUNNER_TEMP\kpp"
+          Get-ChildItem "$env:RUNNER_TEMP\kpp"
+      - name: the system and its antivirus
+        shell: pwsh
+        run: |
+          [Environment]::OSVersion.VersionString
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+          Get-MpComputerStatus | Format-List AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AMProductVersion
+          Get-MpPreference | Format-List DisableRealtimeMonitoring, ExclusionPath, ExclusionProcess
+          Get-Process | Where-Object { $_.ProcessName -match 'MsMpEng|MsSense|SearchIndexer|SenseNdr|elastic|crowd|falcon' } | Format-Table ProcessName, Id
+          fsutil fsinfo volumeinfo C:
+          fsutil fsinfo volumeinfo D:
+          "workspace $env:GITHUB_WORKSPACE, TEMP $env:TEMP"
+      - name: the probe, alone, in the workspace (as the spec's programs' TEMP is)
+        shell: pwsh
+        run: |
+          $kpp = (Get-ChildItem -Recurse -Filter kpp.exe "$env:RUNNER_TEMP\kpp" | Select-Object -First 1).FullName
+          & $kpp --version
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\compiler\build\probe\tmp" | Out-Null
+          & $kpp --exe "$env:GITHUB_WORKSPACE\compiler\build\probe\probe.exe" .github\probe-temporary\probe.kpp
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:TEMP = $env:TMP = "$env:GITHUB_WORKSPACE\compiler\build\probe\tmp"
+          & "$env:GITHUB_WORKSPACE\compiler\build\probe\probe.exe"
+          "exit $LASTEXITCODE"
+      - name: the probe, alone, in the system's TEMP
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\compiler\build\probe\probe.exe"
+          "exit $LASTEXITCODE"
+      - name: the probe, 8 at once in the workspace
+        shell: pwsh
+        run: |
+          $exe = "$env:GITHUB_WORKSPACE\compiler\build\probe\probe.exe"
+          $jobs = foreach ($i in 1..8)
+          {
+            $dir = "$env:GITHUB_WORKSPACE\compiler\build\probe-$i\tmp"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Start-Job -ArgumentList $exe, $dir -ScriptBlock {
+              param($exe, $temp)
+              $env:TEMP = $temp
+              $env:TMP = $temp
+              & $exe 2>&1
+              "exit $LASTEXITCODE"
+            }
+          }
+          $jobs | Wait-Job | Out-Null
+          $i = 0
+          foreach ($job in $jobs) { $i++; "--- probe $i"; Receive-Job $job }
