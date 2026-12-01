@@ -371,6 +371,12 @@ builds win less unless machine code is cached per function.
   anonymous struct/union members, `typedef struct { ... } Name;`, `(void)` parameter lists,
   MSVC's `__intN`, calling conventions and `__declspec`. Imported declarations never appear in
   parse statistics or diagnostics unless `--errors` is given.
+- A C header's name that is a C++ keyword, or kpp's `when` (Xlib's Visual and XVisualInfo `int class;`, its
+  XColormapEvent's `int new;`, libdrm's drm_buf_map's `void *virtual;`), is imported as the name with a `_` after
+  it, the converter's spelling of a C file's names (trio's `class_`, curl's `new_`), so that converted and written
+  code read `vinfo->class_`. Until 2026-12-01 the keyword ended the member's declaration, and the import could not
+  read the struct (spec interop/c_names_that_are_cpp_keywords; SDL3's X11 driver). A function or a variable of such
+  a name would link by the new name too: no import has one.
 - MS C's anonymous member of a named struct type (`MONITORINFO;` inside winuser.h's
   MONITORINFOEXW, whose C++ version derives from it): as a struct's first data member it becomes a
   base at offset 0, as C++ has it, so the layout is C's and its members are the struct's; anywhere

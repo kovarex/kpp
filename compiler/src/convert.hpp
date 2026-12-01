@@ -31,6 +31,10 @@ struct ConvertInput
 // macro whose body is one keyword) is that keyword, which the converter writes in its place.
 void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
                       const std::map<std::string, std::string>* keywordMacros = nullptr);
+// The C import's (C headers' declarations, `extern "C" import`): such a name is a name with a `_` after it, the
+// converter's spelling of a C file's, so that Xlib's `int class;` in Visual is `visual->class_` in kpp, converted or
+// written.
+void cImportKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols);
 
 // A use of one of statementMacros (a C macro whose body is statements) where a statement stands, in a function's body,
 // without a `;` after it: a `;` of no length after it, for the parse, which reads the use as a statement of its own (SDL_gpu.c's

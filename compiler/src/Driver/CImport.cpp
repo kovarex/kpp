@@ -1494,6 +1494,11 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   source.text.reserve(source.text.size() + 1);
   files.push_back(std::move(source));
   lexed.push_back(lexInChunks(files.back().text, symbols, options.threads));
+  // A C name that is a C++ keyword (Xlib's `int class;` in Visual and XVisualInfo, its XColormapEvent's `int new;`,
+  // libdrm's drm_buf_map's `void *virtual;`) is the name with a `_` after it, as the conversion writes a C file's
+  // (`vinfo->class_`): the keyword ended the declaration, and the import could not read the struct (cImportKeywordsAsNames).
+  // A function or a variable of such a name would link by that name too: no import has one.
+  cImportKeywordsAsNames(lexed.back().tokens, files.back().text, symbols);
   parsed.push_back(std::make_unique<ParsedFile>());
   parsed.back()->path = files.back().path.string();
   parsed.back()->index = uint32_t(parsed.size() - 1);

@@ -185,11 +185,10 @@ namespace
   }
 }
 
-void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
-                      const std::map<std::string, std::string>* keywordMacros)
+// C++'s keywords that C does not have, and kpp's `when` (design.md 19). C's own (and those it has as macros of its
+// headers: bool, true, false, alignas, static_assert, thread_local, wchar_t) stay keywords.
+static bool cppOnlyKeyword(Kw keyword)
 {
-  // C++'s keywords that C does not have. C's own (and those it has as macros of its headers:
-  // bool, true, false, alignas, static_assert, thread_local, wchar_t) stay keywords.
   static const Kw cppOnly[] = {Kw::and_, Kw::and_eq_, Kw::bitand_, Kw::bitor_, Kw::catch_, Kw::char8_t_, Kw::class_, Kw::compl_,
                                Kw::concept_, Kw::consteval_, Kw::constexpr_, Kw::constinit_, Kw::const_cast_, Kw::co_await_,
                                Kw::co_return_, Kw::co_yield_, Kw::decltype_, Kw::delete_, Kw::dynamic_cast_, Kw::explicit_,
@@ -197,9 +196,25 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
                                Kw::not_eq_, Kw::operator_, Kw::or_, Kw::or_eq_, Kw::private_, Kw::protected_, Kw::public_,
                                Kw::reinterpret_cast_, Kw::requires_, Kw::static_cast_, Kw::template_, Kw::this_, Kw::throw_,
                                Kw::try_, Kw::typeid_, Kw::typename_, Kw::using_, Kw::virtual_, Kw::xor_, Kw::xor_eq_,
-                               Kw::when_}; // (kpp's: design.md 19)
+                               Kw::when_};
+  return std::find(std::begin(cppOnly), std::end(cppOnly), keyword) != std::end(cppOnly);
+}
+
+void cImportKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols)
+{
   for (Token& t : tokens)
-    if (t.getKind() == TokenKind::Keyword && std::find(std::begin(cppOnly), std::end(cppOnly), Kw(t.id)) != std::end(cppOnly))
+    if (t.getKind() == TokenKind::Keyword && cppOnlyKeyword(Kw(t.id)))
+    {
+      t.kind = uint32_t(TokenKind::Identifier);
+      t.id = symbols.intern(std::string(text.substr(t.offset, t.length)) + "_");
+    }
+}
+
+void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
+                      const std::map<std::string, std::string>* keywordMacros)
+{
+  for (Token& t : tokens)
+    if (t.getKind() == TokenKind::Keyword && cppOnlyKeyword(Kw(t.id)))
     {
       t.kind = uint32_t(TokenKind::Identifier);
       t.id = symbols.intern(text.substr(t.offset, t.length));

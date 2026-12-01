@@ -2814,6 +2814,14 @@ rules come as the libraries need them; ogg needed three:
   renderers' declare SHADER_NONE as OpenGL's does, Vulkan's does not. A file that reads one name of two is an error, as
   C's is. Cppinput case `c_enumerators_of_two_headers`. The library conversions are unchanged; SDL3's kpp check went
   from 1,181 errors to 1,178, none new, and 14 after the unused pass (from 17).
+- C headers' names that are C++ keywords (2026-12-01, 4 of SDL3's kpp check's errors): Xlib's Visual and
+  XVisualInfo name their visual's class `int class;` (`c_class` for a C++ compiler), which SDL3's X11 driver reads,
+  `vinfo->class == DirectColor`, converted `vinfo->class_` as every C name that is a C++ keyword is; kpp's C import
+  read the keyword as the end of the member's declaration and could not read the structs: "XVisualInfo has no member
+  'class_'". The import names such a name as the conversion does, with a `_` after it (cImportKeywordsAsNames, the
+  converter's list of C++'s keywords that C has not), which also gives Xlib's `int new;` (XColormapEvent) and
+  libdrm's `void *virtual;` (design.md 5, spec interop/c_names_that_are_cpp_keywords). The library conversions are
+  unchanged; SDL3's kpp check went from 1,178 errors to 1,174, none new, and 10 after the unused pass (from 14).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
