@@ -6414,6 +6414,25 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
                                 : "no constructor of " + types.toString(c, &symbols) + " takes (" + list + ")" + memberwise);
 }
 
+// A cast to a class, `static_cast<Number>(1)`, `(Number)2`: its result is direct-initialized from the operand ([expr.static.cast] 4,
+// [expr.cast] 4), as `Number(1)` is built, so its construction is checked as that one's, and in a requirement (while probing or
+// substituting) it is formed only where the class is constructible from the operand, as `Number(t)` is (isConstructible). Until
+// 2026-12-01 neither: one that two constructors take equally well ran the first of them, silently, and
+// `requires(T t) { static_cast<Number>(t); }` held for any T, a const char* too.
+auto GlobalScope::Impl::Walker::castConstructs(const Ty* t, Expr* operand, uint32_t token) -> bool
+{
+  if (!t || !operand || t->isReference() || types.unqualified(t)->kind != TyKind::Class || types.isDependent(t))
+    return true;
+  Span<Expr*> args{&operand, 1};
+  if (probing || substituting)
+    if (std::vector<const Ty*> argTypes = argTypesOf(args);
+        argTypes.size() == 1 && argTypes[0] && argTypes[0]->isKnown() && !types.isDependent(argTypes[0]) &&
+        impl.traitValue("isConstructible", {t, argTypes[0]}) == false)
+      return false;
+  checkConstruction(t, args, token);
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::checkCopiedFromVolatile(const Ty* from, const Ty* to, uint32_t token) -> void
 {
   const Ty* source = types.stripRef(from);
@@ -9270,20 +9289,26 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     checkImmediate(f, c->token, [&] { return impl.constValue(c, ctx(), 0); });
     packText(c->args, f, c->token);
   }
-  else if (d && t && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType && (probing || substituting) &&
+  else if (d && t && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
            types.unqualified(t)->kind == TyKind::Class && !types.isDependent(t))
   {
     // `T(...)` of a type parameter while probing or substituting: as a class named so (below), its constructors must take
     // the arguments (`decltype(T(), 1)` of a class with only a `Needs(int)` held until 2026-11-10).
-    std::vector<const Ty*> traitArgs{t};
-    bool known = true;
-    for (const Ty* a : argTypesOf(c->args))
+    if (probing || substituting)
     {
-      known = known && a && a->isKnown() && !types.isDependent(a);
-      traitArgs.push_back(a);
+      std::vector<const Ty*> traitArgs{t};
+      bool known = true;
+      for (const Ty* a : argTypesOf(c->args))
+      {
+        known = known && a && a->isKnown() && !types.isDependent(a);
+        traitArgs.push_back(a);
+      }
+      if (known && impl.traitValue("isConstructible", traitArgs) == false)
+        return unknown(Why::Overload);
     }
-    if (known && impl.traitValue("isConstructible", traitArgs) == false)
-      return unknown(Why::Overload);
+    // And in an instance, its construction is checked as a class's named so is (`T(x)` of T = Number beside implicit
+    // Number(i64) and Number(f64) ran Number(i64) until 2026-12-01, silently, where C++ finds it ambiguous).
+    checkConstruction(t, c->args, c->token);
   }
   else if (d && t && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
   {
@@ -15226,6 +15251,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // type ([over.over] 1, an explicit conversion), as an initializer's does; it took the first one
       bindTemplateAddresses(c->operand, t);
       operand = c->operand && c->operand->ty ? c->operand->ty : operand;
+      if (!castConstructs(t, c->operand, c->token)) // `(Number)2`
+        return unknown(Why::Overload);
       return record(e, formedOnly(probedCast(t, operand), c->operand));
     }
     case NodeKind::NamedCastExpr:
@@ -15241,6 +15268,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         bindTemplateAddresses(c->operand, t); // (`static_cast<long long (*)(long long)>(twice)`: as the C-style cast above)
         operand = c->operand && c->operand->ty ? c->operand->ty : operand;
+        if (!castConstructs(t, c->operand, c->token)) // `static_cast<Number>(1)`
+          return unknown(Why::Overload);
       }
       checkCastConst(c, operand, t); // `static_cast<S&&>(s)` of a const s
       return record(e, formedOnly(c->castKind == Kw::static_cast_ ? probedCast(t, operand) : t, c->operand));

@@ -1,0 +1,48 @@
+// spec: a cast to a class that two of its constructors take equally well is an error, as a construction in parentheses is and as C++ has it ([expr.static.cast] 4, [expr.cast] 4, [expr.type.conv] 2: the result is direct-initialized from the operand; [over.match.ctor], [over.match.best] 2): beside implicit Number(i64) and Number(f64), `static_cast<Number>(1)` and `(Number)2`, beside Exact(i64) and Exact(f64), not implicit, which a cast takes as well, `static_cast<Exact>(3)` and `(Exact)4`, and in an instance with T = Number a type parameter's `T(x)` and `static_cast<T>(x)` of an i32 x; a value that one of them takes better is no ambiguity (`static_cast<Number>(i64(7))`, `(Number)8.0`, `static_cast<Exact>(i64(9))`)
+// found making traits answer false for an ambiguous conversion (2026-12-01): kpp ran the first constructor, Number(i64) and Exact(i64), for each, silently, where clang says "ambiguous conversion for static_cast from 'int' to 'Number'" (and "for C-style cast", "for functional-style cast") and g++ "call of overloaded 'Number(int)' is ambiguous"
+// error: cast_ambiguous_is_error.kpp:38: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: cast_ambiguous_is_error.kpp:39: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well
+// error: cast_ambiguous_is_error.kpp:40: error: the construction of Exact from (int32) is ambiguous: more than one constructor takes it as well
+// error: cast_ambiguous_is_error.kpp:41: error: the construction of Exact from (int32) is ambiguous: more than one constructor takes it as well
+// error: cast_ambiguous_is_error.kpp:31: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: cast_ambiguous_is_error.kpp:34: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: cast_ambiguous_is_error.kpp:44:
+// no-warning: cast_ambiguous_is_error.kpp:45:
+// no-warning: cast_ambiguous_is_error.kpp:46:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+class Exact
+{
+public:
+  Exact(i64) : kind(1) {}
+  Exact(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+T value(i32 x) { return T(x); }
+
+template<typename T>
+T cast(i32 x) { return static_cast<T>(x); }
+
+int main()
+{
+  Number a = static_cast<Number>(1);
+  Number b = (Number)2;
+  Exact c = static_cast<Exact>(3);
+  Exact d = (Exact)4;
+  Number e = value<Number>(5);
+  Number f = cast<Number>(6);
+  Number g = static_cast<Number>(i64(7));
+  Number h = (Number)8.0;
+  Exact i = static_cast<Exact>(i64(9));
+  return a.kind + b.kind + c.kind + d.kind + e.kind + f.kind + g.kind + h.kind + i.kind;
+}

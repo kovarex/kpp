@@ -1,0 +1,30 @@
+// spec: a requirement that casts to a class is met only where a constructor of the class takes the operand, and takes it unambiguously, as one that builds the class in parentheses is and as C++ has it ([expr.prim.req] 5, [expr.static.cast] 4, [expr.cast] 4: the cast direct-initializes its result): beside implicit Number(i64) and Number(f64), `static_cast<Number>(t)` and `(Number)t` of an i64 or f64 t are met, of an i32 t (two constructors take it equally well) or a const char* t (none takes it) unmet, as `Number(t)` is, and so is a type parameter's `static_cast<T>(u)` of T = Number and an i32 u: `false true false false true false`, `false true false false true`, as clang and g++ print
+// found checking casts that two constructors take equally well (2026-12-01): kpp printed true for each cast (`true true true true true true`), a cast's requirement asking nothing of the class's constructors
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+bool casts() { return requires(T t) { static_cast<Number>(t); }; }
+
+template<typename T>
+bool cCasts() { return requires(T t) { (Number)t; }; }
+
+template<typename T>
+bool builds() { return requires(T t) { Number(t); }; }
+
+template<typename T, typename U>
+bool castsTo() { return requires(U u) { static_cast<T>(u); }; }
+
+int main()
+{
+  std::println(casts<i32>(), " ", casts<i64>(), " ", casts<const char*>(), " ", cCasts<i32>(), " ", cCasts<f64>(), " ",
+               cCasts<const char*>());
+  std::println(builds<i32>(), " ", builds<i64>(), " ", builds<const char*>(), " ", castsTo<Number, i32>(), " ", castsTo<Number, f32>());
+  return 0;
+}

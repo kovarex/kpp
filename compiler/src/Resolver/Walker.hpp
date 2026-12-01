@@ -836,12 +836,15 @@
     // ambiguousOnly: an ambiguous conversion alone is the error (the chosen function's argument, which an
     // ambiguous conversion kept viable, C++ [over.best.ics] 10).
     void checkClassToScalar(const Ty* from, const Ty* to, uint32_t token, bool ambiguousOnly = false, const Expr* source = nullptr);
-    // A construction of class t from args (a call of the class, a functional cast, `new T(args)`, a
-    // variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
-    // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). Only in code
-    // walked where it is written (not a template's instance), and not from a class with a conversion
-    // operator (which may make the T the copy constructor takes): codegen still reports those.
+    // A construction of class t from args (a call of the class or of a type parameter, a functional cast, a cast,
+    // `new T(args)`, a variable's direct initialization) that no constructor takes, or takes ambiguously: an error, by
+    // the rule codegen and the interpreter follow (chooseConstructor; design.md 24). In a template's instance too, as
+    // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
+    // takes): codegen still reports those.
     void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token);
+    // `static_cast<Number>(1)`, `(Number)2`: a cast to a class is its construction from the operand (checkConstruction); in
+    // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
+    bool castConstructs(const Ty* t, Expr* operand, uint32_t token);
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
