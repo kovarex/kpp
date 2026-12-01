@@ -2775,6 +2775,20 @@ rules come as the libraries need them; ogg needed three:
   the definition keeps C's linkage (a header's extern declaration names it). Cppinput case `c_variables_of_a_file_type`.
   The library conversions are byte-identical; SDL3's kpp check went from 1,189 errors to 1,187, none new, and 23 after
   the unused pass (from 25).
+- Statics that a macro's use at file scope declares (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's Vulkan
+  renderer and GPU driver each declare the loader's function pointers with `#define VULKAN_GLOBAL_FUNCTION(name) static
+  PFN_##name name = NULL;`, used in a list of uses (VULKAN_FUNCTIONS()) or an included one, and the uses were written
+  out with their `static`, which kpp reads as the program's name: "'vkCreateInstance' is declared here and at ...". In
+  a file whose statics are its own, a `static` beginning a declaration of such an expansion is written `private`, as
+  one the parse reads is (cPrivateStatics); a header's stays, and so does one inside a function the expansion defines.
+  The declaration after such a use without a `;` began at the use, which the parse read as a macro before its type, so
+  that its `static` stayed and a global's `extern "C"` was not written (sdl-mixer's SetTrackOutputStreamFormat after
+  its CHECKTAGPLUSPARAM uses, zstd's HUF_decompress1X1_usingDTable after HUF_DGEN): a use in capitals of a
+  function-like macro whose body ends a statement or declaration (CMacros::functionStatement) is a declaration of its
+  own there, as a statement macro's use is in a function (cStatementMacroEnds). Cppinput case
+  `c_file_scope_macro_statics`. Of the library conversions only sdl-mixer's SDL_mixer.c and zstd's huf_decompress.c
+  change, as described (zstd's kpp check is unchanged); SDL3's kpp check went from 1,187 errors to 1,184, none new,
+  and 20 after the unused pass (from 23).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

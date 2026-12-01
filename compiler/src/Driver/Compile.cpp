@@ -1025,7 +1025,7 @@ int compile(int argc, char** argv)
                          configuration ? &configuration->cKeywordMacros() : nullptr);
         if (configuration)
           cStatementMacroEnds(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text,
-                              configuration->cStatementMacros());
+                              configuration->cStatementMacros(), configuration->cFunctionStatementMacros());
       }
       stats[i].bytes = files[i].text.size();
       stats[i].tokens = results[i].tokens.size();

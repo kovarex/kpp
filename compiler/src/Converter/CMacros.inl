@@ -302,6 +302,96 @@ namespace
             more = true;
         }
       }
+      // Function-like ones whose body ends a statement or declaration, the uses of others of them in it each a `;`
+      // (CMacros::functionStatement): it ends in a `;` outside brackets, or in a block's `}` (after a `)`, `else`, `do` or
+      // another statement, not a struct's or an initializer's, as BSD's `LIST_HEAD(name, type) head;` writes one). Each
+      // definition of the name is such a body or nothing.
+      auto endsStatement = [&](const std::string& body)
+      {
+        std::string ended;
+        for (size_t k = 0; k < body.size();)
+        {
+          if (body[k] == '"' || (body[k] == '\'' && !isDigitSeparator(body, k)))
+          {
+            size_t end = literalEnd(body, k);
+            ended.append(body, k, end - k);
+            k = end;
+            continue;
+          }
+          if (!isIdentChar(body[k]))
+          {
+            ended += body[k++];
+            continue;
+          }
+          size_t end = k;
+          while (end < body.size() && isIdentChar(body[end]))
+            ++end;
+          size_t open = body.find_first_not_of(" \t", end), close = std::string::npos;
+          bool use = out.functionStatement.count(body.substr(k, end - k)) && open != std::string::npos && body[open] == '(';
+          for (size_t at = open, depth = 0; use && at < body.size() && close == std::string::npos; ++at)
+            if (body[at] == '"' || (body[at] == '\'' && !isDigitSeparator(body, at)))
+              at = literalEnd(body, at) - 1;
+            else if (body[at] == '(')
+              ++depth;
+            else if (body[at] == ')' && --depth == 0)
+              close = at;
+          if (close == std::string::npos)
+          {
+            ended.append(body, k, end - k);
+            k = end;
+            continue;
+          }
+          ended += ";";
+          k = close + 1;
+        }
+        std::vector<size_t> open; // the brackets open, by offset
+        size_t block = std::string::npos; // the `{` of the last block closed
+        for (size_t k = 0; k < ended.size(); ++k)
+          if (ended[k] == '"' || (ended[k] == '\'' && !isDigitSeparator(ended, k)))
+            k = literalEnd(ended, k) - 1;
+          else if (ended[k] == '(' || ended[k] == '[' || ended[k] == '{')
+            open.push_back(k);
+          else if (ended[k] == ')' || ended[k] == ']' || ended[k] == '}')
+          {
+            if (open.empty() || ended[open.back()] != (ended[k] == ')' ? '(' : ended[k] == ']' ? '[' : '{'))
+              return false;
+            block = open.back();
+            open.pop_back();
+          }
+        size_t last = ended.find_last_not_of(" \t");
+        if (!open.empty() || last == std::string::npos || (ended[last] != ';' && ended[last] != '}'))
+          return false;
+        if (ended[last] == ';')
+          return true;
+        size_t before = block == 0 ? std::string::npos : ended.find_last_not_of(" \t", block - 1);
+        if (before == std::string::npos || ended[before] == ')' || ended[before] == ';' || ended[before] == '}')
+          return true;
+        size_t word = before + 1;
+        while (word > 0 && isIdentChar(ended[word - 1]))
+          --word;
+        std::string keyword = ended.substr(word, before + 1 - word);
+        return keyword == "else" || keyword == "do";
+      };
+      for (bool more = true; more;)
+      {
+        more = false;
+        for (const auto& [name, defined] : bodies)
+        {
+          bool statements = false, others = false;
+          for (const std::string& d : defined)
+          {
+            std::string body = d[0] == '(' ? d.substr(d.find(") ") + 2) : std::string();
+            if (d[0] != '(')
+              others = true;
+            else if (endsStatement(body))
+              statements = true;
+            else if (body.find_first_not_of(" \t") != std::string::npos)
+              others = true;
+          }
+          if (statements && !others && out.functionStatement.insert(name).second)
+            more = true;
+        }
+      }
       // (A function-like definition of the name is not one of its object-like uses, which cStatementMacroEnds reads: a use
       // of it is followed by a `(`, which takes no `;` before it. yuv_rgb_std_func.h's PACK_PIXEL(rgb_ptr) is beside
       // yuv_rgb_sse_func.h's PACK_PIXEL.)

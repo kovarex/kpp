@@ -48,6 +48,12 @@
     // such a body or nothing (a function-like one, whose uses a `(` follows, may be beside them: yuv_rgb_std_func.h's
     // PACK_PIXEL(rgb_ptr)).
     std::set<std::string> statement;
+    // function-like whose body ends a statement or declaration, a `;` or a block's `}` last, uses of such macros in it
+    // too (each definition of the name such a body or nothing): SDL_render_vulkan.c's `#define VULKAN_GLOBAL_FUNCTION(name)
+    // static PFN_##name name = NULL;`, where its other definitions load the function, and VULKAN_FUNCTIONS(), whose body
+    // is uses of it; one used at file scope without a `;` ends before the next declaration for the parse
+    // (cStatementMacroEnds)
+    std::set<std::string> functionStatement;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a

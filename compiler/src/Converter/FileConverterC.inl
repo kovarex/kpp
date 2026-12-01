@@ -2320,6 +2320,105 @@
       remove(toks[close].offset, toks[name->token].offset - toks[close].offset);
       counts.add("compound literals whose braces a macro holds written T{...} (C)");
     }
+    // C: a macro's expansion at file scope in a file whose statics are its own (cPrivate: a source, or a header given
+    // alone) with the word `static` beginning a declaration (at its start, or after a `;` or a `}` outside every bracket)
+    // written `private`, as writePrivate writes a static the parse reads: SDL_render_vulkan.c's `VULKAN_FUNCTIONS()` of
+    // `static PFN_##name name = NULL;`, whose `static PFN_vkCreateInstance vkCreateInstance` stayed, which kpp reads as
+    // the program's name (SDL_gpu_vulkan.c's of the name was then an error). A static inside a function the expansion
+    // defines stays, and so does one a header the file includes names (shared, cSharedStatics). written counts the words.
+    static std::string cPrivateStatics(const std::string& expansion, const std::set<std::string>* shared, int& written)
+    {
+      std::string out;
+      out.reserve(expansion.size() + 16);
+      int depth = 0;
+      bool declarationStart = true;
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char c = expansion[i];
+        size_t end = i + 1;
+        if (c == '"' || c == '\'')
+        {
+          while (end < expansion.size() && expansion[end] != c)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+        }
+        else if (c == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          bool block = expansion[i + 1] == '*'; // (a comment, the marks of a use inside it too, is no word of a declaration)
+          size_t close = block ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          end = close == std::string::npos ? expansion.size() : close + (block ? 2 : 0);
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        else if (isalpha((unsigned char)c) || c == '_')
+        {
+          while (end < expansion.size() && (isalnum((unsigned char)expansion[end]) || expansion[end] == '_'))
+            ++end;
+          if (depth == 0 && declarationStart && expansion.compare(i, end - i, "static") == 0 &&
+              !(shared && shared->count(cDeclaredNameIn(expansion, end))))
+          {
+            out += "private";
+            ++written;
+            declarationStart = false;
+            i = end;
+            continue;
+          }
+        }
+        else if (c == '(' || c == '[' || c == '{')
+          ++depth;
+        else if ((c == ')' || c == ']' || c == '}') && depth > 0)
+          --depth;
+        out.append(expansion, i, end - i);
+        if (!isspace((unsigned char)c))
+          declarationStart = depth == 0 && (c == ';' || c == '}');
+        i = end;
+      }
+      return out;
+    }
+    // The name a declaration in a macro's expansion declares, its words from `from` on: the last before its parameters,
+    // initializer, bounds or end, past GCC's and MSVC's attributes, or the one after `(*` (a pointer to a function).
+    static std::string cDeclaredNameIn(const std::string& text, size_t from)
+    {
+      std::string name;
+      for (size_t i = from; i < text.size();)
+      {
+        char c = text[i];
+        if (isalpha((unsigned char)c) || c == '_')
+        {
+          size_t end = i;
+          while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '_'))
+            ++end;
+          std::string word = text.substr(i, end - i);
+          i = end;
+          size_t open = text.find_first_not_of(" \t", i);
+          if ((word == "__attribute__" || word == "__declspec") && open != std::string::npos && text[open] == '(')
+          {
+            for (int depth = 0; open < text.size(); ++open)
+              if (text[open] == '(')
+                ++depth;
+              else if (text[open] == ')' && --depth == 0)
+                break;
+            i = open + 1;
+            continue;
+          }
+          name = word;
+          continue;
+        }
+        if (c == '(')
+        {
+          size_t next = text.find_first_not_of(" \t", i + 1);
+          if (next == std::string::npos || text[next] != '*')
+            return name;
+          i = next + 1;
+          continue;
+        }
+        if (c == '=' || c == ';' || c == '[' || c == '{' || c == ',' || c == ')')
+          return name;
+        ++i;
+      }
+      return name;
+    }
     // Whether text is one brace list, `{ ... }`, its first brace closed by its last character (not `{ 1 }, { 2 }`).
     static bool cOneBraceList(const std::string& text)
     {

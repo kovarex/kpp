@@ -1218,6 +1218,12 @@
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)
                   end = uint32_t(next + 1); // (`HANDLE_CASE(...);`: the use's `;` was its break's)
+                // (C: the statics a use at file scope declares, `private` as the parse's are, cPrivateStatics)
+                int privateStatics = 0;
+                if (in.c && cPrivate && expansion.find("static") != std::string::npos && atFileScope(use.begin))
+                  expansion = cPrivateStatics(expansion, cSharedStatics, privateStatics);
+                if (privateStatics)
+                  counts.add("C statics of a macro's expansion at file scope written private", privateStatics);
               }
               // (marked: the macro may be defined otherwise in the other configuration, Lua's api_check
               // an assert in one and a check that aborts in the other; the use's offset is its id)

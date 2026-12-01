@@ -35,8 +35,12 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
 // A use of one of statementMacros (a C macro whose body is statements) where a statement stands, in a function's body,
 // without a `;` after it: a `;` of no length after it, for the parse, which reads the use as a statement of its own (SDL_gpu.c's
 // `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_triangle.c's `TRIANGLE_BEGIN_LOOP { ... } TRIANGLE_END_LOOP`); the
-// conversion writes the macro out, and nothing for the `;`.
-void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros);
+// conversion writes the macro out, and nothing for the `;`. So does a use of one of functionStatementMacros (a function-like
+// macro whose body is statements or declarations) at file scope, its name in capitals, before the next declaration without a
+// `;`, which the parse would read as a macro before that declaration's type, the declaration starting at the use (a list of
+// SDL_render_vulkan.c's `static PFN_##name name = NULL;` uses, VULKAN_FUNCTIONS(), before `typedef enum { ... }`).
+void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros,
+                         const std::set<std::string>& functionStatementMacros);
 
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
@@ -60,6 +64,8 @@ public:
   const std::map<std::string, std::string>& cKeywordMacros() const;
   // With cSources: the object-like macros whose body is statements, by name (CMacros::statement, cStatementMacroEnds).
   const std::set<std::string>& cStatementMacros() const;
+  // With cSources: the function-like macros whose body is statements or declarations, by name (CMacros::functionStatement).
+  const std::set<std::string>& cFunctionStatementMacros() const;
   // File i's text with the #if branches the configuration drops, and every conditional directive
   // line, blanked (newlines and offsets kept), so that the front end parses the branches that are
   // written out.

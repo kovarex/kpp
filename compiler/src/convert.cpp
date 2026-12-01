@@ -212,45 +212,29 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
       }
 }
 
-void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros)
+void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros,
+                         const std::set<std::string>& functionStatementMacros)
 {
-  if (statementMacros.empty())
+  if (statementMacros.empty() && functionStatementMacros.empty())
     return;
   std::vector<Token> out;
   out.reserve(tokens.size());
   // (each open brace: whether it opens code, a function's body or a block in one, not a struct's members or an initializer)
   std::vector<bool> braces;
-  auto last = [&]() -> const Token* // the token before, past directives
+  auto last = [&]() -> std::optional<Token> // the token before, past directives (a copy: the `;`s written grow `out`)
   {
     for (size_t k = out.size(); k-- > 0;)
       if (out[k].getKind() != TokenKind::Directive)
-        return &out[k];
-    return nullptr;
+        return out[k];
+    return std::nullopt;
   };
-  auto statementBefore = [](const Token* before) // a statement starts after it, in code (`:` ends a case's or a label)
+  auto statementBefore = [](const Token& before) // a statement starts after it, in code (`:` ends a case's or a label)
   {
-    return before->is(P::LBrace) || before->is(P::RBrace) || before->is(P::Semi) || before->is(P::Colon) ||
-           before->is(Kw::else_) || before->is(Kw::do_);
+    return before.is(P::LBrace) || before.is(P::RBrace) || before.is(P::Semi) || before.is(P::Colon) ||
+           before.is(Kw::else_) || before.is(Kw::do_);
   };
-  for (size_t i = 0; i < tokens.size(); ++i)
+  auto endAfter = [&](const Token& t) // a `;` of no length after t
   {
-    const Token& t = tokens[i];
-    const Token* before = last();
-    bool code = !braces.empty() && braces.back();
-    if (t.is(P::LBrace))
-      braces.push_back(before && (before->is(P::RParen) || (code && statementBefore(before))));
-    else if (t.is(P::RBrace) && !braces.empty())
-      braces.pop_back();
-    out.push_back(t);
-    if (!code || t.getKind() != TokenKind::Identifier || !statementMacros.count(std::string(text.substr(t.offset, t.length))))
-      continue;
-    size_t next = i + 1;
-    while (next < tokens.size() && tokens[next].getKind() == TokenKind::Directive)
-      ++next;
-    if (next < tokens.size() && (tokens[next].is(P::Semi) || tokens[next].is(P::LParen)))
-      continue;
-    if (!before || !(before->is(P::RParen) || statementBefore(before)))
-      continue;
     Token end = t;
     end.offset = t.offset + t.length;
     end.length = 0;
@@ -258,6 +242,64 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
     end.spliced = 0;
     end.id = uint32_t(P::Semi);
     out.push_back(end);
+  };
+  // (a name in capitals, as the parse's macro names are: two characters or more, a letter among them and no small one)
+  auto capitals = [](std::string_view name)
+  {
+    bool letter = false;
+    for (char c : name)
+      if (c >= 'a' && c <= 'z')
+        return false;
+      else
+        letter = letter || (c >= 'A' && c <= 'Z');
+    return letter && name.size() >= 2;
+  };
+  size_t useEnd = SIZE_MAX; // the `)` of a function-like one's use at file scope, which a `;` follows
+  for (size_t i = 0; i < tokens.size(); ++i)
+  {
+    const Token& t = tokens[i];
+    std::optional<Token> before = last();
+    bool code = !braces.empty() && braces.back();
+    if (t.is(P::LBrace))
+      braces.push_back(before && (before->is(P::RParen) || (code && statementBefore(*before))));
+    else if (t.is(P::RBrace) && !braces.empty())
+      braces.pop_back();
+    out.push_back(t);
+    if (i == useEnd)
+    {
+      endAfter(t);
+      continue;
+    }
+    if (t.getKind() != TokenKind::Identifier || !(code || braces.empty()))
+      continue;
+    std::string name(text.substr(t.offset, t.length));
+    if (braces.empty() && i + 1 < tokens.size() && tokens[i + 1].is(P::LParen) && capitals(name) &&
+        functionStatementMacros.count(name) && (!before || before->is(P::Semi) || before->is(P::RBrace) || before->is(P::RParen)))
+    {
+      size_t close = i + 1;
+      for (int depth = 0; close < tokens.size(); ++close)
+        if (tokens[close].is(P::LParen))
+          ++depth;
+        else if (tokens[close].is(P::RParen) && --depth == 0)
+          break;
+      size_t next = close + 1;
+      while (next < tokens.size() && tokens[next].getKind() == TokenKind::Directive)
+        ++next;
+      if (next < tokens.size() &&
+          (tokens[next].getKind() == TokenKind::Identifier || tokens[next].getKind() == TokenKind::Keyword))
+        useEnd = close;
+      continue;
+    }
+    if (!code || !statementMacros.count(name))
+      continue;
+    size_t next = i + 1;
+    while (next < tokens.size() && tokens[next].getKind() == TokenKind::Directive)
+      ++next;
+    if (next < tokens.size() && (tokens[next].is(P::Semi) || tokens[next].is(P::LParen)))
+      continue;
+    if (!before || !(before->is(P::RParen) || statementBefore(*before)))
+      continue;
+    endAfter(t);
   }
   tokens = std::move(out);
 }
