@@ -385,6 +385,16 @@
                                                                   {"FD_ZERO", "(((fd_set*)($1))->fd_count = 0)"}, {"TEXT", "$1"}, {"_T", "$1"},
                                                                   // zlib.h's inflateInit, as zlib.h defines it.
                                                                   {"inflateInit", "inflateInit_(($1), ZLIB_VERSION, (int)sizeof(z_stream))"}};
+  // knownFunctionMacros' text for a use of macro `known` in this build. tchar.h's _T and winnt.h's TEXT are the text as
+  // written in the game's narrow build, and wide in one that defines UNICODE (Unreal Engine's, which defines _UNICODE with
+  // it, kpp --convert-define UNICODE): `_T("%s")` is `L"%s"`, as tchar.h's `__T(x) L ## x` makes it. Until 2026-12-01
+  // narrow in every build: Unreal's `_tprintf(_T("%s\n"), Data)` was wprintf of a narrow string, "a pointer (const char*)
+  // does not convert to const wchar_t* without a cast".
+  const std::string& functionMacroText(std::map<std::string, std::string>::const_iterator known)
+  {
+    static const std::string wide = "L$1";
+    return (known->first == "_T" || known->first == "TEXT") && buildDefines().count("UNICODE") ? wide : known->second;
+  }
   // Macros that use an argument more than once or stringize it (`#NAME`): $N is argument N as
   // converted (with `this->` and the other rewrites), #N its original spelling as a string literal,
   // which is what the preprocessor's # makes. The prototype explorer's hand-written reflection

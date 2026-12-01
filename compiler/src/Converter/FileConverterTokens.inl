@@ -789,13 +789,17 @@
             size_t close = kf != knownFunctionMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
-              // As in convertTokens: $1 stands for the argument text.
-              size_t dollar = kf->second.find("$1");
+              // As in convertTokens: $1 stands for the argument text (`L$1` joins the literal, `_T( "x" )` too).
+              const std::string& macro = functionMacroText(kf);
+              size_t dollar = macro.find("$1");
+              std::string argument = result.substr(j + 1, close - j - 1);
+              if (dollar != std::string::npos && dollar > 0 && isIdentChar(macro[dollar - 1]))
+                argument.erase(0, argument.find_first_not_of(" \t"));
               if (dollar == std::string::npos)
-                next += withFileAndLine(kf->second, useOffset);
+                next += withFileAndLine(macro, useOffset);
               else
-                next += withFileAndLine(kf->second.substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
-                        withFileAndLine(kf->second.substr(dollar + 2), useOffset);
+                next += withFileAndLine(macro.substr(0, dollar), useOffset) + argument +
+                        withFileAndLine(macro.substr(dollar + 2), useOffset);
               changed = true;
               i = close + 1;
               continue;
@@ -4270,9 +4274,10 @@
             {
               // The text before $1 replaces `MACRO(`, the text after it the closing `)`; the
               // argument's own tokens stay in the stream for the other rewrites.
-              size_t dollar = kf->second.find("$1");
-              std::string before = withFileAndLine(dollar == std::string::npos ? kf->second : kf->second.substr(0, dollar), t.offset);
-              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->second.substr(dollar + 2), t.offset);
+              const std::string& macro = functionMacroText(kf);
+              size_t dollar = macro.find("$1");
+              std::string before = withFileAndLine(dollar == std::string::npos ? macro : macro.substr(0, dollar), t.offset);
+              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : macro.substr(dollar + 2), t.offset);
               if (dollar == std::string::npos && j > i + 2)
               {
                 // The arguments go with the macro (LOG_DEBUG is `((void)0)` here); the use stays
