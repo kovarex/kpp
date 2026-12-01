@@ -310,6 +310,10 @@
   const Subst* instanceSubstOf(const Decl* d);
   // subst with the pairs of the instance d is declared in added (those subst binds stay).
   Subst withInstanceSubst(const Decl* d, const Subst* subst);
+  // The substitution a walk of f's body (or of a copy's) is under for f's arguments subst (GlobalScope::typeFunctionFor), and
+  // records for a copy: subst, with the element's arguments added in a class of one element's copy of a `for constexpr`
+  // body (`L::size()` of such a class: called with no arguments of its own).
+  Subst bodySubst(FunctionDecl* f, Subst subst);
 
   // The class template t's arguments for variable v from its initializer, as the walk deduces them
   // (CTAD: a constructor or deduction guide, else an aggregate's members); null when its values'

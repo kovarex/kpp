@@ -13,6 +13,8 @@ T* InstanceCopier::raw(const T* n)
   auto* copy = static_cast<T*>(arena.allocate(sizeof(T), alignof(T)));
   std::memcpy(static_cast<void*>(copy), static_cast<const void*>(n), sizeof(T));
   ++nodes;
+  if (blocks)
+    blocks->push_back({copy, sizeof(T), true, elementBodyDepth > 0});
   return copy;
 }
 
@@ -24,6 +26,8 @@ Span<T> InstanceCopier::span(Span<T> s, F&& each)
   Span<T> out;
   out.data = arena.array(s.data, s.count);
   out.count = s.count;
+  if (blocks)
+    blocks->push_back({out.data, sizeof(T) * s.count, false, elementBodyDepth > 0});
   for (uint32_t i = 0; i < out.count; ++i)
     each(out.data[i]);
   return out;
@@ -176,7 +180,10 @@ Decl* InstanceCopier::decl(const Decl* d)
       for (Expr* b : c->structuredBindings)
         if (auto* n = static_cast<NameExpr*>(b);
             n->resolved && n->resolved->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(n->resolved)->tupleBinding)
+        {
           n->resolved = nullptr;
+          ownTypesMade = true;
+        }
       copy = c;
       break;
     }
@@ -197,6 +204,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       auto* c = raw(static_cast<const ClassDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
+      ownTypesMade = true;
       c->templateParams = declList(c->templateParams);
       c->name = name(c->name);
       c->bases = span(c->bases, [&](ClassDecl::Base& b) { b.type = type(b.type); });
@@ -211,6 +219,7 @@ Decl* InstanceCopier::decl(const Decl* d)
       auto* c = raw(static_cast<const EnumDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->ownScope = nullptr;
+      ownTypesMade = true;
       c->name = name(c->name);
       c->underlying = type(c->underlying);
       c->enumerators = declList(c->enumerators);
@@ -295,12 +304,18 @@ Decl* InstanceCopier::decl(const Decl* d)
     case NodeKind::AsmDecl: copy = raw(static_cast<const AsmDecl*>(d)); break;
     default: return const_cast<Decl*>(d); // a namespace or an import cannot appear in a body
   }
-  copy->cachedType.store(nullptr, std::memory_order_relaxed); // typed again, for this instantiation
+  // (A declaration in a `for constexpr` body has a type per element, which the elements' walks give it: what the nodes
+  // copied cached is one element's, or the whole pack's.)
+  if (!keepTypes || elementBodyDepth > 0)
+    copy->cachedType.store(nullptr, std::memory_order_relaxed); // typed again, for this instantiation
   if (copy != d && d->when)
   {
     copy->when = expr(d->when);
-    copy->whenKnown = -1; // decided again, for this instantiation
-    copy->whenSeen = 0;
+    if (!keepTypes)
+    {
+      copy->whenKnown = -1; // decided again, for this instantiation
+      copy->whenSeen = 0;
+    }
   }
   if (!decls.count(const_cast<Decl*>(d)))
     decls[const_cast<Decl*>(d)] = copy;
@@ -338,8 +353,11 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       c->cond = node(c->cond);
       c->then = stmt(c->then);
       c->else_ = stmt(c->else_);
-      c->constexprKnown = -1;
-      c->constexprSeen = 0;
+      if (!keepTypes)
+      {
+        c->constexprKnown = -1;
+        c->constexprSeen = 0;
+      }
       return c;
     }
     case NodeKind::AssertStmt:
@@ -363,8 +381,11 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       c->var = decl(c->var);
       c->range = expr(c->range);
       c->body = stmt(c->body);
-      c->begin = c->end = nullptr; // chosen by the copy's own walk
-      c->rangeMembers = false;
+      if (!keepTypes)
+      {
+        c->begin = c->end = nullptr; // chosen by the copy's own walk
+        c->rangeMembers = false;
+      }
       return c;
     }
     case NodeKind::ForConstexprStmt:
@@ -377,7 +398,9 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       if (!keepClosures)
         c->var = decl(c->var);
       c->list = node(c->list);
+      ++elementBodyDepth;
       c->body = stmt(c->body);
+      --elementBodyDepth;
       if (!keepClosures)
         c->elementBodies = Span<Stmt*>{};
       return c;
@@ -460,9 +483,13 @@ Expr* InstanceCopier::expr(const Expr* e)
     case NodeKind::LiteralExpr: out = raw(static_cast<const LiteralExpr*>(e)); break;
     case NodeKind::ThisExpr: out = raw(static_cast<const ThisExpr*>(e)); break;
     case NodeKind::CallerExpr: out = raw(static_cast<const CallerExpr*>(e)); break;
-    case NodeKind::DefaultArgumentExpr: out = raw(static_cast<const DefaultArgumentExpr*>(e)); break;
+    case NodeKind::DefaultArgumentExpr:
+      ownTypesMade = true; // (a call's arguments arranged by type: the walk's own rewrite, which it makes for each element)
+      out = raw(static_cast<const DefaultArgumentExpr*>(e));
+      break;
     case NodeKind::PackElementExpr:
     {
+      ownTypesMade = true;
       auto* c = raw(static_cast<const PackElementExpr*>(e));
       c->pattern = expr(c->pattern);
       out = c;
@@ -474,7 +501,8 @@ Expr* InstanceCopier::expr(const Expr* e)
       auto* c = raw(static_cast<const CallExpr*>(e));
       c->callee = expr(c->callee);
       c->args = exprs(c->args);
-      c->templateArgCount = 0;
+      if (!keepTypes)
+        c->templateArgCount = 0;
       out = c;
       break;
     }
@@ -499,8 +527,11 @@ Expr* InstanceCopier::expr(const Expr* e)
     {
       auto* c = raw(static_cast<const UnaryExpr*>(e));
       c->operand = expr(c->operand);
-      c->call = OperatorCall::Undecided; // decided by the copy's own walk
-      c->callee = nullptr;
+      if (!keepTypes)
+      {
+        c->call = OperatorCall::Undecided; // decided by the copy's own walk
+        c->callee = nullptr;
+      }
       out = c;
       break;
     }
@@ -509,8 +540,11 @@ Expr* InstanceCopier::expr(const Expr* e)
       auto* c = raw(static_cast<const BinaryExpr*>(e));
       c->lhs = expr(c->lhs);
       c->rhs = expr(c->rhs);
-      c->call = OperatorCall::Undecided; // decided by the copy's own walk
-      c->callee = nullptr;
+      if (!keepTypes)
+      {
+        c->call = OperatorCall::Undecided; // decided by the copy's own walk
+        c->callee = nullptr;
+      }
       out = c;
       break;
     }
@@ -558,7 +592,8 @@ Expr* InstanceCopier::expr(const Expr* e)
     {
       auto* c = raw(static_cast<const NoexceptExpr*>(e));
       c->operand = expr(c->operand);
-      c->value = -1; // (each instance's walk decides)
+      if (!keepTypes)
+        c->value = -1; // (each instance's walk decides)
       out = c;
       break;
     }
@@ -677,7 +712,8 @@ Expr* InstanceCopier::expr(const Expr* e)
     case NodeKind::DefaultValueExpr: out = raw(static_cast<const DefaultValueExpr*>(e)); break;
     default: return const_cast<Expr*>(e);
   }
-  out->ty = nullptr; // typed again, for this instantiation
+  if (!keepTypes)
+    out->ty = nullptr; // typed again, for this instantiation
   return out;
 }
 
@@ -708,7 +744,10 @@ FunctionDecl* InstanceCopier::function(const FunctionDecl* f)
 {
   root = f;
   auto* copy = static_cast<FunctionDecl*>(decl(f));
-  copy->cachedType.store(nullptr, std::memory_order_relaxed);
+  if (keepTypes && ownTypesMade)
+    return nullptr; // (fixReferences would point the closures kept, the nodes', at a copy no one uses)
+  if (!keepTypes)
+    copy->cachedType.store(nullptr, std::memory_order_relaxed);
   copy->parent = f->parent;
   copy->attributes |= ATTR_InstanceCopy;
   fixReferences(copy);

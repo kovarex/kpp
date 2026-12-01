@@ -792,7 +792,10 @@ public:
   // A copy of that instantiation (of f itself when args is empty) no one else has, typed for args:
   // for an emitter that re-types it in place, once per element of a pack expansion or `for
   // constexpr` (retypeFor), while other threads read the instantiation's own copy. Its lambdas keep
-  // the instantiation's closure types. Not kept.
+  // the instantiation's closure types, and its nodes the types the instantiation's walk wrote (a copy
+  // holding a local class or enum, a tuple-like binding or a call's arguments arranged by type is
+  // typed by a walk of its own: InstanceCopier::keepTypes). Not kept.
+  // KPP_CHECK_PRIVATE_COPY: each copy that kept the types is compared with one typed by its own walk.
   FunctionDecl* privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
   // The call operator of a generic lambda (one with template parameters, written or invented for
   // its `auto` parameters) for one set of its own arguments: its parameters and body copied and

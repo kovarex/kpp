@@ -6,6 +6,7 @@
 // bodies".
 #include "Ast/Ast.hpp"
 #include <unordered_map>
+#include <vector>
 
 class InstanceCopier
 {
@@ -14,7 +15,9 @@ public:
 
   // The function with its own parts copied: parameters, body, constructor initializers, the
   // requires clause and conditions. What it refers to outside itself (its class, the names it
-  // calls, its template parameters) stays shared. The copy's parent is the original's.
+  // calls, its template parameters) stays shared. The copy's parent is the original's. Null for a
+  // copy that keeps the types where the nodes hold what their walk made of its own (keepTypes): it is
+  // given up before its references are fixed, which would point the closures kept at it.
   FunctionDecl* function(const FunctionDecl* f);
 
   // One expression on its own (a default member initializer, a static member's initializer), the
@@ -78,7 +81,27 @@ public:
   // of a function that is no template typed for its `auto` return; its lambdas are the same types
   // as the nodes copied.
   bool keepClosures = false;
+  // The copy keeps what the walk that typed the nodes copied wrote into them (each expression's type and a declaration's,
+  // the calls' template arguments, the operators and range functions chosen, `if constexpr` and `when` decided), so that it
+  // is typed without a walk of its own: a private copy of an instantiation's typed body (GlobalScope::privateInstance). Not
+  // the type of a declaration in a `for constexpr` body, which each element's walk gives it. It cannot where the nodes hold
+  // what that walk made of its own: a local class or enum (the copy's is a type of its own), a tuple-like binding's hidden
+  // variables, a call's arguments arranged by type (DefaultArgumentExpr, PackElementExpr), which only the copy's own walk
+  // makes again (function gives such a copy up).
+  bool keepTypes = false;
+  // Every block the copy allocated, in order (node: a node, else a span's elements; inElementBody: in a `for constexpr`
+  // body), for KPP_CHECK_PRIVATE_COPY: two copies of the same nodes allocate theirs in the same order.
+  struct Block
+  {
+    const void* at;
+    size_t size;
+    bool node;
+    bool inElementBody;
+  };
+  std::vector<Block>* blocks = nullptr;
 private:
+  bool ownTypesMade = false;
+  int elementBodyDepth = 0; // copying a `for constexpr` body
   Arena& arena;
   std::unordered_map<Decl*, Decl*> decls; // declaration inside the copied part -> its copy
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs

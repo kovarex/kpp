@@ -2976,6 +2976,14 @@ auto GlobalScope::Impl::withInstanceSubst(const Decl* d, const Subst* subst) -> 
   return out;
 }
 
+auto GlobalScope::Impl::bodySubst(FunctionDecl* f, Subst subst) -> Subst
+{
+  for (Decl* p = f; p; p = p->parent)
+    if (p->elementMark && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl))
+      return withInstanceSubst(f, &subst);
+  return subst;
+}
+
 auto GlobalScope::Impl::deducedFromInitializer(const Ty* t, VariableDecl* v, const TypeContext& ctx) -> const Ty*
 {
   Span<Expr*> args{&v->init, 1};

@@ -2139,13 +2139,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
     return nullptr;
-  Subst subst = toSubst(args);
-  for (Decl* p = f; p; p = p->parent) // (`L::size()` of such a class: called with no arguments of its own)
-    if (p->elementMark && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl))
-    {
-      subst = impl.withInstanceSubst(f, &subst);
-      break;
-    }
+  Subst subst = impl.bodySubst(f, toSubst(args));
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, *f->file->tokens, f->file->text);
   FileOfLookups walkedFile(f->file);
@@ -2236,17 +2230,142 @@ FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& arg
   return copy;
 }
 
+// KPP_CHECK_PRIVATE_COPY (privateInstance): where two copies of the same nodes differ, kept the copy that kept the types,
+// typed the one typed by a walk of its own. The copiers allocate their blocks in the same order: each pair byte for byte, a
+// pointer into one copy's blocks matching the same place in the other's. A declaration in a `for constexpr` body may have
+// no type in kept where the walk gave it the last element's (the elements' walks type it). A declaration's type that its
+// walk does not write, which someone asking for it cached on the instance's node before the copy (a captured local's,
+// the function's own), is in kept only: the same as typeOf (the type asked for) gives typed's. The first difference, as a
+// sentence ("" for none); differences counts them all.
+static std::string privateCopyDifference(const std::vector<InstanceCopier::Block>& kept, const std::vector<InstanceCopier::Block>& typed,
+                                         const std::function<size_t(uint32_t token)>& lineOf, const std::function<const Ty*(Decl*)>& typeOf,
+                                         size_t& differences)
+{
+  if (kept.size() != typed.size())
+  {
+    ++differences;
+    return "the copies allocated " + std::to_string(kept.size()) + " and " + std::to_string(typed.size()) + " blocks";
+  }
+  using Starts = std::vector<std::pair<uintptr_t, uint32_t>>;
+  auto startsOf = [](const std::vector<InstanceCopier::Block>& blocks)
+  {
+    Starts starts;
+    starts.reserve(blocks.size());
+    for (uint32_t i = 0; i < blocks.size(); ++i)
+      starts.push_back({uintptr_t(blocks[i].at), i});
+    std::sort(starts.begin(), starts.end());
+    return starts;
+  };
+  Starts keptStarts = startsOf(kept), typedStarts = startsOf(typed);
+  // A pointer's block and offset in it, or (UINT32_MAX, 0) outside the copy.
+  auto place = [](const std::vector<InstanceCopier::Block>& blocks, const Starts& starts, uintptr_t p) -> std::pair<uint32_t, uintptr_t>
+  {
+    auto it = std::upper_bound(starts.begin(), starts.end(), std::make_pair(p, UINT32_MAX));
+    if (it == starts.begin())
+      return {UINT32_MAX, 0};
+    --it;
+    if (p - it->first >= blocks[it->second].size)
+      return {UINT32_MAX, 0};
+    return {it->second, p - it->first};
+  };
+  std::string first;
+  for (size_t i = 0; i < kept.size(); ++i)
+  {
+    auto* a = static_cast<const unsigned char*>(kept[i].at);
+    auto* b = static_cast<const unsigned char*>(typed[i].at);
+    if (kept[i].size != typed[i].size || kept[i].node != typed[i].node || (kept[i].node && a[0] != b[0]))
+    {
+      ++differences;
+      if (first.empty())
+        first = "block " + std::to_string(i) + " is not the same node";
+      continue;
+    }
+    bool isDecl = kept[i].node && NodeKind(a[0]) >= NodeKind::NamespaceDecl && NodeKind(a[0]) <= NodeKind::ImportDecl;
+    for (size_t at = 0; at < kept[i].size; at += 8)
+    {
+      size_t length = std::min<size_t>(8, kept[i].size - at);
+      if (std::memcmp(a + at, b + at, length) == 0)
+        continue;
+      uintptr_t wordA = 0, wordB = 0;
+      std::memcpy(&wordA, a + at, length);
+      std::memcpy(&wordB, b + at, length);
+      if (length == 8)
+      {
+        std::pair<uint32_t, uintptr_t> pa = place(kept, keptStarts, wordA), pb = place(typed, typedStarts, wordB);
+        if (pa.first != UINT32_MAX && pa == pb)
+          continue;
+        bool cachedType = isDecl && a + at == reinterpret_cast<const unsigned char*>(&reinterpret_cast<const Decl*>(a)->cachedType);
+        if (cachedType && kept[i].inElementBody && wordA == 0)
+          continue;
+        if (cachedType && wordB == 0 && uintptr_t(typeOf(static_cast<Decl*>(const_cast<void*>(typed[i].at)))) == wordA)
+          continue;
+      }
+      ++differences;
+      if (!first.empty())
+        continue;
+      char hex[64];
+      std::snprintf(hex, sizeof hex, "%llx, typed %llx", (unsigned long long)wordA, (unsigned long long)wordB);
+      first = (kept[i].node ? std::string(nodeKindName(NodeKind(a[0]))) + " (line " + std::to_string(lineOf(reinterpret_cast<const Node*>(a)->token)) + ")"
+                            : "an array of " + std::to_string(kept[i].size) + " bytes") +
+              " at byte " + std::to_string(at) + ": kept " + hex;
+    }
+  }
+  return first;
+}
+
 FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
 {
   if (!f->file || !f->file->tokens)
     return f;
   FunctionDecl* shared = instanceBody(f, args, objectType);
   impl->declarationOfDefinition(f);
+  // The instantiation's nodes copied with the types their walk wrote, which a walk of the copy's own wrote again until
+  // 2026-12-01: 6.8% of codegen's CPU time in the game's debug build. Nodes that hold what that walk made of its own
+  // (InstanceCopier::keepTypes) are copied again without the types, and typed.
+  static const bool check = std::getenv("KPP_CHECK_PRIVATE_COPY") != nullptr;
+  std::vector<InstanceCopier::Block> keptBlocks;
   InstanceCopier copier(impl->instanceArena());
   copier.keepClosures = true; // its lambdas are the instantiation's types
+  copier.keepTypes = true;
+  if (check)
+    copier.blocks = &keptBlocks;
   FunctionDecl* copy = copier.function(shared);
-  copy->instanceMark = shared->instanceMark;
-  typeFunctionFor(f, copy, args, objectType);
+  if (copy)
+  {
+    copy->instanceMark = shared->instanceMark;
+    // What a walk of the copy records before it types it: its arguments, which the classes in it see (Impl::instanceSubstOf),
+    // the closures kept among them, which fixReferences made the copy's.
+    if (Subst s = impl->bodySubst(f, toSubst(args)); !s.pairs.empty())
+      impl->recordInstanceSubst(copy, s);
+    if (!check)
+      return copy;
+  }
+  std::vector<InstanceCopier::Block> typedBlocks;
+  InstanceCopier typing(impl->instanceArena());
+  typing.keepClosures = true;
+  if (check)
+    typing.blocks = &typedBlocks;
+  FunctionDecl* typed = typing.function(shared);
+  typed->instanceMark = shared->instanceMark;
+  typeFunctionFor(f, typed, args, objectType);
+  if (!copy)
+    return typed;
+  static std::atomic<size_t> checked{0}, differing{0};
+  auto lineOf = [&](uint32_t token)
+  {
+    size_t line = 1;
+    for (size_t i = 0, end = (*f->file->tokens)[std::min<size_t>(token, f->file->tokens->size() - 1)].offset; i < end && i < f->file->text.size(); ++i)
+      line += f->file->text[i] == '\n';
+    return line;
+  };
+  size_t differences = 0;
+  std::string first = privateCopyDifference(keptBlocks, typedBlocks, lineOf, [&](Decl* d) { return typeOfDecl(d); }, differences);
+  size_t n = ++checked, d = differing += !first.empty();
+  if (!first.empty())
+    std::fprintf(stderr, "%s:%zu: error: KPP_CHECK_PRIVATE_COPY: the private copy of %s that kept its types differs from one typed by its own walk in %zu places, the first %s\n",
+                 f->file->path.c_str(), lineOf(f->token), impl->debugName(f->name.last().symbol).c_str(), differences, first.c_str());
+  if (n % 2000 == 0)
+    std::fprintf(stderr, "KPP_CHECK_PRIVATE_COPY: %zu copies checked, %zu differ\n", n, d);
   return copy;
 }
 
