@@ -2846,6 +2846,32 @@ rules come as the libraries need them; ogg needed three:
   "'SIGRTMIN' is not declared"). The library conversions are unchanged; SDL3's, with its system-macros-linux.txt
   written again (SIGRTMAX, sa_handler, st_mtime and two `declare` lines more), changes in those 3 lines, and its kpp
   check went from 1,174 errors to 1,168, none new, and 4 after the unused pass (from 10).
+- Macros that define functions (2026-12-01, SDL3's kpp check's last 3 errors after the unused pass): SDL_egl_c.h's
+  `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+  SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`, and its MakeCurrent
+  and SwapWindow, which the KMS/DRM, X11 and Windows drivers use at file scope (`SDL_EGL_CreateContext_impl(KMSDRM)`).
+  The conversion wrote such a use as the expansion's text, which it did not convert as code: SDL_WindowData, which
+  each driver defines, was not cast to the driver's struct as in the driver's own functions ("SDL_WindowData is only
+  declared (no definition in the program): it has no member 'egl_surface'"), a void* given to an object pointer was
+  not cast, and a use with a `;` after it "declares nothing". Now a C library's function-like macro whose body defines
+  functions (words, a name, its parameters and braces; not a statement's `if (...) { }` or `do { } while (0)`) is
+  written out where the library uses it, a line at file scope that is its name and arguments, as C expands it (`#` and
+  `##` too, the body's comments kept), before the conversion reads the files (writeOutCFunctionMacros, beside
+  spellCStaticAsserts): its functions are converted as the file's own are,
+  `((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`, `extern "C"`, and the header's prototypes are no longer
+  kept beside them. A macro the library defines twice (under #if, or in two files) is expanded by the conversion as
+  before, which knows the definition a use reads. Test: cppinput case `c_macros_defining_functions/` (a header's macro
+  whose function reads a driver's struct, a file's macro with a void* initialization, `#`, `##`, variadic arguments and
+  their spelling, a comment among the arguments, literals' spaces, a macro defined twice; the previous converter's
+  output does not compile, "DriverData is only declared", or does not convert, "declares nothing");
+  `c_file_scope_macros_defining_functions` and `c_file_scope_macro_statics` convert their macros' functions as written
+  ones now (X11_MakeCurrent `extern "C"`, its declaration dropped; `next` is nextOfmain, as a static function named as
+  a library function is). The library conversions are unchanged (sdl-mixer's marked conversion has its
+  CHECKPARAMFUNC functions unmarked, the merged one is the same); SDL3's changes in those 3 functions and 3 prototypes,
+  and its kpp check went from 1,168 errors to 1,165, none new. After the unused pass it has none before code
+  generation, whose checks find 149: 69 void* not cast to an object pointer and 17 between void* and function
+  pointers, 21 integers not cast to an enumeration, 8 gotos past an initialization, 8 inline asm statements, 5 const
+  char* given to a char*, 15 in the SSE intrinsics of the imported headers and 6 more.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

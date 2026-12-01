@@ -336,3 +336,470 @@ int spellCStaticAsserts(std::string& text)
   }
   return count;
 }
+
+// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
+// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
+// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
+// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
+// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
+// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
+// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
+// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
+// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
+// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`). The expansion is one line,
+// as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+{
+  struct Definition
+  {
+    std::vector<std::string> params; // (`...` last for a variadic macro)
+    std::string body;                // its text, each run of spaces outside literals and comments one space
+  };
+  // A directive's logical line from offset at (its `#`): its text with continuations joined, a `//` comment a space and
+  // a block comment kept on the line (its line breaks spaces), and where it ends (the offset of its last line's newline,
+  // or the text's end).
+  auto logicalLine = [](const std::string& text, size_t at, size_t& end)
+  {
+    std::string out;
+    size_t i = at;
+    while (i < text.size() && text[i] != '\n')
+    {
+      size_t newline = text[i] != '\\' ? 0 : text.compare(i + 1, 1, "\n") == 0 ? 2 : text.compare(i + 1, 2, "\r\n") == 0 ? 3 : 0;
+      if (newline)
+      {
+        i += newline;
+        out += ' ';
+        continue;
+      }
+      if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*')
+      {
+        size_t close = text.find("*/", i + 2);
+        for (size_t stop = close == std::string::npos ? text.size() : close + 2; i < stop; ++i)
+          if (text[i] == '\\' && text.compare(i + 1, 1, "\n") == 0)
+            ++i;
+          else if (text[i] == '\\' && text.compare(i + 1, 2, "\r\n") == 0)
+            i += 2;
+          else
+            out += text[i] == '\n' || text[i] == '\r' || text[i] == '\t' ? ' ' : text[i];
+        continue;
+      }
+      if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '/')
+      {
+        while (i < text.size() && text[i] != '\n')
+          i += text[i] != '\\' ? 1 : text.compare(i + 1, 1, "\n") == 0 ? 2 : text.compare(i + 1, 2, "\r\n") == 0 ? 3 : 1;
+        break;
+      }
+      if (text[i] == '"' || text[i] == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != text[i] && text[j] != '\n')
+          j += text[j] == '\\' ? 2 : 1;
+        out += text.substr(i, std::min(j + 1, text.size()) - i);
+        i = j + 1;
+        continue;
+      }
+      out += text[i] == '\r' || text[i] == '\t' ? ' ' : text[i];
+      ++i;
+    }
+    end = std::min(i, text.size());
+    return out;
+  };
+  // The extent of the literal or block comment at offset i of s (its last character's offset), or i.
+  auto literalEnd = [](const std::string& s, size_t i)
+  {
+    if (s[i] == '"' || s[i] == '\'')
+    {
+      size_t j = i + 1;
+      while (j < s.size() && s[j] != s[i])
+        j += s[j] == '\\' ? 2 : 1;
+      return std::min(j, s.size() - 1);
+    }
+    if (s.compare(i, 2, "/*") == 0)
+    {
+      size_t close = s.find("*/", i + 2);
+      return close == std::string::npos ? s.size() - 1 : close + 1;
+    }
+    return i;
+  };
+  // s with its block comments a space each.
+  auto withoutComments = [&](const std::string& s)
+  {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+      size_t end = literalEnd(s, i);
+      if (s.compare(i, 2, "/*") == 0)
+        out += ' ';
+      else
+        out.append(s, i, end - i + 1);
+      i = end;
+    }
+    return out;
+  };
+  // s with each run of spaces outside its literals and comments one space, and none at either end.
+  auto collapsed = [&](const std::string& s)
+  {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+      if (s[i] == ' ')
+      {
+        if (!out.empty() && out.back() != ' ')
+          out += ' ';
+        continue;
+      }
+      size_t end = literalEnd(s, i);
+      out.append(s, i, end - i + 1);
+      i = end;
+    }
+    while (!out.empty() && out.back() == ' ')
+      out.pop_back();
+    return out;
+  };
+  // Whether the `{` at offset brace opens an `extern "C"` block, whose declarations are at file scope.
+  auto opensExternC = [](const std::string& text, size_t brace)
+  {
+    size_t end = brace == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", brace - 1);
+    if (end == std::string::npos || end < 2 || text.compare(end - 2, 3, "\"C\"") != 0)
+      return false;
+    size_t word = end < 3 ? std::string::npos : text.find_last_not_of(" \t\r\n", end - 3);
+    return word != std::string::npos && word >= 5 && text.compare(word - 5, 6, "extern") == 0;
+  };
+  // Calls fn(offset of a line's first token, whether it starts a directive, whether it is at file scope) for each line
+  // outside comments and literals, and skips a directive's lines. File scope is outside every brace but an `extern "C"`
+  // block's (the braces of #if branches counted as they are written: an unbalanced pair makes the rest of the file look
+  // inside one, and its uses stay as they were).
+  auto eachLine = [&](const std::string& text, auto fn)
+  {
+    bool lineStart = true;
+    std::vector<bool> braces; // the open braces, each whether it opens an extern "C" block
+    size_t depth = 0;         // those that do not
+    for (size_t i = 0; i < text.size();)
+    {
+      char c = text[i];
+      if (c == '\n')
+      {
+        lineStart = true;
+        ++i;
+        continue;
+      }
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.size() && text[i + 1] == '*')
+      {
+        size_t close = text.find("*/", i + 2);
+        i = close == std::string::npos ? text.size() : close + 2;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.size() && text[i + 1] == '/')
+      {
+        while (i < text.size() && text[i] != '\n')
+          ++i;
+        continue;
+      }
+      if (lineStart && c == '#')
+      {
+        size_t end = i;
+        fn(i, true, depth == 0);
+        logicalLine(text, i, end);
+        i = end;
+        continue;
+      }
+      if (c == '"' || c == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != c && text[j] != '\n')
+          j += text[j] == '\\' ? 2 : 1;
+        i = j < text.size() && text[j] == '\n' ? j : j + 1; // (an unclosed one ends at its line's end)
+        lineStart = false;
+        continue;
+      }
+      if (lineStart)
+      {
+        lineStart = false;
+        size_t next = fn(i, false, depth == 0);
+        if (next > i)
+        {
+          i = next;
+          continue;
+        }
+      }
+      if (c == '{')
+      {
+        braces.push_back(opensExternC(text, i));
+        depth += braces.back() ? 0 : 1;
+      }
+      else if (c == '}' && !braces.empty())
+      {
+        depth -= braces.back() ? 0 : 1;
+        braces.pop_back();
+      }
+      ++i;
+    }
+  };
+  auto identifierAt = [](const std::string& text, size_t at)
+  {
+    size_t end = at;
+    if (at < text.size() && (isalpha((unsigned char)text[at]) || text[at] == '_'))
+      while (end < text.size() && isIdentChar(text[end]))
+        ++end;
+    return text.substr(at, end - at);
+  };
+  // The library's function-like macros by name, each distinct definition of a name once.
+  std::map<std::string, std::vector<Definition>> definitions;
+  for (const std::string* text : texts)
+    eachLine(*text, [&](size_t at, bool directive, bool) -> size_t
+    {
+      if (!directive)
+        return at;
+      size_t end = at;
+      std::string line = logicalLine(*text, at, end);
+      size_t k = line.find_first_not_of(' ', 1);
+      if (k == std::string::npos || line.compare(k, 6, "define") != 0 || k + 6 >= line.size() || line[k + 6] != ' ')
+        return at;
+      k = line.find_first_not_of(' ', k + 6);
+      std::string name = k == std::string::npos ? std::string() : identifierAt(line, k);
+      if (name.empty() || k + name.size() >= line.size() || line[k + name.size()] != '(')
+        return at;
+      size_t close = line.find(')', k + name.size());
+      if (close == std::string::npos)
+        return at;
+      Definition d;
+      std::string list = line.substr(k + name.size() + 1, close - k - name.size() - 1);
+      for (size_t from = 0; from <= list.size();)
+      {
+        size_t comma = std::min(list.find(',', from), list.size());
+        std::string param = collapsed(list.substr(from, comma - from));
+        if (!param.empty() && param[0] == ' ')
+          param.erase(0, 1);
+        if (!param.empty())
+          d.params.push_back(param);
+        from = comma + 1;
+      }
+      d.body = collapsed(line.substr(close + 1));
+      if (!d.body.empty() && d.body[0] == ' ')
+        d.body.erase(0, 1);
+      std::vector<Definition>& of = definitions[name];
+      auto same = [&](const Definition& e) { return e.params == d.params && e.body == d.body; };
+      if (std::none_of(of.begin(), of.end(), same))
+        of.push_back(std::move(d));
+      return at;
+    });
+  // Those whose body defines functions: words before a name, its parameters and its braces, first (`static int
+  // NAME##_count(Window *window) { ... }`), and a `}` last; not a statement's (`if (x) { ... }`).
+  static const std::set<std::string> statementWords = {"if", "else", "for", "while", "do", "switch", "return", "case", "default",
+                                                       "goto", "break", "continue", "sizeof"};
+  auto definesFunctions = [&](const Definition& d)
+  {
+    std::string b = collapsed(withoutComments(d.body));
+    if (b.empty() || b.back() != '}' || statementWords.count(identifierAt(b, 0)) || identifierAt(b, 0).empty())
+      return false;
+    if (b.find("__VA_OPT__") != std::string::npos)
+      return false; // (C23's, not read here)
+    for (const std::string& p : d.params)
+      if (p != "..." && !std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }))
+        return false; // (GNU's named variadic parameter, `args...`: not read here)
+    size_t brace = b.find('{');
+    size_t before = brace == std::string::npos || brace == 0 ? std::string::npos : b.find_last_not_of(' ', brace - 1);
+    if (before == std::string::npos || b[before] != ')' || b.find_first_of(";=", 0) < brace)
+      return false;
+    int depth = 0;
+    size_t open = before;
+    for (; open != std::string::npos; --open)
+    {
+      depth += b[open] == ')' ? 1 : b[open] == '(' ? -1 : 0;
+      if (depth == 0 || open == 0)
+        break;
+    }
+    if (depth != 0 || open == 0)
+      return false;
+    size_t nameEnd = b.find_last_not_of(' ', open - 1);
+    return nameEnd != std::string::npos && isIdentChar(b[nameEnd]);
+  };
+  std::map<std::string, const Definition*> functionMacros;
+  for (const auto& [name, of] : definitions)
+    if (of.size() == 1 && definesFunctions(of[0]))
+      functionMacros[name] = &of[0];
+  if (functionMacros.empty())
+    return 0;
+  // C's replacement of a use: each parameter the argument's text, its spelling as a string after `#`, and `##` pasting
+  // the tokens either side of it. The body's comments are kept where they are, as the conversion keeps the comments of a
+  // macro's expansion, but beside `##` and after `#`, where they are spaces those operators skip.
+  auto expand = [&](const Definition& d, const std::vector<std::string>& args)
+  {
+    struct Piece
+    {
+      std::string text;
+      bool spaceBefore = false;
+    };
+    std::vector<Piece> tokens;
+    const std::string& b = d.body;
+    for (size_t i = 0; i < b.size();)
+    {
+      bool space = false;
+      while (i < b.size() && b[i] == ' ')
+      {
+        space = true;
+        ++i;
+      }
+      if (i >= b.size())
+        break;
+      size_t end = i + 1;
+      if (isIdentChar(b[i]))
+        while (end < b.size() && isIdentChar(b[end]))
+          ++end;
+      else if (b[i] == '"' || b[i] == '\'')
+      {
+        while (end < b.size() && b[end] != b[i])
+          end += b[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, b.size());
+      }
+      else if (b[i] == '#' && i + 1 < b.size() && b[i + 1] == '#')
+        end = i + 2;
+      else if (b.compare(i, 2, "/*") == 0)
+        end = literalEnd(b, i) + 1;
+      tokens.push_back({b.substr(i, end - i), space});
+      i = end;
+    }
+    auto comment = [](const Piece& t) { return t.text.compare(0, 2, "/*") == 0; };
+    std::vector<Piece> kept;
+    for (size_t k = 0; k < tokens.size(); ++k)
+    {
+      size_t next = k;
+      while (next < tokens.size() && comment(tokens[next]))
+        ++next;
+      bool beforePaste = next < tokens.size() && tokens[next].text == "##";
+      bool afterOperator = !kept.empty() && (kept.back().text == "##" || kept.back().text == "#");
+      if (!comment(tokens[k]) || (!beforePaste && !afterOperator))
+        kept.push_back(std::move(tokens[k]));
+    }
+    tokens = std::move(kept);
+    auto argumentOf = [&](const std::string& name) -> const std::string*
+    {
+      for (size_t p = 0; p < d.params.size(); ++p)
+        if (d.params[p] == name || (name == "__VA_ARGS__" && d.params[p] == "..."))
+          return p < args.size() ? &args[p] : nullptr;
+      return nullptr;
+    };
+    std::string out;
+    bool paste = false;
+    for (size_t k = 0; k < tokens.size(); ++k)
+    {
+      const Piece& t = tokens[k];
+      if (t.text == "##")
+      {
+        paste = true;
+        continue;
+      }
+      std::string piece = t.text;
+      if (t.text == "#" && k + 1 < tokens.size())
+        if (const std::string* argument = argumentOf(tokens[k + 1].text))
+        {
+          piece = "\"";
+          for (char c : *argument)
+            piece += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+          piece += "\"";
+          ++k;
+        }
+      if (const std::string* argument = argumentOf(t.text); argument && piece == t.text)
+        piece = *argument;
+      if (!paste && t.spaceBefore && !out.empty())
+        out += ' ';
+      out += piece;
+      paste = false;
+    }
+    return out;
+  };
+  int written = 0;
+  for (std::string* text : texts)
+  {
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
+    eachLine(*text, [&](size_t at, bool directive, bool fileScope) -> size_t
+    {
+      if (directive || !fileScope)
+        return at;
+      std::string name = identifierAt(*text, at);
+      auto macro = functionMacros.find(name);
+      if (macro == functionMacros.end())
+        return at;
+      size_t open = text->find_first_not_of(" \t\r\n", at + name.size());
+      if (open == std::string::npos || (*text)[open] != '(')
+        return at;
+      // the arguments, to the `)` that closes the use
+      std::vector<std::string> args;
+      std::string arg;
+      int depth = 0;
+      size_t i = open;
+      for (; i < text->size(); ++i)
+      {
+        char c = (*text)[i];
+        if (c == '"' || c == '\'')
+        {
+          size_t j = i + 1;
+          while (j < text->size() && (*text)[j] != c && (*text)[j] != '\n')
+            j += (*text)[j] == '\\' ? 2 : 1;
+          arg += text->substr(i, std::min(j + 1, text->size()) - i);
+          i = j;
+          continue;
+        }
+        if (c == '/' && i + 1 < text->size() && ((*text)[i + 1] == '*' || (*text)[i + 1] == '/'))
+        {
+          // (a comment is a space; the loop steps past its last character)
+          size_t close = (*text)[i + 1] == '*' ? text->find("*/", i + 2) : text->find('\n', i);
+          i = close == std::string::npos ? text->size() : (*text)[i + 1] == '*' ? close + 1 : close - 1;
+          arg += ' ';
+          continue;
+        }
+        if (c == '(' && depth++ == 0)
+          continue;
+        if (c == ')' && --depth == 0)
+          break;
+        if (c == ',' && depth == 1)
+        {
+          args.push_back(arg);
+          arg.clear();
+          continue;
+        }
+        arg += c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+      }
+      if (i >= text->size())
+        return at;
+      args.push_back(arg);
+      bool variadic = !macro->second->params.empty() && macro->second->params.back() == "...";
+      if (variadic && args.size() >= macro->second->params.size())
+      {
+        // (the variadic arguments are one, `__VA_ARGS__`, with the commas and spaces between them)
+        size_t fixed = macro->second->params.size() - 1;
+        std::string rest;
+        for (size_t a = fixed; a < args.size(); ++a)
+          rest += (a > fixed ? "," : "") + args[a];
+        args.resize(fixed);
+        args.push_back(rest);
+      }
+      for (std::string& a : args)
+        a = collapsed(a); // (each run of spaces one, none at either end, as `#` spells it)
+      if (args.size() == 1 && args[0].empty() && macro->second->params.empty())
+        args.clear();
+      if (args.size() != macro->second->params.size())
+        return at;
+      // (alone on its line: an optional `;`, then a comment or the line's end)
+      size_t after = text->find_first_not_of(" \t\r", i + 1);
+      if (after != std::string::npos && (*text)[after] == ';')
+        after = text->find_first_not_of(" \t\r", after + 1);
+      bool ends = after == std::string::npos || (*text)[after] == '\n';
+      if (!ends && text->compare(after, 2, "//") != 0 && text->compare(after, 2, "/*") != 0)
+        return at;
+      size_t lines = std::count(text->begin() + at, text->begin() + i + 1, '\n');
+      uses.push_back({{at, i + 1}, expand(*macro->second, args) + std::string(lines, '\n')});
+      return i + 1;
+    });
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text->replace(it->first.first, it->first.second - it->first.first, it->second);
+    written += int(uses.size());
+  }
+  return written;
+}

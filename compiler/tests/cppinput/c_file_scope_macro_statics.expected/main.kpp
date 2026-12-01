@@ -1,7 +1,7 @@
 private Operation scale = nullptr; private Operation shift = nullptr;
 
 private int adjust(int x) { return x * 2; }
-private int next(void) { static int calls = 0; return ++calls; }
+private int nextOfmain(void) { static int calls = 0; return ++calls; }
 
 extern "C" int loaded_scale(int x)
 {
@@ -13,6 +13,6 @@ extern "C" int loaded_scale(int x)
 int main(void)
 {
   shift = adjust;
-  next();
-  return loaded_scale(2) + shift(3) - 13 + next() - 2 + other_total() - 5;
+  nextOfmain();
+  return loaded_scale(2) + shift(3) - 13 + nextOfmain() - 2 + other_total() - 5;
 }

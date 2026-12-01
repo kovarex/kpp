@@ -1,7 +1,9 @@
 /* A macro's use at file scope that defines functions, which C pastes there: zstd's cpu.h, `C(sse3, 0)` of
    `#define C(name, bit) X(name, f1c, bit)`, X a function's definition, and SDL's `SDL_EGL_MakeCurrent_impl(X11)`. The
    parse read the name as a declaration's type ("the declaration declares nothing", "expected ';' after declaration"),
-   errors the conversion went past, as it writes the macros out. */
+   errors the conversion went past, as it writes the macros out. A use of a macro whose own body defines the functions
+   (Backend_impl) is written out before the conversion reads the file, and its function is converted as the file's own
+   are, its declaration before it too (c_macros_defining_functions). */
 private typedef struct
 {
   unsigned f1c;
@@ -10,9 +12,7 @@ private typedef struct
   private int has_sse3(Cpu const cpu) { return ((cpu.f1c) & (1U << 0)) != 0; }
   private int has_pclmuldq(Cpu const cpu) { return ((cpu.f1c) & (1U << 1)) != 0; }
 
-int X11_MakeCurrent(int context);
-
-int X11_MakeCurrent(int context) { return context + 1; }
+extern "C" int X11_MakeCurrent(int context) { return context + 1; }
 
   private int has_avx(Cpu const cpu) { return ((cpu.f1c) & (1U << 2)) != 0; };
 

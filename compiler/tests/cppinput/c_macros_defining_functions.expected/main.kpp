@@ -1,0 +1,48 @@
+/* A library's function-like macros whose expansion defines functions, used at file scope: SDL_egl_c.h's
+   `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+   SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`, which its KMS/DRM and
+   X11 drivers use (`SDL_EGL_CreateContext_impl(KMSDRM)`). A use is written out as C expands it before the conversion
+   reads the file, so that its functions are converted as the code around them is: where they read the core's pointer
+   to a struct that each driver defines, it is cast to the driver's struct (c_struct_each_driver_completes), and a void*
+   given to an object pointer is cast. The conversion wrote the expansion's text as it was, which kpp refused (the
+   core's struct has no members, a void* does not convert without a cast), and a use with a `;` after it "declares
+   nothing". A macro with two definitions (here under #if) is expanded by the conversion as before, which knows the one
+   a use reads. */
+
+private struct counter
+{
+  int count;
+};
+
+/* a file's own macro: a function and the function's name as a string */
+
+private struct counter *as_counter(void *p) { struct counter *typed = (counter*)p; return typed; }
+private const char *as_counter_name(void) { return "as_counter"; }
+
+/* the spaces of literals, the argument's and the body's, and the body's comments, kept */
+
+private const char *text_of(void) { /* the text, then more */ return "one  " "  and  " "two"; }
+
+/* the variadic arguments, of a use over two lines, and their spelling */
+
+private int sum_of_three(void) { int values[] = {1,2, 3}; return values[0] + values[1] + values[2]; }
+private const char *sum_of_three_text(void) { return "1,2, 3"; }
+
+private const auto SCALE_TWICE = 0;
+
+private int scaled(int x) { return x * 3; }
+
+int main(void)
+{
+  struct counter c = {4};
+  Window a = {1, nullptr};
+  Window b = {2, nullptr};
+  if (!create_a(&a) || !create_b(&b))
+    return 1;
+  int good = as_counter(&c)->count == 4 && strcmp(as_counter_name(), "as_counter") == 0 && sum_of_three() == 6 &&
+             strcmp(sum_of_three_text(), "1,2, 3") == 0 && strcmp(text_of(), "one    and  two") == 0 && scaled(2) == 6 &&
+             count_a(&a) == 8 && count_b(&b) == 12;
+  destroy_a(&a);
+  destroy_b(&b);
+  return good ? 0 : 1;
+}

@@ -1,0 +1,12 @@
+// macro written out at its uses: CORE_H
+
+typedef struct DriverData DriverData;
+
+typedef struct Window
+{
+  int id;
+  DriverData *internal;
+} Window;
+
+/* each driver's count, a function its driver's files define through the core's macro, which reads the driver's struct
+   through the core's pointer */

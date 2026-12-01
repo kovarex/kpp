@@ -104,6 +104,10 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
 // C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
 // Returns how many it spelled so.
 int spellCStaticAsserts(std::string& text);
+// A C library's function-like macros whose expansion defines functions, written out where it uses them (SDL_egl_c.h's
+// SDL_EGL_CreateContext_impl(KMSDRM)), in its inputs' texts before anything reads them (Converter/SourceEdits.inl).
+// Returns how many uses it wrote out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.
