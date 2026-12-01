@@ -1,0 +1,1901 @@
+// curl's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py curl linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test, its #define lines use and its code calls. kpp's converter reads it
+// (SystemHeaders).
+#include <arpa/inet.h>
+depends INADDR_LOOPBACK
+optimization htonl htons ntohl ntohs
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INADDR_LOOPBACK ((in_addr_t) 0x7f000001)
+#define INADDR_NONE ((in_addr_t) 0xffffffff)
+#define INET6_ADDRSTRLEN 46
+#define INET_ADDRSTRLEN 16
+#define IPPROTO_ESP IPPROTO_ESP
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <assert.h>
+#define __ASSERT_VOID_CAST (void)
+#define assert(expr) (__ASSERT_VOID_CAST (0))
+#include <brotli/decode.h>
+#define NULL ((void*)0)
+#include <ctype.h>
+optimization __tobody tolower
+functions isalnum isalpha isascii iscntrl isdigit isgraph islower isprint isspace isupper isxdigit
+#define __isascii(c) (((c) & ~0x7f) == 0)
+#define __isctype(c,type) ((*__ctype_b_loc ())[(int) (c)] & (unsigned short int) type)
+#define isalnum(c) __isctype((c), _ISalnum)
+#define isalpha(c) __isctype((c), _ISalpha)
+#define isascii(c) __isascii (c)
+#define iscntrl(c) __isctype((c), _IScntrl)
+#define isdigit(c) __isctype((c), _ISdigit)
+#define isgraph(c) __isctype((c), _ISgraph)
+#define islower(c) __isctype((c), _ISlower)
+#define isprint(c) __isctype((c), _ISprint)
+#define isspace(c) __isctype((c), _ISspace)
+#define isupper(c) __isctype((c), _ISupper)
+#define isxdigit(c) __isctype((c), _ISxdigit)
+#include <errno.h>
+#define EAGAIN 11
+#define ECONNABORTED 103
+#define EILSEQ 84
+#define EINVAL 22
+#define ENAMETOOLONG 36
+#define ENETDOWN 100
+#define ENETRESET 102
+#define ENOMEM 12
+#define ENOTEMPTY 39
+#define ESHUTDOWN 108
+#define ETIMEDOUT 110
+#define EWOULDBLOCK EAGAIN
+#define errno (*__errno_location ())
+#include <fcntl.h>
+#define O_CREAT 0100
+#define O_WRONLY 01
+#define R_OK 4
+#define SEEK_SET 0
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#include <fnmatch.h>
+#include <iconv.h>
+#include <ifaddrs.h>
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <libgen.h>
+#define basename __xpg_basename
+#include <limits.h>
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define PATH_MAX 4096
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#include <linux/tcp.h>
+#define TCP_FASTOPEN_CONNECT 30
+#define TCP_KEEPIDLE 4
+#define TCP_KEEPINTVL 5
+#define TCP_NODELAY 1
+#include <malloc.h>
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#include <memory.h>
+#define NULL ((void*)0)
+#include <net/if.h>
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <netdb.h>
+depends INADDR_LOOPBACK
+optimization htonl htons ntohl ntohs
+#define AF_UNIX PF_UNIX
+#define EAI_MEMORY -10
+#define EAI_NONAME -2
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INADDR_LOOPBACK ((in_addr_t) 0x7f000001)
+#define INADDR_NONE ((in_addr_t) 0xffffffff)
+#define INET6_ADDRSTRLEN 46
+#define INET_ADDRSTRLEN 16
+#define IPPROTO_ESP IPPROTO_ESP
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define NI_MAXHOST 1025
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <netinet/in.h>
+depends INADDR_LOOPBACK
+optimization htonl htons ntohl ntohs
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INADDR_LOOPBACK ((in_addr_t) 0x7f000001)
+#define INADDR_NONE ((in_addr_t) 0xffffffff)
+#define INET6_ADDRSTRLEN 46
+#define INET_ADDRSTRLEN 16
+#define IPPROTO_ESP IPPROTO_ESP
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <netinet/tcp.h>
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define TCP_FASTOPEN_CONNECT 30
+#define TCP_KEEPIDLE 4
+#define TCP_KEEPINTVL 5
+#define TCP_NODELAY 1
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <nss.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define NULL ((void*)0)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/bio.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/bn.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/buffer.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/conf.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/des.h>
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/dh.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/dsa.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/engine.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define EAGAIN 11
+#define ECONNABORTED 103
+#define EILSEQ 84
+#define EINVAL 22
+#define ENAMETOOLONG 36
+#define ENETDOWN 100
+#define ENETRESET 102
+#define ENGINE_CTRL_GET_CMD_FROM_NAME 13
+#define ENGINE_cleanup() while(0) continue
+#define ENOMEM 12
+#define ENOTEMPTY 39
+#define ERR_free_strings() while(0) continue
+#define ESHUTDOWN 108
+#define ETIMEDOUT 110
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define EWOULDBLOCK EAGAIN
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define errno (*__errno_location ())
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <openssl/err.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define EAGAIN 11
+#define ECONNABORTED 103
+#define EILSEQ 84
+#define EINVAL 22
+#define ENAMETOOLONG 36
+#define ENETDOWN 100
+#define ENETRESET 102
+#define ENOMEM 12
+#define ENOTEMPTY 39
+#define ERR_free_strings() while(0) continue
+#define ESHUTDOWN 108
+#define ETIMEDOUT 110
+#define EWOULDBLOCK EAGAIN
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define errno (*__errno_location ())
+#include <openssl/md4.h>
+depends OPENSSL_NO_MD4
+#define NULL ((void*)0)
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/md5.h>
+#define NULL ((void*)0)
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/ocsp.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define sk_GENERAL_NAME_num(sk) OPENSSL_sk_num(ossl_check_const_GENERAL_NAME_sk_type(sk))
+#define sk_GENERAL_NAME_value(sk,idx) ((GENERAL_NAME *)OPENSSL_sk_value(ossl_check_const_GENERAL_NAME_sk_type(sk), (idx)))
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <openssl/opensslconf.h>
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/opensslv.h>
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/pkcs12.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <openssl/rand.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/rsa.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <openssl/sha.h>
+#define NULL ((void*)0)
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#include <openssl/ssl.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define CRYPTO_EX_INDEX_SSL 0
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define HEADER_SSL_H
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_INIT_LOAD_CRYPTO_STRINGS 0x00000002L
+#define OPENSSL_INIT_LOAD_SSL_STRINGS 0x00200000L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSL2_VERSION 0x0002
+#define SSL3_MT_CERTIFICATE_STATUS 22
+#define SSL3_MT_ENCRYPTED_EXTENSIONS 8
+#define SSL3_MT_END_OF_EARLY_DATA 5
+#define SSL3_MT_KEY_UPDATE 24
+#define SSL3_MT_MESSAGE_HASH 254
+#define SSL3_MT_NEWSESSION_TICKET 4
+#define SSL3_MT_NEXT_PROTO 67
+#define SSL3_RT_HEADER 0x100
+#define SSL3_RT_INNER_CONTENT_TYPE 0x101
+#define SSL3_VERSION 0x0300
+#define SSL_COMP_free_compression_methods() while(0) continue
+#define SSL_CTRL_CHAIN 88
+#define SSL_CTRL_CHAIN_CERT 89
+#define SSL_CTRL_EXTRA_CHAIN_CERT 14
+#define SSL_CTRL_GET_TLSEXT_STATUS_REQ_OCSP_RESP 70
+#define SSL_CTRL_MODE 33
+#define SSL_CTRL_SET_GROUPS_LIST 92
+#define SSL_CTRL_SET_MAX_PROTO_VERSION 124
+#define SSL_CTRL_SET_MIN_PROTO_VERSION 123
+#define SSL_CTRL_SET_MSG_CALLBACK 15
+#define SSL_CTRL_SET_MSG_CALLBACK_ARG 16
+#define SSL_CTRL_SET_SESS_CACHE_MODE 44
+#define SSL_CTRL_SET_TLSEXT_HOSTNAME 55
+#define SSL_CTRL_SET_TLSEXT_STATUS_REQ_TYPE 65
+#define SSL_CTX_add0_chain_cert(ctx,x509) SSL_CTX_ctrl(ctx,SSL_CTRL_CHAIN_CERT,0,(char *)(x509))
+#define SSL_CTX_add_extra_chain_cert(ctx,x509) SSL_CTX_ctrl(ctx,SSL_CTRL_EXTRA_CHAIN_CERT,0,(char *)(x509))
+#define SSL_CTX_clear_chain_certs(ctx) SSL_CTX_set0_chain(ctx,NULL)
+#define SSL_CTX_set0_chain(ctx,sk) SSL_CTX_ctrl(ctx,SSL_CTRL_CHAIN,0,(char *)(sk))
+#define SSL_CTX_set1_groups_list(ctx,s) SSL_CTX_ctrl(ctx,SSL_CTRL_SET_GROUPS_LIST,0,(char *)(s))
+#define SSL_CTX_set_max_proto_version(ctx,version) SSL_CTX_ctrl(ctx, SSL_CTRL_SET_MAX_PROTO_VERSION, version, NULL)
+#define SSL_CTX_set_min_proto_version(ctx,version) SSL_CTX_ctrl(ctx, SSL_CTRL_SET_MIN_PROTO_VERSION, version, NULL)
+#define SSL_CTX_set_mode(ctx,op) SSL_CTX_ctrl((ctx),SSL_CTRL_MODE,(op),NULL)
+#define SSL_CTX_set_msg_callback_arg(ctx,arg) SSL_CTX_ctrl((ctx), SSL_CTRL_SET_MSG_CALLBACK_ARG, 0, (arg))
+#define SSL_CTX_set_session_cache_mode(ctx,m) SSL_CTX_ctrl(ctx,SSL_CTRL_SET_SESS_CACHE_MODE,m,NULL)
+#define SSL_ERROR_WANT_ASYNC 9
+#define SSL_ERROR_WANT_ASYNC_JOB 10
+#define SSL_MODE_RELEASE_BUFFERS 0x00000010U
+#define SSL_OP_BIT(n) ((uint64_t)1 << (uint64_t)n)
+#define SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS SSL_OP_BIT(11)
+#define SSL_OP_NETSCAPE_REUSE_CIPHER_CHANGE_BUG 0x0
+#define SSL_OP_NO_COMPRESSION SSL_OP_BIT(17)
+#define SSL_OP_NO_TICKET SSL_OP_BIT(14)
+#define SSL_get_app_data(s) (SSL_get_ex_data(s,0))
+#define SSL_get_cipher(s) SSL_CIPHER_get_name(SSL_get_current_cipher(s))
+#define SSL_get_cipher_name(s) SSL_CIPHER_get_name(SSL_get_current_cipher(s))
+#define SSL_get_ex_new_index(l,p,newf,dupf,freef) CRYPTO_get_ex_new_index(CRYPTO_EX_INDEX_SSL, l, p, newf, dupf, freef)
+#define SSL_get_peer_certificate SSL_get1_peer_certificate
+#define SSL_get_tlsext_status_ocsp_resp(ssl,arg) SSL_ctrl(ssl,SSL_CTRL_GET_TLSEXT_STATUS_REQ_OCSP_RESP,0,arg)
+#define SSL_library_init() OPENSSL_init_ssl(0, NULL)
+#define SSL_load_error_strings() OPENSSL_init_ssl(OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS, NULL)
+#define SSL_set_app_data(s,arg) (SSL_set_ex_data(s,0,(char *)(arg)))
+#define SSL_set_tlsext_host_name(s,name) SSL_ctrl(s,SSL_CTRL_SET_TLSEXT_HOSTNAME,TLSEXT_NAMETYPE_host_name, (void *)name)
+#define SSL_set_tlsext_status_type(ssl,type) SSL_ctrl(ssl,SSL_CTRL_SET_TLSEXT_STATUS_REQ_TYPE,type,NULL)
+#define SSLeay OpenSSL_version_num
+#define SSLeay_add_ssl_algorithms() SSL_library_init()
+#define SSLv23_client_method TLS_client_method
+#define STACK_OF(type) struct stack_st_##type
+#define TLS1_1_VERSION 0x0302
+#define TLS1_2_VERSION 0x0303
+#define TLS1_3_VERSION 0x0304
+#define TLSEXT_NAMETYPE_host_name 0
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <openssl/ui.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <openssl/x509v3.h>
+#define BIO_CLOSE 0x01
+#define BIO_CTRL_INFO 3
+#define BIO_CTRL_RESET 1
+#define BIO_C_GET_BUF_MEM_PTR 115
+#define BIO_C_SET_FILENAME 108
+#define BIO_C_SET_SSL 109
+#define BIO_FP_READ 0x02
+#define BIO_get_mem_data(b,pp) BIO_ctrl(b,BIO_CTRL_INFO,0,(char *)(pp))
+#define BIO_get_mem_ptr(b,pp) BIO_ctrl(b,BIO_C_GET_BUF_MEM_PTR,0, (char *)(pp))
+#define BIO_read_filename(b,name) (int)BIO_ctrl(b,BIO_C_SET_FILENAME, BIO_CLOSE|BIO_FP_READ,(char *)(name))
+#define BIO_reset(b) (int)BIO_ctrl(b,BIO_CTRL_RESET,0,NULL)
+#define BIO_set_ssl(b,ssl,c) BIO_ctrl(b,BIO_C_SET_SSL,c,(char *)(ssl))
+#define CONF_MFLAGS_DEFAULT_SECTION 0x20
+#define CONF_modules_free() while(0) continue
+#define EVP_MD_CTX_create() EVP_MD_CTX_new()
+#define EVP_MD_CTX_destroy(ctx) EVP_MD_CTX_free((ctx))
+#define EVP_PKEY_id EVP_PKEY_get_id
+#define EVP_cleanup() while(0) continue
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_INIT_ADD_ALL_CIPHERS 0x00000004L
+#define OPENSSL_INIT_ADD_ALL_DIGESTS 0x00000008L
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 0
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |_OPENSSL_VERSION_PRE_RELEASE )
+#define OPENSSL_VERSION_PATCH 13
+#define OPENSSL_VERSION_STRING 6
+#define OPENSSL_add_all_algorithms_noconf() OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS, NULL)
+#define OPENSSL_free(addr) CRYPTO_free(addr, OPENSSL_FILE, OPENSSL_LINE)
+#define OPENSSL_malloc(num) CRYPTO_malloc(num, OPENSSL_FILE, OPENSSL_LINE)
+#define OpenSSL_add_all_algorithms() OPENSSL_add_all_algorithms_noconf()
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#define SSLeay OpenSSL_version_num
+#define STACK_OF(type) struct stack_st_##type
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define X509_V_FLAG_PARTIAL_CHAIN 0x80000
+#define X509_V_FLAG_TRUSTED_FIRST 0x8000
+#define X509_get_notAfter X509_getm_notAfter
+#define X509_get_notBefore X509_getm_notBefore
+#define _OPENSSL_VERSION_PRE_RELEASE 0x0L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define sk_GENERAL_NAME_num(sk) OPENSSL_sk_num(ossl_check_const_GENERAL_NAME_sk_type(sk))
+#define sk_GENERAL_NAME_value(sk,idx) ((GENERAL_NAME *)OPENSSL_sk_value(ossl_check_const_GENERAL_NAME_sk_type(sk), (idx)))
+#define sk_X509_EXTENSION_num(sk) OPENSSL_sk_num(ossl_check_const_X509_EXTENSION_sk_type(sk))
+#define sk_X509_EXTENSION_value(sk,idx) ((X509_EXTENSION *)OPENSSL_sk_value(ossl_check_const_X509_EXTENSION_sk_type(sk), (idx)))
+#define sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))
+#define sk_X509_pop(sk) ((X509 *)OPENSSL_sk_pop(ossl_check_X509_sk_type(sk)))
+#define sk_X509_pop_free(sk,freefunc) OPENSSL_sk_pop_free(ossl_check_X509_sk_type(sk),ossl_check_X509_freefunc_type(freefunc))
+#define sk_X509_value(sk,idx) ((X509 *)OPENSSL_sk_value(ossl_check_const_X509_sk_type(sk), (idx)))
+#include <poll.h>
+#define POLLIN 0x001
+#define POLLOUT 0x004
+#define POLLPRI 0x002
+#define POLLRDBAND 0x080
+#define POLLRDNORM 0x040
+#define POLLWRNORM 0x100
+#include <pthread.h>
+#define NULL ((void*)0)
+#include <pwd.h>
+#include <setjmp.h>
+#define sigsetjmp(env,savemask) __sigsetjmp (env, savemask)
+#include <signal.h>
+#define SA_RESTART 0x10000000
+#define SIGALRM 14
+#define SIGPIPE 13
+#include <stdarg.h>
+#include <stdbool.h>
+#define bool _Bool
+#define false 0
+#define true 1
+#include <stddef.h>
+#define NULL ((void*)0)
+#include <stdint.h>
+#include <stdio.h>
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#include <stdlib.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define NULL ((void*)0)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <string.h>
+#define NULL ((void*)0)
+#include <strings.h>
+#include <sys/ioctl.h>
+#define _IOC(dir,type,nr,size) (((dir) << _IOC_DIRSHIFT) | ((type) << _IOC_TYPESHIFT) | ((nr) << _IOC_NRSHIFT) | ((size) << _IOC_SIZESHIFT))
+#define _IOC_DIRSHIFT (_IOC_SIZESHIFT+_IOC_SIZEBITS)
+#define _IOC_NRBITS 8
+#define _IOC_NRSHIFT 0
+#define _IOC_SIZEBITS 14
+#define _IOC_SIZESHIFT (_IOC_TYPESHIFT+_IOC_TYPEBITS)
+#define _IOC_TYPEBITS 8
+#define _IOC_TYPECHECK(t) (sizeof(t))
+#define _IOC_TYPESHIFT (_IOC_NRSHIFT+_IOC_NRBITS)
+#define _IOC_WRITE 1U
+#define _IOW(type,nr,size) _IOC(_IOC_WRITE,(type),(nr),(_IOC_TYPECHECK(size)))
+#include <sys/param.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define NULL ((void*)0)
+#define PATH_MAX 4096
+#define SA_RESTART 0x10000000
+#define SIGALRM 14
+#define SIGPIPE 13
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/poll.h>
+#define POLLIN 0x001
+#define POLLOUT 0x004
+#define POLLPRI 0x002
+#define POLLRDBAND 0x080
+#define POLLRDNORM 0x040
+#define POLLWRNORM 0x100
+#include <sys/select.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/socket.h>
+#define AF_UNIX PF_UNIX
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_NOSIGNAL MSG_NOSIGNAL
+#define MSG_PEEK MSG_PEEK
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define SO_BINDTODEVICE 25
+#define SO_ERROR 4
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/stat.h>
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define S_ISCHR(mode) __S_ISTYPE((mode), __S_IFCHR)
+#define S_ISDIR(mode) __S_ISTYPE((mode), __S_IFDIR)
+#define S_ISFIFO(mode) __S_ISTYPE((mode), __S_IFIFO)
+#define S_ISREG(mode) __S_ISTYPE((mode), __S_IFREG)
+#define __S_IFCHR 0020000
+#define __S_IFDIR 0040000
+#define __S_IFIFO 0010000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#define __S_ISTYPE(mode,mask) (((mode) & __S_IFMT) == (mask))
+#include <sys/time.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/types.h>
+#define FD_ISSET(fd,fdsetp) __FD_ISSET (fd, fdsetp)
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_SETSIZE __FD_SETSIZE
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_ISSET(d,s) ((__FDS_BITS (s)[__FD_ELT (d)] & __FD_MASK (d)) != 0)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_SETSIZE 1024
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/un.h>
+#define NULL ((void*)0)
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#define SA_RESTART 0x10000000
+#define SIGALRM 14
+#define SIGPIPE 13
+#include <time.h>
+#define NULL ((void*)0)
+#include <unistd.h>
+#define NULL ((void*)0)
+#define R_OK 4
+#define SEEK_SET 0
+#define _LFS64_LARGEFILE 1
+declare unsigned char *ASN1_STRING_data(ASN1_STRING *x);
+declare const unsigned char *ASN1_STRING_get0_data(const ASN1_STRING *x);
+declare int ASN1_STRING_length(const ASN1_STRING *x);
+declare int ASN1_STRING_print(BIO *bp, const ASN1_STRING *v);
+declare int ASN1_STRING_to_UTF8(unsigned char **out, const ASN1_STRING *in);
+declare int ASN1_STRING_type(const ASN1_STRING *x);
+declare int ASN1_TIME_print(BIO *bp, const ASN1_TIME *tm);
+declare long BIO_ctrl(BIO *bp, int cmd, long larg, void *parg);
+declare const BIO_METHOD *BIO_f_ssl(void);
+declare int BIO_free(BIO *a);
+declare BIO *BIO_new(const BIO_METHOD *type);
+declare BIO *BIO_new_mem_buf(const void *buf, int len);
+declare int BIO_printf(BIO *bio, const char *format, ...);
+declare int BIO_puts(BIO *bp, const char *buf);
+declare const BIO_METHOD *BIO_s_file(void);
+declare const BIO_METHOD *BIO_s_mem(void);
+declare int BN_num_bits(const BIGNUM *a);
+declare int BN_print(BIO *bio, const BIGNUM *a);
+declare BrotliDecoderState *BrotliDecoderCreateInstance(brotli_alloc_func alloc_func, brotli_free_func free_func, void *opaque);
+declare BrotliDecoderResult BrotliDecoderDecompressStream(BrotliDecoderState *state, size_t *available_in, const uint8_t **next_in, size_t *available_out, uint8_t **next_out, size_t *total_out);
+declare void BrotliDecoderDestroyInstance(BrotliDecoderState *state);
+declare BrotliDecoderErrorCode BrotliDecoderGetErrorCode(const BrotliDecoderState *state);
+declare uint32_t BrotliDecoderVersion(void);
+declare int CONF_modules_load_file(const char *filename, const char *appname, unsigned long flags);
+declare void CRYPTO_free(void *ptr, const char *file, int line);
+declare int CRYPTO_get_ex_new_index(int class_index, long argl, void *argp, CRYPTO_EX_new *new_func, CRYPTO_EX_dup *dup_func, CRYPTO_EX_free *free_func);
+declare void *CRYPTO_malloc(size_t num, const char *file, int line);
+declare void DES_ecb_encrypt(const_DES_cblock *input, DES_cblock *output, DES_key_schedule *ks, int enc);
+declare int DES_set_key(const_DES_cblock *key, DES_key_schedule *schedule);
+declare void DES_set_odd_parity(DES_cblock *key);
+declare void DH_get0_key(const DH *dh, const BIGNUM **pub_key, const BIGNUM **priv_key);
+declare void DH_get0_pqg(const DH *dh, const BIGNUM **p, const BIGNUM **q, const BIGNUM **g);
+declare void DSA_get0_key(const DSA *d, const BIGNUM **pub_key, const BIGNUM **priv_key);
+declare void DSA_get0_pqg(const DSA *d, const BIGNUM **p, const BIGNUM **q, const BIGNUM **g);
+declare ENGINE *ENGINE_by_id(const char *id);
+declare int ENGINE_ctrl(ENGINE *e, int cmd, long i, void *p, void (*f)(void));
+declare int ENGINE_ctrl_cmd(ENGINE *e, const char *cmd_name, long i, void *p, void (*f)(void), int cmd_optional);
+declare int ENGINE_finish(ENGINE *e);
+declare int ENGINE_free(ENGINE *e);
+declare ENGINE *ENGINE_get_first(void);
+declare const char *ENGINE_get_id(const ENGINE *e);
+declare ENGINE *ENGINE_get_next(ENGINE *e);
+declare int ENGINE_init(ENGINE *e);
+declare void ENGINE_load_builtin_engines(void);
+declare EVP_PKEY *ENGINE_load_private_key(ENGINE *e, const char *key_id, UI_METHOD *ui_method, void *callback_data);
+declare int ENGINE_set_default(ENGINE *e, unsigned int flags);
+declare int ERR_GET_LIB(unsigned long errcode);
+declare int ERR_GET_REASON(unsigned long errcode);
+declare void ERR_clear_error(void);
+declare char *ERR_error_string(unsigned long e, char *buf);
+declare void ERR_error_string_n(unsigned long e, char *buf, size_t len);
+declare unsigned long ERR_get_error(void);
+declare unsigned long ERR_peek_error(void);
+declare unsigned long ERR_peek_last_error(void);
+declare void ERR_print_errors_fp(FILE *fp);
+declare void ERR_remove_state(unsigned long pid);
+declare void ERR_remove_thread_state(void *);
+declare int EVP_DigestFinal_ex(EVP_MD_CTX *ctx, unsigned char *md, unsigned int *s);
+declare int EVP_DigestInit_ex(EVP_MD_CTX *ctx, const EVP_MD *type, ENGINE *impl);
+declare int EVP_DigestUpdate(EVP_MD_CTX *ctx, const void *d, size_t cnt);
+declare void EVP_MD_CTX_free(EVP_MD_CTX *ctx);
+declare EVP_MD_CTX *EVP_MD_CTX_new(void);
+declare int EVP_PKEY_copy_parameters(EVP_PKEY *to, const EVP_PKEY *from);
+declare void EVP_PKEY_free(EVP_PKEY *pkey);
+declare const struct dh_st *EVP_PKEY_get0_DH(const EVP_PKEY *pkey);
+declare const struct dsa_st *EVP_PKEY_get0_DSA(const EVP_PKEY *pkey);
+declare const struct rsa_st *EVP_PKEY_get0_RSA(const EVP_PKEY *pkey);
+declare struct rsa_st *EVP_PKEY_get1_RSA(EVP_PKEY *pkey);
+declare const EVP_MD *EVP_md5(void);
+declare const EVP_MD *EVP_sha256(void);
+declare void GENERAL_NAMES_free(GENERAL_NAMES *a);
+declare int MD4_Final(unsigned char *md, MD4_CTX *c);
+declare int MD4_Init(MD4_CTX *c);
+declare int MD4_Update(MD4_CTX *c, const void *data, size_t len);
+declare int MD5_Final(unsigned char *md, MD5_CTX *c);
+declare int MD5_Init(MD5_CTX *c);
+declare int MD5_Update(MD5_CTX *c, const void *data, size_t len);
+declare void OCSP_BASICRESP_free(OCSP_BASICRESP *a);
+declare void OCSP_RESPONSE_free(OCSP_RESPONSE *a);
+declare int OCSP_basic_add1_cert(OCSP_BASICRESP *resp, X509 *cert);
+declare int OCSP_basic_verify(OCSP_BASICRESP *bs, struct stack_st_X509 *certs, X509_STORE *st, unsigned long flags);
+declare const char *OCSP_cert_status_str(long s);
+declare int OCSP_check_validity(ASN1_GENERALIZEDTIME *thisupd, ASN1_GENERALIZEDTIME *nextupd, long sec, long maxsec);
+declare const char *OCSP_crl_reason_str(long s);
+declare int OCSP_resp_count(OCSP_BASICRESP *bs);
+declare OCSP_SINGLERESP *OCSP_resp_get0(OCSP_BASICRESP *bs, int idx);
+declare OCSP_BASICRESP *OCSP_response_get1_basic(OCSP_RESPONSE *resp);
+declare int OCSP_response_status(OCSP_RESPONSE *resp);
+declare const char *OCSP_response_status_str(long s);
+declare int OCSP_single_get0_status(OCSP_SINGLERESP *single, int *reason, ASN1_GENERALIZEDTIME **revtime, ASN1_GENERALIZEDTIME **thisupd, ASN1_GENERALIZEDTIME **nextupd);
+declare int OPENSSL_init_crypto(uint64_t opts, const OPENSSL_INIT_SETTINGS *settings);
+declare int OPENSSL_init_ssl(uint64_t opts, const OPENSSL_INIT_SETTINGS *settings);
+declare void OPENSSL_load_builtin_modules(void);
+declare int OPENSSL_sk_num(const OPENSSL_STACK *);
+declare void *OPENSSL_sk_pop(OPENSSL_STACK *st);
+declare void OPENSSL_sk_pop_free(OPENSSL_STACK *st, void (*func)(void *));
+declare void *OPENSSL_sk_value(const OPENSSL_STACK *, int);
+declare const char *OpenSSL_version(int type);
+declare unsigned long OpenSSL_version_num(void);
+declare EVP_PKEY *PEM_read_bio_PrivateKey(BIO *out, EVP_PKEY **x, pem_password_cb *cb, void *u);
+declare X509 *PEM_read_bio_X509(BIO *out, X509 **x, pem_password_cb *cb, void *u);
+declare X509 *PEM_read_bio_X509_AUX(BIO *out, X509 **x, pem_password_cb *cb, void *u);
+declare int PEM_write_bio_X509(BIO *out, const X509 *x);
+declare void PKCS12_PBE_add(void);
+declare void PKCS12_free(PKCS12 *a);
+declare int PKCS12_parse(PKCS12 *p12, const char *pass, EVP_PKEY **pkey, X509 **cert, struct stack_st_X509 **ca);
+declare void RAND_add(const void *buf, int num, double randomness);
+declare int RAND_bytes(unsigned char *buf, int num);
+declare const char *RAND_file_name(char *file, size_t num);
+declare int RAND_load_file(const char *file, long max_bytes);
+declare int RAND_status(void);
+declare int RSA_flags(const RSA *r);
+declare void RSA_free(RSA *r);
+declare void RSA_get0_key(const RSA *r, const BIGNUM **n, const BIGNUM **e, const BIGNUM **d);
+declare int SHA256_Final(unsigned char *md, SHA256_CTX *c);
+declare int SHA256_Init(SHA256_CTX *c);
+declare int SHA256_Update(SHA256_CTX *c, const void *data, size_t len);
+declare const char *SSL_CIPHER_get_name(const SSL_CIPHER *c);
+declare int SSL_CTX_add_client_CA(SSL_CTX *ctx, X509 *x);
+declare int SSL_CTX_check_private_key(const SSL_CTX *ctx);
+declare long SSL_CTX_ctrl(SSL_CTX *ctx, int cmd, long larg, void *parg);
+declare void SSL_CTX_free(SSL_CTX *);
+declare X509_STORE *SSL_CTX_get_cert_store(const SSL_CTX *);
+declare int SSL_CTX_load_verify_dir(SSL_CTX *ctx, const char *CApath);
+declare int SSL_CTX_load_verify_file(SSL_CTX *ctx, const char *CAfile);
+declare int SSL_CTX_load_verify_locations(SSL_CTX *ctx, const char *CAfile, const char *CApath);
+declare SSL_CTX *SSL_CTX_new(const SSL_METHOD *meth);
+declare void SSL_CTX_sess_set_new_cb(SSL_CTX *ctx, int (*new_session_cb)(struct ssl_st *, SSL_SESSION *));
+declare int SSL_CTX_set_alpn_protos(SSL_CTX *ctx, const unsigned char *protos, unsigned int protos_len);
+declare int SSL_CTX_set_cipher_list(SSL_CTX *, const char *str);
+declare int SSL_CTX_set_ciphersuites(SSL_CTX *ctx, const char *str);
+declare void SSL_CTX_set_default_passwd_cb(SSL_CTX *ctx, pem_password_cb *cb);
+declare void SSL_CTX_set_default_passwd_cb_userdata(SSL_CTX *ctx, void *u);
+declare int SSL_CTX_set_default_verify_paths(SSL_CTX *ctx);
+declare void SSL_CTX_set_keylog_callback(SSL_CTX *ctx, SSL_CTX_keylog_cb_func cb);
+declare void SSL_CTX_set_msg_callback(SSL_CTX *ctx, void (*cb)(int, int, int, const void *, size_t, SSL *, void *));
+declare void SSL_CTX_set_next_proto_select_cb(SSL_CTX *s, SSL_CTX_npn_select_cb_func cb, void *arg);
+declare uint64_t SSL_CTX_set_options(SSL_CTX *ctx, uint64_t op);
+declare void SSL_CTX_set_post_handshake_auth(SSL_CTX *ctx, int val);
+declare int SSL_CTX_set_srp_password(SSL_CTX *ctx, char *password);
+declare int SSL_CTX_set_srp_username(SSL_CTX *ctx, char *name);
+declare void SSL_CTX_set_verify(SSL_CTX *ctx, int mode, SSL_verify_cb callback);
+declare int SSL_CTX_use_PrivateKey(SSL_CTX *ctx, EVP_PKEY *pkey);
+declare int SSL_CTX_use_PrivateKey_file(SSL_CTX *ctx, const char *file, int type);
+declare int SSL_CTX_use_certificate(SSL_CTX *ctx, X509 *x);
+declare int SSL_CTX_use_certificate_chain_file(SSL_CTX *ctx, const char *file);
+declare int SSL_CTX_use_certificate_file(SSL_CTX *ctx, const char *file, int type);
+declare void SSL_SESSION_free(SSL_SESSION *ses);
+declare size_t SSL_SESSION_get_master_key(const SSL_SESSION *sess, unsigned char *out, size_t outlen);
+declare const char *SSL_alert_desc_string_long(int value);
+declare int SSL_connect(SSL *ssl);
+declare long SSL_ctrl(SSL *ssl, int cmd, long larg, void *parg);
+declare void SSL_free(SSL *ssl);
+declare void SSL_get0_alpn_selected(const SSL *ssl, const unsigned char **data, unsigned int *len);
+declare X509 *SSL_get_certificate(const SSL *ssl);
+declare size_t SSL_get_client_random(const SSL *ssl, unsigned char *out, size_t outlen);
+declare const SSL_CIPHER *SSL_get_current_cipher(const SSL *s);
+declare int SSL_get_error(const SSL *s, int ret_code);
+declare void *SSL_get_ex_data(const SSL *ssl, int idx);
+declare struct stack_st_X509 *SSL_get_peer_cert_chain(const SSL *s);
+declare struct evp_pkey_st *SSL_get_privatekey(const SSL *ssl);
+declare SSL_SESSION *SSL_get_session(const SSL *ssl);
+declare int SSL_get_shutdown(const SSL *ssl);
+declare long SSL_get_verify_result(const SSL *ssl);
+declare const char *SSL_get_version(const SSL *s);
+declare SSL *SSL_new(SSL_CTX *ctx);
+declare int SSL_pending(const SSL *s);
+declare int SSL_read(SSL *ssl, void *buf, int num);
+declare int SSL_set_alpn_protos(SSL *ssl, const unsigned char *protos, unsigned int protos_len);
+declare void SSL_set_bio(SSL *s, BIO *rbio, BIO *wbio);
+declare void SSL_set_connect_state(SSL *s);
+declare int SSL_set_ex_data(SSL *ssl, int idx, void *data);
+declare int SSL_set_fd(SSL *s, int fd);
+declare int SSL_set_session(SSL *to, SSL_SESSION *session);
+declare int SSL_shutdown(SSL *s);
+declare int SSL_version(const SSL *ssl);
+declare int SSL_write(SSL *ssl, const void *buf, int num);
+declare const SSL_METHOD *TLS_client_method(void);
+declare const SSL_METHOD *TLS_method(void);
+declare const SSL_METHOD *TLSv1_1_client_method(void);
+declare const SSL_METHOD *TLSv1_2_client_method(void);
+declare const SSL_METHOD *TLSv1_client_method(void);
+declare UI_METHOD *UI_OpenSSL(void);
+declare UI_METHOD *UI_create_method(const char *name);
+declare void UI_destroy_method(UI_METHOD *ui_method);
+declare void *UI_get0_user_data(UI *ui);
+declare int UI_get_input_flags(UI_STRING *uis);
+declare enum UI_string_types UI_get_string_type(UI_STRING *uis);
+declare int UI_method_set_closer(UI_METHOD *method, int (*closer)(UI *));
+declare int UI_method_set_opener(UI_METHOD *method, int (*opener)(UI *));
+declare int UI_method_set_reader(UI_METHOD *method, int (*reader)(UI *, UI_STRING *));
+declare int UI_method_set_writer(UI_METHOD *method, int (*writer)(UI *, UI_STRING *));
+declare int UI_set_result(UI *ui, UI_STRING *uis, const char *result);
+declare int X509V3_EXT_print(BIO *out, X509_EXTENSION *ext, unsigned long flag, int indent);
+declare ASN1_OCTET_STRING *X509_EXTENSION_get_data(X509_EXTENSION *ne);
+declare ASN1_OBJECT *X509_EXTENSION_get_object(X509_EXTENSION *ex);
+declare X509_LOOKUP_METHOD *X509_LOOKUP_file(void);
+declare ASN1_STRING *X509_NAME_ENTRY_get_data(const X509_NAME_ENTRY *ne);
+declare X509_NAME_ENTRY *X509_NAME_get_entry(const X509_NAME *name, int loc);
+declare int X509_NAME_get_index_by_NID(const X509_NAME *name, int nid, int lastpos);
+declare char *X509_NAME_oneline(const X509_NAME *a, char *buf, int size);
+declare int X509_NAME_print_ex(BIO *out, const X509_NAME *nm, int indent, unsigned long flags);
+declare int X509_PUBKEY_get0_param(ASN1_OBJECT **ppkalg, const unsigned char **pk, int *ppklen, X509_ALGOR **pa, const X509_PUBKEY *pub);
+declare int X509_STORE_add_cert(X509_STORE *ctx, X509 *x);
+declare X509_LOOKUP *X509_STORE_add_lookup(X509_STORE *v, X509_LOOKUP_METHOD *m);
+declare int X509_STORE_set_flags(X509_STORE *ctx, unsigned long flags);
+declare int X509_check_issued(X509 *issuer, X509 *subject);
+declare void X509_free(X509 *a);
+declare const struct stack_st_X509_EXTENSION *X509_get0_extensions(const X509 *x);
+declare const ASN1_TIME *X509_get0_notAfter(const X509 *x);
+declare const ASN1_TIME *X509_get0_notBefore(const X509 *x);
+declare void X509_get0_signature(const ASN1_BIT_STRING **psig, const X509_ALGOR **palg, const X509 *x);
+declare X509_PUBKEY *X509_get_X509_PUBKEY(const X509 *x);
+declare void *X509_get_ext_d2i(const X509 *x, int nid, int *crit, int *idx);
+declare X509_NAME *X509_get_issuer_name(const X509 *a);
+declare EVP_PKEY *X509_get_pubkey(X509 *x);
+declare ASN1_INTEGER *X509_get_serialNumber(X509 *x);
+declare X509_NAME *X509_get_subject_name(const X509 *a);
+declare long X509_get_version(const X509 *x);
+declare int X509_load_crl_file(X509_LOOKUP *ctx, const char *file, int type);
+declare const char *X509_verify_cert_error_string(long n);
+declare const unsigned short **__ctype_b_loc(void);
+declare int __sigsetjmp(struct __jmp_buf_tag __env[1], int __savemask);
+declare int accept(int __fd, struct sockaddr *__addr, socklen_t *__addr_len);
+declare int access(const char *__name, int __type);
+declare unsigned int alarm(unsigned int __seconds);
+declare __uint32_t arc4random(void);
+declare int atexit(void (*__func)(void));
+declare int atoi(const char *__nptr);
+declare char *basename(const char *__filename);
+declare int bind(int __fd, const struct sockaddr *__addr, socklen_t __len);
+declare void *calloc(size_t __nmemb, size_t __size);
+declare int clock_gettime(clockid_t __clock_id, struct timespec *__tp);
+declare int close(int __fd);
+declare int connect(int __fd, const struct sockaddr *__addr, socklen_t __len);
+declare OCSP_RESPONSE *d2i_OCSP_RESPONSE(OCSP_RESPONSE **a, const unsigned char **in, long len);
+declare PKCS12 *d2i_PKCS12_bio(BIO *bp, PKCS12 **p12);
+declare EVP_PKEY *d2i_PrivateKey_bio(BIO *bp, EVP_PKEY **a);
+declare X509 *d2i_X509(X509 **a, const unsigned char **in, long len);
+declare X509 *d2i_X509_bio(BIO *bp, X509 **x509);
+declare int dup2(int __fd, int __fd2);
+declare int execl(const char *__path, const char *__arg, ...);
+declare void exit(int __status);
+declare int fclose(FILE *__stream);
+declare int fcntl(int __fd, int __cmd, ...);
+declare int feof(FILE *__stream);
+declare int ferror(FILE *__stream);
+declare int fflush(FILE *__stream);
+declare char *fgets(char *__s, int __n, FILE *__stream);
+declare int fileno(FILE *__stream);
+declare int fnmatch(const char *__pattern, const char *__name, int __flags);
+declare FILE *fopen(const char *__filename, const char *__modes);
+declare __pid_t fork(void);
+declare int fprintf(FILE *__stream, const char *__format, ...);
+declare int fputs(const char *__s, FILE *__stream);
+declare unsigned long fread(void *__ptr, size_t __size, size_t __n, FILE *__stream);
+declare void free(void *__ptr);
+declare void freeaddrinfo(struct addrinfo *__ai);
+declare void freeifaddrs(struct ifaddrs *__ifa);
+declare int fseek(FILE *__stream, long __off, int __whence);
+declare int fstat(int __fd, struct stat *__buf);
+declare long ftell(FILE *__stream);
+declare unsigned long fwrite(const void *__ptr, size_t __size, size_t __n, FILE *__s);
+declare int getaddrinfo(const char *__name, const char *__service, const struct addrinfo *__req, struct addrinfo **__pai);
+declare char *getenv(const char *__name);
+declare __uid_t geteuid(void);
+declare struct hostent *gethostbyname(const char *__name);
+declare int gethostbyname_r(const char *__name, struct hostent *__result_buf, char *__buf, size_t __buflen, struct hostent **__result, int *__h_errnop);
+declare int gethostname(char *__name, size_t __len);
+declare int getifaddrs(struct ifaddrs **__ifap);
+declare int getpeername(int __fd, struct sockaddr *__addr, socklen_t *__len);
+declare __pid_t getpid(void);
+declare struct passwd *getpwuid(__uid_t __uid);
+declare int getpwuid_r(__uid_t __uid, struct passwd *__resultbuf, char *__buffer, size_t __buflen, struct passwd **__result);
+declare int getsockname(int __fd, struct sockaddr *__addr, socklen_t *__len);
+declare int getsockopt(int __fd, int __level, int __optname, void *__optval, socklen_t *__optlen);
+declare int gettimeofday(struct timeval *__tv, void *__tz);
+declare struct tm *gmtime(const time_t *__timer);
+declare struct tm *gmtime_r(const time_t *__timer, struct tm *__tp);
+declare uint32_t htonl(uint32_t __hostlong);
+declare uint16_t htons(uint16_t __hostshort);
+declare int i2a_ASN1_OBJECT(BIO *bp, const ASN1_OBJECT *a);
+declare int i2d_X509_PUBKEY(const X509_PUBKEY *a, unsigned char **out);
+declare int i2t_ASN1_OBJECT(char *buf, int buf_len, const ASN1_OBJECT *a);
+declare size_t iconv(iconv_t __cd, char **__inbuf, size_t *__inbytesleft, char **__outbuf, size_t *__outbytesleft);
+declare int iconv_close(iconv_t __cd);
+declare iconv_t iconv_open(const char *__tocode, const char *__fromcode);
+declare unsigned int if_nametoindex(const char *__ifname);
+declare const char *inet_ntop(int __af, const void *__cp, char *__buf, socklen_t __len);
+declare int inet_pton(int __af, const char *__cp, void *__buf);
+declare int ioctl(int __fd, unsigned long __request, ...);
+declare int isalnum(int);
+declare int isalpha(int);
+declare int iscntrl(int);
+declare int isdigit(int);
+declare int isgraph(int);
+declare int islower(int);
+declare int isprint(int);
+declare int isspace(int);
+declare int isupper(int);
+declare int isxdigit(int);
+declare int kill(__pid_t __pid, int __sig);
+declare int listen(int __fd, int __n);
+declare __off_t lseek(int __fd, __off_t __offset, int __whence);
+declare void *malloc(size_t __size);
+declare void *memchr(const void *__s, int __c, size_t __n);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memmove(void *__dest, const void *__src, size_t __n);
+declare void *memrchr(const void *__s, int __c, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare uint32_t ntohl(uint32_t __netlong);
+declare uint16_t ntohs(uint16_t __netshort);
+declare int open(const char *__file, int __oflag, ...);
+declare OPENSSL_sk_freefunc ossl_check_X509_freefunc_type(sk_X509_freefunc fr);
+declare OPENSSL_STACK *ossl_check_X509_sk_type(struct stack_st_X509 *sk);
+declare const OPENSSL_STACK *ossl_check_const_GENERAL_NAME_sk_type(const struct stack_st_GENERAL_NAME *sk);
+declare const OPENSSL_STACK *ossl_check_const_X509_EXTENSION_sk_type(const struct stack_st_X509_EXTENSION *sk);
+declare const OPENSSL_STACK *ossl_check_const_X509_sk_type(const struct stack_st_X509 *sk);
+declare void perror(const char *__s);
+declare int poll(struct pollfd *__fds, nfds_t __nfds, int __timeout);
+declare int printf(const char *__format, ...);
+declare int pthread_create(pthread_t *__newthread, const pthread_attr_t *__attr, void *(*__start_routine)(void *), void *__arg);
+declare int pthread_detach(pthread_t __th);
+declare int pthread_join(pthread_t __th, void **__thread_return);
+declare int pthread_mutex_destroy(pthread_mutex_t *__mutex);
+declare int pthread_mutex_init(pthread_mutex_t *__mutex, const pthread_mutexattr_t *__mutexattr);
+declare int pthread_mutex_lock(pthread_mutex_t *__mutex);
+declare int pthread_mutex_unlock(pthread_mutex_t *__mutex);
+declare void qsort(void *__base, size_t __nmemb, size_t __size, __compar_fn_t __compar);
+declare long random(void);
+declare ssize_t read(int __fd, void *__buf, size_t __nbytes);
+declare void *realloc(void *__ptr, size_t __size);
+declare ssize_t recv(int __fd, void *__buf, size_t __n, int __flags);
+declare ssize_t recvfrom(int __fd, void *__buf, size_t __n, int __flags, struct sockaddr *__addr, socklen_t *__addr_len);
+declare int rename(const char *__old, const char *__new);
+declare int select(int __nfds, fd_set *__readfds, fd_set *__writefds, fd_set *__exceptfds, struct timeval *__timeout);
+declare ssize_t send(int __fd, const void *__buf, size_t __n, int __flags);
+declare ssize_t sendto(int __fd, const void *__buf, size_t __n, int __flags, const struct sockaddr *__addr, socklen_t __addr_len);
+declare void setbuf(FILE *__stream, char *__buf);
+declare int setsockopt(int __fd, int __level, int __optname, const void *__optval, socklen_t __optlen);
+declare int setvbuf(FILE *__stream, char *__buf, int __modes, size_t __n);
+declare int shutdown(int __fd, int __how);
+declare int sigaction(int __sig, const struct sigaction *__act, struct sigaction *__oact);
+declare void siglongjmp(sigjmp_buf __env, int __val);
+declare __sighandler_t signal(int __sig, __sighandler_t __handler);
+declare int socket(int __domain, int __type, int __protocol);
+declare int socketpair(int __domain, int __type, int __protocol, int __fds[2]);
+// sscanf: the build declares it `int sscanf(const char *__s, const char *__format, ...) and int sscanf(const char *__s, const char *__format, ...) asm("__isoc99_sscanf")`, kpp's C import `int sscanf(const char *__s, const char *__format, ...) and int sscanf(const char *__s, const char *__format, ...) asm("__isoc23_sscanf")` (import-differences-linux.txt: C23's (glibc's __isoc23_sscanf) reads %i and %b otherwise (a 0b prefix, binary), which no format of curl's has)
+declare int sscanf(const char *__s, const char *__format, ...);
+declare int stat(const char *__file, struct stat *__buf);
+declare int strcasecmp(const char *__s1, const char *__s2);
+declare char *strchr(const char *__s, int __c);
+declare int strcmp(const char *__s1, const char *__s2);
+declare char *strcpy(char *__dest, const char *__src);
+declare unsigned long strcspn(const char *__s, const char *__reject);
+declare char *strdup(const char *__s);
+declare char *strerror(int __errnum);
+// strerror_r: the build declares it `int strerror_r(int __errnum, char *__buf, size_t __buflen) asm("__xpg_strerror_r")`, kpp's C import `char *strerror_r(int __errnum, char *__buf, size_t __buflen)` (import-differences-linux.txt: its conversion takes curl's glibc branch (source-edits.txt), which reads GNU's result, the message)
+declare char *strerror_r(int __errnum, char *__buf, size_t __buflen);
+declare unsigned long strlen(const char *__s);
+declare int strncasecmp(const char *__s1, const char *__s2, size_t __n);
+declare int strncmp(const char *__s1, const char *__s2, size_t __n);
+declare char *strncpy(char *__dest, const char *__src, size_t __n);
+declare char *strpbrk(const char *__s, const char *__accept);
+declare char *strrchr(const char *__s, int __c);
+declare unsigned long strspn(const char *__s, const char *__accept);
+declare char *strstr(const char *__haystack, const char *__needle);
+declare char *strtok_r(char *__s, const char *__delim, char **__save_ptr);
+// strtol: the build declares it `long strtol(const char *__nptr, char **__endptr, int __base)`, kpp's C import `long strtol(const char *__nptr, char **__endptr, int __base) and long strtol(const char *__nptr, char **__endptr, int __base) asm("__isoc23_strtol")` (import-differences-linux.txt: C23's (__isoc23_strtol) reads a 0b prefix in base 0: curlx_strtoofft's (strtooff is strtol where long is 64-bit), in ranges and FTP sizes; every other call's base is 10)
+declare long strtol(const char *__nptr, char **__endptr, int __base);
+declare long long strtoll(const char *__nptr, char **__endptr, int __base);
+// strtoul: the build declares it `unsigned long strtoul(const char *__nptr, char **__endptr, int __base)`, kpp's C import `unsigned long strtoul(const char *__nptr, char **__endptr, int __base) and unsigned long strtoul(const char *__nptr, char **__endptr, int __base) asm("__isoc23_strtoul")` (import-differences-linux.txt: C23's (__isoc23_strtoul) reads a 0b prefix in base 0 or 2, and every call's base is 10 or 16)
+declare unsigned long strtoul(const char *__nptr, char **__endptr, int __base);
+declare time_t time(time_t *__timer);
+declare int tolower(int __c);
+declare int unlink(const char *__name);
+declare int vfprintf(FILE *__s, const char *__format, __gnuc_va_list __arg);
+declare __pid_t waitpid(__pid_t __pid, int *__stat_loc, int __options);
+declare size_t wcstombs(char *__s, const wchar_t *__pwcs, size_t __n);
+declare ssize_t write(int __fd, const void *__buf, size_t __n);
+missing <CommonCrypto/CommonCryptor.h>
+missing <CommonCrypto/CommonDigest.h>
+missing <CoreFoundation/CoreFoundation.h>
+missing <Iphlpapi.h>
+missing <Security/SecureTransport.h>
+missing <Security/Security.h>
+missing <_mingw.h>
+missing <amitcp/socketbasetags.h>
+missing <ares.h>
+missing <ares_version.h>
+missing <base64.h>
+missing <cert.h>
+missing <certdb.h>
+missing "cipher.mih"
+missing <clib.h>
+missing <dos.h>
+missing <exec/execbase.h>
+missing <exec/types.h>
+missing <extra/strdup.h>
+missing <extra/stricmp.h>
+missing <fabdef.h>
+missing <floss.h>
+missing <gcrypt.h>
+missing <gnutls/abstract.h>
+missing <gnutls/crypto.h>
+missing <gnutls/gnutls.h>
+missing <gnutls/ocsp.h>
+missing <gnutls/x509.h>
+missing <gskssl.h>
+missing <gss.h>
+missing <gssapi.h>
+missing <gssapi/gssapi.h>
+missing <gssapi/gssapi_generic.h>
+missing <hasht.h>
+missing <idn2.h>
+missing <in.h>
+missing <inet.h>
+missing <io.h>
+missing <ioLib.h>
+missing <keyhi.h>
+missing <lber.h>
+missing <ldap.h>
+missing <ldap_ssl.h>
+missing <libpsl.h>
+missing <library.h>
+missing <librtmp/rtmp.h>
+missing <libssh/libssh.h>
+missing <libssh/sftp.h>
+missing <libssh2.h>
+missing <libssh2_sftp.h>
+missing <lwip/init.h>
+missing <lwip/netdb.h>
+missing <lwip/sockets.h>
+missing <mach/mach_time.h>
+missing <mbedtls/certs.h>
+missing <mbedtls/config.h>
+missing <mbedtls/ctr_drbg.h>
+missing <mbedtls/des.h>
+missing <mbedtls/entropy.h>
+missing <mbedtls/error.h>
+missing <mbedtls/md4.h>
+missing <mbedtls/md5.h>
+missing <mbedtls/net.h>
+missing <mbedtls/net_sockets.h>
+missing <mbedtls/sha256.h>
+missing <mbedtls/ssl.h>
+missing <mbedtls/version.h>
+missing <mbedtls/x509.h>
+missing <mesalink/openssl/err.h>
+missing <mesalink/openssl/ssl.h>
+missing <mesalink/options.h>
+missing <mesalink/version.h>
+missing <netinet/in6.h>
+missing <nettle/des.h>
+missing <nettle/md4.h>
+missing <nettle/md5.h>
+missing <nettle/sha.h>
+missing <nettle/sha2.h>
+missing <netware.h>
+missing <nghttp2/nghttp2.h>
+missing <nghttp3/nghttp3.h>
+missing <ngtcp2/ngtcp2.h>
+missing <ngtcp2/ngtcp2_crypto.h>
+missing <nks/synch.h>
+missing <nks/thread.h>
+missing <nspr.h>
+missing <nwadv.h>
+missing <nwnspace.h>
+missing <nwthread.h>
+missing <ocsp.h>
+missing <osreldate.h>
+missing <pk11pub.h>
+missing <prerror.h>
+missing <prio.h>
+missing <private/pprio.h>
+missing <process.h>
+missing <proto/bsdsocket.h>
+missing <proto/dos.h>
+missing <proto/exec.h>
+missing <prtypes.h>
+missing <qsoasync.h>
+missing <rpc.h>
+missing <schnlsp.h>
+missing <screen.h>
+missing <secerr.h>
+missing <secitem.h>
+missing <secmod.h>
+missing <secport.h>
+missing <security.h>
+missing <sockLib.h>
+missing <socket.h>
+missing <ssl.h>
+missing <sslerr.h>
+missing <sslproto.h>
+missing <sspi.h>
+missing <stabs.h>
+missing <stropts.h>
+missing <support/SupportDefs.h>
+missing <sys/bsdskt.h>
+missing <sys/filio.h>
+missing <sys/sockio.h>
+missing <sys/sysctl.h>
+missing <sys/timeval.h>
+missing <tchar.h>
+missing <tcp.h>
+missing <tpf/sysapi.h>
+missing <unixio.h>
+missing <winapifamily.h>
+missing <winber.h>
+missing <wincrypt.h>
+missing <windows.h>
+missing <winerror.h>
+missing <winldap.h>
+missing <winsock.h>
+missing <winsock2.h>
+missing <wolfssh/ssh.h>
+missing <wolfssh/wolfsftp.h>
+missing <wolfssl/error-ssl.h>
+missing <wolfssl/openssl/ssl.h>
+missing <wolfssl/options.h>
+missing <wolfssl/ssl.h>
+missing <wolfssl/version.h>
+missing <ws2tcpip.h>

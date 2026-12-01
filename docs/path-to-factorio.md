@@ -3741,6 +3741,121 @@ Still to run on PRACOVNA:
 - the swap (libraries/SDL_Mixer converted, an unscoped library of the game's build, its cLibrary and its link
   gone), convert.cmd, and the unit tests and the 45 menu maps in debug and release.
 
+**curl converts, checked on Linux** (2026-12-01; its Windows and FreeBSD conversions and its Windows gates are still
+to run). It is curl 7.71.1, the game's HTTP client: Http's CurlHandle, CurlManager and HttpSharedState make the mod
+portal's requests, the server list's, the uploads and the downloads, over the easy interface and over a multi handle.
+It is C, and an unscoped library: the game calls its C functions by their names. It uses zlib, a scoped library, whose
+names the conversion writes qualified (`zlib::inflate`). Its TLS is Schannel on Windows (config-win32.h) and OpenSSL
+off Windows (curl_config.h), whose headers stay C imports: the conversion writes out the function-like macros of
+OpenSSL and glibc that curl calls, and kpp's C import compiles the inline functions they call (kovarex's choice on
+2026-11-30, over a C wrapper). Its directory is `c-libraries\curl`:
+- sources.txt: lib and include, not the command-line tool;
+- defines.txt: build.kpp's curl.define, its static library's own build (CURL_STATICLIB, BUILDING_LIBCURL,
+  BUILDING_WARNLESS_C), and Linux's and FreeBSD's HAVE_CONFIG_H. undefined.txt has 217 names: 191 that nothing
+  defines, and 26 that only the libraries' own fallbacks define (20 curl's, 6 of zlib's zconf.h);
+- includes.txt, and includer-headers.txt: the 61 headers that rely on curl_setup.h's macros without including it,
+  as every file of curl includes it first;
+- inputs.txt and c-headers.txt: zlib's interface, parsed and not written; uses.txt: zlib;
+- exclude.txt: the configurations of other systems, which curl_setup.h includes for them alone;
+- source-edits.txt: curl_config.h's strerror_r is GNU's on Linux, where kpp's C import reads glibc with
+  _GNU_SOURCE, as the game's C++ does, and curl's C build, without it, POSIX's. import-differences-linux.txt names
+  the functions the import declares otherwise than the C build, and what the converted code does about each:
+  strerror_r, and glibc 2.38's C23 sscanf, strtol and strtoul, which read a 0b prefix;
+- added\libraries\curl\curl_import_defines.kpp: CURL_STRICTER for the program's import of curl.h, so that its
+  handle types are curl's structs (`typedef struct Curl_easy CURL;`), as the library's own build has them, and not
+  void, which declared each of curl's functions a second time with other types;
+- system-macros-linux.txt, written by system-macros.py from the Linux release build's flags, here from the cloud's
+  glibc 2.39 and OpenSSL 3; the committed one is to come from the game's Debian 11 sysroot (glibc 2.31, OpenSSL
+  1.1.1w), and Windows' and FreeBSD's are to be written on PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd: links.txt (the C zlib, which the kpp build replaces with the converted one) and
+  system-libraries.txt (Winsock, wldap32 for curl's LDAP, and the crypt32 and advapi32 of Schannel).
+
+It needed the converter's changes of 15aef9b87 to 9c1febe47: C's parse (a function whose return type its declaration
+defines, `0 tDAYZONE` of a macro whose body is a signed integer, a declarator's `*` in a macro), GCC's packed layouts
+and their alignment, the imports of OpenSSL's headers and of POSIX's socket headers, C's scopes of an enumerator in a
+struct and of a tag a variable names too, statics a header names, a stringized argument in a macro's expansion,
+empty `if` statements, and "A header converted once, where an includer gives it other macros first", "A system
+header's function-like macros" and "The declarations of the system functions a C library calls" above. Its Linux
+conversion is 177 files with no error; the nullptr pass writes 5 literal 0s nullptr, and the unused pass keeps 2
+locals with [[maybe_unused]]: dotdot.c's clen, which it assigns and never reads, and openssl.c's imported_native_ca,
+which only code for other configurations reads.
+
+Its harness (`harness/curl.c`) is C. It serves itself on 127.0.0.1, from threads of its own: an HTTP server, a proxy
+that asks for a password and tunnels CONNECT, and, where curl's TLS is OpenSSL's, two HTTPS servers with certificates
+of the harness's own CA, one asking for a client certificate. It runs curl's API that needs no server (escaping,
+curl's printf in each conversion, flag, width and precision, curl_getdate, the URL API, every error's text, and the
+cookie engine fed, dumped, written to a jar and read back), then requests as the game makes them, over the easy
+interface and over a multi handle as CurlManager drives it: bodies by length, chunked and compressed, redirects,
+POST, PUT and chunked uploads, MIME and formadd posts, basic and digest passwords, cookies across hosts, ranges,
+custom methods and headers, the proxy, a share handle, the resolver thread, file:// URLs, curl_easy_send and
+curl_easy_recv, curl's log, and the failures a server can give; then HTTPS: certificates checked by name, wildcard and
+address, failing and not checked, CURLOPT_CERTINFO, TLS 1.2 and 1.3, cipher lists, session resumption, a pinned key,
+client certificates from files and from memory, and the proxy's tunnel; and, at the end, curl_global_init_mem's
+memory functions. Each transfer prints its result, the error buffer, the response's headers and body and what
+curl_easy_getinfo says of it; the server answers what it received.
+
+On Linux (clang 19, the game's flags for curl, its curl as wube/kpp-factorio has it since 4f283a930e), the C build at
+-O0 and at -O2 and the converted one in debug and in release print the same 5,068 lines, with nothing on stderr,
+through harness.cmd's path for an unscoped library that uses scoped ones (emulated on Linux), and so do 32 runs of
+the four, four at once. Valgrind finds no error in the C -O0 build nor in the kpp debug one, and nothing lost. The C
+build runs 41.6% of the lines of curl's 93 .c files (15,654 of 37,602) and 637 of their 1,185 functions. The 28 files
+it never enters, 11,927 lines, are the protocols the game does not use (FTP, SMTP, IMAP, POP3, SMB, TFTP, telnet,
+DICT, gopher, RTSP), DoH, SOCKS, netrc, the authentications the harness's servers do not offer (NTLM, SASL's) and
+their helpers; of the other 65 it runs 61.0% (15,654 of 25,675): 66.7% of http.c, 69.0% of transfer.c, 60.9% of
+url.c, 56.7% of multi.c, 76.2% of cookie.c and 49.4% of openssl.c.
+
+Checking curl found two silent miscompiles, which its harness showed, and a slip of the converter's layout:
+- bf7daabc2: a printf or fprintf that is a macro of the library (curl_printf.h's `#define fprintf curl_mfprintf`)
+  was rewritten as kpp's print pieces, which curl's function then took as its arguments, the first piece its format:
+  each cookie of the jar was written as a format, without its line end;
+- 91e7521ef: the standard library's struct tm was the UCRT's 36 bytes on every target, and off Windows the C library
+  wrote 20 bytes past it (curl's Curl_gmtime, which gmtime_r fills: a time condition's header and a file:// URL's
+  Last-Modified);
+- a957f14c9: the conversion's marks counted in the alignment of continuation lines, which moved curl's progress meter
+  lines 65 columns right (zlib's, zstd's, re2's and open-vcdiff's too).
+
+The harness keeps away from what curl 7.71.1 does that no two builds could print the same:
+- a full connection cache closes the connection used longest ago, by milliseconds, and of two used in the same one
+  the first by its hash of their hosts and ports, which the system's ports choose: the logged transfers have a
+  handle of their own, whose cache holds their 5 connections. An address curl logs (`Found bundle for host
+  127.0.0.1: %p`) is written ADDRESS;
+- a chunked upload with trailers leaves its trailers state to the handle's next chunked upload, whose first chunk
+  size is written before its buffer: it has a handle of its own;
+- the Proxy-Authorization header curl makes for a CONNECT is freed once a tunnel is made, not where the proxy refuses
+  it, and the handle's next request may send it, to whichever server: the refused tunnel has a handle of its own.
+And it prints two more as they are, the same in both builds: CURLINFO_OS_ERRNO and CURLINFO_RETRY_AFTER survive
+curl_easy_reset, and the game's Linux curl never uses a connection a second time. Its curl_config.h has neither
+HAVE_GETPEERNAME nor HAVE_GETSOCKNAME (Windows' config-win32.h has both), so curl never learns a connection's address
+(CURLINFO_PRIMARY_IP is empty) and takes each connection it keeps for one still resolving its name (`Connection #3
+is still name resolving, can't reuse`): on Linux each request makes a new connection, a TLS handshake included.
+
+40 bugs were planted in the converted curl, one at a time, each an operator changed on a line the C build runs
+(`<` and `<=`, `>` and `>=`, `==` and `!=`, `&&` and `||`, `+ 1` to `+ 2`, `- 1` to `- 2`, `++` to `--`, chosen at
+random among 1,230 such lines), and the harness built in debug. 24 changed its output, and 7 more once the harness
+had cases for them: a null string printed with a precision of 4, cookies of several domains (curl lists them in its
+hash's order), a cookie file still to read at a FLUSH with no jar, a chunked response and a POST that the server asks
+a password for in curl's log, a certificate and key from memory used twice (curl finds their session by the bytes),
+and curl_global_init_mem after the last cleanup. The other 9 cannot change any output:
+- multi.c's close of a connection after a transfer error, which multi_done closes anyway after a premature end (the
+  reason is printed only by a debug build of curl);
+- Curl_infof's test of a message cut short (`len >= sizeof(print_buffer)`), false either way: curl_mvsnprintf
+  returns at most the buffer's size less one;
+- cookie.c's `else if(co->expires < 0)` made `<=`, reached only where expires is not 0;
+- content_encoding.c's test for zlib's own gzip reading: the other path hands zlib the same bytes, and the state it
+  passes on is read only before a deflate stream's first output;
+- curl_threads.c's test of a failed malloc and openssl.c's of a negative ex_data index, neither of which happens;
+- transfer.c's read loop with `||` for `&&`: one more read, which would block, or more reads in one call, which only
+  the pieces given to the write function show, and those depend on timing;
+- openssl.c's `len > (size_t)INT_MAX ? INT_MAX : (int)len` made `>=`, the same value;
+- strerror.c's removal of a `\r` at index 1 or more made 2 or more: no glibc message has one.
+
+Still to run on PRACOVNA:
+- system-macros.py for curl on Linux from the Debian 11 sysroot, and on Windows and FreeBSD, then its Windows and
+  FreeBSD conversions and the platforms' merge;
+- harness.cmd curl (on Windows, without the HTTPS cases: Schannel);
+- the swap (libraries/curl converted, an unscoped library of the game's build, its cLibrary and its link gone),
+  convert.cmd, and the unit tests and the 45 menu maps in debug and release.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

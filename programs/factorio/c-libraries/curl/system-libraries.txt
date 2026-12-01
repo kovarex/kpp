@@ -1,0 +1,6 @@
+# The system libraries both of the harness's builds link on Windows: Winsock, curl's LDAP (USE_WIN32_LDAP) and the
+# CryptoAPI and advapi32 that config-win32.h's #pragma comment(lib) names for Schannel and its random numbers.
+ws2_32
+wldap32
+crypt32
+advapi32
