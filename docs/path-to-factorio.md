@@ -2801,6 +2801,19 @@ rules come as the libraries need them; ogg needed three:
   enumerators and macro constants under operators, cConstantInteger) stays as it is written, as kpp takes one where it
   fits. Cppinput case `c_integer_operations_narrowed_in_braces`. The library conversions are unchanged; SDL3's kpp
   check went from 1,184 errors to 1,181, none new, and 17 after the unused pass (from 20).
+- Enumerators that two headers' enumerations declare (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's OpenGL
+  and Vulkan renderers each have a header of their shaders, SDL_shaders_gl.h's `typedef enum { SHADER_INVALID = -1,
+  SHADER_NONE, SHADER_SOLID, ..., NUM_SHADERS } GL_Shader;` and SDL_shaders_vulkan.h's `typedef enum { SHADER_SOLID,
+  SHADER_RGB, ..., NUM_SHADERS } VULKAN_Shader;`, which only the renderer's own files include. C declares the
+  enumerators in each translation unit that includes the header, kpp once for the program: "'SHADER_SOLID' is declared
+  here and at SDL_shaders_gl.kpp:30". An enumeration of a header one of whose enumerators another header's enumeration
+  declares has each of its enumerators named after its header's directory (vulkan_SHADER_SOLID, opengl_SHADER_INVALID),
+  as a struct each driver defines is (cDriverTags), in the files that read the header and in a header that only such
+  files read, a struct's array bound too (`VkShaderModule vertexShaderModules[NUM_SHADERS];`). All of its enumerators,
+  so that a name is written alike on each platform whose conversion has such headers: on Windows the Direct3D
+  renderers' declare SHADER_NONE as OpenGL's does, Vulkan's does not. A file that reads one name of two is an error, as
+  C's is. Cppinput case `c_enumerators_of_two_headers`. The library conversions are unchanged; SDL3's kpp check went
+  from 1,181 errors to 1,178, none new, and 14 after the unused pass (from 17).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

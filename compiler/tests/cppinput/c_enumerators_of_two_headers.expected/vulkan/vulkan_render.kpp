@@ -1,0 +1,20 @@
+// macro written out at its uses: VULKAN_RENDER_H
+
+private typedef struct
+{
+  int modules[vulkan_NUM_SHADERS];
+} VULKAN_RenderData;
+
+private VULKAN_RenderData data;
+
+private VULKAN_Shader select_shader(int advanced)
+{
+  return (VULKAN_Shader)(advanced ? vulkan_SHADER_ADVANCED : vulkan_SHADER_SOLID);
+}
+
+extern "C" int vulkan_render(void)
+{
+  for (int i = 0; i < vulkan_NUM_SHADERS; ++i)
+    data.modules[i] = i + 1;
+  return data.modules[select_shader(1)] * 10 + vulkan_NUM_SHADERS;
+}

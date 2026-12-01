@@ -3224,16 +3224,20 @@
           }
         }
         // (A private name, private-names.txt's, is a type too: also in a class body, stb_truetype's
-        // `struct stbrp_rect { stbrp_coord x,y; ... }`, and so is a struct each driver defines, cDriverTags.)
+        // `struct stbrp_rect { stbrp_coord x,y; ... }`, and so is a struct each driver defines, cDriverTags, and an
+        // enumerator of two headers is a value there, `VkShaderModule vertexShaderModules[NUM_SHADERS];`.)
         if (in.c && cStaticRenames && t.getKind() == TokenKind::Identifier && !memberAccessAt(i) &&
             (!inClassBody(t.offset) || (cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
-             (cDriverTags && cDriverTags->count(std::string(spelling(i))))))
+             (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
+             (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))
           if (auto renamed = cStaticRenames->find(std::string(spelling(i))); renamed != cStaticRenames->end())
           {
             replace(t.offset, t.length, renamed->second);
             bool driver = cDriverTags && cDriverTags->count(renamed->first);
-            counts.add(driver ? "C structs each driver defines named after its directory (C)"
-                              : "C statics another file declares too renamed with their file's name");
+            bool enumerator = cRenamedEnumerators && cRenamedEnumerators->count(renamed->first);
+            counts.add(driver       ? "C structs each driver defines named after its directory (C)"
+                       : enumerator ? "C enumerators two headers declare named after their header's directory (C)"
+                                    : "C statics another file declares too renamed with their file's name");
             continue;
           }
         // A name of a scoped library the program uses (--convert-library), qualified by the library:

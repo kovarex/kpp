@@ -1162,6 +1162,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           own.insert(declName(d));
     }
   }
+  // C: every file each file of the conversion reads, itself and what it includes (computed at its first use, by
+  // cDriverTags and cRenamedEnumerators below), and the translation units: the .c files and the headers given alone.
+  std::vector<std::set<size_t>> cReads;
+  auto cReadsOf = [&]() -> const std::vector<std::set<size_t>>&
+  {
+    if (!cReads.empty())
+      return cReads;
+    cReads.resize(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      std::vector<size_t> work = {k};
+      while (!work.empty())
+      {
+        size_t f = work.back();
+        work.pop_back();
+        if (cReads[k].insert(f).second)
+          for (size_t inc : includedInputs[f])
+            work.push_back(inc);
+      }
+    }
+    return cReads;
+  };
+  auto cUnit = [&](size_t k)
+  { return inputs[k].c && reached[k] && (inputs[k].path.extension() == ".c" || givenCHeaders.count(k)); };
   // C: a struct that the library's core declares and each of its drivers defines in its own files (SDL3's SDL_WindowData:
   // SDL_sysvideo.h's `typedef struct SDL_WindowData SDL_WindowData;` and SDL_Window's `SDL_WindowData *internal;`, the X11
   // driver's in SDL_x11window.h, Wayland's in SDL_waylandwindow.h; joystick_hwdata, SDL_PrivateAudioData): C completes
@@ -1197,23 +1221,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       it = it->second.size() < 2 ? definitions.erase(it) : std::next(it);
     if (!definitions.empty())
     {
-      // every file each file of the conversion reads, itself and what it includes; the translation units: the .c files and
-      // the headers given alone
-      std::vector<std::set<size_t>> reads(inputs.size());
-      for (size_t k = 0; k < inputs.size(); ++k)
-      {
-        std::vector<size_t> work = {k};
-        while (!work.empty())
-        {
-          size_t f = work.back();
-          work.pop_back();
-          if (reads[k].insert(f).second)
-            for (size_t inc : includedInputs[f])
-              work.push_back(inc);
-        }
-      }
-      auto unit = [&](size_t k)
-      { return inputs[k].c && reached[k] && (inputs[k].path.extension() == ".c" || givenCHeaders.count(k)); };
+      const std::vector<std::set<size_t>>& reads = cReadsOf();
+      auto unit = cUnit;
       for (const auto& [tag, definers] : definitions)
       {
         // the definition a file reads itself (SIZE_MAX: none; an error: several)
@@ -1301,6 +1310,117 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (size_t k = 0; k < inputs.size(); ++k)
         if (inputs[k].c && inputs[k].parsed)
           declare(declare, inputs[k].parsed->decls, k);
+    }
+  }
+  // C: the enumerators that two of the library's headers' enumerations declare (SDL3's renderers: SDL_shaders_gl.h's
+  // `typedef enum { SHADER_INVALID = -1, SHADER_NONE, SHADER_SOLID, ..., NUM_SHADERS } GL_Shader;` and
+  // SDL_shaders_vulkan.h's `typedef enum { SHADER_SOLID, SHADER_RGB, ..., NUM_SHADERS } VULKAN_Shader;`, each of which
+  // only its renderer's files include): C declares them in each translation unit that includes the header, kpp once for
+  // the program. An enumeration of a header one of whose enumerators another header's enumeration declares has each of
+  // its enumerators named after its header's directory (vulkan_SHADER_SOLID; after its file where two such headers have
+  // one directory's name), as cDriverTags' structs are, in the files that read the header and in a header that only such
+  // files read, a struct's array bound too (FileConverter's cRenamedEnumerators). All of its enumerators, so that a name
+  // is written alike on each platform whose conversion has such headers: Windows' Direct3D renderers' declare
+  // SHADER_NONE as OpenGL's does, Vulkan's does not. A file of the conversion that reads one name of two is an error, as
+  // C's is.
+  std::vector<std::set<std::string>> cRenamedEnumerators(inputs.size());
+  {
+    std::map<std::string, std::set<size_t>> declarers; // each enumerator of a header's enumeration: its headers
+    std::map<size_t, std::vector<const EnumDecl*>> enumerations;
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      if (!inputs[k].c || !inputs[k].parsed || cInterfaceInputs.count(k) || !reached[k] || cUnit(k))
+        continue;
+      for (Decl* d : inputs[k].parsed->decls)
+        if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
+        {
+          enumerations[k].push_back(static_cast<EnumDecl*>(d));
+          for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+            if (e->kind == NodeKind::EnumeratorDecl)
+              declarers[std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name))].insert(k);
+        }
+    }
+    std::map<size_t, std::set<std::string>> renamed; // each header's enumerators named after it
+    for (const auto& [k, enums] : enumerations)
+      for (const EnumDecl* e : enums)
+      {
+        std::set<std::string> names;
+        bool twice = false;
+        for (Decl* d : e->enumerators)
+          if (d->kind == NodeKind::EnumeratorDecl)
+          {
+            std::string name(symbols.name(static_cast<EnumeratorDecl*>(d)->name));
+            twice = twice || declarers[name].size() > 1;
+            names.insert(name);
+          }
+        if (twice)
+          renamed[k].insert(names.begin(), names.end());
+      }
+    if (!renamed.empty())
+    {
+      const std::vector<std::set<size_t>>& reads = cReadsOf();
+      std::map<size_t, std::string> prefixes;
+      std::map<std::string, int> directories;
+      for (const auto& [k, names] : renamed)
+        ++directories[inputs[k].path.parent_path().filename().string()];
+      for (const auto& [k, names] : renamed)
+      {
+        std::string prefix = inputs[k].path.parent_path().filename().string();
+        if (prefix.empty() || directories[prefix] > 1)
+          prefix = inputs[k].path.stem().string();
+        for (char& ch : prefix)
+          if (!isIdentChar(ch))
+            ch = '_';
+        prefixes[k] = prefix;
+      }
+      auto readHeaders = [&](size_t k)
+      {
+        std::set<size_t> read;
+        for (const auto& [h, names] : renamed)
+          if (reads[k].count(h))
+            read.insert(h);
+        return read;
+      };
+      std::vector<std::set<size_t>> unitHeaders(inputs.size());
+      for (size_t u = 0; u < inputs.size(); ++u)
+        if (cUnit(u))
+          unitHeaders[u] = readHeaders(u);
+      for (size_t k = 0; k < inputs.size(); ++k)
+      {
+        if (!inputs[k].c || !inputs[k].parsed)
+          continue;
+        std::set<size_t> headers = readHeaders(k);
+        if (headers.empty() && !cUnit(k))
+        {
+          // (a header that includes none of them, which only translation units that read some read: the ones they all read)
+          bool first = true;
+          for (size_t u = 0; u < inputs.size(); ++u)
+            if (u != k && cUnit(u) && reads[u].count(k))
+            {
+              std::set<size_t> both;
+              for (size_t h : unitHeaders[u])
+                if (first || headers.count(h))
+                  both.insert(h);
+              headers.swap(both);
+              first = false;
+            }
+        }
+        std::map<std::string, size_t> names;
+        for (size_t h : headers)
+          for (const std::string& name : renamed[h])
+            if (auto [at, added] = names.emplace(name, h); !added)
+            {
+              fprintf(stderr, "error: %s: reads the enumerator %s of %s and of %s, which C declares twice there too\n",
+                      relativeTo(inputs[k].path, rootKeys).c_str(), name.c_str(),
+                      relativeTo(inputs[at->second].path, rootKeys).c_str(), relativeTo(inputs[h].path, rootKeys).c_str());
+              ++convertErrors;
+            }
+        for (const auto& [name, h] : names)
+        {
+          cStaticRenames[&inputs[k]][name] = prefixes[h] + "_" + name;
+          cRenamedEnumerators[k].insert(name);
+        }
+      }
     }
   }
   for (const ConvertInput& in : inputs)
@@ -1968,6 +2088,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cDriverTagDefiners = &cDriverTagDefiners;
       fc.cDeclFiles = &cDeclFiles;
     }
+    if (!cRenamedEnumerators[size_t(&in - inputs.data())].empty())
+      fc.cRenamedEnumerators = &cRenamedEnumerators[size_t(&in - inputs.data())];
     fc.cStructEnumerators = &cStructEnumerators;
     fc.cEnumeratorValues = &cEnumeratorValues;
     fc.cRenamedTags = &cRenamedTags;

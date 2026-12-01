@@ -1781,6 +1781,9 @@
     // the file of each declaration of the conversion at file scope or in a struct (where a pointer to it is the core's)
     const std::map<std::string, std::vector<size_t>>* cDriverTagDefiners = nullptr;
     const std::unordered_map<const Decl*, size_t>* cDeclFiles = nullptr;
+    // C: the enumerators of two of the library's headers' enumerations this file names after their header's directory
+    // (ConvertToKpp's cRenamedEnumerators, in cStaticRenames too), a struct's array bound too
+    const std::set<std::string>* cRenamedEnumerators = nullptr;
     // C: the enumerators of an enumeration in a struct, by the struct's name (cQualifyStructEnumerators)
     const std::map<std::string, std::string>* cStructEnumerators = nullptr;
     // C: the library's enumerators whose values its literals give, by name (cArrayDesignators)
