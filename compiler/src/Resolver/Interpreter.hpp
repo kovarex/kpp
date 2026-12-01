@@ -694,6 +694,11 @@
   // constant tag and that alternative's arguments: the tag, and that alternative alive in the
   // storage (the others not). Nullopt for anything else.
   std::optional<ConstValue> constTypedUnion(const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, int depth);
+  // A typed union's value read as codegen reads it: the tag it holds (an integer of its Tag type: `u == U::A`, `switch
+  // (u)`), and the alternative of tag `which` (`u[U::A]`), which it must hold ("the typed union holds another
+  // alternative", constWhy). Nullopt for a value of no typed union.
+  std::optional<ConstValue> constUnionTag(const ConstValue& v, int depth);
+  std::optional<ConstValue> constUnionAlternative(const ConstValue& v, int64_t which, int depth);
 
   // categories: the arguments' value categories (constArguments'), where no written argument says them:
   // a class object's decides the constructor as written types do (an lvalue copied, never moved).

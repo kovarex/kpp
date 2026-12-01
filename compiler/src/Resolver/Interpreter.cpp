@@ -3680,6 +3680,15 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   if (!l.isObject() && !r.isObject() && (!enums || (node->call != OperatorCall::Function && !verifyInterpreterDecisions())))
     return constArith().binary(op, l, r);
   auto boolean = [this](bool b) { return ConstValue::integer(b, types.boolType()); };
+  // `u == U::A`, `U::A != u` of a typed union (design.md 8.5): the tag it holds against the enumerator, as codegen
+  // compares them (compareTag; until 2026-12-01 no constant).
+  if ((op == P::EqEq || op == P::NotEq) && classObject(l) != classObject(r))
+  {
+    const ConstValue& given = classObject(l) ? r : l;
+    const Ty* gt = given.kind == ConstValue::Kind::Int && given.type ? types.unqualified(types.stripRef(given.type)) : nullptr;
+    if (std::optional<ConstValue> tag = gt && gt->kind == TyKind::Enum ? constUnionTag(classObject(l) ? l : r, depth + 1) : std::nullopt)
+      return boolean((tag->i == given.i) == (op == P::EqEq));
+  }
   bool comparison = op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq;
   // The class's own operator, run on the left object; then a free one. With the operands' places
   // (ao, bo): run where they are.
@@ -5280,6 +5289,11 @@ auto GlobalScope::Impl::constIsAggregate(const Ty* t, int depth, bool anonymousM
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   if (!layout || !layout->constructors.empty() || constInheritsConstructors(*layout) || (layout->anonymous && !anonymousMembers))
     return false;
+  // (a typed union is none, as the walk and codegen have it: a value sets the alternative of its type, `Var v = {1,
+  // u32{5}}` with a union member; until 2026-12-01 the braces of its tag were elided, "a value of 5 out of its
+  // enumeration's range")
+  if (layout->decl && layout->decl->isTypedUnion)
+    return false;
   for (Decl* m : membersRead(layout->decl))
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Virtual))
       return false;
@@ -5414,7 +5428,13 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
         ++found;
       }
     if (found != 1)
-      return std::nullopt; // no alternative, or several, of the value's type
+    {
+      // (no alternative, or several, of the value's type: codegen's words, alternativeForValue)
+      if (constWhy().empty() && given && !given->isBraceList())
+        constWhy() = found ? "a " + types.toString(given, &symbols) + " is ambiguous for the typed union " + types.toString(t, &symbols)
+                           : "the typed union " + types.toString(t, &symbols) + " has no alternative of type " + types.toString(given, &symbols);
+      return std::nullopt;
+    }
     rest = args;
   }
   const Ty* alternative = which < def->alternatives.size() ? alternativeType(which) : nullptr;
@@ -5449,6 +5469,57 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
     parts.push_back(*part);
   }
   return ConstValue::object(t, std::move(parts));
+}
+
+auto GlobalScope::Impl::constUnionTag(const ConstValue& v, int depth) -> std::optional<ConstValue>
+{
+  const Ty* t = v.isObject() && v.parts && v.type && !v.type->isBraceList() ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  const ConstClassLayout* layout = t && t->kind == TyKind::Class ? constLayoutOf(t, depth + 1) : nullptr;
+  if (!layout || !layout->decl || !layout->decl->isTypedUnion)
+    return std::nullopt;
+  for (size_t i = 0; i < layout->fields.size(); ++i)
+    if (layout->fields[i] && layout->fields[i] == layout->decl->tagField)
+    {
+      size_t at = layout->bases.size() + i;
+      if (at >= v.parts->size() || (*v.parts)[at].kind != ConstValue::Kind::Int)
+        return std::nullopt;
+      return (*v.parts)[at];
+    }
+  return std::nullopt;
+}
+
+auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which, int depth) -> std::optional<ConstValue>
+{
+  std::optional<ConstValue> tag = constUnionTag(v, depth);
+  if (!tag)
+    return std::nullopt;
+  const ConstClassLayout* layout = constLayoutOf(types.unqualified(types.stripRef(v.type)), depth + 1);
+  ClassDecl* def = layout->decl;
+  if (which < 0 || uint64_t(which) >= def->alternatives.size())
+    return std::nullopt;
+  if (tag->i != which)
+  {
+    if (constWhy().empty())
+      constWhy() = "the typed union holds another alternative";
+    return std::nullopt;
+  }
+  for (size_t i = 0; i < layout->fields.size(); ++i)
+  {
+    size_t at = layout->bases.size() + i;
+    if (layout->fields[i] || at >= v.parts->size() || !(*v.parts)[at].isObject() || !(*v.parts)[at].parts)
+      continue;
+    const ConstValue& storage = (*v.parts)[at];
+    const ConstClassLayout* inner = constLayoutOf(layout->fieldTypes[i], depth + 1);
+    for (size_t k = 0; inner && k < inner->fields.size(); ++k)
+      if (inner->fields[k] == def->alternatives[size_t(which)])
+      {
+        size_t part = inner->bases.size() + k;
+        if (part >= storage.parts->size() || (*storage.parts)[part].isUnset())
+          return std::nullopt;
+        return (*storage.parts)[part];
+      }
+  }
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue>& args, bool implicitOnly, int depth, const Span<Expr*>* written, const ConstPlace* target,
@@ -9614,6 +9685,12 @@ auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int dep
   std::optional<ConstValue> base = constValue(x->base, ctx, depth + 1);
   if (!base)
     return std::nullopt;
+  // `D[U::A]` of a typed union no place holds (a constexpr global's, a call's result): the alternative the tag names.
+  if (constUnionTag(*base, depth + 1))
+  {
+    std::optional<ConstValue> which = constValue(x->args[0], ctx, depth + 1);
+    return which && which->kind == ConstValue::Kind::Int ? constUnionAlternative(*base, which->i, depth + 1) : std::nullopt;
+  }
   if (base->isObject() && base->type && types.unqualified(base->type)->kind == TyKind::Class)
     return constOperatorCall(*base, opSymbols[uint32_t(P::LBracket)], x->args, ctx, depth, constObjectOf(x->base, *base));
   std::optional<ConstValue> index = constValue(x->args[0], ctx, depth + 1);
@@ -11292,6 +11369,8 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         if (!constEndTemps(temps, depth, value.has_value()))
           return ConstFlow::Failed;
       }
+      if (value && value->isObject())
+        value = constUnionTag(*value, depth + 1); // `switch (u)` of a typed union: its tag picks the label (design.md 8.5)
       if (!value || value->isFloat())
         return ConstFlow::Failed;
       Span<Stmt*> stmts = static_cast<BlockStmt*>(sw->body)->stmts;

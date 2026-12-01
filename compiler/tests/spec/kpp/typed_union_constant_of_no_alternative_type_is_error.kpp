@@ -1,0 +1,23 @@
+// spec: a typed union in a constant expression made from a value of no alternative's type is an error naming that type, as at run time (design.md 8.5: a value builds the one alternative of its type): `std::Pair{1ull << 11, 0}` is a std::Pair<uint64, int32>, which converts to the alternative std::Pair<u64, u64> but is none
+// openttd: table/company_face.h's _face_style_2, `{FaceVarType::Toggle, 9, 3, 1, 2, std::pair{1ULL << 11, 0}, STR_FACE_EARRING}` for a std::variant<SpriteID, uint64_t, std::pair<uint64_t, uint64_t>> member, which std::variant converts: "is no constant" with no reason
+// error: the constexpr variable VARS is no constant: the typed union Data has no alternative of type std::Pair<uint64, int32>
+union enum Data
+{
+  { {Sprite, u32}, {Bits, u64}, {Both, std::Pair<u64, u64>} }
+};
+
+struct Var
+{
+  i32 kind = 0;
+  Data data;
+};
+
+constexpr Var VARS[] = {
+  {1, std::Pair{1ull, 2ull}},
+  {2, std::Pair{1ull << 11, 0}},
+};
+
+i32 main()
+{
+  return VARS[0].kind;
+}

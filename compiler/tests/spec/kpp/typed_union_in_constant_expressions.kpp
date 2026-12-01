@@ -1,0 +1,83 @@
+// spec: a typed union in a constant expression (design.md 8.5) is what it is at run time: built from a value of one alternative's type, an aggregate's member given such a value in braces (no brace elision into the union: it is no aggregate), `u == Tag` and `u != Tag`, `u[Tag]` of a constexpr global and of a local, `u.tag()`, and a switch over it
+// openttd: table/company_face.h's `constexpr FaceVar _face_style_1[] = {{FaceVarType::Toggle, 3, 3, 1, 2, std::pair{...}, STR_FACE_MOUSTACHE}, ...}` and newgrf_act14's tags, whose std::variant members the converter makes typed unions: "no constant: a conversion of std::Pair<uint64, uint64> to Tag"
+union enum Data
+{
+  { {Sprite, u32}, {Bits, u64}, {Both, std::Pair<u64, u64>} }
+};
+
+union enum class Handler : u8
+{
+  { {Number, i32}, {Text, std::StringView} }
+};
+
+struct Var
+{
+  i32 kind = 0;
+  Data data;
+  i32 after = 3;
+};
+
+struct Node
+{
+  u32 id = 0;
+  Handler handler;
+};
+
+constexpr Data D = u32{7};
+static_assert(D == Data::Sprite && D != Data::Bits && !(D != Data::Sprite) && Data::Sprite == D);
+static_assert(D[Data::Sprite] == 7 && D.tag() == Data::Sprite);
+
+constexpr Var V1 = {1, u32{5}};
+constexpr Var V2{2, std::Pair<u64, u64>{1, 2}, 9};
+constexpr Var VARS[] = {
+  {1, std::Pair{1ull, 2ull}},
+  {2, u32{5}},
+  {3, u64{1} << 40},
+  {4},
+};
+static_assert(V1.data == Data::Sprite && V1.data[Data::Sprite] == 5 && V1.after == 3);
+static_assert(V2.data == Data::Both && V2.data[Data::Both].second == 2 && V2.after == 9);
+static_assert(VARS[0].data == Data::Both && VARS[1].data[Data::Sprite] == 5 && VARS[2].data[Data::Bits] == u64{1} << 40);
+static_assert(VARS[3].data == Data::Sprite && VARS[3].data[Data::Sprite] == 0); // a member left out: its first alternative
+
+constexpr Node NODES[] = {
+  {1, i32{-4}},
+  {2, std::StringView("two")},
+};
+static_assert(NODES[0].handler == Handler::Tag::Number && NODES[0].handler[Handler::Tag::Number] == -4);
+static_assert(NODES[1].handler == Handler::Tag::Text && NODES[1].handler[Handler::Tag::Text].size() == 3);
+
+constexpr u64 weight(const Data& d)
+{
+  switch (d)
+  {
+    case Data::Sprite: return d[Data::Sprite];
+    case Data::Bits: return d[Data::Bits] * 2;
+    case Data::Both: return d[Data::Both].first + d[Data::Both].second;
+  }
+}
+
+constexpr u64 local()
+{
+  Data d = u32{4};
+  u64 sum = weight(d);
+  d = u64{10};
+  sum += weight(d);
+  Var v = {0, std::Pair<u64, u64>{100, 200}};
+  return sum + weight(v.data);
+}
+static_assert(local() == 324);
+
+constexpr u64 WEIGHTS = weight(VARS[0].data) + weight(VARS[1].data) + weight(D);
+static_assert(WEIGHTS == 15);
+
+i32 main()
+{
+  std::println(D == Data::Sprite, " ", D[Data::Sprite], " ", V1.data[Data::Sprite], " ", V2.data[Data::Both].first, " ", V2.after);
+  for (const Var& v : VARS)
+    std::println(v.kind, " ", v.data.tag(), " ", weight(v.data), " ", v.after);
+  for (const Node& n : NODES)
+    std::println(n.id, " ", n.handler.tag());
+  std::println(local(), " ", WEIGHTS);
+  return 0;
+}
