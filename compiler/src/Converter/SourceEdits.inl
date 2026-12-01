@@ -733,196 +733,6 @@ namespace
   }
 }
 
-// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
-// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
-// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
-// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
-// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
-// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
-// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
-// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
-// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
-// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
-// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`). The expansion is one line,
-// as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote out.
-int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
-{
-  // Whether the `{` at offset brace opens an `extern "C"` block, whose declarations are at file scope.
-  auto opensExternC = [](const std::string& text, size_t brace)
-  {
-    size_t end = brace == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", brace - 1);
-    if (end == std::string::npos || end < 2 || text.compare(end - 2, 3, "\"C\"") != 0)
-      return false;
-    size_t word = end < 3 ? std::string::npos : text.find_last_not_of(" \t\r\n", end - 3);
-    return word != std::string::npos && word >= 5 && text.compare(word - 5, 6, "extern") == 0;
-  };
-  // Calls fn(offset of a line's first token, whether it starts a directive, whether it is at file scope) for each line
-  // outside comments and literals, and skips a directive's lines. File scope is outside every brace but an `extern "C"`
-  // block's (the braces of #if branches counted as they are written: an unbalanced pair makes the rest of the file look
-  // inside one, and its uses stay as they were).
-  auto eachLine = [&](const std::string& text, auto fn)
-  {
-    bool lineStart = true;
-    std::vector<bool> braces; // the open braces, each whether it opens an extern "C" block
-    size_t depth = 0;         // those that do not
-    for (size_t i = 0; i < text.size();)
-    {
-      char c = text[i];
-      if (c == '\n')
-      {
-        lineStart = true;
-        ++i;
-        continue;
-      }
-      if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v')
-      {
-        ++i;
-        continue;
-      }
-      if (c == '/' && i + 1 < text.size() && text[i + 1] == '*')
-      {
-        size_t close = text.find("*/", i + 2);
-        i = close == std::string::npos ? text.size() : close + 2;
-        continue;
-      }
-      if (c == '/' && i + 1 < text.size() && text[i + 1] == '/')
-      {
-        while (i < text.size() && text[i] != '\n')
-          ++i;
-        continue;
-      }
-      if (lineStart && c == '#')
-      {
-        size_t end = i;
-        fn(i, true, depth == 0);
-        cMacroLogicalLine(text, i, end);
-        i = end;
-        continue;
-      }
-      if (c == '"' || c == '\'')
-      {
-        size_t j = i + 1;
-        while (j < text.size() && text[j] != c && text[j] != '\n')
-          j += text[j] == '\\' ? 2 : 1;
-        i = j < text.size() && text[j] == '\n' ? j : j + 1; // (an unclosed one ends at its line's end)
-        lineStart = false;
-        continue;
-      }
-      if (lineStart)
-      {
-        lineStart = false;
-        size_t next = fn(i, false, depth == 0);
-        if (next > i)
-        {
-          i = next;
-          continue;
-        }
-      }
-      if (c == '{')
-      {
-        braces.push_back(opensExternC(text, i));
-        depth += braces.back() ? 0 : 1;
-      }
-      else if (c == '}' && !braces.empty())
-      {
-        depth -= braces.back() ? 0 : 1;
-        braces.pop_back();
-      }
-      ++i;
-    }
-  };
-  // The library's function-like macros by name, each distinct definition of a name once.
-  std::map<std::string, std::vector<CMacroDefinition>> definitions;
-  for (const std::string* text : texts)
-    eachLine(*text, [&](size_t at, bool directive, bool) -> size_t
-    {
-      if (!directive)
-        return at;
-      size_t end = at;
-      CMacroDefinition d;
-      std::string name = cMacroDefined(cMacroLogicalLine(*text, at, end), d);
-      if (name.empty())
-        return at;
-      std::vector<CMacroDefinition>& of = definitions[name];
-      auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
-      if (std::none_of(of.begin(), of.end(), same))
-        of.push_back(std::move(d));
-      return at;
-    });
-  // Those whose body defines functions: words before a name, its parameters and its braces, first (`static int
-  // NAME##_count(Window *window) { ... }`), and a `}` last; not a statement's (`if (x) { ... }`).
-  static const std::set<std::string> statementWords = {"if", "else", "for", "while", "do", "switch", "return", "case", "default",
-                                                       "goto", "break", "continue", "sizeof"};
-  auto definesFunctions = [&](const CMacroDefinition& d)
-  {
-    std::string b = cMacroCollapsed(cMacroWithoutComments(d.body));
-    if (b.empty() || b.back() != '}' || statementWords.count(cMacroIdentifierAt(b, 0)) || cMacroIdentifierAt(b, 0).empty())
-      return false;
-    if (b.find("__VA_OPT__") != std::string::npos)
-      return false; // (C23's, not read here)
-    for (const std::string& p : d.params)
-      if (p != "..." && !std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }))
-        return false; // (GNU's named variadic parameter, `args...`: not read here)
-    size_t brace = b.find('{');
-    size_t before = brace == std::string::npos || brace == 0 ? std::string::npos : b.find_last_not_of(' ', brace - 1);
-    if (before == std::string::npos || b[before] != ')' || b.find_first_of(";=", 0) < brace)
-      return false;
-    int depth = 0;
-    size_t open = before;
-    for (; open != std::string::npos; --open)
-    {
-      depth += b[open] == ')' ? 1 : b[open] == '(' ? -1 : 0;
-      if (depth == 0 || open == 0)
-        break;
-    }
-    if (depth != 0 || open == 0)
-      return false;
-    size_t nameEnd = b.find_last_not_of(' ', open - 1);
-    return nameEnd != std::string::npos && isIdentChar(b[nameEnd]);
-  };
-  std::map<std::string, const CMacroDefinition*> functionMacros;
-  for (const auto& [name, of] : definitions)
-    if (of.size() == 1 && definesFunctions(of[0]))
-      functionMacros[name] = &of[0];
-  if (functionMacros.empty())
-    return 0;
-  int written = 0;
-  for (std::string* text : texts)
-  {
-    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
-    eachLine(*text, [&](size_t at, bool directive, bool fileScope) -> size_t
-    {
-      if (directive || !fileScope)
-        return at;
-      std::string name = cMacroIdentifierAt(*text, at);
-      auto macro = functionMacros.find(name);
-      if (macro == functionMacros.end())
-        return at;
-      size_t open = text->find_first_not_of(" \t\r\n", at + name.size());
-      if (open == std::string::npos || (*text)[open] != '(')
-        return at;
-      std::vector<std::string> args;
-      size_t i = cMacroArguments(*text, open, *macro->second, args);
-      if (i == std::string::npos)
-        return at;
-      // (alone on its line: an optional `;`, then a comment or the line's end)
-      size_t after = text->find_first_not_of(" \t\r", i + 1);
-      if (after != std::string::npos && (*text)[after] == ';')
-        after = text->find_first_not_of(" \t\r", after + 1);
-      bool ends = after == std::string::npos || (*text)[after] == '\n';
-      if (!ends && text->compare(after, 2, "//") != 0 && text->compare(after, 2, "/*") != 0)
-        return at;
-      size_t lines = std::count(text->begin() + at, text->begin() + i + 1, '\n');
-      uses.push_back({{at, i + 1}, cMacroExpansion(*macro->second, args) + std::string(lines, '\n')});
-      return i + 1;
-    });
-    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
-      text->replace(it->first.first, it->first.second - it->first.first, it->second);
-    written += int(uses.size());
-  }
-  return written;
-}
-
 namespace
 {
   // A token of C text (cNextToken): a directive, which is its logical line, a word, a literal or a number, or a punctuator.
@@ -1194,6 +1004,375 @@ namespace
     after = k == std::string::npos ? line.size() : k + word.size();
     return word;
   }
+  // The library's macros by name, each distinct definition once: every macro's bodies, the function-like ones'
+  // definitions and the object-like ones' bodies.
+  struct CMacroTable
+  {
+    std::map<std::string, std::vector<std::string>> bodies, objectLike;
+    std::map<std::string, std::vector<CMacroDefinition>> functionLike;
+  };
+
+  // The #defines of the library's texts.
+  CMacroTable cMacroTableOf(const std::vector<std::string*>& texts)
+  {
+    CMacroTable table;
+    for (const std::string* text : texts)
+    {
+      bool lineStart = true;
+      CToken token;
+      for (size_t i = 0; cNextToken(*text, i, lineStart, token);)
+      {
+        if (token.kind != CToken::Kind::Directive)
+          continue;
+        size_t end = token.begin, after = 0;
+        std::string line = cMacroLogicalLine(*text, token.begin, end);
+        if (cDirectiveWord(line, after) != "define")
+          continue;
+        size_t k = line.find_first_not_of(' ', after);
+        std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+        if (name.empty())
+          continue;
+        CMacroDefinition d;
+        bool function = !cMacroDefined(line, d).empty();
+        std::string body = function ? d.body : cMacroCollapsed(line.substr(k + name.size()));
+        if (!body.empty() && body[0] == ' ')
+          body.erase(0, 1);
+        for (std::vector<std::string>* of : {&table.bodies[name], function ? nullptr : &table.objectLike[name]})
+          if (of && std::find(of->begin(), of->end(), body) == of->end())
+            of->push_back(body);
+        if (!function)
+          continue;
+        std::vector<CMacroDefinition>& definitions = table.functionLike[name];
+        auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
+        if (std::none_of(definitions.begin(), definitions.end(), same))
+          definitions.push_back(std::move(d));
+      }
+    }
+    return table;
+  }
+
+  // What C does with a use of the library's function-like macro that the text written out for it, its body with the
+  // arguments put in as written (cMacroExpansion), would make another thing of once the conversion reads it.
+  class CMacroUseChecks
+  {
+  public:
+    explicit CMacroUseChecks(const CMacroTable& table) : table(table) {}
+
+    // Whether C leaves the macro's name as it is somewhere in the expansion of a use of d, name's definition, with these
+    // arguments: the body (but its parameters) or an argument names it, or a macro whose bodies do, through them. The
+    // text written out would have the conversion expand it there.
+    bool namesItself(const std::string& name, const CMacroDefinition& d, const std::vector<std::string>& args)
+    {
+      std::vector<std::string> names;
+      for (std::string& n : cNamesIn(d.body))
+        if (n != "__VA_ARGS__" && std::find(d.params.begin(), d.params.end(), n) == d.params.end())
+          names.push_back(std::move(n));
+      for (const std::string& a : args)
+        for (std::string& n : cNamesIn(a))
+          names.push_back(std::move(n));
+      return reaches(std::move(names), name);
+    }
+    // Whether C expands an argument of a use of d before it puts it in, where a macro it goes to stringizes or pastes
+    // it: C writes `SHOW(V)` of `#define SHOW(x) puts(STR(x));` as `puts("12")` where V is 12 (C11 6.10.3.1), which
+    // `puts(STR(V));` would make `puts("V")`. An argument that names an object-like macro of the library's, or a
+    // function-like one with a `(` after it, at a place in the body that no # or ## takes, inside a call that may
+    // stringize or paste it (calleeQuotes).
+    bool expandedThenQuoted(const CMacroDefinition& d, const std::vector<std::string>& args)
+    {
+      for (size_t p = 0; p < d.params.size() && p < args.size(); ++p)
+        if (preExpanded(args[p]))
+          for (const CParameterPlace& place : cParameterPlaces(d.body, d.params[p] == "..." ? "__VA_ARGS__" : d.params[p]))
+            for (const CCallAround& c : place.quoted ? std::vector<CCallAround>() : place.calls)
+              if (calleeQuotes(d, c, 0))
+                return true;
+      return false;
+    }
+
+  private:
+    // Whether C leaves name as it is in an expansion with these names: whether it is one, or a name in the bodies of the
+    // macros they name, through them.
+    bool reaches(std::vector<std::string> pending, const std::string& name)
+    {
+      std::set<std::string> seen;
+      while (!pending.empty())
+      {
+        std::string n = std::move(pending.back());
+        pending.pop_back();
+        if (n == name)
+          return true;
+        auto b = table.bodies.find(n);
+        if (b == table.bodies.end() || !seen.insert(n).second)
+          continue;
+        auto names = namesOfMacro.find(n);
+        if (names == namesOfMacro.end())
+        {
+          std::vector<std::string> all;
+          for (const std::string& body : b->second)
+            for (std::string& m : cNamesIn(body))
+              all.push_back(std::move(m));
+          names = namesOfMacro.emplace(n, std::move(all)).first;
+        }
+        pending.insert(pending.end(), names->second.begin(), names->second.end());
+      }
+      return false;
+    }
+    // Whether a call around a place of d's parameter may stringize or paste the argument there as written: a call of a
+    // parameter (what the argument names), of the library's function-like macro that may (quotes), or of its
+    // object-like one that names either (one whose body is no name may be anything).
+    bool calleeQuotes(const CMacroDefinition& d, const CCallAround& c, int depth)
+    {
+      if (std::find(d.params.begin(), d.params.end(), c.name) != d.params.end())
+        return true;
+      if (table.functionLike.count(c.name) && quotes(c.name, c.argument))
+        return true;
+      auto o = table.objectLike.find(c.name);
+      if (o != table.objectLike.end())
+        for (const std::string& body : o->second)
+          if (depth > 16 || body.empty() || cMacroIdentifierAt(body, 0) != body || calleeQuotes(d, {body, c.argument}, depth + 1))
+            return true;
+      return false;
+    }
+    // Whether the library's function-like macro may stringize or paste the argument at position k of a use as written:
+    // # or ## takes its parameter there, or a call around a place of it may (calleeQuotes).
+    bool quotes(const std::string& name, size_t k)
+    {
+      auto key = std::make_pair(name, k);
+      if (auto known = quoting.find(key); known != quoting.end())
+        return known->second;
+      auto definitions = table.functionLike.find(name);
+      if (definitions == table.functionLike.end())
+        return false;
+      quoting[key] = true; // (a macro that reaches itself again: taken to)
+      bool out = false;
+      for (const CMacroDefinition& d : definitions->second)
+      {
+        bool variadic = !d.params.empty() && d.params.back() == "...";
+        std::string param = variadic && k + 1 >= d.params.size() ? "__VA_ARGS__" : k < d.params.size() ? d.params[k] : "";
+        if (!std::all_of(param.begin(), param.end(), [](char c) { return isIdentChar(c); }))
+          out = true; // (GNU's `args...`: not read here)
+        else if (!param.empty())
+          for (const CParameterPlace& place : cParameterPlaces(d.body, param))
+            out = out || place.quoted || std::any_of(place.calls.begin(), place.calls.end(),
+                                                      [&](const CCallAround& c) { return calleeQuotes(d, c, 0); });
+      }
+      quoting[key] = out;
+      return out;
+    }
+    // Whether C's expansion of an argument before it is put in changes it, as far as the library's macros go: it names
+    // an object-like one, or a function-like one with a `(` after it.
+    bool preExpanded(const std::string& arg) const
+    {
+      std::vector<std::pair<CToken::Kind, std::string>> tokens = cTokensOf(arg);
+      for (size_t k = 0; k < tokens.size(); ++k)
+        if (tokens[k].first == CToken::Kind::Word &&
+            (table.objectLike.count(tokens[k].second) ||
+             (table.functionLike.count(tokens[k].second) && k + 1 < tokens.size() && tokens[k + 1].second == "(")))
+          return true;
+      return false;
+    }
+
+    const CMacroTable& table;
+    std::map<std::string, std::vector<std::string>> namesOfMacro; // (the names in each macro's bodies, as they are asked for)
+    std::map<std::pair<std::string, size_t>, bool> quoting;
+  };
+
+}
+
+// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
+// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
+// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
+// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
+// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
+// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
+// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
+// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
+// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
+// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`), and a use where C leaves
+// the macro's name as it is in the expansion or expands an argument before it puts it in, where a macro it goes to
+// stringizes or pastes it (CMacroUseChecks: `DEFINE_NAMED(f, LIMIT)` of `#define DEFINE_NAMED(name, x) const char
+// *name(void) { return STR(x); }` returns "12" where LIMIT is 12, which `return STR(LIMIT);` would make "LIMIT"). The
+// expansion is one line, as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote
+// out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+{
+  // Whether the `{` at offset brace opens an `extern "C"` block, whose declarations are at file scope.
+  auto opensExternC = [](const std::string& text, size_t brace)
+  {
+    size_t end = brace == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", brace - 1);
+    if (end == std::string::npos || end < 2 || text.compare(end - 2, 3, "\"C\"") != 0)
+      return false;
+    size_t word = end < 3 ? std::string::npos : text.find_last_not_of(" \t\r\n", end - 3);
+    return word != std::string::npos && word >= 5 && text.compare(word - 5, 6, "extern") == 0;
+  };
+  // Calls fn(offset of a line's first token, whether it starts a directive, whether it is at file scope) for each line
+  // outside comments and literals, and skips a directive's lines. File scope is outside every brace but an `extern "C"`
+  // block's (the braces of #if branches counted as they are written: an unbalanced pair makes the rest of the file look
+  // inside one, and its uses stay as they were).
+  auto eachLine = [&](const std::string& text, auto fn)
+  {
+    bool lineStart = true;
+    std::vector<bool> braces; // the open braces, each whether it opens an extern "C" block
+    size_t depth = 0;         // those that do not
+    for (size_t i = 0; i < text.size();)
+    {
+      char c = text[i];
+      if (c == '\n')
+      {
+        lineStart = true;
+        ++i;
+        continue;
+      }
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.size() && text[i + 1] == '*')
+      {
+        size_t close = text.find("*/", i + 2);
+        i = close == std::string::npos ? text.size() : close + 2;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.size() && text[i + 1] == '/')
+      {
+        while (i < text.size() && text[i] != '\n')
+          ++i;
+        continue;
+      }
+      if (lineStart && c == '#')
+      {
+        size_t end = i;
+        fn(i, true, depth == 0);
+        cMacroLogicalLine(text, i, end);
+        i = end;
+        continue;
+      }
+      if (c == '"' || c == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != c && text[j] != '\n')
+          j += text[j] == '\\' ? 2 : 1;
+        i = j < text.size() && text[j] == '\n' ? j : j + 1; // (an unclosed one ends at its line's end)
+        lineStart = false;
+        continue;
+      }
+      if (lineStart)
+      {
+        lineStart = false;
+        size_t next = fn(i, false, depth == 0);
+        if (next > i)
+        {
+          i = next;
+          continue;
+        }
+      }
+      if (c == '{')
+      {
+        braces.push_back(opensExternC(text, i));
+        depth += braces.back() ? 0 : 1;
+      }
+      else if (c == '}' && !braces.empty())
+      {
+        depth -= braces.back() ? 0 : 1;
+        braces.pop_back();
+      }
+      ++i;
+    }
+  };
+  // The library's function-like macros by name, each distinct definition of a name once.
+  std::map<std::string, std::vector<CMacroDefinition>> definitions;
+  for (const std::string* text : texts)
+    eachLine(*text, [&](size_t at, bool directive, bool) -> size_t
+    {
+      if (!directive)
+        return at;
+      size_t end = at;
+      CMacroDefinition d;
+      std::string name = cMacroDefined(cMacroLogicalLine(*text, at, end), d);
+      if (name.empty())
+        return at;
+      std::vector<CMacroDefinition>& of = definitions[name];
+      auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
+      if (std::none_of(of.begin(), of.end(), same))
+        of.push_back(std::move(d));
+      return at;
+    });
+  // Those whose body defines functions: words before a name, its parameters and its braces, first (`static int
+  // NAME##_count(Window *window) { ... }`), and a `}` last; not a statement's (`if (x) { ... }`).
+  static const std::set<std::string> statementWords = {"if", "else", "for", "while", "do", "switch", "return", "case", "default",
+                                                       "goto", "break", "continue", "sizeof"};
+  auto definesFunctions = [&](const CMacroDefinition& d)
+  {
+    std::string b = cMacroCollapsed(cMacroWithoutComments(d.body));
+    if (b.empty() || b.back() != '}' || statementWords.count(cMacroIdentifierAt(b, 0)) || cMacroIdentifierAt(b, 0).empty())
+      return false;
+    if (b.find("__VA_OPT__") != std::string::npos)
+      return false; // (C23's, not read here)
+    for (const std::string& p : d.params)
+      if (p != "..." && !std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }))
+        return false; // (GNU's named variadic parameter, `args...`: not read here)
+    size_t brace = b.find('{');
+    size_t before = brace == std::string::npos || brace == 0 ? std::string::npos : b.find_last_not_of(' ', brace - 1);
+    if (before == std::string::npos || b[before] != ')' || b.find_first_of(";=", 0) < brace)
+      return false;
+    int depth = 0;
+    size_t open = before;
+    for (; open != std::string::npos; --open)
+    {
+      depth += b[open] == ')' ? 1 : b[open] == '(' ? -1 : 0;
+      if (depth == 0 || open == 0)
+        break;
+    }
+    if (depth != 0 || open == 0)
+      return false;
+    size_t nameEnd = b.find_last_not_of(' ', open - 1);
+    return nameEnd != std::string::npos && isIdentChar(b[nameEnd]);
+  };
+  std::map<std::string, const CMacroDefinition*> functionMacros;
+  for (const auto& [name, of] : definitions)
+    if (of.size() == 1 && definesFunctions(of[0]))
+      functionMacros[name] = &of[0];
+  if (functionMacros.empty())
+    return 0;
+  CMacroTable table = cMacroTableOf(texts);
+  CMacroUseChecks checks(table);
+  int written = 0;
+  for (std::string* text : texts)
+  {
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
+    eachLine(*text, [&](size_t at, bool directive, bool fileScope) -> size_t
+    {
+      if (directive || !fileScope)
+        return at;
+      std::string name = cMacroIdentifierAt(*text, at);
+      auto macro = functionMacros.find(name);
+      if (macro == functionMacros.end())
+        return at;
+      size_t open = text->find_first_not_of(" \t\r\n", at + name.size());
+      if (open == std::string::npos || (*text)[open] != '(')
+        return at;
+      std::vector<std::string> args;
+      size_t i = cMacroArguments(*text, open, *macro->second, args);
+      if (i == std::string::npos || checks.namesItself(name, *macro->second, args) ||
+          checks.expandedThenQuoted(*macro->second, args))
+        return at;
+      // (alone on its line: an optional `;`, then a comment or the line's end)
+      size_t after = text->find_first_not_of(" \t\r", i + 1);
+      if (after != std::string::npos && (*text)[after] == ';')
+        after = text->find_first_not_of(" \t\r", after + 1);
+      bool ends = after == std::string::npos || (*text)[after] == '\n';
+      if (!ends && text->compare(after, 2, "//") != 0 && text->compare(after, 2, "/*") != 0)
+        return at;
+      size_t lines = std::count(text->begin() + at, text->begin() + i + 1, '\n');
+      uses.push_back({{at, i + 1}, cMacroExpansion(*macro->second, args) + std::string(lines, '\n')});
+      return i + 1;
+    });
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text->replace(it->first.first, it->first.second - it->first.first, it->second);
+    written += int(uses.size());
+  }
+  return written;
 }
 
 // C: a library's function-like macros used as statements (SDL_gpu_vulkan.c's
@@ -1221,123 +1400,8 @@ namespace
 // out.
 int writeOutCStatementMacros(const std::vector<std::string*>& texts)
 {
-  // Every macro's distinct bodies by name; the function-like ones' definitions, and the object-like ones' bodies.
-  std::map<std::string, std::vector<std::string>> bodies, objectLike;
-  std::map<std::string, std::vector<CMacroDefinition>> functionLike;
-  for (const std::string* text : texts)
-  {
-    bool lineStart = true;
-    CToken token;
-    for (size_t i = 0; cNextToken(*text, i, lineStart, token);)
-    {
-      if (token.kind != CToken::Kind::Directive)
-        continue;
-      size_t end = token.begin, after = 0;
-      std::string line = cMacroLogicalLine(*text, token.begin, end);
-      if (cDirectiveWord(line, after) != "define")
-        continue;
-      size_t k = line.find_first_not_of(' ', after);
-      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
-      if (name.empty())
-        continue;
-      CMacroDefinition d;
-      bool function = !cMacroDefined(line, d).empty();
-      std::string body = function ? d.body : cMacroCollapsed(line.substr(k + name.size()));
-      if (!body.empty() && body[0] == ' ')
-        body.erase(0, 1);
-      for (std::vector<std::string>* of : {&bodies[name], function ? nullptr : &objectLike[name]})
-        if (of && std::find(of->begin(), of->end(), body) == of->end())
-          of->push_back(body);
-      std::vector<CMacroDefinition>& definitions = function ? functionLike[name] : functionLike[std::string()];
-      auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
-      if (function && std::none_of(definitions.begin(), definitions.end(), same))
-        definitions.push_back(std::move(d));
-    }
-  }
-  functionLike.erase(std::string());
-  // Whether C leaves name as it is in an expansion with these names: whether it is one, or a name in the bodies of the
-  // macros they name, through them.
-  std::map<std::string, std::vector<std::string>> namesOfMacro; // (the names in each macro's bodies, as they are asked for)
-  auto reaches = [&](std::vector<std::string> pending, const std::string& name)
-  {
-    std::set<std::string> seen;
-    while (!pending.empty())
-    {
-      std::string n = std::move(pending.back());
-      pending.pop_back();
-      if (n == name)
-        return true;
-      auto b = bodies.find(n);
-      if (b == bodies.end() || !seen.insert(n).second)
-        continue;
-      auto names = namesOfMacro.find(n);
-      if (names == namesOfMacro.end())
-      {
-        std::vector<std::string> all;
-        for (const std::string& body : b->second)
-          for (std::string& m : cNamesIn(body))
-            all.push_back(std::move(m));
-        names = namesOfMacro.emplace(n, std::move(all)).first;
-      }
-      pending.insert(pending.end(), names->second.begin(), names->second.end());
-    }
-    return false;
-  };
-  // Whether a call around a place of d's parameter may stringize or paste the argument there as written: a call of a
-  // parameter (what the argument names), of the library's function-like macro that may (quotes), or of its object-like
-  // one that names either (one whose body is no name may be anything).
-  std::map<std::pair<std::string, size_t>, bool> quoting;
-  std::function<bool(const std::string&, size_t)> quotes;
-  std::function<bool(const CMacroDefinition&, const CCallAround&, int)> calleeQuotes;
-  calleeQuotes = [&](const CMacroDefinition& d, const CCallAround& c, int depth)
-  {
-    if (std::find(d.params.begin(), d.params.end(), c.name) != d.params.end())
-      return true;
-    if (functionLike.count(c.name) && quotes(c.name, c.argument))
-      return true;
-    auto o = objectLike.find(c.name);
-    if (o != objectLike.end())
-      for (const std::string& body : o->second)
-        if (depth > 16 || body.empty() || cMacroIdentifierAt(body, 0) != body || calleeQuotes(d, {body, c.argument}, depth + 1))
-          return true;
-    return false;
-  };
-  // Whether the library's function-like macro may stringize or paste the argument at position k of a use as written: #
-  // or ## takes its parameter there, or a call around a place of it may (calleeQuotes).
-  quotes = [&](const std::string& name, size_t k)
-  {
-    auto key = std::make_pair(name, k);
-    if (auto known = quoting.find(key); known != quoting.end())
-      return known->second;
-    quoting[key] = true; // (a macro that reaches itself again: taken to)
-    bool out = false;
-    auto definitions = functionLike.find(name);
-    for (const CMacroDefinition& d : definitions == functionLike.end() ? std::vector<CMacroDefinition>() : definitions->second)
-    {
-      bool variadic = !d.params.empty() && d.params.back() == "...";
-      std::string param = variadic && k + 1 >= d.params.size() ? "__VA_ARGS__" : k < d.params.size() ? d.params[k] : "";
-      if (!std::all_of(param.begin(), param.end(), [](char c) { return isIdentChar(c); }))
-        out = true; // (GNU's `args...`: not read here)
-      else if (!param.empty())
-        for (const CParameterPlace& place : cParameterPlaces(d.body, param))
-          out = out || place.quoted ||
-                std::any_of(place.calls.begin(), place.calls.end(), [&](const CCallAround& c) { return calleeQuotes(d, c, 0); });
-    }
-    quoting[key] = out;
-    return out;
-  };
-  // Whether C's expansion of an argument before it is put in changes it, as far as the library's macros go: it names an
-  // object-like one, or a function-like one with a `(` after it.
-  auto preExpanded = [&](const std::string& arg)
-  {
-    std::vector<std::pair<CToken::Kind, std::string>> tokens = cTokensOf(arg);
-    for (size_t k = 0; k < tokens.size(); ++k)
-      if (tokens[k].first == CToken::Kind::Word &&
-          (objectLike.count(tokens[k].second) ||
-           (functionLike.count(tokens[k].second) && k + 1 < tokens.size() && tokens[k + 1].second == "(")))
-        return true;
-    return false;
-  };
+  CMacroTable table = cMacroTableOf(texts);
+  CMacroUseChecks checks(table);
   int written = 0;
   for (size_t t = 0; t < texts.size(); ++t)
   {
@@ -1381,24 +1445,8 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts)
             (after != std::string::npos && d.body.compare(after, 2, "##") == 0))
           return std::nullopt;
       }
-      std::vector<std::string> names;
-      for (std::string& n : cNamesIn(d.body))
-        if (n != "__VA_ARGS__" && std::find(d.params.begin(), d.params.end(), n) == d.params.end())
-          names.push_back(std::move(n));
-      for (const std::string& a : args)
-        for (std::string& n : cNamesIn(a))
-          names.push_back(std::move(n));
-      if (reaches(std::move(names), name))
+      if (checks.namesItself(name, d, args) || checks.expandedThenQuoted(d, args))
         return std::nullopt;
-      // (not where C expands an argument before it puts it in, and a macro it goes to stringizes or pastes it: C writes
-      // `SHOW(V)` of `#define SHOW(x) puts(STR(x));` as `puts("12")` where V is 12, which `puts(STR(V));` would make
-      // `puts("V")`)
-      for (size_t p = 0; p < d.params.size() && p < args.size(); ++p)
-        if (preExpanded(args[p]))
-          for (const CParameterPlace& place : cParameterPlaces(d.body, d.params[p] == "..." ? "__VA_ARGS__" : d.params[p]))
-            for (const CCallAround& c : place.quoted ? std::vector<CCallAround>() : place.calls)
-              if (calleeQuotes(d, c, 0))
-                return std::nullopt;
       std::string body = cMacroCommentSpacesCollapsed(cMacroExpansion(d, args, &within)), out;
       CStatementStarts starts;
       starts.topCode = true;

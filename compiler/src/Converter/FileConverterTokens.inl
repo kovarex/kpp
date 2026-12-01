@@ -146,6 +146,28 @@
         bool forwarded = std::find(macroCalls.begin(), macroCalls.end(), true) != macroCalls.end();
         std::string argument = k < args.size() ? args[k] : std::string();
         std::string spelling = k < spellings->size() ? (*spellings)[k] : std::string();
+        // (a C header's system macro that the files including it have otherwise, which C expands in an argument passed on
+        // to be stringized or pasted, a text of each file's own there, which the header's one text cannot be)
+        for (size_t a = 0; (stringize || pasted) && rescanned && !systemObjectMacrosOtherwise.empty() && a < spelling.size(); ++a)
+        {
+          if (spelling[a] == '"' || spelling[a] == '\'')
+          {
+            for (char quote = spelling[a++]; a < spelling.size() && spelling[a] != quote; ++a)
+              a += spelling[a] == '\\';
+            continue;
+          }
+          if (!(isalpha((unsigned char)spelling[a]) || spelling[a] == '_') || (a > 0 && isIdentChar(spelling[a - 1])))
+            continue;
+          size_t e = a;
+          while (e < spelling.size() && isIdentChar(spelling[e]))
+            ++e;
+          std::string name = spelling.substr(a, e - a);
+          if (systemObjectMacrosOtherwise.count(name))
+            error(useOffset, "the system macro " + name + ", which C expands in " + m.name + "'s argument before " +
+                                 (stringize ? "stringizing" : "pasting") + " it, is otherwise in the files that include " +
+                                 "this header (C11 6.10.3.1): the header's one text cannot be each one's");
+          a = e - 1;
+        }
         if (stringize || pasted || member)
           return spelling;
         bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != spelling;
@@ -265,9 +287,11 @@
 
     // A macro argument's spelling as C puts it in where the macro neither stringizes nor pastes it (C11 6.10.3.1): with
     // the macros in it expanded and the result rescanned. This file's object-like macros (cOwnObjectAt, also those the
-    // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros) and __LINE__; its
-    // function-like ones (localMacroAt), their own arguments put in so (substitutedSpelling). A macro's name inside its
-    // own expansion stays (hidden), as C leaves it; a name the conversion knows no macro of stays as written.
+    // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros), a C library's
+    // system headers' and its build's (systemObjectMacros: SDL3's `SDL_assert_release(viewport != NULL)` reports
+    // "viewport != ((void*)0)", clang's NULL) and __LINE__; its function-like ones (localMacroAt), their own arguments
+    // put in so (substitutedSpelling). A macro's name inside its own expansion stays (hidden), as C leaves it; a name the
+    // conversion knows no macro of stays as written.
     std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
     {
       std::vector<std::string> none;
@@ -341,6 +365,9 @@
         const std::string* body = cOwnObjectAt(name, useOffset);
         if (!body)
           if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, useOffset))
+            body = &macro->second;
+        if (!body && !ownMacroRanges.count(name))
+          if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
             body = &macro->second;
         if (!body)
         {

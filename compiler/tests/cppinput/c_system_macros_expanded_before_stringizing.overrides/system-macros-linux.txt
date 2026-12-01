@@ -1,0 +1,8 @@
+// c_system_macros_expanded_before_stringizing's system headers on linux, as system-macros.py writes them with clang 19
+// for x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39), cut to what main.c asks.
+#include <errno.h>
+#define EINVAL 22
+#include <stddef.h>
+#define NULL ((void*)0)
+#include <string.h>
+#define NULL ((void*)0)

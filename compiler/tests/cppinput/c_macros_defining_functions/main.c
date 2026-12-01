@@ -7,7 +7,8 @@
    given to an object pointer is cast. The conversion wrote the expansion's text as it was, which kpp refused (the
    core's struct has no members, a void* does not convert without a cast), and a use with a `;` after it "declares
    nothing". A macro with two definitions (here under #if) is expanded by the conversion as before, which knows the one
-   a use reads. */
+   a use reads, and so is a use whose argument C expands before it puts it in, where a macro it goes to stringizes it,
+   and one where C leaves the macro's own name in the expansion. */
 #include <stddef.h>
 #include <string.h>
 #include "core.h"
@@ -59,6 +60,23 @@ DEFINE_SUM(sum_of_three, 1,2,
 
 DEFINE_SCALE(scaled)
 
+/* an argument that names a macro, which C expands before it puts it in, where the macro it goes to stringizes it */
+#define LIMIT 12
+#define STRING_OF(x) #x
+#define DEFINE_NAMED(NAME, VALUE) static const char *NAME(void) { return STRING_OF(VALUE); }
+
+DEFINE_NAMED(limit_text, LIMIT)
+
+/* a macro named as a function, which its expansion calls: C leaves the name there as it is */
+static int answer(void)
+{
+  return 42;
+}
+
+#define answer(NAME) static int NAME(void) { return answer() + 1; }
+
+answer(answer_and_one)
+
 int main(void)
 {
   struct counter c = {4};
@@ -69,6 +87,7 @@ int main(void)
   int good = as_counter(&c)->count == 4 && strcmp(as_counter_name(), "as_counter") == 0 && sum_of_three() == 6 &&
              strcmp(sum_of_three_text(), "1,2, 3") == 0 && strcmp(text_of(), "one    and  two") == 0 && scaled(2) == 6 &&
              count_a(&a) == 8 && count_b(&b) == 12;
+  good = good && strcmp(limit_text(), "12") == 0 && answer_and_one() == 43;
   destroy_a(&a);
   destroy_b(&b);
   return good ? 0 : 1;

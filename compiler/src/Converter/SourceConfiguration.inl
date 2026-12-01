@@ -291,6 +291,19 @@ static SystemTypes systemExpressionMacros(const Preprocessed& p, const std::set<
   return out;
 }
 
+// The system headers' object-like macros a C file reaches, by name: each one's body. C expands one in an argument of a
+// macro before it puts the argument in, where the macro passes it on to one that stringizes or pastes it (C11 6.10.3.1),
+// which the conversion's expansion does too (preExpandedSpelling): SDL3's `SDL_assert_release(viewport != NULL)`, which
+// SDL_enabled_assert stringizes, reports "viewport != ((void*)0)".
+static SystemTypes systemObjectMacros(const Preprocessed& p)
+{
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+    if (auto entry = p.defined.find(name); entry != p.defined.end() && !isFunctionMacroEntry(entry->second))
+      out[name] = entry->second;
+  return out;
+}
+
 // A call of a system function-like macro (systemFunctionMacros) as C expands it: the arguments put in for the parameters
 // (their spellings where `#` stringizes or `##` pastes them, else expanded first), `##` pasting, then the result
 // rescanned for the others (not this one, nor one it is inside of).
@@ -1069,6 +1082,12 @@ struct SourceConfiguration::Impl
     auto own = [&](size_t k) -> const SystemTypes& { return ownOf(ownExpressions, k, of); };
     return withIncluders(i, differing, own);
   }
+  // And file i's object-like macros (systemObjectMacros), and a header the ones of the files whose #include lines reach
+  // it, as systemTypesOf has them: the conversion expands them in an argument before a macro stringizes or pastes it.
+  SystemTypes systemObjectsOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    return withIncluders(i, differing, [&](size_t k) -> const SystemTypes& { return ownOf(ownObjects, k, systemObjectMacros); });
+  }
   template <class Own> SystemTypes withIncluders(size_t i, std::set<std::string>* differing, Own own) const
   {
     if (!systemHeaders() || i >= results.size() || !results[i])
@@ -1098,7 +1117,7 @@ struct SourceConfiguration::Impl
       cache[i] = of(*results[i]);
     return *cache[i];
   }
-  mutable std::vector<std::optional<SystemTypes>> ownTypes, ownExpressions;
+  mutable std::vector<std::optional<SystemTypes>> ownTypes, ownExpressions, ownObjects;
   mutable std::optional<std::set<std::string>> systemFunctions; // (systemFunctionNames, once)
   size_t indexOf(const std::filesystem::path& p) const
   {

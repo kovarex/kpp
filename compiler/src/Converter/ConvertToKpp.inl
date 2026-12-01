@@ -2212,6 +2212,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                   relativeTo(in.path, rootKeys).c_str(), name.c_str());
           ++convertErrors;
         }
+        // (and all its object-like ones, and the build's, the platform's predefined and the library's defines.txt, which
+        // C expands in an argument before a macro stringizes or pastes it: the UCRT's NULL is one of the predefined, as
+        // vcruntime.h has it; not one that only `defined` reads, math.h's INFINITY on Windows, nor one the file sets)
+        fc.systemObjectMacros = configuration->impl->systemObjectsOf(index, &fc.systemObjectMacrosOtherwise);
+        for (const auto& [name, body] : configuration->impl->cDefines)
+          if (!body.empty() && !isFunctionMacroEntry(body) &&
+              !(fc.preprocessed && (fc.preprocessed->defined.count(name) || fc.preprocessed->undefined.count(name))))
+            fc.systemObjectMacros.emplace(name, body);
       }
       // C: the system headers' function-like macros the file reaches, written out where it calls them (systemFunctionMacros),
       // and a header the ones of the files that include it, as it holds in their macros. Two includers' otherwise is an

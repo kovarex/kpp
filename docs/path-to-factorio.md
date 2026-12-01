@@ -3049,8 +3049,8 @@ rules come as the libraries need them; ogg needed three:
   `, ## __VA_ARGS__`, a use with an #if among its arguments, and one whose argument names a macro of the library's
   that C expands before it puts the argument in, where a macro it goes to stringizes or pastes it (`SHOW(LIMIT);` of
   `#define SHOW(x) puts(STR(x));`, which the text written out would make `puts("LIMIT")`). The conversion's own
-  expansion stringizes a system header's macro there as written too, where C expands it first (`SHOW(EINVAL)` writes
-  "EINVAL", where C writes "22"): that gap is the conversion's, before this and after. Test: cppinput case
+  expansion stringized a system header's macro there as written, where C expands it first (`SHOW(EINVAL)` wrote
+  "EINVAL", where C writes "22"): the next point. Test: cppinput case
   `c_statement_macros_written_out.c` (the previous converter's output: "a pointer (void*) does not convert to Buffer**
   without a cast", "a value of type int32 does not convert to the enumeration Result without a cast" and two more;
   without the check of stringized arguments, `NAME_INTO(name, LIMIT);` is written `strcpy(name, "LIMIT");`);
@@ -3063,6 +3063,29 @@ rules come as the libraries need them; ogg needed three:
   glibc's __rlimit_resource, X11's CARD8 as an XSettingsType and its None as a pointer, EGL's EGL_NO_CONTEXT as an
   SDL_GLContextState*) and a string literal given to Xlib's XrmGetResource through the pointer SDL's X11_SYM declares,
   which the conversion does not see.
+- A system header's or the build's macro in an argument that C expands before a macro it is passed on to stringizes
+  or pastes it (2026-12-01): SDL3's `SDL_assert_release(viewport != NULL)`, whose SDL_assert_release(condition) is
+  SDL_enabled_assert(condition), which keeps `#condition` as a failed assertion's message. C expands NULL in the
+  argument first (C11 6.10.3.1): "viewport != ((void*)0)" with clang's stddef.h, "viewport != ((void *)0)" with the
+  UCRT's. The conversion wrote "viewport != NULL": it expanded the library's own macros there, no system header's
+  (preExpandedSpelling). Now it expands the system headers' object-like macros that the library's
+  system-macros-PLATFORM.txt has for the file (systemObjectsOf; a header's, those of the files that include it, as
+  systemTypesOf has them) and the build's (the platform's predefined ones, the UCRT's NULL among them, and the
+  library's defines.txt; not one that only `defined` reads, math.h's INFINITY on Windows), and a header's that its
+  includers have otherwise is an error where it is stringized or pasted so. Every argument stringized or pasted after
+  its expansion in the libraries' conversions (the 16 C ones, sdl-mixer's, curl's, SDL3's) was logged once: this NULL
+  is the only system macro among them. A system macro that the file does not list stays as written (system-macros.py
+  lists the names the library's #if and #define lines and calls use, and the type and expression macros its code
+  names), and the C++ conversions have no system headers' macros to expand. The writer of macros that define
+  functions (writeOutCFunctionMacros) leaves a use to the conversion where C expands an argument before a macro it
+  goes to stringizes or pastes it, or leaves the macro's own name in its expansion, as the statement writer does
+  (CMacroUseChecks): `DEFINE_NAMED(limit_text, LIMIT)` of `#define DEFINE_NAMED(NAME, VALUE) static const char
+  *NAME(void) { return STRING_OF(VALUE); }` returned "LIMIT", where C returns "12". Tests: cppinput case
+  `c_system_macros_expanded_before_stringizing` (the previous converter's program returns 2, "pointer != NULL") and
+  `c_macros_defining_functions` (its "LIMIT", and `answer(answer_and_one)` of a macro named as the function its body
+  calls, which C leaves a call: the previous converter wrote `return static int (void) { return answer() + 1; } + 1;`).
+  SDL3's conversion changes in that message alone, its code generation's errors 9 as before; the other libraries'
+  conversions are unchanged.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

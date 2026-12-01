@@ -1941,6 +1941,13 @@
     // and those whose body is a qualified name everywhere (`#define vkCreateInstance
     // VulkanImpl::CreateInstanceWrapper`: Vulkan through the function pointers the game loads).
     std::map<std::string, std::string> objectMacros;
+    // C: the system headers' object-like macros this file reaches, and a header the ones of the files that include it
+    // (SourceConfiguration's systemObjectsOf), and the build's (the platform's predefined, the library's defines.txt),
+    // which C expands in an argument before a macro it goes to stringizes or pastes it (preExpandedSpelling); and the
+    // names those files have otherwise, which a header's one text cannot expand (an error where one is stringized or
+    // pasted so).
+    std::map<std::string, std::string> systemObjectMacros;
+    std::set<std::string> systemObjectMacrosOtherwise;
     // The object-like macros of this file and the headers it reaches whose body is a value (`#define UE_INV_SQRT_2
     // (0.7071f)`, a constant in the conversion): a declaration given one in parentheses is an object.
     std::set<std::string> valueMacros;
