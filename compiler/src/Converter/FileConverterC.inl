@@ -98,7 +98,6 @@
         default: return "";
       }
     }
-    // The C library's functions that return void*.
     // Whether a macro's body is C's null pointer as a cast of 0 to void* (`((void*)0)`, `(void *) 0`).
     static bool cNullPointerCast(const std::string& body)
     {
@@ -118,6 +117,7 @@
       auto macro = preprocessed->defined.find(name);
       return macro != preprocessed->defined.end() && cNullPointerCast(macro->second) && !preprocessed->systemDefined.count(name);
     }
+    // The C library's functions that return void*.
     static bool cReturnsVoidPointer(std::string_view name)
     {
       static const std::set<std::string_view> names = {"malloc", "calloc", "realloc", "aligned_alloc", "_aligned_malloc",
@@ -2180,6 +2180,37 @@
     {
       return function == "ilogb" || function == "lrint" || function == "lround" || function == "llrint" || function == "llround";
     }
+    // A call through a pointer to a function, a variable's, a parameter's or a struct member's (hidapi's
+    // `device->backend->hid_close(device->device)`, which gives the void* it keeps to the backend's `hid_device *`): each
+    // argument converted to its parameter as a function's is, on the side of the pointer's declaration where the parameter
+    // points to a struct each driver defines.
+    void cConvertThroughPointer(CallExpr* call, Expr* callee)
+    {
+      Decl* d = nullptr;
+      if (callee->kind == NodeKind::NameExpr)
+        d = static_cast<NameExpr*>(callee)->resolved;
+      else if (callee->kind == NodeKind::MemberExpr)
+      {
+        auto* m = static_cast<MemberExpr*>(callee);
+        if (m->member.parts.size() == 1)
+          d = cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow);
+        if (!d)
+          d = m->resolved;
+      }
+      Type* f = cWithoutQualifiers(cUnaliased(d ? cDeclType(d) : cTypeOf(callee)));
+      if (f && f->kind == NodeKind::PointerType)
+        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+      if (!f || f->kind != NodeKind::FunctionType)
+        return;
+      Span<Decl*> params = static_cast<FunctionType*>(f)->params;
+      for (size_t a = 0; a < call->args.size() && a < params.size(); ++a)
+        if (params[a]->kind == NodeKind::ParamDecl)
+        {
+          Type* type = static_cast<ParamDecl*>(params[a])->type;
+          bool core = d && cDeclOfTheCore(d, cDriverTagPointee(type));
+          cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
+        }
+    }
     // A call of C's math functions: each double parameter's argument that is not a double already is
     // converted to one, as C converts it (see cMathDoubleParameters).
     void cMathArguments(CallExpr* call, std::string_view function)
@@ -2410,6 +2441,8 @@
                 cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
               }
           }
+          else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)
+            cConvertThroughPointer(call, callee);
           break;
         }
         case NodeKind::IndexExpr:

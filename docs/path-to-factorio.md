@@ -2886,6 +2886,16 @@ rules come as the libraries need them; ogg needed three:
   unchanged; SDL3's changes in the 200 uses of VK_NULL_HANDLE, and code generation's errors after the unused pass went
   from 149 to 109, and to 107 after a nullptr pass as convert.cmd's (SDL3's runner had none: a `= { 0 }` of a struct
   whose first member is a handle, which had an error before it in its function).
+- Calls through a pointer to a function (2026-12-01, 14 of SDL3's 107 code generation errors): hidapi's devices in
+  SDL3 keep the backend's `void *device` beside a table of the backend's functions, which take its `hid_device *`,
+  and call them as `device->backend->hid_close(device->device)`. C converts each argument to the pointer's parameter
+  as it converts a function's; the conversion converted a direct call's arguments only ("a pointer (void*) does not
+  convert to hid_device_* without a cast"). A call through a pointer to a function, a variable's, a parameter's, a
+  struct member's, an array's element or a dereferenced one, has its arguments converted to the pointer's parameters
+  as a function's are (cConvertThroughPointer): the void* to the object pointer, an int to the enumeration, an
+  integer division to a double. Test: cppinput case `c_calls_through_function_pointers.c` (the previous converter's
+  output: "a pointer (void*) does not convert to thing_* without a cast"). The library conversions are unchanged;
+  SDL3's changes in those 14 calls, and code generation's errors went from 107 to 93.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
