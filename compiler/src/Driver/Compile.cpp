@@ -980,9 +980,13 @@ int compile(int argc, char** argv)
       if (options.cSources)
         for (std::string* text : editTexts)
           spellCStaticAsserts(*text);
-      // (and its macros that define functions written out where it uses them, SDL_egl_c.h's SDL_EGL_CreateContext_impl)
+      // (and its macros that define functions written out where it uses them, SDL_egl_c.h's SDL_EGL_CreateContext_impl,
+      // then those it uses as statements, SDL_gpu_vulkan.c's TRACK_RESOURCE)
       if (options.cSources)
+      {
         writeOutCFunctionMacros(editTexts);
+        writeOutCStatementMacros(editTexts);
+      }
     }
     std::vector<std::filesystem::path> cppPaths;
     std::vector<std::string_view> cppTexts;

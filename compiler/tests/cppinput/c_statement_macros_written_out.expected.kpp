@@ -1,0 +1,170 @@
+/* A library's function-like macros used as statements: SDL_gpu_vulkan.c's TRACK_RESOURCE, whose body is a loop and the
+   statements that grow an array with `commandBuffer->array = SDL_realloc(...)`; SDL_x11window.c's CHECK_WINDOW_DATA,
+   whose `return SDL_SetError(...)` returns a bool from a function returning an enumeration; SDL_gtk.c's SDL_GTK_SYM,
+   whose body is a use of SDL_GTK_SYM2, whose body starts with a use of SDL_GTK_SYM2_OPTIONAL, an assignment of a void*
+   to a function pointer that gives a void* to an opaque struct's pointer; SDL_qsort.c's PreInsertion, which assigns a
+   void* to a char*. A use is written out as C expands it before the conversion reads the file, so that the conversion
+   converts it as the code around it: the void* is cast where it is assigned or given, the int where it is returned. The
+   conversion wrote such a use as its expansion's text, which kpp refused ("a pointer (void*) does not convert to
+   Buffer** without a cast"). The comments between a use's arguments are written once, before it. A macro whose
+   definition at a use an #if chooses, one that names itself, a do/while statement and a use whose argument C expands
+   before it puts it in, where a macro it goes to stringizes it, stay uses, which the conversion expands as before. */
+
+private typedef struct Handle Handle;
+
+private int lookups = 0;
+
+private void *lookup(Handle *library, const char *name)
+{
+  ++lookups;
+  return library && strlen(name) == 5 ? (void *)library : nullptr;
+}
+
+private struct Buffer
+{
+  int refs;
+};
+
+private struct List
+{
+  struct Buffer **items;
+  int count, capacity;
+};
+
+/* a loop that returns, the array grown by realloc, and a use over lines with comments among its arguments */
+
+private void track(struct List *list, struct Buffer *buffer)
+{
+  /* the resource */ /* its type */
+  for (int i = list->count - 1; i >= 0; i -= 1)
+  {
+    if (list->items[i] == buffer)
+    {
+      return;
+    }
+  }
+  if (list->count == list->capacity)
+  {
+    list->capacity += 1;
+    list->items = (Buffer**)realloc(list->items, list->capacity * sizeof(struct Buffer *));
+  }
+  list->items[list->count] = buffer;
+  list->count += 1;
+  buffer->refs += 1;
+}
+
+private typedef enum Result
+{
+  RESULT_FAILED,
+  RESULT_DONE
+} Result;
+
+private int set_error(const char *message) { return message[0] == '-'; }
+
+/* an int returned from a function returning an enumeration */
+
+private Result count_of(struct List *list, int *count)
+{
+  if (!list) { return (Result)set_error("no list"); };
+  *count = list->count;
+  return RESULT_DONE;
+}
+
+private struct Functions
+{
+  int (*get)(void);
+  void (*put)(int);
+};
+
+private struct Context
+{
+  struct Functions f;
+};
+
+/* through two macros, the name pasted and spelled as a string */
+
+private struct Context context;
+
+private int load(void *library)
+{
+  context.f.get = (decltype(context.f.get))((void *)lookup((Handle*)library, "f_get")); if (!context.f.get) { return 0; };
+  context.f.put = (decltype(context.f.put))((void *)lookup((Handle*)library, "f_put")); if (!context.f.put) { return 0; };
+  return 1;
+}
+
+/* a void* assigned to a char*, and a macro given as an argument, used where an if's statement stands */
+
+private void smallest_first(void *base, int n)
+{
+  char *first, *last;
+  first = (char*)base;
+  last = first + (n) - 1;
+  while (last != base)
+  {
+    if (*first > *last)
+      first = last;
+    last -= 1;
+  }
+  if (first != base)
+  {
+    char t = *(first);
+    *(first) = *((char *)base);
+    *((char *)base) = t;
+  };
+}
+
+/* after else and in a case */
+
+private int classify(int v)
+{
+  int r = 0;
+  switch (v)
+  {
+    case 1:
+      { r = 1; r += 1; };
+    default:
+      if (v > 5)
+        r = 9;
+      else
+        { r = 1; r += 1; };
+  }
+  return r;
+}
+
+/* stay uses: a definition an #if chooses, a do/while statement, a macro that names itself, and a use whose argument C
+   expands before it puts it in, where a macro it goes to stringizes it */
+private const auto FAST = 1;
+
+private int total = 0;
+
+private int twice(int x) { return 2 * x; }
+
+private const auto LIMIT = 12;
+
+int main(void)
+{
+  struct List list = {nullptr, 0, 0};
+  struct Buffer a = {0}, b = {0};
+  track(&list, &a);
+  track(&list, &b);
+  track(&list, &a);
+  int count = 0;
+  int good = list.count == 2 && list.capacity == 2 && a.refs == 1 && b.refs == 1;
+  good = good && count_of(nullptr, &count) == RESULT_FAILED && count_of(&list, &count) == RESULT_DONE && count == 2;
+  good = good && load(nullptr) == 0 && lookups == 1;
+  static char library[1];
+  good = good && load(library) == 1 && lookups == 3 && context.f.get != nullptr && context.f.put != nullptr;
+  char letters[] = "dcab";
+  smallest_first(letters, 4);
+  good = good && letters[0] == 'a' && classify(1) == 2 && classify(3) == 2 && classify(7) == 9;
+  int n = 0;
+  n += 2;;
+  struct Buffer c = {5};
+  memset((&c), 0, sizeof(*(&c)));
+  { total += twice(3); };
+  char name[8];
+  strcpy(name, "12");;
+  good = good && n == 2 && c.refs == 0 && total == 6 && strcmp(name, "12") == 0;
+  free(list.items);
+  return good ? 0 : 1;
+}

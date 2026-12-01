@@ -3032,6 +3032,37 @@ rules come as the libraries need them; ogg needed three:
   clang builds it, and the conversion without a cast is an error, as C++'s. Tests: spec
   `language/cast_of_a_bool_to_a_pointer` (it prints what the same code built by clang 19 prints, at -O0 and -O2) and
   `language/bool_to_a_pointer_without_a_cast_is_error`. Code generation's errors went from 23 to 22, none new.
+- Function-like macros used as statements (2026-12-01, 13 of SDL3's 22 code generation errors): SDL_gpu_vulkan.c's
+  TRACK_RESOURCE, a loop and the statements that grow an array with `commandBuffer->array = SDL_realloc(...)` (8
+  uses), SDL_qsort.c's PreInsertion and its kin (`first = base;`, a void* assigned to a char*, 3), SDL_x11window.c's
+  CHECK_WINDOW_DATA (`return SDL_SetError(...)`, a bool from a function returning an enumeration) and SDL_gtk.c's
+  SDL_GTK_SYM, a use of SDL_GTK_SYM2, whose body starts with one of SDL_GTK_SYM2_OPTIONAL (a void* assigned to a
+  function pointer). The conversion wrote such a use as its expansion's text, which it did not convert as code ("a
+  pointer (void*) does not convert to VulkanBuffer** without a cast"). Now a use of a C library's function-like macro
+  that is a statement, where one starts in a function's body, is written out as C expands it there before the
+  conversion reads the files (writeOutCStatementMacros, after writeOutCFunctionMacros), where the definition C reads
+  there is known: the use's own file #defines the macro before it, under the same #if branches, with no #undef, other
+  #define, #include (a file, a system header's too, may define it again) or popped macro between them. The uses of
+  such macros that start the expansion's statements are written out too, as C rescans it, and the comments among the
+  arguments before or after one are written once, before it. A do/while statement stays a use (the conversion writes
+  its body without the wrapper), and so does a macro that names itself, one with __VA_OPT__ or GNU's
+  `, ## __VA_ARGS__`, a use with an #if among its arguments, and one whose argument names a macro of the library's
+  that C expands before it puts the argument in, where a macro it goes to stringizes or pastes it (`SHOW(LIMIT);` of
+  `#define SHOW(x) puts(STR(x));`, which the text written out would make `puts("LIMIT")`). The conversion's own
+  expansion stringizes a system header's macro there as written too, where C expands it first (`SHOW(EINVAL)` writes
+  "EINVAL", where C writes "22"): that gap is the conversion's, before this and after. Test: cppinput case
+  `c_statement_macros_written_out.c` (the previous converter's output: "a pointer (void*) does not convert to Buffer**
+  without a cast", "a value of type int32 does not convert to the enumeration Result without a cast" and two more;
+  without the check of stringized arguments, `NAME_INTO(name, LIMIT);` is written `strcpy(name, "LIMIT");`);
+  `c_case_label_nested_in_a_loop.c` includes a header after its macros, as SDL_blit.h's are a header's, so that its
+  uses stay the conversion's expansions. The C++ library conversions are unchanged; the C ones change where their
+  files use their own statement macros (zstd, zlib, stb_image, sdl-mixer and curl): the same code, converted as code
+  (a printf argument of the specifier's type no longer cast, `size_t const` written `const size_t`, zlib's
+  `(charf *)Z_NULL` a nullptr), their errors unchanged. SDL3's changes in 6 files, and code generation's errors went
+  from 22 to 9, none new: 8 through the system headers' types and macros (alsa's and pulseaudio's enumerations,
+  glibc's __rlimit_resource, X11's CARD8 as an XSettingsType and its None as a pointer, EGL's EGL_NO_CONTEXT as an
+  SDL_GLContextState*) and a string literal given to Xlib's XrmGetResource through the pointer SDL's X11_SYM declares,
+  which the conversion does not see.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

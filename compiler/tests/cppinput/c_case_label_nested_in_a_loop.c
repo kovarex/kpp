@@ -35,6 +35,11 @@
         }                                                                                                    \
     }
 
+/* (an #include after the macros, as SDL_blit.h's are a header's, keeps their uses expansions of the conversion: a use
+   is written out before the conversion reads the file only where no #include since its macro's #define may define it
+   again) */
+#include <stddef.h>
+
 static int copyTwice(const int *src, int *dst, int width)
 {
     int copied = 0;

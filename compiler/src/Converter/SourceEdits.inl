@@ -337,29 +337,19 @@ int spellCStaticAsserts(std::string& text)
   return count;
 }
 
-// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
-// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
-// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
-// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
-// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
-// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
-// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
-// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
-// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
-// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
-// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`). The expansion is one line,
-// as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote out.
-int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+namespace
 {
-  struct Definition
+  // A function-like macro of a C library's texts.
+  struct CMacroDefinition
   {
     std::vector<std::string> params; // (`...` last for a variadic macro)
     std::string body;                // its text, each run of spaces outside literals and comments one space
   };
+
   // A directive's logical line from offset at (its `#`): its text with continuations joined, a `//` comment a space and
   // a block comment kept on the line (its line breaks spaces), and where it ends (the offset of its last line's newline,
   // or the text's end).
-  auto logicalLine = [](const std::string& text, size_t at, size_t& end)
+  std::string cMacroLogicalLine(const std::string& text, size_t at, size_t& end)
   {
     std::string out;
     size_t i = at;
@@ -404,9 +394,10 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
     }
     end = std::min(i, text.size());
     return out;
-  };
+  }
+
   // The extent of the literal or block comment at offset i of s (its last character's offset), or i.
-  auto literalEnd = [](const std::string& s, size_t i)
+  size_t cMacroLiteralEnd(const std::string& s, size_t i)
   {
     if (s[i] == '"' || s[i] == '\'')
     {
@@ -421,14 +412,15 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       return close == std::string::npos ? s.size() - 1 : close + 1;
     }
     return i;
-  };
+  }
+
   // s with its block comments a space each.
-  auto withoutComments = [&](const std::string& s)
+  std::string cMacroWithoutComments(const std::string& s)
   {
     std::string out;
     for (size_t i = 0; i < s.size(); ++i)
     {
-      size_t end = literalEnd(s, i);
+      size_t end = cMacroLiteralEnd(s, i);
       if (s.compare(i, 2, "/*") == 0)
         out += ' ';
       else
@@ -436,9 +428,10 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       i = end;
     }
     return out;
-  };
+  }
+
   // s with each run of spaces outside its literals and comments one space, and none at either end.
-  auto collapsed = [&](const std::string& s)
+  std::string cMacroCollapsed(const std::string& s)
   {
     std::string out;
     for (size_t i = 0; i < s.size(); ++i)
@@ -449,14 +442,311 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
           out += ' ';
         continue;
       }
-      size_t end = literalEnd(s, i);
+      size_t end = cMacroLiteralEnd(s, i);
       out.append(s, i, end - i + 1);
       i = end;
     }
     while (!out.empty() && out.back() == ' ')
       out.pop_back();
     return out;
+  }
+
+  std::string cMacroIdentifierAt(const std::string& text, size_t at)
+  {
+    size_t end = at;
+    if (at < text.size() && (isalpha((unsigned char)text[at]) || text[at] == '_'))
+      while (end < text.size() && isIdentChar(text[end]))
+        ++end;
+    return text.substr(at, end - at);
+  }
+
+  // The function-like macro that a directive's logical line (cMacroLogicalLine) defines, `#define NAME(PARAMS) BODY`: its
+  // name, with its definition in d; nothing for another line.
+  std::string cMacroDefined(const std::string& line, CMacroDefinition& d)
+  {
+    size_t k = line.find_first_not_of(' ', 1);
+    if (k == std::string::npos || line.compare(k, 6, "define") != 0 || k + 6 >= line.size() || line[k + 6] != ' ')
+      return std::string();
+    k = line.find_first_not_of(' ', k + 6);
+    std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+    if (name.empty() || k + name.size() >= line.size() || line[k + name.size()] != '(')
+      return std::string();
+    size_t close = line.find(')', k + name.size());
+    if (close == std::string::npos)
+      return std::string();
+    d = CMacroDefinition();
+    std::string list = line.substr(k + name.size() + 1, close - k - name.size() - 1);
+    for (size_t from = 0; from <= list.size();)
+    {
+      size_t comma = std::min(list.find(',', from), list.size());
+      std::string param = cMacroCollapsed(list.substr(from, comma - from));
+      if (!param.empty() && param[0] == ' ')
+        param.erase(0, 1);
+      if (!param.empty())
+        d.params.push_back(param);
+      from = comma + 1;
+    }
+    d.body = cMacroCollapsed(line.substr(close + 1));
+    if (!d.body.empty() && d.body[0] == ' ')
+      d.body.erase(0, 1);
+    return name;
+  }
+
+  // C's replacement of a use: each parameter the argument's text, its spelling as a string after `#`, and `##` pasting
+  // the tokens either side of it. The body's comments are kept where they are, as the conversion keeps the comments of a
+  // macro's expansion, but beside `##` and after `#`, where they are spaces those operators skip; and so are those within
+  // the arguments (withComments: CMacroArgumentComments' within) where neither takes them.
+  std::string cMacroExpansion(const CMacroDefinition& d, const std::vector<std::string>& args,
+                              const std::vector<std::string>* withComments = nullptr)
+  {
+    struct Piece
+    {
+      std::string text;
+      bool spaceBefore = false;
+    };
+    std::vector<Piece> tokens;
+    const std::string& b = d.body;
+    for (size_t i = 0; i < b.size();)
+    {
+      bool space = false;
+      while (i < b.size() && b[i] == ' ')
+      {
+        space = true;
+        ++i;
+      }
+      if (i >= b.size())
+        break;
+      size_t end = i + 1;
+      if (isIdentChar(b[i]))
+        while (end < b.size() && isIdentChar(b[end]))
+          ++end;
+      else if (b[i] == '"' || b[i] == '\'')
+      {
+        while (end < b.size() && b[end] != b[i])
+          end += b[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, b.size());
+      }
+      else if (b[i] == '#' && i + 1 < b.size() && b[i + 1] == '#')
+        end = i + 2;
+      else if (b.compare(i, 2, "/*") == 0)
+        end = cMacroLiteralEnd(b, i) + 1;
+      tokens.push_back({b.substr(i, end - i), space});
+      i = end;
+    }
+    auto comment = [](const Piece& t) { return t.text.compare(0, 2, "/*") == 0; };
+    std::vector<Piece> kept;
+    for (size_t k = 0; k < tokens.size(); ++k)
+    {
+      size_t next = k;
+      while (next < tokens.size() && comment(tokens[next]))
+        ++next;
+      bool beforePaste = next < tokens.size() && tokens[next].text == "##";
+      bool afterOperator = !kept.empty() && (kept.back().text == "##" || kept.back().text == "#");
+      if (!comment(tokens[k]) || (!beforePaste && !afterOperator))
+        kept.push_back(std::move(tokens[k]));
+    }
+    tokens = std::move(kept);
+    auto parameterOf = [&](const std::string& name)
+    {
+      for (size_t p = 0; p < d.params.size(); ++p)
+        if (d.params[p] == name || (name == "__VA_ARGS__" && d.params[p] == "..."))
+          return p < args.size() ? p : std::string::npos;
+      return std::string::npos;
+    };
+    std::string out;
+    bool paste = false;
+    for (size_t k = 0; k < tokens.size(); ++k)
+    {
+      const Piece& t = tokens[k];
+      if (t.text == "##")
+      {
+        paste = true;
+        continue;
+      }
+      std::string piece = t.text;
+      if (t.text == "#" && k + 1 < tokens.size())
+        if (size_t p = parameterOf(tokens[k + 1].text); p != std::string::npos)
+        {
+          piece = "\"";
+          for (char c : args[p])
+            piece += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+          piece += "\"";
+          ++k;
+        }
+      if (size_t p = parameterOf(t.text); p != std::string::npos && piece == t.text)
+      {
+        bool pasted = paste || (k + 1 < tokens.size() && tokens[k + 1].text == "##");
+        piece = withComments && p < withComments->size() && !pasted ? (*withComments)[p] : args[p];
+      }
+      if (!paste && t.spaceBefore && !out.empty())
+        out += ' ';
+      out += piece;
+      paste = false;
+    }
+    return out;
+  }
+
+  // A use's arguments' comments (cMacroArguments), on the line, a `//` one as a block comment: each argument with those
+  // between its first token and its last, and on their own, in order, those before and after them, which say what an
+  // argument is at the use (`buffer, /* the resource */`), to be written once, before the use's expansion, not at each
+  // place of its parameter.
+  struct CMacroArgumentComments
+  {
+    std::vector<std::string> within;
+    std::string around;
   };
+
+  // An argument's text with its comments (cMacroArguments) with those before its first token and after its last spaces,
+  // as `#` reads them, and added to around.
+  std::string cMacroArgumentCommentsApart(const std::string& kept, std::string& around)
+  {
+    std::vector<std::pair<size_t, size_t>> comments;            // [begin, end] of each
+    size_t first = std::string::npos, last = std::string::npos; // the argument's first and last character but them
+    for (size_t i = 0; i < kept.size(); ++i)
+    {
+      size_t end = cMacroLiteralEnd(kept, i);
+      if (kept.compare(i, 2, "/*") == 0)
+        comments.push_back({i, end});
+      else if (kept[i] != ' ')
+      {
+        first = std::min(first, i);
+        last = end;
+      }
+      i = end;
+    }
+    std::string out = kept;
+    for (auto it = comments.rbegin(); it != comments.rend(); ++it)
+      if (first == std::string::npos || it->first < first || it->first > last)
+        out.replace(it->first, it->second - it->first + 1, " ");
+    for (const auto& [begin, end] : comments)
+      if (first == std::string::npos || begin < first || begin > last)
+        around += (around.empty() ? "" : " ") + kept.substr(begin, end - begin + 1);
+    return out;
+  }
+
+  // A use's arguments, from its `(` at offset open of text to the `)` that closes it: each with its comments and line
+  // breaks spaces and each run of spaces one, none at either end, as `#` spells it; a variadic macro's last ones one,
+  // `__VA_ARGS__`, with the commas and spaces between them. comments, when given, gets their comments. Returns the offset
+  // of the `)`, or npos where the text ends first or the arguments are not d's parameters.
+  size_t cMacroArguments(const std::string& text, size_t open, const CMacroDefinition& d, std::vector<std::string>& args,
+                         CMacroArgumentComments* comments = nullptr)
+  {
+    args.clear();
+    std::vector<std::string> commented;
+    std::string arg, kept;
+    int depth = 0;
+    size_t i = open;
+    for (; i < text.size(); ++i)
+    {
+      char c = text[i];
+      if (c == '"' || c == '\'')
+      {
+        size_t j = i + 1;
+        while (j < text.size() && text[j] != c && text[j] != '\n')
+          j += text[j] == '\\' ? 2 : 1;
+        arg += text.substr(i, std::min(j + 1, text.size()) - i);
+        kept += text.substr(i, std::min(j + 1, text.size()) - i);
+        i = j;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.size() && (text[i + 1] == '*' || text[i + 1] == '/'))
+      {
+        // (a comment is a space; the loop steps past its last character)
+        bool block = text[i + 1] == '*';
+        size_t close = block ? text.find("*/", i + 2) : text.find('\n', i);
+        if (close != std::string::npos)
+        {
+          std::string comment = text.substr(i + 2, close - i - 2);
+          for (size_t star = comment.find("*/"); star != std::string::npos; star = comment.find("*/", star))
+            comment.insert(star + 1, " ");
+          for (char& ch : comment)
+            ch = ch == '\n' || ch == '\r' || ch == '\t' ? ' ' : ch;
+          kept += " /*" + comment + (block ? "*/ " : " */ ");
+        }
+        i = close == std::string::npos ? text.size() : block ? close + 1 : close - 1;
+        arg += ' ';
+        continue;
+      }
+      if (c == '(' && depth++ == 0)
+        continue;
+      if (c == ')' && --depth == 0)
+        break;
+      if (c == ',' && depth == 1)
+      {
+        args.push_back(arg);
+        commented.push_back(kept);
+        arg.clear();
+        kept.clear();
+        continue;
+      }
+      arg += c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+      kept += c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+    }
+    if (i >= text.size())
+      return std::string::npos;
+    args.push_back(arg);
+    commented.push_back(kept);
+    std::string around;
+    for (std::string& k : commented)
+      k = cMacroArgumentCommentsApart(k, around);
+    bool variadic = !d.params.empty() && d.params.back() == "...";
+    for (std::vector<std::string>* list : {&args, &commented})
+      if (variadic && list->size() >= d.params.size())
+      {
+        // (the variadic arguments are one, `__VA_ARGS__`, with the commas and spaces between them)
+        size_t fixed = d.params.size() - 1;
+        std::string rest;
+        for (size_t a = fixed; a < list->size(); ++a)
+          rest += (a > fixed ? "," : "") + (*list)[a];
+        list->resize(fixed);
+        list->push_back(rest);
+      }
+    for (std::string& a : args)
+      a = cMacroCollapsed(a); // (each run of spaces one, none at either end, as `#` spells it)
+    if (args.size() == 1 && args[0].empty() && d.params.empty())
+      args.clear();
+    if (comments)
+    {
+      comments->within.clear();
+      for (size_t a = 0; a < args.size(); ++a)
+        comments->within.push_back(cMacroCollapsed(commented[a]));
+      comments->around = std::move(around);
+    }
+    return args.size() == d.params.size() ? i : std::string::npos;
+  }
+
+  // s with each run of spaces in its block comments one (a comment of a macro's body whose lines the macro's continued
+  // lines indented, written on one line: `/* Find the right place for |first|. * My apologies for var reuse. */`).
+  std::string cMacroCommentSpacesCollapsed(const std::string& s)
+  {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+      size_t end = cMacroLiteralEnd(s, i);
+      bool comment = s.compare(i, 2, "/*") == 0;
+      for (size_t k = i; k <= end; ++k)
+        if (!comment || s[k] != ' ' || out.empty() || out.back() != ' ')
+          out += s[k];
+      i = end;
+    }
+    return out;
+  }
+}
+
+// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
+// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
+// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
+// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
+// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
+// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
+// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
+// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
+// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
+// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`). The expansion is one line,
+// as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+{
   // Whether the `{` at offset brace opens an `extern "C"` block, whose declarations are at file scope.
   auto opensExternC = [](const std::string& text, size_t brace)
   {
@@ -505,7 +795,7 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       {
         size_t end = i;
         fn(i, true, depth == 0);
-        logicalLine(text, i, end);
+        cMacroLogicalLine(text, i, end);
         i = end;
         continue;
       }
@@ -541,50 +831,20 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       ++i;
     }
   };
-  auto identifierAt = [](const std::string& text, size_t at)
-  {
-    size_t end = at;
-    if (at < text.size() && (isalpha((unsigned char)text[at]) || text[at] == '_'))
-      while (end < text.size() && isIdentChar(text[end]))
-        ++end;
-    return text.substr(at, end - at);
-  };
   // The library's function-like macros by name, each distinct definition of a name once.
-  std::map<std::string, std::vector<Definition>> definitions;
+  std::map<std::string, std::vector<CMacroDefinition>> definitions;
   for (const std::string* text : texts)
     eachLine(*text, [&](size_t at, bool directive, bool) -> size_t
     {
       if (!directive)
         return at;
       size_t end = at;
-      std::string line = logicalLine(*text, at, end);
-      size_t k = line.find_first_not_of(' ', 1);
-      if (k == std::string::npos || line.compare(k, 6, "define") != 0 || k + 6 >= line.size() || line[k + 6] != ' ')
+      CMacroDefinition d;
+      std::string name = cMacroDefined(cMacroLogicalLine(*text, at, end), d);
+      if (name.empty())
         return at;
-      k = line.find_first_not_of(' ', k + 6);
-      std::string name = k == std::string::npos ? std::string() : identifierAt(line, k);
-      if (name.empty() || k + name.size() >= line.size() || line[k + name.size()] != '(')
-        return at;
-      size_t close = line.find(')', k + name.size());
-      if (close == std::string::npos)
-        return at;
-      Definition d;
-      std::string list = line.substr(k + name.size() + 1, close - k - name.size() - 1);
-      for (size_t from = 0; from <= list.size();)
-      {
-        size_t comma = std::min(list.find(',', from), list.size());
-        std::string param = collapsed(list.substr(from, comma - from));
-        if (!param.empty() && param[0] == ' ')
-          param.erase(0, 1);
-        if (!param.empty())
-          d.params.push_back(param);
-        from = comma + 1;
-      }
-      d.body = collapsed(line.substr(close + 1));
-      if (!d.body.empty() && d.body[0] == ' ')
-        d.body.erase(0, 1);
-      std::vector<Definition>& of = definitions[name];
-      auto same = [&](const Definition& e) { return e.params == d.params && e.body == d.body; };
+      std::vector<CMacroDefinition>& of = definitions[name];
+      auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
       if (std::none_of(of.begin(), of.end(), same))
         of.push_back(std::move(d));
       return at;
@@ -593,10 +853,10 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
   // NAME##_count(Window *window) { ... }`), and a `}` last; not a statement's (`if (x) { ... }`).
   static const std::set<std::string> statementWords = {"if", "else", "for", "while", "do", "switch", "return", "case", "default",
                                                        "goto", "break", "continue", "sizeof"};
-  auto definesFunctions = [&](const Definition& d)
+  auto definesFunctions = [&](const CMacroDefinition& d)
   {
-    std::string b = collapsed(withoutComments(d.body));
-    if (b.empty() || b.back() != '}' || statementWords.count(identifierAt(b, 0)) || identifierAt(b, 0).empty())
+    std::string b = cMacroCollapsed(cMacroWithoutComments(d.body));
+    if (b.empty() || b.back() != '}' || statementWords.count(cMacroIdentifierAt(b, 0)) || cMacroIdentifierAt(b, 0).empty())
       return false;
     if (b.find("__VA_OPT__") != std::string::npos)
       return false; // (C23's, not read here)
@@ -620,100 +880,12 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
     size_t nameEnd = b.find_last_not_of(' ', open - 1);
     return nameEnd != std::string::npos && isIdentChar(b[nameEnd]);
   };
-  std::map<std::string, const Definition*> functionMacros;
+  std::map<std::string, const CMacroDefinition*> functionMacros;
   for (const auto& [name, of] : definitions)
     if (of.size() == 1 && definesFunctions(of[0]))
       functionMacros[name] = &of[0];
   if (functionMacros.empty())
     return 0;
-  // C's replacement of a use: each parameter the argument's text, its spelling as a string after `#`, and `##` pasting
-  // the tokens either side of it. The body's comments are kept where they are, as the conversion keeps the comments of a
-  // macro's expansion, but beside `##` and after `#`, where they are spaces those operators skip.
-  auto expand = [&](const Definition& d, const std::vector<std::string>& args)
-  {
-    struct Piece
-    {
-      std::string text;
-      bool spaceBefore = false;
-    };
-    std::vector<Piece> tokens;
-    const std::string& b = d.body;
-    for (size_t i = 0; i < b.size();)
-    {
-      bool space = false;
-      while (i < b.size() && b[i] == ' ')
-      {
-        space = true;
-        ++i;
-      }
-      if (i >= b.size())
-        break;
-      size_t end = i + 1;
-      if (isIdentChar(b[i]))
-        while (end < b.size() && isIdentChar(b[end]))
-          ++end;
-      else if (b[i] == '"' || b[i] == '\'')
-      {
-        while (end < b.size() && b[end] != b[i])
-          end += b[end] == '\\' ? 2 : 1;
-        end = std::min(end + 1, b.size());
-      }
-      else if (b[i] == '#' && i + 1 < b.size() && b[i + 1] == '#')
-        end = i + 2;
-      else if (b.compare(i, 2, "/*") == 0)
-        end = literalEnd(b, i) + 1;
-      tokens.push_back({b.substr(i, end - i), space});
-      i = end;
-    }
-    auto comment = [](const Piece& t) { return t.text.compare(0, 2, "/*") == 0; };
-    std::vector<Piece> kept;
-    for (size_t k = 0; k < tokens.size(); ++k)
-    {
-      size_t next = k;
-      while (next < tokens.size() && comment(tokens[next]))
-        ++next;
-      bool beforePaste = next < tokens.size() && tokens[next].text == "##";
-      bool afterOperator = !kept.empty() && (kept.back().text == "##" || kept.back().text == "#");
-      if (!comment(tokens[k]) || (!beforePaste && !afterOperator))
-        kept.push_back(std::move(tokens[k]));
-    }
-    tokens = std::move(kept);
-    auto argumentOf = [&](const std::string& name) -> const std::string*
-    {
-      for (size_t p = 0; p < d.params.size(); ++p)
-        if (d.params[p] == name || (name == "__VA_ARGS__" && d.params[p] == "..."))
-          return p < args.size() ? &args[p] : nullptr;
-      return nullptr;
-    };
-    std::string out;
-    bool paste = false;
-    for (size_t k = 0; k < tokens.size(); ++k)
-    {
-      const Piece& t = tokens[k];
-      if (t.text == "##")
-      {
-        paste = true;
-        continue;
-      }
-      std::string piece = t.text;
-      if (t.text == "#" && k + 1 < tokens.size())
-        if (const std::string* argument = argumentOf(tokens[k + 1].text))
-        {
-          piece = "\"";
-          for (char c : *argument)
-            piece += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
-          piece += "\"";
-          ++k;
-        }
-      if (const std::string* argument = argumentOf(t.text); argument && piece == t.text)
-        piece = *argument;
-      if (!paste && t.spaceBefore && !out.empty())
-        out += ' ';
-      out += piece;
-      paste = false;
-    }
-    return out;
-  };
   int written = 0;
   for (std::string* text : texts)
   {
@@ -722,69 +894,16 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
     {
       if (directive || !fileScope)
         return at;
-      std::string name = identifierAt(*text, at);
+      std::string name = cMacroIdentifierAt(*text, at);
       auto macro = functionMacros.find(name);
       if (macro == functionMacros.end())
         return at;
       size_t open = text->find_first_not_of(" \t\r\n", at + name.size());
       if (open == std::string::npos || (*text)[open] != '(')
         return at;
-      // the arguments, to the `)` that closes the use
       std::vector<std::string> args;
-      std::string arg;
-      int depth = 0;
-      size_t i = open;
-      for (; i < text->size(); ++i)
-      {
-        char c = (*text)[i];
-        if (c == '"' || c == '\'')
-        {
-          size_t j = i + 1;
-          while (j < text->size() && (*text)[j] != c && (*text)[j] != '\n')
-            j += (*text)[j] == '\\' ? 2 : 1;
-          arg += text->substr(i, std::min(j + 1, text->size()) - i);
-          i = j;
-          continue;
-        }
-        if (c == '/' && i + 1 < text->size() && ((*text)[i + 1] == '*' || (*text)[i + 1] == '/'))
-        {
-          // (a comment is a space; the loop steps past its last character)
-          size_t close = (*text)[i + 1] == '*' ? text->find("*/", i + 2) : text->find('\n', i);
-          i = close == std::string::npos ? text->size() : (*text)[i + 1] == '*' ? close + 1 : close - 1;
-          arg += ' ';
-          continue;
-        }
-        if (c == '(' && depth++ == 0)
-          continue;
-        if (c == ')' && --depth == 0)
-          break;
-        if (c == ',' && depth == 1)
-        {
-          args.push_back(arg);
-          arg.clear();
-          continue;
-        }
-        arg += c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
-      }
-      if (i >= text->size())
-        return at;
-      args.push_back(arg);
-      bool variadic = !macro->second->params.empty() && macro->second->params.back() == "...";
-      if (variadic && args.size() >= macro->second->params.size())
-      {
-        // (the variadic arguments are one, `__VA_ARGS__`, with the commas and spaces between them)
-        size_t fixed = macro->second->params.size() - 1;
-        std::string rest;
-        for (size_t a = fixed; a < args.size(); ++a)
-          rest += (a > fixed ? "," : "") + args[a];
-        args.resize(fixed);
-        args.push_back(rest);
-      }
-      for (std::string& a : args)
-        a = collapsed(a); // (each run of spaces one, none at either end, as `#` spells it)
-      if (args.size() == 1 && args[0].empty() && macro->second->params.empty())
-        args.clear();
-      if (args.size() != macro->second->params.size())
+      size_t i = cMacroArguments(*text, open, *macro->second, args);
+      if (i == std::string::npos)
         return at;
       // (alone on its line: an optional `;`, then a comment or the line's end)
       size_t after = text->find_first_not_of(" \t\r", i + 1);
@@ -794,11 +913,606 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       if (!ends && text->compare(after, 2, "//") != 0 && text->compare(after, 2, "/*") != 0)
         return at;
       size_t lines = std::count(text->begin() + at, text->begin() + i + 1, '\n');
-      uses.push_back({{at, i + 1}, expand(*macro->second, args) + std::string(lines, '\n')});
+      uses.push_back({{at, i + 1}, cMacroExpansion(*macro->second, args) + std::string(lines, '\n')});
       return i + 1;
     });
     for (auto it = uses.rbegin(); it != uses.rend(); ++it)
       text->replace(it->first.first, it->first.second - it->first.first, it->second);
+    written += int(uses.size());
+  }
+  return written;
+}
+
+namespace
+{
+  // A token of C text (cNextToken): a directive, which is its logical line, a word, a literal or a number, or a punctuator.
+  struct CToken
+  {
+    enum class Kind
+    {
+      Directive,
+      Word,
+      Literal,
+      Punctuator
+    };
+    Kind kind = Kind::Punctuator;
+    size_t begin = 0, end = 0;
+  };
+
+  // The token from offset i of s, past spaces and comments, with i moved past it; false at the text's end. A `#` that
+  // starts a line (lineStart, which the newlines read set) starts a directive.
+  bool cNextToken(const std::string& s, size_t& i, bool& lineStart, CToken& t)
+  {
+    while (i < s.size())
+    {
+      char c = s[i];
+      if (c == '\n')
+      {
+        lineStart = true;
+        ++i;
+        continue;
+      }
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '\\' && (s.compare(i + 1, 1, "\n") == 0 || s.compare(i + 1, 2, "\r\n") == 0))
+      {
+        i += s[i + 1] == '\n' ? 2 : 3; // (a line continued outside a directive)
+        continue;
+      }
+      if (c == '/' && i + 1 < s.size() && s[i + 1] == '*')
+      {
+        size_t close = s.find("*/", i + 2);
+        i = close == std::string::npos ? s.size() : close + 2;
+        continue;
+      }
+      if (c == '/' && i + 1 < s.size() && s[i + 1] == '/')
+      {
+        while (i < s.size() && s[i] != '\n')
+          ++i;
+        continue;
+      }
+      t.begin = i;
+      if (lineStart && c == '#')
+      {
+        size_t end = i;
+        cMacroLogicalLine(s, i, end);
+        t.kind = CToken::Kind::Directive;
+        i = t.end = std::max(end, i + 1);
+        return true;
+      }
+      lineStart = false;
+      if (c == '"' || c == '\'')
+      {
+        size_t j = i + 1;
+        while (j < s.size() && s[j] != c && s[j] != '\n')
+          j += s[j] == '\\' ? 2 : 1;
+        i = j < s.size() && s[j] == '\n' ? j : std::min(j + 1, s.size()); // (an unclosed one ends at its line's end)
+        t.kind = CToken::Kind::Literal;
+      }
+      else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < s.size() && isdigit((unsigned char)s[i + 1])))
+      {
+        // (a number, C's pp-number: its letters are no names, `1e+5`'s sign after its exponent part of it)
+        size_t j = i + 1;
+        while (j < s.size() && (isIdentChar(s[j]) || s[j] == '.' || ((s[j] == '+' || s[j] == '-') && strchr("eEpP", s[j - 1]))))
+          ++j;
+        i = j;
+        t.kind = CToken::Kind::Literal;
+      }
+      else if (isalpha((unsigned char)c) || c == '_')
+      {
+        size_t j = i + 1;
+        while (j < s.size() && isIdentChar(s[j]))
+          ++j;
+        i = j;
+        t.kind = CToken::Kind::Word;
+      }
+      else
+      {
+        ++i;
+        t.kind = CToken::Kind::Punctuator;
+      }
+      t.end = i;
+      return true;
+    }
+    return false;
+  }
+
+  // The names in C text, outside its literals.
+  std::vector<std::string> cNamesIn(const std::string& s)
+  {
+    std::vector<std::string> out;
+    bool lineStart = false;
+    CToken t;
+    for (size_t i = 0; cNextToken(s, i, lineStart, t);)
+      if (t.kind == CToken::Kind::Word)
+        out.push_back(s.substr(t.begin, t.end - t.begin));
+    return out;
+  }
+
+  // The tokens of C text (cNextToken), each with its text.
+  std::vector<std::pair<CToken::Kind, std::string>> cTokensOf(const std::string& s)
+  {
+    std::vector<std::pair<CToken::Kind, std::string>> out;
+    bool lineStart = false;
+    CToken t;
+    for (size_t i = 0; cNextToken(s, i, lineStart, t);)
+      out.push_back({t.kind, s.substr(t.begin, t.end - t.begin)});
+    return out;
+  }
+
+  // A call around a place of C text: the name before its `(` and the argument the place is in.
+  struct CCallAround
+  {
+    std::string name;
+    size_t argument = 0;
+  };
+
+  // A place of a parameter in a macro's body: whether # or ## takes it as written, and the calls around it, outermost
+  // first.
+  struct CParameterPlace
+  {
+    bool quoted = false;
+    std::vector<CCallAround> calls;
+  };
+
+  // The places of a parameter (its name; __VA_ARGS__ for a variadic macro's last) in a macro's body.
+  std::vector<CParameterPlace> cParameterPlaces(const std::string& body, const std::string& param)
+  {
+    std::vector<std::pair<CToken::Kind, std::string>> tokens = cTokensOf(body);
+    std::vector<CParameterPlace> places;
+    std::vector<CCallAround> open; // each open parenthesis (a call's without a name where no word is before it)
+    for (size_t k = 0; k < tokens.size(); ++k)
+    {
+      const std::string& w = tokens[k].second;
+      if (w == "(")
+        open.push_back({k > 0 && tokens[k - 1].first == CToken::Kind::Word ? tokens[k - 1].second : std::string(), 0});
+      else if (w == ")" && !open.empty())
+        open.pop_back();
+      else if (w == "," && !open.empty())
+        ++open.back().argument;
+      else if (w == param && tokens[k].first == CToken::Kind::Word)
+      {
+        CParameterPlace place;
+        bool stringized = k > 0 && tokens[k - 1].second == "#" && !(k > 1 && tokens[k - 2].second == "#");
+        bool pasted = (k > 1 && tokens[k - 1].second == "#" && tokens[k - 2].second == "#") ||
+                      (k + 2 < tokens.size() && tokens[k + 1].second == "#" && tokens[k + 2].second == "#");
+        place.quoted = stringized || pasted;
+        for (const CCallAround& c : open)
+          if (!c.name.empty())
+            place.calls.push_back(c);
+        places.push_back(std::move(place));
+      }
+    }
+    return places;
+  }
+
+  // Where statements start in C code read token by token: after `;`, `{`, `}`, a case's or a label's `:`, else, do and
+  // the `)` of an if's, a loop's or a switch's condition, outside parentheses, in a function's body or a block of one. A
+  // brace opens such code after a `)` (a function's body) or where a statement starts in it; not a struct's members, an
+  // initializer or an `extern "C"` block.
+  struct CStatementStarts
+  {
+    std::vector<bool> braces;     // each open brace: whether it opens code
+    std::vector<size_t> outer;    // the parentheses open where each brace opened
+    std::vector<bool> conditions; // each open parenthesis: whether it is an if's, a loop's or a switch's condition
+    bool topCode = false;         // whether it is code where no brace is open (an expansion's text)
+    bool startsNext = true;       // whether a statement starts at the next token, where it is code
+    bool afterParen = false;      // whether the last token was a `)`
+    bool afterCondition = false;  // whether it was if, while, for or switch
+
+    bool code() const { return braces.empty() ? topCode : braces.back(); }
+    bool here() const { return startsNext && code() && conditions.size() == (outer.empty() ? 0 : outer.back()); }
+    void word(const std::string& w)
+    {
+      startsNext = w == "else" || w == "do";
+      afterCondition = w == "if" || w == "while" || w == "for" || w == "switch";
+      afterParen = false;
+    }
+    void literal() { startsNext = afterParen = afterCondition = false; }
+    // (before and after: the characters beside it, a `::`'s other colon)
+    void punctuator(char c, char before, char after)
+    {
+      bool condition = afterCondition, paren = afterParen, statement = here();
+      startsNext = afterParen = afterCondition = false;
+      if (c == '(')
+        conditions.push_back(condition);
+      else if (c == ')')
+      {
+        if (conditions.size() > (outer.empty() ? 0 : outer.back()))
+        {
+          startsNext = conditions.back();
+          conditions.pop_back();
+        }
+        afterParen = true;
+      }
+      else if (c == '{')
+      {
+        braces.push_back(paren || statement);
+        outer.push_back(conditions.size());
+        startsNext = true;
+      }
+      else if (c == '}')
+      {
+        if (!braces.empty())
+        {
+          conditions.resize(outer.back());
+          braces.pop_back();
+          outer.pop_back();
+        }
+        startsNext = true;
+      }
+      else
+        startsNext = c == ';' || (c == ':' && before != ':' && after != ':');
+    }
+  };
+
+  // Whether C text is statements: a block or a statement of if, for, while, switch, return, goto, break, continue, case
+  // or default first, or a `;` outside parentheses and brackets; not a do/while statement; its braces, parentheses and
+  // brackets balanced.
+  bool cStatements(const std::string& s)
+  {
+    static const std::set<std::string> words = {"if", "for", "while", "switch", "return", "goto", "break", "continue", "case",
+                                                "default"};
+    std::vector<char> open;
+    bool semicolon = false, first = true, starts = false, lineStart = false;
+    CToken t;
+    for (size_t i = 0; cNextToken(s, i, lineStart, t);)
+    {
+      std::string text = s.substr(t.begin, t.end - t.begin);
+      if (first)
+      {
+        if (text == "do")
+          return false;
+        starts = text == "{" || (t.kind == CToken::Kind::Word && words.count(text));
+        first = false;
+      }
+      if (t.kind != CToken::Kind::Punctuator)
+        continue;
+      char c = s[t.begin];
+      if (c == '(' || c == '[' || c == '{')
+        open.push_back(c == '(' ? ')' : c == '[' ? ']' : '}');
+      else if (c == ')' || c == ']' || c == '}')
+      {
+        if (open.empty() || open.back() != c)
+          return false;
+        open.pop_back();
+      }
+      else if (c == ';' && std::all_of(open.begin(), open.end(), [](char o) { return o == '}'; }))
+        semicolon = true;
+    }
+    return open.empty() && (starts || semicolon);
+  }
+
+  // A directive's word (`define`, `if`, ...) in its logical line (cMacroLogicalLine), and where it ends.
+  std::string cDirectiveWord(const std::string& line, size_t& after)
+  {
+    size_t k = line.find_first_not_of(' ', 1);
+    std::string word = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+    after = k == std::string::npos ? line.size() : k + word.size();
+    return word;
+  }
+}
+
+// C: a library's function-like macros used as statements (SDL_gpu_vulkan.c's
+// `TRACK_RESOURCE(buffer, VulkanBuffer *, usedBuffers, usedBufferCount, usedBufferCapacity, buffer->referenceCount);`,
+// a loop and the statements that grow an array with `commandBuffer->array = SDL_realloc(...)`), written out where they
+// are used, as C expands them there, before anything reads the texts, so that the conversion converts them as the code
+// they are: the void* SDL_realloc returns is cast to the array's type, a bool that a function returning an enumeration
+// returns is cast to it (SDL_x11window.c's CHECK_WINDOW_DATA). The conversion wrote such a use as its expansion's text,
+// unconverted, which code generation refused ("a pointer (void*) does not convert to VulkanBuffer** without a cast"). A
+// use is a statement (where one starts in a function's body: CStatementStarts) that is the name and the arguments of a
+// macro that its own text #defines before it, so that the definition C reads there is known: no #undef or other #define
+// of the name between them, nor an #include (where a file, the library's or a system header, may define the name again)
+// or a pragma that pops a macro, and the #if groups around the #define around the use too, in the same branches. Its
+// expansion, the body with the arguments put in (cMacroExpansion), has the uses of such macros that start its
+// statements written out too, as C rescans it (SDL_gtk.c's SDL_GTK_SYM, whose body is a use of SDL_GTK_SYM2, whose body
+// starts with one of SDL_GTK_SYM2_OPTIONAL, an assignment), and is written out where it is statements (cStatements).
+// Not a do/while statement, which the conversion writes at the use without its wrapper (doWhileBody); not where C
+// leaves a macro's name as it is, a macro that names itself through the macros its body and its arguments name (the
+// text written out would expand it again); not C23's __VA_OPT__, GNU's named variadic parameter (`args...`) and its
+// comma pasted to __VA_ARGS__ (`, ## __VA_ARGS__`), which this does not read. Not a use whose argument names a macro of
+// the library's that C expands before it puts the argument in, where a macro it goes to stringizes or pastes it
+// (`SHOW(LIMIT);` of `#define SHOW(x) puts(STR(x));`, which the text written out would make `puts("LIMIT")`). The
+// comments among the arguments before or after one are written before the expansion, once. The expansion is one line,
+// as the macro's body is, and the use's line breaks follow it; a `;` after it stays. Returns how many uses it wrote
+// out.
+int writeOutCStatementMacros(const std::vector<std::string*>& texts)
+{
+  // Every macro's distinct bodies by name; the function-like ones' definitions, and the object-like ones' bodies.
+  std::map<std::string, std::vector<std::string>> bodies, objectLike;
+  std::map<std::string, std::vector<CMacroDefinition>> functionLike;
+  for (const std::string* text : texts)
+  {
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cNextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*text, token.begin, end);
+      if (cDirectiveWord(line, after) != "define")
+        continue;
+      size_t k = line.find_first_not_of(' ', after);
+      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+      if (name.empty())
+        continue;
+      CMacroDefinition d;
+      bool function = !cMacroDefined(line, d).empty();
+      std::string body = function ? d.body : cMacroCollapsed(line.substr(k + name.size()));
+      if (!body.empty() && body[0] == ' ')
+        body.erase(0, 1);
+      for (std::vector<std::string>* of : {&bodies[name], function ? nullptr : &objectLike[name]})
+        if (of && std::find(of->begin(), of->end(), body) == of->end())
+          of->push_back(body);
+      std::vector<CMacroDefinition>& definitions = function ? functionLike[name] : functionLike[std::string()];
+      auto same = [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; };
+      if (function && std::none_of(definitions.begin(), definitions.end(), same))
+        definitions.push_back(std::move(d));
+    }
+  }
+  functionLike.erase(std::string());
+  // Whether C leaves name as it is in an expansion with these names: whether it is one, or a name in the bodies of the
+  // macros they name, through them.
+  std::map<std::string, std::vector<std::string>> namesOfMacro; // (the names in each macro's bodies, as they are asked for)
+  auto reaches = [&](std::vector<std::string> pending, const std::string& name)
+  {
+    std::set<std::string> seen;
+    while (!pending.empty())
+    {
+      std::string n = std::move(pending.back());
+      pending.pop_back();
+      if (n == name)
+        return true;
+      auto b = bodies.find(n);
+      if (b == bodies.end() || !seen.insert(n).second)
+        continue;
+      auto names = namesOfMacro.find(n);
+      if (names == namesOfMacro.end())
+      {
+        std::vector<std::string> all;
+        for (const std::string& body : b->second)
+          for (std::string& m : cNamesIn(body))
+            all.push_back(std::move(m));
+        names = namesOfMacro.emplace(n, std::move(all)).first;
+      }
+      pending.insert(pending.end(), names->second.begin(), names->second.end());
+    }
+    return false;
+  };
+  // Whether a call around a place of d's parameter may stringize or paste the argument there as written: a call of a
+  // parameter (what the argument names), of the library's function-like macro that may (quotes), or of its object-like
+  // one that names either (one whose body is no name may be anything).
+  std::map<std::pair<std::string, size_t>, bool> quoting;
+  std::function<bool(const std::string&, size_t)> quotes;
+  std::function<bool(const CMacroDefinition&, const CCallAround&, int)> calleeQuotes;
+  calleeQuotes = [&](const CMacroDefinition& d, const CCallAround& c, int depth)
+  {
+    if (std::find(d.params.begin(), d.params.end(), c.name) != d.params.end())
+      return true;
+    if (functionLike.count(c.name) && quotes(c.name, c.argument))
+      return true;
+    auto o = objectLike.find(c.name);
+    if (o != objectLike.end())
+      for (const std::string& body : o->second)
+        if (depth > 16 || body.empty() || cMacroIdentifierAt(body, 0) != body || calleeQuotes(d, {body, c.argument}, depth + 1))
+          return true;
+    return false;
+  };
+  // Whether the library's function-like macro may stringize or paste the argument at position k of a use as written: #
+  // or ## takes its parameter there, or a call around a place of it may (calleeQuotes).
+  quotes = [&](const std::string& name, size_t k)
+  {
+    auto key = std::make_pair(name, k);
+    if (auto known = quoting.find(key); known != quoting.end())
+      return known->second;
+    quoting[key] = true; // (a macro that reaches itself again: taken to)
+    bool out = false;
+    auto definitions = functionLike.find(name);
+    for (const CMacroDefinition& d : definitions == functionLike.end() ? std::vector<CMacroDefinition>() : definitions->second)
+    {
+      bool variadic = !d.params.empty() && d.params.back() == "...";
+      std::string param = variadic && k + 1 >= d.params.size() ? "__VA_ARGS__" : k < d.params.size() ? d.params[k] : "";
+      if (!std::all_of(param.begin(), param.end(), [](char c) { return isIdentChar(c); }))
+        out = true; // (GNU's `args...`: not read here)
+      else if (!param.empty())
+        for (const CParameterPlace& place : cParameterPlaces(d.body, param))
+          out = out || place.quoted ||
+                std::any_of(place.calls.begin(), place.calls.end(), [&](const CCallAround& c) { return calleeQuotes(d, c, 0); });
+    }
+    quoting[key] = out;
+    return out;
+  };
+  // Whether C's expansion of an argument before it is put in changes it, as far as the library's macros go: it names an
+  // object-like one, or a function-like one with a `(` after it.
+  auto preExpanded = [&](const std::string& arg)
+  {
+    std::vector<std::pair<CToken::Kind, std::string>> tokens = cTokensOf(arg);
+    for (size_t k = 0; k < tokens.size(); ++k)
+      if (tokens[k].first == CToken::Kind::Word &&
+          (objectLike.count(tokens[k].second) ||
+           (functionLike.count(tokens[k].second) && k + 1 < tokens.size() && tokens[k + 1].second == "(")))
+        return true;
+    return false;
+  };
+  int written = 0;
+  for (size_t t = 0; t < texts.size(); ++t)
+  {
+    std::string& text = *texts[t];
+    // The function-like macros in effect where the scan is, as this text #defines them, each with the #if groups around
+    // its #define (each group's offset and branch), and the groups open there.
+    struct InEffect
+    {
+      CMacroDefinition d;
+      std::vector<std::pair<size_t, int>> groups;
+    };
+    std::map<std::string, InEffect> inEffect;
+    std::vector<std::pair<size_t, int>> groups;
+    auto heldHere = [&](const std::string& name) -> const InEffect*
+    {
+      auto e = inEffect.find(name);
+      if (e == inEffect.end() || e->second.groups.size() > groups.size() ||
+          !std::equal(e->second.groups.begin(), e->second.groups.end(), groups.begin()))
+        return nullptr;
+      return &e->second;
+    };
+    // A use's expansion as C expands it where the scan is, the uses of the macros held there that start its statements
+    // written out too, or nothing where this does not write it out.
+    // (args as `#` spells them, within with the comments within them: cMacroArguments)
+    using Arguments = std::vector<std::string>;
+    using Expansion = std::optional<std::string>;
+    std::function<Expansion(const std::string&, const CMacroDefinition&, const Arguments&, const Arguments&, int)> expanded;
+    expanded = [&](const std::string& name, const CMacroDefinition& d, const Arguments& args, const Arguments& within,
+                   int depth) -> Expansion
+    {
+      if (depth > 16 || d.body.find("__VA_OPT__") != std::string::npos)
+        return std::nullopt;
+      for (const std::string& p : d.params)
+        if (p != "..." && !std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }))
+          return std::nullopt;
+      for (size_t v = d.body.find("__VA_ARGS__"); v != std::string::npos; v = d.body.find("__VA_ARGS__", v + 1))
+      {
+        size_t before = v == 0 ? std::string::npos : d.body.find_last_not_of(' ', v - 1);
+        size_t after = d.body.find_first_not_of(' ', v + 11);
+        if ((before != std::string::npos && before > 0 && d.body.compare(before - 1, 2, "##") == 0) ||
+            (after != std::string::npos && d.body.compare(after, 2, "##") == 0))
+          return std::nullopt;
+      }
+      std::vector<std::string> names;
+      for (std::string& n : cNamesIn(d.body))
+        if (n != "__VA_ARGS__" && std::find(d.params.begin(), d.params.end(), n) == d.params.end())
+          names.push_back(std::move(n));
+      for (const std::string& a : args)
+        for (std::string& n : cNamesIn(a))
+          names.push_back(std::move(n));
+      if (reaches(std::move(names), name))
+        return std::nullopt;
+      // (not where C expands an argument before it puts it in, and a macro it goes to stringizes or pastes it: C writes
+      // `SHOW(V)` of `#define SHOW(x) puts(STR(x));` as `puts("12")` where V is 12, which `puts(STR(V));` would make
+      // `puts("V")`)
+      for (size_t p = 0; p < d.params.size() && p < args.size(); ++p)
+        if (preExpanded(args[p]))
+          for (const CParameterPlace& place : cParameterPlaces(d.body, d.params[p] == "..." ? "__VA_ARGS__" : d.params[p]))
+            for (const CCallAround& c : place.quoted ? std::vector<CCallAround>() : place.calls)
+              if (calleeQuotes(d, c, 0))
+                return std::nullopt;
+      std::string body = cMacroCommentSpacesCollapsed(cMacroExpansion(d, args, &within)), out;
+      CStatementStarts starts;
+      starts.topCode = true;
+      bool lineStart = false;
+      size_t copied = 0;
+      CToken token;
+      for (size_t i = 0; cNextToken(body, i, lineStart, token);)
+      {
+        if (token.kind == CToken::Kind::Literal)
+          starts.literal();
+        else if (token.kind != CToken::Kind::Word)
+          starts.punctuator(body[token.begin], token.begin > 0 ? body[token.begin - 1] : ' ', i < body.size() ? body[i] : ' ');
+        if (token.kind != CToken::Kind::Word)
+          continue;
+        std::string w = body.substr(token.begin, token.end - token.begin);
+        const InEffect* e = token.begin >= copied && starts.here() ? heldHere(w) : nullptr;
+        starts.word(w);
+        size_t open = e ? body.find_first_not_of(' ', token.end) : std::string::npos;
+        Arguments nestedArgs;
+        CMacroArgumentComments nestedComments;
+        if (open == std::string::npos || body[open] != '(')
+          continue;
+        size_t close = cMacroArguments(body, open, e->d, nestedArgs, &nestedComments);
+        if (close == std::string::npos)
+          continue;
+        std::optional<std::string> nested = expanded(w, e->d, nestedArgs, nestedComments.within, depth + 1);
+        if (!nested)
+          continue;
+        std::vector<std::string> first = cNamesIn(nested->substr(0, nested->find_first_of("({;")));
+        if (!first.empty() && first[0] == "do")
+          continue; // (a do/while statement stays a use, written at it without its wrapper)
+        out.append(body, copied, token.begin - copied);
+        out += nestedComments.around + (nestedComments.around.empty() ? "" : " ") + *nested;
+        copied = close + 1;
+      }
+      return out + body.substr(copied);
+    };
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
+    CStatementStarts starts;
+    bool lineStart = true;
+    size_t skip = 0; // (a use written out: its arguments are no uses' places)
+    CToken token;
+    for (size_t i = 0; cNextToken(text, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+      {
+        size_t end = token.begin, after = 0;
+        std::string line = cMacroLogicalLine(text, token.begin, end);
+        std::string word = cDirectiveWord(line, after);
+        if (word == "if" || word == "ifdef" || word == "ifndef")
+          groups.push_back({token.begin, 0});
+        else if ((word == "elif" || word == "elifdef" || word == "elifndef" || word == "else") && !groups.empty())
+          ++groups.back().second;
+        else if (word == "endif" && !groups.empty())
+          groups.pop_back();
+        else if (word == "define" || word == "undef")
+        {
+          size_t k = line.find_first_not_of(' ', after);
+          inEffect.erase(k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k));
+          InEffect e;
+          std::string name = word == "define" ? cMacroDefined(line, e.d) : std::string();
+          e.groups = groups;
+          if (!name.empty())
+            inEffect[name] = std::move(e);
+        }
+        else if (word == "include" || word == "include_next" || word == "import" ||
+                 (word == "pragma" && line.find("pop_macro") != std::string::npos))
+          inEffect.clear(); // (a file may define a name again, a system header's too, and a popped macro is not known)
+        continue;
+      }
+      if (token.kind == CToken::Kind::Literal)
+        starts.literal();
+      else if (token.kind != CToken::Kind::Word)
+        starts.punctuator(text[token.begin], token.begin > 0 ? text[token.begin - 1] : ' ', i < text.size() ? text[i] : ' ');
+      if (token.kind != CToken::Kind::Word)
+        continue;
+      std::string w = text.substr(token.begin, token.end - token.begin);
+      if (w == "_Pragma")
+        inEffect.clear(); // (it may pop a macro)
+      const InEffect* e = token.begin >= skip && starts.here() ? heldHere(w) : nullptr;
+      starts.word(w);
+      size_t open = e ? text.find_first_not_of(" \t\r\n", token.end) : std::string::npos;
+      std::vector<std::string> args;
+      CMacroArgumentComments comments;
+      if (open == std::string::npos || text[open] != '(')
+        continue;
+      size_t close = cMacroArguments(text, open, e->d, args, &comments);
+      if (close == std::string::npos)
+        continue;
+      // (not one with an #if inside it, whose arguments the branches choose)
+      bool directive = false;
+      for (size_t n = text.find('\n', token.begin); n < close && !directive; n = text.find('\n', n + 1))
+      {
+        size_t next = text.find_first_not_of(" \t", n + 1);
+        directive = next != std::string::npos && text[next] == '#';
+      }
+      std::optional<std::string> expansion = directive ? std::nullopt : expanded(w, e->d, args, comments.within, 0);
+      if (!expansion || !cStatements(*expansion))
+        continue;
+      if (!comments.around.empty())
+        *expansion = comments.around + " " + *expansion;
+      // (the use's line breaks after its `;`)
+      size_t end = close + 1, semicolon = text.find_first_not_of(" \t", end);
+      if (semicolon != std::string::npos && text[semicolon] == ';')
+      {
+        end = semicolon + 1;
+        *expansion += ';';
+      }
+      size_t lines = std::count(text.begin() + token.begin, text.begin() + end, '\n');
+      uses.push_back({{token.begin, end}, *expansion + std::string(lines, '\n')});
+      skip = end;
+    }
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text.replace(it->first.first, it->first.second - it->first.first, it->second);
     written += int(uses.size());
   }
   return written;

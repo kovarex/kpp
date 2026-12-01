@@ -108,6 +108,9 @@ int spellCStaticAsserts(std::string& text);
 // SDL_EGL_CreateContext_impl(KMSDRM)), in its inputs' texts before anything reads them (Converter/SourceEdits.inl).
 // Returns how many uses it wrote out.
 int writeOutCFunctionMacros(const std::vector<std::string*>& texts);
+// And its function-like macros used as statements, written out where it uses them (SDL_gpu_vulkan.c's TRACK_RESOURCE)
+// where the definition C reads there is known. Returns how many uses it wrote out.
+int writeOutCStatementMacros(const std::vector<std::string*>& texts);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.
