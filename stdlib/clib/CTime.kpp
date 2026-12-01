@@ -2,6 +2,9 @@
 // (The monotonic clock is in core/Time.kpp, built on QueryPerformanceCounter.)
 using time_t = long long;
 
+// struct tm, the C runtime's own, whose whole struct the C library writes (mktime, gmtime_r, localtime_r), and which
+// a program's import of time.h declares alike: the UCRT's nine ints on Windows (36 bytes); glibc's, FreeBSD's and
+// macOS's with the zone's offset from UTC and its name after them (56 bytes), glibc's name a const char*.
 struct tm
 {
   int tm_sec;
@@ -13,6 +16,9 @@ struct tm
   int tm_wday;
   int tm_yday;
   int tm_isdst;
+  when (config::platform != Platform::Windows) long tm_gmtoff;
+  when (config::platform == Platform::Linux) const char* tm_zone;
+  when (config::platform != Platform::Windows && config::platform != Platform::Linux) char* tm_zone;
 };
 
 extern "C" time_t time(time_t* timer);

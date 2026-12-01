@@ -1,0 +1,20 @@
+// spec: off Windows a program that imports time.h has one struct tm, the C library's layout, which the standard library's is: gmtime_r writes glibc's 56 bytes, tm_gmtoff and tm_zone too, into a tm and nothing after it, and the program reads them by name (it wrote 20 bytes past the UCRT's layout the library had on every target: curl's local `struct tm keeptime` took the gmtime_r of its HTTP time conditions, and the local after it, its easy handle's pointer, became tm_zone's)
+// factorio: curl's Curl_gmtime (gmtime_r into a local struct tm: If-Modified-Since and If-Unmodified-Since, and the dates of its cookie jar)
+// target: linux (glibc's gmtime_r; FreeBSD's alike, its tm_zone a char*)
+extern "C" import "time.h";
+
+struct Guarded
+{
+  tm time;
+  i64 guard = 77;
+};
+
+int main()
+{
+  time_t t = 1500000000;
+  Guarded g;
+  tm* written = gmtime_r(&t, &g.time);
+  std::println(written == &g.time, " ", g.time.tm_year, " ", g.time.tm_mon, " ", g.time.tm_mday, " ", g.time.tm_hour, " ", g.time.tm_min);
+  std::println(g.time.tm_gmtoff, " ", std::StringView(g.time.tm_zone), " ", g.guard);
+  return 0;
+}
