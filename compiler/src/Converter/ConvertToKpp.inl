@@ -784,7 +784,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // compiles against (system-macros-PLATFORM.txt's `declare` lines, parsed as C): by name, FileConverter's
   // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
   // declarations of each (FileConverter::cLibraryCallees): what a call written out from a macro's body calls (curl's
-  // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`).
+  // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`), and its typedefs
+  // (FileConverter::cLibraryTypedefs): what a macro constant's expansion casts to (SDL_egl.h's `#define EGL_NO_CONTEXT
+  // EGL_CAST(EGLContext,0)`, `((EGLContext) (0))`).
   // And the system headers' typedefs, enumerations, structs and unions that the library's code names, and those the
   // functions' declarations and they themselves name (`declare` lines too), by name, an enumeration's by its tag, a
   // struct's or union's by its tag as "struct TAG" (C has one namespace of their tags, apart from the typedefs'), and the
@@ -795,7 +797,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, FunctionDecl*> cSystemDeclarations;
   std::map<std::string, Decl*> cSystemTypes;
   std::map<std::string, EnumDecl*> cSystemEnumerators;
-  std::map<std::string, std::vector<Decl*>> cLibraryCallees;
+  std::map<std::string, std::vector<Decl*>> cLibraryCallees, cLibraryTypedefs;
   std::string cSystemDeclarationText;
   LexResult cSystemDeclarationTokens;
   ParsedFile cSystemDeclarationFile;
@@ -914,11 +916,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (in.c && in.parsed)
       for (Decl* d : in.parsed->decls)
       {
-        const QualifiedName* name = d->kind == NodeKind::FunctionDecl                               ? &static_cast<FunctionDecl*>(d)->name
-                                    : d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) ? &static_cast<VariableDecl*>(d)->name
-                                                                                                    : nullptr;
+        const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                    : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                                                        : nullptr;
         if (name && !name->empty() && name->last().symbol != UINT32_MAX)
-          cLibraryCallees[std::string(symbols.name(name->last().symbol))].push_back(d);
+        {
+          bool typedefDecl = d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef);
+          (typedefDecl ? cLibraryTypedefs : cLibraryCallees)[std::string(symbols.name(name->last().symbol))].push_back(d);
+        }
       }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
@@ -2213,6 +2218,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cSystemTypes = &cSystemTypes;
     fc.cSystemEnumerators = &cSystemEnumerators;
     fc.cLibraryCallees = &cLibraryCallees;
+    fc.cLibraryTypedefs = &cLibraryTypedefs;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.classesByName = &classesByName;
     fc.leftOutTests = &leftOutTests;

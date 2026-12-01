@@ -553,7 +553,18 @@
       switch (e->kind)
       {
         case NodeKind::ParenExpr: return cTypeOf(static_cast<ParenExpr*>(e)->inner);
-        case NodeKind::NameExpr: return cDeclType(static_cast<NameExpr*>(e)->resolved);
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(e);
+          if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
+              e->token >= toks.size())
+            return cDeclType(name->resolved);
+          // (a macro constant, which the parse reads as a name it does not know: its expansion's cast, the function-like
+          // macros its text calls expanded too, eglplatform.h's EGL_CAST)
+          uint32_t offset = toks[e->token].offset;
+          std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(name->name.parts[0].symbol)), offset);
+          return text ? cMacroCastType(preExpandedSpelling(*text, offset)) : nullptr;
+        }
         case NodeKind::MemberExpr:
         {
           auto* m = static_cast<MemberExpr*>(e);
@@ -1876,6 +1887,76 @@
       if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
         return cExpandedObject(macro->second, offset);
       return std::nullopt;
+    }
+    // The type of a C macro constant's expansion that is a cast to a typedef's name, `((T) (x))`, `(T)(x)` or `(T)x`: the
+    // type the library's typedef of the name is, or where it has none, a system header's (cSystemTypes); else null. C
+    // types a macro's use by its expansion, which the parse does not read (it reads a name it does not know): SDL3's
+    // kmsdrm driver gives SDL_egl.h's `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)`, `((EGLContext) (0))` written out, to
+    // an SDL_GLContext, a pointer to a struct, which C converts from the void* an EGLContext is, and kpp with a cast ("a
+    // pointer (void*) does not convert to SDL_GLContextState* without a cast").
+    Type* cMacroCastType(const std::string& text) const
+    {
+      // the text's tokens, roughly: names and numbers, literals, the other characters one each
+      std::vector<std::string> t;
+      for (size_t i = 0; i < text.size();)
+      {
+        size_t end = i + 1;
+        if (isspace((unsigned char)text[i]))
+        {
+          ++i;
+          continue;
+        }
+        if (text[i] == '"' || text[i] == '\'')
+        {
+          while (end < text.size() && text[end] != text[i])
+            end += text[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, text.size());
+        }
+        else if (isIdentChar(text[i]))
+          while (end < text.size() && (isIdentChar(text[end]) || text[end] == '.'))
+            ++end;
+        t.push_back(text.substr(i, end - i));
+        i = end;
+      }
+      // the parenthesis that closes the one at open, or npos
+      auto closing = [&](size_t open) -> size_t
+      {
+        int depth = 0;
+        for (size_t k = open; k < t.size(); ++k)
+          if ((depth += t[k] == "(" ? 1 : t[k] == ")" ? -1 : 0) == 0)
+            return k;
+        return std::string::npos;
+      };
+      size_t begin = 0, end = t.size();
+      while (end - begin >= 2 && t[begin] == "(" && closing(begin) == end - 1)
+        ++begin, --end;
+      // `( NAME )`, then one operand to the end: a parenthesised one or a single token (a name, a number, a literal)
+      auto named = [](const std::string& token) { return isalpha((unsigned char)token[0]) || token[0] == '_'; };
+      if (end - begin < 4 || t[begin] != "(" || !named(t[begin + 1]) || t[begin + 2] != ")")
+        return nullptr;
+      size_t operand = begin + 3;
+      bool single = operand + 1 == end && (isIdentChar(t[operand][0]) || t[operand][0] == '\'' || t[operand][0] == '"');
+      if (t[operand] == "(" ? closing(operand) != end - 1 : !single)
+        return nullptr;
+      const std::string& name = t[begin + 1];
+      if (cLibraryTypedefs)
+        if (auto found = cLibraryTypedefs->find(name); found != cLibraryTypedefs->end())
+        {
+          Type* type = nullptr;
+          for (Decl* d : found->second)
+          {
+            Type* each = static_cast<VariableDecl*>(d)->type;
+            if (!each || (type && cSpelling(type) != cSpelling(each)))
+              return nullptr;
+            type = each;
+          }
+          return type;
+        }
+      if (cSystemTypes)
+        if (auto found = cSystemTypes->find(name);
+            found != cSystemTypes->end() && found->second->kind == NodeKind::VariableDecl && (found->second->flags & DF_Typedef))
+          return static_cast<VariableDecl*>(found->second)->type;
+      return nullptr;
     }
     // An integer division whose value goes to a floating target (bitrate.c's `bm->avgfloat=PACKETBLOBS/2;`,
     // 15/2 into a double): C converts the truncated quotient, which kpp asks the code to say it means

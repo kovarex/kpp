@@ -3159,6 +3159,21 @@ rules come as the libraries need them; ogg needed three:
   its code generation's errors went from 3 to 2, none new. The other libraries' conversions are unchanged, curl's,
   sdl-mixer's and SDL3's with their files written again too (SDL3's lists 43 more macros, `#define Success 0` and
   `#define CurrentTime 0L` among them, curl's 9).
+- A C macro constant whose expansion is a cast to a typedef's name (2026-12-01, 1 of SDL3's 2 code generation
+  errors): SDL3's kmsdrm driver gives SDL_egl.h's EGL_NO_CONTEXT, `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)` as
+  Khronos's headers have it, to an SDL_GLContext, a pointer to a struct. C types the use by its expansion,
+  `((EGLContext) (0))`, a void*, which it converts to any object pointer; kpp asks for the cast ("a pointer (void*) does
+  not convert to SDL_GLContextState* without a cast"). The converter writes the macro out at its uses, as every macro
+  constant of a C library, but typed nothing by it: the parse reads its name as a name it does not know. Now the C walk
+  types such a name by its text (cMacroTextAt, with the function-like macros it calls expanded too, as C does:
+  preExpandedSpelling) where that is a cast to a typedef's name of the whole of one operand (`((T) (x))`, `(T)x`:
+  cMacroCastType), the library's typedef of the name (cLibraryTypedefs, beside cLibraryCallees) or, where it has none,
+  a system header's (cSystemTypes); the void* then gets the cast any other does (cConvertPointer). Test: cppinput case
+  `c_macro_cast_to_pointer` (EGL's cast macro given to a pointer to a struct in an initializer, an argument, an
+  assignment and a return value, and to its own type, which takes no cast; on Linux, a cast to glibc's timer_t, a void*,
+  too): the previous converter's output fails kpp's check with that message. SDL3's conversion changes in that line,
+  `(SDL_GLContext)((EGLContext) (0))`, and its code generation's errors went from 2 to 1, none new. The other libraries'
+  conversions are unchanged.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

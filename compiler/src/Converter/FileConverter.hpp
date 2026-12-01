@@ -1870,6 +1870,9 @@
     const std::map<std::string, Decl*>* cSystemTypes = nullptr;
     const std::map<std::string, EnumDecl*>* cSystemEnumerators = nullptr;
     const std::map<std::string, std::vector<Decl*>>* cLibraryCallees = nullptr;
+    // C: the library's typedefs, by name, all the declarations of each: what a macro constant's expansion casts to
+    // (cMacroCastType: SDL_egl.h's `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)`, a void*).
+    const std::map<std::string, std::vector<Decl*>>* cLibraryTypedefs = nullptr;
     // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
     // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
     // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands

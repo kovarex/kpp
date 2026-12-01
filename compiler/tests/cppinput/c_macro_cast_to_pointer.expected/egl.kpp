@@ -1,0 +1,3 @@
+/* As Khronos's EGL/eglplatform.h and EGL/egl.h have them for C, which SDL_egl.h copies. */
+
+typedef void *EGLContext;

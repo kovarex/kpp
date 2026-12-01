@@ -1,0 +1,2 @@
+requires config::platform == Platform::Linux;
+extern "C" import "time.h";

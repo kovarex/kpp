@@ -1,0 +1,7 @@
+// c_macro_cast_to_pointer's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39).
+#include <stdio.h>
+#include <time.h>
+declare typedef void *__timer_t;
+declare typedef __timer_t timer_t;
+declare int printf(const char *__format, ...);
