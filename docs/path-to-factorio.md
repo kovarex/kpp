@@ -3174,6 +3174,29 @@ rules come as the libraries need them; ogg needed three:
   too): the previous converter's output fails kpp's check with that message. SDL3's conversion changes in that line,
   `(SDL_GLContext)((EGLContext) (0))`, and its code generation's errors went from 2 to 1, none new. The other libraries'
   conversions are unchanged.
+- Declarations that a C macro's expansions make at file scope (2026-12-01, SDL3's last code generation error):
+  SDL_x11dyn.h declares a pointer to each X11 function SDL calls with its SDL_X11_SYM,
+  `#define SDL_X11_SYM(rc, fn, params) typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`,
+  whose uses SDL_x11sym.h lists (in place there: in-place-includes.txt). SDL_x11modes.c gives the literal "Xft.dpi" to
+  X11_XrmGetResource's `char* str_name` (SDL_x11sym.h's prototype; Xlib's has a const char*), which C converts and kpp
+  asks a cast for ("a pointer (const char*) does not convert to char* without a cast"). The parse reads each use as a
+  macro's, whose expansion the conversion writes out, so its declarations were in none of the files the C walk reads,
+  and the call had nothing to convert its arguments by. Now the conversion reads them: in each C text as the
+  configuration preprocesses it (its #if branches chosen), the expansion of each use of a function-like macro alone on
+  its lines at file scope, of the definition that the text's own #define gives there (none where an #undef, another
+  #define, an #include or a pragma that pops a macro comes between them), whose first word is typedef or extern
+  (cFileScopeMacroDeclarations: the system headers' macros of type words written out, the library's empty macros
+  nothing, and not one that names another macro of the library's, which C would expand again), each parsed as C on its
+  own; a name that two different expansions declare is none of them. The C walk looks a name up there where no file
+  declares it (cMacroDeclared): a call's arguments are converted by the parameters of the variable's pointer type or of
+  the function, a typedef's name is its type and a variable's name has its type. Test: cppinput case
+  `c_macro_declarations_at_file_scope` (a list header in place in a header that declares a typedef and a variable for
+  each function through such a macro, and in the source that defines the variables; main.c gives literals to their
+  char* parameters): the previous converter's output fails kpp's check with that message. SDL3's conversion reads 691
+  such declarations, all of which parse, and changes in that call only,
+  `X11_XrmGetResource(db, (char*)"Xft.dpi", (char*)"String", &type, &value)`; its code generation's errors went from 1
+  to 0 (after the unused and nullptr passes, which convert.cmd runs too). The other libraries' conversions are
+  unchanged.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

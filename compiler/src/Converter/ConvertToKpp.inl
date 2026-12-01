@@ -925,6 +925,60 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           (typedefDecl ? cLibraryTypedefs : cLibraryCallees)[std::string(symbols.name(name->last().symbol))].push_back(d);
         }
       }
+  // C: the typedefs, variables and functions that the library's function-like macros declare at file scope where its
+  // texts use them, which the parse reads as macros' uses (cFileScopeMacroDeclarations: SDL_x11dyn.h's SDL_X11_SYM,
+  // `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`), each expansion parsed as C on its own:
+  // by name, FileConverter's cMacroDeclarations, which a call of X11_XrmGetResource converts its arguments by. A name
+  // that two expansions declare otherwise is none of them, and an expansion that does not parse declares nothing.
+  std::map<std::string, Decl*> cMacroDeclarations;
+  std::deque<std::string> cMacroDeclarationTexts;
+  std::deque<LexResult> cMacroDeclarationTokens;
+  std::deque<ParsedFile> cMacroDeclarationFiles;
+  if (configuration)
+  {
+    std::vector<const std::string*> texts;
+    std::vector<std::map<std::string, std::string>> wordsOf;
+    for (const ConvertInput& in : inputs)
+      if (const Preprocessed* decided = in.c ? configuration->impl->find(in.path) : nullptr)
+      {
+        texts.push_back(&decided->configured);
+        wordsOf.push_back(configuration->impl->systemTypesOf(configuration->impl->indexOf(in.path)));
+      }
+    std::map<std::string, std::string> declaredBy; // (the expansion that declares each name)
+    std::set<std::string> otherwise;
+    const std::set<std::string>& emptyMacros = configuration->impl->cMacros.empty;
+    for (const std::vector<std::string>& expansions : cFileScopeMacroDeclarations(texts, wordsOf, emptyMacros))
+      for (const std::string& expansion : expansions)
+      {
+        const std::string& text = cMacroDeclarationTexts.emplace_back(expansion);
+        LexResult& tokens = cMacroDeclarationTokens.emplace_back(lex(text, symbols));
+        cKeywordsAsNames(tokens.tokens, text, symbols);
+        ParsedFile& file = cMacroDeclarationFiles.emplace_back();
+        parseFile(tokens.tokens, text, symbols, file, Dialect::C);
+        if (!file.diagnostics.empty() || tokens.errorCount)
+        {
+          total.add("C declarations of macros' expansions at file scope that do not parse (not read)");
+          continue;
+        }
+        for (Decl* d : file.decls)
+        {
+          const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                      : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                                                          : nullptr;
+          if (!name || name->parts.size() != 1 || name->last().symbol == UINT32_MAX)
+            continue;
+          std::string spelled(symbols.name(name->last().symbol));
+          if (auto [at, added] = declaredBy.emplace(spelled, expansion); added)
+            cMacroDeclarations[spelled] = d;
+          else if (at->second != expansion)
+            otherwise.insert(spelled);
+        }
+      }
+    for (const std::string& name : otherwise)
+      cMacroDeclarations.erase(name);
+    if (!cMacroDeclarations.empty())
+      total.add("C declarations of macros' expansions at file scope read", int(cMacroDeclarations.size()));
+  }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
   // the whole program: gzguts.h's `#define COPY 1` met inflate.h's enumerator COPY, inftrees.h's
@@ -2219,6 +2273,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cSystemEnumerators = &cSystemEnumerators;
     fc.cLibraryCallees = &cLibraryCallees;
     fc.cLibraryTypedefs = &cLibraryTypedefs;
+    fc.cMacroDeclarations = &cMacroDeclarations;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.classesByName = &classesByName;
     fc.leftOutTests = &leftOutTests;

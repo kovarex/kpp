@@ -1,0 +1,36 @@
+/* A typedef of a pointer to each function syms.h lists and a variable of it, declared by a macro's uses at file scope,
+   as SDL_x11dyn.h declares its pointers to X11's functions with SDL_X11_SYM. The parse reads each use as a macro's, so
+   the declarations are in none of the files the converter reads, but the code calls them, and C converts a string
+   literal given to a char* parameter, where kpp asks for a cast (SDL3 gives X11_XrmGetResource's char* "Xft.dpi"). The
+   converter reads the expansions at file scope as C and converts a call's arguments by their declarations. */
+struct Buffer
+{
+  char text[16];
+};
+
+// syms.h, written here as the preprocessor reads it (in-place-includes.txt)
+/* The functions that dyn.h declares pointers to and dyn.c defines, as SDL's SDL_x11sym.h lists X11's: a use of SYM each,
+   of the definition that the file including this one as its own code gives (in-place-includes.txt), or of none. */
+
+typedef int (*DYNFN_count_name) (char *name, const char *suffix); extern DYNFN_count_name dyn_count_name;
+typedef void (*DYNFN_fill) (struct Buffer *buffer, char *text); extern DYNFN_fill dyn_fill;
+
+// (the end of syms.h)
+
+private int count_name_of(char *name, const char *suffix) { return (int)(strlen(name) + strlen(suffix)); }
+private void fill_with(struct Buffer *buffer, char *text) { strcpy(buffer->text, text); }
+
+// syms.h, written here as the preprocessor reads it (in-place-includes.txt)
+/* The functions that dyn.h declares pointers to and dyn.c defines, as SDL's SDL_x11sym.h lists X11's: a use of SYM each,
+   of the definition that the file including this one as its own code gives (in-place-includes.txt), or of none. */
+
+DYNFN_count_name dyn_count_name = nullptr;
+DYNFN_fill dyn_fill = nullptr;
+
+// (the end of syms.h)
+
+extern "C" void dyn_load(void)
+{
+  dyn_count_name = count_name_of;
+  dyn_fill = fill_with;
+}

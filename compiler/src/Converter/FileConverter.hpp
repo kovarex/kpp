@@ -1873,6 +1873,18 @@
     // C: the library's typedefs, by name, all the declarations of each: what a macro constant's expansion casts to
     // (cMacroCastType: SDL_egl.h's `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)`, a void*).
     const std::map<std::string, std::vector<Decl*>>* cLibraryTypedefs = nullptr;
+    // C: the typedefs, variables and functions that the library's function-like macros declare at file scope, as their
+    // expansions there parse (convertToKpp's cMacroDeclarations: SDL_x11dyn.h's SDL_X11_SYM, `typedef
+    // rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`), by name: what a name the code's call or
+    // expression names is where no declaration of the program's files is of it (cMacroDeclared).
+    const std::map<std::string, Decl*>* cMacroDeclarations = nullptr;
+    Decl* cMacroDeclared(const std::string& name) const
+    {
+      if (!cMacroDeclarations)
+        return nullptr;
+      auto found = cMacroDeclarations->find(name);
+      return found != cMacroDeclarations->end() ? found->second : nullptr;
+    }
     // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
     // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
     // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands

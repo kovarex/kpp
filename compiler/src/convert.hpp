@@ -111,6 +111,14 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts);
 // And its function-like macros used as statements, written out where it uses them (SDL_gpu_vulkan.c's TRACK_RESOURCE)
 // where the definition C reads there is known. Returns how many uses it wrote out.
 int writeOutCStatementMacros(const std::vector<std::string*>& texts);
+// And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
+// them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
+// X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for
+// convertToKpp to parse (Converter/SourceEdits.inl). wordsOf has each text's system headers' macros of type words and
+// their words (X11's Bool), emptyMacros the library's macros that are nothing (SDL's SDLCALL).
+std::vector<std::vector<std::string>> cFileScopeMacroDeclarations(const std::vector<const std::string*>& texts,
+                                                                  const std::vector<std::map<std::string, std::string>>& wordsOf,
+                                                                  const std::set<std::string>& emptyMacros);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.

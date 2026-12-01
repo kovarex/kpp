@@ -1,15 +1,22 @@
 // FileConverterC.inl: FileConverter's members: C's rules (--c-sources).
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
-    // The declaration a type's name names: the one the library's files have, or where they have none, a system header's
-    // typedef, enumeration, struct or union of the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC, `struct
-    // timeval` by its tag, "struct timeval").
+    // The declaration a type's name names: the one the library's files have, or where they have none, the typedef of a
+    // macro's expansion at file scope (cMacroDeclared), else a system header's typedef, enumeration, struct or union of
+    // the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC, `struct timeval` by its tag, "struct timeval").
     Decl* cNamedTypeDecl(const NamedType* n) const
     {
-      if (n->resolved || !cSystemTypes || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
+      if (n->resolved || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
           n->name.parts[0].symbol == UINT32_MAX || n->name.parts[0].hasTemplateArgs)
         return n->resolved;
-      auto found = cSystemTypes->find((n->elaborated ? "struct " : "") + std::string(symbols.name(n->name.parts[0].symbol)));
+      std::string name(symbols.name(n->name.parts[0].symbol));
+      // (a typedef that a macro's expansion declares at file scope: SDL_x11dyn.h's SDL_X11_SYM's SDL_DYNX11FN_##fn)
+      Decl* declared = n->elaborated ? nullptr : cMacroDeclared(name);
+      if (declared && declared->kind == NodeKind::VariableDecl && (declared->flags & DF_Typedef))
+        return declared;
+      if (!cSystemTypes)
+        return nullptr;
+      auto found = cSystemTypes->find((n->elaborated ? "struct " : "") + name);
       return found != cSystemTypes->end() ? found->second : nullptr;
     }
     // The enumeration of a system header that the name of a C expression's enumerator is in, where the library's files
@@ -498,8 +505,9 @@
     }
     // The type a call of `called` at offset returns where the code's call names no declaration of its file: through a
     // function-like macro whose body is a call (curl's `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`; OpenSSL's
-    // OPENSSL_malloc, a system header's macro written out, calls CRYPTO_malloc), of the library's function or variable of
-    // a function pointer type (curl's malloc is its Curl_cmalloc), or of a system function as kpp's C import declares it
+    // OPENSSL_malloc, a system header's macro written out, calls CRYPTO_malloc), of the library's function or variable
+    // of a function pointer type (curl's malloc is its Curl_cmalloc), of one that a macro's expansion declares at file
+    // scope (cMacroDeclared: SDL's X11_XrmGetResource), or of a system function as kpp's C import declares it
     // (cSystemDeclarations: OpenSSL's X509_get_ext_d2i returns a void*). Null where unknown, and where the library's
     // declarations of the name return types of two spellings (two files' static functions).
     Type* cCalleeResult(const std::string& called, uint32_t offset, int depth = 0) const
@@ -524,6 +532,8 @@
           }
           return result;
         }
+      if (Decl* declared = cMacroDeclared(called)) // (of a macro's expansion at file scope: SDL_x11dyn.h's SDL_X11_SYM)
+        return cResultOfDecl(declared);
       if (cSystemDeclarations)
         if (auto found = cSystemDeclarations->find(called); found != cSystemDeclarations->end())
           return found->second->returnType;
@@ -560,10 +570,13 @@
               e->token >= toks.size())
             return cDeclType(name->resolved);
           // (a macro constant, which the parse reads as a name it does not know: its expansion's cast, the function-like
-          // macros its text calls expanded too, eglplatform.h's EGL_CAST)
+          // macros its text calls expanded too, eglplatform.h's EGL_CAST; else a variable of a macro's expansion at file
+          // scope, cMacroDeclared: SDL_x11dyn.h's SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`)
           uint32_t offset = toks[e->token].offset;
-          std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(name->name.parts[0].symbol)), offset);
-          return text ? cMacroCastType(preExpandedSpelling(*text, offset)) : nullptr;
+          std::string spelled(symbols.name(name->name.parts[0].symbol));
+          if (std::optional<std::string> text = cMacroTextAt(spelled, offset))
+            return cMacroCastType(preExpandedSpelling(*text, offset));
+          return cDeclType(cMacroDeclared(spelled));
         }
         case NodeKind::MemberExpr:
         {
@@ -2401,16 +2414,29 @@
     {
       return function == "ilogb" || function == "lrint" || function == "lround" || function == "llrint" || function == "llround";
     }
+    // A call of a function: each argument converted to its parameter, on the side of the function's declaration where
+    // the parameter points to a struct each driver defines.
+    void cConvertArguments(CallExpr* call, FunctionDecl* f)
+    {
+      for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
+        if (f->params[a]->kind == NodeKind::ParamDecl)
+        {
+          Type* type = cParameterType(static_cast<ParamDecl*>(f->params[a])->type);
+          bool core = cDeclOfTheCore(f, cDriverTagPointee(type));
+          cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
+        }
+    }
     // A call through a pointer to a function, a variable's, a parameter's or a struct member's (hidapi's
     // `device->backend->hid_close(device->device)`, which gives the void* it keeps to the backend's `hid_device *`): each
     // argument converted to its parameter as a function's is, on the side of the pointer's declaration where the parameter
-    // points to a struct each driver defines.
-    void cConvertThroughPointer(CallExpr* call, Expr* callee)
+    // points to a struct each driver defines. (declared: the variable that a macro's expansion at file scope declares,
+    // which the name names, cMacroDeclared: SDL's X11_XrmGetResource)
+    void cConvertThroughPointer(CallExpr* call, Expr* callee, Decl* declared = nullptr)
     {
-      Decl* d = nullptr;
-      if (callee->kind == NodeKind::NameExpr)
+      Decl* d = declared;
+      if (!d && callee->kind == NodeKind::NameExpr)
         d = static_cast<NameExpr*>(callee)->resolved;
-      else if (callee->kind == NodeKind::MemberExpr)
+      else if (!d && callee->kind == NodeKind::MemberExpr)
       {
         auto* m = static_cast<MemberExpr*>(callee);
         if (m->member.parts.size() == 1)
@@ -2662,6 +2688,16 @@
                       !cIntegerToEnumeration(call->args[a], type) && !cZeroMacroToNullPointer(call->args[a], type))
                     cConvertPointer(call->args[a], type);
             }
+            else if (Decl* d = macro ? nullptr : cMacroDeclared(std::string(name)))
+            {
+              // (one that a macro's expansion at file scope declares, a function or a pointer to one: SDL_x11dyn.h's
+              // SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`, whose X11_XrmGetResource takes the literals SDL
+              // gives it as char*)
+              if (d->kind == NodeKind::FunctionDecl)
+                cConvertArguments(call, static_cast<FunctionDecl*>(d));
+              else
+                cConvertThroughPointer(call, callee, d);
+            }
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
@@ -2671,16 +2707,7 @@
           }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
-          {
-            auto* f = static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved);
-            for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
-              if (f->params[a]->kind == NodeKind::ParamDecl)
-              {
-                Type* type = cParameterType(static_cast<ParamDecl*>(f->params[a])->type);
-                bool core = cDeclOfTheCore(f, cDriverTagPointee(type));
-                cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
-              }
-          }
+            cConvertArguments(call, static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved));
           else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)
             cConvertThroughPointer(call, callee);
           break;

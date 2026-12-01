@@ -1178,38 +1178,23 @@ namespace
 
 }
 
-// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
-// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
-// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
-// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
-// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
-// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
-// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
-// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
-// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
-// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
-// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`), and a use where C leaves
-// the macro's name as it is in the expansion or expands an argument before it puts it in, where a macro it goes to
-// stringizes or pastes it (CMacroUseChecks: `DEFINE_NAMED(f, LIMIT)` of `#define DEFINE_NAMED(name, x) const char
-// *name(void) { return STR(x); }` returns "12" where LIMIT is 12, which `return STR(LIMIT);` would make "LIMIT"). The
-// expansion is one line, as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote
-// out.
-int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+namespace
 {
-  // Whether the `{` at offset brace opens an `extern "C"` block, whose declarations are at file scope.
-  auto opensExternC = [](const std::string& text, size_t brace)
+  // Whether the `{` at offset brace of a C text opens an `extern "C"` block, whose declarations are at file scope.
+  bool cOpensExternC(const std::string& text, size_t brace)
   {
     size_t end = brace == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", brace - 1);
     if (end == std::string::npos || end < 2 || text.compare(end - 2, 3, "\"C\"") != 0)
       return false;
     size_t word = end < 3 ? std::string::npos : text.find_last_not_of(" \t\r\n", end - 3);
     return word != std::string::npos && word >= 5 && text.compare(word - 5, 6, "extern") == 0;
-  };
+  }
   // Calls fn(offset of a line's first token, whether it starts a directive, whether it is at file scope) for each line
-  // outside comments and literals, and skips a directive's lines. File scope is outside every brace but an `extern "C"`
-  // block's (the braces of #if branches counted as they are written: an unbalanced pair makes the rest of the file look
-  // inside one, and its uses stay as they were).
-  auto eachLine = [&](const std::string& text, auto fn)
+  // of a C text outside comments and literals, and skips a directive's lines. File scope is outside every brace but an
+  // `extern "C"` block's (the braces of #if branches counted as they are written: an unbalanced pair makes the rest of
+  // the file look inside one, and its uses stay as they were).
+  template <typename Fn>
+  void cEachLine(const std::string& text, Fn fn)
   {
     bool lineStart = true;
     std::vector<bool> braces; // the open braces, each whether it opens an extern "C" block
@@ -1269,7 +1254,7 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       }
       if (c == '{')
       {
-        braces.push_back(opensExternC(text, i));
+        braces.push_back(cOpensExternC(text, i));
         depth += braces.back() ? 0 : 1;
       }
       else if (c == '}' && !braces.empty())
@@ -1279,11 +1264,31 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       }
       ++i;
     }
-  };
+  }
+}
+
+// C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's
+// `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+// SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`), written out where the
+// library uses them, as C expands them there, before anything reads its texts, so that the conversion converts the
+// functions as the code they are: a driver's struct read through the core's pointer is cast to the driver's, as in the
+// driver's own functions (`((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`), and a void* given to an object
+// pointer is cast. Until 2026-12-01 the conversion wrote such a use as the expansion's text, unconverted
+// ("SDL_WindowData is only declared (no definition in the program): it has no member 'egl_surface'"). A use is a line
+// at file scope (outside every brace but an `extern "C"` block's) that is the macro's name, its arguments and an
+// optional `;`. A macro that the library defines otherwise somewhere too, whose definition at a use this does not
+// know, stays as it was, and so does one whose body is a statement (`do { ... } while (0)`), and a use where C leaves
+// the macro's name as it is in the expansion or expands an argument before it puts it in, where a macro it goes to
+// stringizes or pastes it (CMacroUseChecks: `DEFINE_NAMED(f, LIMIT)` of `#define DEFINE_NAMED(name, x) const char
+// *name(void) { return STR(x); }` returns "12" where LIMIT is 12, which `return STR(LIMIT);` would make "LIMIT"). The
+// expansion is one line, as the macro's body is, and the use's line breaks follow it. Returns how many uses it wrote
+// out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
+{
   // The library's function-like macros by name, each distinct definition of a name once.
   std::map<std::string, std::vector<CMacroDefinition>> definitions;
   for (const std::string* text : texts)
-    eachLine(*text, [&](size_t at, bool directive, bool) -> size_t
+    cEachLine(*text, [&](size_t at, bool directive, bool) -> size_t
     {
       if (!directive)
         return at;
@@ -1341,7 +1346,7 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
   for (std::string* text : texts)
   {
     std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
-    eachLine(*text, [&](size_t at, bool directive, bool fileScope) -> size_t
+    cEachLine(*text, [&](size_t at, bool directive, bool fileScope) -> size_t
     {
       if (directive || !fileScope)
         return at;
@@ -1373,6 +1378,113 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
     written += int(uses.size());
   }
   return written;
+}
+
+// C: the declarations that a library's function-like macros make at file scope, where its texts as the configuration
+// preprocesses them (Preprocessed::configured) use them: SDL_x11dyn.h's `#define SDL_X11_SYM(rc, fn, params) typedef
+// rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`, then SDL_x11sym.h's uses, in place there
+// (`SDL_X11_SYM(Bool,XrmGetResource,(XrmDatabase db, char* str_name, ...))`). The parse reads such a use as a macro's,
+// whose expansion the conversion writes out, so its declarations are in none of the files the conversion reads: a call
+// of X11_XrmGetResource had no declaration to convert its arguments by. For each text, the expansion of each use alone
+// on its lines (an optional `;` after it) at file scope (outside every brace but an `extern "C"` block's) whose first
+// word is `typedef` or `extern`, of the definition that the text's own #define gives there: a configured text keeps the
+// branches the configuration takes only, and the definition is known where no #undef or other #define of the name, no
+// #include (whose file may define it again, a system header too) and no pragma that pops a macro comes between them.
+// Its system headers' macros of type words (wordsOf, a map per text: X11's Bool) are their words and the library's
+// macros that are nothing (emptyMacros: SDL's SDLCALL) nothing, as C expands them; not one that names any other macro
+// of the library's, which C would expand again (a use of another function-like one, an object-like one), nor C23's
+// __VA_OPT__ or GNU's named variadic parameter (`args...`), which this does not read.
+std::vector<std::vector<std::string>> cFileScopeMacroDeclarations(const std::vector<const std::string*>& texts,
+                                                                  const std::vector<std::map<std::string, std::string>>& wordsOf,
+                                                                  const std::set<std::string>& emptyMacros)
+{
+  // (the names the library's texts #define)
+  std::set<std::string> macros;
+  for (const std::string* text : texts)
+    cEachLine(*text, [&](size_t at, bool directive, bool) -> size_t
+    {
+      if (!directive)
+        return at;
+      size_t end = at, after = 0;
+      std::string line = cMacroLogicalLine(*text, at, end);
+      size_t k = cDirectiveWord(line, after) == "define" ? line.find_first_not_of(' ', after) : std::string::npos;
+      if (k != std::string::npos && !cMacroIdentifierAt(line, k).empty())
+        macros.insert(cMacroIdentifierAt(line, k));
+      return at;
+    });
+  std::vector<std::vector<std::string>> out(texts.size());
+  for (size_t t = 0; t < texts.size(); ++t)
+  {
+    const std::string& text = *texts[t];
+    std::map<std::string, CMacroDefinition> inEffect; // (the function-like macros the text's #defines give where the scan is)
+    cEachLine(text, [&](size_t at, bool directive, bool fileScope) -> size_t
+    {
+      if (directive)
+      {
+        size_t end = at, after = 0;
+        std::string line = cMacroLogicalLine(text, at, end);
+        std::string word = cDirectiveWord(line, after);
+        if (word == "define" || word == "undef")
+        {
+          size_t k = line.find_first_not_of(' ', after);
+          inEffect.erase(k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k));
+          CMacroDefinition d;
+          if (std::string name = word == "define" ? cMacroDefined(line, d) : std::string(); !name.empty())
+            inEffect[name] = std::move(d);
+        }
+        else if (word == "include" || word == "include_next" || word == "import" ||
+                 (word == "pragma" && line.find("pop_macro") != std::string::npos))
+          inEffect.clear();
+        return at;
+      }
+      std::string name = cMacroIdentifierAt(text, at);
+      if (name == "_Pragma")
+        inEffect.clear(); // (it may pop a macro)
+      auto macro = fileScope ? inEffect.find(name) : inEffect.end();
+      size_t open = macro == inEffect.end() ? std::string::npos : text.find_first_not_of(" \t\r\n", at + name.size());
+      std::vector<std::string> args;
+      if (open == std::string::npos || text[open] != '(')
+        return at;
+      size_t close = cMacroArguments(text, open, macro->second, args);
+      if (close == std::string::npos)
+        return at;
+      const CMacroDefinition& d = macro->second;
+      size_t after = text.find_first_not_of(" \t\r", close + 1);
+      if (after != std::string::npos && text[after] == ';')
+        after = text.find_first_not_of(" \t\r", after + 1);
+      bool ends = after == std::string::npos || text[after] == '\n';
+      if (!ends && text.compare(after, 2, "//") != 0 && text.compare(after, 2, "/*") != 0)
+        return at;
+      auto named = [](const std::string& p)
+      { return p == "..." || std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }); };
+      if (d.body.find("__VA_OPT__") != std::string::npos || !std::all_of(d.params.begin(), d.params.end(), named))
+        return close + 1;
+      const std::map<std::string, std::string>* words = t < wordsOf.size() ? &wordsOf[t] : nullptr;
+      std::string expansion = cMacroWithoutComments(cMacroExpansion(d, args)), declaration, first;
+      bool lineStart = false, another = false;
+      size_t copied = 0;
+      CToken token;
+      for (size_t i = 0; cNextToken(expansion, i, lineStart, token);)
+      {
+        std::string w = expansion.substr(token.begin, token.end - token.begin);
+        if (token.kind == CToken::Kind::Word && (emptyMacros.count(w) || (words && words->count(w))))
+        {
+          w = emptyMacros.count(w) ? std::string() : words->at(w);
+          declaration += expansion.substr(copied, token.begin - copied) + w;
+          copied = token.end;
+        }
+        else if (token.kind == CToken::Kind::Word && macros.count(w))
+          another = true;
+        if (first.empty() && !w.empty())
+          first = token.kind == CToken::Kind::Word ? cMacroIdentifierAt(w, 0) : std::string(" "); // (a punctuator: no word)
+      }
+      declaration = cMacroCollapsed(declaration + expansion.substr(copied));
+      if (!another && (first == "typedef" || first == "extern"))
+        out[t].push_back(declaration);
+      return close + 1;
+    });
+  }
+  return out;
 }
 
 // C: a library's function-like macros used as statements (SDL_gpu_vulkan.c's
