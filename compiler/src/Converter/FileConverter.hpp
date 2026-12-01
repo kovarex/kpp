@@ -1142,6 +1142,15 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // C: a local whose initialization a goto jumps past (cGotosPastInitializations), declared, then assigned, by its name
+      // with the edits in it: `SignalCallback *data; data = ...;`.
+      if (!cSplitInitializations.empty())
+      {
+        for (const CSplitInitialization& split : cSplitInitializations)
+          edits.push_back({split.nameEnd, split.assign + 1 - split.nameEnd,
+                           "; " + applyEdits(edits, split.nameBegin, split.nameEnd, true) + " ="});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // C: a void* given to a pointer to an unnamed struct (cConvertPointer), cast to the type of what it is assigned to,
       // now that the edits inside that are known: `(decltype(item->slots))SDL_calloc(...)`.
       if (!cDecltypeCasts.empty())

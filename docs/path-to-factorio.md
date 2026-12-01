@@ -2923,6 +2923,18 @@ rules come as the libraries need them; ogg needed three:
   cast"). The library conversions are unchanged; SDL3's changes in 33 lines, and code generation's errors went from
   78 to 64 (with `SDL_UpdateFullscreenMode(window, (SDL_FullscreenOp)false, false)`, in a function whose first error
   was a compound assignment's).
+- Gotos past an initialization (2026-12-01, 9 of SDL3's 64 code generation errors): a goto that jumps forward past a
+  local's initialization into its scope, to the cleanup at the function's end (SDL3's portal dialog: `if
+  (!signal_id) goto incorrect_type; ... SignalCallback *data = SDL_malloc(...); ... incorrect_type: ...`). C allows
+  it, the local holding no value at the label; C++ makes it ill-formed ([stmt.dcl] 3), as kpp does ("the goto to
+  incorrect_type skips the initialization of a variable in scope at the label"). The local's declaration is written
+  as a declaration and an assignment, `SignalCallback *data; data = ...;`, which the goto jumps past as C++ does past
+  a scalar's without an initializer (kpp gives it zero, where C leaves it indeterminate): cGotosPastInitializations,
+  for a declaration of one local in a block whose initializer is no braces and whose type is no array and has no
+  const of its own; any other stays an error of kpp's. Test: cppinput case `c_gotos_past_initializations.c` (the
+  previous converter's output: "the goto to cleanup skips the initialization of a variable in scope at the label").
+  The library conversions are unchanged; SDL3's changes in the 20 declarations its gotos jump past, and code
+  generation's errors went from 64 to 55.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

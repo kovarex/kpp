@@ -2891,6 +2891,96 @@
                                    written->second, cExpressionEnd(op + 1)});
       counts.add("C enumerations given a compound assignment written as C reads it (C)");
     }
+    // C: a goto that jumps forward past a local's initialization into its scope, to the cleanup at the function's end
+    // (SDL3's portal dialog: `if (!signal_id) goto incorrect_type; ... SignalCallback *data = SDL_malloc(...); ...
+    // incorrect_type: ...`). C allows it, the local holding no value at the label; C++ makes it ill-formed ([stmt.dcl]
+    // 3), as kpp does ("the goto to incorrect_type skips the initialization of a variable in scope at the label"). The
+    // local's declaration is written as a declaration and an assignment, `SignalCallback *data; data = ...;`, which
+    // the goto jumps past as C++ does past a scalar's without an initializer (kpp gives it zero, where C leaves it
+    // indeterminate). A declaration of one local in a block (not a for's), whose initializer is no braces and whose
+    // type is no array and has no const of its own; any other stays an error of kpp's. (run(): cSplitInitializations,
+    // the local's name with the conversion's edits in it.)
+    struct CSplitInitialization
+    {
+      uint32_t nameBegin, nameEnd, assign;
+    };
+    std::vector<CSplitInitialization> cSplitInitializations;
+    void cGotosPastInitializations(Stmt* body)
+    {
+      struct Local
+      {
+        VariableDecl* v;
+        uint32_t at, scopeEnd;
+      };
+      std::vector<Local> locals;
+      std::map<uint32_t, std::vector<uint32_t>> labels, gotos; // by label: the offsets of its label, of its gotos
+      std::function<void(Stmt*, uint32_t)> walk = [&](Stmt* s, uint32_t scopeEnd)
+      {
+        if (!s || s->token >= toks.size())
+          return;
+        switch (s->kind)
+        {
+          case NodeKind::BlockStmt:
+          {
+            auto* b = static_cast<BlockStmt*>(s);
+            uint32_t end = b->endToken && b->endToken < toks.size() ? toks[b->endToken].offset : scopeEnd;
+            for (Stmt* inner : b->stmts)
+              walk(inner, end);
+            break;
+          }
+          case NodeKind::DeclStmt:
+          {
+            auto* d = static_cast<DeclStmt*>(s);
+            if (d->decls.size() == 1 && d->decls[0]->kind == NodeKind::VariableDecl)
+            {
+              auto* v = static_cast<VariableDecl*>(d->decls[0]);
+              if (v->init && !(v->flags & (DF_Static | DF_Extern | DF_ThreadLocal | DF_Typedef)))
+                locals.push_back({v, toks[s->token].offset, scopeEnd});
+            }
+            break;
+          }
+          case NodeKind::LabelStmt: labels[static_cast<LabelStmt*>(s)->label].push_back(toks[s->token].offset); break;
+          case NodeKind::GotoStmt: gotos[static_cast<GotoStmt*>(s)->label].push_back(toks[s->token].offset); break;
+          case NodeKind::IfStmt:
+            walk(static_cast<IfStmt*>(s)->then, scopeEnd);
+            walk(static_cast<IfStmt*>(s)->else_, scopeEnd);
+            break;
+          case NodeKind::ForStmt: walk(static_cast<ForStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::WhileStmt: walk(static_cast<WhileStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::DoStmt: walk(static_cast<DoStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::SwitchStmt: walk(static_cast<SwitchStmt*>(s)->body, scopeEnd); break;
+          default: break;
+        }
+      };
+      walk(body, uint32_t(text.size()));
+      if (gotos.empty())
+        return;
+      for (const Local& local : locals)
+      {
+        bool skipped = false;
+        for (const auto& [label, at] : labels)
+        {
+          auto jumps = gotos.find(label);
+          if (at.size() != 1 || at[0] <= local.at || at[0] >= local.scopeEnd || jumps == gotos.end())
+            continue;
+          for (uint32_t from : jumps->second)
+            skipped = skipped || from < local.at;
+        }
+        if (!skipped)
+          continue;
+        VariableDecl* v = local.v;
+        Type* type = v->type;
+        if (v->bracedInit || v->init->kind == NodeKind::BraceInitExpr || !type || type->kind == NodeKind::ConstType ||
+            type->kind == NodeKind::ArrayType || v->name.empty() || v->name.last().symbol == UINT32_MAX)
+          continue;
+        uint32_t first = cFirstToken(v->init);
+        if (first < 2 || first >= toks.size() || !toks[first - 1].is(P::Assign) || toks[first - 2].getKind() != TokenKind::Identifier ||
+            spelling(first - 2) != symbols.name(v->name.last().symbol))
+          continue;
+        cSplitInitializations.push_back({toks[first - 2].offset, endOffset(first - 2), toks[first - 1].offset});
+        counts.add("C locals a goto jumps past the initialization of declared, then assigned (C)");
+      }
+    }
     void cWalkStmt(Stmt* s, FunctionDecl* function)
     {
       if (!s)
@@ -3426,6 +3516,7 @@
         if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
         {
           cWalkStmt(static_cast<FunctionDecl*>(d)->body, static_cast<FunctionDecl*>(d));
+          cGotosPastInitializations(static_cast<FunctionDecl*>(d)->body);
           // A function C code calls by its name (vorbis calls ogg's): C linkage, as every function
           // a C file defines without static has. (Its own flags may say C already: the resolver
           // gives it the linkage of the header's extern "C" declaration, which kpp imports.)
