@@ -342,6 +342,7 @@
           // go)
           endLocalMacro(name, offset); // a redefinition without #undef replaces the earlier one
           m.from = offset;
+          m.name = name;
           localMacros[name].push_back(m);
           counts.add(m.body.empty() ? "local function-like macros that are nothing" : "local function-like macro");
           return "";
@@ -508,7 +509,7 @@
           // Its function-like macros expanded, as at a use (lgc.h's `#define WHITEBITS
           // bit2mask(WHITE0BIT, WHITE1BIT)`).
           if (!localMacros.empty())
-            body = rescanMacros(body, offset);
+            body = rescanMacros(body, offset, name);
           // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.

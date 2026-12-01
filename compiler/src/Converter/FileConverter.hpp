@@ -538,6 +538,7 @@
       std::string body;
       uint32_t from = 0, to = UINT32_MAX; // the text where this definition holds: from its #define to an #undef or the next #define
       bool system = false;                // (C: a system header's, systemMacros)
+      std::string name;                   // its name; another name for a macro (`#define setobj2s setobj`) has that macro's
     };
     // The game's release_assert (Util/ReleaseAssert.hpp), `do { if (!(value)) F(__FILE__, __LINE__,
     // #value); } while (false)`: kpp's own release_assert statement, which takes the file, the line
@@ -812,6 +813,7 @@
           LocalMacro m;
           m.params = macro.first;
           m.body = macro.second;
+          m.name = name;
           localMacros[name].push_back(m);
         }
       auto replaced = [&](const std::string& name, const std::string& body) -> const std::string&
@@ -835,6 +837,7 @@
           LocalMacro m;
           m.params = macro.first;
           m.body = replaced(name, macro.second);
+          m.name = name;
           localMacros[name].push_back(m);
         }
       // C: the system headers' function-like macros this file reaches, written out where it calls them, as C expands them
@@ -846,6 +849,7 @@
           m.params = macro.first;
           m.body = macro.second;
           m.system = true;
+          m.name = name;
           localMacros[name].push_back(m);
         }
     }

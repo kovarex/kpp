@@ -1640,12 +1640,12 @@
         {
           if (const std::string* own = cWrittenOutMacros && cWrittenOutMacros->count("*") ? cOwnObjectAt(word, offset) : nullptr)
           {
-            out += rescanMacros(cExpandedObject(*own, offset), offset);
+            out += rescanMacros(cExpandedObject(*own, offset), offset, word);
             continue;
           }
           if (auto macro = objectMacros.find(word); macro != objectMacros.end() && macroHoldsAt(word, offset))
           {
-            out += rescanMacros(cExpandedObject(macro->second, offset), offset);
+            out += rescanMacros(cExpandedObject(macro->second, offset), offset, word);
             continue;
           }
         }

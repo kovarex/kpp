@@ -69,6 +69,16 @@
       text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c == '\x04' || c == '\x05'; }), text.end());
       return text;
     }
+    // A rescan's marks (rescanPainted), in its text until the expansion is written: before a name C replaces no more,
+    // paintedName; around an argument an inner macro's expansion put in, text of that use's context, useTextOpen and
+    // useTextClose.
+    static constexpr char paintedName = '\x10', useTextOpen = '\x11', useTextClose = '\x12';
+    static std::string withoutRescanMarks(std::string text)
+    {
+      auto mark = [](char c) { return c == paintedName || c == useTextOpen || c == useTextClose; };
+      text.erase(std::remove_if(text.begin(), text.end(), mark), text.end());
+      return text;
+    }
     static std::string untagged(const std::string& text, bool rewritten)
     {
       if (text.find('\x01') == std::string::npos)
@@ -95,9 +105,11 @@
     // `other.NAME`); elsewhere args, the arguments with the conversion's rewrites. An argument passed on
     // to another macro takes both, tagged (taggedArgument), for that macro to choose by its own use
     // of it: UpgradableEntity's dispatch puts its call after `->`, UnitTest++'s TEST passes its name
-    // on to be pasted and stringized, CHECK passes its value on to be evaluated.
+    // on to be pasted and stringized, CHECK passes its value on to be evaluated. rescanned, from a rescan
+    // (rescanPainted), is the names it replaces no more where the use stands: an argument passed on has its macros
+    // expanded without them, and each argument put in is marked as text of the use's context.
     std::string expandMacroOnce(const LocalMacro& m, const std::vector<std::string>& args, const std::vector<std::string>* spellings = nullptr,
-                                uint32_t useOffset = 0)
+                                uint32_t useOffset = 0, const std::vector<std::string>* rescanned = nullptr)
     {
       // For each parenthesis open in the body, whether it is a macro's argument list.
       std::vector<bool> macroCalls;
@@ -136,16 +148,21 @@
         std::string spelling = k < spellings->size() ? (*spellings)[k] : std::string();
         if (stringize || pasted || member)
           return spelling;
+        bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != spelling;
         // Passed on to another macro, which may stringize or paste it: C puts in an argument that this body neither
         // stringizes nor pastes with the macros in it expanded (C11 6.10.3.1), and the other macro takes that. The
         // two-level idioms: `#define STR(x) STR2(x)` makes STR(VERSION) "3" where VERSION is 3, and `#define CAT(a, b)
         // CAT2(a, b)` makes CAT(LoadModule_, MODULE) LoadModule_opus where MODULE is opus (SDL_mixer's loader).
-        std::string expanded = forwarded ? preExpandedSpelling(spelling, useOffset) : spelling;
-        if (forwarded && (argument != spelling || expanded != spelling))
-          return taggedArgument(argument, expanded);
-        // (Renamed already where a rewrite changed it: expandMacro's renames pass it by. One the
-        // rewrites left alone stays plain text, a macro's name passed to an X-macro list among them.)
-        return argument == spelling ? argument : "\x04" + argument + "\x05";
+        std::vector<std::string> hidden = rescanned ? *rescanned : std::vector<std::string>();
+        std::string expanded = forwarded ? preExpandedSpelling(spelling, useOffset, &hidden) : spelling;
+        std::string put;
+        if (forwarded && (rewritten || expanded != spelling))
+          put = taggedArgument(argument, expanded);
+        else
+          // (Renamed already where a rewrite changed it: expandMacro's renames pass it by. One the
+          // rewrites left alone stays plain text, a macro's name passed to an X-macro list among them.)
+          put = rewritten ? "\x04" + argument + "\x05" : argument;
+        return rescanned && !put.empty() ? useTextOpen + put + useTextClose : put;
       };
       for (size_t i = 0; i < b.size();)
       {
@@ -164,11 +181,14 @@
         afterPaste = false;
         if (spellings && c == '(')
         {
-          size_t last = out.find_last_not_of(" \t");
+          // (a name an argument put in ends, past its mark; a name the rescan replaces no more calls no macro)
+          size_t last = out.find_last_not_of(rescanned ? std::string{' ', '\t', useTextClose} : std::string(" \t"));
           size_t start = last;
           while (start != std::string::npos && start > 0 && isIdentChar(out[start - 1]))
             --start;
-          bool call = last != std::string::npos && isIdentChar(out[last]) && localMacroAt(out.substr(start, last + 1 - start), useOffset);
+          bool painted = start != std::string::npos && start > 0 && out[start - 1] == paintedName;
+          bool call = last != std::string::npos && isIdentChar(out[last]) && !painted &&
+                      localMacroAt(out.substr(start, last + 1 - start), useOffset);
           macroCalls.push_back(call);
         }
         else if (spellings && c == ')' && !macroCalls.empty())
@@ -646,7 +666,8 @@
     {
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
-      std::string text = this->renameOutsideArguments(withFileAndLine(untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset), true), useOffset));
+      std::string rescanned = untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset, m.name), true);
+      std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset));
       text = withTestMarksResolved(std::move(text));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
@@ -759,19 +780,73 @@
       size_t last = before.find_last_not_of(" \t\n");
       return last != std::string::npos && strchr("(,?=&|!+-*/%<>^~[", before[last]);
     }
-    std::string rescanMacros(std::string result, uint32_t useOffset)
+    // A macro's expansion rescanned as C rescans it (C11 6.10.3.4), as it is written; replaced is the macro's name.
+    std::string rescanMacros(std::string result, uint32_t useOffset, const std::string& replaced = std::string())
     {
-      // Re-scan for nested local macro calls (X-macro pattern: outer expands to inner(args) calls)
-      // and for the known function macros (a local macro wrapping SAVING_TAG, for example), which
-      // the token-level rewrite does not see inside the expansion's text. Each pass goes one level
-      // deeper, until nothing is left to expand: Lua's nest about eight deep (setsvalue2s through
-      // checkliveness, righttt and ttypenv to rttype).
+      std::vector<std::string> disabled;
+      if (!replaced.empty())
+        disabled.push_back(replaced);
+      result = withoutRescanMarks(rescanPainted(std::move(result), useOffset, disabled));
+      return in.c ? cMathArgumentsInText(result) : result;
+    }
+    // Re-scan for nested local macro calls (X-macro pattern: outer expands to inner(args) calls)
+    // and for the known function macros (a local macro wrapping SAVING_TAG, for example), which
+    // the token-level rewrite does not see inside the expansion's text. Each pass goes one level
+    // deeper, until nothing is left to expand: Lua's nest about eight deep (setsvalue2s through
+    // checkliveness, righttt and ttypenv to rttype). The names of the macros whose replacement this is, disabled (its
+    // own last), C replaces no more, here or in a later rescan (C11 6.10.3.4p2): marked (paintedName) until the expansion
+    // is written. An inner macro's expansion is rescanned on its own, with its name disabled; its arguments are text of
+    // its use's context, where its name is replaced (`MAX(MAX(a, b), c)`), each rescanned there (useTextOpen). (Until
+    // 2026-12-01 each pass replaced every name again, to the 16th: `#define grow(n) grow((n) + 1)` made grow(1) grow(1)
+    // with sixteen `+ 1`, and stb_image's `#define stbi__err(x,y) stbi__err(y)` made stbi__err("a", "b") stbi__err().)
+    std::string rescanPainted(std::string result, uint32_t useOffset, const std::vector<std::string>& disabled)
+    {
+      auto inside = [&](const std::string& name)
+      {
+        std::vector<std::string> names = disabled;
+        names.push_back(name);
+        return names;
+      };
+      // (C: a .c file's static of a name another file has too is renamed, a name C replaces no more too)
+      auto renamedStatic = [&](const std::string& name, size_t at) -> const std::string*
+      {
+        if (!in.c || !cStaticRenames || (at > 0 && (result[at - 1] == '.' || result[at - 1] == '>')))
+          return nullptr;
+        auto renamed = cStaticRenames->find(name);
+        return renamed == cStaticRenames->end() ? nullptr : &renamed->second;
+      };
       for (int pass = 0; pass < 16; ++pass)
       {
         bool changed = false;
         std::string next;
         for (size_t i = 0; i < result.size();)
         {
+          if (result[i] == paintedName)
+          {
+            size_t j = i + 1;
+            while (j < result.size() && isIdentChar(result[j]))
+              ++j;
+            if (const std::string* renamed = renamedStatic(result.substr(i + 1, j - i - 1), i))
+              next += *renamed;
+            else
+              next.append(result, i, j - i);
+            i = j;
+            continue;
+          }
+          if (result[i] == useTextOpen)
+          {
+            size_t close = i + 1;
+            for (int depth = 1; close < result.size(); ++close)
+              if (result[close] == useTextOpen)
+                ++depth;
+              else if (result[close] == useTextClose && --depth == 0)
+                break;
+            std::vector<std::string> context(disabled.begin(), disabled.end() - (disabled.empty() ? 0 : 1));
+            next += rescanPainted(result.substr(i + 1, close - i - 1), useOffset, context);
+            changed = true;
+            i = std::min(close + 1, result.size());
+            continue;
+          }
           if (isalpha((unsigned char)result[i]) || result[i] == '_')
           {
             size_t j = i;
@@ -799,10 +874,17 @@
                 continue;
               }
             }
+            if (std::find(disabled.begin(), disabled.end(), name) != disabled.end())
+            {
+              const std::string* renamed = renamedStatic(name, i);
+              next += renamed ? *renamed : paintedName + name;
+              i = j;
+              continue;
+            }
             if (in.c && cWrittenOutMacros && cWrittenOutMacros->count("*") && !cOwnConstant(name))
               if (const std::string* own = cOwnObjectAt(name, useOffset))
               {
-                next += *own;
+                next += rescanPainted(*own, useOffset, inside(name));
                 changed = true;
                 i = j;
                 continue;
@@ -818,7 +900,7 @@
               {
                 // C: an object macro inside an expansion too, after `.` as well (`tree[n].Freq` in
                 // trees.c's smaller(tree, n, m, depth))
-                next += object->second;
+                next += rescanPainted(object->second, useOffset, inside(name));
                 changed = true;
                 i = j;
                 continue;
@@ -919,26 +1001,20 @@
               }
               if (closed && argumentsFit(*inner, innerArgs.size()))
               {
-                bool tagged = false;
+                // (the text here is both the arguments and their spelling, but for one an outer macro passed on with
+                // both (taggedArgument): one the inner macro passes on to another macro, which may paste or stringize
+                // it, is put in with its macros expanded (C11 6.10.3.1), as at a use in the text. curl's CURL_OFF_T_MAX
+                // is CURL_OFF_T_C(0x7FFFFFFFFFFFFFFF), which passes CURL_SUFFIX_CURL_OFF_T through
+                // CURLINC_OFF_T_C_HLPR1 to HLPR2's `Val ## Suffix`: the macro's name was pasted,
+                // `0x7FFFFFFFFFFFFFFFCURL_SUFFIX_CURL_OFF_T`, not its L.)
+                std::vector<std::string> rewritten, spelled;
                 for (const std::string& a : innerArgs)
-                  tagged = tagged || a.find('\x01') != std::string::npos;
-                if (tagged)
                 {
-                  std::vector<std::string> rewritten, spelled;
-                  for (const std::string& a : innerArgs)
-                  {
-                    rewritten.push_back(untagged(a, true));
-                    spelled.push_back(untagged(a, false));
-                  }
-                  next += expandMacroOnce(*inner, rewritten, &spelled, useOffset);
+                  rewritten.push_back(untagged(a, true));
+                  spelled.push_back(withoutRescanMarks(untagged(a, false)));
                 }
-                else
-                  // (the text here is both the arguments and their spelling: one the inner macro passes on to another
-                  // macro, which may paste or stringize it, is put in with its macros expanded (C11 6.10.3.1), as at a
-                  // use in the text. curl's CURL_OFF_T_MAX is CURL_OFF_T_C(0x7FFFFFFFFFFFFFFF), which passes
-                  // CURL_SUFFIX_CURL_OFF_T through CURLINC_OFF_T_C_HLPR1 to HLPR2's `Val ## Suffix`: the macro's
-                  // name was pasted, `0x7FFFFFFFFFFFFFFFCURL_SUFFIX_CURL_OFF_T`, not its L.)
-                  next += expandMacroOnce(*inner, innerArgs, &innerArgs, useOffset);
+                next += rescanPainted(expandMacroOnce(*inner, rewritten, &spelled, useOffset, &disabled), useOffset,
+                                      inside(inner->name.empty() ? name : inner->name));
                 changed = true;
                 i = k + 1;
                 continue;
@@ -992,7 +1068,10 @@
               }
               if (args.size() == arityOf(am->second))
               {
-                next += expandArguments(am->second, args, args);
+                std::vector<std::string> spelled;
+                for (const std::string& a : args)
+                  spelled.push_back(withoutRescanMarks(a));
+                next += expandArguments(am->second, args, spelled);
                 changed = true;
                 i = close + 1;
                 continue;
@@ -1009,7 +1088,7 @@
                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
                 macroHoldsAt(om->first, useOffset) && !cOwnConstant(om->first))
             {
-              next += om->second;
+              next += rescanPainted(om->second, useOffset, inside(om->first));
               changed = true;
               i = j;
               continue;
@@ -1058,7 +1137,7 @@
           break;
         result = std::move(next);
       }
-      return in.c ? cMathArgumentsInText(result) : result;
+      return result;
     }
 
     // The names of a scoped library in text that never was tokens, qualified as convertTokens
@@ -3391,7 +3470,7 @@
             // takes its arguments' rewrites as they are, kept `opus_int32` bare. With the use's file, line and function, as
             // a function-like macro's expansion has them (SDL3's CHECK_COMMAND_BUFFER calls SDL_assert_release, which
             // reports `SDL_FUNCTION, SDL_FILE, SDL_LINE`).
-            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset);
+            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)));
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -3410,7 +3489,8 @@
           {
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
-            std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : macro->second;
+            std::string written =
+              in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset, macro->first) : macro->second;
             written = withFileAndLine(written, t.offset);
             written = in.c ? qualifyScopedNames(written) : scopedQualified(written);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which

@@ -2575,6 +2575,28 @@ rules come as the libraries need them; ogg needed three:
   "'CC_HEX' is not declared"). SDL3's kpp check went from 2,098 errors to 1,961, none of them these, and 798 after the
   game's unused-name pass (from 935). The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
   byte-identical.
+- A macro that names itself in its body (2026-12-01): a silent wrong answer. C replaces a macro's name no more while it
+  rescans that macro's replacement, nor the name of a macro whose replacement it is nested in (C11 6.10.3.4p2), so a
+  macro that wraps the function of its name calls the function: stb_image's `#define stbi__err(x,y) stbi__err(y)`
+  (with STBI_FAILURE_USERMSG, SDL3's SDL_stb.c). The converter's rescan of an expansion replaced every macro's name
+  again in each of its passes, to the 16th: `#define grow(n) grow((n) + 1)` made grow(1) grow(1) with sixteen `+ 1`s
+  more, a program that computes something else; SDL3's `stbi__err("unsupported", "Unsupported format conversion")` was
+  `stbi__err()`, 134 calls that kpp refuses; and SDL_hidapi_linux.h's `#define udev_new udev_ctx->udev_new` wrote
+  `udev_ctx->` seventeen times. Now the rescan keeps C's rule:
+  - the names of the macros whose replacement it rescans are marked where it finds them and stay, in a later pass too,
+    until the expansion is written;
+  - an inner macro's expansion is rescanned on its own, with its name added, and so is an object-like macro's;
+  - an inner macro's arguments are text of its use's context, where its name is replaced, each rescanned there, as C
+    replaces an argument's macros before it puts the argument in: `MAX(MAX(a, b), c)` in a macro's body replaces both.
+  Test: cppinput `c_macro_naming_itself.c` (grow at a use, in another macro's body, in its own argument at a use and in
+  a body, stbi__err's form, two macros that call each other's function, MAX(MAX(a, b), c) in a body; the previous
+  converter's conversion does not build, "the call of report gives no argument", and its grow(1) is grow with sixteen
+  `+ 1`s more). SDL3's kpp check went from 1,961 errors to 1,827 (664 after the game's unused-name pass, from 798): the
+  134 calls build, and its trial config edits SDL_qsort.c's `#define assert SDL_assert` into a function-like macro,
+  as each of its uses is a call. The config writes SDL_assert as kpp's `assert(condition)`, and C's rescan of the
+  object-like one stops at SDL_assert, a function nothing declares, where the previous rescan came back to assert in
+  its 16th pass. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are byte-identical, and
+  SDL3's takes as long (23.2 and 22.9 s with the previous converter, 23.2 and 22.8 s with this one, interleaved).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
