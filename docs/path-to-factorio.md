@@ -2644,6 +2644,17 @@ rules come as the libraries need them; ogg needed three:
   them no constant before) are C's values, gcc's with the system's headers (in which `__signed__`, which kpp's C import
   does not read yet, was spelled `signed`). SDL3's kpp check went from 1,548 errors to 1,518, none of them these, and
   354 after the game's unused-name pass (from 384).
+- GCC's other spellings of signed, volatile and const in a C header (2026-12-01): Linux's asm-generic/int-ll64.h
+  declares its signed types `typedef __signed__ int __s32;`, and kpp's C import read `__signed__` as a name, so that
+  __s8 ... __s64 were no types and a struct with a member of one had no layout: linux/input.h's input_event, which
+  SDL3's evdev code reads ("the layout of input_event: the member value (`__s32 value`) names '__s32', which is not
+  declared"), and V4L2's v4l2_buffer, whose size VIDIOC_QBUF holds. drm.h's `__volatile__ unsigned int lock;` was the
+  same. A C header's `__signed__`, `__signed`, `__volatile__`, `__volatile`, `__const__` and `__const` are those
+  keywords now. Test: spec `interop/c_gnu_alternate_keywords` (each spelling, in typedefs, a struct's members and an
+  inline function's parameter, with C's sizes and signs; on the previous kpp "'ga_s8' is not declared"). SDL3's kpp
+  check did not show it: a check lays out its structs in code generation, which it does not run while the front end has
+  errors ("no code generated"). The 26 object-like ioctl numbers of SDL3's sources are C's values with the system's
+  headers as they are now, and input_event's size and members C's.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

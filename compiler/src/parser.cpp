@@ -9864,6 +9864,22 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
           continue;
         }
       }
+      // GCC's other spellings of signed, volatile and const are those keywords: Linux's asm-generic/int-ll64.h's `typedef
+      // __signed__ int __s32;`, drm.h's `__volatile__ unsigned int lock;`. Until 2026-12-01 they were names, and Linux's __s8
+      // ... __s64 no types: "the layout of input_event: the member value (`__s32 value`) names '__s32', which is not declared".
+      if (TokenKind(tokens[i].kind) == TokenKind::Identifier)
+      {
+        std::string_view s = spelled(tokens[i]);
+        bool isSigned = s == "__signed__" || s == "__signed", isVolatile = s == "__volatile__" || s == "__volatile";
+        if (isSigned || isVolatile || s == "__const__" || s == "__const")
+        {
+          Token keyword = tokens[i];
+          keyword.kind = uint32_t(TokenKind::Keyword);
+          keyword.id = uint32_t(isSigned ? Kw::signed_ : isVolatile ? Kw::volatile_ : Kw::const_);
+          kept.push_back(keyword);
+          continue;
+        }
+      }
       kept.push_back(tokens[i]);
     }
     tokens = std::move(kept);
