@@ -276,9 +276,60 @@
     }
     return out;
   }
+  // Whether an object-like macro's entry is no tokens, or attributes that lay nothing out (GCC's `__attribute__((...))`,
+  // MSVC's `__declspec(...)`, but for packed, aligned, mode, vector_size and align, which a C library's conversion keeps:
+  // CMacros::layoutAttributes): nothing to the conversion, which drops them.
+  bool attributesOnly(const std::string& entry)
+  {
+    static const std::set<std::string> layoutWords = {"packed", "aligned", "mode", "vector_size", "align"};
+    for (size_t k = 0; k < entry.size();)
+    {
+      if (entry[k] == ' ' || entry[k] == '\t' || entry[k] == '\r' || entry[k] == '\n')
+      {
+        ++k;
+        continue;
+      }
+      size_t e = k;
+      while (e < entry.size() && isIdentChar(entry[e]))
+        ++e;
+      std::string word = entry.substr(k, e - k);
+      k = entry.find_first_not_of(" \t\r\n", e);
+      if ((word != "__attribute__" && word != "__declspec") || k == std::string::npos || entry[k] != '(')
+        return false;
+      int depth = 0;
+      for (; k < entry.size(); ++k)
+        if (entry[k] == '"' || entry[k] == '\'')
+          for (char quote = entry[k++]; k < entry.size() && entry[k] != quote; ++k)
+            k += entry[k] == '\\';
+        else if (entry[k] == '(')
+          ++depth;
+        else if (entry[k] == ')' && --depth == 0)
+          break;
+        else if (isIdentChar(entry[k]))
+        {
+          size_t w = k;
+          while (k + 1 < entry.size() && isIdentChar(entry[k + 1]))
+            ++k;
+          std::string attribute = entry.substr(w, k + 1 - w);
+          if (attribute.size() > 4 && attribute.compare(0, 2, "__") == 0 && attribute.compare(attribute.size() - 2, 2, "__") == 0)
+            attribute = attribute.substr(2, attribute.size() - 4);
+          if (layoutWords.count(attribute))
+            return false;
+        }
+      if (depth != 0)
+        return false;
+      ++k;
+    }
+    return true;
+  }
+
+  // (two macros of attributes that lay nothing out, or of none, are the same to the conversion: SDL's SDL_DECLSPEC,
+  // `__attribute__ ((visibility("default")))` in SDL_begin_code.h and nothing in SDL_internal.h, which defines it
+  // first, wherever a header that uses it is included)
   bool sameMacro(const std::optional<std::string>& a, const std::optional<std::string>& b)
   {
-    return a.has_value() == b.has_value() && (!a || *a == *b || macroTokens(*a) == macroTokens(*b));
+    return a.has_value() == b.has_value() &&
+           (!a || *a == *b || macroTokens(*a) == macroTokens(*b) || (attributesOnly(*a) && attributesOnly(*b)));
   }
 
   // A file's configured text (Preprocessed::configured) with its comments and #error and #warning lines spaces, the

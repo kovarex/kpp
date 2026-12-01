@@ -385,11 +385,26 @@ namespace
       };
       for (const auto& [name, defined] : bodies)
       {
-        if (defined.size() != 1 || (*defined.begin())[0] != ' ')
-          continue;
+        // (a name defined several times, where each definition gives the same words and attributes: SDL's SDL_DECLSPEC,
+        // `__attribute__ ((visibility("default")))` in SDL_begin_code.h and nothing in SDL_internal.h, is nothing)
         std::vector<std::string> found;
         std::string layout;
-        if (!words(defined.begin()->substr(1), found, layout, 0))
+        bool agree = true;
+        for (auto d = defined.begin(); d != defined.end() && agree; ++d)
+        {
+          std::vector<std::string> these;
+          std::string theirs;
+          agree = (*d)[0] == ' ' && words(d->substr(1), these, theirs, 0);
+          if (agree && d == defined.begin())
+          {
+            found = these;
+            layout = theirs;
+          }
+          else if (agree)
+            agree = std::set<std::string>(these.begin(), these.end()) == std::set<std::string>(found.begin(), found.end()) &&
+                    theirs == layout;
+        }
+        if (!agree)
           continue;
         if (found.empty() && !layout.empty())
           out.layoutAttributes[name] = layout;
