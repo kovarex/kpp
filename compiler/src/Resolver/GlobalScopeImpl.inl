@@ -1143,6 +1143,8 @@
     add("nullptr_t", types.nullptrType());
     add("_Bool", types.boolType());
     add("wchar_t", types.wcharType()); // (GlobalScope::setLP64: the target's size)
+    // MMX's __m64: two int32 lanes, as __m128i has four (Codegen/SseBuiltins.cpp's mmx builds its operations)
+    add("__m64", types.vectorType(types.intType(32), 2));
     add("__m128", types.vectorType(types.floatType(32), 4));
     add("__m128d", types.vectorType(types.floatType(64), 2));
     add("__m128i", types.vectorType(types.intType(32), 4));

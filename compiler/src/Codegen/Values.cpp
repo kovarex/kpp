@@ -608,9 +608,13 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     fn += "  " + t2 + " = shufflevector " + toT + " " + t1 + ", " + toT + " undef, <" + std::to_string(to->count) + " x i32> " + mask + "\n";
     return {t2, to};
   }
-  // Vector to vector bitcast (same total size, different element types).
+  // Vector to vector bitcast (same total size, different element types). Another size converts to nothing, as clang has
+  // it ("incompatible type"): an __m64 where an __m128i is wanted was an invalid bitcast, which clang refused in the IR.
   if (fk == TyKind::Vector && tk == TyKind::Vector)
   {
+    if (!from->inner || !to->inner || from->count * from->inner->bits != to->count * to->inner->bits)
+      fail(at, "the vector type " + types.toString(from, &symbols) + " does not convert to " + types.toString(to, &symbols) +
+                 ", a vector of another size");
     fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
     return {r, to};
   }

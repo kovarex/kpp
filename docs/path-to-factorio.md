@@ -2710,6 +2710,18 @@ rules come as the libraries need them; ogg needed three:
   headers' type macros). SDL3's, with its system-macros-linux.txt written again (27 `#define _Xconst const`), changes
   in 8 of its X11 files, and its kpp check went from 1,431 errors to 1,345, none new, and 181 after the unused pass
   (from 267).
+- MMX's __m64 (2026-12-01, 21 of SDL3's kpp check's errors): SDL3's alpha blitters of 16-bit surfaces (SDL_blit_A.c's
+  Blit565to565SurfaceAlphaMMX and Blit555to555SurfaceAlphaMMX) are compiled where the compiler has MMX, as clang
+  has on x86-64 (MSVC's x64 build leaves them out), and its audio resampler stores half an __m128 through an __m64
+  pointer (`_mm_storel_pi((__m64 *)dst, out)`): "'__m64' is not declared", as kpp's C import leaves out a C header's
+  vector typedefs. __m64 is the compiler's own type now, two int32 lanes, and the code generator builds MMX's
+  operations (the set forms, conversions, sums wrapping and saturating, products, bitwise ones, shifts, unpacks,
+  packs, compares, _mm_empty) and SSE's _mm_storel_pi, _mm_storeh_pi, _mm_loadl_pi and _mm_loadh_pi, with no MMX
+  register; a vector given to a vector of another size is an error of its own. Test: spec `interop/mmx_operations`
+  (each prints what the same code built by clang 19 prints, at -O0 and -O2) and
+  `interop/mmx_vector_of_another_size_is_error`. SDL3's conversion is byte-identical, and its kpp check went from
+  1,277 errors (with the trial config's private-names.txt and SDL_INTERNAL) to 1,256, none new, and 92 after the
+  unused pass (from 113).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

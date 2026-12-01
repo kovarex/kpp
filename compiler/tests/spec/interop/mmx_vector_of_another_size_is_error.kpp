@@ -1,0 +1,12 @@
+// spec: an __m64 is no __m128i: a vector converts to a vector of its size alone (__m128 and __m128i are both 128 bits), as clang's "initializing '__m128i' with an expression of incompatible type '__m64'"; the conversion was an invalid bitcast that clang refused in the IR, and every vector printed as an __m128's in messages
+// arch: x86_64 (x86's MMX: intrin.h, which another processor's C headers refuse)
+// error: mmx_vector_of_another_size_is_error.kpp:7: error: the vector type __m64 does not convert to __m128i, a vector of another size
+extern "C" import "intrin.h";
+int main()
+{
+  __m128i wide = _mm_setzero_si64();
+  __m128 same = _mm_castsi128_ps(_mm_setzero_si128());
+  (void)wide;
+  (void)same;
+  return 0;
+}

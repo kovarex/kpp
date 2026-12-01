@@ -1883,7 +1883,14 @@ that vector (2026-11-29: a list of one value was a splat, (x, x, x, x), a silent
 of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More values than lanes are an
 error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
 MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
-element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
+element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error). MMX's `__m64` is the
+compiler's too (2026-12-01, SDL3's alpha blitters, which clang compiles on x86-64): two int32 lanes, as
+`__m128i` has four, a C header's typedef of it left out as the SSE ones are. Its operations are LLVM's
+on the 64 bits as 8, 4, 2 or 1 lanes, and SSE2's shifts, packs and products on the low half of a
+register, as clang 20 builds them: no MMX register is used, `_mm_empty` is emms, and each gives what
+clang 19's mmintrin.h gives (interop/mmx_operations). A vector converts to a vector of its size alone,
+as in clang (interop/mmx_vector_of_another_size_is_error: an `__m64` given to an `__m128i` was an
+invalid bitcast that clang refused in the IR).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time

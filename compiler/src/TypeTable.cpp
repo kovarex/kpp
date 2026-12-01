@@ -1123,7 +1123,15 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       for (size_t i = 0; i < t->args.size(); ++i)
         s += (i ? ", " : "") + toString(t->args[i], symbols, qualified);
       break;
-    case TyKind::Vector: s += "__m128" + std::string(t->inner && t->inner->kind == TyKind::Float && t->inner->bits == 64 ? "d" : t->inner && t->inner->kind == TyKind::Int ? "i" : ""); break;
+    case TyKind::Vector:
+    {
+      // The intrinsics' name of a SIMD type by its bits and lanes: __m64 (MMX's, int32 lanes), __m128, __m128i and
+      // __m128d, and __m256's (until 2026-12-01 every one was an __m128's)
+      uint32_t bits = t->inner ? t->count * t->inner->bits : 0;
+      bool real = t->inner && t->inner->kind == TyKind::Float;
+      s += "__m" + std::to_string(bits) + (real ? (t->inner->bits == 64 ? "d" : "") : bits == 64 ? "" : "i");
+      break;
+    }
     case TyKind::Unknown: s += "<unknown>"; break;
   }
   if (t->isConst && qualifiersAfter)

@@ -135,6 +135,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
 
   if (!name.starts_with("_mm_"))
     return std::nullopt;
+  if (std::optional<Value> v = mmx(name, c))
+    return v;
 
   // Determine the vector type from the name suffix.
   const Ty* v4f = types.vectorType(types.floatType(32), 4);
@@ -1029,6 +1031,256 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return Value{"", types.voidType(), false};
   }
   return std::nullopt; // not an SSE operation the code generator has
+}
+
+auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optional<Value>
+{
+  // MMX's registers are not used: each operation is LLVM's on the 64 bits as 8, 4, 2 or 1 lanes, which the x86 backend
+  // builds with SSE2's instructions on the low half of an XMM register, as clang 20 builds them (LLVM 20 dropped MMX's
+  // type); a shift, a pack and the high half of a product are SSE2's own on that half, for the hardware's results (a
+  // count past the lanes' width, saturation).
+  std::string suffix = name.substr(name.rfind('_') + 1);
+  bool halves = name == "_mm_storel_pi" || name == "_mm_storeh_pi" || name == "_mm_loadl_pi" || name == "_mm_loadh_pi";
+  bool lanesNamed =
+    suffix == "pi8" || suffix == "pu8" || suffix == "pi16" || suffix == "pu16" || suffix == "pi32" || suffix == "si64";
+  if (!lanesNamed && !halves && name != "_mm_empty" && name != "_mm_cvtsi64_si32" && name != "_mm_cvtm64_si64" &&
+      name != "_mm_cvtsi64_m64")
+    return std::nullopt;
+  const Ty* m64 = types.vectorType(types.intType(32), 2); // kpp's __m64 (GlobalScopeImpl's builtin)
+  const Ty* v8i8 = types.vectorType(types.intType(8), 8);
+  const Ty* v4i16 = types.vectorType(types.intType(16), 4);
+  const Ty* v1i64 = types.vectorType(types.intType(64), 1);
+  const Ty* v4f = types.vectorType(types.floatType(32), 4);
+  const Ty* v2f = types.vectorType(types.floatType(32), 2);
+  const Ty* lanes = suffix == "pi8" || suffix == "pu8" ? v8i8 : suffix == "pi16" || suffix == "pu16" ? v4i16
+                  : suffix == "pi32" ? m64 : v1i64;
+  auto ll = [&](const Ty* t) { return llType(t, c); };
+  auto need = [&](size_t n)
+  {
+    if (c->args.size() < n)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // Argument i, an __m64, as the lanes vt (a vector of another size, an __m128's, is clang's error too)
+  auto arg = [&](size_t i, const Ty* vt)
+  {
+    const Ty* given = c->args[i]->ty ? types.unqualified(types.stripRef(c->args[i]->ty)) : nullptr;
+    if (given && given->kind == TyKind::Vector && given->inner && given->count * given->inner->bits != 64)
+      unsupported(c, name + " given " + types.toString(given, &symbols) + ", which is no __m64");
+    return sseArg(c->args[i], vt, c);
+  };
+  auto result = [&](const std::string& r, const Ty* vt) // an __m64: the lanes vt bitcast back
+  {
+    if (vt == m64)
+      return sseResult(r, m64, c);
+    std::string b = newTemp();
+    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(m64) + "\n";
+    return sseResult(b, m64, c);
+  };
+  auto indices = [](uint32_t from, uint32_t n)
+  {
+    std::string mask = "<" + std::to_string(n) + " x i32> <";
+    for (uint32_t i = 0; i < n; ++i)
+      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i);
+    return mask + ">";
+  };
+  // The 64 bits of vt's lanes as the low half of a 128-bit vector of them, `high` the high half, and that low half
+  // again
+  auto wide = [&](const Ty* vt) { return types.vectorType(vt->inner, vt->count * 2); };
+  auto widen = [&](const Ty* vt, const std::string& v, const std::string& high)
+  {
+    std::string r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + v + ", " + ll(vt) + " " + high + ", " + indices(0, vt->count * 2) +
+          "\n";
+    return r;
+  };
+  auto narrow = [&](const Ty* vt, const std::string& v)
+  {
+    std::string r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(wide(vt)) + " " + v + ", " + ll(wide(vt)) + " undef, " + indices(0, vt->count) +
+          "\n";
+    return r;
+  };
+  auto binary = [&](const std::string& op)
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return result(sseBinOp(op, ll(lanes), a, b), lanes);
+  };
+
+  // --- set forms and conversions (the arguments read in their order) ---
+  if (name == "_mm_set_pi8" || name == "_mm_set_pi16" || name == "_mm_set_pi32" || name == "_mm_setr_pi8" ||
+      name == "_mm_setr_pi16" || name == "_mm_setr_pi32")
+  {
+    need(lanes->count);
+    std::vector<std::string> values;
+    for (uint32_t i = 0; i < lanes->count; ++i)
+      values.push_back(sseScalar(c->args[i], lanes->inner, c));
+    bool reversed = name.starts_with("_mm_set_"); // (_mm_set_pi16(e3, e2, e1, e0): the last argument is lane 0)
+    std::string vec = "undef";
+    for (uint32_t i = 0; i < lanes->count; ++i)
+    {
+      std::string next = newTemp();
+      fn += "  " + next + " = insertelement " + ll(lanes) + " " + vec + ", " + ll(lanes->inner) + " " +
+            values[reversed ? lanes->count - 1 - i : i] + ", i32 " + std::to_string(i) + "\n";
+      vec = next;
+    }
+    return result(vec, lanes);
+  }
+  if (name == "_mm_set1_pi8" || name == "_mm_set1_pi16" || name == "_mm_set1_pi32")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], lanes->inner, c), one = newTemp(), all = newTemp();
+    fn += "  " + one + " = insertelement " + ll(lanes) + " undef, " + ll(lanes->inner) + " " + s + ", i32 0\n";
+    std::string everyLane = "<" + std::to_string(lanes->count) + " x i32> zeroinitializer";
+    fn += "  " + all + " = shufflevector " + ll(lanes) + " " + one + ", " + ll(lanes) + " undef, " + everyLane + "\n";
+    return result(all, lanes);
+  }
+  if (name == "_mm_setzero_si64")
+    return sseResult("zeroinitializer", m64, c);
+  if (name == "_mm_cvtsi32_si64")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], types.intType(32), c), r = newTemp();
+    fn += "  " + r + " = insertelement " + ll(m64) + " zeroinitializer, i32 " + s + ", i32 0\n";
+    return sseResult(r, m64, c);
+  }
+  if (name == "_mm_cvtsi64_si32")
+  {
+    need(1);
+    std::string v = arg(0, m64), r = newTemp();
+    fn += "  " + r + " = extractelement " + ll(m64) + " " + v + ", i32 0\n";
+    return Value{r, types.intType(32), false};
+  }
+  if (name == "_mm_cvtm64_si64")
+  {
+    need(1);
+    std::string v = arg(0, m64), r = newTemp();
+    fn += "  " + r + " = bitcast " + ll(m64) + " " + v + " to i64\n";
+    return Value{r, types.intType(64), false};
+  }
+  if (name == "_mm_cvtsi64_m64")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], types.intType(64), c), r = newTemp();
+    fn += "  " + r + " = bitcast i64 " + s + " to " + ll(m64) + "\n";
+    return sseResult(r, m64, c);
+  }
+
+  // --- lane arithmetic, wrapping and saturating, and the bitwise operations ---
+  if (name == "_mm_add_pi8" || name == "_mm_add_pi16" || name == "_mm_add_pi32")
+    return binary("add");
+  if (name == "_mm_sub_pi8" || name == "_mm_sub_pi16" || name == "_mm_sub_pi32")
+    return binary("sub");
+  if (name == "_mm_mullo_pi16")
+    return binary("mul");
+  if (name == "_mm_and_si64")
+    return binary("and");
+  if (name == "_mm_or_si64")
+    return binary("or");
+  if (name == "_mm_xor_si64")
+    return binary("xor");
+  if (name == "_mm_andnot_si64")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), inverted = newTemp();
+    fn += "  " + inverted + " = xor " + ll(lanes) + " " + a + ", <i64 -1>\n";
+    return result(sseBinOp("and", ll(lanes), inverted, b), lanes);
+  }
+  if (name == "_mm_adds_pi8" || name == "_mm_adds_pi16" || name == "_mm_adds_pu8" || name == "_mm_adds_pu16" ||
+      name == "_mm_subs_pi8" || name == "_mm_subs_pi16" || name == "_mm_subs_pu8" || name == "_mm_subs_pu16")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    std::string op = std::string(suffix[1] == 'u' ? "u" : "s") + (name.starts_with("_mm_adds") ? "add" : "sub");
+    std::string intrinsic = "llvm." + op + ".sat.v" + std::to_string(lanes->count) + "i" + std::to_string(lanes->inner->bits);
+    std::string i = sseIntrinsic(intrinsic, ll(lanes), ll(lanes) + ", " + ll(lanes));
+    return result(sseCall(i, ll(lanes), ll(lanes) + " " + a + ", " + ll(lanes) + " " + b), lanes);
+  }
+  if (name == "_mm_mulhi_pi16")
+  {
+    need(2);
+    std::string a = widen(lanes, arg(0, lanes), "zeroinitializer");
+    std::string b = widen(lanes, arg(1, lanes), "zeroinitializer");
+    std::string w = ll(wide(lanes)), i = sseIntrinsic("llvm.x86.sse2.pmulh.w", w, w + ", " + w);
+    return result(narrow(lanes, sseCall(i, w, w + " " + a + ", " + w + " " + b)), lanes);
+  }
+
+  // --- shifts by an int count: past the lanes' width zero, or the sign ---
+  if (name == "_mm_slli_pi16" || name == "_mm_srli_pi16" || name == "_mm_srai_pi16" || name == "_mm_slli_pi32" ||
+      name == "_mm_srli_pi32" || name == "_mm_srai_pi32" || name == "_mm_slli_si64" || name == "_mm_srli_si64")
+  {
+    need(2);
+    std::string kind = name.substr(4, 4) == "slli" ? "pslli" : name.substr(4, 4) == "srli" ? "psrli" : "psrai";
+    std::string w = ll(wide(lanes));
+    std::string i = sseIntrinsic("llvm.x86.sse2." + kind + (lanes == v4i16 ? ".w" : lanes == m64 ? ".d" : ".q"), w, w + ", i32");
+    std::string x = widen(lanes, arg(0, lanes), "zeroinitializer"), count = sseScalar(c->args[1], types.intType(32), c);
+    return result(narrow(lanes, sseCall(i, w, w + " " + x + ", i32 " + count)), lanes);
+  }
+
+  // --- unpacks, packs (the first operand's lanes in the low half) and compares ---
+  if (name == "_mm_unpacklo_pi8" || name == "_mm_unpackhi_pi8" || name == "_mm_unpacklo_pi16" ||
+      name == "_mm_unpackhi_pi16" || name == "_mm_unpacklo_pi32" || name == "_mm_unpackhi_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), r = newTemp();
+    uint32_t n = lanes->count, from = name.starts_with("_mm_unpackhi") ? n / 2 : 0;
+    std::string mask = "<" + std::to_string(n) + " x i32> <";
+    for (uint32_t i = 0; i < n / 2; ++i)
+      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i) + ", i32 " + std::to_string(n + from + i);
+    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", " + mask + ">\n";
+    return result(r, lanes);
+  }
+  if (name == "_mm_packs_pi16" || name == "_mm_packs_pu16" || name == "_mm_packs_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    std::string both = widen(lanes, a, b), w = ll(wide(lanes));
+    const Ty* half = lanes == v4i16 ? v8i8 : v4i16;
+    std::string intrinsic = name == "_mm_packs_pi16"   ? "llvm.x86.sse2.packsswb.128"
+                            : name == "_mm_packs_pu16" ? "llvm.x86.sse2.packuswb.128"
+                                                       : "llvm.x86.sse2.packssdw.128";
+    std::string i = sseIntrinsic(intrinsic, ll(wide(half)), w + ", " + w);
+    return result(narrow(half, sseCall(i, ll(wide(half)), w + " " + both + ", " + w + " " + both)), half);
+  }
+  if (name == "_mm_cmpeq_pi8" || name == "_mm_cmpeq_pi16" || name == "_mm_cmpeq_pi32" || name == "_mm_cmpgt_pi8" ||
+      name == "_mm_cmpgt_pi16" || name == "_mm_cmpgt_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), compared = newTemp(), r = newTemp();
+    std::string predicate = name.starts_with("_mm_cmpeq") ? "eq " : "sgt ";
+    fn += "  " + compared + " = icmp " + predicate + ll(lanes) + " " + a + ", " + b + "\n";
+    fn += "  " + r + " = sext <" + std::to_string(lanes->count) + " x i1> " + compared + " to " + ll(lanes) + "\n";
+    return result(r, lanes);
+  }
+  if (name == "_mm_empty")
+  {
+    // (kpp's code leaves nothing in MMX's registers; a C library's may, as clang 19 builds it: its emms, as clang's)
+    std::string i = sseIntrinsic("llvm.x86.mmx.emms", "void", "");
+    fn += "  call void " + i + "()\n";
+    return Value{"", types.voidType(), false};
+  }
+
+  // --- SSE's halves of an __m128 through an __m64 pointer, two floats unaligned ---
+  if (name == "_mm_storel_pi" || name == "_mm_storeh_pi")
+  {
+    need(2);
+    std::string p = rvalue(c->args[0]).text, v = sseArg(c->args[1], v4f, c), r = newTemp();
+    std::string half = indices(name == "_mm_storel_pi" ? 0 : 2, 2);
+    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + v + ", " + ll(v4f) + " undef, " + half + "\n";
+    fn += "  store " + ll(v2f) + " " + r + ", ptr " + p + ", align 1\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_loadl_pi" || name == "_mm_loadh_pi")
+  {
+    need(2);
+    std::string v = sseArg(c->args[0], v4f, c), p = rvalue(c->args[1]).text, two = newTemp(), r = newTemp();
+    fn += "  " + two + " = load " + ll(v2f) + ", ptr " + p + ", align 1\n";
+    std::string four = widen(v2f, two, "undef");
+    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + v + ", " + ll(v4f) + " " + four + ", " +
+          (name == "_mm_loadl_pi" ? "<4 x i32> <i32 4, i32 5, i32 2, i32 3>" : "<4 x i32> <i32 0, i32 1, i32 4, i32 5>") + "\n";
+    return sseResult(r, v4f, c);
+  }
+  return std::nullopt;
 }
 
 auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
