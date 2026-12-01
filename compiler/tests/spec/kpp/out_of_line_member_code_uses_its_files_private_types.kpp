@@ -1,0 +1,68 @@
+// spec: the code of a member function or static member defined out of line in another file than its class's uses the private types of the file it is written in (design.md 15), as its checking does: a local's type and sizeof, a lambda's local, a template argument, a constant, a static member of a class template reached through a private class, and a static member's initializer, never the class's file's private types of the same names
+// found by thread UE (2026-12-01): code generation looked the names up again from the class's file and took its private types of those names, silently (2 6 24 242 5024 and 324 here instead of 71 18 12 127 5012 and 712, the vector of them an error); with no type of the name there, Unreal's UE_SUPPRESS in GenericPlatformCrashContext gave "a use of the global FLogCategory::CompileTimeVerbosity, whose definition failed"
+template <i32 N>
+struct Level
+{
+  static constexpr i32 value = N;
+};
+
+private struct Box
+{
+  i32 a = 5;
+  i32 b = 6;
+  i32 c = 7;
+};
+
+private struct Crash : Level<7> {};
+
+i32 Context::viaTemplate() const
+{
+  const i32& level = Crash::value; // (the global itself)
+  if (3 <= Crash::value)
+    return level * 10 + 1;
+  return level;
+}
+
+i32 Context::viaLocal() const
+{
+  Box box;
+  return box.a + box.b + box.c;
+}
+
+i32 Context::viaSizeof() const { return i32(sizeof(Box)); }
+
+i32 Context::viaVector() const
+{
+  std::Vector<Box> boxes;
+  boxes.push_back(Box{});
+  boxes.push_back(Box{});
+  boxes[1].b += 10;
+  return i32(boxes.size()) * 100 + boxes[0].b + boxes[1].b;
+}
+
+i32 Context::viaConstant() const
+{
+  constexpr i32 folded = i32(sizeof(Box)) * 10 + Crash::value;
+  return folded;
+}
+
+i32 Context::viaLambda() const
+{
+  auto make = [](i32 extra)
+  {
+    Box box;
+    return box.c * 100 + i32(sizeof(Box)) + extra;
+  };
+  return make(0);
+}
+
+i32 Context::made = Box{}.a * 1000 + i32(sizeof(Box));
+
+int main()
+{
+  Context context;
+  std::println(context.viaTemplate(), " ", context.viaLocal(), " ", context.viaSizeof(), " ", context.viaVector(), " ", context.viaConstant(),
+               " ", Context::made);
+  std::println(context.viaLambda(), " ", context.here());
+  return 0;
+}

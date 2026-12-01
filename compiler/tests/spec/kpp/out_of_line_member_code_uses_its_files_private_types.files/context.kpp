@@ -1,0 +1,30 @@
+// Context, declared here beside private types of the names out_of_line_member_code_uses_its_files_private_types.kpp
+// gives its own: here() sees these, the members defined there that file's.
+private struct Box
+{
+  i32 a = 1;
+  i32 b = 2;
+  i32 c = 3;
+  i64 d = 4;
+};
+
+private struct Crash : Level<2> {};
+
+class Context
+{
+public:
+  i32 viaTemplate() const;
+  i32 viaLocal() const;
+  i32 viaSizeof() const;
+  i32 viaVector() const;
+  i32 viaConstant() const;
+  i32 viaLambda() const;
+
+  i32 here() const
+  {
+    Box box;
+    return Crash::value * 100 + box.a + i32(box.d) + i32(sizeof(Box));
+  }
+
+  static i32 made;
+};

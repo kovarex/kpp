@@ -2694,6 +2694,7 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       out.scope = it->second; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's scope
     else if (l.scope && l.scope->kind == ScopeKind::Class)
       out.scope = l.scope;
+    out.params.writtenIn = d->file; // and its own file's private names, as the walker has them (below)
   }
   for (Decl* p = d; p; p = p->parent)
     if (p != d && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && p->ownScope)
@@ -2703,6 +2704,14 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
       // `int Box::f(const Terminal t) const` outside its class: the class scope, as C++ has it,
       // for the function and everything declared inside it.
       auto* f = static_cast<FunctionDecl*>(p);
+      // And the private names of the file it is written in, not its class's file's, as the walker has them
+      // (LocalStack::writtenIn, design.md 15): what codegen and the interpreter look up again in its body (a local's
+      // type, `sizeof(Box)`, `Crash::value`'s class) is that file's. Until 2026-12-01 it was the class's file's, whose
+      // private class of that name, when it had one, was taken silently (a local of the other Box, 6 instead of 18);
+      // Unreal's UE_SUPPRESS in a .cpp's member function, naming its file's log category: "a use of the global
+      // FLogCategory::CompileTimeVerbosity, whose definition failed".
+      if (f->name.parts.size() > 1 || specializationMembers.count(f))
+        out.params.writtenIn = f->file;
       if (auto it = specializationMembers.find(f); it != specializationMembers.end())
         out.scope = it->second; // `int Flag<true>::f(Inner i)`: the specialisation's scope
       else if (f->name.parts.size() > 1)
