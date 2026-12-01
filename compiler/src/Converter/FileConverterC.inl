@@ -1456,9 +1456,42 @@
         return;
       if (cDriverValueCast(value, target, targetSide))
         return;
-      if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target))
+      if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target) ||
+          cZeroMacroToNullPointer(value, target))
         return;
       cConvertPointer(value, target, targetSide, assigned);
+    }
+    // C: a system header's object-like macro whose body is an integer 0 (X11's `#define None 0L`), given to or compared
+    // with a pointer, where C takes it for a null pointer constant (C11 6.3.2.3), written nullptr: kpp's C import has the
+    // macro as an integer constant, which is no pointer ("an integer 0 is no pointer: write nullptr"). SDL3's X11
+    // toolkit tests `data->ctx == None` of a GC, a pointer; X11's other uses of None, for an XID, an integer, stay.
+    bool cZeroMacroToNullPointer(Expr* value, Type* target)
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(target));
+      if (!preprocessed || !bare || bare->kind != NodeKind::PointerType)
+        return false;
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value || value->kind != NodeKind::NameExpr)
+        return false;
+      auto* name = static_cast<NameExpr*>(value);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
+          name->token >= toks.size())
+        return false;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      auto macro = preprocessed->defined.find(spelled);
+      if (macro == preprocessed->defined.end() || !preprocessed->systemDefined.count(spelled))
+        return false;
+      std::string body; // (0, 0L, (0): zeros and a suffix, in parentheses or not)
+      for (char c : macro->second)
+        if (c != ' ' && c != '\t' && c != '(' && c != ')')
+          body += c;
+      size_t suffix = body.find_first_not_of('0');
+      if (body.empty() || suffix == 0 || (suffix != std::string::npos && body.find_first_not_of("uUlL", suffix) != body.npos))
+        return false;
+      replace(toks[name->token].offset, toks[name->token].length, "nullptr");
+      counts.add("C system macros of an integer 0 given to or compared with a pointer written nullptr (C)");
+      return true;
     }
     // Whether a C expression is a string literal, or a conditional one of whose values is one (`window->title ?
     // window->title : ""`): C types a literal char[N], whose characters the program must not change but may point to
@@ -2545,7 +2578,7 @@
               for (size_t a = 0; a < call->args.size() && a < declared->second->params.size(); ++a)
                 if (declared->second->params[a]->kind == NodeKind::ParamDecl)
                   if (Type* type = cParameterType(static_cast<ParamDecl*>(declared->second->params[a])->type);
-                      !cIntegerToEnumeration(call->args[a], type))
+                      !cIntegerToEnumeration(call->args[a], type) && !cZeroMacroToNullPointer(call->args[a], type))
                     cConvertPointer(call->args[a], type);
             }
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
@@ -2597,7 +2630,11 @@
           if (!b->isKeyword && b->op == uint32_t(P::Assign))
             cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs), {cFirstToken(b->lhs), cLastToken(b->lhs)});
           if (!b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq))
+          {
             cDriverComparison(b->lhs, b->rhs);
+            if (!cZeroMacroToNullPointer(b->rhs, cTypeOf(b->lhs)))
+              cZeroMacroToNullPointer(b->lhs, cTypeOf(b->rhs));
+          }
           break;
         }
         case NodeKind::ConditionalExpr:

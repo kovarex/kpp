@@ -10,22 +10,24 @@
 # `#define _Xconst const`: the converter writes them out where the code names them, as kpp's C import declares nothing
 # of such a name that the converted code could name, systemTypeMacros; each as the import has it) and those that call a
 # function the import declares or are members' paths (glibc's `#define SIGRTMAX (__libc_current_sigrtmax ())`,
-# linux/input.h's `#define input_event_sec time.tv_sec`: systemExpressionMacros, written out too), its function-like
-# macros as kpp's C import reads the header (the converter writes them out where the code calls them, as C expands
-# them, and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
-# there, with _GNU_SOURCE, and ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that
-# the two have otherwise is an error); a C or POSIX header's function-like macros whose names it declares a function of
-# too (`functions NAME ...`: the converter keeps a call of one the function's, C11 7.1.4); the library's own macros
-# that change them, which the header's #if lines test (`depends NAME ...`: each of the library's #defines of the name
-# before the header, and of the names its body uses, makes the -dM of the two differ from the converter's reading, the
-# library's macro and then the header's); the headers the build does not find (`missing <H>`), and those it finds that
-# do not compile alone (`failing <H>`, an #error off their platform). The converter reads no system header itself: what
-# an #if of a system macro answers comes from this file, made where the platform's headers are, and an #include of a
-# missing or failing header, or of one whose `depends` macro the library has made otherwise than the build's flags, is
-# an error, but where the library's files include the header so: each such context has a section of its own after the
-# header's (`with #define NAME BODY` or `with #undef NAME` lines, the library's values it holds for, then the -dM of
-# the header after them), as clang's -E -dD of the library's .c files finds the contexts (SDL3's SDL_internal.h, which
-# each of its files includes first, defines _GNU_SOURCE before any system header, which glibc's features.h reads).
+# linux/input.h's `#define input_event_sec time.tv_sec`: systemExpressionMacros, written out too) or whose body is an
+# integer 0 (X11's `#define None 0L`, which the converter writes nullptr for where the code gives it to a pointer or
+# compares it with one, as C takes it there for a null pointer constant), its function-like macros as kpp's C import
+# reads the header (the converter writes them out where the code calls them, as C expands them, and the converted code
+# compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits) there, with _GNU_SOURCE, and
+# ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that the two have otherwise is an
+# error); a C or POSIX header's function-like macros whose names it declares a function of too (`functions NAME ...`:
+# the converter keeps a call of one the function's, C11 7.1.4); the library's own macros that change them, which the
+# header's #if lines test (`depends NAME ...`: each of the library's #defines of the name before the header, and of the
+# names its body uses, makes the -dM of the two differ from the converter's reading, the library's macro and then the
+# header's); the headers the build does not find (`missing <H>`), and those it finds that do not compile alone
+# (`failing <H>`, an #error off their platform). The converter reads no system header itself: what an #if of a system
+# macro answers comes from this file, made where the platform's headers are, and an #include of a missing or failing
+# header, or of one whose `depends` macro the library has made otherwise than the build's flags, is an error, but where
+# the library's files include the header so: each such context has a section of its own after the header's
+# (`with #define NAME BODY` or `with #undef NAME` lines, the library's values it holds for, then the -dM of the header
+# after them), as clang's -E -dD of the library's .c files finds the contexts (SDL3's SDL_internal.h, which each of its
+# files includes first, defines _GNU_SOURCE before any system header, which glibc's features.h reads).
 #
 #   python system-macros.py NAME PLATFORM --factorio DIR --flags FILE [--arm64] [--clang CLANG] [--config DIR]
 #
@@ -482,6 +484,14 @@ def type_macro(line):
     return bool(words) and m.group(1) not in ("bool", "true", "false") and all(w in type_words for w in words)
 
 
+def zero_macro(line):
+    # an object-like macro whose body is an integer 0 (X11's `#define None 0L`), which the converter writes nullptr for
+    # where the code gives it to a pointer or compares it with one, as C takes it there for a null pointer constant
+    # (FileConverterC.inl's cZeroMacroToNullPointer)
+    m = define.match(line)
+    return bool(m) and not m.group(2) and re.fullmatch(r"[()\s]*0+[uUlL]*[()\s]*", m.group(3) or "") is not None
+
+
 token = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|\.?[0-9][A-Za-z0-9_.]*|->|\S')
 
 
@@ -507,12 +517,12 @@ def expression_macro(line, declared):
 
 
 def kept_of(found, predefined=predefined, declared=frozenset()):
-    # the tested names a file's macros define otherwise than the predefines, the names their bodies use, and the type
-    # and expression macros the code names (type_macro, expression_macro of the functions `declared`)
+    # the tested names a file's macros define otherwise than the predefines, the names their bodies use, and the type,
+    # expression and zero macros the code names (type_macro, expression_macro of the functions `declared`, zero_macro)
     kept = set()
     todo = [n for n in names if n in found and found[n] != predefined.get(n)]
-    todo += [n for n in named - names if n in found and (type_macro(found[n]) or expression_macro(found[n], declared)) and
-             found[n] != predefined.get(n)]
+    todo += [n for n in named - names if n in found and (type_macro(found[n]) or expression_macro(found[n], declared) or
+                                                         zero_macro(found[n])) and found[n] != predefined.get(n)]
     while todo:
         n = todo.pop()
         if n in kept:

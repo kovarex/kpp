@@ -592,13 +592,16 @@
   // (systemFunctionMacros), as kpp's C import reads the header, whose declarations the code compiles against (glibc's
   // fd_set has its member fds_bits there, with _GNU_SOURCE, and __fds_bits in a C build without it), but one whose C or
   // POSIX header declares a function of the name too (`functions`), whose call is the function's (C11 7.1.4: glibc's
-  // isupper). And the C declarations kpp's C import has of the functions the library's code calls (`declare`), which the
-  // conversion types their calls by (FileConverter::cSystemDeclarations: OpenSSL's `SSL_SESSION_free(ptr)` of a void* ptr
-  // gets the cast to the SSL_SESSION* its parameter is, as C converts it), and of the typedefs, enumerations, structs and
-  // unions that the code and those declarations name, which it types the code's names of them and their members by
-  // (cSystemTypes, cSystemEnumerators: glibc's `getrlimit(resource, ...)` of an int resource gets the cast to its
-  // enumeration __rlimit_resource_t, PulseAudio's `spec.format = format` to pa_sample_format_t). The converter reads no
-  // system header itself.
+  // isupper). So are its object-like macros of an integer 0 that the code names, which the conversion writes nullptr for
+  // where the code gives one to a pointer or compares it with one, as C takes it there for a null pointer constant
+  // (X11's None: FileConverter::cZeroMacroToNullPointer). And the C declarations kpp's C import has of the functions
+  // the library's code calls (`declare`), which the conversion types their calls by
+  // (FileConverter::cSystemDeclarations: OpenSSL's `SSL_SESSION_free(ptr)` of a void* ptr gets the cast to the
+  // SSL_SESSION* its parameter is, as C converts it), and of the typedefs, enumerations, structs and unions that the
+  // code and those declarations name, which it types the code's names of them and their members by (cSystemTypes,
+  // cSystemEnumerators: glibc's `getrlimit(resource, ...)` of an int resource gets the cast to its enumeration
+  // __rlimit_resource_t, PulseAudio's `spec.format = format` to pa_sample_format_t). The converter reads no system
+  // header itself.
   struct SystemHeaders
   {
     struct Context

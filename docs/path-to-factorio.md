@@ -3144,6 +3144,21 @@ rules come as the libraries need them; ogg needed three:
   `enum snd_pcm_chmap_position` initialized with 0, now `(snd_pcm_chmap_position)0`, and its code generation's errors
   went from 4 to 3, none new. The other libraries' conversions are unchanged, curl's and sdl-mixer's with their files
   written again too (curl's has 40 struct and union definitions).
+- A C library's system headers' macros of an integer 0 (2026-12-01, 1 of SDL3's 3 code generation errors): SDL3's X11
+  toolkit tests `data->ctx == None` of a GC, a pointer, and X11's X.h has `#define None 0L`, which C takes for a null
+  pointer constant there (C11 6.3.2.3) and kpp's C import has as an integer constant, which is no pointer ("an integer 0
+  is no pointer: write nullptr (design.md 4)"); the nullptr pass (fix-null.py) writes nullptr for a literal 0 only. Now
+  the converter writes nullptr for a system header's object-like macro whose body is an integer 0 (zeros and a suffix,
+  in parentheses or not) where the code gives it to a pointer or compares it with one (an initializer, an assignment, a
+  return value, an argument of the library's functions and of the system's, either side of `==` and `!=`:
+  cZeroMacroToNullPointer), and leaves it where that is an integer (X11's XIDs: `Window window = None;`);
+  system-macros.py lists such a macro where the code names it (zero_macro), as it does the type and expression macros.
+  Test: cppinput case `c_system_zero_macro_as_null_pointer` (on Linux: None given to a pointer, compared with one either
+  way round, returned as one, given to a function's pointer parameter, and given to a Window): the previous converter's
+  output fails kpp's check ("an integer 0 is no pointer: write nullptr"). SDL3's conversion changes in that line, and
+  its code generation's errors went from 3 to 2, none new. The other libraries' conversions are unchanged, curl's,
+  sdl-mixer's and SDL3's with their files written again too (SDL3's lists 43 more macros, `#define Success 0` and
+  `#define CurrentTime 0L` among them, curl's 9).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -3188,14 +3203,14 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 - `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
   (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
   build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls, as
-  kpp's C import reads the headers ("A system header's function-like macros" above), and their macros of type words and
-  qualifiers its code names ("A system header's macros of type words and qualifiers" above), and the declarations of
-  its system functions and types (typedefs, enumerations, structs, unions) that its code names, as kpp's C import has
-  them ("The declarations of the system functions a C library calls", "A C library's system headers' typedefs and
-  enumerations", "A C library's system headers' structs and unions" above). An include of one of its headers is
-  imported, as C includes it: the converter imported the system headers it knew by name only, and removed the other
-  includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h and libgen.h; cppinput
-  c_system_header_macros' endian.h).
+  kpp's C import reads the headers ("A system header's function-like macros" above), their macros of type words and
+  qualifiers, and of an integer 0, that its code names ("A system header's macros of type words and qualifiers", "A C
+  library's system headers' macros of an integer 0" above), and the declarations of its system functions and types
+  (typedefs, enumerations, structs, unions) that its code names, as kpp's C import has them ("The declarations of the
+  system functions a C library calls", "A C library's system headers' typedefs and enumerations", "A C library's system
+  headers' structs and unions" above). An include of one of its headers is imported, as C includes it: the converter
+  imported the system headers it knew by name only, and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA
+  and evdev headers, curl's sys/ioctl.h, stdbool.h and libgen.h; cppinput c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C
