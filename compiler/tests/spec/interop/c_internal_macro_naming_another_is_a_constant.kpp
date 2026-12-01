@@ -1,0 +1,9 @@
+// spec: a C header's macro of a reserved name (`__` first) that names another macro is a constant where that one is, as one of a plain number is (glibc's `#define __BYTE_ORDER __LITTLE_ENDIAN`, and `#define __FLOAT_WORD_ORDER __BYTE_ORDER`), and so is a macro that names it (endian.h's `#define BYTE_ORDER __BYTE_ORDER`): `1234 1234 1234 true`
+// factorio: none; SDL3's conversion (2026-12-01): its X11 framebuffer's `(__BYTE_ORDER == 4321)`, SDL_endian.h's SDL_BYTEORDER and SDL_BIG_ENDIAN written out: until then "'__BYTE_ORDER' is not declared" (2 uses)
+extern "C" import "c_internal_macro_naming_another_is_a_constant.h";
+
+int main()
+{
+  std::println(__KPP_BYTE_ORDER, " ", __KPP_FLOAT_WORD_ORDER, " ", KPP_BYTE_ORDER, " ", __KPP_BYTE_ORDER != __KPP_BIG_ENDIAN);
+  return 0;
+}

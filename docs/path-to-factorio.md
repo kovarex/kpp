@@ -2822,6 +2822,30 @@ rules come as the libraries need them; ogg needed three:
   converter's list of C++'s keywords that C has not), which also gives Xlib's `int new;` (XColormapEvent) and
   libdrm's `void *virtual;` (design.md 5, spec interop/c_names_that_are_cpp_keywords). The library conversions are
   unchanged; SDL3's kpp check went from 1,178 errors to 1,174, none new, and 10 after the unused pass (from 14).
+- System macros that are calls, members' paths or another macro's name (2026-12-01, 6 of SDL3's kpp check's errors):
+  glibc's signal.h `#define SIGRTMIN (__libc_current_sigrtmin ())` and SIGRTMAX, from which SDL3's evdev keyboard code
+  counts the signals it may take (`for (i = SIGRTMIN + 2; i <= SIGRTMAX; ++i)`), linux/input.h's `#define
+  input_event_sec time.tv_sec`, which its evdev code reads as `event->input_event_sec`, and glibc's bits/endian.h
+  `#define __BYTE_ORDER __LITTLE_ENDIAN`, which SDL_endian.h's SDL_BYTEORDER names and its X11 framebuffer code
+  compares. The conversion kept the names, of which kpp's C import declared nothing: "'SIGRTMIN' is not declared",
+  "input_event has no member 'input_event_sec'", "'__BYTE_ORDER' is not declared". Now:
+  - system-macros.py keeps a system header's object-like macro that the library's code names whose body calls a
+    function kpp's C import declares after the header (not a function-like macro: linux/hidraw.h's HIDIOCGRDESCSIZE,
+    `_IOR('H', 0x01, int)`, is a constant of the import; nor a compiler's builtin: glibc's INFINITY, which kpp's clib
+    declares) or is a member's path, but errno, which the conversion writes as kpp's, and C's streams; the functions
+    such a body calls get `declare` lines, and one that the import has otherwise is an error of the script, as for
+    type macros.
+  - the converter writes such a macro out where a file that reaches it names it, after `.` and `->` too, as C expands
+    it (systemExpressionMacros: a call of a function a `declare` line declares, or a member's path), and a header of the
+    library's has the ones of the files whose #include lines reach it, as type macros are. glibc's sa_handler and
+    st_mtime come so too, as the converter's own table of member macros writes them.
+  - kpp's C import makes a constant of a reserved name's macro that names another macro, where that one is a constant
+    (design.md 5, spec interop/c_internal_macro_naming_another_is_a_constant; the import cache's version is 19).
+  Test: cppinput case `c_system_expression_macros/` (SIGRTMIN and SIGRTMAX glibc's calls on Linux, a member's path on
+  both platforms through `.` and `->`; errno and INFINITY stay as they were; the previous converter keeps the names,
+  "'SIGRTMIN' is not declared"). The library conversions are unchanged; SDL3's, with its system-macros-linux.txt
+  written again (SIGRTMAX, sa_handler, st_mtime and two `declare` lines more), changes in those 3 lines, and its kpp
+  check went from 1,174 errors to 1,168, none new, and 4 after the unused pass (from 10).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

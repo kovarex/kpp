@@ -211,6 +211,86 @@ static SystemTypes systemTypeMacros(const Preprocessed& p)
   return out;
 }
 
+// The functions the system headers' `declare` lines declare (SystemHeaders::declarations, `TYPE NAME(...)` each, as
+// system-macros.py writes them: those the library's code and the macros the conversion writes out call), by name.
+static std::set<std::string> systemFunctionNames(const std::vector<std::string>& declarations)
+{
+  std::set<std::string> out;
+  for (const std::string& declaration : declarations)
+  {
+    size_t end = declaration.find('(');
+    while (end != std::string::npos && end > 0 && (declaration[end - 1] == ' ' || declaration[end - 1] == '\t'))
+      --end;
+    size_t begin = end == std::string::npos ? 0 : end;
+    while (begin > 0 && isIdentChar(declaration[begin - 1]))
+      --begin;
+    if (end != std::string::npos && begin < end)
+      out.insert(declaration.substr(begin, end - begin));
+  }
+  return out;
+}
+
+// The system headers' object-like macros a C file reaches whose bodies kpp's C import declares no constant of: a call
+// of a function the import declares (`declared`, systemFunctionNames: glibc's signal.h `#define SIGRTMIN
+// (__libc_current_sigrtmin ())`, from which SDL3's evdev keyboard code counts its signals; not a function-like macro,
+// linux/hidraw.h's `#define HIDIOCGRDESCSIZE _IOR('H', 0x01, int)`, which the import makes a constant of, nor a compiler's
+// builtin, glibc's `#define INFINITY (__builtin_inff ())`, the clib's INFINITY) or a member's path (linux/input.h's
+// `#define input_event_sec time.tv_sec`, which SDL3's evdev code reads as `event->input_event_sec`; glibc's st_mtime and
+// si_pid). Written out where the code names them, after `.` and `->` too, as C expands them there (convertToKpp's
+// objectMacros): the import has no constant of a call, whose value C takes at each use, and a member's path is no name.
+// Not one the conversion spells itself (knownMacros: errno), nor C's streams, which kpp's clib declares on every
+// platform (the UCRT's `#define stdout (__acrt_iob_func(1))`). system-macros.py's expression_macro has the same rule. By
+// name: the body.
+static SystemTypes systemExpressionMacros(const Preprocessed& p, const std::set<std::string>& declared)
+{
+  static const std::set<std::string> streams = {"stdin", "stdout", "stderr"};
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || isFunctionMacroEntry(entry->second) || knownMacros.count(name) || streams.count(name))
+      continue;
+    // the body's tokens, roughly: names, numbers, literals and punctuators (`->` one)
+    const std::string& body = entry->second;
+    std::vector<std::string> tokens;
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      size_t end = i + 1;
+      if (c == ' ' || c == '\t')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '"' || c == '\'')
+      {
+        while (end < body.size() && body[end] != c)
+          end += body[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, body.size());
+      }
+      else if (isIdentChar(c) || (c == '.' && i + 1 < body.size() && isdigit((unsigned char)body[i + 1])))
+        while (end < body.size() && (isIdentChar(body[end]) || (isdigit((unsigned char)c) && body[end] == '.')))
+          ++end;
+      else if (c == '-' && i + 1 < body.size() && body[i + 1] == '>')
+        end = i + 2;
+      tokens.push_back(body.substr(i, end - i));
+      i = end;
+    }
+    auto name_ = [](const std::string& t) { return !t.empty() && (isalpha((unsigned char)t[0]) || t[0] == '_'); };
+    bool expression = false;
+    for (size_t k = 0; k + 1 < tokens.size() && !expression; ++k)
+    {
+      bool call = tokens[k + 1] == "(" && declared.count(tokens[k]);
+      bool member = (tokens[k] == "." || tokens[k] == "->") && k > 0 && name_(tokens[k + 1]) &&
+                    (name_(tokens[k - 1]) || tokens[k - 1] == ")" || tokens[k - 1] == "]");
+      expression = call || member;
+    }
+    if (expression)
+      out[name] = body;
+  }
+  return out;
+}
+
 // A call of a system function-like macro (systemFunctionMacros) as C expands it: the arguments put in for the parameters
 // (their spellings where `#` stringizes or `##` pastes them, else expanded first), `##` pasting, then the result
 // rescanned for the others (not this one, nor one it is inside of).
@@ -975,13 +1055,29 @@ struct SourceConfiguration::Impl
   // conversion: the header is converted once).
   SystemTypes systemTypesOf(size_t i, std::set<std::string>* differing = nullptr) const
   {
+    return withIncluders(i, differing, [&](size_t k) -> const SystemTypes& { return ownSystemTypes(k); });
+  }
+  // And file i's object-like macros that are calls or members' paths (systemExpressionMacros), and a header the ones of
+  // the files whose #include lines reach it, as systemTypesOf has them: the conversion writes them out (convertToKpp).
+  SystemTypes systemExpressionsOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    if (!systemHeaders())
+      return SystemTypes();
+    if (!systemFunctions)
+      systemFunctions = systemFunctionNames(cSystem->declarations);
+    auto of = [&](const Preprocessed& p) { return systemExpressionMacros(p, *systemFunctions); };
+    auto own = [&](size_t k) -> const SystemTypes& { return ownOf(ownExpressions, k, of); };
+    return withIncluders(i, differing, own);
+  }
+  template <class Own> SystemTypes withIncluders(size_t i, std::set<std::string>* differing, Own own) const
+  {
     if (!systemHeaders() || i >= results.size() || !results[i])
       return SystemTypes();
-    SystemTypes out = ownSystemTypes(i), given;
+    SystemTypes out = own(i), given;
     std::set<std::string> otherwise;
     for (size_t k : includers[i])
       if (k != i && results[k])
-        for (const auto& [name, body] : ownSystemTypes(k))
+        for (const auto& [name, body] : own(k))
           if (!out.count(name))
             if (auto [at, added] = given.emplace(name, body); !added && at->second != body)
               otherwise.insert(name);
@@ -993,15 +1089,17 @@ struct SourceConfiguration::Impl
     return out;
   }
   // (file i's own, once: a header such as SDL3's SDL_internal.h has every file of the library as an includer)
-  const SystemTypes& ownSystemTypes(size_t i) const
+  const SystemTypes& ownSystemTypes(size_t i) const { return ownOf(ownTypes, i, systemTypeMacros); }
+  template <class Of> const SystemTypes& ownOf(std::vector<std::optional<SystemTypes>>& cache, size_t i, Of of) const
   {
-    if (ownTypes.size() != results.size())
-      ownTypes.assign(results.size(), std::nullopt);
-    if (!ownTypes[i])
-      ownTypes[i] = systemTypeMacros(*results[i]);
-    return *ownTypes[i];
+    if (cache.size() != results.size())
+      cache.assign(results.size(), std::nullopt);
+    if (!cache[i])
+      cache[i] = of(*results[i]);
+    return *cache[i];
   }
-  mutable std::vector<std::optional<SystemTypes>> ownTypes;
+  mutable std::vector<std::optional<SystemTypes>> ownTypes, ownExpressions;
+  mutable std::optional<std::set<std::string>> systemFunctions; // (systemFunctionNames, once)
   size_t indexOf(const std::filesystem::path& p) const
   {
     auto it = byPath.find(pathKeyOf(p));

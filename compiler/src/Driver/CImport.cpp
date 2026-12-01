@@ -531,9 +531,14 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       body.pop_back();
     if (auto e = expansions.find(name); e != expansions.end())
       body = e->second;
-    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__)
+    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__) or another macro's name
+    // (glibc's bits/endian.h `#define __BYTE_ORDER __LITTLE_ENDIAN`, which endian.h's BYTE_ORDER names, and SDL_endian.h's
+    // SDL_BYTEORDER: until 2026-12-01 none was a constant, "'__BYTE_ORDER' is not declared" in SDL3's X11 code), which is
+    // one where the macro it names is
     bool internal = name.rfind("__", 0) == 0;
-    if (name.empty() || body.empty() || (internal && body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(body)))
+    bool alias = identifier(body) && body != name && candidates.count(body);
+    bool plainNumber = body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(body);
+    if (name.empty() || body.empty() || (internal && !alias && !plainNumber))
       continue;
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
     bool tagNext = false; // `struct` or `union` read in a sizeof's parentheses: its tag is the next name
@@ -1391,7 +1396,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 18\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 19\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

@@ -7,7 +7,9 @@
 # #if lines test, its #define lines use and its code calls (and the names those macros' bodies use), and its object-like
 # macros of type words and qualifiers that the code names (X11's `#define Bool int`, `#define _Xconst const`: the
 # converter writes them out where the code names them, as kpp's C import declares nothing of such a name that the
-# converted code could name, systemTypeMacros; each as the import has it), its function-like macros as kpp's C import
+# converted code could name, systemTypeMacros; each as the import has it) and those that call a function the import
+# declares or are members' paths (glibc's `#define SIGRTMAX (__libc_current_sigrtmax ())`, linux/input.h's `#define
+# input_event_sec time.tv_sec`: systemExpressionMacros, written out too), its function-like macros as kpp's C import
 # reads the header (the converter writes them out where the code calls them, as C expands them,
 # and the converted code compiles against the import's declarations: glibc's __FDS_BITS(set) is ((set)->fds_bits)
 # there, with _GNU_SOURCE, and ((set)->__fds_bits) in a C build without it; an object-like macro their bodies use that
@@ -298,6 +300,91 @@ for p in (predefined, unoptimizedPredefined, importPredefined):
         sys.exit("system-macros.py: clang fails on an empty file: %s" % p)
 
 
+# The function declarations of a file as clang's -ast-print prints them (printed): the `declare` lines below give
+# kpp's C import's, and an object-like macro whose body calls one is written out where the code names it
+# (expression_macro).
+attribute = re.compile(r"\b(?:__attribute__|__declspec)\s*\(")
+storage = re.compile(r"\b(?:extern|static|inline|__inline__|__inline)\b\s*")
+c_words = set("""auto break case char const continue default do double else enum extern float for goto if inline int long
+    register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas
+    _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local asm __asm __asm__ __inline
+    __inline__ __typeof__ __typeof typeof __extension__ __int128 __restrict""".split())
+
+
+def without_attributes(text):
+    # text without its `__attribute__((...))` and `__declspec(...)`
+    out, k = "", 0
+    for m in attribute.finditer(text):
+        if m.start() < k:
+            continue
+        out += text[k:m.start()]
+        depth, j = 0, m.end() - 1
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        k = j + 1
+    return out + text[k:]
+
+
+def printed_functions(printed):
+    # the top-level function declarations of clang's -ast-print, a line each (a definition's first line, before its
+    # `{`): name -> {(prototype, asm label)}. One whose declarator is no `NAME(...)` (a function returning a function
+    # pointer of no typedef's name) is left out, and so its calls are typed as before. A prototype is written as kpp's
+    # C import reads it: without C99's restrict, and a transparent union's typedef (glibc's __SOCKADDR_ARG with
+    # _GNU_SOURCE, its connect's and bind's parameter) its first member's type, which the union passes as.
+    out, unions, lines = {}, {}, printed.split("\n")
+    for k, line in enumerate(lines):
+        if line.startswith("typedef union") and "transparent_union" in line and k + 1 < len(lines):
+            end = next((e for e in range(k + 1, len(lines)) if lines[e].startswith("}")), None)
+            first = re.match(r"^\s*(.*?)\b[A-Za-z_][A-Za-z0-9_]*\s*;$", lines[k + 1])
+            name = re.match(r"^\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;$", lines[end]) if end else None
+            if first and name:
+                unions[name.group(1)] = first.group(1).strip()
+    for line in lines:
+        if not line or line[0] in " \t}#" or line.startswith("typedef "):
+            continue
+        text = " ".join(without_attributes(line).split())
+        for union, member in unions.items():
+            text = re.sub(r"\b%s\b" % union, member, text)
+        text = re.sub(r"\*\s+", "*", re.sub(r"\b(?:restrict|__restrict__|__restrict)\b\s*", "", text))
+        paren = text.find("(")
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_ *]*?[ *])([A-Za-z_][A-Za-z0-9_]*)$", text[:paren].rstrip()) if paren > 0 else None
+        if not m or m.group(2) in c_words or not storage.sub("", m.group(1)).strip():
+            continue
+        depth, j = 0, paren
+        while j < len(text):
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        rest = text[j + 1:].strip()
+        label = re.match(r'(?:asm|__asm__|__asm)\s*\(\s*"([^"]*)"\s*\)\s*', rest)
+        if label:
+            rest = rest[label.end():]
+        if j == len(text) or rest not in (";", "{"):
+            continue
+        prototype = storage.sub("", m.group(1)) + m.group(2) + text[paren:j + 1]
+        out.setdefault(m.group(2), set()).add((prototype, label.group(1) if label else None))
+    return out
+
+
+def printed(text, view, cache={}):
+    # the function declarations of a file of `text` (printed_functions), or why it does not compile
+    if (text, view) not in cache:
+        more = ["-fsyntax-only"] if view == "import" or not cl else ["/Zs"]
+        result = run(text, more + ["-Xclang", "-ast-print"], view)
+        cache[(text, view)] = printed_functions(result.stdout) if result.returncode == 0 else result.stderr.strip()[:500]
+    return cache[(text, view)]
+
+
+def import_functions(spelled):
+    # the functions kpp's C import declares after an #include of the header, by name (none where it does not read it)
+    functions = printed("#include %s\n" % spelled, "import")
+    return set(functions) if isinstance(functions, dict) else set()
+
+
 type_words = {"const", "volatile", "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned"}
 
 
@@ -310,12 +397,37 @@ def type_macro(line):
     return bool(words) and m.group(1) not in ("bool", "true", "false") and all(w in type_words for w in words)
 
 
-def kept_of(found, predefined=predefined):
+token = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|\.?[0-9][A-Za-z0-9_.]*|->|\S')
+
+
+def expression_macro(line, declared):
+    # an object-like macro whose body calls a function that kpp's C import declares after the header (`declared`,
+    # import_functions: glibc's signal.h `#define SIGRTMIN (__libc_current_sigrtmin ())`; not a function-like macro,
+    # linux/hidraw.h's `#define HIDIOCGRDESCSIZE _IOR('H', 0x01, int)`, which the import makes a constant of, nor a
+    # compiler's builtin, glibc's `#define INFINITY (__builtin_inff ())`, which kpp's clib declares) or is a member's path
+    # (linux/input.h's `#define input_event_sec time.tv_sec`), of which the import declares nothing: the converter writes
+    # it out where the code names it (SourceConfiguration.inl's systemExpressionMacros, whose rule this is), but errno,
+    # which it writes as kpp's, and C's streams, which kpp's clib declares
+    m = define.match(line)
+    if not m or m.group(2) or m.group(1) in ("errno", "stdin", "stdout", "stderr"):
+        return False
+    tokens = token.findall(m.group(3) or "")
+    for k in range(len(tokens) - 1):
+        if tokens[k + 1] == "(" and tokens[k] in declared:
+            return True
+        if tokens[k] in (".", "->") and k > 0 and identifier.fullmatch(tokens[k + 1]) and \
+                (identifier.fullmatch(tokens[k - 1]) or tokens[k - 1] in (")", "]")):
+            return True
+    return False
+
+
+def kept_of(found, predefined=predefined, declared=frozenset()):
     # the tested names a file's macros define otherwise than the predefines, the names their bodies use, and the type
-    # macros the code names (type_macro)
+    # and expression macros the code names (type_macro, expression_macro of the functions `declared`)
     kept = set()
     todo = [n for n in names if n in found and found[n] != predefined.get(n)]
-    todo += [n for n in named - names if n in found and type_macro(found[n]) and found[n] != predefined.get(n)]
+    todo += [n for n in named - names if n in found and (type_macro(found[n]) or expression_macro(found[n], declared)) and
+             found[n] != predefined.get(n)]
     while todo:
         n = todo.pop()
         if n in kept:
@@ -354,7 +466,7 @@ def depends(spelled, section, ignored):
     # the header, changes what the converter would have after the #include (the library's #define, then the
     # section's macros) from what the build has (clang's -dM of the two), but for the names it leaves undefined.
     def kept(found):
-        return {n: line for n, line in kept_of(found).items() if n not in ignored}
+        return {n: line for n, line in kept_of(found, declared=import_functions(spelled)).items() if n not in ignored}
 
     out = []
     for name in sorted(set().union(*[tested(p) for p in read_files("#include %s\n" % spelled)]) & own.keys()):
@@ -416,10 +528,10 @@ def as_imported(spelled, section, found, otherwise, context=""):
                 seen.add(u)
             elif u in imported and imported[u] != importPredefined.get(u):
                 out[u] = imported[u]
-    # (a type macro, written out where the code names it, is the import's too: the converted code compiles against its
-    # declarations)
+    # (a type or expression macro, written out where the code names it, is the import's too: the converted code compiles
+    # against its declarations)
     for n, line in section.items():
-        if type_macro(line) and imported.get(n) != line:
+        if (type_macro(line) or expression_macro(line, import_functions(spelled))) and imported.get(n) != line:
             importDifferences.append("%s%s: %s, which the converter writes out, is %s in the build, %s in kpp's C import" % (
                                      spelled, context, n, line, imported.get(n) or "undefined"))
     return out
@@ -436,8 +548,8 @@ for quote, header in sorted(headers, key=lambda h: h[1]):
         failing[spelled] = found
         continue
     # (the names a debug build's -O0 gives otherwise: left undefined, as the conversion is one for every configuration)
-    section, unoptimized = kept_of(found), macros("#include %s\n" % spelled, "debug")
-    unoptimized = kept_of(unoptimized, unoptimizedPredefined) if isinstance(unoptimized, dict) else {}
+    section, unoptimized = kept_of(found, declared=import_functions(spelled)), macros("#include %s\n" % spelled, "debug")
+    unoptimized = kept_of(unoptimized, unoptimizedPredefined, import_functions(spelled)) if isinstance(unoptimized, dict) else {}
     optimization[spelled] = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
     written = as_imported(spelled, {n: line for n, line in section.items() if n not in optimization[spelled]}, found, optimization[spelled])
     sections[spelled] = [written[n] for n in sorted(written)]
@@ -477,7 +589,8 @@ spelled_of = {s[1:-1]: s for s in sections}  # (the converter knows a system hea
 base_sections = {}
 for spelled in sections:
     found = macros("#include %s\n" % spelled)
-    base_sections[spelled] = {n: line for n, line in kept_of(found).items() if n not in optimization[spelled]}
+    base_sections[spelled] = {n: line for n, line in kept_of(found, declared=import_functions(spelled)).items()
+                              if n not in optimization[spelled]}
 context_sections, context_written, context_functions = {}, {}, {}
 
 
@@ -491,7 +604,8 @@ def section_in(spelled, context):
         unoptimizedBefore, unoptimized = macros(first, "debug"), macros(first + "#include %s\n" % spelled, "debug")
         if not all(isinstance(x, dict) for x in (before, after, unoptimizedBefore, unoptimized)):
             sys.exit("system-macros.py: %s does not compile after the library's %s" % (spelled, first.replace("\n", "; ")))
-        section, unoptimized = kept_of(after, before), kept_of(unoptimized, unoptimizedBefore)
+        declared = import_functions(spelled)
+        section, unoptimized = kept_of(after, before, declared), kept_of(unoptimized, unoptimizedBefore, declared)
         otherwise = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
         context_sections[(spelled, context)] = ({n: line for n, line in section.items() if n not in otherwise}, otherwise)
         context_written[(spelled, context)] = as_imported(spelled, context_sections[(spelled, context)][0], after, otherwise,
@@ -580,88 +694,14 @@ variants = {spelled: [(context, section_in(spelled, context)[1], context_written
             for spelled, found_contexts in contexts.items()}
 
 # The C declarations kpp's C import has of the functions the library's code calls, and of those the function-like macros
-# the converter writes out call (`declare PROTOTYPE;`, as clang's -ast-print of the header prints it, without its
-# attributes, storage class, `inline`, body and asm label): the converter types such a call by them where C converts
-# what kpp asks a cast for (a void* argument given to an object pointer parameter, OpenSSL's `SSL_SESSION_free(ptr)` of
-# a void* ptr; a void* result given to an object pointer, X509_get_ext_d2i's; a pointer to const given to a pointer to
-# non-const, EVP_PKEY_get0_RSA's result). The converted code calls the import's function, so one that the build
-# declares otherwise after an #include of the library's (as the library has its `depends` macros there) is an error:
-# glibc's strerror_r is GNU's in the import, with _GNU_SOURCE, `char *strerror_r(...)`, and POSIX's in a C build
-# without it, `int strerror_r(...) asm("__xpg_strerror_r")`, which returns no string.
-attribute = re.compile(r"\b(?:__attribute__|__declspec)\s*\(")
-storage = re.compile(r"\b(?:extern|static|inline|__inline__|__inline)\b\s*")
-c_words = set("""auto break case char const continue default do double else enum extern float for goto if inline int long
-    register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas
-    _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local asm __asm __asm__ __inline
-    __inline__ __typeof__ __typeof typeof __extension__ __int128 __restrict""".split())
-
-
-def without_attributes(text):
-    # text without its `__attribute__((...))` and `__declspec(...)`
-    out, k = "", 0
-    for m in attribute.finditer(text):
-        if m.start() < k:
-            continue
-        out += text[k:m.start()]
-        depth, j = 0, m.end() - 1
-        while j < len(text):
-            depth += {"(": 1, ")": -1}.get(text[j], 0)
-            if depth == 0:
-                break
-            j += 1
-        k = j + 1
-    return out + text[k:]
-
-
-def printed_functions(printed):
-    # the top-level function declarations of clang's -ast-print, a line each (a definition's first line, before its
-    # `{`): name -> {(prototype, asm label)}. One whose declarator is no `NAME(...)` (a function returning a function
-    # pointer of no typedef's name) is left out, and so its calls are typed as before. A prototype is written as kpp's
-    # C import reads it: without C99's restrict, and a transparent union's typedef (glibc's __SOCKADDR_ARG with
-    # _GNU_SOURCE, its connect's and bind's parameter) its first member's type, which the union passes as.
-    out, unions, lines = {}, {}, printed.split("\n")
-    for k, line in enumerate(lines):
-        if line.startswith("typedef union") and "transparent_union" in line and k + 1 < len(lines):
-            end = next((e for e in range(k + 1, len(lines)) if lines[e].startswith("}")), None)
-            first = re.match(r"^\s*(.*?)\b[A-Za-z_][A-Za-z0-9_]*\s*;$", lines[k + 1])
-            name = re.match(r"^\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;$", lines[end]) if end else None
-            if first and name:
-                unions[name.group(1)] = first.group(1).strip()
-    for line in lines:
-        if not line or line[0] in " \t}#" or line.startswith("typedef "):
-            continue
-        text = " ".join(without_attributes(line).split())
-        for union, member in unions.items():
-            text = re.sub(r"\b%s\b" % union, member, text)
-        text = re.sub(r"\*\s+", "*", re.sub(r"\b(?:restrict|__restrict__|__restrict)\b\s*", "", text))
-        paren = text.find("(")
-        m = re.match(r"^([A-Za-z_][A-Za-z0-9_ *]*?[ *])([A-Za-z_][A-Za-z0-9_]*)$", text[:paren].rstrip()) if paren > 0 else None
-        if not m or m.group(2) in c_words or not storage.sub("", m.group(1)).strip():
-            continue
-        depth, j = 0, paren
-        while j < len(text):
-            depth += {"(": 1, ")": -1}.get(text[j], 0)
-            if depth == 0:
-                break
-            j += 1
-        rest = text[j + 1:].strip()
-        label = re.match(r'(?:asm|__asm__|__asm)\s*\(\s*"([^"]*)"\s*\)\s*', rest)
-        if label:
-            rest = rest[label.end():]
-        if j == len(text) or rest not in (";", "{"):
-            continue
-        prototype = storage.sub("", m.group(1)) + m.group(2) + text[paren:j + 1]
-        out.setdefault(m.group(2), set()).add((prototype, label.group(1) if label else None))
-    return out
-
-
-def printed(text, view):
-    # the function declarations of a file of `text` (printed_functions), or why it does not compile
-    more = ["-fsyntax-only"] if view == "import" or not cl else ["/Zs"]
-    result = run(text, more + ["-Xclang", "-ast-print"], view)
-    return printed_functions(result.stdout) if result.returncode == 0 else result.stderr.strip()[:500]
-
-
+# and the expression macros the converter writes out call (`declare PROTOTYPE;`, as clang's -ast-print of the header
+# prints it, without its attributes, storage class, `inline`, body and asm label): the converter types such a call by
+# them where C converts what kpp asks a cast for (a void* argument given to an object pointer parameter, OpenSSL's
+# `SSL_SESSION_free(ptr)` of a void* ptr; a void* result given to an object pointer, X509_get_ext_d2i's; a pointer to
+# const given to a pointer to non-const, EVP_PKEY_get0_RSA's result). The converted code calls the import's function, so
+# one that the build declares otherwise after an #include of the library's (as the library has its `depends` macros
+# there) is an error: glibc's strerror_r is GNU's in the import, with _GNU_SOURCE, `char *strerror_r(...)`, and POSIX's
+# in a C build without it, `int strerror_r(...) asm("__xpg_strerror_r")`, which returns no string.
 # (and the names that the library's own macros it calls write, theirs too: curl's `#define strtooff strtoll`)
 wanted, todo = set(), sorted(n for n in called if not kpp_own(n))
 while todo:
@@ -676,7 +716,7 @@ while todo:
 for spelled in sections:
     for line in sections[spelled] + [line for _, _, kept in variants.get(spelled, []) for line in kept.values()]:
         m = define.match(line)
-        if m and m.group(2):
+        if m and (m.group(2) or expression_macro(line, import_functions(spelled))):
             body = re.sub(r'"(\\.|[^"\\])*"', " ", m.group(3) or "")
             wanted |= {n for n in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body) if not kpp_own(n)}
 declarations = {}  # name -> its prototypes in kpp's C import
@@ -731,8 +771,8 @@ with open(out, "w", newline="\n") as f:
             % (args.name, args.platform + (" arm64" if args.arm64 else "")))
     f.write("// (`python system-macros.py %s %s%s`, clang's -dM of each header alone with the library's flags), for the\n"
             % (args.name, args.platform, " --arm64" if args.arm64 else ""))
-    f.write("// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words\n")
-    f.write("// that the code names. kpp's converter reads it (SystemHeaders).\n")
+    f.write("// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words,\n")
+    f.write("// calls and members' paths that the code names. kpp's converter reads it (SystemHeaders).\n")
     for spelled in sorted(sections, key=lambda s: s[1:-1]):
         f.write("#include %s\n" % spelled)
         if dependencies[spelled]:

@@ -1,0 +1,12 @@
+// c_system_expression_macros's system headers on windows, the UCRT's as Visual Studio's clang-cl finds them, cut to
+// what main.c asks, and stddef.h's sample_sec and sample_usec, which stand for linux/input.h's input_event_sec and
+// input_event_usec (main.c). errno is the UCRT's call here, INFINITY a constant's cast; its signal.h has no SIGRTMIN.
+#include <errno.h>
+#define errno (*_errno())
+#include <math.h>
+#define INFINITY ((float)(_HUGE_ENUF * _HUGE_ENUF))
+#define _HUGE_ENUF 1e+300
+#include <signal.h>
+#include <stddef.h>
+#define sample_sec time.tv_sec
+#define sample_usec time.tv_usec

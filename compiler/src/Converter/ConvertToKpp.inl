@@ -2195,11 +2195,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // include it (SourceConfiguration's systemTypesOf), written out where the parse read their words (blankForParse) and
       // in the expansions of its macros (SDL3's `SDL_X11_SYM(int, XStoreName, (Display *a, Window b, _Xconst char *c),
       // ...)`). Two includers' otherwise is an error: the header is converted once.
+      // C: and those that are calls or members' paths (SourceConfiguration's systemExpressionsOf: glibc's SIGRTMIN,
+      // linux/input.h's input_event_sec), of which kpp's C import declares nothing, written out where the code names them.
       if (in.c && configuration && configuration->impl->systemHeaders())
       {
-        std::set<std::string> differing;
-        for (const auto& [name, body] : configuration->impl->systemTypesOf(configuration->impl->indexOf(in.path), &differing))
+        std::set<std::string> differing, expressionsDiffering;
+        size_t index = configuration->impl->indexOf(in.path);
+        for (const auto& [name, body] : configuration->impl->systemTypesOf(index, &differing))
           fc.objectMacros.emplace(name, body);
+        for (const auto& [name, body] : configuration->impl->systemExpressionsOf(index, &expressionsDiffering))
+          fc.objectMacros.emplace(name, body);
+        differing.insert(expressionsDiffering.begin(), expressionsDiffering.end());
         for (const std::string& name : differing)
         {
           fprintf(stderr, "error: %s: the system macro %s is otherwise in the files that include it\n",

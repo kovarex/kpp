@@ -377,6 +377,14 @@ builds win less unless machine code is cached per function.
   code read `vinfo->class_`. Until 2026-12-01 the keyword ended the member's declaration, and the import could not
   read the struct (spec interop/c_names_that_are_cpp_keywords; SDL3's X11 driver). A function or a variable of such
   a name would link by the new name too: no import has one.
+- A header's macro of a reserved name (`__` first), an implementation's internal, is no constant of the import, but
+  one of a plain number (`__LONG_LONG_MAX__`, `__FLT_MAX__`) and one that names another macro, which is a constant
+  where that one is (glibc's bits/endian.h `#define __BYTE_ORDER __LITTLE_ENDIAN`, whose value endian.h's BYTE_ORDER
+  and SDL_endian.h's SDL_BYTEORDER name). Until 2026-12-01 such a name was none, nor were the macros that name it
+  ("'__BYTE_ORDER' is not declared" in SDL3's X11 code; spec interop/c_internal_macro_naming_another_is_a_constant).
+  A system header's macro that is a call (glibc's `#define SIGRTMIN (__libc_current_sigrtmin ())`, whose value C
+  takes at each use) or a member's path (linux/input.h's `#define input_event_sec time.tv_sec`) is no constant: a
+  converted C library has it written out where its code names it (path-to-factorio.md, "Converting the C libraries").
 - MS C's anonymous member of a named struct type (`MONITORINFO;` inside winuser.h's
   MONITORINFOEXW, whose C++ version derives from it): as a struct's first data member it becomes a
   base at offset 0, as C++ has it, so the layout is C's and its members are the struct's; anywhere
