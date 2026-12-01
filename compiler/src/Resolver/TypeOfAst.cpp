@@ -1523,7 +1523,7 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
   return true;
 }
 
-auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth, ClassDecl* from) -> std::optional<bool>
 {
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
@@ -1599,9 +1599,12 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
   if (chosen)
   {
     // (A trait asks from outside the class, and a class's implicit one from a derived class:
-    // private is out of reach of both, protected of the first.)
+    // private is out of reach of both, protected of the first, unless the class declares the class
+    // whose implicit or defaulted one builds it its friend: Unreal's FArchiveState and FArchive.
+    // Until 2026-12-01 a friend's too, and std::isConstructible of any archive false.)
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
-      return false;
+      if (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope}))
+        return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
   }
@@ -1616,7 +1619,7 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
   // A union's implicit one copies its bytes, so a member that copies any other way deletes it
   // ([class.copy.ctor] 10).
   TraitForm parts = def->keyword == Kw::union_ && !def->isTypedUnion ? TraitForm::Trivially : form;
-  return membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFromSelf(m, move, parts, d); }, false, depth);
+  return membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFromSelf(m, move, parts, d, def); }, false, depth);
 }
 
 auto GlobalScope::Impl::memberwiseBesideConstructors(const ClassDecl* def) -> bool
@@ -1795,7 +1798,7 @@ auto GlobalScope::Impl::destructibleOutside(ClassDecl* def, const Ty* of) -> boo
   return true;
 }
 
-auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth, ClassDecl* from) -> std::optional<bool>
 {
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
@@ -1828,6 +1831,11 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
   FunctionDecl* chosen = move && s.moveAssign ? s.moveAssign : s.copyAssign;
   if (chosen)
   {
+    // (A base's or member's private one is out of reach of the class whose implicit or defaulted one assigns it, which
+    // is then deleted ([class.copy.assign] 7), unless its class declares that class its friend; until 2026-12-01 its
+    // access was never asked, and std::isCopyAssignable of a class holding a member assigned privately true.)
+    if (depth > 0 && chosen->access == Access::Private && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})))
+      return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
   }
@@ -1843,14 +1851,14 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
     return membersAllow(u, def, form,
                         [&](const Ty* m, int d) -> std::optional<bool>
                         {
-                          std::optional<bool> assigned = assignableFromSelf(m, move, form, d);
+                          std::optional<bool> assigned = assignableFromSelf(m, move, form, d, def);
                           if (assigned && *assigned)
                             return true;
-                          std::optional<bool> rebuilt = constructibleFromSelf(m, move, form, d);
+                          std::optional<bool> rebuilt = constructibleFromSelf(m, move, form, d, def);
                           return rebuilt && *rebuilt ? std::optional<bool>(true) : assigned;
                         },
                         false, depth);
-  return membersAllow(u, def, form, [&](const Ty* m, int d) { return assignableFromSelf(m, move, form, d); }, true, depth);
+  return membersAllow(u, def, form, [&](const Ty* m, int d) { return assignableFromSelf(m, move, form, d, def); }, true, depth);
 }
 
 auto GlobalScope::Impl::membersAllow(const Ty* t, ClassDecl* def, TraitForm form, const std::function<std::optional<bool>(const Ty*, int)>& each, bool assignment, int depth) -> std::optional<bool>

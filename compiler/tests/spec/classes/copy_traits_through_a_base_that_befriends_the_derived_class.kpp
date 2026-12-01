@@ -1,0 +1,83 @@
+// spec: a class's implicit or defaulted copy and move constructor and assignment use its bases' and members' own, which may be private to a class that declares it a friend ([class.access] 2): std::isCopyConstructible, std::isMoveConstructible, std::isConstructible and std::isCopyAssignable of it and of a class derived from it are true, a requires clause that asks them holds, and a copy and an assignment run the private ones; a member whose copy assignment is private to a class that is no friend deletes the class's implicit one, std::isCopyAssignable false, as its private copy constructor makes std::isCopyConstructible; `1 10 true true true true true true false false 7 1`; clang and g++ print the same
+// found converting Unreal Engine's Core: FArchiveState's copy constructor is private, its friend FArchive's defaulted one calls it, and `std::isConstructible<FArchiveCountConfigMem, FArchiveCountConfigMem&&>` of an archive derived from FArchive was false, so TTuple<FString, FArchiveCountConfigMem>'s constructor, which requires it, took no (const FString&, FArchiveCountConfigMem) (TMap's TKeyInitializer); a private copy assignment was never asked, isCopyAssignable true
+class State
+{
+public:
+  i32 copies() const { return this.count; }
+
+private:
+  friend class Archive;
+
+  State() = default;
+  State(const State& other) : count(other.count + 1) {}
+
+  State& operator=(const State& other)
+  {
+    this.count = other.count + 10;
+    return this;
+  }
+
+  i32 count = 0;
+};
+
+class Archive : private State
+{
+public:
+  Archive() = default;
+  Archive(const Archive&) = default;
+  Archive& operator=(const Archive&) = default;
+
+  i32 state() const { return this.copies(); }
+};
+
+class Counter : public Archive
+{
+public:
+  i64 num = 0;
+};
+
+class Locked
+{
+public:
+  Locked() = default;
+  i32 open() const { return 3; }
+
+private:
+  Locked(const Locked&) = default;
+  Locked& operator=(const Locked&) = default;
+};
+
+class Outsider
+{
+public:
+  Locked locked;
+};
+
+template <typename K, typename V>
+class Pair
+{
+public:
+  template <typename A, typename B>
+    requires std::isConstructible<K, A&&> && std::isConstructible<V, B&&>
+  Pair(A&& a, B&& b) : key(std::forward<A>(a)), value(std::forward<B>(b))
+  {
+  }
+
+  K key;
+  V value;
+};
+
+int main()
+{
+  Counter first;
+  Counter copied(first);
+  Counter assigned;
+  assigned = first;
+  Pair<i32, Counter> pair(7, Counter());
+  Outsider outsider;
+  std::println(copied.state(), " ", assigned.state(), " ", std::isCopyConstructible<Archive>, " ", std::isMoveConstructible<Counter>, " ",
+               std::isConstructible<Counter, Counter&&>, " ", std::isCopyConstructible<Counter>, " ", std::isCopyAssignable<Archive>, " ",
+               std::isCopyAssignable<Counter>, " ", std::isCopyConstructible<Outsider>, " ", std::isCopyAssignable<Outsider>, " ", pair.key, " ",
+               pair.value.state() + outsider.locked.open() - 3);
+  return 0;
+}

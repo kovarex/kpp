@@ -246,11 +246,13 @@
 
   // isMoveConstructible (move) and isCopyConstructible, in their plain, trivial and nothrow
   // forms: whether T is built from an rvalue (from a const lvalue) of itself by the constructor
-  // C++ chooses, the implicit or defaulted ones by the class's bases and members.
-  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0);
+  // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
+  // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
+  // private one serves where t's class declares it a friend.
+  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
-  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0);
+  std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
 
   // The implicit (or defaulted) special member of a class exists, is trivial or nothrow, when
   // every base and member's does; an assignment also needs no reference or const member, and a
