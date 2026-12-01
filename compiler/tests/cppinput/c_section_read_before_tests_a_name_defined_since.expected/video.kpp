@@ -1,0 +1,2 @@
+/* SDL_kmsdrmvideo.h: plat.h, then device.h. */
+// macro written out at its uses: VIDEO_H

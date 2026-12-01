@@ -976,6 +976,12 @@
       if (!converted)
         return now;
       auto it = converted->conditions.find(at);
+      // (in a forced group, which C skips here as one it read before, its chains are taken as the converter's run took
+      // them, as C read them before, not as the macros here would have them: a header included since may define what
+      // they test, gbm.h's __GBM__ before SDL3's SDL_egl.h is included again. Where C read them before otherwise, the
+      // #include there preprocesses the header as C does there, and finds it.)
+      if (forcedOpen && it != converted->conditions.end())
+        return it->second.taken;
       if (it == converted->conditions.end() || it->second.taken == now)
         return now;
       std::set<std::string> readOtherwise;
