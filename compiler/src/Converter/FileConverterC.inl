@@ -1953,8 +1953,9 @@
         return CArithmetic::Unknown;
       if (t->kind == NodeKind::NamedType)
       {
+        // (an enumeration, or a system header's integer type by its name: stdint.h's uint32_t, which SDL's Uint32 is)
         Decl* d = static_cast<NamedType*>(t)->resolved;
-        return d && d->kind == NodeKind::EnumDecl ? CArithmetic::Integer : CArithmetic::Unknown;
+        return (d && d->kind == NodeKind::EnumDecl) || !exactIntegerName(t).empty() ? CArithmetic::Integer : CArithmetic::Unknown;
       }
       if (t->kind != NodeKind::BuiltinType)
         return CArithmetic::Unknown;
@@ -1993,6 +1994,10 @@
         {
           auto* literal = static_cast<LiteralExpr*>(e);
           if (literal->literalKind == TokenKind::Char)
+            return CArithmetic::Integer;
+          // (stdbool.h's true and false, 1 and 0: SDL3's `SDL_UpdateFullscreenMode(window, false, false)` of an
+          // SDL_FullscreenOp, whose SDL_FULLSCREEN_OP_LEAVE is 0)
+          if (literal->literalKind == TokenKind::Keyword && (literal->keyword == Kw::true_ || literal->keyword == Kw::false_))
             return CArithmetic::Integer;
           if (literal->literalKind != TokenKind::Number || e->token >= toks.size())
             return CArithmetic::Unknown;
@@ -2791,14 +2796,30 @@
     // of type int32 does not convert to the enumeration dupstring without a cast"). Written so, `i = (dupstring)(i + 1)`,
     // the operand's text with the conversion's edits in it (run(): cEnumerationSteps), the type as cSpelling names it or
     // decltype of the operand where it has no name. An operand that is a name or a chain of members of one (`a.b`,
-    // `a->b`), so that writing it twice reads the same object; any other stays an error of kpp's.
+    // `a->b`), so that writing it twice reads the same object; any other stays an error of kpp's. A compound assignment
+    // likewise (SDL3's X11 driver keeps its window's pending operations as bits of an anonymous enumeration,
+    // `data->pending_operation |= X11_PENDING_OP_MOVE;`, `&= ~X11_PENDING_OP_MOVE;`): `x = (T)(x | v)`.
     struct CEnumerationStep
     {
       uint32_t operandBegin, operandEnd, opBegin, opEnd;
       bool postfix, increment;
-      std::string type; // (empty: decltype of the operand)
+      std::string type;     // (empty: decltype of the operand)
+      std::string compound; // a compound assignment's operator (`|`), whose value ends at valueEnd; empty for ++ and --
+      uint32_t valueEnd = 0;
     };
     std::vector<CEnumerationStep> cEnumerationSteps;
+    // The last token of an operand's tokens from first: a name, then `.` or `->` and a name, as many times as there are;
+    // UINT32_MAX where first is no name.
+    uint32_t cMemberChainEnd(uint32_t first) const
+    {
+      if (first >= toks.size() || toks[first].getKind() != TokenKind::Identifier)
+        return UINT32_MAX;
+      uint32_t last = first;
+      while (last + 2 < toks.size() && (toks[last + 1].is(P::Dot) || toks[last + 1].is(P::Arrow)) &&
+             toks[last + 2].getKind() == TokenKind::Identifier)
+        last += 2;
+      return last;
+    }
     void cEnumerationStep(Expr* e)
     {
       while (e && e->kind == NodeKind::ParenExpr)
@@ -2811,29 +2832,31 @@
         cEnumerationStep(static_cast<BinaryExpr*>(e)->rhs);
         return;
       }
-      if (e->kind != NodeKind::UnaryExpr)
-        return;
-      auto* u = static_cast<UnaryExpr*>(e);
-      if (u->isKeyword || (P(u->op) != P::PlusPlus && P(u->op) != P::MinusMinus))
-        return;
       std::function<bool(Expr*)> plain = [&](Expr* x)
       {
         if (x->kind == NodeKind::NameExpr)
           return static_cast<NameExpr*>(x)->name.parts.size() == 1;
         return x->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(x)->member.parts.size() == 1 && plain(static_cast<MemberExpr*>(x)->base);
       };
+      if (e->kind == NodeKind::BinaryExpr)
+      {
+        cEnumerationCompoundAssignment(static_cast<BinaryExpr*>(e), plain);
+        return;
+      }
+      if (e->kind != NodeKind::UnaryExpr)
+        return;
+      auto* u = static_cast<UnaryExpr*>(e);
+      if (u->isKeyword || (P(u->op) != P::PlusPlus && P(u->op) != P::MinusMinus))
+        return;
       if (!plain(u->operand))
         return;
       Type* type = cTypeOf(u->operand);
       EnumDecl* enumeration = cEnumerationOf(type);
       if (!enumeration || enumeration->isClass)
         return;
-      // The operand's tokens: a name, then `.` or `->` and a name, as many times as there are.
-      uint32_t first = u->postfix ? cFirstToken(u->operand) : u->token + 1, last = first;
-      if (first >= toks.size() || toks[first].getKind() != TokenKind::Identifier)
+      uint32_t first = u->postfix ? cFirstToken(u->operand) : u->token + 1, last = cMemberChainEnd(first);
+      if (last == UINT32_MAX)
         return;
-      while (last + 2 < toks.size() && (toks[last + 1].is(P::Dot) || toks[last + 1].is(P::Arrow)) && toks[last + 2].getKind() == TokenKind::Identifier)
-        last += 2;
       uint32_t op = u->postfix ? last + 1 : u->token;
       if (op >= toks.size() || !(toks[op].is(P::PlusPlus) || toks[op].is(P::MinusMinus)) || (!u->postfix && op + 1 != first))
         return;
@@ -2842,6 +2865,31 @@
         spelled.clear();
       cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), bool(u->postfix), P(u->op) == P::PlusPlus, spelled});
       counts.add("C enumerations stepped by ++ or -- written as C reads them (C)");
+    }
+    void cEnumerationCompoundAssignment(BinaryExpr* b, const std::function<bool(Expr*)>& plain)
+    {
+      static const std::map<P, const char*> operators = {
+        {P::PipeAssign, "|"}, {P::AmpAssign, "&"},  {P::CaretAssign, "^"}, {P::PlusAssign, "+"}, {P::MinusAssign, "-"},
+        {P::StarAssign, "*"}, {P::SlashAssign, "/"}, {P::PercentAssign, "%"}, {P::ShlAssign, "<<"}, {P::ShrAssign, ">>"}};
+      auto written = b->isKeyword ? operators.end() : operators.find(P(b->op));
+      if (written == operators.end() || !b->rhs || !plain(b->lhs))
+        return;
+      Type* type = cTypeOf(b->lhs);
+      EnumDecl* enumeration = cEnumerationOf(type);
+      if (!enumeration || enumeration->isClass)
+        return;
+      uint32_t first = cFirstToken(b->lhs), last = cMemberChainEnd(first);
+      if (last == UINT32_MAX)
+        return;
+      uint32_t op = last + 1;
+      if (op >= toks.size() || !toks[op].is(written->first) || cFirstToken(b->rhs) != op + 1)
+        return;
+      std::string spelled = enumeration->name.empty() ? std::string() : cSpelling(cWithoutQualifiers(type));
+      if (spelled.rfind("__anon", 0) == 0)
+        spelled.clear();
+      cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), false, false, spelled,
+                                   written->second, cExpressionEnd(op + 1)});
+      counts.add("C enumerations given a compound assignment written as C reads it (C)");
     }
     void cWalkStmt(Stmt* s, FunctionDecl* function)
     {

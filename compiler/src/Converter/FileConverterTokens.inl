@@ -1659,7 +1659,7 @@
     // An integer type's exact name, when the declarations give it: int32_t for int, uint32_t for
     // unsigned or uint32_t, int64_t for long long, long and unsigned long for C's long (32 bits on
     // Windows, 64 on Linux and FreeBSD), char for char ("" otherwise or when unknown).
-    std::string exactIntegerName(Type* type, int depth = 0)
+    std::string exactIntegerName(Type* type, int depth = 0) const
     {
       while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
         type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner

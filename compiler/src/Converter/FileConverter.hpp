@@ -1116,14 +1116,21 @@
       // By offset; at the same offset the longest first, so that a removal cancels the edits inside it.
       auto byOffset = [](const Edit& a, const Edit& b) { return a.offset != b.offset ? a.offset < b.offset : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
-      // C: an enumeration stepped by ++ or -- (cEnumerationStep), now that the edits inside its operand are known, which
-      // is written twice: `i = (step)(i + 1)`. (Before the local macros: a step in a macro's argument goes with it.)
+      // C: an enumeration stepped by ++ or -- or given a compound assignment (cEnumerationStep), now that the edits inside
+      // its operand are known, which is written twice: `i = (step)(i + 1)`. (Before the local macros: a step in a macro's
+      // argument goes with it.)
       if (!cEnumerationSteps.empty())
       {
         for (const CEnumerationStep& step : cEnumerationSteps)
         {
           std::string operand = applyEdits(edits, step.operandBegin, step.operandEnd, true);
           std::string type = step.type.empty() ? "decltype(" + operand + ")" : step.type;
+          if (!step.compound.empty()) // (`x |= v`: `x = (T)(x | v)`)
+          {
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, "= (" + type + ")(" + operand + " " + step.compound});
+            edits.push_back({step.valueEnd, 0, ")"});
+            continue;
+          }
           std::string assignment = " = (" + type + ")(" + operand + (step.increment ? " + 1)" : " - 1)");
           if (step.postfix)
             edits.push_back({step.opBegin, step.opEnd - step.opBegin, assignment});

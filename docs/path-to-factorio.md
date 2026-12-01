@@ -2908,6 +2908,21 @@ rules come as the libraries need them; ogg needed three:
   converter's output: "a pointer (void*) does not convert to void()* without a cast"). The library conversions are
   unchanged; SDL3's changes in those 16 places and 2 more where a function had an error before, and code
   generation's errors went from 93 to 78 (a goto past an initialization in the gtk tray's function shows now).
+- Integers given to an enumeration (2026-12-01, 14 of SDL3's 78 code generation errors): SDL3's X11 driver keeps its
+  window's pending operations as bits of an anonymous enumeration, `data->pending_operation |= X11_PENDING_OP_MOVE;`,
+  `&= ~X11_PENDING_OP_MOVE;`, which C reads as `x = x | v`, the int converted back to the enumeration as on
+  assignment, and its pen events give a Uint32 to the event's SDL_EventType, `event.pproximity.type = event_type;`.
+  kpp, as C++, asks for the cast ("a value of type int32 does not convert to the enumeration __anon... without a
+  cast"), which the conversion wrote for a value of C's own integer types, not of a typedef of a system header's
+  (stdint.h's uint32_t, which SDL's Uint32 is), nor for stdbool.h's true and false or a compound assignment. A value
+  of a type exactIntegerName names (uint8_t to uint64_t, size_t, through the library's typedefs) and true and false
+  are integers to the C walk now (cArithmeticOf), and a compound assignment to an enumeration in a statement is
+  written as C reads it, `x = (decltype(x))(x | v)`, as a step by ++ or -- is (cEnumerationCompoundAssignment, an
+  operand that is a name or a chain of members of one). Test: cppinput case `c_enumerations_given_integers.c` (the
+  previous converter's output: "a value of type uint32 does not convert to the enumeration EventType without a
+  cast"). The library conversions are unchanged; SDL3's changes in 33 lines, and code generation's errors went from
+  78 to 64 (with `SDL_UpdateFullscreenMode(window, (SDL_FullscreenOp)false, false)`, in a function whose first error
+  was a compound assignment's).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
