@@ -1,0 +1,61 @@
+// spec: a function's or a class template's declarations in a file with `private` names (design.md 15) are one entity's, as in any other file and as C++'s beside `static` helpers: default arguments that declarations add to each other (`add(1)`), a class template's default template argument on its declaration (`Box<>`), a function template declared first and defined later (`twice`), and a class declared first (`Later`); `112 104 7 2 13 8.5 6`
+// until 2026-12-01 a file with private names looked for a declaration's others among those names alone: `add(1)` was "takes at least 2 arguments" and its second declaration "c needs a default argument", `Box<>` "takes 1 template argument, 0 given", and twice "is used, but no definition of it was found"
+private i32 helper() { return 1; }
+
+i32 add(i32 a, i32 b, i32 c = 100);
+i32 add(i32 a, i32 b = 10, i32 c);
+
+i32 add(i32 a, i32 b, i32 c)
+{
+  return a + b + c + helper();
+}
+
+template <typename T = i16>
+struct Box;
+
+template <typename T>
+struct Box
+{
+  T value;
+};
+
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+i32 sum(Pair p)
+{
+  return p.a + p.b;
+}
+
+template <typename T>
+T twice(T x);
+
+template <typename T>
+T twice(T x)
+{
+  return x * T(sum(Pair{1, 2})) + T(helper());
+}
+
+struct Later;
+
+i32 read(Later* later);
+
+struct Later
+{
+  i32 x = 5;
+};
+
+i32 read(Later* later)
+{
+  return later->x + helper();
+}
+
+int main()
+{
+  Later later;
+  std::println(add(1), " ", add(1, 2), " ", add(1, 2, 3), " ", sizeof(Box<>), " ", twice(4), " ", twice(2.5), " ", read(&later));
+  return 0;
+}

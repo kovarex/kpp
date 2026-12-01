@@ -13,6 +13,12 @@
   // and a compile server's build that adds such definitions (step 4).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
   void attachOutOfLine(std::vector<FunctionDecl*>& attached);
+  // The template parameters of an out-of-line member definition that stand for its classes' (`template <typename B> usize
+  // A<B>::f()`'s B; `template <class T> template <class U> void Outer<T>::Inner<U>::f()`'s T and U, but not a member
+  // template's own): the class scope each stands for, whose members hide it in the definition ([temp.local] 7;
+  // lookupUnqualified). noteOutOfLineParams records those of definition d of a member of class scope cls, outermost first.
+  std::unordered_map<const Decl*, Scope*> outOfLineParamClass;
+  void noteOutOfLineParams(const Decl* d, Scope* cls);
 
   // The name a declaration a false `when` dropped declares in its scope (design.md 19), or none.
   uint32_t absentName(const Decl* d);

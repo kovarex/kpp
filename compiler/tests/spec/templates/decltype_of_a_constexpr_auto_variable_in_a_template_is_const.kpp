@@ -1,0 +1,51 @@
+// spec: `decltype(x)` of a namespace's `constexpr auto x` is const in a template instance as anywhere ([dcl.constexpr] 9), so is the element type of a constexpr tuple's (`std::TupleElementType<I, decltype(callbacks)>` is a `void(*const)(...)`), which a partial specialization for `void(*const)(i32, Targs...)` matches; in a function template's and a class template's member's instance, beside a plain function's; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): network_command.cpp's `CallbackArgsHelper<void(*const)(Commands, const CommandCost &, Targs...)>` of `std::tuple_element_t<Tcb, decltype(_callback_tuple)>`, a `static constexpr auto _callback_tuple = std::make_tuple(...)`: in MakeUnpackNetworkCommandCallback<Tcmd, Tcb>'s instances the element type was not const, matched no specialization, and the dispatch table built with them was "no constant"
+using Callback = void(i32 command, i32 tile);
+
+void onBuild(i32, i32) {}
+void onSign(i32, i32, u8) {}
+
+private constexpr auto callbacks = std::makeTuple((Callback*)nullptr, &onBuild, &onSign);
+private constexpr auto count = 3;
+
+template<typename T>
+struct ArgsOf
+{
+  static constexpr i32 value = -1;
+};
+
+template<typename... Targs>
+struct ArgsOf<void(*const)(i32, Targs...)>
+{
+  static constexpr i32 value = i32(sizeof...(Targs));
+};
+
+constexpr i32 plain()
+{
+  return (std::isConst<decltype(callbacks)> ? 10 : 0) + (std::isConst<decltype(count)> ? 1 : 0);
+}
+
+template<usize I>
+constexpr i32 argsOf()
+{
+  using Element = std::TupleElementType<I, decltype(callbacks)>;
+  if constexpr (std::isConst<decltype(callbacks)> && std::isConst<Element>)
+    return ArgsOf<Element>::value;
+  else
+    return -2;
+}
+
+template<typename T>
+struct Reader
+{
+  i32 read() const { return (std::isConst<decltype(callbacks)> ? 10 : 0) + (std::isConst<decltype(count)> ? 1 : 0); }
+};
+
+private constexpr i32 FIRST = argsOf<0>();
+static_assert(FIRST == 1 && argsOf<2>() == 2);
+
+i32 main()
+{
+  std::println(plain(), " ", Reader<i64>().read(), " ", FIRST, " ", argsOf<1>(), " ", argsOf<2>());
+  return 0;
+}

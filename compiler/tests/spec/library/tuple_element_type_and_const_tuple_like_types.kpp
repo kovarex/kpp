@@ -1,0 +1,38 @@
+// spec: std::TupleElementType<I, E> (std::tuple_element_t) is the type of element I of a tuple-like type E, `typename std::TupleElement<I, E>::Type`; a const tuple-like type is one too (std::tuple_size<const T> and std::tuple_element<I, const T>), of as many elements, each const: `std::tupleSize<decltype(table)>` of a `constexpr auto table = std::makeTuple(...)`, a const Pair's and a const Array's; a const struct that is not tuple-like still binds its data members, and a const Tuple binds its elements; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): command_func.h's `std::is_same_v<TileIndex, std::tuple_element_t<0, decltype(args)>>` and network_command.cpp's `std::tuple_element_t<Tcb, decltype(_callback_tuple)>` (7 errors "'tuple_element_t' is not declared"), and its `constexpr size_t _callback_tuple_size = std::tuple_size_v<decltype(_callback_tuple)>` of a `static constexpr auto _callback_tuple = std::make_tuple(...)` ("the constexpr variable _callback_tuple_size is no constant")
+private constexpr auto table = std::makeTuple(1, 2.5, 'c');
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+i32 firstSize() { return i32(sizeof(std::TupleElementType<0, T>)); }
+
+i32 main()
+{
+  static_assert(std::tupleSize<decltype(table)> == 3);
+  static_assert(std::isSame<decltype(table), const std::Tuple<i32, f64, char>>);
+  static_assert(std::isSame<std::TupleElementType<1, decltype(table)>, const f64>);
+  static_assert(std::isSame<std::TupleElementType<0, std::Tuple<i32, f64>>, i32>);
+  static_assert(std::isSame<std::TupleElement<2, const std::Tuple<i32, f64, char>>::Type, const char>);
+  static_assert(std::tupleSize<const std::Pair<i32, u8>> == 2);
+  static_assert(std::isSame<std::TupleElementType<1, const std::Pair<i32, u8>>, const u8>);
+  static_assert(std::tupleSize<const std::Array<i32, 4>> == 4);
+  static_assert(std::isSame<std::TupleElementType<3, const std::Array<i32, 4>>, const i32>);
+  const Point p{3, 4};
+  auto [x, y] = p;
+  const auto [cx, cy] = p;
+  const std::Tuple<i32, i32> t(5, 6);
+  auto [a, b] = t;
+  const auto& [ra, rb] = t;
+  std::Map<i32, i32> m;
+  m[1] = 2;
+  i32 sum = 0;
+  for (const auto& [k, v] : m)
+    sum += k + v;
+  std::println(x + y + cx + cy, " ", a + b + ra + rb, " ", sum, " ", firstSize<decltype(table)>(), " ", std::get<1>(table));
+  return 0;
+}

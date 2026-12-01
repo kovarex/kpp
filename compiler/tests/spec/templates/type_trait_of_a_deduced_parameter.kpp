@@ -1,0 +1,86 @@
+// spec: a type trait of a function template's parameter in its signature (`std::RemoveReference<U>* hint`, `std::RemoveCvRef`, `std::AddPointer`, `std::Decay<Vs>...`, through an alias template such as `Bare<U>`) is a non-deduced context, applied to the argument deduced elsewhere, a pack's elements each: `f(n, &n)` of an i32 lvalue takes `f(U&& u, std::RemoveReference<U>* hint)` with U = i32&, an exact match, over `f(f64, const void*)`; a by-value `std::RemoveReference<U> copy` takes 3 beside `U&& u` given an lvalue; a constructor template alike; `sum(v, c)` of `sum(std::Vector<std::RemoveCvRef<U>>&, U&&)` deduces U from its second argument alone; `bind(&addLength, text)` of `bind(Identity<i32 (*)(i32, std::Decay<Vs>...)> fn, Vs&&... vars)` takes a function of a String given a String lvalue; clang and g++ print the same
+// found while fixing the same in deduction guides' targets (templates/deduction_guide_target_transforms_its_deduced_arguments, 2026-11-30): a trait of a dependent type was the type itself in the template's own typing, so under the deduced arguments `std::RemoveReference<U>*` was an `i32&*`, no parameter, and the parameter deduced U as i32 beside U&&'s i32&: the other overload was taken, silently, on master too (`501 502 402 800` / `501` / `100` for clang's `6 7 6 8` / `6` / `1`); `sum` was "U deduced as int32 from argument 1 and as const int32& from argument 2", and `bind` "a call that did not resolve yet" (Unreal's TDelegate::CreateStatic)
+template <typename U>
+i32 f(U&& u, std::RemoveReference<U>* hint)
+{
+  return i32(u) + (hint ? 1 : 0);
+}
+
+i32 f(f64 d, const void* hint) { return i32(d) * 100 + (hint ? 1 : 0); }
+
+template <typename T>
+using Bare = std::RemoveCvRef<T>;
+
+template <typename U>
+i32 h(U&& u, Bare<U>* hint)
+{
+  return i32(u) + (hint ? 2 : 0);
+}
+
+i32 h(f64 d, const void* hint) { return i32(d) * 100 + (hint ? 2 : 0); }
+
+template <typename U>
+i32 m(U&& u, std::RemoveReference<U> copy)
+{
+  return i32(u) + copy;
+}
+
+i32 m(f64 a, f64 b) { return i32(a + b) * 100; }
+
+struct Box
+{
+  template <typename U>
+  Box(U&& u, std::RemoveReference<U>* hint) : value(i32(u) + (hint ? 1 : 0)) {}
+
+  Box(f64 d, const void* hint) : value(i32(d) * 100 + (hint ? 1 : 0)) {}
+
+  i32 value = 0;
+};
+
+template <typename U>
+std::RemoveReference<U> copyOf(U&& u)
+{
+  return u;
+}
+
+template <typename U>
+i32 kind(U&&, std::AddPointer<U> p)
+{
+  return p ? 1 : 0;
+}
+
+i32 kind(f64, const void*) { return 100; }
+
+template <typename U>
+i32 sum(std::Vector<std::RemoveCvRef<U>>& v, U&& extra)
+{
+  i32 total = i32(extra);
+  for (auto x : v)
+    total += x;
+  return total;
+}
+
+template <typename T>
+using Identity = T;
+
+template <typename... Vs>
+i32 bind(Identity<i32 (*)(i32, std::Decay<Vs>...)> fn, Vs&&... vars)
+{
+  return fn(1, vars...);
+}
+
+i32 addLength(i32 a, std::String s) { return a + i32(s.size()); }
+
+i32 main()
+{
+  i32 n = 5;
+  const i32 c = 4;
+  std::println(f(n, &n), " ", h(n, &n), " ", h(c, &n), " ", m(n, 3));
+  Box b(n, &n);
+  std::println(b.value, " ", i32(std::isConstructible<Box, i32&, i32*>), " ", i32(std::isSame<decltype(copyOf(n)), i32>));
+  std::println(kind(n, &n));
+  std::Vector<i32> v = {1, 2, 3};
+  std::String text = "abc";
+  std::println(sum(v, c), " ", sum(v, n), " ", bind(&addLength, text));
+  return 0;
+}

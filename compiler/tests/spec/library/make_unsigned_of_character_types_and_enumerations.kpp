@@ -1,0 +1,37 @@
+// spec: std::MakeUnsigned (C++'s std::make_unsigned_t, [meta.trans.sign]) of a character type (char, char8_t, char16_t, char32_t, wchar_t) or an enumeration is the unsigned integer type of its size, and of a const or volatile type that type so qualified: `(u32)(std::MakeUnsigned<T>)*text` reads a code unit as a number for each character type
+// found: Unreal Engine's Core, whose UTF-8 conversion reads `(uint32)(UnsignedFromType)*Source` with `using UnsignedFromType = std::make_unsigned_t<FromType>` of wchar_t and char32_t text: "codegen does not support the type ?<wchar_t>::Type of CastExpr" (8 errors of its code generation in the cloud)
+enum class Small : i8
+{
+  A = -1
+};
+
+enum class Wide : i64
+{
+  Far = -2
+};
+
+template<typename T>
+u32 firstUnit(const T* text)
+{
+  using Unsigned = std::MakeUnsigned<T>;
+  return (u32)(Unsigned)*text;
+}
+
+i32 main()
+{
+  std::println(std::isSame<std::MakeUnsigned<char>, u8>, " ", std::isSame<std::MakeUnsigned<char8_t>, u8>, " ",
+               std::isSame<std::MakeUnsigned<char16_t>, u16>, " ", std::isSame<std::MakeUnsigned<char32_t>, u32>, " ",
+               sizeof(std::MakeUnsigned<wchar_t>) == sizeof(wchar_t), " ", std::isUnsigned<std::MakeUnsigned<wchar_t>>);
+  std::println(std::isSame<std::MakeUnsigned<Small>, u8>, " ", std::isSame<std::MakeUnsigned<Wide>, u64>, " ",
+               std::isSame<std::MakeUnsigned<const char32_t>, const u32>, " ",
+               std::isSame<std::MakeUnsigned<volatile i16>, volatile u16>, " ",
+               std::isSame<std::MakeUnsigned<const volatile char>, const volatile u8>, " ",
+               std::isSame<std::MakeUnsigned<i32>, u32>);
+  const char narrow[] = "\xC3\xA9";
+  const char8_t utf8[] = u8"é";
+  const char16_t utf16[] = u"￾";
+  const char32_t utf32[] = U"\U0010FFFF";
+  const wchar_t wide[] = L"é";
+  std::println(firstUnit(narrow), " ", firstUnit(utf8), " ", firstUnit(utf16), " ", firstUnit(utf32), " ", firstUnit(wide));
+  return 0;
+}

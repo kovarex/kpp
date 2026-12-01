@@ -1,0 +1,95 @@
+// spec: isNothrowDefaultConstructible of a class whose default member initializers elide braces ([dcl.init.aggr] 16) decides them as C++ does: `std::Array<u32, 3> values = { 1u, 2u, 3u }` (the braces of the Array's items elided), fewer values than elements (the rest zero), an Array of classes whose constructor is noexcept or not, an aggregate's aggregate members (`Outer outer = { 1, 2, 3 }`, the braces of its Pair elided), a member after an elided one (`{ 1u, 2u, Throwing { 0.5 } }`: the third value is the Throwing's), and an array member of classes from a list; Vector::resize's `if constexpr` on it compiles for each, and the elements it builds hold the initializers' values (kovarex, 2026-11-30: `b.resize(4)` of a class with `std::Array<u32, 3> values = { 1u, 2u, 3u }` was "the condition of an if constexpr is not a constant expression", the trait itself "expression nested too deeply": each member took one value, and two were left over)
+struct Throwing
+{
+  Throwing(f64 v) : v(v) {}
+
+  f64 v;
+};
+struct Quiet
+{
+  Quiet(f64 v) noexcept : v(v) {}
+
+  f64 v;
+};
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+struct Outer
+{
+  Pair p;
+  i32 c = 0;
+};
+struct NumbersThenQuiet
+{
+  u32 xs[2];
+  Quiet q;
+};
+struct NumbersThenThrowing
+{
+  u32 xs[2];
+  Throwing t;
+};
+struct BracedInitializer
+{
+  std::Array<u32, 3> values = { 1u, 2u, 3u };
+};
+struct FewerValues
+{
+  std::Array<u32, 3> values = { 7u };
+};
+struct QuietArray
+{
+  std::Array<Quiet, 2> values = { Quiet { 1.5 }, Quiet { 2.5 } };
+};
+struct ThrowingArray
+{
+  std::Array<Throwing, 2> values = { Throwing { 1.5 }, Throwing { 2.5 } };
+};
+struct NestedElision
+{
+  Outer outer = { 1, 2, 3 };
+  std::Array<Pair, 2> pairs = { 4, 5, 6, 7 };
+};
+struct QuietAfterElision
+{
+  NumbersThenQuiet numbers = { 1u, 2u, Quiet { 0.5 } };
+};
+struct ThrowingAfterElision
+{
+  NumbersThenThrowing numbers = { 1u, 2u, Throwing { 0.5 } };
+};
+struct ArrayOfQuiet
+{
+  Quiet values[2] = { Quiet { 1.5 }, Quiet { 2.5 } };
+};
+template<typename T>
+std::Vector<T> report(const char* name)
+{
+  std::Vector<T> v;
+  v.resize(2);
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>, " ", v.size());
+  return v;
+}
+int main()
+{
+  std::Vector<BracedInitializer> braced = report<BracedInitializer>("BracedInitializer");
+  std::println("  ", braced[1].values[0], " ", braced[1].values[1], " ", braced[1].values[2]);
+  std::Vector<FewerValues> fewer = report<FewerValues>("FewerValues");
+  std::println("  ", fewer[1].values[0], " ", fewer[1].values[1], " ", fewer[1].values[2]);
+  std::Vector<QuietArray> quiet = report<QuietArray>("QuietArray");
+  std::println("  ", quiet[1].values[0].v, " ", quiet[1].values[1].v);
+  std::Vector<ThrowingArray> throwing = report<ThrowingArray>("ThrowingArray");
+  std::println("  ", throwing[1].values[0].v, " ", throwing[1].values[1].v);
+  std::Vector<NestedElision> nested = report<NestedElision>("NestedElision");
+  std::println("  ", nested[1].outer.p.a, " ", nested[1].outer.p.b, " ", nested[1].outer.c, " ", nested[1].pairs[1].a, " ",
+               nested[1].pairs[1].b);
+  std::Vector<QuietAfterElision> quietAfter = report<QuietAfterElision>("QuietAfterElision");
+  std::println("  ", quietAfter[1].numbers.xs[1], " ", quietAfter[1].numbers.q.v);
+  std::Vector<ThrowingAfterElision> throwingAfter = report<ThrowingAfterElision>("ThrowingAfterElision");
+  std::println("  ", throwingAfter[1].numbers.xs[1], " ", throwingAfter[1].numbers.t.v);
+  std::Vector<ArrayOfQuiet> arrayOfQuiet = report<ArrayOfQuiet>("ArrayOfQuiet");
+  std::println("  ", arrayOfQuiet[1].values[0].v, " ", arrayOfQuiet[1].values[1].v);
+  return 0;
+}

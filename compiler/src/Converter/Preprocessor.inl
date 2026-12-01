@@ -298,7 +298,7 @@
     // guiddef.h's reference to an interface id, which C (and so the import and the COM classes,
     // native/generate_com.py) has as a pointer (GDIPlus's IStream::QueryInterface).
     {"REFIID", "const IID*"},
-    // Windows' functions with an A and a W form, as the game's narrow build has them.
+    // Windows' functions with an A and a W form, as the game's narrow build has them (a wide one's: useTheBuildsWindowsNames).
     {"LoadLibrary", "LoadLibraryA"}, {"GetModuleHandle", "GetModuleHandleA"}, {"GetModuleHandleEx", "GetModuleHandleExA"},
     {"MapVirtualKey", "MapVirtualKeyA"}, {"GetModuleFileName", "GetModuleFileNameA"}, {"GetFileAttributes", "GetFileAttributesA"},
     {"GetEnvironmentVariable", "GetEnvironmentVariableA"}, {"WriteConsoleInput", "WriteConsoleInputA"},
@@ -324,6 +324,25 @@
     {"M_LN2", "0.69314718055994530942"}, {"M_LN10", "2.30258509299404568402"}, {"M_E", "2.71828182845904523536"},
     // Tracy profiling macros (stripped)
     {"ZoneScoped", ""}, {"ZoneScopedN", ""}, {"ZoneNamedN", ""}};
+  // knownMacros' Windows functions with an A and a W form: a build that defines UNICODE (Unreal Engine's, kpp
+  // --convert-define UNICODE) has the W one, as windows.h names them there, where the game's narrow build has the A one.
+  // useTheBuildsWindowsNames, at the start of a conversion, writes those W. Until 2026-11-30 the A one in every build:
+  // Unreal's `GetModuleHandle(TEXT("ntdll.dll"))` was GetModuleHandleA of a wide string, "a pointer (const wchar_t*) does
+  // not convert to const char*", and its DISPLAY_DEVICE (DISPLAY_DEVICEW in that build) went to EnumDisplayDevicesA.
+  const char* const windowsFunctionsOfTwoForms[] = {"LoadLibrary", "GetModuleHandle", "GetModuleHandleEx", "MapVirtualKey",
+                                                     "GetModuleFileName", "GetFileAttributes", "GetEnvironmentVariable",
+                                                     "WriteConsoleInput", "GetMonitorInfo", "EnumDisplayDevices", "EnumDisplaySettings",
+                                                     "GetModuleFileNameEx", "GetFileVersionInfoSize", "GetFileVersionInfo", "VerQueryValue"};
+
+  void useTheBuildsWindowsNames()
+  {
+    if (!buildDefines().count("UNICODE"))
+      return;
+    for (const char* name : windowsFunctionsOfTwoForms)
+      if (auto known = knownMacros.find(name); known != knownMacros.end() && !known->second.empty() && known->second.back() == 'A')
+        known->second.back() = 'W'; // (GetModuleFileNameEx's K32GetModuleFileNameExA too)
+  }
+
   // `MACRO(arg)` becomes the text with $1 standing for the argument (`toCStr(x)` is `toStr(x).c_str()`).
   // The game's Log macros become calls of Logging's functions with the use's file and line, as
   // Log.hpp defines them for this configuration: ENABLE_DEBUG_LOG is defined by no file, so
@@ -390,8 +409,43 @@
     // stdlib.h's element count of an array, as its C definition has it (GraphicsInterfaceDX11's
     // `_countof(lvl)` of the feature levels).
     {"_countof", "(sizeof($1) / sizeof(($1)[0]))"},
+    // clang's, GCC's and MSVC's builtin of std::bit_cast, which takes the type as its first argument (Unreal's BitCast):
+    // the library's bitCast. It was undeclared.
+    {"__builtin_bit_cast", "std::bitCast<$1>($2)"},
     // d3d11.h's inline function, which it has only for C++ (the import's C has none).
     {"D3D11CalcSubresource", "((UINT)($1) + (UINT)($2) * (UINT)($3))"}};
+
+  // sys/select.h's fd_set macros off Windows (--convert-platform linux, freebsd), where a set is an array of bits, as
+  // glibc's bits/select.h and FreeBSD's sys/select.h write them (`__FDS_BITS(s)[__FD_ELT(d)] |= __FD_MASK(d)`, by
+  // __fd_mask, which both declare; FD_ZERO a set of none): the tables above have Windows', a count and an array of
+  // sockets (winsock2.h's, `kppFdSet((SOCKET)(fd), set)`), which OpenTTD's POSIX network code took on Linux (24 errors:
+  // its SOCKET is Windows' alone, and Linux's fd_set has no fd_count).
+  const std::map<std::string, std::string> posixArgumentMacros = {
+    {"FD_ZERO", "(*(fd_set*)($1) = fd_set{})"},
+    {"FD_SET", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] |= (__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask)))))"},
+    {"FD_CLR", "((void)(((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] &= ~((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))))"},
+    {"FD_ISSET",
+     "((((__fd_mask*)($2))[($1) / (8 * (i32)sizeof(__fd_mask))] & ((__fd_mask)1 << (($1) % (8 * (i32)sizeof(__fd_mask))))) != 0)"}};
+
+  // The argument macro of this name for the platform converted for (convertPlatform), or null: off Windows
+  // posixArgumentMacros' before the tables' own.
+  const std::string* argumentMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows")
+      if (auto p = posixArgumentMacros.find(name); p != posixArgumentMacros.end())
+        return &p->second;
+    auto a = argumentMacros.find(name);
+    return a == argumentMacros.end() ? nullptr : &a->second;
+  }
+
+  // A known function-like macro's replacement for that platform, or null (off Windows FD_ZERO is posixArgumentMacros').
+  const std::string* knownFunctionMacroFor(const std::string& name)
+  {
+    if (convertPlatform != "windows" && posixArgumentMacros.count(name))
+      return nullptr;
+    auto k = knownFunctionMacros.find(name);
+    return k == knownFunctionMacros.end() ? nullptr : &k->second;
+  }
 
   // Header macros the conversion defines its own way, wherever a header defines them. UnitTest++'s
   // CHECK_INTERNAL, which every check macro (CHECK, CHECK_EQUAL, ...) expands to, wrote a try and three
@@ -571,7 +625,7 @@
     {"exchange", "std::exchange"}, {"hash", "std::Hash"}, {"less", "std::Less"}, {"equal_to", "std::EqualTo"}, {"bind", "std::bind"}, {"ref", "std::ref"},
     {"cref", "std::cref"}, {"reference_wrapper", "std::ReferenceWrapper"}, {"is_const_v", "std::isConst"}, {"is_reference_v", "std::isReference"},
     {"numeric_limits", "std::Limits"}, {"strtoll", "::strtoll"}, {"strtoull", "::strtoull"}, {"strtod", "::strtod"}, {"strtof", "::strtof"},
-    {"ostream", "std::OutStream"}, {"istream", "std::InStream"}, {"stringstream", "std::StringStream"}, {"ostringstream", "std::StringStream"},
+    {"ostream", "std::OutStream"}, {"istream", "std::InStream"}, {"stringstream", "std::StringStream"}, {"ostringstream", "std::StringStream"}, {"istringstream", "std::StringStream"},
     {"nullopt", "std::nullopt"}, {"count", "std::count"}, {"distance", "std::distance"}, {"max_element", "std::maxElement"}, {"min_element", "std::minElement"},
     {"nextafter", "std::nextafter"}, {"rbegin", "std::rbegin"}, {"rend", "std::rend"}, {"unique", "std::unique"}, {"is_class_v", "std::isClass"},
     {"is_convertible_v", "std::isConvertible"}, {"is_null_pointer_v", "std::isNullPointer"}, {"back_inserter", "std::backInserter"},
@@ -599,6 +653,8 @@
     {"gmtime", "::gmtime"}, {"strftime", "::strftime"},
     // string conversion → global
     {"stoi", "std::stoi"}, {"stod", "std::stod"}, {"stoul", "std::stoul"}, {"stoull", "std::stoull"}, {"stof", "std::stof"}, {"stoll", "std::stoll"},
+    {"from_chars", "std::fromChars"}, {"from_chars_result", "std::FromCharsResult"},
+    {"allocator", "std::Allocator"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
     {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"},
     {"to_wstring", "std::toWString"}, {"getline", "std::getline"},
     // algorithms → global (camelCase)
@@ -651,28 +707,36 @@
     {"alignment_of_v", "std::alignmentOf"},
     {"add_const_t", "std::AddConst"}, {"add_lvalue_reference_t", "std::AddLvalueReference"},
     {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"},
+    {"is_enum", "std::IsEnum"}, {"is_convertible", "std::IsConvertible"}, {"negation", "std::Negation"},
     {"make_unsigned_t", "std::MakeUnsigned"}, {"conditional", "std::Conditional"},
     {"enable_if", "std::EnableIf"}, {"void_t", "std::VoidT"},
     {"bool_constant", "std::BoolConstant"}, {"integral_constant", "std::IntegralConstant"},
     {"enable_shared_from_this", "std::EnableSharedFromThis"}, {"bad_weak_ptr", "std::BadWeakPtr"},
     {"bad_optional_access", "std::BadOptionalAccess"}, {"bad_function_call", "std::BadFunctionCall"},
     // variant helpers
-    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"},
+    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"}, {"monostate", "std::Monostate"},
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
-    {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"},
+    {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
     {"piecewise_construct", "std::piecewiseConstruct"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},
     {"forward_iterator_tag", "std::ForwardIteratorTag"},
     {"bidirectional_iterator_tag", "std::BidirectionalIteratorTag"},
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
+    {"output_iterator_tag", "std::OutputIteratorTag"},
+    {"default_sentinel_t", "std::DefaultSentinel"}, {"default_sentinel", "std::defaultSentinel"},
+    // heaps, arrays, sequences
+    {"make_heap", "std::makeHeap"}, {"push_heap", "std::pushHeap"}, {"pop_heap", "std::popHeap"}, {"sort_heap", "std::sortHeap"},
+    {"is_heap", "std::isHeap"}, {"is_heap_until", "std::isHeapUntil"}, {"to_array", "std::toArray"}, {"erase", "std::erase"},
+    {"not_equal_to", "std::NotEqualTo"}, {"integer_sequence", "std::IntegerSequence"}, {"make_integer_sequence", "std::MakeIntegerSequence"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
     {"mem_fn", "std::memFn"}, {"move_iterator", "std::MoveIterator"},
     {"inserter", "std::inserter"}, {"back_inserter", "std::backInserter"},
+    {"insert_iterator", "std::InsertIterator"}, {"back_insert_iterator", "std::BackInsertIterator"},
     {"make_exception_ptr", "std::makeExceptionPtr"}, {"exception_ptr", "std::ExceptionPtr"}, {"rethrow_exception", "std::rethrowException"},
     {"set_terminate", "std::setTerminate"},
     {"make_unique_for_overwrite", "std::makeUniqueForOverwrite"},
@@ -688,6 +752,8 @@
     {"uniform_int_distribution", "std::UniformIntDistribution"},
     // concepts
     {"convertible_to", "std::ConvertibleTo"}, {"equality_comparable", "std::EqualityComparable"},
+    {"same_as", "std::SameAs"}, {"derived_from", "std::DerivedFrom"}, {"integral", "std::Integral"},
+    {"signed_integral", "std::SignedIntegral"}, {"unsigned_integral", "std::UnsignedIntegral"}, {"floating_point", "std::FloatingPoint"},
     // misc C++
     {"sig_atomic_t", "::sig_atomic_t"}, {"isupper", "::isupper"},
     {"ratio", "std::Ratio"}, {"nano", "std::Nano"}, {"micro", "std::Micro"}, {"milli", "std::Milli"}, {"centi", "std::Centi"}, {"deci", "std::Deci"}, {"kilo", "std::Kilo"}, {"mega", "std::Mega"},
@@ -711,5 +777,13 @@
     {"atomic_thread_fence", "std::atomicThreadFence"}, {"atomic_int", "std::Atomic<i32>"}, {"atomic_uint", "std::Atomic<u32>"},
     {"is_constant_evaluated", "std::isConstantEvaluated"}, {"common_type_t", "std::CommonType"},
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
-    {"is_aggregate_v", "std::isAggregate"}};
+    {"is_aggregate_v", "std::isAggregate"},
+    // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)
+    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"},
+    // <bit>, <numeric> and <iterator> functions the library has (OpenTTD, 2026-12-01: `std::byteswap(x)` and
+    // `std::bit_cast<SQFloat>(arg1)` lost their `std::`, "'byteswap' is not declared; did you mean std::byteswap?")
+    {"bit_cast", "std::bitCast"}, {"byteswap", "std::byteswap"}, {"rotl", "std::rotl"}, {"popcount", "std::popcount"},
+    {"countl_zero", "std::countlZero"}, {"countl_one", "std::countlOne"}, {"countr_zero", "std::countrZero"}, {"countr_one", "std::countrOne"},
+    {"bit_width", "std::bitWidth"}, {"bit_ceil", "std::bitCeil"}, {"bit_floor", "std::bitFloor"}, {"has_single_bit", "std::hasSingleBit"},
+    {"iota", "std::iota"}, {"reduce", "std::reduce"}, {"cbegin", "std::cbegin"}, {"cend", "std::cend"}};
 

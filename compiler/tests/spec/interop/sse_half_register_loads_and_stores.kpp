@@ -1,0 +1,39 @@
+// spec: MMX's __m64 is a type (clang's one int64, 8 bytes aligned to 8) for SSE's loads and stores of half a register through it: _mm_loadh_pi and _mm_loadl_pi put the two floats at an __m64 pointer in the high or the low half of a register, the other half kept, and _mm_storeh_pi and _mm_storel_pi store that half, at any address of a float (unaligned, as clang's packed struct reads them); an __m64 is its own type in a template's instances, and converts to and from a 64-bit integer by its bits (_mm_cvtsi64_m64, _mm_cvtm64_si64); the expected output is clang's for the same program in C++
+// found converting Unreal Engine's Core: UnrealMathSSE.h's VectorLoadTwoPairsFloat (`_mm_loadh_pi(Ret, (__m64 const*)(Ptr2))`) and VectorStoreFloat3 (`_mm_storel_pi((__m64*)(Ptr), Tmp)`), "'__m64' is not declared" (the import leaves out clang's vector typedefs; the code generator built neither operation)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+template<typename T>
+i32 bytes(T value)
+{
+  (void)value;
+  return i32(sizeof(T));
+}
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+int main()
+{
+  f32 a[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+  f32 b[3] = {7.0f, 8.0f, 9.0f};
+  __m128 v = _mm_loadu_ps(a);
+  print(_mm_loadh_pi(v, (__m64 const*)(b + 1)));
+  print(_mm_loadl_pi(v, (const __m64*)b));
+  f32 pair[3] = {};
+  _mm_storel_pi((__m64*)(pair + 1), v);
+  std::println(pair[0], " ", pair[1], " ", pair[2]);
+  _mm_storeh_pi((__m64*)(pair), v);
+  std::println(pair[0], " ", pair[1], " ", pair[2]);
+
+  std::println(sizeof(__m64), " ", alignof(__m64));
+  __m64 bits = _mm_cvtsi64_m64(i64(0x0102030405060708));
+  __m128i wide = {};
+  std::println(bytes(bits), " ", bytes(wide));
+  std::println(std::hex(u64(_mm_cvtm64_si64(bits))), " ", i64((__m64)i64(-5)), " ", std::hex(u64((__m64)u64(0x8000000000000001))));
+  return 0;
+}

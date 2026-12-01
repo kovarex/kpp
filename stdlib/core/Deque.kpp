@@ -661,7 +661,7 @@ private:
 
   void freeBlock(ContainerSize block)
   {
-    free(this.map[block]);
+    freeArray(this.map[block]);
     this.map[block] = nullptr;
   }
 
@@ -691,10 +691,10 @@ private:
         if ((i64)i >= first && (i64)i <= last)
           newMap[(i64)i - first + offset] = this.map[i];
         else
-          free(this.map[i]); // unused: no element lives there
+          freeArray(this.map[i]); // unused: no element lives there
       }
     if (this.map)
-      free(this.map);
+      freeArray(this.map);
     this.map = newMap;
     this.mapLength = newLength;
     this.start = ContainerSize((i64)this.start + ((i64)offset - first) * Deque::blockSize());
@@ -705,9 +705,9 @@ private:
     this.clear();
     for (ContainerSize i = 0; i < this.mapLength; ++i)
       if (this.map[i])
-        free(this.map[i]);
+        freeArray(this.map[i]);
     if (this.map)
-      free(this.map);
+      freeArray(this.map);
     this.map = nullptr;
     this.mapLength = 0;
     this.start = 0;

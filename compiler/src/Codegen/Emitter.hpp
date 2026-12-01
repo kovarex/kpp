@@ -224,6 +224,12 @@ namespace codegen
     // Template arguments in effect: of the instantiation being emitted, or temporarily of a class
     // whose constructors/fields are being inspected.
     const TemplateArgs* currentArgs = nullptr;
+    // How many times retypeForElement retyped a whole function: a pack expansion or a `for constexpr`, which retype a
+    // statement path, retype the whole function back when another retype did meanwhile (an expansion in a lambda in
+    // their pattern or body), and a lambda emitted in the middle of an element types the function for that element again
+    // (emitLambda). Not part of the function's state, which a lambda's call operator emitted in the middle saves and sets
+    // anew.
+    uint64_t wholeRetypes = 0;
     // The last scalar assignment emitted and the place it stored to: an assignment used as an
     // lvalue (`int& r = (a[i++] = v);`) is that place, its left operand not evaluated again.
     const BinaryExpr* assignedAt = nullptr;
@@ -235,6 +241,10 @@ namespace codegen
     // the compiler's and the name of it passed to the calls (one each per such loop).
     std::deque<VariableDecl> rangeVariables;
     std::deque<NameExpr> rangeNames;
+    // The range-for whose `__begin != __end` is emitted as that expression now (iteratorLoop), and its end's type: no
+    // operator for it is the program's error, which missingOperator says.
+    RangeForStmt* comparedIterators = nullptr;
+    const Ty* comparedEnd = nullptr;
     // The objects a defaulted comparison compares by their own operators (`a.dir < b.dir` for a
     // member with no <=>): a variable of the compiler's for each, names of them, the comparison.
     std::deque<VariableDecl> comparedVariables;

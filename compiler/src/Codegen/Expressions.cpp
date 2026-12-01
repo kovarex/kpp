@@ -490,8 +490,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       auto* n = static_cast<NameExpr*>(e);
       Decl* d = n->resolved;
       if (!d)
+      {
+        GlobalScope::clearConstantReason();
         if (std::optional<int64_t> c = evalConst(e)) // a builtin trait used as a value
           return {e->ty && e->ty->kind == TyKind::Bool ? std::string(*c ? "true" : "false") : std::to_string(*c), e->ty};
+        // One the compiler could not evaluate (`std::isSame<P, const Owner&>` with P a member of a class its arguments do not
+        // decide, its template having specializations): an error. Until 2026-11-30 lvalue's temporary for it asked for its
+        // value here again, endlessly: "expression nested too deeply".
+        if (!n->name.parts.empty() && n->name.last().hasTemplateArgs && e->ty && e->ty->kind == TyKind::Bool)
+        {
+          std::string why = GlobalScope::constantReason();
+          fail(e, "the trait " + sym(n->name.last().symbol) + " is no constant the compiler could evaluate" + (why.empty() ? std::string() : ": " + why));
+        }
+      }
       if (d && d->kind == NodeKind::EnumeratorDecl)
         return {std::to_string(enumeratorNamed(static_cast<EnumeratorDecl*>(d), e)), e->ty};
       if (d && d->kind == NodeKind::TemplateParamDecl)
@@ -904,11 +915,16 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           unsupported(e, "typeid of an unknown type (operand: " + std::string(t->operand ? nodeKindName(t->operand->kind) : "none") + ", " +
                              (staticTy ? types.toString(staticTy, &symbols) : std::string("no type")) + ")");
         namePtr = cStringConstant(types.toString(types.unqualified(staticTy), &symbols));
+        // (a type's name does not tell it from another's of the name: a class's descriptor does, a constant of its own any
+        // other type's, `a::Foo*` beside `b::Foo*`, `a::Mode` beside `b::Mode`; until 2026-12-01 such a type had none and
+        // TypeInfo compared the names, the short ones, equal: classes/typeid_tells_types_of_one_name_apart)
         if (const Ty* cls = types.unqualified(staticTy); isClass(cls) && !declaredOnly(cls))
         {
-          identity = descriptorFor(cls, e); // (a class's name does not tell it from another's of the name)
+          identity = descriptorFor(cls, e);
           useDescriptor(structFor(cls, e));
         }
+        else
+          identity = typeIdentity(cls);
       }
       std::string slot = newObjectSlot(infoTy, e);
       const StructInfo& info = structFor(infoTy, e);
@@ -948,17 +964,33 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       return {cStringConstant(text), e->ty};
     }
     case NodeKind::CastExpr:
-      if (e->ty && e->ty->kind == TyKind::Void)
+      if (e->ty && types.unqualified(e->ty)->kind == TyKind::Void)
       {
         rvalue(static_cast<CastExpr*>(e)->operand); // `(void)x`: evaluated, result dropped
         return {"", types.voidType()};
       }
       if (e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
         return load(lvalue(e), e->ty, e); // `(A&&)a` of an array: the array the operand names, as static_cast's below
+      if (e->ty && e->ty->isReference() && referenceCast(e->ty, static_cast<CastExpr*>(e)->operand, e) == ReferenceCast::Reinterprets)
+      {
+        // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
+        // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
+        // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.
+        const Ty* t = types.stripRef(e->ty);
+        std::string addr = lvalue(static_cast<CastExpr*>(e)->operand);
+        return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
+      }
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {
       auto* c = static_cast<NamedCastExpr*>(e);
+      if (c->castKind == Kw::static_cast_ && e->ty && types.unqualified(e->ty)->kind == TyKind::Void)
+      {
+        // `static_cast<void>(copy(...))`: the operand evaluated, its value discarded ([expr.static.cast] 6), as `(void)x`'s
+        // (until 2026-11-30 "a conversion from uint32 to void": Unreal's crash context discards a uint32 result so).
+        rvalue(c->operand);
+        return {"", types.voidType()};
+      }
       if (c->castKind == Kw::dynamic_cast_)
         if (std::optional<Value> v = dynamicCast(c, e))
           return *v;
@@ -1000,6 +1032,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     {
       auto* c = static_cast<FunctionalCastExpr*>(e);
       const Ty* t = types.stripRef(e->ty);
+      if (t && types.unqualified(t)->kind == TyKind::Void && c->args.size() <= 1)
+      {
+        // `void(x)` is `(void)x`, the operand evaluated and its value discarded; `void()` and `void{}` are no value ([expr.type.conv] 2)
+        if (c->args.size() == 1 && !(c->args[0]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(c->args[0])->args.empty()))
+          rvalue(c->args[0]);
+        return {"", types.voidType()};
+      }
       if (isClass(t))
       {
         std::string addr = newObjectSlot(t, e);
@@ -1031,7 +1070,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         Expr* pattern = static_cast<UnaryExpr*>(args[0])->operand;
         size_t count = packElementCount(pattern, e);
         if (count == 0)
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+          return scalarZero(t, e);
         if (count != 1)
           unsupported(e, "a scalar built from a pack of several elements");
         Value v;
@@ -1042,13 +1081,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         Expr* a = c->args[0];
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.empty())
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t}; // `mapped_type{}`: zero
+          return scalarZero(t, e); // `mapped_type{}`: zero
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.size() == 1)
           return convert(rvalue(static_cast<BraceInitExpr*>(a)->args[0]), t, e, true); // `T{x}`: direct-list-initialisation, no cast
         return explicitConvert(rvalue(a), t, e); // `T(x)` is the cast `(T)x`
       }
       if (c->args.empty())
-        return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+        return scalarZero(t, e);
       unsupported(e, "this functional cast");
     }
     case NodeKind::RequiresExpr:
@@ -1098,6 +1137,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       auto v = evalConst(e);
+      // `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a template's instance: the
+      // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
+      // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
+      // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
+      if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
+        if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
+          return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       if (!v)
         unsupported(e, "this sizeof");
       return {std::to_string(*v), types.sizeType()};
@@ -1286,14 +1332,37 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           statementTemps.push_back({slot, t});
         return {slot, t, true};
       }
+      // A scalar beside an SSE vector is given to every lane, as an operator's (vectorLaneOf: a float vector's, where nothing is
+      // lost; interop/sse_vector_conditional_with_a_scalar). An integer vector's would be given to kpp's lanes of int32, not
+      // clang's of int64; MMX's __m64 takes a 64-bit integer's bits, as a conversion does.
+      auto branchValue = [&](Expr* x) -> Value
+      {
+        Value v = rvalue(x);
+        if (t->kind == TyKind::Void)
+          return v;
+        const Ty* vector = types.unqualified(t), *given = v.ty ? types.unqualified(types.stripRef(v.ty)) : nullptr;
+        if (vector->kind != TyKind::Vector || !given || given->kind == TyKind::Vector || vector->count == 1 ||
+            !(given->isArithmetic() || given->kind == TyKind::Enum))
+          return convert(v, t, e, false, ConversionContext::Copy);
+        if (!vector->inner || vector->inner->kind != TyKind::Float)
+        {
+          bool int32Lanes = vector->inner && vector->inner->kind == TyKind::Int && vector->inner->bits == 32 && (vector->count == 4 || vector->count == 8);
+          fail(e, "a conditional of " + types.toString(vector, &symbols) + " and " + types.toString(given, &symbols) +
+                      " is not built: the scalar would be given to every lane of an integer vector" +
+                      (int32Lanes ? ", kpp's " + std::to_string(vector->count) + " of int32 where clang's are " + std::to_string(vector->count / 2) + " of int64"
+                                  : std::string()) +
+                      "; give it a vector of the value (_mm_set1_epi32, _mm_set1_epi64x ...)");
+        }
+        return splatLane(vectorLaneOf(v, x, vector, e), vector, e);
+      };
       size_t temps = statementTemps.size();
       startBlock(tL);
-      Value a = t->kind == TyKind::Void ? rvalue(c->then) : convert(rvalue(c->then), t, e, false, ConversionContext::Copy); // (a branch converts implicitly, [expr.cond] 4)
+      Value a = branchValue(c->then); // (a branch converts implicitly, [expr.cond] 4)
       keepOperandTemps(temps); // `number(isNumber ? strtodouble(String(data, length)) : 0)`: the String exists only when this branch ran
       std::string aEnd = currentBlock;
       emitBranch(jL);
       startBlock(eL);
-      Value b = t->kind == TyKind::Void ? rvalue(c->else_) : convert(rvalue(c->else_), t, e, false, ConversionContext::Copy);
+      Value b = branchValue(c->else_);
       keepOperandTemps(temps);
       std::string bEnd = currentBlock;
       emitBranch(jL);
@@ -1917,6 +1986,10 @@ auto codegen::Emitter::missingOperator(Node* at, const Ty* cls, const std::strin
   std::string className = qualifiedName(cls->decl);
   if (name == "operator+=" && (global.isLibraryClass(cls, "String") || global.isLibraryClass(cls, "WString")))
     fail(at, className + " has no operator+=: `<<` appends to a " + className + " (docs/stdlib/text.md; design.md 14)");
+  // A range-for's `__begin != __end` (iteratorLoop): the program's error, C++'s too, not a construct to build.
+  if (comparedIterators && at && at->token == comparedIterators->token && name == "operator!=" && comparedEnd)
+    fail(at, "no operator!= between " + types.toString(cls, &symbols) + " and " + types.toString(comparedEnd, &symbols) +
+                 ", a range-for's iterator and its end: it compares them as `__begin != __end` does, by an operator== of the two");
   unsupported(at, className + " has no " + name);
 }
 
@@ -2071,9 +2144,10 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   bool scalar = !isClass(t) && t->kind != TyKind::Array && !global.enumWithConstructors(t); // (a kpp enum's elements: its default constructor)
   if (scalar && valueInit)
   {
+    // (pointers to a data member: all ones, -1, their null; storeZero's)
     if (declaredNames.claim("@llvm.memset.p0.i64"))
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
-    fn += "  call void @llvm.memset.p0.i64(ptr " + base + ", i8 0, i64 " + bytes + ", i1 false)\n";
+    fn += "  call void @llvm.memset.p0.i64(ptr " + base + ", i8 " + (isDataMemberPointer(t) ? "-1" : "0") + ", i64 " + bytes + ", i1 false)\n";
   }
   for (size_t i = 0; i < runs.size(); ++i)
   {
@@ -2219,6 +2293,26 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       if (const Ty* q = global.typeOfAstIn(&tmp, typingContext(), currentArgs ? *currentArgs : none); q && isClass(q) && !types.isDependent(q))
         cls = q;
     }
+    if (const Ty* closure = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+        d && d->kind == NodeKind::FunctionDecl && closure && closure->kind == TyKind::Lambda)
+    {
+      // `&L::operator()` of a lambda's closure type L: its call operator, the function a call of the lambda calls
+      // (callClosure), which a call through the pointer gives the closure object first, then the result's place, as any
+      // member function's (a closure has no base: the plain model). A generic lambda's call operator is a template, which
+      // `&L::operator()` names no one function of: the walk's error.
+      if (LambdaExpr* l = lambdaOf(closure); !l || !l->templateParams.empty())
+        unsupported(u, "the address of a generic lambda's call operator");
+      ClosureInfo info = closureFor(closure, u);
+      const Ty* callTy = types.function(closure->inner ? closure->inner : types.voidType(), closure->args, false);
+      {
+        auto lock = sharedLock();
+        sh.closureCalls.emplace(info.functionName, closure);
+      }
+      if (recordingRequests())
+        withoutFailing([&] { recordRequestDeclaration(info.functionName, declarationText(lambdaSignatureOf(callTy, u), info.functionName)); });
+      emitCallOperatorOnDemand(closure, callTy, info.functionName);
+      return {info.functionName, mp};
+    }
     if (d && d->kind == NodeKind::FunctionDecl && cls && isClass(cls))
     {
       // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual
@@ -2335,6 +2429,9 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   if (op == P::PlusPlus || op == P::MinusMinus)
   {
     const Ty* ot = types.stripRef(u->operand->ty);
+    if (ot && types.unqualified(ot)->kind == TyKind::Vector)
+      fail(u, std::string(punctuatorSpelling(op)) + " on " + types.toString(types.unqualified(ot), &symbols) +
+                  ": a vector is not incremented or decremented (clang refuses it too): add or subtract a vector of ones");
     // `++g`, `g++` with free operators, the ones the checker chose: as an enumeration's, below.
     bool freeOnClass = isClass(ot) && !u->calleeMember && recordedOperator(u);
     if (isClass(ot) && !freeOnClass)
@@ -2556,6 +2653,14 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value c = convert(v, u->ty, u);
       std::string r = newTemp();
+      if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
+      {
+        // An SSE vector's, lane by lane as clang's: a float vector's fneg; an integer vector's is not built.
+        if (!ct->inner || ct->inner->kind != TyKind::Float)
+          integerVectorNotBuilt("-", ct, nullptr, u);
+        fn += "  " + r + " = fneg " + llType(ct, u) + " " + c.text + "\n";
+        return {r, ct};
+      }
       if (c.ty->kind == TyKind::Float)
         fn += "  " + r + " = fneg " + llType(c.ty, u) + " " + c.text + "\n";
       else if (!c.ty->isUnsigned && c.ty->kind != TyKind::Bool && checksOverflow(u))
@@ -2578,6 +2683,17 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       Value c = convert(v, u->ty, u);
       std::string r = newTemp();
+      if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
+      {
+        // An SSE integer vector's, its bits (clang's in any lane width); a float vector has none, as in clang.
+        if (!ct->inner || ct->inner->kind == TyKind::Float)
+          fail(u, "~ on " + types.toString(ct, &symbols) + " is not built: a float vector has + - * / only (clang refuses the others too)");
+        std::string ones = "<";
+        for (uint32_t i = 0; i < ct->count; ++i)
+          ones += (i ? ", " : "") + llType(ct->inner, u) + " -1";
+        fn += "  " + r + " = xor " + llType(ct, u) + " " + c.text + ", " + ones + ">\n";
+        return {r, ct};
+      }
       fn += "  " + r + " = xor " + llType(c.ty, u) + " " + c.text + ", -1\n";
       return {r, c.ty};
     }

@@ -1,0 +1,20 @@
+// spec: a library template's instance made in a file sees that file's `private` operator for a global class of it, as a C++ source file's static operator is found from a point of instantiation in its translation unit ([temp.dep.candidate]): `std::sort` of Shown here sorts by this file's private operator<, 3 first
+// pending: an instance is one for the program, made from its template's file: it sees the private operators of its template's file and of its arguments' private classes (kpp/private_operators_of_two_files) but not one of the file that made it for a global class, "no operator< between const Shown and const Shown" in std::Less (design.md 15 lists the question); OpenTTD's newgrf_badge_gui.cpp sorts its badge classes with its `static auto operator<=>` this way (a nested class's), and script_priorityqueue.cpp's std::find compares with its static operator== (a std::pair's); found with that fix, 2026-12-01, which took the class's file's private operators away from every other file's code
+// factorio: none
+struct Shown
+{
+  i32 key = 0;
+};
+
+private bool operator<(const Shown& a, const Shown& b) { return a.key > b.key; }
+
+i32 main()
+{
+  std::Vector<Shown> items;
+  items.push_back(Shown(1));
+  items.push_back(Shown(3));
+  items.push_back(Shown(2));
+  std::sort(items.begin(), items.end());
+  std::println(items[0].key);
+  return 0;
+}

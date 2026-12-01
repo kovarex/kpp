@@ -1,0 +1,60 @@
+// spec: a using-declaration of an enumeration or a class of another namespace (`using Low::Priority;`) brings in what it names, so that the name qualifies as the entity's own does ([namespace.udecl] 1): `Priority::Normal` in a function, a default argument, a namespace-scope initializer and a function template; a class's member enumeration and static member through it (`Box::Inner::C`, `Box::seven`), a using-declaration of the first one's name in a third namespace, and one in a block
+// unreal: Core's `using LowLevelTasks::ETaskPriority;` in namespace UE::Tasks, then `ETaskPriority::Normal` in default arguments and bodies: codegen's "an unresolved name (Normal)", the checker silent (11 errors)
+namespace Low
+{
+  enum class Priority : i8
+  {
+    High,
+    Normal,
+    Background,
+  };
+
+  struct Box
+  {
+    static const i32 seven = 7;
+
+    enum class Inner : i8
+    {
+      A,
+      B,
+      C,
+    };
+  };
+}
+
+namespace Up
+{
+  using Low::Priority;
+  using Low::Box;
+
+  Priority byDefault = Priority::Background;
+
+  i32 rank(Priority p = Priority::Normal) { return i32(p); }
+  i32 inner() { return i32(Box::Inner::C) * 10 + Box::seven; }
+
+  template <typename T>
+  i32 scaled(T factor, Priority p = Priority::Normal)
+  {
+    return i32(p) * factor + i32(Priority::Background);
+  }
+}
+
+namespace Far
+{
+  using Up::Priority;
+
+  i32 high() { return i32(Priority::High) + 4; }
+}
+
+i32 inBlock()
+{
+  using Up::Box;
+  return i32(Box::Inner::B);
+}
+
+i32 main()
+{
+  std::println(Up::rank(), " ", Up::rank(Low::Priority::High), " ", i32(Up::byDefault), " ", Up::inner());
+  std::println(Up::scaled(3), " ", Up::scaled(5, Up::Priority::Background), " ", Far::high(), " ", inBlock());
+  return 0;
+}

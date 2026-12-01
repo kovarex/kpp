@@ -319,11 +319,11 @@ void build(Project& project)
 
 # kpp libraries (docs/build.md, "kpp libraries"): app uses greet from its libraries\, greet uses text
 # next to it there; kpp --test in greet runs its tests and its test roots' with the runner's
-# arguments; a minimum version above greet's, a missing library and a minimum kpp above this one
-# are errors. greet's option suffix (config::greet::suffix): its default, a configuration's value,
-# the command line's, `kpp options` (with greet scoped and text unscoped, design.md 16), and three
-# errors: a required option unset, an unknown option, a value not of its type; a library name that is
-# no identifier is an error.
+# arguments, and kpp there builds nothing and says so; a minimum version above greet's, a missing
+# library and a minimum kpp above this one are errors. greet's option suffix (config::greet::suffix):
+# its default, a configuration's value, the command line's, `kpp options` (with greet scoped and text
+# unscoped, design.md 16), and three errors: a required option unset, an unknown option, a value not
+# of its type; a library name that is no identifier is an error.
 if (Run 'libraries')
 {
   $app = Join-Path $work 'app'
@@ -459,6 +459,10 @@ void build(Project& project)
     if ($code -ne 1 -or $output -notmatch '2 tests, 1 failed' -or $output -notmatch 'more\.kpp:4:3: check failed') { Fail "kpp --test in a library: exit $code`n$output" }
     $output = (Kpp @('--test', '--no-server', '--', '--filter', 'greet.kpp > greeting')) -join "`n"
     if ($code -ne 0 -or $output -notmatch '\b1 test\b') { Fail "kpp --test -- --filter: exit $code`n$output" }
+    # Without --test, a library project's build has no executable to build, and says so (it read the
+    # first of no cells, for --run's check of the platform: a crash, 2026-11-30).
+    $output = (Kpp @('--no-server')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'build\.kpp describes no executable; kpp --test builds and runs its library''s tests') { Fail "kpp in a library's directory: exit $code`n$output" }
     Set-Content 'build.kpp' ($greet -replace '0\.1\.0', '99.0.0')
     Pop-Location
     $output = (Kpp @('--no-server')) -join "`n"

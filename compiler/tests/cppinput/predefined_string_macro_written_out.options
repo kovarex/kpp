@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines predefined_string_macro_written_out.predefines

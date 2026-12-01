@@ -1,0 +1,84 @@
+// spec: std::Any (std::any) holds one value of any copyable type, or none: a value converts to it, and anyCast<T> gives it back as a T (a copy, a reference into the Any, or moved out of one), a pointer to it or null from a pointer to the Any, BadAnyCast (a BadCast) when the value held is of another type; a copy copies the value, a move takes it, reset and the destructor destroy it, emplace and makeAny make one in place, swap swaps two; two types are told apart however alike their code or their names (`u32` beside `i32`, `a::Foo*` beside `b::Foo*`), and the type held is type() (`typeid(void)` with none); clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): fontcache.h's `std::any os_handle;` with `const std::any &os_handle = {}` parameters ("'any' is not declared", 6 errors), font_win32.cpp's `std::any_cast<LOGFONT>(&os_handle)`
+namespace a { struct Foo { i32 x = 1; }; }
+namespace b { struct Foo { i32 x = 2; }; }
+
+struct Counted
+{
+  static i32 live = 0;
+
+  Counted(i32 id) : id(id) { ++Counted::live; }
+  Counted(const Counted& other) : id(other.id) { ++Counted::live; }
+  ~Counted() { --Counted::live; }
+
+  i32 id = 0;
+};
+
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+i32 sizeOf(const std::Any& value = {}) { return value.has_value() ? 1 : 0; }
+
+i32 main()
+{
+  std::Any none;
+  std::println(i32(none.has_value()), " ", i32(none.type() == typeid(void)), " ", sizeOf());
+  std::Any a = 5;
+  std::println(std::anyCast<i32>(a), " ", i32(std::anyCast<i32>(&a) != nullptr), " ", i32(std::anyCast<i64>(&a) == nullptr), " ",
+               i32(std::anyCast<u32>(&a) == nullptr), " ", i32(a.type() == typeid(i32)));
+  a = std::String("text");
+  std::anyCast<std::String&>(a) << " more";
+  std::println(std::anyCast<const std::String&>(a), " ", sizeOf(a));
+  try
+  {
+    std::println(std::anyCast<f64>(a));
+  }
+  catch (const std::BadAnyCast& e)
+  {
+    std::println(e.what());
+  }
+  try
+  {
+    std::println(std::anyCast<i32>(none));
+  }
+  catch (const std::BadCast&)
+  {
+    std::println("a bad_cast");
+  }
+  a::Foo foo;
+  std::Any pointer = &foo;
+  std::println(i32(std::anyCast<a::Foo*>(&pointer) != nullptr), " ", i32(std::anyCast<b::Foo*>(&pointer) == nullptr));
+  std::Any copy = a;
+  std::anyCast<std::String&>(copy) = "changed";
+  std::println(std::anyCast<std::String>(a), " ", std::anyCast<std::String>(copy));
+  std::Any empty = none;
+  std::println(i32(empty.has_value()));
+  {
+    std::Any counted = Counted(7);
+    std::Any second = counted;
+    std::println(Counted::live, " ", std::anyCast<Counted&>(second).id);
+    second.reset();
+    std::println(Counted::live, " ", i32(second.has_value()));
+    second.emplace<Counted>(9);
+    counted.swap(second);
+    std::println(Counted::live, " ", std::anyCast<const Counted&>(counted).id, " ", std::anyCast<Counted&>(second).id);
+    std::Any moved = std::move(counted);
+    std::println(Counted::live, " ", std::anyCast<Counted&>(moved).id);
+    counted = 3;
+    std::println(std::anyCast<i32>(counted));
+  }
+  std::println(Counted::live);
+  std::Any pair = std::makeAny<Pair>(1, 2);
+  Pair& p = std::anyCast<Pair&>(pair);
+  p.b = 4;
+  const std::Any* constant = &pair;
+  std::println(std::anyCast<Pair>(pair).a, " ", std::anyCast<Pair>(*constant).b, " ", std::anyCast<const Pair>(constant)->b);
+  std::Any* nothing = nullptr;
+  std::println(i32(std::anyCast<i32>(nothing) == nullptr));
+  std::String text = std::anyCast<std::String>(std::Any(std::String("moved out")));
+  std::println(text);
+  return 0;
+}

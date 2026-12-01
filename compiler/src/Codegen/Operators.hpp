@@ -109,6 +109,25 @@
     // Calls member operator f, declared in foundIn (the object's class or a base), on object.
     Value memberCall(Value object, FunctionDecl* f, const Ty* foundIn, Span<Expr*> args, Node* at, const std::string& sret = "");
 
+    // An operator of SSE vectors, lane by lane as clang's GCC vectors (interop/sse_vector_operators_lane_by_lane): a float
+    // vector's + - * / of two of its type, or of it and a scalar given to every lane (vectorLaneOf), and an integer vector's
+    // & | ^ of two of its type; the result is of the vector's type. Anything else is an error: an integer vector's other
+    // operators (integerVectorNotBuilt), a float vector's % & | ^ << >>, two vector types. Until 2026-11-30 the usual
+    // arithmetic conversions made `v * 2.0f` a float, lane 0 times 2, given to every lane where a vector was wanted (2 2 2 2
+    // for 2 4 6 8, a silent wrong answer), and two float vectors' + was an `add <4 x float>`, which clang refused.
+    Value vectorArithmetic(P op, Value l, Value r, Node* at);
+    // A scalar operand of a float vector's operator as a lane: converted to the lane's type where every value of its type is
+    // one (a float to a double lane, an integer of no more bits than the lane's mantissa), any other only as a constant the
+    // lane holds exactly (given, the operand's expression, folded); else an error, as clang's "implicit conversion would
+    // cause truncation" (interop/sse_vector_and_a_scalar_it_would_truncate_is_error).
+    Value vectorLaneOf(Value scalar, Expr* given, const Ty* vector, Node* at);
+    // The value lane in every lane of vector (an insertelement and a shufflevector, as clang splats one).
+    Value splatLane(Value lane, const Ty* vector, Node* at);
+    // The error for an integer vector's operator other than & | ^ of two of its type and ~: kpp's __m128i and __m256i have
+    // lanes of int32 (their brace lists', design.md "Smaller rules of C++"), clang's of int64, so `i + j`, `i << 1` or `i & 1`
+    // would work on other lanes than clang's, and MSVC has no operators on them (interop/sse_integer_vector_arithmetic_is_error).
+    [[noreturn]] void integerVectorNotBuilt(const std::string& spelling, const Ty* vector, const Ty* scalar, Node* at);
+
     Value arithmetic(P op, Value l, Value r, Node* at);
 
     Value compare(P op, Value l, Value r, Node* at);

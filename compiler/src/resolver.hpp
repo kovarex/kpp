@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -328,8 +329,12 @@ public:
   // A constructor codegen calls in the code of `in` (the function or the global's initializer being
   // emitted), at node at: checked as a use of the member it is (the checker does not choose
   // constructors, codegen does). With access errors on, what it denies, the error codegen reports;
-  // else empty (a warning of the report with enableAccessWarnings()).
-  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at);
+  // else empty (a warning of the report with enableAccessWarnings()). self: the class instance the code is in, whose bases
+  // its arguments choose (`class Derived : public P::Extras` calling the base's protected constructor), or null.
+  // inheritedBy: the class constructed when ctor is a base's constructor it inherits (`using Base::Base;`), which names
+  // it: callable where constructing that class through the base's constructor would be, so in its friends when protected,
+  // whatever the using-declaration's own access ([namespace.udecl] 19, as clang and g++ have it); else null.
+  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self = nullptr, const Ty* inheritedBy = nullptr);
   // A use of a private or protected member its code may not name is an error (design.md "struct and
   // class": the default, not for a conversion's C++). Before the resolve.
   void enableAccessErrors();
@@ -356,6 +361,9 @@ public:
   // The target's C++ ABI is MSVC's (the windows target, not windows-gnu): a pointer to a data member
   // is 4 bytes there (constSizeOf, as the code generator lays it out), 8 in Itanium's.
   void setMsvcAbi(bool msvc);
+  // The target is Windows (windows-gnu too): a class's bit fields are laid out by MSVC's rules where the front end lays
+  // classes out for its constants (as the code generator does), SysV's elsewhere.
+  void setWindowsTarget(bool windows);
   // A conversion's resolve (kpp --convert): both branches of an `if constexpr` in a function that is no
   // template are walked, as C++ checks them (the converter rewrites both); a build walks the taken one.
   void setConverting(bool converting);
@@ -400,6 +408,16 @@ public:
     std::string instance;
   };
   std::vector<LayoutStaticAssert> layoutStaticAsserts();
+  // The layouts constants the front end evaluated took from its own port of the code generator's (a template argument's
+  // sizeof, an array's length, an if constexpr): each class's or closure's size and alignment, and each data member's
+  // offset an offsetof took. The code generator checks them against its layouts (a difference is a compiler error, never
+  // a silent one); taking them clears them, as does a compile server's next walk.
+  struct FrontLayouts
+  {
+    std::vector<std::tuple<const Ty*, int64_t, int64_t>> sizes;      // a type, its size and alignment
+    std::vector<std::tuple<const Ty*, const Decl*, int64_t>> offsets; // a class, its data member and its offset
+  };
+  FrontLayouts takeFrontLayouts();
   // What a failing static_assert says after "static assertion failed": its message, else its condition as written
   // (`sizeof(Big) <= 128`), and a comparison's operand values as a failing check prints them (` (144 <= 128)`), each
   // operand's value from value. No values when an operand is a literal on both sides or a value is no number.
@@ -708,6 +726,10 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
+  // The template parameter packs a written type names that args bind to packs, as the walk finds those a pack parameter's
+  // pattern expands (packsNamedIn): `ToString<Decay<Ps>>... in` names Ps, where its declared type, a decltype its template's
+  // parameters decide, names none.
+  std::vector<Decl*> packsNamedIn(Node* written, const TemplateArgs& args);
   // The template argument arg written in context for parameter param under args, as an instantiation takes it: a type, or a
   // constant's value type (`&call<&Obj::weight>`: the member pointer's value, functionValue).
   const Ty* templateArgumentIn(Node* arg, Decl* param, Decl* context, const TemplateArgs& args);
@@ -773,7 +795,10 @@ public:
   // A copy of that instantiation (of f itself when args is empty) no one else has, typed for args:
   // for an emitter that re-types it in place, once per element of a pack expansion or `for
   // constexpr` (retypeFor), while other threads read the instantiation's own copy. Its lambdas keep
-  // the instantiation's closure types. Not kept.
+  // the instantiation's closure types, and its nodes the types the instantiation's walk wrote (a copy
+  // holding a local class or enum, a tuple-like binding or a call's arguments arranged by type is
+  // typed by a walk of its own: InstanceCopier::keepTypes). Not kept.
+  // KPP_CHECK_PRIVATE_COPY: each copy that kept the types is compared with one typed by its own walk.
   FunctionDecl* privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
   // The call operator of a generic lambda (one with template parameters, written or invented for
   // its `auto` parameters) for one set of its own arguments: its parameters and body copied and
@@ -813,6 +838,10 @@ public:
   // constructor (under explicit by default: none not marked implicit) makes.
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
                                   const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false);
+  // Class classType's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom):
+  // one naming that base (`using Base::Base;`, through an alias `using BaseType::TFutureBase;`), or a base inheriting them
+  // from it in turn (`using D::D;` for a constructor D inherits from B); null if none.
+  UsingNameDecl* inheritingDeclaration(const Ty* classType, const Ty* declaring);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none. Its values are made by them as a class's objects are: one without an
   // initializer (a local, a member, an element, `E()`, `E{}`) by its default constructor; `E(x)` of one number or

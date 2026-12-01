@@ -12,16 +12,19 @@ change.
 Members:
 - `Span()`: views nothing (a fixed extent's count stays its extent).
 - `Span(T* items, ContainerSize count)`, `Span(T* first, T* last)`: those elements.
-- From a Vector, an Array, a plain array (`T[N]`) or a Subrange of pointers whose elements convert
-  to T as pointers (U to const U, a derived class to a base): implicit for a span of any length;
-  for a fixed extent, explicit from a Vector or a Subrange (whose count must be the extent), and
-  only from an Array or a plain array of that count.
-- From another Span (of U to const U, or of another extent): implicit when the count is sure to
-  fit (to any length, or between the same fixed extent), explicit from a span of any length to a
-  fixed extent.
+- From a Vector, an Array, a plain array (`T[N]`), a Subrange of pointers or an InitializerList whose
+  elements are T's or T's less qualified (U as const U; C++'s `is_convertible_v<U(*)[], T(*)[]>`, so
+  never a derived class's, which a Span of a base would step through at the base's size; an
+  InitializerList's elements are const, so only a Span of const elements views them): implicit for a
+  span of any length; for a fixed extent, explicit from a Vector, a Subrange or an InitializerList
+  (whose count must be the extent), and only from an Array or a plain array of that count. Until
+  2026-12-01 any U whose pointer converts to T* was taken, a derived class's too.
+- From another Span (of U as const U, by the same rule, or of another extent): implicit when the
+  count is sure to fit (to any length, or between the same fixed extent), explicit from a span of
+  any length to a fixed extent.
 - Deduction, as std::span's guides: `Span(vector)` is a `Span<T>` (`Span<const T>` of a const
-  Vector), `Span(array)` of an Array or a plain array a `Span<T, N>`, `Span(p, count)` and
-  `Span(first, last)` a `Span<T>`.
+  Vector), `Span(list)` of an InitializerList a `Span<const T>`, `Span(array)` of an Array or a
+  plain array a `Span<T, N>`, `Span(p, count)` and `Span(first, last)` a `Span<T>`.
 - `size()`, `size_bytes()`, `empty()`; `operator[](i)`, `data()`, `begin()`, `end()` (pointers),
   `rbegin()`, `rend()` (from the last element to the first), `front()`, `back()`. Accessing an
   element out of range is a program error, not checked.

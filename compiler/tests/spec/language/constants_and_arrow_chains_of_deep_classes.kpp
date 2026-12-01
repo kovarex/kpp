@@ -1,4 +1,4 @@
-// spec: constant evaluation and `->` follow a class however deep it is: 25 bases to a bit field or an overrider, 40 levels of elided braces, 80 bases, 80 members compared and copied, a derived-to-base conversion, a hidden friend and a member 30 bases up, an operator-> chain of 8 whose intermediate class has a member of that name and another type (clang 19 agrees with each answer)
+// spec: constant evaluation and `->` follow a class however deep it is: 25 bases to a bit field or an overrider (called through a reference to the first base, of a constexpr global and of a local), 40 levels of elided braces, 80 bases, 80 members compared and copied, a derived-to-base conversion, a hidden friend and a member 30 bases up, an operator-> chain of 8 whose intermediate class has a member of that name and another type (clang 19 agrees with each answer)
 class B0 { public: virtual constexpr int f() const { return 0; } };
 class B1 : public B0 { public:  };
 class B2 : public B1 { public: constexpr int f() const override { return 2; } };
@@ -28,6 +28,8 @@ class B25 : public B24 { public:  };
 constexpr int callB(const B0& b) { return b.f(); }
 constexpr B25 dB{};
 static_assert(callB(dB) == 2);
+constexpr int callLocal() { B25 x{}; return callB(x); }
+static_assert(callLocal() == 2);
 struct L0 { unsigned bits : 3 = 0; };
 struct L1 : L0 { };
 struct L2 : L1 { };

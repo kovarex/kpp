@@ -217,32 +217,41 @@ public:
   Span() {}
   Span(T* items, ContainerSize length) : items(items), length(length) {}
   Span(T* first, T* last) : items(first), length(checkedSize(last - first, "span too long")) {}
-  // From a Vector or an Array, a plain array, a Subrange of pointers: implicit for a span of any
-  // length, explicit for a fixed extent (std::span's range constructor), whose count the source's
-  // must be (an Array's and a plain array's of a fixed extent only that count).
-  template<typename U> requires (Extent == dynamicExtent && isConvertible<U*, T*>)
+  // From a Vector or an Array, a plain array, a Subrange of pointers, an InitializerList: implicit for a
+  // span of any length, explicit for a fixed extent (std::span's range constructor), whose count the
+  // source's must be (an Array's and a plain array's of a fixed extent only that count). The source's
+  // elements are T's, or T's less qualified (U to const U), as C++ asks of them
+  // (is_convertible_v<U(*)[], T(*)[]>): never a derived class's, which a Span of a base would step
+  // through at the base's size (until 2026-12-01 `Span<Base>` viewed a `Vector<Derived>`, silently).
+  template<typename U> requires (Extent == dynamicExtent && isConvertible<U(*)[], T(*)[]>)
   implicit Span(Vector<U>& values) : items(values.data()), length(values.size()) {}
-  template<typename U> requires (Extent == dynamicExtent && isConvertible<const U*, T*>)
+  template<typename U> requires (Extent == dynamicExtent && isConvertible<const U(*)[], T(*)[]>)
   implicit Span(const Vector<U>& values) : items(values.data()), length(values.size()) {}
-  template<typename U> requires (Extent != dynamicExtent && isConvertible<U*, T*>)
+  template<typename U> requires (Extent != dynamicExtent && isConvertible<U(*)[], T(*)[]>)
   Span(Vector<U>& values) : items(values.data()), length(values.size()) {}
-  template<typename U> requires (Extent != dynamicExtent && isConvertible<const U*, T*>)
+  template<typename U> requires (Extent != dynamicExtent && isConvertible<const U(*)[], T(*)[]>)
   Span(const Vector<U>& values) : items(values.data()), length(values.size()) {}
-  template<typename U, ContainerSize N> requires ((Extent == dynamicExtent || N == Extent) && isConvertible<U*, T*>)
+  template<typename U, ContainerSize N> requires ((Extent == dynamicExtent || N == Extent) && isConvertible<U(*)[], T(*)[]>)
   implicit Span(Array<U, N>& values) : items(values.data()), length(N) {}
-  template<typename U, ContainerSize N> requires ((Extent == dynamicExtent || N == Extent) && isConvertible<const U*, T*>)
+  template<typename U, ContainerSize N> requires ((Extent == dynamicExtent || N == Extent) && isConvertible<const U(*)[], T(*)[]>)
   implicit Span(const Array<U, N>& values) : items(values.data()), length(N) {}
   template<ContainerSize N> requires (Extent == dynamicExtent || N == Extent)
   implicit Span(T (&a)[N]) : items(a), length(N) {}
-  template<typename U> requires (Extent == dynamicExtent && isConvertible<U*, T*>)
+  template<typename U> requires (Extent == dynamicExtent && isConvertible<U(*)[], T(*)[]>)
   implicit Span(const Subrange<U*>& range) : items(range.begin()), length(checkedSize(range.end() - range.begin(), "span too long")) {}
-  template<typename U> requires (Extent != dynamicExtent && isConvertible<U*, T*>)
+  template<typename U> requires (Extent != dynamicExtent && isConvertible<U(*)[], T(*)[]>)
   Span(const Subrange<U*>& range) : items(range.begin()), length(checkedSize(range.end() - range.begin(), "span too long")) {}
+  // An InitializerList's elements are const: a Span of const elements views them (OpenTTD's
+  // `static constexpr std::initializer_list<NWidgetPart>` passed as a `std::span<const NWidgetPart>`).
+  template<typename U> requires (Extent == dynamicExtent && isConvertible<const U(*)[], T(*)[]>)
+  implicit Span(const InitializerList<U>& values) : items(values.begin()), length(values.size()) {}
+  template<typename U> requires (Extent != dynamicExtent && isConvertible<const U(*)[], T(*)[]>)
+  Span(const InitializerList<U>& values) : items(values.begin()), length(values.size()) {}
   // From a span of other elements (T const) or another extent: implicit when the length is sure
   // to fit, explicit from a span of any length to a fixed extent.
-  template<typename U, ContainerSize N> requires (!(isSame<U, T> && N == Extent) && isConvertible<U*, T*> && (Extent == dynamicExtent || N == Extent))
+  template<typename U, ContainerSize N> requires (!(isSame<U, T> && N == Extent) && isConvertible<U(*)[], T(*)[]> && (Extent == dynamicExtent || N == Extent))
   implicit Span(const Span<U, N>& other) : items(other.items), length(other.length) {}
-  template<typename U, ContainerSize N> requires (Extent != dynamicExtent && N == dynamicExtent && isConvertible<U*, T*>)
+  template<typename U, ContainerSize N> requires (Extent != dynamicExtent && N == dynamicExtent && isConvertible<U(*)[], T(*)[]>)
   Span(const Span<U, N>& other) : items(other.items), length(other.length) {}
 
   ContainerSize size() const { return this.length; }
@@ -300,3 +309,5 @@ template<typename T>
 Span(Vector<T>& values) -> Span<T>;
 template<typename T>
 Span(const Vector<T>& values) -> Span<const T>;
+template<typename T>
+Span(const InitializerList<T>& values) -> Span<const T>;

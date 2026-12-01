@@ -22,6 +22,15 @@ struct IsSame<T, T> : TrueType {};
 template<typename T, typename... Args>
 struct IsConstructible : BoolConstant<isConstructible<T, Args...>> {};
 
+// std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and !B::value as types of a ::value, for
+// conjunction and disjunction (OpenTTD's `std::conjunction_v<std::is_enum<T>, std::negation<std::is_convertible<T, int>>>`)
+template<typename T>
+struct IsEnum : BoolConstant<isEnum<T>> {};
+template<typename From, typename To>
+struct IsConvertible : BoolConstant<isConvertible<From, To>> {};
+template<typename B>
+struct Negation : BoolConstant<!B::value> {};
+
 // std::is_assignable_v: whether `declval<T>() = declval<U>()` is well-formed (T an rvalue unless a reference: an int is
 // not assignable, an int& is), and std::is_assignable, the same as a type with `::value`.
 template<typename T, typename U>
@@ -91,6 +100,16 @@ struct CommonTypeOf<A, B, C, R...>
 template<typename... T>
 using CommonType = typename CommonTypeOf<T...>::Type;
 
+// std::make_unsigned_t ([meta.trans.sign]): of a signed integer type the unsigned one of its size, of an unsigned one itself, of
+// a character type or an enumeration the unsigned integer type of its size, keeping T's const and volatile; of anything else
+// (bool, a class, a float) no type, an error.
+template<usize Size>
+struct UnsignedOfSize {};
+template<> struct UnsignedOfSize<1> { using Type = u8; };
+template<> struct UnsignedOfSize<2> { using Type = u16; };
+template<> struct UnsignedOfSize<4> { using Type = u32; };
+template<> struct UnsignedOfSize<8> { using Type = u64; };
+
 template<typename T>
 struct MakeUnsignedHelper {};
 template<> struct MakeUnsignedHelper<i8> { using Type = u8; };
@@ -103,6 +122,19 @@ template<> struct MakeUnsignedHelper<u16> { using Type = u16; };
 template<> struct MakeUnsignedHelper<u32> { using Type = u32; };
 template<> struct MakeUnsignedHelper<u64> { using Type = u64; };
 template<> struct MakeUnsignedHelper<unsigned long> { using Type = unsigned long; };
+template<> struct MakeUnsignedHelper<char> { using Type = u8; };
+template<> struct MakeUnsignedHelper<char8_t> { using Type = u8; };
+template<> struct MakeUnsignedHelper<char16_t> { using Type = u16; };
+template<> struct MakeUnsignedHelper<char32_t> { using Type = u32; };
+template<> struct MakeUnsignedHelper<wchar_t> { using Type = typename UnsignedOfSize<sizeof(wchar_t)>::Type; }; // u16 on Windows
+template<typename T> requires isEnum<T>
+struct MakeUnsignedHelper<T> { using Type = typename UnsignedOfSize<sizeof(T)>::Type; };
+template<typename T>
+struct MakeUnsignedHelper<const T> { using Type = const typename MakeUnsignedHelper<T>::Type; };
+template<typename T>
+struct MakeUnsignedHelper<volatile T> { using Type = volatile typename MakeUnsignedHelper<T>::Type; };
+template<typename T>
+struct MakeUnsignedHelper<const volatile T> { using Type = const volatile typename MakeUnsignedHelper<T>::Type; };
 
 template<typename T>
 using MakeUnsigned = typename MakeUnsignedHelper<T>::Type;

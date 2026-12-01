@@ -1,0 +1,68 @@
+// spec: a constant template parameter of a named type (`template <typename T, Count N>` with `using Count = usize;`, an enumeration's `template <typename T, Mode M>`, an earlier parameter's `template <typename E, E First, E Last>`) is a constant in a deduction guide and in an out-of-line static data member's definition too, as in a function template: a guide's deduced from an array's bound or a template argument (the library's `std::Span s(a)` of a built-in array is a Span of its count), a member's read in its initializer; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01), by a check that a type-constraint names a concept (templates/type_constraint_naming_no_concept_is_error): neither kind's template parameters were classified, so N stayed a type parameter constrained by Count; a guide took no array, `Fixed f(a)` was Fixed<i32, 0> and `std::Span s(a)` a Span of dynamic extent, silently (OpenTTD's tcp_listen.h defines `TCPListenHandler<Tsocket, EnumPacketType, Tfull_packet, Tban_packet>::sockets` so)
+using Count = usize;
+
+template <typename T, Count N = 0>
+struct Fixed
+{
+  T* items = nullptr;
+
+  Fixed(T* items) : items(items) {}
+
+  static constexpr Count count = N;
+};
+
+template <typename T, Count N>
+Fixed(T (&array)[N]) -> Fixed<T, N>;
+
+enum class Mode : u8
+{
+  Slow,
+  Fast
+};
+
+template <Mode M>
+struct Tag
+{
+};
+
+template <typename T, Mode M = Mode::Slow>
+struct Tagged
+{
+  Tagged(T, Tag<M>) {}
+  Tagged(T) {}
+
+  static constexpr Mode mode = M;
+};
+
+template <typename T, Mode M>
+Tagged(T, Tag<M>) -> Tagged<T, M>;
+
+enum class Packet : u8
+{
+  Join,
+  Full,
+  Banned
+};
+
+template <typename E, E First, E Last>
+struct Range
+{
+  static i32 count;
+};
+
+template <typename E, E First, E Last>
+i32 Range<E, First, Last>::count = i32(Last) - i32(First) + 1;
+
+i32 main()
+{
+  i32 a[3] = {1, 2, 3};
+  Fixed f(a);
+  i32* p = a;
+  Fixed g(p);
+  Tagged t(1.5, Tag<Mode::Fast>{});
+  std::Span s(a);
+  std::println(f.count, " ", g.count, " ", t.mode == Mode::Fast, " ", s.extent);
+  std::println(Range<Packet, Packet::Join, Packet::Banned>::count, " ", Range<Packet, Packet::Full, Packet::Banned>::count);
+  return 0;
+}

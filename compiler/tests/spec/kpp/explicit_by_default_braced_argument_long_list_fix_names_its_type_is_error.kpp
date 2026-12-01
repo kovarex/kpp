@@ -1,0 +1,36 @@
+// spec: the fix of a long list of a function argument's braces (over one line, or over 80 characters), which replaces its `{` alone, names the parameter's type there also when the type is an aggregate of one part that is an aggregate itself, as long as no value of the list is a list itself: `std::Array<i32, 8>{` for `{ 8, 7, ... }` given a `const std::Array<i32, 8>&`, brace elision giving the one part its values as C++'s copy of the list does, and `Array2<C, 2>{` for a list of two C values. A long list of lists has no fix (`Array2<C, 2>{{...}}`): named, it would take a second pair of braces, around the list, whose `}` the fix of the `{` alone does not write. Found in OpenTTD's tests/landscape_partial_pixel_z.cpp, whose 26 calls `CheckPartialPixelZ(SLOPE_N, { ... })` give a `const std::array<int, TILE_SIZE * TILE_SIZE>&` its 256 values over 16 lines: the error named `std::Array<i32, 256>{{...}}`, which no fix pass applies
+// error: explicit_by_default_braced_argument_long_list_fix_names_its_type_is_error.kpp:23: error: the braces of a function argument name their type: write `std::Array<i32, 8>{`, not `{` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_long_list_fix_names_its_type_is_error.kpp:27: error: the braces of a function argument name their type: write `Array2<C, 2>{`, not `{` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_long_list_fix_names_its_type_is_error.kpp:31: error: the braces of a function argument name their type: Array2<C, 2>{{...}} (design.md "Explicit by default")
+struct C
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+template<typename T, i32 N> struct Array2
+{
+  T elements[N];
+};
+
+i32 sum(const std::Array<i32, 8>& values) { return values[0] + values[7]; }
+i32 second(const Array2<C, 2>& pair) { return pair.elements[1].a; }
+
+i32 main()
+{
+  C p(1, 2);
+  C q(3, 4);
+  i32 total = sum({
+    8, 7, 7, 6,
+    6, 5, 5, 4
+  });
+  total += second({
+    p,
+    q
+  });
+  total += second({
+    { 1, 2 },
+    { 3, 4 }
+  });
+  return total;
+}

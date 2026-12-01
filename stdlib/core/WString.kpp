@@ -415,3 +415,6 @@ WString operator+(wchar_t left, const WString& right)
   result.append(right);
   return result;
 }
+
+// `L"text"s`: a WString of the literal's units, its zeros too (C++'s operator""s of a wide literal).
+WString operator""s(const wchar_t* text, usize length) { return WString(text, ContainerSize(length)); }

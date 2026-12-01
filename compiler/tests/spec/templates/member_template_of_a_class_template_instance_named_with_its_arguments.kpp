@@ -1,0 +1,61 @@
+// spec: a member function template of a class template's instance named with its arguments (`&Concept::check<Ts...>` with Concept `Direct<i32>`, or `Outer<i32>::C` whose check's signature names Outer's T) is the instance's function under all of them: where its signature does not form, a function template whose parameter is `decltype(&Concept::check<Ts...>)*` is no candidate, so a concept check made so (Unreal's TModels_V of CInsertable<FArchive&>) is false for a type without the member; `&Box<f64>::as<i64>` is an `i64 (Box<f64>::*)() const`; clang prints the same
+// found in Unreal's Core (2026-11-30), beside templates/address_of_a_member_of_a_class_template_instance: the qualified member path of the walk (resolveName) typed such a name under the instance's arguments without its own, its parameter U unbound, and a member of a class nested in an instance without the outer class's arguments, so the signature never failed and the `decltype` overload was taken, silently (`22 2222` for `21 2121`), and `&Box<f64>::as<i64>`'s type was no constant to std::isSame: Unreal's CInsertable<FArchive&> held for every type. Binding them needed templates/variable_template_read_while_its_value_is_computed first
+template <typename T>
+struct Direct
+{
+  template <typename U>
+  auto check(U& u) -> decltype(u.mark());
+};
+
+template <typename T>
+struct Outer
+{
+  struct C
+  {
+    template <typename U>
+    auto check(U& u) -> decltype(u.mark(T()));
+  };
+};
+
+template <typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::check<Ts...>)*))[2];
+template <typename Concept, typename... Ts>
+char (&resolve(...))[1];
+
+struct Marked
+{
+  void mark() {}
+};
+
+struct Unmarked
+{
+};
+
+struct TakesInt
+{
+  void mark(i32) {}
+};
+
+struct TakesText
+{
+  void mark(const char*) {}
+};
+
+template <typename T>
+struct Box
+{
+  T v;
+
+  template <typename U>
+  U as() const { return U(this.v); }
+};
+
+i32 main()
+{
+  std::println(sizeof(resolve<Direct<i32>, Marked>(nullptr)), sizeof(resolve<Direct<i32>, Unmarked>(nullptr)), " ",
+               sizeof(resolve<Outer<i32>::C, TakesInt>(nullptr)), sizeof(resolve<Outer<i32>::C, TakesText>(nullptr)),
+               sizeof(resolve<Outer<const char*>::C, TakesText>(nullptr)),
+               sizeof(resolve<Outer<const char*>::C, TakesInt>(nullptr)));
+  std::println(std::isSame<decltype(&Box<f64>::as<i64>), i64 (Box<f64>::*)() const>);
+  return 0;
+}

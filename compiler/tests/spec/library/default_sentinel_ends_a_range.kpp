@@ -1,0 +1,49 @@
+// spec: std::DefaultSentinel (C++'s std::default_sentinel_t) and std::defaultSentinel, the end of a range whose iterator knows itself where the range ends: the range's end() returns one, the iterator's `bool operator==(const std::DefaultSentinel&) const` says whether it is at the end, and a range-for over the range stops there; `it != std::defaultSentinel` and `std::defaultSentinel == it` ask the same operator; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): the iterators of its tile areas (OrthogonalTileArea's, DiagonalTileArea's, BitmapTileArea's, SpiralTileIterator, AirportTileIterator, TileIteratorWrapper), RailStationTileLayout's, VehiclesOnTile's and VehiclesNearTileXY's (16 errors "'default_sentinel_t' is not declared")
+class TileIterator
+{
+public:
+  TileIterator(u32 tile, u32 last) : tile(tile), last(last) {}
+
+  u32 operator*() const { return this.tile; }
+  TileIterator& operator++()
+  {
+    ++this.tile;
+    return this;
+  }
+  bool operator==(const std::DefaultSentinel&) const { return this.tile > this.last; }
+
+private:
+  u32 tile = 0;
+  u32 last = 0;
+};
+
+class Row
+{
+public:
+  Row(u32 first, u32 count) : first(first), count(count) {}
+
+  TileIterator begin() const { return TileIterator(this.first, this.first + this.count - 1); }
+  std::DefaultSentinel end() const { return std::DefaultSentinel(); }
+
+private:
+  u32 first = 0;
+  u32 count = 0;
+};
+
+i32 main()
+{
+  u32 sum = 0;
+  for (u32 tile : Row(10, 3))
+    sum += tile;
+  TileIterator it = Row(4, 2).begin();
+  i32 steps = 0;
+  while (it != std::defaultSentinel)
+  {
+    ++it;
+    ++steps;
+  }
+  bool atEnd = std::defaultSentinel == it;
+  std::println(sum, " ", steps, " ", atEnd, " ", it == Row(0, 1).end());
+  return 0;
+}

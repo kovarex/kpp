@@ -1,0 +1,19 @@
+// spec: --this-warnings with --check prints the warnings at the bare members beside a parse error (the fix passes' `this` pass reads them for apply-fixes.py --this): a check that stops at the parse errors, before code generation, still says those of what parsed, as one that stops at the checker's errors does
+// found by the OpenTTD thread (2026-12-01): a check that stopped at a parse error printed none, so one file's parse error kept the `this` pass from qualifying the bare static members of every file
+// kpp: --check --this-pointer --this-warnings --diagnostic-columns
+// error: this_warnings_beside_a_parse_error.kpp:13:35: error: expected expression (at ';')
+// error: this_warnings_beside_a_parse_error.kpp:12:39: warning: kind is a static member (a bare kind will be the one around the class): write `This::kind`, not `kind`
+i32 kind(u8 feature) { return feature + 1; }
+
+class Engine
+{
+public:
+  static i32 kind(i32 id) { return id * 2; }
+  static bool isRail(i32 id) { return kind(id) == 4; }
+  static i32 broken() { return 1 +; }
+};
+
+i32 main()
+{
+  return Engine::isRail(2) ? 0 : 1;
+}

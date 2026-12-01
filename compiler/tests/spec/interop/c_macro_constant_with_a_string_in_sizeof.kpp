@@ -1,0 +1,9 @@
+// spec: an imported C macro whose body has a string literal inside a sizeof (`(SS_MAX_SCHEME_LENGTH + sizeof("://") + SS_MAX_PATH_LENGTH)`) is a number of sizeof's type, a body that is a string literal a string (`2084 8 3 abc abc`)
+// found by thread UE (2026-11-30): such a body was a `const char*` of the number's value (SS_LENGTH), with no error, and printing it crashed (a silent wrong answer); SS_MAX_URL_LENGTH, with a `:` in its literal, was not declared
+extern "C" import "c_macro_constant_with_a_string_in_sizeof.h";
+
+int main()
+{
+  std::println(SS_MAX_URL_LENGTH, " ", sizeof(SS_MAX_URL_LENGTH), " ", SS_LENGTH, " ", SS_TEXT, " ", SS_PARENTHESISED);
+  return 0;
+}

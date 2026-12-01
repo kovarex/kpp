@@ -1,0 +1,93 @@
+// spec: an operator on SSE float vectors works lane by lane, as clang's GCC vectors: + - * / of two vectors of one type, a scalar on either side made a lane and given to every lane (`v * 2.0f` is each lane times 2; a constant the lane holds exactly too, `1 / v`, `v - 0.5`, a constexpr one by its name), the compound assignments, unary - and +, in a template's instance too; an integer vector's & | ^ and ~ are its bits, as in every lane width; the result is the vector (`auto`, sizeof)
+// found comparing kpp's vector operators with clang's: `v * 2.0f` was a float (the usual arithmetic conversions of a vector and a float), lane 0 times 2, given to every lane where a vector was wanted: 2 2 2 2 for 2 4 6 8, a silent wrong answer; and an operator on two float vectors was `add <4 x float>`, which clang refuses; the expected output is clang's for the same program in C++
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+struct Eight
+{
+  f32 lanes[8] = {};
+};
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m128d v)
+{
+  f64 lanes[2] = {};
+  _mm_storeu_pd(lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+void print(__m128i v)
+{
+  i32 lanes[4] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m256 v)
+{
+  Eight e = std::bitCast<Eight>(v);
+  std::println(e.lanes[0], " ", e.lanes[1], " ", e.lanes[2], " ", e.lanes[3], " ",
+               e.lanes[4], " ", e.lanes[5], " ", e.lanes[6], " ", e.lanes[7]);
+}
+
+template<typename T>
+T twice(T v) { return v * 2; }
+
+int main()
+{
+  __m128 a = {1.0f, 2.0f, 4.0f, 8.0f};
+  __m128 b = {4.0f, 2.0f, 0.5f, -1.0f};
+  f32 s = 2.0f;
+  print(a + b);
+  print(a - b);
+  print(a * b);
+  print(a / b);
+  print(a * 2.0f);
+  print(2.0f * a);
+  print(a + s);
+  print(s - a);
+  print(1 / a);
+  print(a - 0.5);
+  constexpr f64 quarter = 0.25;
+  print(a * quarter);
+  print(-a);
+  print(+a);
+  __m128 c = a;
+  c *= 2.0f;
+  c += b;
+  c -= 1;
+  c /= s;
+  print(c);
+  print(twice(a));
+  __m128d d = {1.5, -2.0};
+  i32 k = 3;
+  print(d * k);
+  print(d + s);
+  print(d / 0.25);
+  print(-d);
+  print(twice(d));
+  auto e = a * 2.0f;
+  print(e);
+  std::println(sizeof(a * 2.0f), " ", sizeof(e));
+  __m256 w = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+  print(w * 0.5f + w);
+  __m128i i = _mm_setr_epi32(1, -2, 3, 0x7fffffff);
+  __m128i j = _mm_setr_epi32(4, 3, 3, 1);
+  print(i & j);
+  print(i | j);
+  print(i ^ j);
+  print(~i);
+  print(+i);
+  __m128i m = i;
+  m &= j;
+  m |= _mm_set1_epi32(8);
+  m ^= i;
+  print(m);
+  return 0;
+}

@@ -371,6 +371,12 @@ namespace resolver_detail
     // A pattern that cannot match its argument at all (`const T` given a function type), as
     // against one that deduces nothing from it: partial specialization matching fails on it.
     bool failed = false;
+    // Deducing a partial specialization's pattern from a class template's argument ([temp.class.spec.match]), not a
+    // call's parameter from its argument: a class argument is not deduced through its bases, which only a call's
+    // parameter is ([temp.deduct.call] 4.3). The match compares the substituted pattern with the argument, so a base
+    // never made one; searching them only took time, each base of a Tuple's chain for each pattern of each lookup of
+    // TupleElement (OpenTTD's dispatch table: 46 s of checking, 2026-12-01).
+    bool ofSpecialization = false;
   };
 
   inline bool isAllCaps(std::string_view s)

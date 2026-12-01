@@ -1,0 +1,22 @@
+// cppinput: C++'s tuple_element_t<I, T>, and tuple_element<I, T>'s type, are the library's TupleElementType<I, T>, the
+// type of element I of a tuple-like type, a const one's const. As OpenTTD's command_func.h, which compares the first
+// element's type of a command's arguments with TileIndex, and its network_command.cpp, which takes a callback's type
+// from a constexpr tuple of them.
+
+private constexpr auto callbacks = std::makeTuple(1, 2.5, 'c');
+
+template <typename P>
+i32 First(const P &p)
+{
+	using A = std::TupleElementType<0, P>;
+	static_assert(std::isSame<std::TupleElementType<1, P>, f64>);
+	return i32(sizeof(A)) + std::get<0>(p) + i32(std::tupleSize<P>);
+}
+
+i32 main()
+{
+	std::Tuple<i32, f64> t(3, 1.5);
+	static_assert(std::isSame<std::TupleElementType<2, decltype(callbacks)>, const char>);
+	static_assert(std::tupleSize<decltype(callbacks)> == 3);
+	return First(t) == 9 ? 0 : 1;
+}

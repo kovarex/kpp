@@ -1,5 +1,5 @@
 // Odds and ends for std:: names converted code uses: <codecvt>'s converters (over WString.kpp's
-// conversions), two concepts and std::numbers' constants.
+// conversions) and std::numbers' constants.
 
 // Filesystem: moved to Filesystem.kpp
 
@@ -67,10 +67,6 @@ struct WStringConvert
     return result;
   }
 };
-
-// Concepts (std::convertible_to, std::equality_comparable).
-template<typename From, typename To> constexpr bool ConvertibleTo = isConvertible<From, To>;
-template<typename T> constexpr bool EqualityComparable = requires (const T& a, const T& b) { a == b; a != b; };
 
 // Namespace-like stubs for rarely-used sub-namespaces.
 struct Numbers

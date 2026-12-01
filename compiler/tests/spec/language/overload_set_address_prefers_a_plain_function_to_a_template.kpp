@@ -1,0 +1,36 @@
+// spec: a name of plain functions and function templates initializing a pointer to or a reference of a function type is the plain function of that type, and a template's instance only where no plain function has it ([over.over] 4), whichever is declared first, at run time and in a constant expression (constexpr pointers, which an array's bound reads); declarations of one function (`extern "C"`'s beside its definition) are one function, and a constant table of them constant data, which a global built at startup before it reads; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01) beside language/constexpr_reference_to_a_function: the walk took the name's first function, so a template declared first was taken for its instance where a plain function of the type follows it (`i32 (*p)(i32) = thrice;` called thrice<i32>: without the half lines the first line printed `4 4 4 4 10` for `3 3 3 4 8`, silently), a plain function first of another type stayed ("a pointer (double(double)*) does not convert to int32(int32)* without a cast"), and an evaluation, which walks the initializer without its target, took the first one too
+template <typename T> T thrice(T x) { return 4 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+
+f64 half(f64 x) { return x / 2; }
+template <typename T> T half(T x) { return x / 4; }
+
+constexpr i32 (*tripled)(i32) = thrice;
+constexpr i32 (*halved)(i32) = half;
+i32 array[tripled(2) + halved(8)];
+
+extern "C" i32 opener(i32 x);
+
+struct Reg
+{
+  const char* name;
+  i32 (*open)(i32);
+};
+
+i32 early = libs[0].open(1);
+private const Reg libs[] = {{"a", opener}, {nullptr, nullptr}};
+
+extern "C" i32 opener(i32 x) { return x + 1; }
+
+i32 main()
+{
+  i32 (*local)(i32) = thrice;
+  i32 (&reference)(i32) = thrice;
+  i64 (*wide)(i64) = &thrice;
+  i32 (*quarter)(i32) = half;
+  f64 (*plainHalf)(f64) = &half;
+  std::println(tripled(1), " ", local(1), " ", reference(1), " ", wide(1), " ", sizeof(array) / sizeof(i32));
+  std::println(halved(8), " ", quarter(8), " ", plainHalf(8.0), " ", early, " ", libs[0].open(2));
+  return 0;
+}

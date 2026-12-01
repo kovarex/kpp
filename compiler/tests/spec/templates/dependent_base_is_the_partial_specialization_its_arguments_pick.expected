@@ -1,0 +1,7 @@
+pointer 1 32 32
+function 2 32 32 64
+member 3 32 64
+call operator 4 116 64 4 4 64
+function template 4 116 64 64
+object 2 3
+primary 0 1

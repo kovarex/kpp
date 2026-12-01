@@ -150,7 +150,17 @@ builds win less unless machine code is cached per function.
   `Small<decltype(V)>` ([temp.param] 4), as a type parameter's against its own (2026-11-29, Unreal's
   UnifiedError; templates/constrained_auto_template_parameter); one anywhere else (a variable's, a
   result's) is an error until it is checked (templates/constrained_auto_parameter,
-  templates/constrained_auto_variable_is_not_supported_yet).
+  templates/constrained_auto_variable_is_not_supported_yet). A type-constraint names a concept
+  ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable template, a function or, in a
+  compound requirement, a type is an error, as C++'s "expected concept name" (2026-12-01: such a
+  parameter took every argument and such a requirement was false, silently, the library's
+  ConvertibleTo being a variable template; templates/type_constraint_naming_no_concept_is_error); a
+  template parameter's type name is a constant parameter of that type (`template<Mode M>`). The
+  library's ConvertibleTo and EqualityComparable are concepts
+  (library/convertible_to_and_equality_comparable_are_concepts), and so are its SameAs, DerivedFrom,
+  Integral, SignedIntegral, UnsignedIntegral and FloatingPoint, defined as C++'s <concepts> defines them
+  so that they subsume one another as there (2026-12-01, OpenTTD's `const std::integral auto&`;
+  library/same_as_integral_and_the_other_core_concepts).
 - Deduction from several arguments (2026-11-05): a template parameter that two arguments deduce
   gets the same type from each, else the template is no candidate ([temp.deduct.type] 2): `f(1,
   2.5)` of `template<class T> f(T, T)` takes another overload or has none. The first deduction stood
@@ -198,7 +208,7 @@ builds win less unless machine code is cached per function.
   a class with a base its parameters decide. Until then only an instance said, and of its
   signature nothing: the call's type was unknown and codegen's error was about what took it. First
   for a function template's signature, then for the rest once the converter dropped cxxopts'
-  stringstream_parser, whose std::StringStream (kpp's stdlib has none) was the converted game's one
+  stringstream_parser, whose std::StringStream (kpp's stdlib had none then) was the converted game's one
   such name, in a template nothing instantiated (C, 6457ebe19). Specs
   templates/undeclared_type_in_a_template_signature_is_error and
   templates/undeclared_type_in_a_template_body_is_error.
@@ -210,6 +220,14 @@ builds win less unless machine code is cached per function.
   partial specializations that both match and neither more specialized than the other are
   ambiguous, a compile error where the type is named (templates/ambiguous_partial_specializations_are_error;
   the first declared was taken).
+- An argument the compiler cannot evaluate (2026-11-30): a class template with specializations named
+  with a value argument that is no constant the compiler could evaluate (a C function's result;
+  Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument
+  picks is not known. That is an error naming the argument where the name is written (a type, a
+  qualifier, an alias of the member a class's instance gives) and the code generator's where it needs
+  such a type (templates/argument_no_constant_picks_no_specialization_is_error). Until then the
+  primary template was taken, silently: Unreal's TCallTraits passed a small class that is no POD by
+  value.
 - Class-type template parameters (2026-11-06, C++20 [temp.param] 6): `template<Fixed F>` takes a
   constant of the class, a named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`, which
   the parser reads as an expression there). The argument is the object's value, its parts (bases,
@@ -246,6 +264,18 @@ builds win less unless machine code is cached per function.
   C++20 hold: a class with `operator<=>` has `<`, `>`, `<=` and `>=`; a defaulted one orders by
   its bases and members in turn and gives `==`; `a != b` is `!(a == b)` for every class.
   (Done 2026-10-25.)
+- The library's literal suffixes are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a
+  std::String (`L"text"s` a std::WString), the parser's call of `std::operator""sv` or `std::operator""s` with the
+  literal and its length, its zeros counted (core/StringView.kpp, String.kpp, WString.kpp). C++ finds them only after
+  `using namespace std::literals;`; kpp has no using-directive for a library (section 16), and converted code keeps
+  C++'s `"text"sv` (OpenTTD's 175). Any other suffix not starting with `_` is an error, as in C++, where no literal
+  operator has it, and so is a program's literal operator of one ([over.literal] 8: C++ reserves them for the
+  library); a program's own keep `_` (`operator""_km`). Until 2026-12-01 the lexer kept such a suffix in the
+  literal's token and everything after it read the literal without it, so `"text"sv` was the chars' array,
+  silently: `f("abc"sv)` called f(const char*) over f(std::StringView), `chars == "abc"s` compared addresses,
+  `"a\0b"sv` was one char long, and `"text"xyz` compiled. Specs language/string_literal_sv_suffix_is_a_string_view,
+  language/string_literal_s_suffix_is_a_string, language/string_literal_unknown_suffix_is_error,
+  language/literal_operator_suffix_without_underscore_is_error.
 - `a != b` is only ever `!(a == b)`: declaring an `operator!=` that returns bool is an error, a member or
   a free function, written, defaulted or a template (kovarex, 2026-11-09: it stops people and machines
   from writing bloat by habit; a written one can only repeat `==` or disagree with it). The converter
@@ -359,6 +389,47 @@ builds win less unless machine code is cached per function.
   is spelled as the program's `const auto TRUE = 1;` (UE's AllowWindowsPlatformTypes.h, converted); of another
   value it stays an error (specs interop/c_import_constant_written_alike, c_import_define_unicode_typedef_alike,
   c_import_constant_of_another_value_is_error).
+- **A header's macro of a name the headers declare (2026-11-30).** A header that declares a type or a
+  function and then makes its name a macro of another one of the same kind (the Windows SDK's tlhelp32.h
+  under UNICODE: the ANSI PROCESSENTRY32 and Process32First, then `#define PROCESSENTRY32 PROCESSENTRY32W`
+  and `#define Process32First Process32FirstW`; MinGW-w64's intrin.h: `_rotl64` declared, then `#define
+  _rotl64 __rolq`) means in the program what C code after the header reads: PROCESSENTRY32 is
+  PROCESSENTRY32W, Process32First is Process32FirstW. The headers' own uses of the name, all before the
+  macro, keep what they were written with: the import renames them `NAME__before_its_macro`, a function's
+  declaration keeping its C symbol through an asm label (macOS's with its `_`), and gives NAME the macro's
+  meaning, a typedef of the type or a constant of the function, as other macros of a function are
+  (`const auto _rotl64 = __rolq;`). Such a constant is no C symbol: it is named `kpp.macro.NAME`, beside
+  the header's function of NAME that a C library defines. A macro of an enumerator's name stays a
+  constant of its value. Until then the import kept the header's declaration of NAME and dropped the
+  macro: a program's PROCESSENTRY32 was the ANSI struct and its Process32First the ANSI function, which it
+  called without an error, a silent wrong answer (Unreal Engine's Core, whose Windows::PROCESSENTRY32 is
+  PROCESSENTRY32W: FProcEnumInfo's constructor matched no declaration). Spec
+  interop/c_macro_renaming_a_name_the_header_declares.
+- **A macro constant's body and its type (2026-11-30).** A body that compares (`==`, `!=`, `<`, `>`, `<=`, `>=`),
+  chooses (`?:`) or takes a remainder (`%`) is a constant too, as one of other arithmetic is (winbase.h's `#define
+  PROC_THREAD_ATTRIBUTE_HANDLE_LIST ProcThreadAttributeValue (ProcThreadAttributeHandleList, FALSE, TRUE, FALSE)`, which
+  chooses by `(Thread != FALSE) ? PROC_THREAD_ATTRIBUTE_THREAD : 0`, was none: Unreal's "'PROC_THREAD_ATTRIBUTE_HANDLE_LIST'
+  is not declared"); one with an assignment's `=` never is. Its type is C's: the value of a comparison or a logical
+  operator (`(A <= B)`, `(A && B)`, `!A`, as all of the body) is an int, where kpp's operators make a bool; a body that is
+  one string literal (`"text"`, `L"text"`, in parentheses or not) is a string, and one with a string literal inside a
+  sizeof a number of sizeof's type: ktmtypes.h's `(sizeof (L"\\Enlistment\\") + (38 * sizeof (WCHAR)))` was a
+  `const wchar_t*` of the number's value, with no error, and printing one crashed (a silent wrong answer); wininet.h's
+  `(INTERNET_MAX_SCHEME_LENGTH + sizeof("://") + INTERNET_MAX_PATH_LENGTH)` was none. String literals beside each other in
+  a body, and the names of macros whose body is such literals (glibc's `#define PRId64 __PRI64_PREFIX "d"` with `#define
+  __PRI64_PREFIX "l"`, wincrypt.h's `CERT_GROUP_POLICY_SYSTEM_STORE_REGPATH L"\\EFS"`), are the one literal C reads: such
+  a body was a `const char*` without its value, so PRId64 printed as an empty string (a silent wrong answer), and literals
+  alone beside each other made no constant. A literal beside anything else (a number's macro, a literal of the other
+  width) makes no constant, so a use of the name is an error. A choice's or a comma expression's type is that of the
+  operands that give its value (`c ? a : b`'s second and third, a comma's last one): kpp's type of it, whatever the
+  condition's, or C's int where they compare. A list, values with commas between them outside parentheses (d3d9types.h's
+  `#define D3DSINCOSCONST1 -1.5500992e-006f, ...`, which C code writes in braces), is no expression and no constant (its
+  declaration was a parse error, ignored). A body with a function-like macro, which clang expands in the import's own
+  file, is no constant where its value is the place of its use (`__LINE__`, `__FILE__`, `__COUNTER__`: OpenCL's
+  CL_PROGRAM_STRING_DEBUG_INFO, a `STRINGIFY(__LINE__)`), as kpp has no use of a macro to expand it at: the import
+  expands each such body twice, on other lines of another file, and keeps the ones that come out the same. Such a body
+  was a constant of that file's line or count, a silent wrong answer. Specs interop/c_macro_constant_with_a_comparison,
+  c_macro_constant_with_a_string_in_sizeof, c_macro_string_concatenation,
+  c_macro_constant_of_a_choice_or_a_comma_expression, c_macro_of_a_list_is_error, c_macro_of_the_place_of_its_use_is_error.
 - **Converted code imports once per library (kovarex, 2026-11-02).** An import is the whole program's
   wherever it is written, so the converter writes no import into a converted file: each library's
   (each converted root's) C headers are imported once, in its `c-imports.kpp` (src/c-imports.kpp for
@@ -413,6 +484,17 @@ builds win less unless machine code is cached per function.
     SSE operations are emitted as their instructions, never as CRT calls; clang's implicit ones
     (`__popcnt`, `_rotl8`) are declared by the import of intrin.h. Specs interop/msvc_intrinsics,
     interop/sse_scalar_conversions.
+    An operation whose instruction is in an extension beyond the target's baseline (x86-64's SSE2):
+    SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding and `_mm_packus_epi32`, AES-NI's, SHA's and WAITPKG's
+    `_tpause`, compiles the function that uses it for that extension (its definition's target features),
+    as MSVC compiles an intrinsic in any function and clang one under `__attribute__((target(...)))`;
+    such a function is then not always inlined, since LLVM would inline it into a caller compiled for the
+    baseline, which has no such instruction. Calling it on a processor without the extension is the
+    program's to prevent, as in C++ (a cpuid test). Operations LLVM writes with the baseline's
+    instructions (SSE3's lane moves, SSE4.1's widening, blends and inserts, SSSE3's abs) need none.
+    The C++ back end writes the same features as a `target` attribute. (2026-11-30, for Unreal Engine's
+    Core; specs interop/sse_lane_moves_unordered_compares_and_streams,
+    interop/sse4_lane_conversions_rounding_blends_and_inserts, interop/aes_sha_and_tpause_instructions.)
 
 ### 6. Language changes from the proposal (not yet scheduled)
 Real enum class with methods/str()/iteration, `this` as a reference, required `this.`,
@@ -431,7 +513,11 @@ is a reference (kovarex, 2026-11-07, 23d): a copy is `[copy = this]`, the object
 Based on [macro-survey.md](macro-survey.md): Factorio's 611 macros and 22,647 expansions fall
 into eleven cases and none of them needs textual substitution, so kpp has no preprocessor. A `#` or
 `%:` line in kpp source is a compile error, each one reported (until 2026-11-06 it was skipped, so that
-`#ifdef NOPE` compiled its body); the C and C++ a conversion or an import reads keep theirs. The
+`#ifdef NOPE` compiled its body); the C and C++ a conversion or an import reads keep theirs. So is a name in
+capitals used as C++ uses a macro where a declaration stands, `NAME;`, `NAME(...)`, `NAME` before a `}` or a call among
+an enum's values (2026-11-30): the parser passes over such a use in the C++ it converts, which it cannot expand, and
+until then it did the same in kpp source, so a struct of Unreal's whose field macro the expansion had left declared
+none of its fields, with no error (spec language/macro_use_as_declaration_is_error). The
 replacements, in the order of how much code they remove:
 1. Tests and `check` in the compiler: `test name { ... }` declarations the compiler collects
    and the standard runner selects; `check(expr)` reports the text, the location and the operand
@@ -1517,6 +1603,13 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `::check(1)`). Decided (kovarex, 2026-11-07): a global `check` is no exception, and a member named
   check stays fine: `obj.check(x)` and `this->check(x)` are member access, never the statement
   (kpp/test_check_member_call).
+- **Catch2's tests** convert to these too (2026-12-01, OpenTTD's 95 `TEST_CASE`s): in a file that includes
+  Catch2's header the converter writes its macros in kpp's syntax (Converter/CatchTests.inl, the mapping in
+  [test-suites.md](test-suites.md)). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
+  identifier, each `SECTION` a test of its own (Catch2 runs the test once per section), a `GENERATE` a loop over
+  its values, and `INFO` and `CAPTURE` the messages of the checks after them; what has no counterpart stays
+  Catch2's macro, a compile error. `kpp --test --this-pointer` builds such tests before the passes convert
+  `this`: the driver's own sources, the runner's, keep `this` the object (kpp/test_runner_beside_this_pointer).
 Spec snippets: kpp/test_suite_helper_uses_require, kpp/test_before_each, kpp/test_current_name,
 kpp/test_run_by_name, kpp/test_run_by_name_unknown, kpp/test_run_captured, kpp/test_run_hook,
 kpp/test_ended_public, kpp/test_check_hidden_name_is_error, kpp/test_check_member_call, kpp/test_check_hidden_by_dependent_base_is_error,
@@ -1632,7 +1725,11 @@ kpp/test_check_char_pointers_is_error.
   and 16: sizes alone, every address differs. On a class that is not empty the attribute changes
   nothing: a member's padding holds nothing of the class around it, the rule for a base's. Anywhere
   but on a non-static data member that is no bit field it is an error, as clang's. Specs
-  classes/no_unique_address_*.
+  classes/no_unique_address_*. `[[msvc::no_unique_address]]`, MSVC's spelling, which MSVC honours and
+  clang and g++ ignore on the other targets, is the same attribute (2026-11-30: Unreal's
+  UE_NO_UNIQUE_ADDRESS converted for Windows; the parser skipped it, and TAtomicRefCount's empty member
+  took a byte and its padding, 8 bytes for MSVC's 4, silently; spec
+  classes/msvc_no_unique_address_is_no_unique_address).
 - On Windows a class with a vtable pointer of its own lays its bases and members out from their
   largest alignment after it, as MSVC does: `class Over { virtual ~Over(); char c; alignas(16)
   double d; }` has c at 16 and d at 32 (48 bytes), where Itanium's layout (the other targets) puts c
@@ -1648,6 +1745,16 @@ kpp/test_check_char_pointers_is_error.
   the pointer's type is written) has no counterpart: symbols do not depend on order, every class is
   known, so such a pointer has its class's size (the game's CommandWrapper::command, to a member
   function of CommandProcessor, is 8 bytes where the C++ build has 24).
+  Zero-initialization makes a pointer to a data member null, -1, wherever it zeroes one (C++'s
+  [dcl.init] 6.1, the null member pointer value): a value-initialized one (`Data d{};`, `Data()`,
+  `new Data()`, `new Data[n]()`, `T{}` and `T()` in a template), a member without an initializer or a
+  base of a zeroed class, an array's elements after its list, a union's first member, and a global's
+  or static local's image (storeZero's storeNullMemberPointers, constant data's
+  nullMemberPointerBytes). Until 2026-12-01 each was 0, the first member's offset, silently (spec
+  classes/value_initialized_data_member_pointer_is_null). The null member pointer is a constant, the
+  interpreter's Int 0 of its type as a null pointer's is: nullptr given to one and its type's
+  value-initialization (Unreal's Projection tests `TIsMemberPointerToFunction(DecayedInvocable0Type{})`
+  in an if constexpr; spec language/null_member_pointer_is_a_constant).
 - A bit field's value promotes by its width, as C++'s [conv.prom] 5 has it, on every target
   (kovarex 2026-11-05: "follow the standard here"; MSVC keeps the declared type): an operand of
   arithmetic, a comparison or `?:` that designates a bit field of an integer type is an int when
@@ -1829,6 +1936,26 @@ of more was unsupported; interop/sse_brace_list_fills_lanes_in_order). More valu
 error, as clang's "excess elements in vector initializer": kpp's `__m128i` has 4 lanes of int32, where
 MSVC's union takes 16 chars and clang's vector 2 int64; a lane's value narrowed is refused as an
 element's is (interop/sse_brace_list_with_more_values_than_lanes_is_error).
+An operator on SSE vectors works lane by lane, as clang's GCC vectors (2026-11-30): a float vector's `+ - * /` of two of
+its type, or of it and a scalar converted to the lane's type and given to every lane, its `-` and `+`; an integer vector's
+`& | ^` of two of its type and `~`; the result is the vector (interop/sse_vector_operators_lane_by_lane). A scalar
+converts where nothing is lost, as clang's "implicit conversion would cause truncation" has it: a float to a double lane,
+an integer of no more bits than the lane's mantissa (24, 53), another only as a constant the lane holds exactly (`v * 2`,
+`v - 0.5`; not `v * 0.1` or a double variable with float lanes, interop/sse_vector_and_a_scalar_it_would_truncate_is_error).
+Until then the usual arithmetic conversions made `v * 2.0f` a float, lane 0 times 2, given to every lane, a silent wrong
+answer. An integer vector's other operators, and any with a scalar, are errors: kpp's `__m128i` has 4 lanes of int32 and
+clang's 2 of int64, so `i + j` and `i & 1` would work on other lanes than clang's, and MSVC has no operators on vectors;
+an intrinsic names its lanes (interop/sse_integer_vector_arithmetic_is_error). So are a comparison (clang's is a vector
+of masks, not built), two vector types (clang reads the right one's bits as the left one's lanes), a float vector's
+`% & | ^ << >> ~`, and `++` and `--` (interop/sse_vector_operator_not_built_is_error). A conditional of an SSE
+vector and a scalar is the vector, the scalar given to every lane as an operator's is
+(interop/sse_vector_conditional_with_a_scalar; it was the then branch's type, so `c ? 2.0f : v` was v's lowest lane in
+every lane, a silent wrong answer), and a scalar beside an integer vector is an error. A vector converts to a vector of
+its size by its bits (clang's lax vector conversion, and its cast), to none of another size, and to or from no scalar,
+implicitly or by a cast, as clang has it: an intrinsic gives the lowest lane (`_mm_cvtss_f32`) or a value in every lane
+(`_mm_set1_ps`), and MMX's `__m64` and a 64-bit integer convert by their bits
+(interop/sse_vector_and_a_scalar_converted_is_error; until 2026-11-30 a vector converted to its lowest lane and a scalar
+to every lane, implicitly too).
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
@@ -2212,6 +2339,24 @@ kovarex, 2026-11-01:
   another name (`u32` is `unsigned int`, `i64` is `long long`, `u8` is `unsigned char`, `f64` is
   `double`), so C interop, layouts and overloads are C++'s: a converted `f(int)` beside
   `f(int32_t)` is one function.
+- **The names are built in, as C++'s `int` is (2026-12-01).** What a bare name finds may not take one of
+  them, `usize` included: a typedef, an alias, a class or enum, a class's own type, a function or variable of
+  a namespace, a parameter, a template parameter or a local of that name is "`i32` is built in: it names a
+  kpp number type, and only a data member, a member function or an enumerator may take its name (design.md
+  13)". Those three may, as `this.`, an object, the class or the enum names them (`p.u32`, `Format::u8`; a
+  bit-field `unsigned u32 : 32`, as C++'s tests write one). A lookup from kpp code finds no declaration of
+  one, so a bare name of one is kpp's type in every file, beside such a member or declaration too (`sizeof(u32)`
+  in a class with a member u32 is 4), and the library's code is not reported for one. Before, the names were
+  the resolver's fallback where a lookup found nothing: a program's `typedef i64 i32;` made i32 eight bytes in
+  every file, the library's too (an error only where the library's overloads of i32 and i64 became two of one
+  function, and in none without the library), `struct f32` replaced f32 and a namespace's `using u8 = u16;`
+  its u8, silently; a member u32 made a bare u32 in its class the member. Imported C keeps its own typedefs (a
+  header's `typedef uint8_t u8;`, kpp's u8 where the two agree: the imported typedefs, below), and so does
+  the C++ the converter reads. The converter drops a C or C++ alias of a number name for that same type
+  (`typedef uint8_t u8;`, `typedef int32_t i32;`: Monocypher's in OpenTTD, found 2026-12-01, whose `typedef i32
+  i32;` gave 4,509 errors of the library's code), keeps one for another type (an error), and renames a local
+  or parameter of such a name (`size_t i16` is `usize i16_`). Specs language/kpp_number_name_declared_is_error
+  and language/kpp_number_name_as_a_member_or_enumerator, cppinput kpp_number_alias_of_its_own_type.
 - **C's names are for C interop.** These are `int`, `unsigned`, `short`, `long`, `long long`,
   `signed char` and `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`,
   `ptrdiff_t`, `intptr_t` and `uintptr_t`. They are kept, with C++'s meanings, for the imported C
@@ -2535,6 +2680,72 @@ As converted (thread C, 2026-11-02):
   c)`, StringUtil's `sprintf(s, "%.14g", value)` and PerformanceLogger's 2 `snprintf(buffer, N,
   format, ...)` of a run-time format.
 
+As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting {fmt} that day):
+- A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
+  `fmt::print` statement `print(pieces)` (its `FILE*` first where it names one): the format's text
+  between its fields as literals (`{{` and `}}` one brace), each field its argument as the piece that
+  writes it. `{}` and `{N}` read the arguments; an argument read twice is written twice only where its
+  text is a name, a member, a literal or a cast, and a field's `{}` width or precision is the argument
+  after the value, as {fmt}'s. `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and `octal`, `{:08X}`
+  `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}`
+  `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are `scientific` and `significant`,
+  `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
+  a number goes right and text left, as in {fmt}.
+- An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
+  (core/format.hpp) writes it (164 fields). Written as they are, each counted in the conversion
+  report: a value whose type the converter does not know (248 fields: members of classes it does not
+  resolve, calls' results), where an enumeration among them prints its name; `{:x}` of a signed value
+  or one of unknown type, `hex(x)`, whose negative value prints its bits where {fmt} wrote `-ff` (28);
+  a floating `{}`, the library's shortest text, positional to 1e16, where {fmt} chose the shorter
+  form (none in OpenTTD).
+- The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
+  rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
+- Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
+  macro expansions and 206 direct ones written `toString(pieces)`, 53 `print(pieces)`. Left as they
+  are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
+  3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
+  a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
+  `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+- `fmt::format_to(out, format, values...)` into an output iterator is `std::formatTo(out, pieces...)`,
+  the library's (docs/stdlib/text.md), which writes the text through the iterator a character at a
+  time and gives the iterator past it, as std::format_to does; the iterator stays as it is
+  (`std::back_insert_iterator<std::string>` is std::BackInsertIterator<std::String>), so a copy of
+  it still appends to its string, which writing the calls `out << pieces` on a `String&` would not
+  keep (`auto it = builder.back_inserter();` would copy the string). OpenTTD (5bf68af4): 63 calls
+  (gamelog's FormatTo overrides, the console's lists, StringBuilder's back_inserter), one left (a
+  format of a macro and a literal); errors after the fix passes 1,775 to 1,675. cppinput
+  fmt_format_to_output_iterator.
+- The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append: a
+  function template of a namespace whose parameters after a `fmt::format_string` one are only
+  forwarding references to its own template parameters, the last a pack) take `std::Text text` in
+  their place and are no templates. Their body's `fmt::format(format, values...)` is `toString(text)`
+  and `fmt::format_to(std::back_inserter(out), format, values...);` is `out << text;`; anything else
+  that names the format, a value or a template parameter leaves the function as it is, with a todo.
+  Their calls with a literal format are the pieces, in a macro's expansion and in code the converter
+  does not parse too (OpenTTD's DEFINE_POOL_METHOD functions, read by their tokens); a call given
+  fewer values than the function takes is another overload's and stays (IConsolePrint's of a
+  string). A call the pieces do not write has its format written `fmt::runtime(format)`, a compile
+  error, where the function taking a Text would print the format's braces: no silent wrong text (4
+  in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
+  twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
+  3,507. cppinput fmt_format_functions_take_text.
+- The program's formatters (OpenTTD's core/format.hpp: `struct fmt::formatter<T, Char> :
+  fmt::formatter<typename T::BaseType>` for each type of its concept ConvertibleThroughBase, and
+  `fmt::formatter<E, Char>` for every enumeration) are their types' text. One that writes a member's value
+  through its base formatter (`return parent::format(t.base(), ctx);`, its parse, if any, its base's)
+  gives each class it formats `void appendTo(std::String &out) const { out << this->base(); }` after
+  base(): the class a specialization names (`fmt::formatter<Label>`, the value a number or a text), or each
+  class whose own members meet the concept its parameter is constrained by (`typename T::BaseType`: a
+  member type; `{ a.base() } noexcept -> std::convertible_to<int64_t>`: a const noexcept member function
+  whose result is a number, or a type a parameter of the class gives, a number in each instance the
+  program names: {fmt} wrote an enumeration's value by its formatter, as its number, where kpp's text
+  writes its name). A class with no such function, or an appendTo of its own, gets none. The formatter
+  goes once it gave a class its appendTo, the enumerations' one always (their fields are their numbers,
+  above); one of another shape stays, an error ("'fmt' is not declared"). OpenTTD (kovarex/OpenTTD
+  7eb88e32's run.sh with md5 and Monocypher): both formatters, and the appendTo of StrongType::Typedef,
+  PoolID, BaseBitSet, OverflowSafeInt and DestinationID; errors after the fix passes 554 to 502.
+  cppinput fmt_formatter_of_a_type_as_its_append_to.
+
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 
 kovarex, 2026-11-01: "lets keep the private for per file private". A top-level declaration marked
@@ -2574,6 +2785,25 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - Two private declarations of one name in one file are the usual clash ("top-level names are
   global"); two files' never meet. Naming another file's private name is "'helper' is private to
   PATH".
+- A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its
+  file's operators only, wherever in the file they are written (a top-level function, a namespace's, a
+  member defined there out of its class's file, a global's initializer, a constant expression): beside the
+  global ones, as C++ overloads a source file's static operator with those its headers declare, and hiding
+  a global one of its parameters, which C++ never declares in the same translation unit (2026-12-01). Another
+  file's is no candidate, as a C++ static operator is none outside its translation unit, unless the operand
+  is a class or enum private to that file too, as a function's argument-dependent lookup has it: a library
+  template's instance sorts a private class by its file's private operator<. (Until then a class of a file
+  with private names took that file's private operators to every file's code, silently, and a file's own
+  were found from its top-level functions only: kpp/private_operators_of_two_files,
+  kpp/private_operator_from_another_file_is_error.)
+  Not yet: an instance made in a file does not see that file's private operator for a global class (C++
+  finds a source file's static operator from a point of instantiation in its translation unit,
+  [temp.dep.candidate]): the instance is one for the program, made from its template's file
+  (kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file, pending). OpenTTD's
+  newgrf_badge_gui.cpp sorts with its static operator<=> this way and script_priorityqueue.cpp's std::find
+  compares with its static operator==, both static and so global as converted until the converter writes a
+  .cpp's static operators private. Open question for kovarex: an instance of its own for a file with
+  private operators that makes it, or this kept as a difference from C++.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's
   tag>::helper`), so two files' private functions, globals, classes, vtables and template
   instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of
@@ -2613,6 +2843,15 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   too where no other file spells the name, so the file's calls see both (Unreal's UnrealNames.cpp:
   the templates GenerateLowerCaseHash and BatchLoadNameWithHash beside their static overloads,
   2026-11-29).
+- A source file's own name, a `static` or an anonymous namespace's, that a header only it includes names stays
+  global, its `static` gone, where no other file spells it (2026-12-01): C++ compiles the header's text in the
+  file, and in kpp the header is a file of its own, from which a private name is hidden. OpenTTD's table/settings.h,
+  the settings table that settings_table.cpp alone includes, declares and names its callbacks (`static void
+  TownFoundingChanged(int32_t new_value);`), and table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
+  GetInspectWindowNumber: 72 errors "'SettingHelpWallclock' is private to settings_table.kpp", 44 names kept global
+  (OpenTTD 5bf68af4). Not for the file's own header (Foo.h beside Foo.cpp: one file in kpp, which sees its private
+  names), nor for a name another file spells, which stays private, its use in the header an error: global, it would
+  meet that file's name, or overload it, where C++ keeps the two apart.
 - Not yet: such a function that another file names (a header declares it), which stays global, so
   its file's calls of it find the private overload alone, an error.
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
@@ -4300,14 +4539,20 @@ template argument, of an enumeration or a class nested in it (C++'s associated c
 class's private and static members and member types). Names and operators alike, unary ones
 included; the candidates join the namespaces' functions of the name in one overload set. A class
 template's friend is its instance's, one function per instance, and so is the friend of a class nested
-in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); a call whose arguments are of two
-instances of one template, both with friends of the name, is an error ("not supported in one
-call"), not one instance's friend chosen. A defaulted friend comparison (`friend bool
-operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member comparison. Specs
-classes/hidden_friend_functions, hidden_friend_lookup, hidden_friend_without_class_argument_is_error,
-hidden_friends_of_two_instances_is_error, defaulted_friend_comparison, hidden_friend_of_nested_enum,
-hidden_friend_in_nested_class_of_template; expressions/free_unary_operator
-(a free unary operator was not emitted before, namespace ones included).
+in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); the friends of two instances of one
+template that a call's arguments reach are two functions each, ranked each with its instance's
+arguments, and the call runs the instance chosen, as C++ has it (OpenTTD's StrongType::Typedef, whose
+bases Compatible<i32>::mixin and Compatible<i64>::mixin each declare `operator==(const TType&,
+TCompatibleType)`; until 2026-12-01 such a call was an error, "not supported in one call"). The checker
+records the instance on a call (CallExpr::calleeClass), as it does for the functions using-declarations
+bring from two instances of one template (`using Base<Ts>::size...;`); for an operator, code generation
+ranks the instances declaring its friend again (GlobalScope::hiddenFriendClass). A defaulted friend
+comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member
+comparison. Specs classes/hidden_friend_functions, hidden_friend_lookup,
+hidden_friend_without_class_argument_is_error, hidden_friends_of_two_instances_is_error,
+hidden_friends_of_two_instances_of_one_template, defaulted_friend_comparison, hidden_friend_of_nested_enum,
+hidden_friend_in_nested_class_of_template; templates/using_declarations_of_two_instances_of_one_template;
+expressions/free_unary_operator (a free unary operator was not emitted before, namespace ones included).
 
 **The question** (kovarex): why are the standard library's types structs (`struct String`), and
 what do two keywords buy when the only difference is that a struct starts public? He uses
@@ -4565,7 +4810,11 @@ type), by whichever thread asks first:
   parameters and body copied, its captures and closure the lambda's).
 - GlobalScope::privateInstance: for the one emitter that re-types a function once per pack element
   (or `for constexpr` element), a copy of the instantiation nobody else reads; its lambdas keep the
-  instantiation's closure types.
+  instantiation's closure types, and its nodes the types the instantiation's walk wrote (since
+  2026-12-01: walking the copy again was 6.8% of codegen's CPU time in the game's debug build). A
+  copy holding what that walk made of its own (a local class or enum, a tuple-like binding's hidden
+  variables, a call's arguments arranged by type) is copied again without the types and walked;
+  KPP_CHECK_PRIVATE_COPY=1 compares each copy that kept them with one walked so.
 
 retypeFor survives only for that per-element re-typing of a private copy; nothing writes into a
 template's own nodes after the generic pass. With that, codegen emits on all threads (level by
@@ -4664,9 +4913,24 @@ as the emitted code does, and never takes the erroring path.
   malloc's 16 bytes; `new` of a type aligned to more (2026-11-27, C++17's aligned allocation) takes a block of its
   alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor
   (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or free; new[] of
-  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error. Until the layout file
-  exists the checker's sizes (resolver.cpp, constSizeOf and constAlignOf, for template arguments
-  like `AlignedBytes<sizeof(T), alignof(T)>`) mirror these rules.
+  one, and one in a program with its own global operator new (std::align_val_t's form, not built yet), is an error.
+  The library's containers take the blocks and nodes of such elements the same way (2026-11-30, kovarex's
+  `std::Vector<Aligned>` of an alignas(64) Aligned had data() % 64 == 48): allocateBytes(bytes, alignment) and
+  allocateArray<T>, given back by freeBytes and freeArray (stdlib/core/Sizes.kpp). Until the layout file
+  exists the front end ports the code generator's layout for the constants it evaluates (template
+  arguments like `AlignedBytes<sizeof(T), alignof(T)>`, array lengths, `if constexpr`, requires clauses):
+  Resolver/ByteLayout.cpp, rule for rule Codegen/Layout.cpp's buildStruct, alignPadding and fieldsSize
+  (the vtable pointer, polymorphic bases first, empty bases and [[no_unique_address]] members without
+  storage, bit fields by MSVC's or SysV's rules, #pragma pack, alignas, `when` members, MSVC's push back
+  after a vtable pointer) and a closure's fields from its captures in the code generator's order
+  (closureSlots). A static_assert or a constexpr variable that needs a layout stays the code
+  generator's, with its own. The code generator checks every layout a constant took against its own
+  and reports a difference as a compiler bug at the class (Emitter::checkFrontLayouts), so the two
+  copies of these rules never differ silently: a change to one is made in the other. (2026-11-30;
+  until then the checker had a model of its own with no vtable pointer, a byte for every empty base
+  and [[no_unique_address]] member, a bit field's whole type, every `when` member and no closure:
+  `Holder<sizeof(Virtual)>` had 4 bytes for the program's 16, silently. Spec
+  classes/size_of_a_class_in_a_template_argument_is_its_layout.)
 - Constant data: a constexpr global or static member whose value evaluates is emitted as constant
   data (its value lowered to an LLVM constant) instead of by a startup function.
 - A cache of (declaration, arguments) to value, thread-safe like the instantiation records, so
@@ -4931,7 +5195,10 @@ written whoever calls it (language/consteval_lambda_captures); a generic lambda'
 instance of its call operator for the arguments the call deduced, as code generation calls it
 (language/consteval_generic_lambda_call). A reference bound through a cast to a
 reference type, through move() or forward() or a call returning `T&&`, refers to the object too
-(language/consteval_reference_through_cast), and a call whose reference result a reference is bound
+(language/consteval_reference_through_cast); one that reads a value's bytes as another type (`(u32&)f`, a C cast to a
+reference to a non-const T that no static_cast makes, [expr.cast] 4, or `reinterpret_cast<u32&>(f)`) is no constant, as
+in C++ ([expr.const] 5.15), where it was f's value converted, 1 for the bits 1065353216 that code generation reads, until
+2026-11-30 (language/reinterpreting_reference_cast_in_a_constant_is_error). A call whose reference result a reference is bound
 to runs once: a result that refers to a constant (a global's element) is its value, one that refers
 to no object the run holds a place of is no constant, never a second run for a copy
 (language/consteval_reference_call_runs_once). So do `*it` and `*optional` (the class's operator* run on
@@ -5156,7 +5423,13 @@ The smallest language that is still kpp, as the target of the first code generat
   the constructors by its conversions and wins a tie; an explicit guide is no candidate for
   copy-initialisation (`T x = ...`). Why: guides are part of C++'s deduction, and dropping one
   (as the parser did) deduces other arguments than the code says, silently. Spec:
-  templates/deduction_guide_target. With nothing to deduce from (`NP p;`, `NP()`, `new NP`) a pack is
+  templates/deduction_guide_target. A guide's constant template parameter of a named type
+  (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a function
+  template's, and so is an out-of-line static data member definition's (2026-12-01: neither's
+  parameters were classified, so such a guide took no array and the library's `std::Span s(a)` of a
+  built-in array had a dynamic extent, silently;
+  templates/constant_parameters_of_named_types_in_guides_and_out_of_line_members). With nothing to
+  deduce from (`NP p;`, `NP()`, `new NP`) a pack is
   empty and a parameter takes its default, a class of no constructor having the guide of `C()`
   (2026-11-06, templates/class_arguments_with_no_initializer); a template's own walk leaves `NP p;` to
   its instances, as the name inside the class is the injected one, in a specialization that
@@ -5166,7 +5439,13 @@ The smallest language that is still kpp, as the target of the first code generat
   Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`) initializes each
   base from the pattern's element (2026-11-07, templates/pack_expansion_pattern_as_base); a lambda's closure is such a base too,
   its captures its subobject (classes/lambda_closure_as_base), converting to it as to any base
-  (classes/conversion_to_closure_base). A closure's traits and its destructor's exception specification
+  (classes/conversion_to_closure_base). A closure converts to a pointer to function only where its lambda has no
+  lambda-capture (`[=]` taking nothing has one), and only to the pointer to its own function, its call operator's parameter
+  and result types, a generic lambda's instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`,
+  overload resolution, isConvertible and the code generator alike (2026-11-30; until then the type checker converted
+  every closure to every pointer to function, and the code generator gave a `[=]` taking nothing a pointer and read a
+  reference result as the number: language/lambda_converts_to_a_pointer_to_its_own_function_only,
+  language/lambda_with_a_capture_list_as_a_function_pointer_is_error). A closure's traits and its destructor's exception specification
   come from what it holds by value as the code generator lays it out (GlobalScope::closureValueParts,
   the same capture analysis, which the layout checks against): with a lambda-capture (`[=]` taking
   nothing included) no default constructor and a deleted copy assignment ([expr.prim.lambda.closure]
@@ -5186,19 +5465,20 @@ The smallest language that is still kpp, as the target of the first code generat
   term, and if we can convert it, I would prefer that, writing 0 instead of nullptr is not nice"; it
   replaced C++'s rule, kept from 2026-10-29 until the converter wrote nullptr, C's 6f248ebe). An integer
   0 of kpp's own sources that would become a pointer or member pointer without a cast is an error at
-  the 0 itself: "the literal 0 is no pointer: write nullptr (design.md 4)" (an initializer, an
-  assignment, a comparison either way round, an argument, a return, a template's return; a constant
-  that is 0 too, "an integer 0 is no pointer"). `take(0)` with `take(int)` and `take(Entity*)` is
-  take(int). So of overloads C++ finds alike, one that would take a literal 0 as a pointer is no
-  candidate while another remains (2026-11-06, following from this rule): `take(0)` with take(u64)
-  and take(const char*) is take(u64), where C++ finds the two conversions alike and the call
-  ambiguous (String's `s.replace(0, 0, "<")` beside its iterator overload, constructors alike).
-  One that C++ prefers, its pointer conversion the better (`show(0)` with show(const char*) and
-  show(Big), Big made from a u64), stays the choice, and its 0 is the error above (where the
-  converter writes nullptr), never another overload's call. Imported C keeps C's rule (its 0 and
-  NULL are null pointers). Specs language/literal_zero_null_pointer,
+  the 0 itself: "the literal 0 is no pointer: write nullptr (design.md 4)" (an initializer, a member
+  initializer, a brace list's element, an assignment, a comparison either way round, an argument, a
+  return, a template's return; a constant that is 0 too, "an integer 0 is no pointer"). `take(0)` with
+  `take(int)` and `take(Entity*)` is take(int). So of overloads C++ finds alike, one that would take a
+  literal 0 as a pointer is no candidate while another remains (2026-11-06, following from this rule):
+  `take(0)` with take(u64) and take(const char*) is take(u64), where C++ finds the two conversions
+  alike and the call ambiguous (String's `s.replace(0, 0, "<")` beside its iterator overload,
+  constructors alike). One that C++ prefers, its pointer conversion the better (`show(0)` with
+  show(const char*) and show(Big), Big made from a u64), stays the choice, and its 0 is the error above
+  (where the converter writes nullptr), never another overload's call. Imported C keeps C's rule (its 0
+  and NULL are null pointers). Specs language/literal_zero_null_pointer,
   language/zero_literal_as_pointer_is_error, language/literal_zero_never_chooses_a_pointer_overload,
-  language/literal_zero_for_a_better_pointer_overload_is_error.
+  language/literal_zero_for_a_better_pointer_overload_is_error,
+  language/zero_as_pointer_in_member_initializer_or_brace_list_is_a_check_error.
 - **A pointer converts without a cast only as in C++** (2026-10-31): to the same type with added
   qualifiers (at every level as [conv.qual] allows: `T* const*` to `const T* const*`), to `void*`
   from an object pointer, from a derived class to its base; a function or array to a pointer to it.
@@ -5242,7 +5522,15 @@ The smallest language that is still kpp, as the target of the first code generat
   5. `(f)(x)` is a call. `(T)(U)x` is two casts when `(U)` can only be a type (a builtin, a
      pointer, reference or const type, a template's instance): `(HANDLE)(long long)-1`, since no
      argument list is a bare type (2026-10-29). Imported C headers know their typedef names, so
-     there `(HANDLE)(LONG_PTR)-1` is two casts as well.
+     there `(HANDLE)(LONG_PTR)-1` is two casts as well. `(name) -x` (also `+x`, `*p`, `&x`) is a
+     cast when the resolver finds a type of that name where it is written (finishIndex), else the
+     operation. The names a function's blocks declare are known as the parser reads them, as a
+     template's type parameters are, from the declaration to the end of its block (its case group,
+     its statement): a local `using`, typedef, class or enumeration (or a lambda's or a for
+     constexpr's type parameter) makes `(SizeType)-1` and `(uint32)(Unsigned)*p` casts, and a
+     local variable, structured binding, a lambda's parameter or init-capture or a handler's
+     parameter makes `(count) - 1` a subtraction, whatever names of the program are types: C++'s
+     reading (2026-11-30, Unreal Engine's IndexOf; spec language/parenthesised_local_name_before_an_operator).
   No `typename` or `template` disambiguators (as in the proposal).
 - **Types.** `bool`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`, `char` (UTF-8 code unit),
   pointers, references, arrays, `const`. The fixed-size names are what kpp code writes; each is
@@ -6160,11 +6448,13 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   no header does, and C code calls them (29 calls in the game's `#ifdef __GNUC__` branches, glibc's
   inline functions). The import declares the ones C code calls: `__builtin_clz`, `__builtin_ctz` and
   `__builtin_popcount` with their `l` (the target's C long) and `ll` forms, `__builtin_bswap16`,
-  `32` and `64`, `__builtin_expect`, `__builtin_prefetch` and `__builtin_alloca`; the code generator
-  emits each as clang does, beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
+  `32` and `64`, `__builtin_expect`, `__builtin_prefetch` and `__builtin_alloca`, and clang's rotations
+  `__builtin_rotateleft8` to `64` and `__builtin_rotateright8` to `64` (2026-11-30: clang's ia32intrin.h's
+  `__rolb` to `__rorq` call them, MinGW-w64's `_rotl64`); the code generator emits each as clang does,
+  beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
   `__get_cpuid` and `__get_cpuid_count`, inline functions whose bodies are inline asm (which codegen
   refuses), are its cpuid instruction, as MSVC's `__cpuid` is: the game's SystemUtil on Linux. Specs
-  interop/c_gcc_builtins and interop/c_cpuid_header.
+  interop/c_gcc_builtins, interop/c_gcc_rotate_builtins and interop/c_cpuid_header.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on
@@ -6498,7 +6788,7 @@ its IR for every spec snippet (1073) is byte-identical before and after.
   ThinLTO cache is `-cache_path_lto`, and a full LTO link has no partitions (ld64.lld has none). An
   optimized build's DWARF stays in its module objects, which the executable's debug map names, until
   dsymutil (M5) gathers it into a .dSYM. A C library with C++ files links the SDK's libc++ (`-lc++`).
-  Checked against the stand-in SDK's libSystem.tbd, which lists the 54 libSystem functions the four
+  Checked against the stand-in SDK's libSystem.tbd, which lists the 55 libSystem functions the four
   kpp/macos_* programs link, debug and release: specs macos_sdk_checked_before_the_build and
   macos_stdlib_compiles_to_mach_o_objects (arm64), macos_x64_compiles_to_mach_o_objects and
   macos_x64_stdlib_compiles_to_mach_o_objects, now `// target: macos` and `macos-x64` snippets that
@@ -6998,11 +7288,18 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
     out-of-class member definition got the bare name when its callee's class was walked after it);
   - else (a class template's member alias, a template parameter, a template argument written by a name its
     namespaces or classes qualify) the type in kpp's spelling (`Pair<BlueprintRecordID, f32>`, `Vector<i32>`,
-    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written);
+    `Vector<agui::AreaAlign>` for a parameter's `Vector<AreaAlign>`; `Box<int>` stays as written), a type declared in
+    a class template's instance after that instance (`Timer<Calendar>::Trigger`, `Timer<i32>::Box<f64>::Lid`) and a
+    full specialization by its template and the arguments it writes (`FlatSet<IndustryID, std::Less<void>>`; until
+    2026-12-01 neither had a fix, OpenTTD's `TimerManager<TimerGameCalendar>::Elapsed({})` named `Trigger<Calendar>`);
   - a function's local class by its bare name in that function, where the name is visible (`UpgradeCount{...}`);
   - for an aggregate of one part that is an aggregate itself, given two or more values, the braces brace elision
     dropped (`Array<C, 5>({ {1, 2}, {3, 4} })`, C++20's parenthesized initialization of Array's member: write
     `Array<C, 5>{{ {1, 2}, {3, 4} }}`, as `Array<C, 5>{ {1, 2}, {3, 4} }` has more values than Array has members);
+    a long or multi-line list, whose fix names its `{` alone, gets the type there where no value is a list itself,
+    brace elision giving the part the values as C++'s copy of the list did (`std::Array<i32, 256>{` for OpenTTD's
+    `CheckPartialPixelZ(SLOPE_N, { 8, 7, ... })`, 2026-12-01), and no fix where one is, as its `}` would need a
+    second one too (`Array<C, 5>{{...}}` named);
   - for a pointer `nullptr`, or the value of `{p}`;
   - in template code, as its instances decide: one error where they agree, and where the type differs by instance
     (`ScriptObjectHelper<T>::SelectAction({a, b})`, a specialization's parameter each) no fix, each instance naming its
@@ -7086,6 +7383,16 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   include directories; (2) a used library's build.kpp reads the command line's `--set`
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
+
+- **A file's private operators in a template's instance made in that file** (OpenTTD thread, 2026-12-01;
+  section 15): C++ finds a source file's static operator from a point of instantiation in its translation
+  unit (newgrf_badge_gui.cpp's `std::sort` of a header's class by the file's static operator<=>,
+  script_priorityqueue.cpp's `std::find` comparing by its static operator==). A kpp instance is one for the
+  program, made from its template's file, and sees the private operators of that file and of its arguments'
+  private classes only. Options: an instance of its own where a file with private operators makes it (its
+  symbols tagged with the file, as a private template's instances are), or the difference kept and the
+  converter leaving such operators global. Pending
+  kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
 
 ## Roadmap
 

@@ -1,0 +1,81 @@
+// cppinput: {fmt}'s formatter of a program's types is their appendTo (design.md 14), as OpenTTD's core/format.hpp has
+// it: a specialization whose format writes `t.base()` through its base formatter is `void appendTo(std::String &out)
+// const { out << this->base(); }` after base() in each class it formats, those whose own members meet the concept its
+// parameter is constrained by (Counter, with no BaseType, gets none), a class template's for all its instances when each
+// instance the program names has a number there (Slot, named as Slot<Legacy>, gets none: {fmt} wrote an enumeration's
+// number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go, the
+// enumerations' one too: an enumeration's field is its number (fmtKindOf).
+
+template <typename T>
+concept ConvertibleThroughBase = requires(T const a) {
+	typename T::BaseType;
+	{ a.base() } noexcept -> std::ConvertibleTo<i64>;
+};
+
+template <typename TBaseType, typename TTag>
+class PoolID {
+public:
+	using BaseType = TBaseType;
+
+	implicit constexpr PoolID(const TBaseType &value) : value(value) {}
+	constexpr TBaseType base() const noexcept { return this->value; }
+	void appendTo(std::String &out) const { out << this->base(); }
+private:
+	TBaseType value;
+};
+
+struct DestinationID {
+	using BaseType = u16;
+	BaseType value = 0;
+
+	constexpr BaseType base() const noexcept { return this->value; }
+	void appendTo(std::String &out) const { out << this->base(); }
+};
+
+struct Counter {
+	i32 count = 0;
+
+	i32 base() const noexcept { return this->count; }
+};
+
+template <typename T>
+struct Slot {
+	using BaseType = T;
+	T value{};
+
+	constexpr T base() const noexcept { return this->value; }
+};
+
+enum Legacy { Old, Fresh };
+
+using LegacySlot = Slot<Legacy>;
+
+struct Label {
+	std::String text;
+
+	std::StringView name() const { return this->text; }
+	void appendTo(std::String &out) const { out << this->name(); }
+};
+
+enum class Kind : u8 { Rail, Road };
+
+using VehicleID = PoolID<u32, struct VehicleIDTag>;
+
+i32 main()
+{
+	VehicleID vehicle(42);
+	DestinationID destination;
+	destination.value = 7;
+	Label label{"depot"};
+	Counter counter;
+	counter.count = 3;
+	Kind kind = Kind::Road;
+	LegacySlot slot;
+	slot.value = Fresh;
+	i32 failures = 0;
+	if (std::toString("vehicle ", vehicle, " to ", destination) != "vehicle 42 to 7") ++failures;
+	if (std::toString(label, " ", std::alignRight(vehicle, 4), "|") != "depot   42|") ++failures;
+	if (std::toString(u8(kind), " ", counter.base()) != "1 3") ++failures;
+	if (slot.base() != Fresh) ++failures;
+	return failures;
+}

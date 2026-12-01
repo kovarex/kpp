@@ -1,0 +1,22 @@
+// spec: a class's data member or member function and an enumerator may take a kpp number type's name (design.md 13): `this.`, an object, the class or the enum names them (`p.u32`, `Format::u8`), never a bare name, which stays the type beside them too (`sizeof(u32)` in Packed's own function is 4); as C++'s tests write a bit-field (`unsigned u32 : 32`)
+// the counterpart of language/kpp_number_name_declared_is_error (2026-12-01): three bit-field snippets of thread B name members u32
+struct Packed
+{
+  u32 u8 : 8;
+  u32 u32 : 24;
+  f64 f32() const { return f64(this.u8) / 2; }
+  usize width() const { return sizeof(u32) + sizeof(u8); }
+};
+enum class Format : u8
+{
+  u8,
+  f32
+};
+int main()
+{
+  Packed p;
+  p.u8 = 7;
+  p.u32 = 1000;
+  std::println(p.u8, " ", p.u32, " ", p.f32(), " ", p.width(), " ", Format::f32, " ", u8(Format::f32), " ", sizeof(Packed));
+  return 0;
+}

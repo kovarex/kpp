@@ -1,0 +1,65 @@
+// spec: `static_cast<void>(x)` and `void(x)` evaluate x once and discard its value, as `(void)x` does ([expr.static.cast] 6, [expr.type.conv] 2): of a call returning a number, a pointer, a reference or a class (whose temporary lives to the statement's end), of an assignment, in a template and in a lambda; `void()` is no value
+// found: Unreal Engine's Core, whose crash context writes `static_cast<void>(IFileManager::Get().Copy(...))` of a uint32 result: "codegen does not support a conversion from uint32 to void" (2 errors of its code generation in the cloud)
+i32 calls = 0;
+
+u32 copy(i32 x)
+{
+  ++calls;
+  return u32(x) + 1;
+}
+
+class Note
+{
+public:
+  Note(i32 id) : id(id) {}
+  ~Note() { std::println("destroyed ", this.id); }
+
+  i32 id = 0;
+};
+
+Note make(i32 id)
+{
+  ++calls;
+  return Note(id);
+}
+
+i32& counter()
+{
+  ++calls;
+  return calls;
+}
+
+const char* name()
+{
+  ++calls;
+  return "n";
+}
+
+template<typename T>
+void touch(T&& x)
+{
+  static_cast<void>(x);
+  static_cast<void>(copy(10));
+}
+
+void nothing() { return void(); }
+
+i32 main()
+{
+  static_cast<void>(copy(3));
+  void(copy(4));
+  (void)copy(5);
+  static_cast<void>(make(1));
+  std::println("after ", calls);
+  static_cast<void>(counter());
+  static_cast<void>(name());
+  i32 x = 7;
+  static_cast<void>(x);
+  static_cast<void>(x = 9);
+  touch(x);
+  auto lambda = [&]() { static_cast<void>(copy(x)); };
+  lambda();
+  nothing();
+  std::println(calls, " ", x);
+  return 0;
+}

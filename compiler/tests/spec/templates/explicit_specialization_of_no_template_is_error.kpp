@@ -1,0 +1,53 @@
+// spec: an explicit specialization (`template<>`) that no function template of its scope's name has the type of is an error, as in C++ ("no function template matches"): of a name no template declares (`times<3>` and `times<4>` beside no `template <i32 N> i32 times(i32)`), and with a parameter type the name's template does not give it (`scale<3>(i32)` of `template <i32 N> i32 scale(i64)`); a template declared without a body, which its specializations define, is one (`hashName`)
+// found converting Unreal Engine's Core: the converter dropped UnrealNames.cpp's declared-only `template<ENameCase Sensitivity> FNameHash HashName(FNameStringView);`, and its specializations were functions of their own, which a call of the name ran whatever its arguments: `times<4>(10)` was 30, times<3>'s, silently
+// error: explicit_specialization_of_no_template_is_error.kpp:11: error: an explicit specialization of times (`template<>`), but no function template times of its scope has its type
+// error: explicit_specialization_of_no_template_is_error.kpp:17: error: an explicit specialization of times (`template<>`), but no function template times of its scope has its type
+// error: explicit_specialization_of_no_template_is_error.kpp:29: error: an explicit specialization of scale (`template<>`), but no function template scale of its scope has its type
+// no-warning: explicit_specialization_of_no_template_is_error.kpp:38
+// no-warning: explicit_specialization_of_no_template_is_error.kpp:44
+enum class Case { Ignore, Sensitive };
+
+template <>
+i32 times<3>(i32 x)
+{
+  return x * 3;
+}
+
+template <>
+i32 times<4>(i32 x)
+{
+  return x * 4;
+}
+
+template <i32 N>
+i32 scale(i64 x)
+{
+  return i32(x) * N;
+}
+
+template <>
+i32 scale<3>(i32 x)
+{
+  return x * 30;
+}
+
+template <Case C>
+i32 hashName(i32 name);
+
+template <>
+i32 hashName<Case::Ignore>(i32 name)
+{
+  return name;
+}
+
+template <>
+i32 hashName<Case::Sensitive>(i32 name)
+{
+  return name * 2;
+}
+
+int main()
+{
+  std::println(times<4>(10), " ", times<3>(10), " ", scale<3>(10), " ", hashName<Case::Sensitive>(5));
+  return 0;
+}

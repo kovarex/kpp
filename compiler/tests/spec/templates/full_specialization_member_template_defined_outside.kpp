@@ -1,0 +1,40 @@
+// spec: a member template of a full specialisation defined outside the class (`template <typename U> usize Flag<true>::f() const`) is that specialisation's member: each of its instances reads the specialisation's members, never the template's of the same name (`R` is Flag<true>'s i64, not Flag's i8); clang prints the same
+// found writing templates/out_of_class_member_of_a_partial_specialization (2026-11-30): an instance's copy of the body was walked in the template's scope: Flag<true>::f<i16>() had Flag's R, 3 for 10, silently
+template <bool B>
+struct Flag
+{
+  using R = i8;
+
+  template <typename U>
+  usize f() const;
+};
+
+template <bool B>
+template <typename U>
+usize Flag<B>::f() const
+{
+  R r = 0;
+  return sizeof(r) + sizeof(U);
+}
+
+template <>
+struct Flag<true>
+{
+  using R = i64;
+
+  template <typename U>
+  usize f() const;
+};
+
+template <typename U>
+usize Flag<true>::f() const
+{
+  R r = 0; // Flag<true>'s R
+  return sizeof(r) + sizeof(U);
+}
+
+i32 main()
+{
+  std::println(Flag<false>().f<i16>(), " ", Flag<true>().f<i16>(), " ", Flag<true>().f<i32>());
+  return 0;
+}

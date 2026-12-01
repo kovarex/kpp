@@ -47,6 +47,11 @@
   // function types (a pointer, a member pointer, a reference; [conv.fctptr]), never the other way.
   bool losesNoexcept(const Ty* from, const Ty* to);
 
+  // Whether closure type closure's call operator has function type fn's parameter and result types (a parameter's
+  // top-level const aside, as a function type drops it), the type of the pointer its conversion gives
+  // ([expr.prim.lambda.closure] 8), noexcept and the calling convention aside. True where a type is not known yet.
+  bool sameFunctionSignature(const Ty* closure, const Ty* fn);
+
   // Rank of list-initializing an object of type p from a brace list's elements (C++'s
   // [over.ics.list]): a scalar from its one element (from none: value-initialized); a class from
   // one element of its own type (or of a derived one), else by a constructor taking the elements
@@ -59,6 +64,12 @@
   // The base classes (as instances, under p's arguments) whose constructors class def of type p
   // inherits with `using Vector2::Vector2;`, and those they inherit in turn.
   void inheritedConstructorSources(ClassDecl* def, const Ty* p, std::vector<const Ty*>& out, int depth, int level = 0);
+  // The base (an instance, under p's arguments) whose constructors class def of type p inherits by its using-declaration u
+  // (inheritsConstructors: `using Base::Base;`, `using BaseType::TFutureBase;` through an alias); null if no known class.
+  const Ty* inheritedConstructorBase(ClassDecl* def, const Ty* p, UsingNameDecl* u, int depth);
+  // Class p's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom): one naming
+  // that base, or a base that inherits them from it in turn; null if none (GlobalScope::inheritingDeclaration).
+  UsingNameDecl* inheritingDeclaration(const Ty* p, const Ty* declaring);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none (GlobalScope::enumWithConstructors).
   EnumDecl* enumWithConstructors(const Ty* t);
@@ -191,6 +202,8 @@
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md 4)
+    const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
+    size_t index = 0;             // its place among the candidates
   };
 
   // The template parameters of d and of the templates around it, as locals of a context in d.
@@ -226,7 +239,8 @@
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an
   // argument is dependent or unknown, or two specialisations match equally well.
-  std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth);
+  // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
+  std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
   // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's).
@@ -282,6 +296,16 @@
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const ParsedFile* lookupFile = nullptr, const Ty* objectType = nullptr,
                                       bool substituting = false);
+  // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
+  // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
+  // computed (cycleCutAt). A variable template's value counts its own from 0, as it does the other nestings
+  // (CachedEvaluation): kept, it is the same for every asker.
+  struct SignatureNesting
+  {
+    int depth = 0;
+    int baseLevel = 0;
+  };
+  static SignatureNesting& signatureNesting();
 
   // The first name in a requires clause that names nothing (`requires (noSuchTrait<T>)`), or "".
   std::string undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth = 0);
@@ -298,6 +322,12 @@
   // 2026-11-05 a type-constraint was parsed and never checked: `template<SmallInt T> int g(T)`
   // took g(2.5).
   bool constraintsHold(FunctionDecl* f, const Subst& deduced);
+
+  // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
+  // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as
+  // the constant it is: forming that array is a substitution failure ([temp.deduct.general] 11.2), so f is no candidate.
+  // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none.
+  std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
 
   // Whether each argument deduces what the call deduced ([temp.deduct.type] 2: a template
   // parameter deduced from two arguments gets the same type from each, else deduction fails):
@@ -425,8 +455,9 @@
   // Whether two candidates are one function declared twice: a declaration and its definition, a
   // member declared in its class and defined outside it, a function declared in two places of its
   // namespace (of one name, scope, type and qualifiers), or a C function of one name and type, which
-  // a header and the library both declare.
-  bool sameFunction(FunctionDecl* a, FunctionDecl* b);
+  // a header and the library both declare. anyScope: wherever each is declared (a file's private function
+  // and the global one it declares again, hideGlobalsRedeclared).
+  bool sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope = false);
 
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using
@@ -499,7 +530,18 @@
   // any other reason, or one not known (a pack, a Text or C ellipsis, an argument whose type is not known or a brace
   // list).
   std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst);
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr);
+  // How many arguments a function of these parameters takes, least and most, where each of its parameter packs has the
+  // elements its class's arguments give (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
+  // StationID>, `Box(Ts... ts)` of Box<i32, i32>): ft, its type under them, has a parameter per element and is no variadic
+  // one. False where it has no pack, where a pack is still one (a function template's own, which the call deduces) and for
+  // the C ellipsis (the caller's to say).
+  bool classPackArity(Span<Decl*> params, const Ty* ft, size_t& least, size_t& most);
+  // candidateSubsts, when given, has one entry per candidate: the class arguments that candidate is typed with, where it
+  // is not classSubst (null: classSubst). Two candidates of one declaration with other arguments are two functions, as
+  // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
+  // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
+  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen.
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a

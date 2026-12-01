@@ -369,9 +369,11 @@ private:
     return low;
   }
 
+  // (A block of a leaf's alignment, an interior node's too, which adds only pointers: freeBytes gives it back with it.)
   BTreeNode<E>* newNode(bool leaf)
   {
-    BTreeNode<E>* node = (BTreeNode<E>*)allocateBytes(leaf ? sizeof(BTreeNode<E>) : sizeof(BTreeInterior<E>));
+    usize bytes = leaf ? sizeof(BTreeNode<E>) : sizeof(BTreeInterior<E>);
+    BTreeNode<E>* node = (BTreeNode<E>*)allocateBytes(bytes, alignof(BTreeNode<E>));
     node->parent = nullptr;
     node->count = 0;
     node->parentIndex = 0;
@@ -493,7 +495,7 @@ private:
     --node->count;
     if (right == this.rightmost)
       this.rightmost = left;
-    free(right);
+    freeBytes(right, alignof(BTreeNode<E>));
   }
 
   // Removes entry i of node, which is the root or has more than the minimum of entries.
@@ -565,7 +567,7 @@ private:
       this.root->parent = nullptr;
       this.root->parentIndex = 0;
     }
-    free(old);
+    freeBytes(old, alignof(BTreeNode<E>));
   }
 
   // (A copy that threw leaves an interior node's children not copied yet null: clone.)
@@ -577,7 +579,7 @@ private:
           this.destroy(bTreeChildren(node)[i]);
     for (i32 i = 0; i < node->count; ++i)
       node->entries[i].~E();
-    free(node);
+    freeBytes(node, alignof(BTreeNode<E>));
   }
 
   // Copies source into link, a child of parent at index (the root: parent null). Each node is

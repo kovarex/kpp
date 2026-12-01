@@ -1,0 +1,32 @@
+// cppinput: the standard's core concepts (std::Integral, std::SameAs, std::DerivedFrom, std::SignedIntegral,
+// std::UnsignedIntegral, std::FloatingPoint) convert to the library's std::Integral and the others, as OpenTTD's
+// pool_type.hpp and tilearea_wrapper.h name them, where they kept their names and were undeclared
+
+struct PoolID
+{
+  i32 value = 0;
+  constexpr auto operator+(const std::Integral auto &val) const { return this->value + val; }
+};
+
+template <typename T>
+concept TileIterator = requires(T iter) { { *iter } -> std::SameAs<i32>; };
+
+struct Iter
+{
+  i32 at = 3;
+  i32 operator*() const { return this->at; }
+};
+
+struct Base {};
+struct Derived : Base {};
+
+template <std::DerivedFrom<Base> T> constexpr i32 Depth() { return 1; }
+template <std::SignedIntegral T> constexpr i32 Sign(T) { return -1; }
+template <std::UnsignedIntegral T> constexpr i32 Sign(T) { return 1; }
+template <std::FloatingPoint T> constexpr i32 Sign(T) { return 0; }
+
+i32 main()
+{
+  PoolID id{4};
+  return id + 1 == 5 && TileIterator<Iter> && Depth<Derived>() == 1 && Sign(-2) == -1 && Sign(2u) == 1 && Sign(2.0) == 0 ? 0 : 1;
+}

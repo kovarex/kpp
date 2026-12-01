@@ -1,0 +1,1831 @@
+// FileConverterFmt.inl: FileConverter's members: {fmt}'s calls written as text pieces.
+
+    // design.md 14's rewrite of {fmt}'s calls (OpenTTD's, 2026-11-30), as the printf rewrite does a printf's: a call
+    // of `fmt::format` with a literal format, also through FMT_STRING (OpenTTD's Debug, GrfMsg, UserError, FatalError
+    // and ShowInfo macros), is toString of pieces, and an `fmt::print` statement print of them: the format's text
+    // between its replacement fields as literals (`{{` and `}}` its braces), each field its argument as the piece that
+    // writes it so (`{:08X}` hexUpper(x, 8), `{:4.1f}` alignRight(fixed(x, 1), 4), `{:->{}}` alignRight(x, width,
+    // '-')). An enumeration's `{}` is its number, as OpenTTD's formatter for enumerations writes it (core/format.hpp),
+    // where the declarations give its type. A field the pieces do not write leaves the call as it is (counted):
+    // chrono's (`{:%Y-%m-%d}`), binary, a text's precision, `^`, a space or `L`, a width on a value of unknown type.
+    struct FmtField
+    {
+      size_t arg = 0;                                      // the value's argument: the next one for `{}`, N for `{N}`
+      size_t widthArg = SIZE_MAX, precisionArg = SIZE_MAX; // a width or precision an argument gives (`{:{}}`)
+      int width = -1, precision = -1;
+      char fill = ' ', align = 0, sign = 0, type = 0;
+      bool alternate = false, zero = false;
+    };
+    // The format's raw text (its literals' contents, escapes as written) cut at its fields: segments[k] before
+    // fields[k], the last after the last; arguments, how many the fields read. False when a field is one the rewrite
+    // does not write (unsupported names it).
+    static bool splitFmtFormat(const std::string& raw, bool rawLiteral, std::vector<std::string>& segments, std::vector<FmtField>& fields,
+                               size_t& arguments, std::string& unsupported)
+    {
+      std::string segment;
+      size_t next = 0;
+      bool automatic = false, manual = false;
+      arguments = 0;
+      // an argument's index at p: digits, or none for the next one
+      auto index = [&](size_t& p, size_t& out) -> bool
+      {
+        if (p < raw.size() && isdigit((unsigned char)raw[p]))
+        {
+          out = 0;
+          while (p < raw.size() && isdigit((unsigned char)raw[p]))
+            out = out * 10 + size_t(raw[p++] - '0');
+          manual = true;
+        }
+        else if (p < raw.size() && (isalpha((unsigned char)raw[p]) || raw[p] == '_'))
+        {
+          unsupported = "a named argument";
+          return false;
+        }
+        else
+        {
+          out = next++;
+          automatic = true;
+        }
+        arguments = std::max(arguments, out + 1);
+        return true;
+      };
+      auto number = [&](size_t& p)
+      {
+        int n = 0;
+        while (p < raw.size() && isdigit((unsigned char)raw[p]))
+          n = n * 10 + (raw[p++] - '0');
+        return n;
+      };
+      // a width or precision: digits, or an argument's index in braces
+      auto amount = [&](size_t& p, int& value, size_t& arg) -> bool
+      {
+        if (p < raw.size() && isdigit((unsigned char)raw[p]))
+        {
+          value = number(p);
+          return true;
+        }
+        if (p >= raw.size() || raw[p] != '{')
+          return false;
+        ++p;
+        if (!index(p, arg))
+          return false;
+        if (p >= raw.size() || raw[p] != '}')
+          return false;
+        ++p;
+        return true;
+      };
+      for (size_t k = 0; k < raw.size(); ++k)
+      {
+        char c = raw[k];
+        if (c == '\\' && k + 1 < raw.size() && !rawLiteral)
+        {
+          segment += raw.substr(k, 2);
+          ++k;
+          continue;
+        }
+        if ((c == '{' || c == '}') && k + 1 < raw.size() && raw[k + 1] == c)
+        {
+          segment += c;
+          ++k;
+          continue;
+        }
+        if (c == '}')
+        {
+          unsupported = "a } that closes no field";
+          return false;
+        }
+        if (c != '{')
+        {
+          segment += c;
+          continue;
+        }
+        FmtField f;
+        size_t p = k + 1;
+        if (!index(p, f.arg))
+          return false;
+        if (p < raw.size() && raw[p] == ':')
+        {
+          ++p;
+          auto isAlign = [](char a) { return a == '<' || a == '>' || a == '^'; };
+          if (p + 1 < raw.size() && isAlign(raw[p + 1]) && raw[p] != '{' && raw[p] != '}' && raw[p] != '\\' && (unsigned char)raw[p] < 0x80)
+          {
+            f.fill = raw[p];
+            f.align = raw[p + 1];
+            p += 2;
+          }
+          else if (p < raw.size() && isAlign(raw[p]))
+            f.align = raw[p++];
+          if (p < raw.size() && (raw[p] == '+' || raw[p] == '-' || raw[p] == ' '))
+            f.sign = raw[p++];
+          if (p < raw.size() && raw[p] == '#')
+          {
+            f.alternate = true;
+            ++p;
+          }
+          if (p < raw.size() && raw[p] == '0')
+          {
+            f.zero = true;
+            ++p;
+          }
+          if (p < raw.size() && (isdigit((unsigned char)raw[p]) || raw[p] == '{') && !amount(p, f.width, f.widthArg))
+          {
+            unsupported = "a width the rewrite does not read";
+            return false;
+          }
+          if (p < raw.size() && raw[p] == '.' && !amount(++p, f.precision, f.precisionArg))
+          {
+            unsupported = "a precision the rewrite does not read";
+            return false;
+          }
+          if (p < raw.size() && raw[p] == 'L')
+          {
+            unsupported = "the L option";
+            return false;
+          }
+          if (p < raw.size() && raw[p] != '}')
+            f.type = raw[p++];
+        }
+        if (p >= raw.size() || raw[p] != '}')
+        {
+          size_t close = raw.find('}', k);
+          unsupported = "the field " + raw.substr(k, close == std::string::npos ? std::string::npos : close + 1 - k);
+          return false;
+        }
+        if (automatic && manual)
+        {
+          unsupported = "automatic and numbered fields together";
+          return false;
+        }
+        segments.push_back(segment);
+        segment.clear();
+        fields.push_back(f);
+        k = p;
+      }
+      segments.push_back(segment);
+      return true;
+    }
+    // What a field's argument is, for the piece that writes it as {fmt} did: by its literal, or by the
+    // declarations (plainTypeOf); Unknown where they do not say. An enumeration's underlying type is the
+    // integer it is written as (int32_t where the enumeration names none, as C++ chooses for its values).
+    enum class FmtKind
+    {
+      Unknown,
+      Signed,
+      Unsigned,
+      Floating,
+      Text,
+      Bool,
+      Char,
+      Enumeration,
+      Class // (its appendTo writes it: OpenTTD's StrongType and PoolID need one, where fmt wrote their base())
+    };
+    FmtKind fmtKindOfType(Type* type, std::string& underlying, int depth = 0)
+    {
+      while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
+        type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
+             : type->kind == NodeKind::LRefType  ? static_cast<LRefType*>(type)->referenced
+                                                 : static_cast<RRefType*>(type)->referenced;
+      if (!type || depth > 8)
+        return FmtKind::Unknown;
+      if (type->kind == NodeKind::BuiltinType)
+      {
+        auto* b = static_cast<BuiltinType*>(type);
+        bool isUnsigned = b->isUnsigned || b->keyword == Kw::unsigned_;
+        switch (b->keyword)
+        {
+          case Kw::bool_: return FmtKind::Bool;
+          case Kw::char_: return b->isUnsigned ? FmtKind::Unsigned : b->isSigned ? FmtKind::Signed : FmtKind::Char;
+          case Kw::float_:
+          case Kw::double_: return b->longCount ? FmtKind::Unknown : FmtKind::Floating;
+          case Kw::short_:
+          case Kw::int_:
+          case Kw::long_:
+          case Kw::unsigned_:
+          case Kw::signed_: return isUnsigned ? FmtKind::Unsigned : FmtKind::Signed;
+          default: return FmtKind::Unknown;
+        }
+      }
+      if (type->kind == NodeKind::PointerType)
+      {
+        Type* pointee = static_cast<PointerType*>(type)->pointee;
+        while (pointee && pointee->kind == NodeKind::ConstType)
+          pointee = static_cast<ConstType*>(pointee)->inner;
+        bool charPointer = pointee && pointee->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(pointee)->keyword == Kw::char_ &&
+                           !static_cast<BuiltinType*>(pointee)->isUnsigned && !static_cast<BuiltinType*>(pointee)->isSigned;
+        return charPointer ? FmtKind::Text : FmtKind::Unknown;
+      }
+      if (type->kind != NodeKind::NamedType)
+        return FmtKind::Unknown;
+      if (isStdStringType(type))
+        return FmtKind::Text;
+      auto* named = static_cast<NamedType*>(type);
+      const QualifiedName& name = named->name;
+      for (const NamePart& part : name.parts)
+        if (part.symbol == UINT32_MAX)
+          return FmtKind::Unknown;
+      if (name.parts.size() == 2 && symbols.name(name.parts[0].symbol) == "std" && symbols.name(name.parts[1].symbol) == "string_view")
+        return FmtKind::Text;
+      std::string exact = exactIntegerName(type);
+      if (!exact.empty() && exact != "char")
+        return exact[0] == 'u' || exact == "size_t" ? FmtKind::Unsigned : FmtKind::Signed;
+      Decl* d = named->resolved;
+      // (glibc's sys/types.h names, which OpenTTD's code uses on Unix and the conversion does not read)
+      if (!d && name.parts.size() == 1)
+      {
+        std::string_view n = symbols.name(name.parts[0].symbol);
+        if (n == "uint" || n == "ushort" || n == "ulong")
+          return FmtKind::Unsigned;
+      }
+      if (d && d->kind == NodeKind::UsingAliasDecl)
+        return fmtKindOfType(static_cast<UsingAliasDecl*>(d)->type, underlying, depth + 1);
+      if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtKindOfType(static_cast<VariableDecl*>(d)->type, underlying, depth + 1);
+      if (d && d->kind == NodeKind::EnumDecl)
+      {
+        Type* written = static_cast<EnumDecl*>(d)->underlying;
+        if (!written)
+        {
+          underlying = "int32_t";
+          return FmtKind::Enumeration;
+        }
+        std::string inner;
+        FmtKind kind = fmtKindOfType(written, inner, depth + 1);
+        if (kind != FmtKind::Signed && kind != FmtKind::Unsigned)
+          return FmtKind::Unknown;
+        underlying = exactIntegerName(written);
+        // (`unsigned char`, `signed char`: fmt's integers, which exactIntegerName leaves unnamed)
+        Type* plain = written;
+        while (plain && plain->kind == NodeKind::ConstType)
+          plain = static_cast<ConstType*>(plain)->inner;
+        if (underlying.empty() && plain && plain->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(plain)->keyword == Kw::char_)
+          underlying = kind == FmtKind::Unsigned ? "uint8_t" : "int8_t";
+        return underlying.empty() ? FmtKind::Unknown : FmtKind::Enumeration;
+      }
+      return d && d->kind == NodeKind::ClassDecl ? FmtKind::Class : FmtKind::Unknown;
+    }
+    // The class a type names (through aliases and typedefs), or null.
+    ClassDecl* fmtClassOf(Type* type, int depth = 0)
+    {
+      while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
+        type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
+             : type->kind == NodeKind::LRefType  ? static_cast<LRefType*>(type)->referenced
+                                                 : static_cast<RRefType*>(type)->referenced;
+      if (!type || type->kind != NodeKind::NamedType || depth > 8)
+        return nullptr;
+      Decl* d = static_cast<NamedType*>(type)->resolved;
+      if (d && d->kind == NodeKind::UsingAliasDecl)
+        return fmtClassOf(static_cast<UsingAliasDecl*>(d)->type, depth + 1);
+      if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtClassOf(static_cast<VariableDecl*>(d)->type, depth + 1);
+      return d && d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+    }
+    // A class's data member named symbol, its bases' too: its declared type; or, function, the return type of its
+    // member functions of that name where they all return the same type.
+    Type* fmtMemberOf(ClassDecl* c, uint32_t symbol, bool function, int depth = 0)
+    {
+      if (!c || depth > 8)
+        return nullptr;
+      Type* found = nullptr;
+      int functions = 0;
+      for (Decl* m : c->members)
+        if (!function && m->kind == NodeKind::VariableDecl && !(m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+            static_cast<VariableDecl*>(m)->name.parts[0].symbol == symbol)
+          return static_cast<VariableDecl*>(m)->type;
+        else if (function && m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
+                 static_cast<FunctionDecl*>(m)->name.parts[0].symbol == symbol && static_cast<FunctionDecl*>(m)->returnType)
+        {
+          Type* r = static_cast<FunctionDecl*>(m)->returnType;
+          std::string a, b;
+          if (functions++ && (fmtKindOfType(found, a) != fmtKindOfType(r, b) || a != b))
+            return nullptr;
+          found = r;
+        }
+      if (found)
+        return found;
+      for (const ClassDecl::Base& base : c->bases)
+        if (Type* t = fmtMemberOf(fmtClassOf(base.type), symbol, function, depth + 1))
+          return t;
+      return nullptr;
+    }
+    // The type of a member the parse left unresolved (`news.type`, `v->owner`, `this->index`, `c->GetName()`): by the
+    // class of its object's declared type (owner's for `this`).
+    Type* fmtMemberType(MemberExpr* m, bool function, Decl* owner)
+    {
+      if (m->member.parts.size() != 1 || m->member.parts[0].symbol == UINT32_MAX || m->member.parts[0].special || m->member.parts[0].hasTemplateArgs)
+        return nullptr;
+      Expr* base = m->base;
+      while (base && base->kind == NodeKind::ParenExpr)
+        base = static_cast<ParenExpr*>(base)->inner;
+      if (!base)
+        return nullptr;
+      ClassDecl* c = nullptr;
+      if (base->kind == NodeKind::ThisExpr)
+        c = owner && owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(owner) : nullptr;
+      else
+      {
+        Type* type = fmtTypeOf(base, owner);
+        while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
+          type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
+               : type->kind == NodeKind::LRefType  ? static_cast<LRefType*>(type)->referenced
+                                                   : static_cast<RRefType*>(type)->referenced;
+        if (m->op == P::Arrow)
+          type = type && type->kind == NodeKind::PointerType ? static_cast<PointerType*>(type)->pointee : nullptr;
+        else if (m->op != P::Dot)
+          return nullptr;
+        c = fmtClassOf(type);
+      }
+      return fmtMemberOf(c, m->member.parts[0].symbol, function);
+    }
+    // An expression's declared type, as plainTypeOf, and a member's or a member call's the parse left unresolved (a
+    // member named bare, `num_steps`, owner's).
+    Type* fmtTypeOf(Expr* e, Decl* owner, int depth = 0)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || depth > 8)
+        return nullptr;
+      if (Type* type = plainTypeOf(e))
+        return type;
+      if (e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->resolved && owner && owner->kind == NodeKind::ClassDecl)
+      {
+        const QualifiedName& name = static_cast<NameExpr*>(e)->name;
+        if (name.parts.size() == 1 && !name.global && name.parts[0].symbol != UINT32_MAX && !name.parts[0].special)
+          return fmtMemberOf(static_cast<ClassDecl*>(owner), name.parts[0].symbol, false);
+      }
+      if (e->kind == NodeKind::MemberExpr && !static_cast<MemberExpr*>(e)->resolved)
+        return fmtMemberType(static_cast<MemberExpr*>(e), false, owner);
+      if (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->callee->kind == NodeKind::MemberExpr &&
+          !static_cast<MemberExpr*>(static_cast<CallExpr*>(e)->callee)->resolved)
+        return fmtMemberType(static_cast<MemberExpr*>(static_cast<CallExpr*>(e)->callee), true, owner);
+      return nullptr;
+    }
+    FmtKind fmtKindOf(Expr* e, Decl* owner, std::string& underlying)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e)
+        return FmtKind::Unknown;
+      if (e->kind == NodeKind::LiteralExpr)
+      {
+        auto* literal = static_cast<LiteralExpr*>(e);
+        if (literal->literalKind == TokenKind::String)
+          return FmtKind::Text;
+        if (literal->literalKind == TokenKind::Keyword)
+          return literal->keyword == Kw::true_ || literal->keyword == Kw::false_ ? FmtKind::Bool : FmtKind::Unknown;
+        return fmtKindOfLiteral(std::string(spelling(literal->token)));
+      }
+      if (e->kind == NodeKind::ConditionalExpr && static_cast<ConditionalExpr*>(e)->then)
+      {
+        auto* conditional = static_cast<ConditionalExpr*>(e);
+        std::string a, b;
+        FmtKind then = fmtKindOf(conditional->then, owner, a), otherwise = fmtKindOf(conditional->else_, owner, b);
+        if (then == otherwise && a == b && (then == FmtKind::Text || then == FmtKind::Char || then == FmtKind::Bool))
+          return then;
+        return FmtKind::Unknown;
+      }
+      return fmtKindOfType(fmtTypeOf(e, owner), underlying);
+    }
+    // A literal's kind by its spelling (a macro expansion's text, where there are no expressions): a number's, a
+    // character's, a string's; Unknown for anything else.
+    static FmtKind fmtKindOfLiteral(const std::string& text)
+    {
+      if (text.empty())
+        return FmtKind::Unknown;
+      if (text.front() == '"' || (text.size() > 1 && text[0] == 'R' && text[1] == '"'))
+        return text.back() == '"' ? FmtKind::Text : FmtKind::Unknown;
+      if (text.front() == '\'')
+        return text.size() >= 3 && text.back() == '\'' ? FmtKind::Char : FmtKind::Unknown;
+      if (text == "true" || text == "false")
+        return FmtKind::Bool;
+      if (!isdigit((unsigned char)text[0]))
+        return FmtKind::Unknown;
+      for (char c : text)
+        if (!isalnum((unsigned char)c) && c != '.' && c != '\'' && c != '+' && c != '-')
+          return FmtKind::Unknown;
+      bool hex = text.size() > 1 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+      if (!hex && (text.find('.') != std::string::npos || text.find_first_of("eE") != std::string::npos))
+        return FmtKind::Floating;
+      std::string suffix;
+      for (size_t k = text.size(); k > 0 && isalpha((unsigned char)text[k - 1]) && !(hex && isxdigit((unsigned char)text[k - 1])); --k)
+        suffix.insert(suffix.begin(), char(tolower((unsigned char)text[k - 1])));
+      return suffix.find('u') != std::string::npos ? FmtKind::Unsigned : FmtKind::Signed;
+    }
+    // The fields a rewrite writes otherwise than {fmt} did, each kind counted in the conversion report.
+    struct FmtFieldCounts
+    {
+      int unknown = 0, bits = 0, enumerations = 0, floating = 0;
+
+      void note(const FmtField& f, FmtKind kind)
+      {
+        unknown += kind == FmtKind::Unknown && (!f.type || f.type == 'd');
+        bits += (f.type == 'x' || f.type == 'X' || f.type == 'o') && (kind == FmtKind::Signed || kind == FmtKind::Unknown);
+        enumerations += kind == FmtKind::Enumeration;
+        floating += kind == FmtKind::Floating && !f.type && f.precision < 0 && f.precisionArg == SIZE_MAX;
+      }
+    };
+    void countFmtFields(const FmtFieldCounts& fields)
+    {
+      if (fields.unknown)
+        counts.add("fmt {} of a value whose type the converter does not know written as it is (an enumeration's name where fmt wrote its number)",
+                   fields.unknown);
+      if (fields.bits)
+        counts.add("fmt {:x} of a signed value or one of unknown type written hex(x) (a negative one's bits, where fmt wrote -ff)", fields.bits);
+      if (fields.enumerations)
+        counts.add("fmt fields of an enumeration written its number, as OpenTTD's formatter does (u8(x))", fields.enumerations);
+      if (fields.floating)
+        counts.add("fmt {} of a floating value written as it is (the library's shortest text, positional to 1e16, where fmt chose the shorter form)",
+                   fields.floating);
+    }
+    // The piece that writes a field's argument as {fmt} did: its text, with \x01 where the value goes, \x02 the width
+    // argument's and \x03 the precision argument's; prefix a literal piece before it (`{:#x}`'s 0x). False where no
+    // piece writes it (unsupported names it).
+    static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, std::string& piece, std::string& prefix,
+                         std::string& unsupported)
+    {
+      std::string value = "\x01";
+      std::string width = f.widthArg != SIZE_MAX ? std::string("\x02") : f.width >= 0 ? std::to_string(f.width) : std::string();
+      std::string precision = f.precisionArg != SIZE_MAX ? std::string("\x03") : f.precision >= 0 ? std::to_string(f.precision) : std::string();
+      if (kind == FmtKind::Enumeration)
+      {
+        value = underlying + "(" + value + ")";
+        kind = underlying[0] == 'u' || underlying == "size_t" ? FmtKind::Unsigned : FmtKind::Signed;
+      }
+      // (a class's text is its appendTo's, whose alignment fmt's formatter for it chose: unknown here)
+      bool known = kind != FmtKind::Unknown && kind != FmtKind::Class;
+      // (fmt takes the 0 option on a number only: a value of unknown type with it is one)
+      bool number = kind == FmtKind::Signed || kind == FmtKind::Unsigned || kind == FmtKind::Floating || (!known && f.zero && !f.align);
+      std::string type = f.type ? std::string("{:") + f.type + "}" : std::string();
+      switch (f.type)
+      {
+        case 0:
+          if (!precision.empty())
+          {
+            // (a floating value's precision is %g's; a text's cuts it, which no piece does)
+            if (kind != FmtKind::Floating)
+            {
+              unsupported = known ? "a precision on a value that is no floating one" : "a precision on a value of unknown type";
+              return false;
+            }
+            value = "std::significant(" + value + ", " + precision + ")";
+          }
+          break;
+        case 'd':
+          if (kind == FmtKind::Bool || kind == FmtKind::Char || kind == FmtKind::Floating || kind == FmtKind::Text)
+          {
+            unsupported = "{:d} of a value that is no integer";
+            return false;
+          }
+          number = true, known = true;
+          break;
+        case 'x':
+        case 'X':
+        case 'o':
+        {
+          if (known && kind != FmtKind::Signed && kind != FmtKind::Unsigned)
+          {
+            unsupported = type + " of a value that is no integer";
+            return false;
+          }
+          if (f.alternate && f.type == 'o')
+          {
+            unsupported = "{:#o}";
+            return false;
+          }
+          value = (f.type == 'x' ? "std::hex(" : f.type == 'X' ? "std::hexUpper(" : "std::octal(") + value;
+          // (zeros before the digits: the digits' count, the width less a 0x before them; with an alignment fmt
+          // ignores the 0)
+          if (f.zero && !f.align && !width.empty())
+          {
+            value += ", " + (f.alternate ? (f.width >= 0 ? std::to_string(std::max(f.width - 2, 0)) : width + " - 2") : width);
+            width.clear();
+          }
+          value += ")";
+          if (f.alternate)
+            prefix = f.type == 'x' ? "0x" : "0X";
+          number = true, known = true;
+          break;
+        }
+        case 'c':
+          if (kind == FmtKind::Text || kind == FmtKind::Floating || kind == FmtKind::Bool || !precision.empty() || !width.empty())
+          {
+            unsupported = "{:c} of a value that is no integer or character, or with a width";
+            return false;
+          }
+          if (kind != FmtKind::Char)
+            value = "char(" + value + ")";
+          number = false, known = true;
+          break;
+        case 's':
+          if (!precision.empty())
+          {
+            unsupported = "a text's precision";
+            return false;
+          }
+          if (known && kind != FmtKind::Text && kind != FmtKind::Bool)
+          {
+            unsupported = "{:s} of a value that is no text";
+            return false;
+          }
+          number = false, known = true;
+          break;
+        case 'f':
+        case 'e':
+        case 'g':
+        {
+          if (known && kind != FmtKind::Floating)
+          {
+            unsupported = type + " of a value that is no floating one";
+            return false;
+          }
+          std::string digits = precision.empty() ? std::string("6") : precision == "0" && f.type == 'g' ? std::string("1") : precision;
+          value = (f.type == 'f' ? "std::fixed(" : f.type == 'e' ? "std::scientific(" : "std::significant(") + value + ", " + digits + ")";
+          number = true, known = true;
+          break;
+        }
+        default: unsupported = type; return false;
+      }
+      if (f.sign == ' ' || (f.sign == '+' && !number))
+      {
+        unsupported = f.sign == ' ' ? "the space sign option" : "the + sign option on a value that is no number";
+        return false;
+      }
+      if (f.sign == '+')
+        value = "std::withSign(" + value + ")";
+      if (f.alternate && f.type != 'x' && f.type != 'X')
+      {
+        unsupported = "the # option" + (type.empty() ? std::string() : " with " + type);
+        return false;
+      }
+      if (!width.empty())
+      {
+        if (f.align == '^')
+        {
+          unsupported = "a centered field";
+          return false;
+        }
+        if (!prefix.empty())
+        {
+          unsupported = "a width around a 0x";
+          return false;
+        }
+        // (`0`: zeros after the sign, numbers only; no alignment: a number to the right, anything else to the left)
+        bool zeros = f.zero && !f.align;
+        if (zeros || (!f.align && !known))
+        {
+          if (!number)
+          {
+            unsupported = zeros ? "the 0 option on a value that is no number" : "a width on a value of unknown type";
+            return false;
+          }
+        }
+        std::string fill;
+        if (f.fill != ' ')
+          fill = std::string(", '") + (f.fill == '\'' ? "\\'" : std::string(1, f.fill)) + "'";
+        if (zeros)
+          value = "std::zeroPadded(" + value + ", " + width + ")";
+        else if (f.align == '<' || (!f.align && !number))
+          value = "std::alignLeft(" + value + ", " + width + fill + ")";
+        else
+          value = "std::alignRight(" + value + ", " + width + fill + ")";
+      }
+      piece = value;
+      return true;
+    }
+    // Whether an argument's text may be read twice, by two fields: a name, a member of one, a literal, `this`, a cast
+    // of one (`(TileIndex)tile`); no call, index, assignment or increment.
+    static bool fmtRereadable(const std::string& text)
+    {
+      if (text.empty())
+        return false;
+      if (fmtKindOfLiteral(text) != FmtKind::Unknown)
+        return true;
+      for (size_t k = 0; k < text.size(); ++k)
+      {
+        char c = text[k];
+        if (isIdentChar(c) || c == '.' || c == ' ' || c == ')' || c == '*' || (c == ':' && k + 1 < text.size() && text[k + 1] == ':') ||
+            (c == ':' && k > 0 && text[k - 1] == ':'))
+          continue;
+        if (c == '-' && k + 1 < text.size() && text[k + 1] == '>')
+        {
+          ++k;
+          continue;
+        }
+        // (a parenthesis that groups or casts, not a call's)
+        size_t before = k == 0 ? std::string::npos : text.find_last_not_of(' ', k - 1);
+        if (c == '(' && (before == std::string::npos || !(isIdentChar(text[before]) || text[before] == ')' || text[before] == ']')))
+          continue;
+        return false;
+      }
+      return true;
+    }
+    // A field's pieces put together: the literal before it, its prefix, the piece with its arguments' texts.
+    // Text-level: the arguments are their texts (a macro's expansion).
+    static std::string fmtFill(const std::string& piece, const std::vector<std::string>& texts, const FmtField& f)
+    {
+      std::string out;
+      for (char c : piece)
+        if (c == '\x01')
+          out += texts[f.arg];
+        else if (c == '\x02')
+          out += texts[f.widthArg];
+        else if (c == '\x03')
+          out += texts[f.precisionArg];
+        else
+          out += c;
+      return out;
+    }
+    // The literals of a format's text (a macro's expansion): its raw text, and whether it is raw literals of one
+    // delimiter; false for anything else (a name, a call: chosen at run time).
+    static bool fmtLiteralText(const std::string& f, std::string& raw, std::string& rawDelimiter, int& rawLiterals)
+    {
+      raw.clear();
+      rawDelimiter.clear();
+      rawLiterals = 0;
+      bool any = false;
+      for (size_t q = 0; q < f.size();)
+      {
+        if (isspace((unsigned char)f[q]))
+        {
+          ++q;
+          continue;
+        }
+        if (f[q] == 'R' && q + 1 < f.size() && f[q + 1] == '"')
+        {
+          size_t o = f.find('(', q + 2);
+          std::string delimiter = o == std::string::npos ? std::string() : f.substr(q + 2, o - q - 2);
+          size_t close = o == std::string::npos ? o : f.find(")" + delimiter + "\"", o);
+          if (close == std::string::npos || (rawLiterals == 0 && any) || (rawLiterals > 0 && delimiter != rawDelimiter))
+            return false;
+          rawDelimiter = delimiter;
+          raw += f.substr(o + 1, close - o - 1);
+          q = close + delimiter.size() + 2;
+          ++rawLiterals;
+          any = true;
+          continue;
+        }
+        if (f[q] != '"' || rawLiterals > 0)
+          return false;
+        size_t e = q + 1;
+        while (e < f.size() && f[e] != '"')
+          e += f[e] == '\\' ? 2 : 1;
+        if (e >= f.size())
+          return false;
+        raw += f.substr(q + 1, e - q - 1);
+        q = e + 1;
+        any = true;
+      }
+      return any;
+    }
+    // FMT_STRING(x)'s x, where the text is that call; the text itself otherwise.
+    static std::string withoutFmtString(const std::string& text)
+    {
+      if (text.compare(0, 10, "FMT_STRING") != 0)
+        return text;
+      size_t open = text.find_first_not_of(" \t", 10);
+      if (open == std::string::npos || text[open] != '(' || closingParen(text, open) != text.size() - 1)
+        return text;
+      std::string inner = text.substr(open + 1, text.size() - open - 2);
+      size_t b = inner.find_first_not_of(" \t\r\n"), e = inner.find_last_not_of(" \t\r\n");
+      return b == std::string::npos ? std::string() : inner.substr(b, e - b + 1);
+    }
+    // The arguments of the macro use being expanded, by their written text: what each is, for an expansion's
+    // {fmt} call (rewriteFmtText), from the parse of the use (macroArgumentExprs).
+    std::map<std::string, std::pair<Expr*, Decl*>> fmtMacroArguments;
+    // a macro-like call's argument, by its first token's offset, and the class its code is in
+    std::unordered_map<uint32_t, std::pair<Expr*, Decl*>> macroArgumentExprs;
+    void noteMacroArguments(CallExpr* call, Decl* owner)
+    {
+      if (call->callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(call->callee)->resolved)
+        return;
+      for (Expr* arg : call->args)
+        if (uint32_t first = arg ? cFirstToken(arg) : UINT32_MAX; first < toks.size())
+          macroArgumentExprs[toks[first].offset] = {arg, owner};
+    }
+    // The rewritten texts of the macro use being expanded: a call of the program's format functions in one was written
+    // where it is (rewriteFmtCall, fmtOwnCallsByTokens, an inner use's expansion), and rewriteFmtText leaves it.
+    std::vector<std::string> fmtMacroArgumentTexts;
+    // Sets fmtMacroArguments for a use's arguments, [begin, end) offsets and their rewritten texts.
+    void noteFmtMacroArguments(const std::vector<std::pair<uint32_t, uint32_t>>& ranges, const std::vector<std::string>& texts)
+    {
+      fmtMacroArguments.clear();
+      fmtMacroArgumentTexts = texts;
+      for (size_t k = 0; k < ranges.size() && k < texts.size(); ++k)
+      {
+        auto found = macroArgumentExprs.find(ranges[k].first);
+        if (found == macroArgumentExprs.end())
+          continue;
+        const std::string& t = texts[k];
+        size_t b = t.find_first_not_of(" \t\r\n"), e = t.find_last_not_of(" \t\r\n");
+        if (b != std::string::npos)
+          fmtMacroArguments[t.substr(b, e - b + 1)] = found->second;
+      }
+    }
+    // The rewrite in a macro's expansion (OpenTTD's Debug: `DebugPrint(facility, severity, fmt::format(
+    // FMT_STRING("..."), ...))`), where there are no expressions: each argument's kind by its literal, or by the
+    // use's argument of that text (fmtMacroArguments).
+    std::string rewriteFmtText(const std::string& t, int depth = 0)
+    {
+      // (fmt's calls, and the program's format functions' (fmtFormatFunctions), whose name stays)
+      bool any = t.find("fmt::") != std::string::npos;
+      if (fmtFormatFunctionNames)
+        for (const auto& [own, qualified] : *fmtFormatFunctionNames)
+          any = any || t.find(own) != std::string::npos;
+      if (in.c || depth > 8 || !any)
+        return t;
+      // a literal's end from its opening quote (raw ones too)
+      auto literalEnd = [&](size_t q) -> size_t
+      {
+        if (t[q] == 'R')
+          return q + 1 < t.size() ? rawStringEnd(t, q + 1) : std::string::npos;
+        size_t e = q + 1;
+        while (e < t.size() && t[e] != t[q])
+          e += t[e] == '\\' ? 2 : 1;
+        return e < t.size() ? e + 1 : std::string::npos;
+      };
+      std::string out;
+      for (size_t i = 0; i < t.size();)
+      {
+        char c = t[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(t, i)) || (c == 'R' && i + 1 < t.size() && t[i + 1] == '"' && !(i > 0 && isIdentChar(t[i - 1]))))
+        {
+          size_t e = literalEnd(i);
+          if (e == std::string::npos)
+            return t;
+          out += t.substr(i, e - i);
+          i = e;
+          continue;
+        }
+        bool boundary = !(i > 0 && (isIdentChar(t[i - 1]) || t[i - 1] == ':' || t[i - 1] == '.' || t[i - 1] == '>'));
+        bool start = boundary && t.compare(i, 5, "fmt::") == 0;
+        std::string word, ownName;
+        const std::pair<size_t, size_t>* own = nullptr;
+        if (start)
+        {
+          size_t j = i + 5;
+          while (j < t.size() && isIdentChar(t[j]))
+            ++j;
+          word = t.substr(i + 5, j - i - 5);
+        }
+        else if (boundary && fmtFormatFunctions && fmtFormatFunctionNames && (isalpha((unsigned char)c) || c == '_'))
+        {
+          size_t j = i;
+          while (j < t.size() && isIdentChar(t[j]))
+            ++j;
+          if (auto byName = fmtFormatFunctionNames->find(std::string_view(t).substr(i, j - i)); byName != fmtFormatFunctionNames->end())
+            if (auto found = fmtFormatFunctions->find(byName->second); found != fmtFormatFunctions->end() && found->second.first != SIZE_MAX)
+            {
+              own = &found->second;
+              ownName = byName->first;
+            }
+          if (!own)
+          {
+            // (another name: as it is, whole)
+            out += t.substr(i, j - i);
+            i = j;
+            continue;
+          }
+        }
+        size_t open = start ? i + 5 + word.size() : own ? i + ownName.size() : 0;
+        while ((start || own) && open < t.size() && t[open] == ' ')
+          ++open;
+        if ((!start && !own) || (start && word != "format" && word != "print" && word != "format_to") || open >= t.size() || t[open] != '(')
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t close = closingParen(t, open);
+        if (close == std::string::npos)
+          return t;
+        if (own)
+        {
+          // (a call a use's argument brought, written already: as it is)
+          std::string_view call = std::string_view(t).substr(i, close + 1 - i);
+          bool written = false;
+          for (const std::string& a : fmtMacroArgumentTexts)
+            written = written || a.find(call) != std::string::npos;
+          if (written)
+          {
+            out += call;
+            i = close + 1;
+            continue;
+          }
+        }
+        // the arguments, at depth 0 of the call, each rewritten inside first
+        std::vector<std::string> texts;
+        size_t argStart = open + 1;
+        int nest = 0;
+        for (size_t k = open + 1; k < close; ++k)
+        {
+          char d = t[k];
+          if (d == '"' || (d == '\'' && !isDigitSeparator(t, k)) || (d == 'R' && k + 1 < t.size() && t[k + 1] == '"' && !isIdentChar(t[k - 1])))
+          {
+            size_t e = literalEnd(k);
+            if (e == std::string::npos || e > close)
+              return t;
+            k = e - 1;
+          }
+          else if (d == '(' || d == '[' || d == '{')
+            ++nest;
+          else if (d == ')' || d == ']' || d == '}')
+            --nest;
+          else if (d == ',' && nest == 0)
+          {
+            texts.push_back(t.substr(argStart, k - argStart));
+            argStart = k + 1;
+          }
+        }
+        texts.push_back(t.substr(argStart, close - argStart));
+        for (std::string& a : texts)
+        {
+          size_t b = a.find_first_not_of(" \t\r\n"), e = a.find_last_not_of(" \t\r\n");
+          a = b == std::string::npos ? std::string() : rewriteFmtText(a.substr(b, e - b + 1), depth + 1);
+        }
+        // (a program's function given fewer values than it takes: another overload's call, IConsolePrint's of a string)
+        bool another = own && texts.size() < own->first + 1 + own->second;
+        std::string rewritten = another ? std::string() : own ? rewriteFmtCallText(word, texts, out, t, close, ownName, own->first)
+                                                              : rewriteFmtCallText(word, texts, out, t, close);
+        if (rewritten.empty())
+        {
+          // (as it was; a program's call with its format behind fmt::runtime, an error in kpp, as fmtBreakFormat writes it)
+          rewritten = (own ? ownName : "fmt::" + word) + "(";
+          for (size_t a = 0; a < texts.size(); ++a)
+            rewritten += (a ? ", " : "") + (own && !another && a == own->first ? "fmt::runtime(" + texts[a] + ")" : texts[a]);
+          rewritten += ")";
+          if (own && !another)
+            counts.add("calls of the program's {fmt} format functions in macro expansions left as they are, their format written fmt::runtime(format): an error");
+        }
+        out += rewritten;
+        i = close + 1;
+      }
+      return out;
+    }
+    // One call's rewrite in an expansion's text ("" when it stays): word is format, print or format_to, texts its arguments.
+    // ownName: a program's format function's (fmtFormatFunctions), whose format is at ownFormatIndex and whose name stays.
+    std::string rewriteFmtCallText(const std::string& word, const std::vector<std::string>& texts, const std::string& before, const std::string& t,
+                                   size_t close, const std::string& ownName = std::string(), size_t ownFormatIndex = 0)
+    {
+      // (print's stream, before its format: `fmt::print(stderr, "...")`; format_to's iterator)
+      size_t formatIndex = !ownName.empty()                                                                                      ? ownFormatIndex
+                           : word == "format_to"                                                                                 ? 1
+                           : word == "print" && texts.size() >= 2 && fmtKindOfLiteral(withoutFmtString(texts[0])) != FmtKind::Text ? 1
+                                                                                                                                  : 0;
+      std::string left = !ownName.empty() ? "calls of the program's {fmt} format functions in macro expansions left as they are (" : "fmt calls in macro expansions left as they are (";
+      if (formatIndex >= texts.size() || texts[formatIndex].empty())
+        return std::string();
+      if (word == "print" && ownName.empty())
+      {
+        // (print returns nothing: only a statement's, after `;`, `{`, `}`, `)` or `:` and before `;`)
+        size_t last = before.find_last_not_of(" \t\r\n"), after = t.find_first_not_of(" \t", close + 1);
+        if (!((last == std::string::npos || strchr(";{}):", before[last])) && after != std::string::npos && t[after] == ';'))
+        {
+          counts.add("fmt::print calls in macro expansions left as they are (no statement)");
+          return std::string();
+        }
+      }
+      std::string raw, rawDelimiter;
+      int rawLiterals = 0;
+      if (!fmtLiteralText(withoutFmtString(texts[formatIndex]), raw, rawDelimiter, rawLiterals))
+      {
+        counts.add(left + "a format chosen at run time)");
+        return std::string();
+      }
+      std::vector<std::string> segments;
+      std::vector<FmtField> fields;
+      size_t arguments = 0;
+      std::string unsupported;
+      std::vector<std::string> values(texts.begin() + formatIndex + 1, texts.end());
+      if (!splitFmtFormat(raw, rawLiterals > 0, segments, fields, arguments, unsupported))
+      {
+        counts.add(left + unsupported + ")");
+        return std::string();
+      }
+      if (arguments != values.size())
+      {
+        counts.add(left + "arguments not as many as the fields read)");
+        return std::string();
+      }
+      // (an argument read twice is one whose text may be: `TILE: {0} (0x{0:x})`; none is left unread, as its
+      // evaluation would go with it)
+      std::vector<int> reads(values.size(), 0);
+      for (const FmtField& f : fields)
+      {
+        ++reads[f.arg];
+        if (f.widthArg != SIZE_MAX)
+          ++reads[f.widthArg];
+        if (f.precisionArg != SIZE_MAX)
+          ++reads[f.precisionArg];
+      }
+      for (size_t a = 0; a < values.size(); ++a)
+        if (reads[a] == 0 || (reads[a] > 1 && !fmtRereadable(values[a])))
+        {
+          counts.add(left + (reads[a] == 0 ? "an argument no field reads)" : "an argument two fields read, which is no name)"));
+          return std::string();
+        }
+      auto literal = [&](const std::string& x)
+      { return rawLiterals > 0 ? "R\"" + rawDelimiter + "(" + x + ")" + rawDelimiter + "\"" : "\"" + x + "\""; };
+      std::vector<std::string> pieces;
+      FmtFieldCounts fieldCounts;
+      for (size_t n = 0; n < fields.size(); ++n)
+      {
+        const FmtField& f = fields[n];
+        std::string underlying;
+        FmtKind kind = fmtKindOfLiteral(values[f.arg]);
+        if (kind == FmtKind::Unknown)
+          if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
+            kind = fmtKindOf(found->second.first, found->second.second, underlying);
+        std::string piece, prefix;
+        if (!fmtPiece(f, kind, underlying, piece, prefix, unsupported))
+        {
+          counts.add(left + unsupported + ")");
+          return std::string();
+        }
+        fieldCounts.note(f, kind);
+        if (!segments[n].empty() || !prefix.empty())
+          pieces.push_back(literal(segments[n] + prefix));
+        pieces.push_back(fmtFill(piece, values, f));
+      }
+      if (!segments.back().empty() || pieces.empty())
+        pieces.push_back(literal(segments.back()));
+      std::string rewritten = !ownName.empty() ? ownName + "(" : word == "format" ? "std::toString(" : word == "format_to" ? "std::formatTo(" : "std::print(";
+      for (size_t a = 0; a < formatIndex; ++a)
+        rewritten += texts[a] + ", ";
+      for (size_t n = 0; n < pieces.size(); ++n)
+        rewritten += (n ? ", " : "") + pieces[n];
+      rewritten += ")";
+      counts.add(!ownName.empty()        ? "calls of the program's {fmt} format functions in macro expansions written with pieces"
+                 : word == "format"    ? "fmt::format calls in macro expansions written toString(pieces)"
+                 : word == "format_to" ? "fmt::format_to calls in macro expansions written formatTo(iterator, pieces)"
+                                       : "fmt::print statements in macro expansions written print(pieces)");
+      countFmtFields(fieldCounts);
+      return rewritten;
+    }
+    // The rewrite of a call in code: `fmt::format(...)`, `fmt::print(...)`, or a call of one of the program's format
+    // functions (fmtFormatFunctions), whose name stays: the function the callee names, by its qualified name (its first
+    // declaration, which may be another overload), or the one of its name where the walk did not resolve it (fmt's
+    // format_string forms in none of the program's parameters). A program's call that stays is made an error
+    // (fmtBreakFormat): its format would be printed as text.
+    bool rewriteFmtCall(CallExpr* call, Decl* owner)
+    {
+      if (in.c || call->args.empty() || call->callee->kind != NodeKind::NameExpr)
+        return false;
+      auto* callee = static_cast<NameExpr*>(call->callee);
+      const QualifiedName& name = callee->name;
+      if (name.empty() || name.last().symbol == UINT32_MAX)
+        return false;
+      uint32_t calleeFirst = firstTokenOf(call->callee), open = calleeFirst;
+      while (open < toks.size() && !toks[open].is(P::LParen))
+        ++open;
+      // (a format function's own call that passes its format on, which convertFmtFormatFunction wrote)
+      for (const auto& [passedFirst, passedLast] : fmtPassedOn)
+        if (calleeFirst >= passedFirst && calleeFirst <= passedLast)
+          return false;
+      const std::pair<size_t, size_t>* own = nullptr;
+      if (fmtFormatFunctions && fmtFormatFunctionNames && !name.last().hasTemplateArgs)
+        if (auto byName = fmtFormatFunctionNames->find(symbols.name(name.last().symbol)); byName != fmtFormatFunctionNames->end())
+        {
+          // (a call of that name the walk saw: fmtOwnCallsByTokens leaves it)
+          fmtOwnCallsWalked.insert(open);
+          if (!callee->resolved || callee->resolved->kind == NodeKind::FunctionDecl)
+            if (auto found = fmtFormatFunctions->find(callee->resolved ? global.qualifiedName(callee->resolved) : byName->second);
+                found != fmtFormatFunctions->end() && found->second.first != SIZE_MAX)
+              own = &found->second;
+        }
+      std::string_view word;
+      size_t formatIndex = 0;
+      if (!callee->resolved && name.parts.size() == 2 && !name.global && name.parts[0].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "fmt")
+      {
+        word = symbols.name(name.parts[1].symbol);
+        if (word != "format" && word != "print" && word != "format_to")
+          return false;
+        // (format_to's output iterator, before its format)
+        if (word == "format_to" && call->args.size() < 2)
+          return false;
+        formatIndex = word == "format_to" ? 1 : 0;
+      }
+      else if (own)
+      {
+        // (fewer values than the function takes: another overload's call, IConsolePrint's of a string)
+        formatIndex = own->first;
+        if (call->args.size() < formatIndex + 1 + own->second)
+          return false;
+        word = "own";
+      }
+      else
+        return false;
+      // the format: a literal, or FMT_STRING of one; print's after its stream
+      auto literalOf = [&](Expr* e) -> Expr*
+      {
+        if (e && e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->args.size() == 1 && static_cast<CallExpr*>(e)->callee->kind == NodeKind::NameExpr)
+        {
+          auto* macro = static_cast<NameExpr*>(static_cast<CallExpr*>(e)->callee);
+          if (!macro->resolved && macro->name.parts.size() == 1 && macro->name.parts[0].symbol != UINT32_MAX &&
+              symbols.name(macro->name.parts[0].symbol) == "FMT_STRING")
+            e = static_cast<CallExpr*>(e)->args[0];
+        }
+        return e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String ? e : nullptr;
+      };
+      if (word == "print" && call->args.size() >= 2 && !literalOf(call->args[0]))
+        formatIndex = 1;
+      Expr* format = call->args[formatIndex];
+      Expr* literal = literalOf(format);
+      std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1);
+      auto kindOf = [&](size_t value, std::string& underlying) { return fmtKindOf(call->args[formatIndex + 1 + value], owner, underlying); };
+      bool rewritten = literal && ranges.size() == call->args.size() &&
+                       fmtRewriteInPlace(word, calleeFirst, cFirstToken(format), literal->token, format != literal, ranges, formatIndex, kindOf);
+      std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
+      if (!literal)
+        counts.add(left + "a format chosen at run time)");
+      else if (ranges.size() != call->args.size())
+        counts.add(left + "arguments the converter does not find)");
+      if (word == "own" && !rewritten && ranges.size() > formatIndex)
+        fmtBreakFormat(open, ranges[formatIndex].first, ranges[formatIndex].second);
+      return rewritten;
+    }
+    // A call's rewrite in place (rewriteFmtCall's, fmtOwnCallsByTokens'): the arguments stay where they are, so that the
+    // rewrites inside them stand (this->, renames), and the format and the commas become the literals and the pieces'
+    // openings and closings. word: format and print (fmt's, whose callee from calleeFirst becomes the library's), or own
+    // (a program's format function, whose name stays); formatFirst: the format argument's first token, literal its first
+    // literal's, inside FMT_STRING( ) where wrapped; ranges: every argument's tokens (argumentRanges); kindOf: a value's
+    // kind by its index after the format. A field that reads its argument out of order, or twice, leaves the call.
+    bool fmtRewriteInPlace(std::string_view word, uint32_t calleeFirst, uint32_t formatFirst, uint32_t literal, bool wrapped,
+                           const std::vector<std::pair<uint32_t, uint32_t>>& allRanges, size_t formatIndex,
+                           const std::function<FmtKind(size_t, std::string&)>& kindOf)
+    {
+      std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
+      // the raw text of the format's literals
+      std::string raw, rawDelimiter;
+      int rawLiterals = 0;
+      uint32_t last = literal;
+      {
+        std::string written;
+        for (; last < toks.size() && toks[last].getKind() == TokenKind::String; ++last)
+          written += std::string(spelling(last)) + " ";
+        --last;
+        if (!fmtLiteralText(written, raw, rawDelimiter, rawLiterals))
+        {
+          counts.add(left + "literals the rewrite does not read)");
+          return false;
+        }
+      }
+      uint32_t formatLast = last;
+      if (wrapped)
+      {
+        // (FMT_STRING's closing parenthesis)
+        formatLast = last + 1;
+        if (formatLast >= toks.size() || !toks[formatLast].is(P::RParen))
+          return false;
+      }
+      // (the format must be the whole argument: `"..." + text` is none)
+      if (formatIndex >= allRanges.size() || allRanges[formatIndex].first != formatFirst || allRanges[formatIndex].second != formatLast + 1)
+      {
+        counts.add(left + "literals the rewrite does not read)");
+        return false;
+      }
+      std::vector<std::string> segments;
+      std::vector<FmtField> fields;
+      size_t arguments = 0;
+      std::string unsupported;
+      if (!splitFmtFormat(raw, rawLiterals > 0, segments, fields, arguments, unsupported))
+      {
+        counts.add(left + unsupported + ")");
+        return false;
+      }
+      std::vector<std::pair<uint32_t, uint32_t>> ranges(allRanges.begin() + formatIndex + 1, allRanges.end());
+      size_t values = ranges.size();
+      if (arguments != values)
+      {
+        counts.add(left + "arguments not as many as the fields read)");
+        return false;
+      }
+      if (word == "print")
+      {
+        // (a statement: print returns nothing)
+        uint32_t closeParen = allRanges.back().second;
+        if (calleeFirst == 0 ||
+            !(toks[calleeFirst - 1].is(P::Semi) || toks[calleeFirst - 1].is(P::LBrace) || toks[calleeFirst - 1].is(P::RBrace) ||
+              toks[calleeFirst - 1].is(P::RParen) || toks[calleeFirst - 1].is(Kw::else_) || toks[calleeFirst - 1].is(P::Colon)) ||
+            !(closeParen < toks.size() && toks[closeParen].is(P::RParen) && closeParen + 1 < toks.size() && toks[closeParen + 1].is(P::Semi)))
+        {
+          counts.add("fmt::print calls left as they are (no statement)");
+          return false;
+        }
+      }
+      auto literalText = [&](const std::string& s) { return rawLiterals > 0 ? "R\"" + rawDelimiter + "(" + s + ")" + rawDelimiter + "\"" : "\"" + s + "\""; };
+      // The pieces as one text with the arguments' places marked (\x01 + the argument's index), which must come in
+      // the arguments' order, each once.
+      std::string all;
+      std::vector<size_t> order;
+      FmtFieldCounts fieldCounts;
+      for (size_t n = 0; n < fields.size(); ++n)
+      {
+        const FmtField& f = fields[n];
+        std::string underlying;
+        FmtKind kind = kindOf(f.arg, underlying);
+        std::string piece, prefix;
+        if (!fmtPiece(f, kind, underlying, piece, prefix, unsupported))
+        {
+          counts.add(left + unsupported + ")");
+          return false;
+        }
+        fieldCounts.note(f, kind);
+        if (!segments[n].empty() || !prefix.empty())
+          all += (all.empty() ? "" : ", ") + literalText(segments[n] + prefix);
+        all += all.empty() ? "" : ", ";
+        for (char c : piece)
+          if (c == '\x01' || c == '\x02' || c == '\x03')
+          {
+            order.push_back(c == '\x01' ? f.arg : c == '\x02' ? f.widthArg : f.precisionArg);
+            all += '\x01';
+          }
+          else
+            all += c;
+      }
+      if (!segments.back().empty() || fields.empty())
+        all += (all.empty() ? "" : ", ") + literalText(segments.back());
+      for (size_t k = 0; k < order.size(); ++k)
+        if (order[k] != k)
+        {
+          counts.add(left + "fields that read their arguments out of order, or twice)");
+          return false;
+        }
+      if (order.size() != values)
+        return false;
+      // fmt's callee, then the format with the first piece's opening, each comma with the text between two arguments,
+      // the closing after the last
+      if (word != "own")
+      {
+        uint32_t calleeLast = calleeFirst;
+        while (calleeLast + 1 < toks.size() && !toks[calleeLast + 1].is(P::LParen))
+          ++calleeLast;
+        replace(toks[calleeFirst].offset, endOffset(calleeLast) - toks[calleeFirst].offset,
+                word == "format" ? "std::toString" : word == "format_to" ? "std::formatTo" : "std::print");
+      }
+      std::vector<std::string> between;
+      for (size_t at = 0;;)
+      {
+        size_t mark = all.find('\x01', at);
+        between.push_back(all.substr(at, mark == std::string::npos ? std::string::npos : mark - at));
+        if (mark == std::string::npos)
+          break;
+        at = mark + 1;
+      }
+      uint32_t formatStart = toks[formatFirst].offset;
+      if (values == 0)
+        replace(formatStart, endOffset(formatLast) - formatStart, between[0]);
+      else
+      {
+        replace(formatStart, toks[ranges[0].first].offset - formatStart, between[0]);
+        for (size_t k = 1; k < values; ++k)
+        {
+          uint32_t comma = toks[ranges[k - 1].second].offset;
+          replace(comma, toks[ranges[k].first].offset - comma, between[k]);
+        }
+        // (before the call's `)`, which a macro's rewrite may replace; then into its text)
+        if (!between[values].empty())
+        {
+          uint32_t at = endOffset(ranges[values - 1].second - 1), paren = toks[ranges[values - 1].second].offset;
+          Edit* parenRewrite = nullptr;
+          for (Edit& e : edits)
+            if (e.offset == paren && e.length > 0)
+              parenRewrite = &e;
+          if (parenRewrite && at == paren)
+            parenRewrite->text = between[values] + parenRewrite->text;
+          else
+            backEdits.push_back({at, 0, between[values]});
+        }
+      }
+      counts.add(word == "format"      ? "fmt::format calls written toString(pieces)"
+                 : word == "format_to" ? "fmt::format_to calls written formatTo(iterator, pieces)"
+                 : word == "print"     ? "fmt::print statements written print(pieces)"
+                                       : "calls of the program's {fmt} format functions written with pieces");
+      countFmtFields(fieldCounts);
+      return true;
+    }
+    // The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append): function
+    // templates that take {fmt}'s format_string and pass their arguments on to fmt (`template <typename A, typename ...
+    // Args> void IConsolePrint(ExtendedTextColour colour_code, fmt::format_string<A, Args...> format, A&& first_arg,
+    // Args&&... other_args)`). Each takes a Text in their place and is no template (design.md 14), its body's
+    // `fmt::format(format, std::forward<A>(first_arg), ...)` toString(text) and its `fmt::format_to(std::back_inserter(out),
+    // ...);` `out << text;`, and its calls of a literal format are the pieces (rewriteFmtCall). The shape: a
+    // `fmt::format_string` parameter, then only forwarding references to the function's own template parameters, the last
+    // a pack. formatIndex: that parameter's index; least: how many values a call passes at least, the parameters before
+    // the pack (IConsolePrint's first_arg, which leaves a call of no value to its overload of a string).
+    static bool fmtFormatFunctionShape(const Decl* d, const SymbolTable& symbols, size_t& formatIndex, size_t& least)
+    {
+      if (!d || d->kind != NodeKind::FunctionDecl || !d->isTemplate || d->templateParams.empty())
+        return false;
+      auto* f = static_cast<const FunctionDecl*>(d);
+      // (a namespace's function, named by its own name: a member's calls go through `.` and `->`, which no rewrite reads)
+      if (f->name.parts.size() != 1 || f->name.global || f->name.last().symbol == UINT32_MAX || f->name.last().special != 0 ||
+          f->params.empty() || (f->parent && f->parent->kind != NodeKind::NamespaceDecl))
+        return false;
+      size_t at = SIZE_MAX;
+      for (size_t i = 0; i < f->params.size() && at == SIZE_MAX; ++i)
+      {
+        if (f->params[i]->kind != NodeKind::ParamDecl)
+          return false;
+        Type* t = static_cast<ParamDecl*>(f->params[i])->type;
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType))
+          t = t->kind == NodeKind::ConstType ? static_cast<ConstType*>(t)->inner
+            : t->kind == NodeKind::LRefType  ? static_cast<LRefType*>(t)->referenced
+                                             : static_cast<RRefType*>(t)->referenced;
+        if (!t || t->kind != NodeKind::NamedType)
+          continue;
+        const QualifiedName& n = static_cast<NamedType*>(t)->name;
+        if (n.parts.size() == 2 && !n.global && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
+            symbols.name(n.parts[0].symbol) == "fmt" && symbols.name(n.parts[1].symbol) == "format_string")
+          at = i;
+      }
+      if (at == SIZE_MAX || at + 1 >= f->params.size() || static_cast<ParamDecl*>(f->params[at])->name == UINT32_MAX)
+        return false;
+      size_t fixed = 0;
+      for (size_t i = at + 1; i < f->params.size(); ++i)
+      {
+        if (f->params[i]->kind != NodeKind::ParamDecl)
+          return false;
+        auto* p = static_cast<ParamDecl*>(f->params[i]);
+        bool last = i + 1 == f->params.size();
+        Type* t = p->type;
+        if (p->isPack != last || p->name == UINT32_MAX || !t || t->kind != NodeKind::RRefType)
+          return false;
+        t = static_cast<RRefType*>(t)->referenced;
+        if (!t || t->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<NamedType*>(t)->name;
+        if (n.parts.size() != 1 || n.global || n.parts[0].hasTemplateArgs || n.parts[0].symbol == UINT32_MAX)
+          return false;
+        bool own = false;
+        for (Decl* tp : f->templateParams)
+          own = own || (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->name == n.parts[0].symbol);
+        if (!own)
+          return false;
+        fixed += !last;
+      }
+      formatIndex = at;
+      least = fixed;
+      return true;
+    }
+    // The program's format functions by qualified name (convertToKpp, by fmtFormatFunctionShape): the format's index and
+    // the least number of values a call passes; SIZE_MAX as the index where two declarations of one name differ. And by
+    // their own names, the qualified one (empty where two share it), which a call must name.
+    const std::map<std::string, std::pair<size_t, size_t>, std::less<>>* fmtFormatFunctions = nullptr;
+    const std::map<std::string, std::string, std::less<>>* fmtFormatFunctionNames = nullptr;
+    // The calls a format function's body passes its format on with, which it writes (convertFmtFormatFunction): their
+    // first and last tokens, which the call rewrite leaves.
+    std::vector<std::pair<uint32_t, uint32_t>> fmtPassedOn;
+    // The parameter an argument [first, end) passes on: `x`, `std::forward<T>(x)` or `std::move(x)`, with `...` after it
+    // for a pack (pack). Empty for any other argument.
+    std::string_view fmtPassedParameter(uint32_t first, uint32_t end, bool& pack) const
+    {
+      pack = end > first && toks[end - 1].is(P::Ellipsis);
+      if (pack)
+        --end;
+      if (end == first + 1 && toks[first].getKind() == TokenKind::Identifier)
+        return spelling(first);
+      if (end < first + 6 || spelling(first) != "std" || !toks[first + 1].is(P::ColonColon) || !toks[end - 1].is(P::RParen) ||
+          !toks[end - 3].is(P::LParen) || toks[end - 2].getKind() != TokenKind::Identifier)
+        return std::string_view();
+      std::string_view word = spelling(first + 2);
+      bool forward = word == "forward" && toks[first + 3].is(P::Less) && toks[end - 4].is(P::Greater);
+      bool moved = word == "move" && end == first + 6;
+      return forward || moved ? spelling(end - 2) : std::string_view();
+    }
+    // A format function's declaration or definition (fmtFormatFunctionShape): its template header goes, its format and
+    // values are `std::Text text`, and the calls of its body that pass them on to fmt write the text. Anything else that
+    // names them or a template parameter leaves the function as it is, with a todo: no silent fallback.
+    void convertFmtFormatFunction(FunctionDecl* f, size_t formatIndex)
+    {
+      // (one whose calls the rewrite does not find: of a name two of them share, or of declarations that differ)
+      std::string qualified = global.qualifiedName(f);
+      bool known = false;
+      if (fmtFormatFunctions && fmtFormatFunctionNames)
+        if (auto found = fmtFormatFunctions->find(qualified); found != fmtFormatFunctions->end() && found->second.first == formatIndex)
+          if (auto named = fmtFormatFunctionNames->find(symbols.name(f->name.last().symbol)); named != fmtFormatFunctionNames->end())
+            known = named->second == qualified;
+      if (!known)
+      {
+        todo(toks[f->token].offset, "a {fmt} format function of a name another one has, or of declarations that differ");
+        return;
+      }
+      // the format's parameter to the list's closing parenthesis
+      uint32_t first = f->params[formatIndex]->token, close = first;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LParen) || toks[close].is(P::LBracket) || toks[close].is(P::LBrace))
+          ++depth;
+        else if ((toks[close].is(P::RParen) || toks[close].is(P::RBracket) || toks[close].is(P::RBrace)) && depth-- == 0)
+          break;
+      // the template header before it
+      uint32_t header = f->templateParams[0]->token;
+      while (header > 0 && !toks[header].is(Kw::template_) && !toks[header].is(P::Semi) && !toks[header].is(P::RBrace))
+        --header;
+      uint32_t headerEnd = templateParameterEnd(f->templateParams[f->templateParams.size() - 1]->token);
+      if (close >= toks.size() || close <= first || !toks[close].is(P::RParen) || f->endToken > toks.size() || !toks[header].is(Kw::template_) ||
+          headerEnd == UINT32_MAX || !toks[headerEnd].is(P::Greater) || header + 1 >= toks.size() || !toks[header + 1].is(P::Less))
+      {
+        todo(toks[f->token].offset, "a {fmt} format function whose template header or parameters the converter cannot find");
+        return;
+      }
+      std::string_view formatName = symbols.name(static_cast<ParamDecl*>(f->params[formatIndex])->name);
+      std::vector<std::string_view> values;
+      for (size_t i = formatIndex + 1; i < f->params.size(); ++i)
+        values.push_back(symbols.name(static_cast<ParamDecl*>(f->params[i])->name));
+      // the body's calls `fmt::format(format, values...)` and `fmt::format_to(std::back_inserter(out), format, values...);`
+      struct PassedOn
+      {
+        uint32_t first, last;
+        std::string text;
+      };
+      std::vector<PassedOn> passedOn;
+      if (f->body)
+        for (uint32_t k = f->body->token; k + 3 < f->endToken; ++k)
+        {
+          if (spelling(k) != "fmt" || !toks[k + 1].is(P::ColonColon) || !toks[k + 3].is(P::LParen) ||
+              (k > 0 && (toks[k - 1].is(P::ColonColon) || toks[k - 1].is(P::Dot) || toks[k - 1].is(P::Arrow))))
+            continue;
+          std::string_view word = spelling(k + 2);
+          if (word != "format" && word != "format_to")
+            continue;
+          std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(k + 4);
+          size_t skip = word == "format_to" ? 1 : 0;
+          bool pack = false, passes = ranges.size() == skip + 1 + values.size() &&
+                                      fmtPassedParameter(ranges[skip].first, ranges[skip].second, pack) == formatName && !pack;
+          for (size_t v = 0; passes && v < values.size(); ++v)
+            passes = fmtPassedParameter(ranges[skip + 1 + v].first, ranges[skip + 1 + v].second, pack) == values[v] && pack == (v + 1 == values.size());
+          if (!passes)
+          {
+            todo(toks[k].offset, "a {fmt} format function's call of fmt that does not pass its format and values on as they are");
+            return;
+          }
+          uint32_t last = ranges.back().second;
+          std::string written = "std::toString(text)";
+          if (skip)
+          {
+            // (a statement, into a String: format_to's iterator is no value of kpp's)
+            uint32_t a = ranges[0].first;
+            bool statement = (toks[k - 1].is(P::Semi) || toks[k - 1].is(P::LBrace) || toks[k - 1].is(P::RBrace)) && last + 1 < toks.size() &&
+                             toks[last + 1].is(P::Semi);
+            if (!statement || ranges[0].second != a + 6 || spelling(a) != "std" || !toks[a + 1].is(P::ColonColon) || spelling(a + 2) != "back_inserter" ||
+                !toks[a + 3].is(P::LParen) || toks[a + 4].getKind() != TokenKind::Identifier || !toks[a + 5].is(P::RParen))
+            {
+              todo(toks[k].offset, "a {fmt} format function's fmt::format_to into another than std::back_inserter(a string), or not a statement");
+              return;
+            }
+            written = std::string(spelling(a + 4)) + " << text";
+          }
+          passedOn.push_back({k, last, written});
+          k = last;
+        }
+      // nothing else names the format, a value or a template parameter (`x.format`, `fmt::format` are no use of them)
+      std::set<std::string_view> names(values.begin(), values.end());
+      names.insert(formatName);
+      for (Decl* tp : f->templateParams)
+        if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->name != UINT32_MAX)
+          names.insert(symbols.name(static_cast<TemplateParamDecl*>(tp)->name));
+      for (uint32_t k = headerEnd + 1; k < f->endToken; ++k)
+      {
+        if (k >= first && k <= close)
+          continue;
+        bool passed = false;
+        for (const PassedOn& p : passedOn)
+          passed = passed || (k >= p.first && k <= p.last);
+        if (passed || toks[k].getKind() != TokenKind::Identifier || !names.count(spelling(k)) || toks[k - 1].is(P::Dot) || toks[k - 1].is(P::Arrow) ||
+            toks[k - 1].is(P::ColonColon) || (k + 1 < toks.size() && toks[k + 1].is(P::ColonColon)))
+          continue;
+        todo(toks[k].offset, "a {fmt} format function that names its format, its values or its template parameters otherwise than passing them on to fmt");
+        return;
+      }
+      // the header, with its line where it has one of its own
+      uint32_t from = toks[header].offset, to = endOffset(headerEnd);
+      size_t lineStart = text.rfind('\n', from == 0 ? 0 : from - 1);
+      lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+      size_t next = text.find_first_not_of(" \t", to);
+      if (next != std::string_view::npos && (text[next] == '\n' || text[next] == '\r') &&
+          text.substr(lineStart, from - lineStart).find_first_not_of(" \t") == std::string_view::npos)
+      {
+        from = uint32_t(lineStart);
+        to = uint32_t(text.find('\n', next) + 1);
+      }
+      else if (next != std::string_view::npos)
+        to = uint32_t(next);
+      remove(from, to - from);
+      replace(toks[first].offset, endOffset(close - 1) - toks[first].offset, "std::Text text");
+      for (const PassedOn& p : passedOn)
+      {
+        replace(toks[p.first].offset, endOffset(p.last) - toks[p.first].offset, p.text);
+        fmtPassedOn.push_back({p.first, p.last});
+      }
+      counts.add("{fmt} format functions of the program taking a Text");
+    }
+    // The calls of the program's format functions the walk saw (rewriteFmtCall), by their `(`.
+    std::set<uint32_t> fmtOwnCallsWalked;
+    // A program format function's call that stays: its format, [first, end) of the call at open, is written
+    // `fmt::runtime(format)`, an error in kpp ('fmt' is not declared), as fmt's calls left as they are are. As it is, the
+    // format would be the Text's first piece, printed with its fields as text (no silent wrong answer).
+    void fmtBreakFormat(uint32_t open, uint32_t first, uint32_t end)
+    {
+      if (end <= first || first == 0)
+        return;
+      uint32_t before = endOffset(first - 1), at = toks[first].offset;
+      if (at > before && first - 1 >= open)
+        replace(before, at - before, " fmt::runtime(");
+      else
+        insert(at, "fmt::runtime(");
+      backEdits.push_back({endOffset(end - 1), 0, ")"});
+      counts.add("calls of the program's {fmt} format functions left as they are, their format written fmt::runtime(format): an error");
+      todo(at, "a call of a {fmt} format function whose format the pieces do not write");
+    }
+    // The calls of the program's format functions the walk did not see (code it did not walk: OpenTTD's
+    // DEFINE_POOL_METHOD functions), by their tokens: a name of one, `(`, at least the values it takes, and a literal
+    // format, or FMT_STRING of one, where it takes the format. The values' kinds are their literals', any other's is not
+    // known (written as it is). One the pieces do not write is made an error (fmtBreakFormat).
+    void fmtOwnCallsByTokens()
+    {
+      if (in.c || !fmtFormatFunctions || !fmtFormatFunctionNames || fmtFormatFunctionNames->empty())
+        return;
+      for (uint32_t k = 0; k + 1 < toks.size(); ++k)
+      {
+        if (toks[k].getKind() != TokenKind::Identifier || !toks[k + 1].is(P::LParen) || fmtOwnCallsWalked.count(k + 1) ||
+            (k > 0 && (toks[k - 1].is(P::Dot) || toks[k - 1].is(P::Arrow))))
+          continue;
+        auto byName = fmtFormatFunctionNames->find(spelling(k));
+        if (byName == fmtFormatFunctionNames->end())
+          continue;
+        auto found = fmtFormatFunctions->find(byName->second);
+        if (found == fmtFormatFunctions->end() || found->second.first == SIZE_MAX)
+          continue;
+        // (`Scope::name(`: the function's own scope only, `std::name(` is another function)
+        if (k > 1 && toks[k - 1].is(P::ColonColon) && toks[k - 2].getKind() == TokenKind::Identifier)
+        {
+          std::string scoped = std::string(spelling(k - 2)) + "::" + byName->first;
+          const std::string& qualified = byName->second;
+          if (!(qualified == scoped || (qualified.size() > scoped.size() + 2 && qualified.ends_with("::" + scoped))))
+            continue;
+        }
+        size_t formatIndex = found->second.first;
+        std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(k + 2);
+        if (ranges.size() < formatIndex + 1 + found->second.second || ranges.back().second >= toks.size() || !toks[ranges.back().second].is(P::RParen))
+          continue;
+        uint32_t first = ranges[formatIndex].first, end = ranges[formatIndex].second;
+        bool wrapped = end >= first + 4 && spelling(first) == "FMT_STRING" && toks[first + 1].is(P::LParen) && toks[end - 1].is(P::RParen);
+        uint32_t literal = wrapped ? first + 2 : first;
+        if (toks[literal].getKind() != TokenKind::String)
+        {
+          // (a format that is no literal: `LRM "] {}"`, a constant; any but a declaration's parameter,
+          // `fmt::format_string<Args...> format`, which convertFmtFormatFunction writes)
+          bool parameter = false;
+          for (uint32_t p = first; p < end; ++p)
+            parameter = parameter || (toks[p].getKind() == TokenKind::Identifier && spelling(p) == "format_string");
+          if (!parameter || toks[end - 1].is(P::RParen))
+            fmtBreakFormat(k + 1, first, end);
+          continue;
+        }
+        auto kindOf = [&](size_t value, std::string&)
+        {
+          const auto& [from, to] = ranges[formatIndex + 1 + value];
+          return to == from + 1 ? fmtKindOfLiteral(std::string(spelling(from))) : FmtKind::Unknown;
+        };
+        if (!fmtRewriteInPlace("own", k, first, literal, wrapped, ranges, formatIndex, kindOf))
+          fmtBreakFormat(k + 1, first, end);
+      }
+    }
+    // {fmt}'s formatter of a program's types (OpenTTD's core/format.hpp) is their text in kpp, an appendTo (design.md 14),
+    // which convertToKpp's pass writes after the member function the formatter's value is: a definition of a specialization
+    // of fmt::formatter whose members are aliases, a parse that is its base formatter's (`return parent::parse(ctx);`)
+    // and a format that writes one value through its base formatter (`return parent::format(t.base(), ctx);`, parent an
+    // alias of the base or the base named), which writes it as kpp's text of that value does: a number's digits, a text.
+    // subject: its first argument; conceptName: the concept its parameter subject is constrained by (`template
+    // <ConvertibleThroughBase T, typename Char>`, `requires ConvertibleThroughBase<T>`), UINT32_MAX for a class's own
+    // specialization (`fmt::formatter<Label>`); member: the member function of the formatted object the value is (`base`).
+    // enumerations: the formatter of every enumeration (`requires std::is_enum_v<E>`), whose value is a conversion of the
+    // enumeration, the number the fmt rewrite writes an enumeration's field as (fmtKindOf); member is empty.
+    struct FmtFormatter
+    {
+      const ClassDecl* specialization = nullptr;
+      const Type* subject = nullptr;
+      uint32_t conceptName = UINT32_MAX;
+      std::string member;
+      bool enumerations = false;
+    };
+    static bool fmtFormatterShape(const ClassDecl* c, const SymbolTable& symbols, FmtFormatter& out)
+    {
+      auto spelled = [&](const NamePart& part, std::string_view s) { return part.symbol != UINT32_MAX && symbols.name(part.symbol) == s; };
+      const QualifiedName& n = c->name;
+      if (!c->isDefinition || n.empty() || !n.last().hasTemplateArgs || n.last().templateArgs.empty() || n.global)
+        return false;
+      auto* space = c->parent && c->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(c->parent) : nullptr;
+      bool inFmt = n.parts.size() == 1 && space && space->name != UINT32_MAX && symbols.name(space->name) == "fmt";
+      if (!spelled(n.last(), "formatter") || !(inFmt || (n.parts.size() == 2 && spelled(n.parts[0], "fmt") && !n.parts[0].hasTemplateArgs)))
+        return false;
+      const Node* first = n.last().templateArgs[0];
+      if (!first || first->kind != NodeKind::NamedType)
+        return false;
+      out = FmtFormatter{};
+      out.specialization = c;
+      out.subject = static_cast<const Type*>(first);
+      // the parameter the subject is, and what constrains it (a parameter no concept constrains is every type, which no
+      // class's appendTo is)
+      const QualifiedName& sn = static_cast<const NamedType*>(first)->name;
+      const TemplateParamDecl* param = nullptr;
+      for (Decl* tp : c->templateParams)
+        if (tp->kind == NodeKind::TemplateParamDecl && sn.parts.size() == 1 && !sn.parts[0].hasTemplateArgs &&
+            static_cast<TemplateParamDecl*>(tp)->name == sn.parts[0].symbol)
+          param = static_cast<const TemplateParamDecl*>(tp);
+      if (param)
+      {
+        const QualifiedName* constraint = nullptr;
+        if (param->valueType && param->valueType->kind == NodeKind::NamedType && param->isType)
+          constraint = &static_cast<const NamedType*>(param->valueType)->name;
+        else if (c->requiresClause && c->requiresClause->kind == NodeKind::NameExpr)
+          constraint = &static_cast<const NameExpr*>(c->requiresClause)->name;
+        if (!constraint || constraint->empty())
+          return false;
+        // (`requires C<T>`: C's argument is the parameter)
+        if (constraint->last().hasTemplateArgs)
+        {
+          const Span<Node*>& args = constraint->last().templateArgs;
+          if (args.size() != 1 || !args[0] || args[0]->kind != NodeKind::NamedType)
+            return false;
+          const QualifiedName& argument = static_cast<const NamedType*>(args[0])->name;
+          if (argument.parts.size() != 1 || argument.parts[0].symbol != param->name)
+            return false;
+        }
+        else if (!param->valueType)
+          return false;
+        out.enumerations = constraint->parts.size() == 2 && spelled(constraint->parts[0], "std") && spelled(constraint->parts[1], "is_enum_v");
+        if (!out.enumerations)
+        {
+          if (constraint->parts.size() != 1 || constraint->last().symbol == UINT32_MAX)
+            return false;
+          out.conceptName = constraint->last().symbol;
+        }
+      }
+      // its members: aliases, format and parse
+      const FunctionDecl* format = nullptr;
+      const FunctionDecl* parse = nullptr;
+      for (Decl* m : c->members)
+      {
+        if (m->kind == NodeKind::UsingAliasDecl || (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef)))
+          continue;
+        if (m->kind != NodeKind::FunctionDecl)
+          return false;
+        auto* f = static_cast<const FunctionDecl*>(m);
+        if (f->name.parts.size() != 1 || f->name.last().special != 0)
+          return false;
+        if (spelled(f->name.last(), "format") && !format)
+          format = f;
+        else if (spelled(f->name.last(), "parse") && !parse)
+          parse = f;
+        else
+          return false;
+      }
+      // `return X::name(..., ctx);`, ctx the function's last parameter: its call's arguments
+      auto baseCall = [&](const FunctionDecl* f, std::string_view name, size_t arguments) -> const CallExpr*
+      {
+        if (!f->body || f->body->kind != NodeKind::BlockStmt || f->params.size() != arguments)
+          return nullptr;
+        auto* block = static_cast<const BlockStmt*>(f->body);
+        if (block->stmts.size() != 1 || block->stmts[0]->kind != NodeKind::ReturnStmt)
+          return nullptr;
+        const Expr* value = static_cast<const ReturnStmt*>(block->stmts[0])->value;
+        if (!value || value->kind != NodeKind::CallExpr)
+          return nullptr;
+        auto* call = static_cast<const CallExpr*>(value);
+        if (!call->callee || call->callee->kind != NodeKind::NameExpr || call->args.size() != arguments)
+          return nullptr;
+        const QualifiedName& callee = static_cast<const NameExpr*>(call->callee)->name;
+        if (callee.parts.size() < 2 || !spelled(callee.last(), name) || callee.last().hasTemplateArgs)
+          return nullptr;
+        const Expr* context = call->args[arguments - 1];
+        if (f->params[arguments - 1]->kind != NodeKind::ParamDecl || !context || context->kind != NodeKind::NameExpr ||
+            static_cast<const NameExpr*>(context)->name.parts.size() != 1 ||
+            static_cast<const NameExpr*>(context)->name.parts[0].symbol != static_cast<const ParamDecl*>(f->params[arguments - 1])->name)
+          return nullptr;
+        return call;
+      };
+      if (!format || (parse && !baseCall(parse, "parse", 1)))
+        return false;
+      const CallExpr* written = baseCall(format, "format", 2);
+      if (!written || format->params[0]->kind != NodeKind::ParamDecl)
+        return false;
+      uint32_t object = static_cast<const ParamDecl*>(format->params[0])->name;
+      auto isObject = [&](const Expr* e)
+      {
+        return e && e->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(e)->name.parts.size() == 1 &&
+               static_cast<const NameExpr*>(e)->name.parts[0].symbol == object;
+      };
+      const Expr* value = written->args[0];
+      if (out.enumerations)
+      {
+        // (a conversion of the enumeration: `underlying_type(e)`, `std::to_underlying(e)`, `static_cast<U>(e)`)
+        bool converted = (value->kind == NodeKind::CallExpr && static_cast<const CallExpr*>(value)->args.size() == 1 &&
+                          isObject(static_cast<const CallExpr*>(value)->args[0])) ||
+                         (value->kind == NodeKind::FunctionalCastExpr && static_cast<const FunctionalCastExpr*>(value)->args.size() == 1 &&
+                          isObject(static_cast<const FunctionalCastExpr*>(value)->args[0])) ||
+                         (value->kind == NodeKind::NamedCastExpr && isObject(static_cast<const NamedCastExpr*>(value)->operand));
+        return converted;
+      }
+      if (value->kind != NodeKind::CallExpr || !static_cast<const CallExpr*>(value)->args.empty())
+        return false;
+      const Expr* callee = static_cast<const CallExpr*>(value)->callee;
+      if (!callee || callee->kind != NodeKind::MemberExpr || static_cast<const MemberExpr*>(callee)->op != P::Dot ||
+          !isObject(static_cast<const MemberExpr*>(callee)->base))
+        return false;
+      const QualifiedName& member = static_cast<const MemberExpr*>(callee)->member;
+      if (member.parts.size() != 1 || member.parts[0].hasTemplateArgs || member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX)
+        return false;
+      out.member = std::string(symbols.name(member.parts[0].symbol));
+      return true;
+    }
+    // Whether type is a number: an arithmetic type, by its keywords or the standard names of an exact integer type.
+    static bool fmtNumberType(const Type* t, const SymbolTable& symbols)
+    {
+      while (t && t->kind == NodeKind::ConstType)
+        t = static_cast<const ConstType*>(t)->inner;
+      if (!t)
+        return false;
+      if (t->kind == NodeKind::BuiltinType)
+        switch (static_cast<const BuiltinType*>(t)->keyword)
+        {
+          case Kw::bool_:
+          case Kw::char_:
+          case Kw::short_:
+          case Kw::int_:
+          case Kw::long_:
+          case Kw::unsigned_:
+          case Kw::signed_:
+          case Kw::float_:
+          case Kw::double_: return true;
+          default: return false;
+        }
+      if (t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      if (n.parts.empty() || n.last().hasTemplateArgs || n.last().symbol == UINT32_MAX || n.parts.size() > 2 ||
+          (n.parts.size() == 2 && (n.parts[0].symbol == UINT32_MAX || symbols.name(n.parts[0].symbol) != "std")))
+        return false;
+      static const std::set<std::string_view> exact = {"int8_t",  "uint8_t",  "int16_t", "uint16_t",  "int32_t",  "uint32_t",
+                                                       "int64_t", "uint64_t", "size_t",  "ptrdiff_t", "intptr_t", "uintptr_t"};
+      if (exact.count(symbols.name(n.last().symbol)))
+        return true;
+      // (glibc's sys/types.h names, which OpenTTD's code uses on Unix and the conversion does not read: fmtKindOfType's)
+      std::string_view name = symbols.name(n.last().symbol);
+      return n.parts.size() == 1 && !static_cast<const NamedType*>(t)->resolved && (name == "uint" || name == "ushort" || name == "ulong");
+    }
+    // Whether type, in class c, is a number or a type of c's template parameters (which its instances give: parameter, where
+    // given, is that one's index, -1 for a number), also through c's aliases (`using BaseType = TBaseType;`) and a
+    // reference.
+    static bool fmtNumberOrParameter(const Type* t, const ClassDecl* c, const SymbolTable& symbols, int* parameter = nullptr, int depth = 0)
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      if (!t || depth > 8)
+        return false;
+      if (parameter)
+        *parameter = -1;
+      if (fmtNumberType(t, symbols))
+        return true;
+      if (t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      if (n.parts.size() != 1 || n.global || n.parts[0].hasTemplateArgs || n.parts[0].symbol == UINT32_MAX)
+        return false;
+      uint32_t name = n.parts[0].symbol;
+      for (uint32_t k = 0; k < c->templateParams.size(); ++k)
+        if (auto* tp = static_cast<TemplateParamDecl*>(c->templateParams[k]);
+            tp->kind == NodeKind::TemplateParamDecl && tp->isType && tp->name == name)
+        {
+          if (parameter)
+            *parameter = int(k);
+          return true;
+        }
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(m)->name == name)
+          return fmtNumberOrParameter(static_cast<UsingAliasDecl*>(m)->type, c, symbols, parameter, depth + 1);
+        else if (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+                 static_cast<VariableDecl*>(m)->name.parts[0].symbol == name)
+          return fmtNumberOrParameter(static_cast<VariableDecl*>(m)->type, c, symbols, parameter, depth + 1);
+      // (an alias the program declares elsewhere: `typedef uint32_t TileIndexBase;`)
+      const Decl* d = static_cast<const NamedType*>(t)->resolved;
+      if (d && d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+        return fmtNumberOrParameter(static_cast<const UsingAliasDecl*>(d)->type, c, symbols, parameter, depth + 1);
+      if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return fmtNumberOrParameter(static_cast<const VariableDecl*>(d)->type, c, symbols, parameter, depth + 1);
+      return false;
+    }
+    // Whether type is a text, as kpp's text and {fmt} write it alike: std::string, std::string_view, a pointer to char.
+    static bool fmtTextType(const Type* t, const SymbolTable& symbols)
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      if (t && t->kind == NodeKind::PointerType)
+      {
+        const Type* pointee = static_cast<const PointerType*>(t)->pointee;
+        while (pointee && pointee->kind == NodeKind::ConstType)
+          pointee = static_cast<const ConstType*>(pointee)->inner;
+        return pointee && pointee->kind == NodeKind::BuiltinType && static_cast<const BuiltinType*>(pointee)->keyword == Kw::char_ &&
+               !static_cast<const BuiltinType*>(pointee)->isUnsigned && !static_cast<const BuiltinType*>(pointee)->isSigned;
+      }
+      if (!t || t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+      return n.parts.size() == 2 && !n.global && !n.parts[0].hasTemplateArgs && !n.parts[1].hasTemplateArgs && n.parts[0].symbol != UINT32_MAX &&
+             n.parts[1].symbol != UINT32_MAX && symbols.name(n.parts[0].symbol) == "std" &&
+             (symbols.name(n.parts[1].symbol) == "string" || symbols.name(n.parts[1].symbol) == "string_view");
+    }
+    // Whether class c's own members meet a concept (fmtFormatterShape's), as far as the converter reads one: its
+    // definition a requires-expression of one parameter of its type parameter (`requires(T const a)`), whose type
+    // requirements name a member type (`typename T::BaseType`: c declares a type of that name) and whose other
+    // requirements call a member function on the parameter (`{ a.base() } noexcept -> std::convertible_to<int64_t>`: c
+    // declares a function of that name taking that many arguments, const where the parameter is, noexcept where the
+    // requirement asks, its result a number, or a type c's template parameters give, where it is to convert to a number).
+    // A requirement of any other form is none the converter decides: false, and c gets no appendTo by it.
+    static bool fmtMeetsConcept(const ClassDecl* c, const VariableDecl* conceptDecl, const SymbolTable& symbols)
+    {
+      if (!conceptDecl->init || conceptDecl->init->kind != NodeKind::RequiresExpr || conceptDecl->templateParams.size() != 1 ||
+          conceptDecl->templateParams[0]->kind != NodeKind::TemplateParamDecl)
+        return false;
+      uint32_t typeParam = static_cast<TemplateParamDecl*>(conceptDecl->templateParams[0])->name;
+      auto* r = static_cast<const RequiresExpr*>(conceptDecl->init);
+      if (r->params.size() != 1 || r->params[0]->kind != NodeKind::ParamDecl || !r->nested.empty() ||
+          r->resultConstraints.size() != r->requirements.size() || r->noexceptRequired.size() != r->requirements.size())
+        return false;
+      auto* param = static_cast<const ParamDecl*>(r->params[0]);
+      bool constParam = false;
+      const Type* t = param->type;
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+      {
+        constParam = constParam || t->kind == NodeKind::ConstType;
+        t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+      }
+      if (!t || t->kind != NodeKind::NamedType || param->name == UINT32_MAX || static_cast<const NamedType*>(t)->name.parts.size() != 1 ||
+          static_cast<const NamedType*>(t)->name.parts[0].symbol != typeParam)
+        return false;
+      for (const Type* required : r->typeRequirements)
+      {
+        if (!required || required->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<const NamedType*>(required)->name;
+        if (n.parts.size() != 2 || n.parts[0].symbol != typeParam || n.parts[0].hasTemplateArgs || n.parts[1].hasTemplateArgs ||
+            n.parts[1].symbol == UINT32_MAX)
+          return false;
+        bool declared = false;
+        for (Decl* m : c->members)
+          declared = declared || (m->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(m)->name == n.parts[1].symbol) ||
+                     (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1 &&
+                      static_cast<VariableDecl*>(m)->name.parts[0].symbol == n.parts[1].symbol) ||
+                     (m->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(m)->name.empty() &&
+                      static_cast<ClassDecl*>(m)->name.parts.size() == 1 && static_cast<ClassDecl*>(m)->name.last().symbol == n.parts[1].symbol);
+        if (!declared)
+          return false;
+      }
+      for (size_t i = 0; i < r->requirements.size(); ++i)
+      {
+        const Expr* e = r->requirements[i];
+        if (!e || e->kind != NodeKind::CallExpr)
+          return false;
+        auto* call = static_cast<const CallExpr*>(e);
+        if (!call->callee || call->callee->kind != NodeKind::MemberExpr)
+          return false;
+        auto* m = static_cast<const MemberExpr*>(call->callee);
+        if (m->op != P::Dot || !m->base || m->base->kind != NodeKind::NameExpr || static_cast<const NameExpr*>(m->base)->name.parts.size() != 1 ||
+            static_cast<const NameExpr*>(m->base)->name.parts[0].symbol != param->name || m->member.parts.size() != 1 ||
+            m->member.parts[0].hasTemplateArgs || m->member.parts[0].special != 0)
+          return false;
+        uint32_t name = m->member.parts[0].symbol;
+        // the result's constraint: `std::convertible_to<X>`, X a number
+        const Type* constraint = r->resultConstraints[i];
+        if (constraint)
+        {
+          if (constraint->kind != NodeKind::NamedType)
+            return false;
+          const QualifiedName& cn = static_cast<const NamedType*>(constraint)->name;
+          if (cn.parts.size() != 2 || cn.parts[0].symbol == UINT32_MAX || symbols.name(cn.parts[0].symbol) != "std" ||
+              cn.parts[1].symbol == UINT32_MAX || symbols.name(cn.parts[1].symbol) != "convertible_to" || cn.parts[1].templateArgs.size() != 1 ||
+              !cn.parts[1].templateArgs[0] || !fmtNumberType(static_cast<const Type*>(cn.parts[1].templateArgs[0]), symbols))
+            return false;
+        }
+        bool met = false;
+        for (Decl* d : c->members)
+        {
+          if (d->kind != NodeKind::FunctionDecl || (d->flags & DF_Static))
+            continue;
+          auto* f = static_cast<const FunctionDecl*>(d);
+          if (f->name.parts.size() != 1 || f->name.last().symbol != name || f->name.last().special != 0)
+            continue;
+          size_t required = 0;
+          for (Decl* p : f->params)
+            required += p->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(p)->defaultValue;
+          met = met || (f->params.size() >= call->args.size() && required <= call->args.size() && (!constParam || (f->flags & DF_Const)) &&
+                        (!r->noexceptRequired[i] || (f->flags & DF_Noexcept)) &&
+                        (!constraint || fmtNumberOrParameter(f->returnType, c, symbols)));
+        }
+        if (!met)
+          return false;
+      }
+      return true;
+    }
+    // The member functions after which convertToKpp's pass writes an appendTo (fmtFormatterShape), with its line, and the
+    // formatters it writes so, which go.
+    const std::map<const Decl*, std::string>* fmtTextMembers = nullptr;
+    const std::set<const Decl*>* fmtFormatters = nullptr;

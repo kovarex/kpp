@@ -1,0 +1,21 @@
+// spec: --this-warnings with --check prints the warnings at the bare members beside a top-level name declared twice (the fix passes' `this` pass reads them for apply-fixes.py --this): a check that stops at the clash, before code generation, still says them, as one that stops at the checker's errors does
+// found by the OpenTTD thread (2026-12-01): a check that stopped at the clash printed none, so OpenTTD's conversion, whose headers declare the global typedefs Node and Edge twice (linkgraph_base.h, linkgraphjob_base.h), had its `this` pass qualify nothing: script_engine.cpp's `GetVehicleType(engine_id)` in a static member stayed bare and called newgrf.h's GetVehicleType(GrfSpecFeature), 17 errors
+// kpp: --check --this-pointer --this-warnings --diagnostic-columns
+// error: this_warnings_beside_a_name_declared_twice.kpp:7: error: 'Node' is declared here and at 
+// error: this_warnings_beside_a_name_declared_twice.kpp:15:39: warning: kind is a static member (a bare kind will be the one around the class): write `This::kind`, not `kind`
+using Node = i32;
+using Node = i64;
+
+i32 kind(u8 feature) { return feature + 1; }
+
+class Engine
+{
+public:
+  static i32 kind(i32 id) { return id * 2; }
+  static bool isRail(i32 id) { return kind(id) == 4; }
+};
+
+i32 main()
+{
+  return Engine::isRail(2) ? 0 : 1;
+}

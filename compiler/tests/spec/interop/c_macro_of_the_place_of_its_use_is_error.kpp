@@ -1,0 +1,12 @@
+// spec: an imported C macro whose body is the place where it is used (`__LINE__`, `__FILE__`, `__COUNTER__`, through a function-like macro too) is no constant, as kpp has no use of a macro to expand it at: a use of its name is an error
+// error: c_macro_of_the_place_of_its_use_is_error.kpp:10: error: 'PU_HERE' is not declared
+// error: c_macro_of_the_place_of_its_use_is_error.kpp:10: error: 'PU_LINE' is not declared
+// error: c_macro_of_the_place_of_its_use_is_error.kpp:10: error: 'PU_NEXT' is not declared
+// found by thread UE (2026-11-30): a body that clang expanded in the import's own file was a constant of that file's line or count (PU_LINE "93", PU_NEXT "0": a silent wrong answer), and with string literals beside each other made one, OpenCL's CL_PROGRAM_STRING_DEBUG_INFO was one of its line and path
+extern "C" import "c_macro_of_the_place_of_its_use_is_error.h";
+
+int main()
+{
+  std::println(PU_HERE, PU_LINE, PU_NEXT);
+  return 0;
+}

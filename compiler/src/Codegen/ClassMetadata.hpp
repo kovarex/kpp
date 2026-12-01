@@ -96,8 +96,14 @@
     // few, in a loop for more (an array of a thousand would otherwise be a thousand copies).
     void constructArray(const std::string& addr, const Ty* t, Node* at);
 
-    // A destructor written by the user; `~T() = default` is the compiler's memberwise one.
-    FunctionDecl* findDestructor(ClassDecl* c);
+    // A destructor written by the user; `~T() = default` is the compiler's memberwise one. Of class t (c's definition), whose
+    // arguments decide which of its constrained destructors it has (memberHolds).
+    FunctionDecl* findDestructor(ClassDecl* c, const Ty* t, Node* at);
+    // Whether f, a constructor, destructor or operator= of a class whose arguments args are, is one that class has: its
+    // requires clause holds for them. A constrained special member is eligible only so ([special] 6), and a prospective
+    // destructor is selected only so ([class.dtor] 4): TOptional's `TOptional(const TOptional&) requires
+    // (std::isTriviallyCopyConstructible<T>) = default` beside the one written for the other types.
+    bool memberHolds(FunctionDecl* f, const TemplateArgs& args);
 
     // Constructors written by the user (`= default` ones are the compiler's memberwise ones).
     bool hasUserConstructors(ClassDecl* c);

@@ -1,0 +1,141 @@
+// spec: a pointer to a data member that is value-initialized or zeroed is null (-1), not the first member's offset (0): `Data d{};`, `Data()`, `= {}`, a member or base left to its zero (`Holder{}`, `Plain()`), an array's elements after its list, a union's first member, `new Data()`, `new Data[3]()`, `new Plain[2]()`, a Vector's new elements, `T{}` and `T()` in a template, a global and a static local; clang's build of the same C++ prints the same lines but the last but one, members without an initializer that kpp zeroes where C++ leaves them indeterminate (a default-initialized object's, and a union with no member active in a constant-initialized global); g++'s gives a union's `{}` the offset 0, against [dcl.init.aggr] 5.5
+// found making the null member pointer a constant (language/null_member_pointer_is_a_constant, 2026-12-01): each of them was 0, which reads the first member (`s.*chosen` printed 7 for 5), and only `= nullptr` and a member function pointer's `{}` were null
+struct S
+{
+  i32 x = 7;
+  i32 y = 5;
+  i32 f() const { return 1; }
+};
+
+using Data = i32 S::*;
+using Method = i32 (S::*)() const;
+
+struct Plain
+{
+  Data d;
+  i32 n;
+};
+
+struct Holder
+{
+  Data d{};
+  Data e = nullptr;
+  Method m{};
+  Data f;
+};
+
+struct Base
+{
+  Data b;
+};
+
+struct Derived : Base
+{
+  i32 z = 1;
+  Data w;
+};
+
+struct Table
+{
+  Data entries[12];
+};
+
+union Either
+{
+  Data d;
+  i64 n;
+};
+
+struct Wrapped
+{
+  Either either;
+  i32 k = 2;
+};
+
+class Counted
+{
+public:
+  Counted() : n(3) {}
+
+  Data d;
+  i32 n = 0;
+};
+
+template <typename T>
+T made() { return T{}; }
+
+template <typename T>
+T madeParens() { return T(); }
+
+Data global{};
+Holder globalHolder;
+Holder globalHolderBraces{};
+Plain globalPlain;
+Data globalArray[2]{};
+Derived globalDerived{};
+Table globalTable;
+Either globalEither{};
+Either globalEitherPlain;
+Wrapped globalWrapped;
+
+i32 isNull(Data d) { return d == nullptr ? 1 : 0; }
+
+i32 staticPlain()
+{
+  static Plain once;
+  return isNull(once.d);
+}
+
+int main()
+{
+  Data local{};
+  Data alsoLocal = Data();
+  Data braces = {};
+  Holder h;
+  Holder valueInit{};
+  Plain plain{};
+  Plain plainParens = Plain();
+  Data array[3]{};
+  Data partial[3] = {&S::y};
+  Data many[20]{};
+  Holder holders[2]{};
+  Derived derived{};
+  Table table{};
+  Either either{};
+  Wrapped wrapped{};
+  Counted counted;
+  Holder* heap = new Holder();
+  Plain* heapPlain = new Plain();
+  Plain* heapPlainBraces = new Plain{};
+  Data* heapData = new Data();
+  Data* heapArray = new Data[3]();
+  Plain* heapPlains = new Plain[2]();
+  std::Vector<Data> vector(2);
+  std::Vector<Plain> plains(2);
+  std::println(isNull(local), " ", isNull(alsoLocal), " ", isNull(braces));
+  std::println(isNull(h.d), " ", isNull(h.e), " ", h.m == nullptr ? 1 : 0, " ", isNull(valueInit.d), " ", isNull(valueInit.f));
+  std::println(isNull(plain.d), " ", isNull(plainParens.d), " ", plain.n);
+  std::println(isNull(array[0]), " ", isNull(array[2]), " ", isNull(partial[0]), " ", isNull(partial[1]), " ",
+               isNull(partial[2]), " ", isNull(many[19]), " ", isNull(holders[1].f));
+  std::println(isNull(derived.b), " ", isNull(derived.w), " ", isNull(table.entries[11]), " ", isNull(either.d), " ",
+               isNull(wrapped.either.d));
+  std::println(isNull(heap->f), " ", isNull(heapPlain->d), " ", isNull(heapPlainBraces->d), " ", isNull(*heapData), " ",
+               isNull(heapArray[2]), " ", isNull(heapPlains[1].d));
+  std::println(isNull(vector[1]), " ", isNull(plains[1].d), " ", isNull(made<Data>()), " ", isNull(madeParens<Data>()));
+  std::println(isNull(global), " ", isNull(globalHolder.f), " ", isNull(globalHolderBraces.f), " ", isNull(globalPlain.d), " ",
+               isNull(globalArray[1]), " ", isNull(globalDerived.b), " ", isNull(globalTable.entries[11]), " ",
+               isNull(globalEither.d), " ", isNull(globalEitherPlain.d), " ", staticPlain());
+  std::println(isNull(h.f), " ", isNull(counted.d), " ", counted.n, " ", isNull(globalWrapped.either.d));
+  S s;
+  Data chosen = local;
+  if (chosen == nullptr)
+    chosen = &S::y;
+  std::println(s.*chosen);
+  delete heap;
+  delete heapPlain;
+  delete heapPlainBraces;
+  delete heapData;
+  delete[] heapArray;
+  delete[] heapPlains;
+  return 0;
+}

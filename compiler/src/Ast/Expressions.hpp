@@ -20,6 +20,11 @@ struct CallExpr : Expr
   // the type checker; at most 8, which is all code generation supports).
   const Ty* templateArgs[8] = {};
   uint8_t templateArgCount = 0;
+  // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
+  // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
+  // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class
+  // or one derived from it), the friend's class. Null where the object, the qualifier or the arguments give it.
+  const Ty* calleeClass = nullptr;
 };
 struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; }; // indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first.
 // dynamicMember: `object.[m]`, the member a reflection descriptor names (design.md 8.3); member is then empty.
@@ -34,7 +39,9 @@ struct MemberExpr : Expr { Expr* base; QualifiedName member; P op; uint8_t objec
 // reversed operands, `<=>`), its function not recorded yet.
 enum class OperatorCall : uint8_t { Undecided, Builtin, Function, Rewritten };
 struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
-struct BinaryExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; bool isKeyword; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
+// called: `(o.*p)(args)`, `(q->*p)(args)`, a .* or ->* that is a call's callee, the one use C++ allows the access of a
+// member function ([expr.mptr.oper] 6; the parser's).
+struct BinaryExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; bool isKeyword; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; bool called = false; FunctionDecl* callee = nullptr; };
 struct ConditionalExpr : Expr { Expr* cond; Expr* then; Expr* else_; }; // then == null for Elvis.
 struct CastExpr : Expr { Type* type; Expr* operand; };
 struct NamedCastExpr : Expr { Kw castKind; Type* type; Expr* operand; };

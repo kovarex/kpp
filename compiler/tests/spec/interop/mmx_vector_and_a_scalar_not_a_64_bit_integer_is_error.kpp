@@ -1,0 +1,20 @@
+// spec: MMX's __m64 converts to and from a 64-bit integer only, by its bits (sse_half_register_loads_and_stores): a cast of a narrower integer or of a floating value to it, or of it to one, is an error, as clang's ("C-style cast from scalar 'int' to vector '__m64' of different size", "C-style cast from 'double' to '__m64' is not allowed"), where a scalar made into another vector is a splat (the value widened, or its number for 1.0, not its bits)
+// found adding __m64 for Unreal Engine's Core
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: mmx_vector_and_a_scalar_not_a_64_bit_integer_is_error.kpp:10: error: no conversion between __m64 and int32: MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang) (in ofInt(int32))
+// error: mmx_vector_and_a_scalar_not_a_64_bit_integer_is_error.kpp:11: error: no conversion between __m64 and double: MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang) (in ofDouble(double))
+// error: mmx_vector_and_a_scalar_not_a_64_bit_integer_is_error.kpp:12: error: no conversion between __m64 and double: MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang) (in toDouble(__m64))
+// error: mmx_vector_and_a_scalar_not_a_64_bit_integer_is_error.kpp:13: error: no conversion between __m64 and int32: MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang) (in toInt(__m64))
+extern "C" import "intrin.h";
+
+__m64 ofInt(i32 x) { return (__m64)x; }
+__m64 ofDouble(f64 x) { return (__m64)x; }
+f64 toDouble(__m64 m) { return (f64)m; }
+i32 toInt(__m64 m) { return (i32)m; }
+
+int main()
+{
+  __m64 zero = {};
+  std::println(i64(ofInt(1)), " ", i64(ofDouble(1.0)), " ", toDouble(zero), " ", toInt(zero));
+  return 0;
+}

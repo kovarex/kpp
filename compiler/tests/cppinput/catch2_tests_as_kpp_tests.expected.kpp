@@ -1,0 +1,80 @@
+// Catch2's tests (its single header, which the conversion does not read) as kpp's own.
+
+private i32 twice(i32 x) { return 2 * x; }
+test private void checkTwice(i32 x) { check(twice(x) == x + x); }
+
+struct Counter
+{
+	i32 count = 3;
+	bool empty() const { return this->count == 0; }
+};
+
+test TwiceSmallNumbers
+{
+	check(twice(2) == 4);
+	require(twice(0) == 0);
+	check(twice(3) == 6);
+	check(!(twice(1) == 3));
+	require(!(twice(1) == 5));
+	checkTwice(7);
+}
+
+test TwiceNegativeNumbers {
+	check(twice(-2) == -4);
+}
+
+test CounterStartsAtThree : Counter
+{
+	check(this->count == 3);
+	check(!this->empty());
+}
+
+test SectionsRunApart_PushBack
+{
+	std::Vector<i32> values = {1, 2, 3};
+
+	values.push_back(4);
+	check(values.size() == 4);
+}
+
+test SectionsRunApart_PopBack
+{
+	std::Vector<i32> values = {1, 2, 3};
+
+	values.pop_back();
+	check(values.size() == 2);
+}
+
+private std::Vector<i32> odd = {1, 3, 5};
+
+test GeneratedValues
+{
+	for (i32 value : odd)
+	{
+		auto isOdd = [](i32 x) { return x % 2 == 1; };
+		check(isOdd(value), "odd value ", value, "; value := ", value);
+	}
+}
+
+test GeneratedList
+{
+	for (i32 small : {1, 2, 3})
+	{
+		check(small < 4);
+		if (small > 3) fail("too big: ", small);
+	}
+}
+
+private i32 parse(i32 x)
+{
+	if (x < 0) throw std::InvalidArgument("negative");
+	return x;
+}
+
+test Throwing
+{
+	i32 parsed = 0;
+	parsed = parse(5);
+	check(parsed == 5);
+	requireThrows<std::InvalidArgument>(parse(-1));
+}

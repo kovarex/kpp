@@ -214,6 +214,12 @@ OutStream& operator<<(OutStream& s, const String& text)
   return s;
 }
 
+OutStream& operator<<(OutStream& s, StringView text)
+{
+  s.writeBytes(text.data(), text.size());
+  return s;
+}
+
 OutStream& operator<<(OutStream& s, char c)
 {
   s.writeBytes(&c, 1);
@@ -449,6 +455,12 @@ OutFileStream& operator<<(OutFileStream& s, const char* text)
 
 // The String whole, NUL bytes too, as OutStream's (fputs stopped at the first NUL until 2026-11-09).
 OutFileStream& operator<<(OutFileStream& s, const String& text)
+{
+  return s.write(text.data(), text.size());
+}
+
+// (its own, as String's: OutStream's would tie with the String one for a StringView)
+OutFileStream& operator<<(OutFileStream& s, StringView text)
 {
   return s.write(text.data(), text.size());
 }

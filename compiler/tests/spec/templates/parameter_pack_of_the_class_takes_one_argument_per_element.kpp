@@ -1,0 +1,54 @@
+// spec: a function parameter pack of a class template's member whose pattern is the class's pack has the elements the class's arguments give, a parameter each, so overloads differ by how many arguments they take as C++'s do: of `post(Message, Targs...)`, `post(Tcallback*, Targs...)` and `post(Targs...)` in Helper<Station>, a class that converts to any class takes the last (one argument), a Message and a Station the first, a function and a Station the template; Helper<> has empty packs (`post(m)` is the first, `post()` the last), and a parameter with a default after the pack may be left out; clang's and g++'s builds of the same C++ print the same
+// found by the OpenTTD thread (2026-12-01): station_gui.cpp's `Command<Commands::OpenCloseAirport>::Post(this->window_number)`, a WindowNumber converting to any class, was ambiguous between CommandHelper's `Post(Targs... args)` and `Post(StringID err_message, Targs... args)` with Targs = StationID, the pack taking any number of arguments (none here)
+struct Message
+{
+  u32 id = 0;
+};
+
+struct Station
+{
+  u16 id = 0;
+};
+
+class Number
+{
+public:
+  implicit Number(i32 value) : value(value) {}
+  template <typename T> requires (std::isClass<T>)
+  implicit operator T() const
+  {
+    T t;
+    t.id = decltype(t.id)(this.value);
+    return t;
+  }
+
+  i32 value = 0;
+};
+
+void done(i32) {}
+
+template <typename... Targs>
+struct Helper
+{
+  static i32 post(Message message, Targs... args) { return 200 + i32(message.id) + (0 + ... + i32(args.id)); }
+  template <typename Tcallback>
+  static i32 post(Tcallback* callback, Targs... args)
+  {
+    callback(0);
+    return 300 + (0 + ... + i32(args.id));
+  }
+  static i32 post(Targs... args) { return 100 + (0 + ... + i32(args.id)); }
+  static i32 last(Targs... args, i32 extra = 7) { return (0 + ... + i32(args.id)) * 10 + extra; }
+};
+
+i32 main()
+{
+  Number n(5);
+  Message m;
+  m.id = 3;
+  Station s;
+  s.id = 4;
+  std::println(Helper<Station>::post(n), " ", Helper<Station>::post(m, s), " ", Helper<Station>::post(&done, s), " ", Helper<>::post(m), " ",
+               Helper<>::post(), " ", Helper<Station>::last(s), " ", Helper<Station>::last(s, 2));
+  return 0;
+}

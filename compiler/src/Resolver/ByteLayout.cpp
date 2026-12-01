@@ -1,0 +1,850 @@
+// GlobalScope::Impl, the layouts of classes and closures for the constants the front end evaluates (sizeof, alignof and
+// offsetof in a template argument, an array's length, an if constexpr, a requires clause): the code generator's layout
+// (Codegen/Layout.cpp, buildStruct, alignPadding and fieldsSize; Codegen/Lambdas.cpp, a closure's fields), step by step,
+// without its IR (its declarations in AccessChecker.hpp, part of GlobalScopeImpl.hpp). The code generator checks each
+// layout a constant took against its own (GlobalScope::takeFrontLayouts).
+#include "GlobalScopeImpl.hpp"
+
+namespace
+{
+  int64_t roundUp(int64_t n, int64_t a) { return a > 1 ? (n + a - 1) / a * a : n; }
+  bool powerOfTwo(int64_t a) { return a > 0 && (a & (a - 1)) == 0; }
+}
+
+auto GlobalScope::Impl::layoutClassKey(const Ty* t) -> const Ty*
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  if (!t || !t->decl)
+    return nullptr;
+  if (t->kind == TyKind::Lambda)
+    return t; // (a closure is its own: its class is synthetic, declared only)
+  if (t->kind != TyKind::Class || t->isBraceList())
+    return nullptr;
+  auto definition = [&](Decl* d) -> Decl*
+  {
+    if (d->ownScope)
+      return d;
+    Entry e{d, nullptr};
+    Scope* s = scopeOfEntry(e, 0);
+    return s ? s->owner : nullptr;
+  };
+  Decl* def = definition(t->decl);
+  if (!def || def->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(def)->isDefinition)
+    return nullptr;
+  // Its arguments' classes their definitions' too (codegen's definitionsIn), so that a class named through a forward
+  // declaration is the one class.
+  auto definitionsIn = [&](auto& self, const Ty* a, int depth) -> const Ty*
+  {
+    if (!a || depth > 64)
+      return a;
+    const Ty* u = types.unqualified(a);
+    const Ty* result = u;
+    switch (u->kind)
+    {
+      case TyKind::Pointer: result = types.pointer(self(self, u->inner, depth + 1)); break;
+      case TyKind::LRef: result = types.lref(self(self, u->inner, depth + 1)); break;
+      case TyKind::RRef: result = types.rref(self(self, u->inner, depth + 1)); break;
+      case TyKind::Array: result = u->decl ? u : types.array(self(self, u->inner, depth + 1), u->count); break;
+      case TyKind::Class:
+        if (!u->isBraceList())
+        {
+          Decl* d = u->decl ? definition(u->decl) : nullptr;
+          std::vector<const Ty*> args;
+          bool changed = d && d != u->decl && d->kind == NodeKind::ClassDecl;
+          for (const Ty* x : u->args)
+          {
+            args.push_back(self(self, x, depth + 1));
+            changed = changed || args.back() != x;
+          }
+          if (changed)
+            result = types.classType(d && d->kind == NodeKind::ClassDecl ? d : u->decl, Span<const Ty*>{args.data(), uint32_t(args.size())});
+        }
+        break;
+      default: break;
+    }
+    if (result != u && (a->isConst || a->isVolatile))
+      return types.qualified(result, a->isConst, a->isVolatile);
+    return result == u ? a : result;
+  };
+  std::vector<const Ty*> args;
+  bool changed = def != t->decl;
+  for (const Ty* a : t->args)
+  {
+    args.push_back(definitionsIn(definitionsIn, a, 0));
+    changed = changed || args.back() != a;
+  }
+  return changed ? types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())}) : t;
+}
+
+auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<const ByteLayout>
+{
+  if (!t || depth > maxNestedLevels || !stackRoomLeft())
+    return nullptr;
+  t = types.unqualified(types.stripRef(t));
+  if ((t->kind != TyKind::Class && t->kind != TyKind::Lambda) || !t->decl || types.isDependent(t))
+    return nullptr;
+  bool keep = constEvaluating() > 0 || ByteLayoutScope::depth() > 0;
+  if (keep)
+    if (auto known = byteLayouts().find(t); known != byteLayouts().end())
+      return known->second;
+  // A class that holds itself, through a member or a base (codegen's "which contains itself"), has no layout.
+  static thread_local std::vector<const Ty*> underWay;
+  if (std::find(underWay.begin(), underWay.end(), t) != underWay.end())
+    return nullptr;
+  underWay.push_back(t);
+  std::optional<ByteLayout> l = t->kind == TyKind::Lambda ? closureByteLayout(t, depth) : classByteLayout(t, depth);
+  underWay.pop_back();
+  if (!l)
+    return nullptr;
+  auto shared = std::make_shared<const ByteLayout>(std::move(*l));
+  if (keep)
+    byteLayouts().emplace(t, shared);
+  return shared;
+}
+
+auto GlobalScope::Impl::fieldBytes(const Ty* t, int depth) -> std::optional<FieldBytes>
+{
+  if (!t || depth > maxNestedLevels)
+    return std::nullopt;
+  t = types.unqualified(t);
+  FieldBytes f;
+  switch (t->kind)
+  {
+    case TyKind::Bool: f.size = 1; break;
+    case TyKind::Char: case TyKind::Int: case TyKind::Float: f.size = t->bits / 8; break;
+    case TyKind::Nullptr: case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef: case TyKind::Function: f.size = 8; break;
+    case TyKind::MemberPointer:
+      // (a data member's offset: 4 bytes in MSVC's ABI, 8 in Itanium's; a member function's { function, adjustment }
+      // aligned as its pointer: constSizeOf's)
+      if (!t->inner || t->inner->kind != TyKind::Function)
+        f.size = f.align = msvcAbi ? 4 : 8;
+      else
+      {
+        f.size = !t->args.empty() && classHasBaseAtOffset(t->args[0], depth + 1) ? 16 : 8;
+        f.align = 8;
+      }
+      f.llvmAlign = f.align;
+      return f;
+    case TyKind::Array:
+    {
+      std::optional<FieldBytes> inner = fieldBytes(t->inner, depth + 1);
+      if (!inner)
+        return std::nullopt;
+      inner->size *= int64_t(t->count);
+      return inner; // (its alignments, and the layout of what it holds: arrays stripped)
+    }
+    case TyKind::Vector:
+    {
+      std::optional<FieldBytes> inner = fieldBytes(t->inner, depth + 1);
+      if (!inner)
+        return std::nullopt;
+      f.size = int64_t(t->count) * inner->size;
+      f.align = f.llvmAlign = f.requiredAlign = f.size; // (an SSE vector is aligned to its size, and MSVC requires it)
+      return f;
+    }
+    case TyKind::Enum:
+    {
+      const Ty* u = declaredUnderlying(t);
+      if (u && u->isKnown())
+        return fieldBytes(u, depth + 1);
+      f.size = 4;
+      break;
+    }
+    case TyKind::Lambda:
+      if (!t->decl)
+      {
+        f.size = f.align = f.llvmAlign = 8;
+        return f;
+      }
+      [[fallthrough]];
+    case TyKind::Class:
+    {
+      f.layout = byteLayoutOf(t, depth + 1);
+      if (!f.layout)
+        return std::nullopt;
+      f.size = f.layout->size;
+      f.align = f.layout->align;
+      f.llvmAlign = f.layout->llvmAlign;
+      f.requiredAlign = f.layout->requiredAlign; // (a closure's 1: it is no class to requiredAlignment)
+      f.overAligned = f.layout->overAligned;
+      return f;
+    }
+    default:
+      return std::nullopt;
+  }
+  f.align = f.llvmAlign = std::max<int64_t>(1, f.size);
+  return f;
+}
+
+auto GlobalScope::Impl::layoutHoldsClass(const Ty* t, const Ty* wanted, int depth) -> bool
+{
+  if (!t || depth > maxNestedLevels)
+    return false;
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Class && !(t->kind == TyKind::Lambda && t->decl))
+    return false;
+  const Ty* held = layoutClassKey(t);
+  if (!held)
+    return false;
+  if (held == wanted)
+    return true;
+  std::shared_ptr<const ByteLayout> l = byteLayoutOf(held, depth + 1);
+  if (!l)
+    return false;
+  for (const Ty* field : l->held)
+    if (layoutHoldsClass(field, wanted, depth + 1))
+      return true;
+  return false;
+}
+
+auto GlobalScope::Impl::closureByteLayout(const Ty* t, int depth) -> std::optional<ByteLayout>
+{
+  // As the code generator lays a closure out (Codegen/Layout.cpp, sizeOf and alignOf of a lambda; buildStruct's
+  // closure): its slots in order, one by reference a pointer; its size where LLVM puts the fields (their LLVM alignment),
+  // rounded up, one byte when it holds nothing; its alignment its fields' largest (8 for a reference's pointer).
+  std::optional<std::vector<ClosureSlot>> slots = closureSlots(t);
+  if (!slots)
+    return std::nullopt;
+  ByteLayout l;
+  int64_t size = 0, llvmAlign = 1, align = 1;
+  for (const ClosureSlot& s : *slots)
+  {
+    int64_t fieldSize = 8, fieldLlvmAlign = 8, fieldAlign = 8;
+    if (!s.byRef)
+    {
+      std::optional<FieldBytes> f = s.type && s.type->isKnown() && !types.isDependent(s.type) ? fieldBytes(s.type, depth + 1) : std::nullopt;
+      if (!f)
+        return std::nullopt;
+      fieldSize = f->size;
+      fieldLlvmAlign = f->llvmAlign;
+      fieldAlign = f->align;
+      l.held.push_back(s.type);
+    }
+    size = roundUp(size, fieldLlvmAlign) + fieldSize;
+    llvmAlign = std::max(llvmAlign, fieldLlvmAlign);
+    align = std::max(align, fieldAlign);
+  }
+  l.size = std::max<int64_t>(roundUp(size, llvmAlign), 1);
+  l.align = align;
+  l.llvmAlign = align; // (llvmAlignOf of a lambda is its alignOf, as buildStruct's closure has it)
+  l.empty = slots->empty();
+  return l;
+}
+
+auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional<ByteLayout>
+{
+  const Ty* key = layoutClassKey(t);
+  if (!key || key->kind != TyKind::Class)
+    return std::nullopt;
+  auto* c = static_cast<ClassDecl*>(key->decl);
+  if ((c->attributes & ATTR_Draft) || c->importError)
+    return std::nullopt; // (an undeclared type's placeholder, a C struct read in part: the code generator's errors)
+  for (const Ty* a : key->args)
+    if (!a || !a->isKnown())
+      return std::nullopt; // (an argument the checker could not work out: the code generator's error)
+  Subst subst = substFor(key);
+  const Subst* sp = subst.empty() ? nullptr : &subst;
+  DeclContext dc;
+  declContextFor(c, dc);
+  TypeContext ctx{dc.scope, &dc.params, sp, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+  // The class's own declarations (its members' types, alignas, `when` conditions, bit widths) are evaluated afresh, at
+  // depth 0, as the code generator evaluates them: the layouts around this one are no nesting of theirs, and convertType
+  // stops at 40 levels (Unreal's `alignas(ElementType)` of an inline allocator's storage, a dozen layouts deep in a
+  // container of containers, was no constant, and so were the sizes of 385 sparse arrays' elements).
+  auto known = [&](const Ty* x) { return x && x->isKnown() && !types.isDependent(x); };
+  auto facts = [&](const Ty* x) { return fieldBytes(x, depth + 1); };
+  auto isDataMember = [](Decl* m) { return m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)); };
+  auto isAnonymous = [](Decl* m)
+  { return m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition; };
+  // A `when` member on the template's parameters is in this instance's layout where its condition holds (design.md 19).
+  auto whenHolds = [&](Decl* m) -> std::optional<bool>
+  {
+    if (!m->when || m->whenKnown >= 0)
+      return m->whenKnown != 0;
+    std::optional<int64_t> holds = constEval(m->when, ctx, 0);
+    if (!holds)
+      return std::nullopt;
+    return *holds != 0;
+  };
+  // An alignas, under the class's arguments: a power of two (1 for none and for alignas(0)), else none.
+  auto alignmentOf = [&](Expr* alignment) -> std::optional<int64_t>
+  {
+    std::optional<int64_t> a = constDeclaredAlign(c, alignment, sp, 0);
+    if (!a || !powerOfTwo(*a))
+      return std::nullopt;
+    return a;
+  };
+  std::optional<int64_t> classAlignment = alignmentOf(c->alignment);
+  if (!classAlignment)
+    return std::nullopt;
+  Span<Decl*> members = membersRead(c);
+  ByteLayout out;
+  if (c->keyword == Kw::union_)
+  {
+    // One block of storage, every member at its start (buildStruct's union): integers of the union's alignment up to
+    // i128, over-aligned past 16.
+    int64_t size = 1, align = 1, required = 1;
+    for (Decl* m : members)
+    {
+      const Ty* ft = nullptr;
+      if (isDataMember(m))
+      {
+        std::optional<bool> holds = whenHolds(m);
+        if (!holds)
+          return std::nullopt;
+        if (!*holds)
+          continue;
+        ft = declaredTypeOf(m, sp, 0);
+        // An alternative of an `inline(N)` typed union larger than N: its address (design.md 8.5).
+        if (ClassDecl* u = typedUnionOfAlternative(m); u && u->inlineLimit && known(ft))
+        {
+          std::optional<bool> boxed = constBoxedAlternative(u, ft, sp, 0);
+          if (!boxed)
+            return std::nullopt;
+          if (*boxed)
+          {
+            std::optional<FieldBytes> alternative = facts(ft);
+            if (!alternative || alternative->align > 16)
+              return std::nullopt; // (the code generator's error: one kept on the heap aligned to more than 16 bytes)
+            ft = types.pointer(ft);
+          }
+        }
+      }
+      else if (isAnonymous(m))
+        ft = types.classType(m, key->args);
+      else
+        continue;
+      if (!known(ft))
+        return std::nullopt;
+      for (const Ty* a = types.unqualified(ft); a->kind == TyKind::Array; a = types.unqualified(a->inner))
+        if (a->count == 0 && !(c->file && c->file->isImported))
+          return std::nullopt; // (no flexible array member in a union)
+      std::optional<FieldBytes> f = facts(ft);
+      if (!f)
+        return std::nullopt;
+      size = std::max(size, f->size);
+      align = std::max(align, f->align);
+      required = std::max(required, f->requiredAlign);
+      if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment)
+      {
+        std::optional<int64_t> declared = alignmentOf(static_cast<VariableDecl*>(m)->alignment);
+        if (!declared)
+          return std::nullopt;
+        align = std::max(align, *declared);
+        required = std::max(required, *declared);
+      }
+      out.members.push_back({m, 0});
+    }
+    required = std::max(required, *classAlignment);
+    if (c->pack)
+      align = std::max(std::min<int64_t>(align, c->pack), msvcAbi ? required : 1);
+    if (c->attributes & ATTR_Packed)
+      align = 1;
+    int64_t unit = std::min<int64_t>(align, 16), total = roundUp(size, align);
+    out.llvmAlign = unit;
+    out.requiredAlign = required;
+    if (align > unit)
+    {
+      out.size = total;
+      out.align = align;
+      out.overAligned = true;
+      return out;
+    }
+    out.align = std::max(unit, *classAlignment); // (fieldsSize of its one field, the storage)
+    out.size = std::max<int64_t>(roundUp(total, out.align), 1);
+    return out;
+  }
+  // The fields as buildStruct makes them: each a type (the code generator's field types: bit fields' storage units and
+  // padding as arrays of bytes), in its order.
+  std::vector<const Ty*> fieldTypes;
+  std::vector<Decl*> fieldDecls;
+  std::unordered_map<const Decl*, uint32_t> fieldIndex;
+  std::vector<std::pair<const Ty*, uint32_t>> bases; // in declaration order: the base's class and its field
+  std::vector<std::pair<uint32_t, int64_t>> zeroWidthAligned;
+  int64_t bitFieldAlign = 0;
+  bool anyBitField = false;
+  std::vector<const Ty*> baseKeys;
+  for (const ClassDecl::Base& b : c->bases)
+    for (const Ty* bt : baseInstances(b.type, ctx, 0)) // (a pack of bases: each element)
+    {
+      if (!bt || (bt->kind != TyKind::Class && !(bt->kind == TyKind::Lambda && bt->decl)) || types.isDependent(bt))
+        return std::nullopt;
+      const Ty* baseKey = layoutClassKey(bt);
+      std::shared_ptr<const ByteLayout> bl = baseKey ? byteLayoutOf(baseKey, depth + 1) : nullptr;
+      if (!bl || bl->flexible)
+        return std::nullopt; // (a base with a flexible array member: the code generator's error)
+      baseKeys.push_back(baseKey);
+    }
+  auto layoutOf = [&](const Ty* x) { return byteLayoutOf(x, depth + 1); };
+  // The primary base is the first polymorphic one, at offset 0; a polymorphic class without one has a vtable pointer of
+  // its own there. Polymorphic bases are laid out first, then the others (MSVC's order, design.md section 9).
+  int primary = -1;
+  for (size_t i = 0; i < baseKeys.size() && primary < 0; ++i)
+    if (layoutOf(baseKeys[i])->polymorphic)
+      primary = int(i);
+  bool ownVptr = false;
+  if (primary < 0)
+    for (Decl* m : members)
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)) && !(m->flags & (DF_Static | DF_Constructor)) &&
+          m->templateParams.empty())
+        ownVptr = true;
+  out.polymorphic = primary >= 0 || ownVptr;
+  // [[no_unique_address]] members of an empty class take no storage (buildStruct's overlappingMembers): at offset 0,
+  // their fields first, unless another part of the class holds their class or they are aligned to more than a byte.
+  std::vector<Decl*> overlapping;
+  {
+    std::vector<Decl*> dataMembers;
+    bool any = false;
+    for (Decl* m : members)
+      if (isDataMember(m))
+      {
+        dataMembers.push_back(m);
+        any = any || (m->attributes & ATTR_NoUniqueAddress);
+      }
+    if (any)
+    {
+      std::vector<Decl*> present;
+      for (Decl* m : dataMembers)
+      {
+        std::optional<bool> holds = whenHolds(m);
+        if (!holds)
+          return std::nullopt;
+        if (*holds && known(declaredTypeOf(m, sp, 0)))
+          present.push_back(m);
+      }
+      for (Decl* m : present)
+      {
+        const Ty* held = types.unqualified(declaredTypeOf(m, sp, 0));
+        if (!(m->attributes & ATTR_NoUniqueAddress) || static_cast<VariableDecl*>(m)->alignment ||
+            (held->kind != TyKind::Class && !(held->kind == TyKind::Lambda && held->decl)))
+          continue;
+        const Ty* cls = layoutClassKey(held);
+        std::shared_ptr<const ByteLayout> cl = cls ? layoutOf(cls) : nullptr;
+        if (!cl)
+          return std::nullopt;
+        if (!cl->empty || cl->align > 1)
+          continue;
+        bool shared = false;
+        for (const Ty* base : baseKeys)
+          shared = shared || layoutHoldsClass(base, cls, depth + 1);
+        for (Decl* other : present)
+          shared = shared || (other != m && layoutHoldsClass(declaredTypeOf(other, sp, 0), cls, depth + 1));
+        if (!shared)
+          overlapping.push_back(m);
+      }
+    }
+  }
+  auto isOverlapping = [&](Decl* m) { return std::find(overlapping.begin(), overlapping.end(), m) != overlapping.end(); };
+  for (Decl* m : members)
+    if (isOverlapping(m))
+    {
+      fieldIndex[m] = uint32_t(fieldTypes.size());
+      fieldTypes.push_back(declaredTypeOf(m, sp, 0));
+    }
+  const size_t overlappingFields = fieldTypes.size();
+  // The class of the first data member that takes storage, or null (an empty base of that class keeps its byte).
+  auto firstMemberClass = [&]() -> const Ty*
+  {
+    for (Decl* m : fieldDecls)
+      if (!isOverlapping(m))
+        return types.unqualified(types.stripRef(fieldTypes[fieldIndex[m]]));
+    return nullptr;
+  };
+  if (ownVptr)
+    fieldTypes.push_back(types.pointer(types.voidType()));
+  std::vector<uint32_t> baseIndex(baseKeys.size());
+  for (bool polymorphicPass : {true, false})
+    for (size_t i = 0; i < baseKeys.size(); ++i)
+      if (layoutOf(baseKeys[i])->polymorphic == polymorphicPass)
+      {
+        baseIndex[i] = uint32_t(fieldTypes.size());
+        fieldTypes.push_back(baseKeys[i]);
+      }
+  for (size_t i = 0; i < baseKeys.size(); ++i)
+    bases.push_back({baseKeys[i], baseIndex[i]});
+  auto isBaseField = [&](size_t i)
+  {
+    for (auto& [base, index] : bases)
+      if (index == i)
+        return true;
+    return false;
+  };
+  const Ty* byte = types.intType(8, true);
+  int bitUnitIndex = -1;    // the storage field the current run of bit fields shares (MSVC's rules)
+  int64_t bitUnitBits = 0;  // its size in bits
+  int64_t bitUsed = 0;
+  // Off Windows, SysV's rules (the target's C): the next free bit while a run of bit fields goes on, the storage unit
+  // open (its field, its first and end byte).
+  bool sysvBits = !windowsTarget && !(c->attributes & ATTR_Packed);
+  bool sysvRun = false;
+  int64_t sysvNextBit = 0;
+  int sysvUnit = -1;
+  int64_t sysvUnitStart = 0, sysvUnitEnd = 0;
+  bool failed = false;
+  // Where the fields end as LLVM places them (an empty base takes no byte unless the first data member is of its class).
+  auto layoutEnd = [&]() -> int64_t
+  {
+    const Ty* firstMember = firstMemberClass();
+    int64_t end = 0;
+    for (size_t i = overlappingFields; i < fieldTypes.size(); ++i)
+    {
+      const Ty* f = fieldTypes[i];
+      if (isBaseField(i))
+      {
+        std::shared_ptr<const ByteLayout> bl = layoutOf(f);
+        if (!bl)
+        {
+          failed = true;
+          return 0;
+        }
+        if (bl->empty && types.unqualified(types.stripRef(f)) != firstMember)
+          continue;
+      }
+      std::optional<FieldBytes> ff = facts(f);
+      if (!ff)
+      {
+        failed = true;
+        return 0;
+      }
+      end = roundUp(end, ff->llvmAlign) + ff->size;
+    }
+    return end;
+  };
+  auto padTo = [&](int64_t at)
+  {
+    int64_t end = layoutEnd();
+    if (at > end)
+      fieldTypes.push_back(types.array(byte, uint32_t(at - end)));
+  };
+  auto closeUnit = [&]()
+  {
+    if (sysvUnit < 0)
+      return;
+    fieldTypes[sysvUnit] = types.array(byte, uint32_t(sysvUnitEnd - sysvUnitStart));
+    sysvUnit = -1;
+  };
+  auto endRun = [&]()
+  {
+    if (!sysvRun)
+      return;
+    closeUnit();
+    padTo((sysvNextBit + 7) / 8);
+    sysvRun = false;
+  };
+  for (Decl* m : members)
+  {
+    if (failed)
+      return std::nullopt;
+    if (isAnonymous(m))
+    {
+      // An anonymous struct or union: a field laid out under the enclosing instance's arguments.
+      const Ty* ft = types.classType(m, key->args);
+      if (!layoutOf(ft))
+        return std::nullopt;
+      endRun();
+      fieldIndex[m] = uint32_t(fieldTypes.size());
+      fieldDecls.push_back(m);
+      fieldTypes.push_back(ft);
+      bitUnitIndex = -1;
+      continue;
+    }
+    if (!isDataMember(m))
+      continue;
+    std::optional<bool> holds = whenHolds(m);
+    if (!holds)
+      return std::nullopt;
+    if (!*holds)
+      continue;
+    auto* v = static_cast<VariableDecl*>(m);
+    if (!v->name.empty())
+      for (Decl* f : fieldDecls)
+        if ((m->when || f->when) && f->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(f)->name.empty() &&
+            static_cast<VariableDecl*>(f)->name.last().symbol == v->name.last().symbol)
+          return std::nullopt; // (two `when` declarations of one member at once: the code generator's error)
+    if (isOverlapping(m))
+    {
+      fieldDecls.push_back(m); // (its field is among the first)
+      continue;
+    }
+    const Ty* ft = declaredTypeOf(m, sp, 0);
+    if (!known(ft))
+      return std::nullopt;
+    // A flexible array member (`char data[];`): the last data member of a struct with others, without a bit width.
+    for (const Ty* a = types.unqualified(ft); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
+      if (a->count == 0 && !(c->file && c->file->isImported))
+      {
+        bool unbounded = a == types.unqualified(ft) && v->type && v->type->kind == NodeKind::ArrayType && !static_cast<ArrayType*>(v->type)->size;
+        bool last = true;
+        for (auto after = std::find(members.begin(), members.end(), m) + 1; after != members.end(); ++after)
+          last = last && !isDataMember(*after) && !isAnonymous(*after);
+        if (!unbounded || !last || fieldDecls.empty() || v->bitfield)
+          return std::nullopt; // (the code generator's errors)
+        out.flexible = true;
+      }
+    if (Expr* widthExpr = v->bitfield)
+    {
+      anyBitField = true;
+      std::optional<int64_t> w = constEval(widthExpr, ctx, 0);
+      if (!w || *w < 0)
+        return std::nullopt;
+      const Ty* unit = types.unqualified(ft);
+      if (unit->kind == TyKind::Enum)
+        unit = declaredUnderlying(unit);
+      if (unit && unit->kind == TyKind::Bool)
+        unit = types.intType(8, true);
+      std::optional<FieldBytes> uf = unit ? facts(unit) : std::nullopt;
+      if (!uf)
+        return std::nullopt;
+      if (sysvBits)
+      {
+        // SysV: the next free bit, unless the field would straddle a boundary of its type's size (or is of width 0: it
+        // pads to its type's alignment and holds nothing); bit fields sharing a byte share a storage unit; a named one
+        // gives the class its type's alignment.
+        int64_t typeBits = uf->size * 8, alignBits = uf->align * 8;
+        int64_t bit = sysvRun ? sysvNextBit : layoutEnd() * 8;
+        int64_t width = *w;
+        if (failed || width > typeBits)
+          return std::nullopt;
+        if (width == 0 || (bit % alignBits) + width > typeBits)
+          bit = roundUp(bit, alignBits);
+        sysvRun = true;
+        if (width == 0)
+        {
+          closeUnit();
+          sysvNextBit = bit;
+          continue;
+        }
+        int64_t first = bit / 8, end = (bit + width + 7) / 8;
+        if (sysvUnit >= 0 && first < sysvUnitEnd)
+          sysvUnitEnd = std::max(sysvUnitEnd, end);
+        else
+        {
+          closeUnit();
+          padTo(first);
+          sysvUnit = int(fieldTypes.size());
+          sysvUnitStart = first;
+          sysvUnitEnd = end;
+          fieldTypes.push_back(types.array(byte, uint32_t(end - first)));
+          fieldDecls.push_back(m); // (the first field of the unit stands for the unit)
+        }
+        fieldIndex[m] = uint32_t(sysvUnit);
+        sysvNextBit = bit + width;
+        if (!v->name.empty())
+          bitFieldAlign = std::max(bitFieldAlign, uf->align);
+        continue;
+      }
+      if (*w == 0)
+      {
+        // `unsigned : 0;` as MSVC lays it out: right after a bit field it ends that field's unit, and the next field
+        // starts at its type's alignment, which the class takes; anywhere else nothing.
+        if (bitUnitIndex >= 0)
+        {
+          zeroWidthAligned.push_back({uint32_t(fieldTypes.size()), uf->align});
+          bitFieldAlign = std::max(bitFieldAlign, uf->align);
+        }
+        bitUnitIndex = -1;
+        continue;
+      }
+      int64_t unitBits = uf->size * 8, width = *w;
+      if (bitUnitIndex < 0 || bitUnitBits != unitBits || bitUsed + width > unitBits)
+      {
+        bitUnitIndex = int(fieldTypes.size());
+        bitUnitBits = unitBits;
+        bitUsed = 0;
+        fieldTypes.push_back(unit);
+        fieldDecls.push_back(m);
+      }
+      fieldIndex[m] = uint32_t(bitUnitIndex);
+      bitUsed += width;
+      continue;
+    }
+    bitUnitIndex = -1;
+    endRun();
+    fieldIndex[m] = uint32_t(fieldTypes.size());
+    fieldDecls.push_back(m);
+    fieldTypes.push_back(ft);
+  }
+  endRun(); // (a zero-width bit field last pads the class to its boundary)
+  if (failed)
+    return std::nullopt;
+  // Every field's facts, and a member holding a class with a flexible array member (only a pointer may refer to one).
+  std::vector<FieldBytes> f;
+  for (const Ty* x : fieldTypes)
+  {
+    std::optional<FieldBytes> ff = facts(x);
+    if (!ff)
+      return std::nullopt;
+    f.push_back(*ff);
+  }
+  for (Decl* m : fieldDecls)
+    if (f[fieldIndex[m]].layout && f[fieldIndex[m]].layout->flexible)
+    {
+      const Ty* held = types.unqualified(fieldTypes[fieldIndex[m]]);
+      while (held->kind == TyKind::Array)
+        held = types.unqualified(held->inner);
+      if (held->kind == TyKind::Class)
+        return std::nullopt;
+    }
+  // Empty bases take no storage, unless the first member is of the same class.
+  std::vector<bool> zero(fieldTypes.size(), false);
+  std::fill_n(zero.begin(), overlappingFields, true);
+  const Ty* firstMember = firstMemberClass();
+  bool allBasesEmpty = true;
+  for (auto& [base, index] : bases)
+  {
+    bool emptyBase = f[index].layout && f[index].layout->empty;
+    allBasesEmpty = allBasesEmpty && emptyBase;
+    zero[index] = emptyBase && types.unqualified(types.stripRef(fieldTypes[index])) != firstMember;
+  }
+  out.empty = !out.polymorphic && fieldDecls.size() == overlapping.size() && allBasesEmpty;
+  bool packed = (c->attributes & ATTR_Packed) != 0;
+  // alignPadding: members' alignas, #pragma pack, MSVC's push back after a vtable pointer of its own, the class's
+  // alignas, its bit fields' alignment; then the fields' places with the padding written out, and its size and alignment.
+  size_t n = fieldTypes.size();
+  std::vector<int64_t> declaredAt(n, 0);
+  for (Decl* m : members)
+    if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment && fieldIndex.count(m))
+    {
+      std::optional<int64_t> a = alignmentOf(static_cast<VariableDecl*>(m)->alignment);
+      if (!a)
+        return std::nullopt;
+      uint32_t i = fieldIndex[m];
+      declaredAt[i] = std::max(declaredAt[i], *a);
+    }
+  auto alignmentUnderPack = [&](size_t i)
+  {
+    int64_t own = std::max(f[i].align, declaredAt[i]);
+    int64_t required = msvcAbi ? std::max(f[i].requiredAlign, declaredAt[i]) : 1;
+    return std::max(std::min<int64_t>(own, c->pack), required);
+  };
+  int64_t packedTo = 0;
+  if (c->pack)
+  {
+    for (size_t i = 0; i < n; ++i)
+      if (!zero[i] && alignmentUnderPack(i) < std::max(f[i].align, declaredAt[i]))
+        packedTo = c->pack;
+    if (!windowsTarget && anyBitField && (packedTo || bitFieldAlign > c->pack))
+      return std::nullopt; // (bit fields under #pragma pack off Windows: the code generator's error)
+    packed = packed || packedTo;
+  }
+  int64_t natural = 1;
+  for (size_t i = 0; i < n; ++i)
+    if (!zero[i] && !packed)
+      natural = std::max(natural, f[i].llvmAlign);
+  out.llvmAlign = natural;
+  std::vector<int64_t> place(n, 0); // each field's offset
+  bool laidOut = false;
+  if (!packed || packedTo)
+  {
+    bool needed = packedTo != 0;
+    for (size_t i = 0; i < n; ++i)
+      needed = needed || declaredAt[i] > f[i].llvmAlign;
+    for (auto [index, boundary] : zeroWidthAligned)
+      if (index < n)
+      {
+        declaredAt[index] = std::max(declaredAt[index], boundary);
+        needed = needed || boundary > f[index].llvmAlign;
+      }
+    for (size_t i = 0; i < n && !needed; ++i)
+      needed = !zero[i] && f[i].overAligned;
+    int64_t vptrShift = 0;
+    size_t firstAfterVptr = n;
+    if (msvcAbi && out.polymorphic && primary < 0 && n > 0)
+    {
+      int64_t largest = 1;
+      size_t vptrField = 0;
+      while (vptrField < n && zero[vptrField])
+        ++vptrField;
+      for (size_t i = vptrField + 1; i < n; ++i)
+        if (!zero[i])
+        {
+          largest = std::max({largest, f[i].align, declaredAt[i]});
+          firstAfterVptr = std::min(firstAfterVptr, i);
+        }
+      int64_t pointer = vptrField < n ? f[vptrField].size : 8;
+      vptrShift = roundUp(pointer, largest);
+      if (vptrShift > pointer && firstAfterVptr < n)
+        needed = true;
+      else
+        vptrShift = 0;
+    }
+    int64_t declaredClass = std::max<int64_t>(*classAlignment, bitFieldAlign);
+    if (needed || declaredClass > natural)
+    {
+      // The fields with the padding before each written out where LLVM would not put it.
+      int64_t offset = 0, align = 1;
+      for (size_t i = 0; i < n; ++i)
+      {
+        bool none = zero[i];
+        int64_t want = none ? 1 : packedTo ? alignmentUnderPack(i) : std::max(f[i].align, declaredAt[i]);
+        int64_t at = roundUp(offset, want);
+        if (i == firstAfterVptr && vptrShift)
+          at = std::max(at, vptrShift);
+        place[i] = at;
+        offset = at + (none ? 0 : f[i].size);
+        align = std::max(align, want);
+      }
+      if (out.empty)
+        offset = std::max<int64_t>(offset, 1); // its byte of its own
+      align = std::max(align, declaredClass);
+      out.size = std::max<int64_t>(roundUp(offset, align), 1);
+      out.align = align;
+      out.overAligned = align > natural;
+      laidOut = true;
+    }
+  }
+  if (!laidOut)
+  {
+    // fieldsSize: each field at its alignment (1 in a [[packed]] class), an empty base nowhere.
+    int64_t offset = 0, align = 1;
+    for (size_t i = 0; i < n; ++i)
+    {
+      if (zero[i])
+      {
+        place[i] = offset;
+        continue;
+      }
+      int64_t a = packed ? 1 : f[i].align;
+      place[i] = roundUp(offset, a);
+      offset = place[i] + f[i].size;
+      align = std::max(align, a);
+    }
+    align = std::max(align, *classAlignment);
+    out.size = std::max<int64_t>(roundUp(offset, align), 1);
+    out.align = align;
+  }
+  out.requiredAlign = *classAlignment;
+  for (size_t i = 0; i < n; ++i)
+    out.requiredAlign = std::max(out.requiredAlign, f[i].requiredAlign);
+  for (Decl* m : fieldDecls)
+    if (!isAnonymous(m))
+      out.members.push_back({m, place[fieldIndex[m]]});
+  for (const auto& [m, index] : fieldIndex)
+    if (std::none_of(out.members.begin(), out.members.end(), [&](const auto& p) { return p.first == m; }) && !isAnonymous(const_cast<Decl*>(m)))
+      out.members.push_back({m, place[index]}); // (a bit field after the first of its unit: the unit's place)
+  for (auto& [base, index] : bases)
+    out.bases.push_back({base, place[index]});
+  for (size_t i = 0; i < n; ++i)
+  {
+    const Ty* held = types.unqualified(fieldTypes[i]);
+    while (held->kind == TyKind::Array)
+      held = types.unqualified(held->inner);
+    if (held->kind == TyKind::Class || (held->kind == TyKind::Lambda && held->decl))
+      out.held.push_back(fieldTypes[i]);
+  }
+  return out;
+}
+
+auto GlobalScope::Impl::noteFrontLayout(const Ty* t, int64_t size, int64_t align) -> void
+{
+  std::lock_guard lock(frontLayoutsMutex);
+  frontLayouts.emplace(types.unqualified(t), std::pair<int64_t, int64_t>{size, align});
+}
+
+auto GlobalScope::Impl::noteFrontOffset(const Ty* t, const Decl* m, int64_t offset) -> void
+{
+  std::lock_guard lock(frontLayoutsMutex);
+  frontOffsets.emplace(std::pair<const Ty*, const Decl*>{types.unqualified(t), m}, offset);
+}

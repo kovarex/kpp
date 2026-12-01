@@ -1,0 +1,51 @@
+// spec: a function template's parameter whose type is a decltype its template's parameters decide (a non-deduced context, [temp.deduct.type] 5.3) has, once they are deduced from the other parameters, that decltype's type for them: written through an alias template (`template<typename A> using SizeOf = decltype(std::declval<A&>().capacity())`, as `SizeOf<A> count` before `A& alloc` and as `SizeOf<A>& num`, which binds an lvalue of that type), naming a parameter before it (`decltype(alloc.capacity()) n`, [basic.scope.param]), and in a member function template of a class template; an explicit template argument beside them (`grow<1>(...)`); clang prints the same
+// found: Unreal Engine's Core, whose arrays grow through helpers taking their allocator's size type, by reference too: 1019 of its code-generation errors were "a call that did not resolve yet", which the checker let pass
+struct Small
+{
+  i32 capacity() const { return 4; }
+};
+
+struct Large
+{
+  i64 capacity() const { return i64(1) << 40; }
+};
+
+template<typename A>
+using SizeOf = decltype(std::declval<A&>().capacity());
+
+template<u32 Flags, typename A>
+SizeOf<A> grow(u32 size, SizeOf<A> count, A& alloc, SizeOf<A>& num)
+{
+  num += count;
+  return num + SizeOf<A>(Flags) + alloc.capacity() + SizeOf<A>(size);
+}
+
+template<typename A>
+auto twice(A& alloc, decltype(alloc.capacity()) n)
+{
+  return n * 2;
+}
+
+template<typename A>
+struct Holder
+{
+  A alloc;
+
+  template<typename B>
+  SizeOf<A> plus(const B& other, SizeOf<B> extra) const { return this.alloc.capacity() + SizeOf<A>(other.capacity() + extra); }
+};
+
+int main()
+{
+  Small small;
+  Large large;
+  i32 n32 = 0;
+  i64 n64 = 0;
+  std::println(grow<1>(4, 3, small, n32));
+  std::println(grow<2>(8, i64(5000000000), large, n64));
+  std::println(twice(small, 21), " ", twice(large, i64(3000000000)));
+  std::println(n32, " ", n64, " ", sizeof(twice(large, 1)));
+  Holder<Large> holder;
+  std::println(holder.plus(small, 6));
+  return 0;
+}

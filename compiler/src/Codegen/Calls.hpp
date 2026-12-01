@@ -83,6 +83,10 @@
     // compiler) is called through: for one of a class template, the instance among the arguments'
     // classes whose function it is (its arguments are the function's); null for any other function.
     const Ty* friendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes, Node* at);
+    // The class instance the walk chose a call's callee in, among the functions of several instances of one class template
+    // (CallExpr::calleeClass: `o.width(2.5)` of `using Base<Ts>::width...;` is Base<f64>'s), as a qualifier the call is
+    // made through; null where it chose none, and the object, the qualifier or the arguments give the instance.
+    const Ty* calleeInstance(CallExpr* c, Node* at);
 
     // Template arguments for calling f on an object of classTy, with the call's deduced arguments.
     TemplateArgs calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* call, Node* at);
@@ -251,6 +255,9 @@
     // `x OP y` of the objects at a and b, emitted as that expression would be: the class's operator,
     // a free one, or a built-in one through a conversion (a Direction's to its Enum).
     Value comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // The same of objects of two types, ta at a and tb at b, each named as an lvalue of its type, a const one with asConst
+    // (the comparedAt above: both of t, const; a range-for's `__begin != __end`: neither, iteratorLoop).
+    Value comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at);
 
     // a == b for class objects: the class's own operator== unless it is defaulted, else memberwise.
     Value objectsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);

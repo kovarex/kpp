@@ -71,13 +71,27 @@
     // a scoped enum (design.md 8.4, "An enum indexes an array"), its number, checked against the array's bound in a
     // debug build.
     Value subscriptIndex(IndexExpr* i, Node* at);
+    // MMX's __m64 and a scalar (a conversion's, either way): an error unless it is a 64-bit integer.
+    void oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at);
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).
     Value convert(Value v, const Ty* to, Node* at, bool explicitCast = false, ConversionContext context = ConversionContext::Unknown);
+
+    // The value a scalar's value-initialization makes (`T()`, `T{}`): 0, 0.0 or null, and for a pointer to a member its
+    // null one (-1 for a data member's: convert's).
+    Value scalarZero(const Ty* t, Node* at);
 
     // Address of the `base` subobject inside the `derived` object at addr (false if not a base).
     // An explicit cast: what convert does, plus the downcast to a derived class (pointer or
     // reference) that an implicit conversion never makes.
     Value explicitConvert(Value v, const Ty* to, Node* at);
+
+    // What a C cast to a reference is in C++, `(T&)x`, `(const T&)x` or `(T&&)x` ([expr.cast] 4: the first of a const_cast,
+    // a static_cast and a reinterpret_cast it can be): x itself (Same: of T's own type, cv aside; also a cast no rule here
+    // decides, as before), a conversion's result (Converts: a base's or a derived object's part, a conversion operator's
+    // result, or x converted into a temporary that a reference to const or an rvalue reference binds), or x's bytes read as
+    // a T (Reinterprets: `(u32&)f` of a float, its bits; `(Item&)storage` of raw bytes, the Item there).
+    enum class ReferenceCast { Same, Converts, Reinterprets };
+    ReferenceCast referenceCast(const Ty* to, Expr* operand, Node* at);
 
     // A pointer moved to a base or derived subobject: null stays null (C++'s rule for pointer conversions).
     std::string keepNull(const std::string& original, const std::string& adjusted);
@@ -229,9 +243,13 @@
     // Box's static member bare): null if none encloses an instantiation of owner.
     const Ty* enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at);
 
-    // `using EmptyWidget::EmptyWidget;` in a class without constructors of its own: the base whose
-    // constructors are inherited (its name, as a constructor initializer would spell it); null if none.
-    std::optional<QualifiedName> inheritedConstructorBase(ClassDecl* c);
+    // Whether class c inherits constructors (`using EmptyWidget::EmptyWidget;`, `using BaseType::TFutureBase;` through an
+    // alias: inheritsConstructors), which makes it no aggregate.
+    bool inheritsAnyConstructors(ClassDecl* c);
+    // A construction of t (class c) from args by a constructor it inherits: the base the using-declaration bringing the one
+    // chosen names (its name as a constructor initializer would spell it), whose own construction from args runs it, its
+    // access checked here as the class's ([namespace.udecl] 19); null when c inherits none.
+    std::optional<QualifiedName> inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
 
     // The address of the object a global names: the global itself, or, for a reference global,
     // what it was bound to. classTy: the instantiation, for a static member of a class template.

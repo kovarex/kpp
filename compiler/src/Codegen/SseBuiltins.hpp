@@ -45,6 +45,12 @@
     // a name that is none of them.
     std::optional<Value> sseMore(const std::string& name, CallExpr* c);
 
+    // An SSE operation's instruction of an extension beyond x86-64's baseline, as LLVM names it ("ssse3", "sse4.1",
+    // "aes", "sha", "waitpkg"): the function being emitted is compiled for it (targetFeatures), as MSVC compiles any
+    // intrinsic anywhere; whether the processor has it is the program's to ask (cpuid). An operation LLVM builds from
+    // the baseline's instructions (a shuffle, a widening, an absolute value) needs none.
+    void sseExtension(const char* feature) { targetFeatures.insert(feature); }
+
     // MSVC's intrin.h (and stdlib.h) functions that are instructions: _BitScanReverse and
     // _BitScanForward (32 and 64 bits), __cpuid and __cpuidex, the byte swaps, the rotations,
     // __popcnt, __debugbreak and _ReturnAddress, as MSVC and clang-cl emit them. Nothing for other names.

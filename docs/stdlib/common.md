@@ -28,6 +28,19 @@ delete. A program may replace any of them, and new and delete then call them (de
 "Allocation functions"). *Difference from C++*: the library's containers and strings allocate with
 malloc, never through them, so a replacement does not see their memory.
 
+`Allocator<T>` (std::allocator, stdlib/core/Allocator.kpp) is the default allocator, for a program that keeps memory of
+its own: `allocate(n)` gives storage for n objects of T, not made yet, from `::operator new` (for a T aligned to more
+than malloc's 16 bytes, a block of T's alignment, as a container's are), and throws BadAlloc when n objects' bytes do
+not fit in a usize (C++'s bad_array_new_length, a bad_alloc); `deallocate(p, n)` gives back what `allocate(n)` gave.
+An allocator of one type converts to one of another, and two are equal. The library's containers take none: they
+have no allocator parameter (each container's page).
+
+Every element a container holds, and every element stableSort sets aside, is at an address of its
+type's alignment, as std::allocator's are: the blocks and nodes for a type aligned to more than
+malloc's 16 bytes (`struct alignas(64)`) are taken with that alignment, as a new-expression of the
+type takes one (_aligned_malloc on Windows, aligned_alloc elsewhere), and given back as they were
+taken.
+
 ## Element requirements
 
 An element type needs a destructor and a move constructor; operations that copy elements (copying
@@ -54,7 +67,8 @@ key equality), made when the container is constructed and copied along with it, 
 that carry state work.
 
 The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `EqualTo<T>` (`a == b`),
-`Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same reference). `Less<>`, `Greater<>` and `EqualTo<>` (T left at its default, void)
+`NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same
+reference). `Less<>`, `Greater<>`, `EqualTo<>` and `NotEqualTo<>` (T left at its default, void)
 take operands of any two types and are **transparent**: they declare a member type
 `is_transparent`. When an ordered container's comparator is transparent (any comparator that
 declares `is_transparent`; `isTransparent<C>` tells), its lookups (find, contains, count,
@@ -187,9 +201,23 @@ default constructor beside its others, design.md 29), and the transformation Rem
 every array level's element). Since 2026-11-29 isAggregate (std::is_aggregate_v, C++20's [dcl.init.aggr] 1: an array, or
 a class or union with no constructor declared or inherited, no private or protected data member, no virtual function of
 its own or of a base and no private or protected base; a struct with constructors is none, though it keeps its
-member-wise construction, design.md 30). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
-type with `::value`, for conjunction and disjunction), isAssignable and IsAssignable (std::is_assignable_v and
-std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a requires-expression), InvokeResult
-(std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
+member-wise construction, design.md 30). Since 2026-11-30 isTrivial (std::is_trivial_v, [class.prop] 2: trivially
+copyable with a trivial default constructor; a class with only other constructors is trivial, as it keeps its implicit
+default one, design.md 29), isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v,
+deprecated in C++20 but there: trivial and standard layout; Unreal's TIsPODType asks it as `__is_pod(T)`, which the
+converter writes as std::isPod). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
+type with `::value`, for conjunction and disjunction), IsEnum, IsConvertible and Negation (std::is_enum,
+std::is_convertible and std::negation: isEnum, isConvertible and `!B::value` so, since 2026-12-01), isAssignable and
+IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a
+requires-expression), InvokeResult (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
 disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ? a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary
-operator&) and launder.
+operator&) and launder. core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to:
+isConvertible<From, To>; std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names
+(`{ a.base() } -> std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`): concepts since 2026-12-01, variable
+templates before, which a type-constraint may not name. Since 2026-12-01 also SameAs, DerivedFrom, Integral,
+SignedIntegral, UnsignedIntegral and FloatingPoint (std::same_as, derived_from, integral, signed_integral,
+unsigned_integral, floating_point), defined as C++ defines them, so that one subsumes another as there (a template taking
+a SignedIntegral is chosen over one taking an Integral for an i32): SameAs is isSame both ways; DerivedFrom<D, B> a
+public base B of D, or D itself, a class; Integral isIntegral (bool and the character types, a const one too, no
+reference); SignedIntegral an Integral that isSigned, UnsignedIntegral one that is not (bool is one); FloatingPoint
+isFloatingPoint.

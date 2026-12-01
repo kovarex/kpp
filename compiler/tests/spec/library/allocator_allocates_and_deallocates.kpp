@@ -1,0 +1,35 @@
+// spec: std::Allocator<T> (std::allocator) gives storage for n objects of T with allocate(n), not made yet, and takes it back with deallocate(p, n): from ::operator new and to ::operator delete, a T aligned past malloc's 16 bytes in a block of its alignment; a count whose bytes a usize cannot count throws BadAlloc (C++'s bad_array_new_length, a bad_alloc); an allocator of one type converts to one of another, and two are equal; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): core/pool_type.hpp's `std::allocator<uint8_t> allocator{};` member with `this->allocator.allocate(size)` and `deallocate(..., size)`, squirrel.cpp's, script_object.hpp's ScriptStdAllocator calling `std::allocator<T>{}.allocate(n)` ("'allocator' is not declared", 5 errors)
+struct alignas(64) Wide
+{
+  i32 x = 0;
+};
+
+i32 main()
+{
+  std::Allocator<u8> bytes;
+  u8* p = bytes.allocate(100);
+  p[99] = 7;
+  std::println(i32(p[99]));
+  bytes.deallocate(p, 100);
+  i32* q = std::Allocator<i32>{}.allocate(3);
+  q[2] = 5;
+  std::println(q[2]);
+  std::Allocator<i32>{}.deallocate(q, 3);
+  std::Allocator<Wide> wide;
+  Wide* w = wide.allocate(2);
+  std::println(usize(w) % 64);
+  wide.deallocate(w, 2);
+  std::Allocator<i64> rebound = std::Allocator<i32>();
+  std::println(rebound == std::Allocator<i64>());
+  try
+  {
+    i64* never = std::Allocator<i64>{}.allocate(~usize(0) / 4);
+    std::println(usize(never));
+  }
+  catch (const std::BadAlloc&)
+  {
+    std::println("bad alloc");
+  }
+  return 0;
+}

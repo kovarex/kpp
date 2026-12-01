@@ -1,0 +1,97 @@
+// spec: a template's explicit and partial specializations in a file with `private` names (design.md 15) are its own, as in any other file and as C++'s beside `static` helpers: a function template's (`kind(2.0)`, `kind<f64>`, from a function template's instance), a variable template's (`width<f64>`), a class template's that the injected class name picks with its arguments (`Count<I - 1>::value()`, `typename Nest<I - 1, T*>::Type`), an explicit specialization's instance as an instance of its template (`std::isInstanceOf<Box<bool>, Box>`, a template template parameter deduced from it), and a private template's public specializations (`marker(2.0)`, `rank<f64>`); `2 102 102 102 2 4 8 103 8 true true 4 8 1 102 1 8`
+// a silent wrong answer until 2026-12-01: a file with private names sees the global scope through them, and where a declaration's others were looked for beside it, only the private names were: `kind(2.0)` ran the template's body (2), `width<f64>` was its 4, `std::isInstanceOf<Box<bool>, Box>` false; `Count<3>::value()` and `Nest<2, u8>::Type` took the primary at every step, and `argSize(Box<bool>{})` deduced nothing
+private i32 helper() { return 1; }
+
+template <typename T>
+i32 kind(T)
+{
+  return 1 + helper();
+}
+
+template <>
+i32 kind<f64>(f64 value)
+{
+  return 100 + i32(value);
+}
+
+template <typename T>
+i32 kindOf(T value)
+{
+  return kind(value);
+}
+
+template <typename T>
+constexpr i32 width = 4;
+
+template <>
+constexpr i32 width<f64> = 8;
+
+template <i32 I>
+struct Count
+{
+  static i32 value() { return Count<I - 1>::value() + helper(); }
+};
+
+template <>
+struct Count<0>
+{
+  static i32 value() { return 100; }
+};
+
+template <i32 I, typename T>
+struct Nest
+{
+  using Type = typename Nest<I - 1, T*>::Type;
+};
+
+template <typename T>
+struct Nest<0, T>
+{
+  using Type = T;
+};
+
+template <typename T>
+struct Box
+{
+  T value;
+};
+
+template <>
+struct Box<bool>
+{
+  u8 bits = 0;
+};
+
+template <template <typename> class TT, typename T>
+i32 argSize(const TT<T>&)
+{
+  return i32(sizeof(T));
+}
+
+private template <typename T>
+i32 marker(T)
+{
+  return 1;
+}
+
+template <>
+i32 marker<f64>(f64 value)
+{
+  return 100 + i32(value);
+}
+
+private template <typename T>
+constexpr i32 rank = 1;
+
+template <>
+constexpr i32 rank<f64> = 8;
+
+int main()
+{
+  std::print(kind(3), " ", kind(2.0), " ", kind<f64>(2.0), " ", kindOf(2.0), " ", kindOf(3), " ");
+  std::print(width<i32>, " ", width<f64>, " ", Count<3>::value(), " ", sizeof(Nest<2, u8>::Type), " ");
+  std::print(std::isInstanceOf<Box<i32>, Box>, " ", std::isInstanceOf<Box<bool>, Box>, " ");
+  std::print(argSize(Box<i32>{}), " ", argSize(Box<f64>{}), " ", argSize(Box<bool>{}), " ");
+  std::println(marker(2.0), " ", rank<i32>, " ", rank<f64>);
+  return 0;
+}

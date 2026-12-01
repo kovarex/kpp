@@ -1,0 +1,54 @@
+// spec: a pack expansion inside the pattern of a pack expansion of base classes expands its packs whole ([temp.variadic] 5): `struct Holder : Mixin<List<Ts...>, Ts>...` derives Holder<i32, f64> from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>, whose static members, reached through a pack using-declaration, read List's count; and through a member template of a class template the pack names, `Ts::mixin<Typed<T, Ts...>, T, sizeof...(Ts)>...` (OpenTTD's StrongType::Typedef: `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`), a base whose static member reads the class's count, called through a reference to it; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): each base took the element for the whole pack, Mixin<List<i32>, i32>, so the counts read 1 for 2 and std::isBaseOf answered for other classes, silently; through a member template `sizeof...(Ts)` was no constant either (Typed's layout an error)
+template <typename... Ts>
+struct List
+{
+  static constexpr usize count = sizeof...(Ts);
+};
+
+template <typename Self, typename T>
+struct Mixin
+{
+  static usize countFor(T) { return Self::count; }
+};
+
+template <typename... Ts>
+struct Holder : Mixin<List<Ts...>, Ts>...
+{
+  using Mixin<List<Ts...>, Ts>::countFor...;
+};
+
+template <typename X>
+struct Compatible
+{
+  template <typename Self, typename Base, usize N>
+  struct mixin
+  {
+    static usize count() { return Self::count * 10 + N; }
+  };
+};
+
+template <typename T, typename... Ts>
+struct Typed : Ts::mixin<Typed<T, Ts...>, T, sizeof...(Ts)>...
+{
+  static constexpr usize count = sizeof...(Ts);
+};
+
+template <typename B, typename D>
+bool derives() { return std::isBaseOf<B, D>; }
+
+template <typename B>
+usize countThrough(const B&) { return B::count(); }
+
+int main()
+{
+  using H = Holder<i32, f64>;
+  std::println(H::countFor(7), " ", H::countFor(2.5), " ", derives<Mixin<List<i32, f64>, f64>, H>(), " ",
+               derives<Mixin<List<f64>, f64>, H>());
+  using T2 = Typed<u8, Compatible<i32>, Compatible<i64>>;
+  using Second = Compatible<i64>::mixin<T2, u8, 2>;
+  T2 t;
+  std::println(derives<Compatible<i32>::mixin<T2, u8, 2>, T2>(), " ", derives<Second, T2>(), " ",
+               derives<Compatible<i64>::mixin<Typed<u8, Compatible<i64>>, u8, 1>, T2>(), " ", countThrough<Second>(t));
+  return 0;
+}

@@ -1,0 +1,38 @@
+// spec: `(Wide)(Byte)*p`, `(Wide)(Byte)-x`, `(Wide)(Byte)+x` and `(Wide)(Ptr)&x` with both names the program's types (where neither is local, which the parser would know) are two casts of the unary expression, as C++ reads them: the parser reads the call `(Wide)(Byte)` and an operation, which the resolver makes the casts once it knows the names; they take the leftmost operand of what follows (`(Wide)(Word)-x * 2` is `((Wide)((Word)(-x))) * 2`), in a template, in a class's member with the class's own alias, under a cast before them; a value's name in either parentheses keeps the call and the operation (`(times)(x) * 2`, `(Wide)(x) * 2`)
+// found: Unreal Engine's Core, whose UTF-8 decoding reads `(uint32)(uint8)*SourceString` with its global typedefs: "codegen does not support the type uint8 used as a value" (3 errors of its code generation in the cloud)
+using Byte = u8;
+using Word = u16;
+using Wide = u64;
+using Ptr = const i32*;
+using Address = usize;
+
+i32 times(i32 x) { return x * 3; }
+
+template<typename T>
+Wide widen(const T* p)
+{
+  return (Wide)(Byte)*p;
+}
+
+struct Decoder
+{
+  using Unit = u8;
+
+  static Wide lead(const char* p) { return (Wide)(Unit)*p + 1; }
+};
+
+i32 main()
+{
+  const char text[] = "\xC3\xA9";
+  const char* p = text;
+  i32 x = 300;
+  Wide a = (Wide)(Byte)*p;
+  Wide b = (Wide)(Byte)-x;
+  Wide c = (Wide)(Word)-x * 2;
+  Wide d = (Wide)(Byte)+x - 1;
+  Address e = (Address)(Ptr)&x - (Address)(&x);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", widen(p), " ", Decoder::lead(p + 1));
+  i64 f = (i64)(Wide)(Byte)-x;
+  std::println(f, " ", (times)(x) * 2, " ", (Wide)(x) * 2, " ", (Wide)(Byte)*p * 2 + (Wide)(Byte)*(p + 1));
+  return 0;
+}

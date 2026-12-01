@@ -7,6 +7,11 @@
 # Usage: genconst.py SEED [FUNCTIONS] > file
 import random, sys, subprocess, os, re
 
+# kpp's number types' names (i8 ... u64, usize, f32, f64) are built in, and a program may not declare one (design.md 13):
+# a name made of a letter and a number that is one gets a `_` after it (function f32 is `f32_`).
+NUMBER_NAMES = {'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'f32', 'f64'}
+def notNumberName(name): return name + '_' if name in NUMBER_NAMES else name
+
 r = random.Random(int(sys.argv[1]))
 NF = int(sys.argv[2]) if len(sys.argv) > 2 else 8
 CLANG = os.environ.get('KPP_DIFF_CXX') or r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang++.exe'
@@ -35,7 +40,7 @@ class Gen:
         s.loopvars = []
     def name(s, p):
         s.n += 1
-        return '%s%d' % (p, s.n)
+        return notNumberName('%s%d' % (p, s.n))
     def small(s):
         return str(r.randint(-9, 20))
     def iexpr(s, d=0):

@@ -93,7 +93,9 @@ bool setConvertPlatform(const std::string& platform);
 bool setConvertPredefines(const std::filesystem::path& file);
 // kpp --convert-define NAME / --convert-undefine NAME: the build preprocessed with NAME defined (empty) or
 // not, a variant of the game's build (STEAM, DEMO, HEADLESS, DISABLE_UPDATER; SPACE_AGE undefined for the
-// vanilla build), for --convert-merge-flag. False for a name that is no identifier.
+// vanilla build), for --convert-merge-flag. UNICODE makes the build a wide one, as Unreal Engine's: Windows' functions
+// with an A and a W form are written W (useTheBuildsWindowsNames), where the game's narrow build has A. False for a
+// name that is no identifier.
 bool setConvertDefine(const std::string& name, bool defined);
 // kpp --convert-merge-platform WINDOWS LINUX OUT: one configuration's marked Windows and Linux
 // conversions made one, each #if group whose two texts differ chosen by config::platform, its marks

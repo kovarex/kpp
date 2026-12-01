@@ -1,0 +1,63 @@
+// spec: the library's SameAs, DerivedFrom, Integral, SignedIntegral, UnsignedIntegral and FloatingPoint (std::same_as, derived_from, integral, signed_integral, unsigned_integral, floating_point) are concepts defined as C++ defines them: a constrained placeholder (`const std::Integral auto& other`), a template parameter (`template <std::SignedIntegral T>`, `template <std::DerivedFrom<Shape> T>`, its type the first argument) and a compound requirement (`{ *it } -> std::SameAs<i32&>`, the expression's type with its value category) take them; bool is an unsigned integral, a reference no integral, a private base no base; SignedIntegral subsumes Integral, so a template taking it is chosen for an i32; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): PoolID's and OverflowSafeInt's operators take `const std::integral auto&` (20 errors "'integral' is not declared"), and tilearea_wrapper.h requires `{ *iter } -> std::same_as<TileIndex>`
+struct Id
+{
+  i32 value = 0;
+
+  i32 operator+(const std::Integral auto& other) const { return this.value + i32(other); }
+};
+
+i32 operator+(const std::Integral auto& other, const Id& id) { return id + other; }
+
+template <std::SignedIntegral T> const char* kind(T) { return "signed"; }
+template <std::UnsignedIntegral T> const char* kind(T) { return "unsigned"; }
+template <std::FloatingPoint T> const char* kind(T) { return "floating"; }
+
+template <std::Integral T> const char* width(T) { return "integral"; }
+template <std::SignedIntegral T> const char* width(T) { return "signed"; }
+
+template <typename It>
+concept YieldsI32 = requires(It it) { { *it } -> std::SameAs<i32>; };
+template <typename It>
+concept YieldsI32Ref = requires(It it) { { *it } -> std::SameAs<i32&>; };
+
+struct Counter
+{
+  i32 at = 0;
+
+  i32 operator*() const { return this.at; }
+};
+
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+};
+
+class Square : public Shape
+{
+public:
+  virtual i32 sides() const override { return 4; }
+};
+
+class Hidden : private Shape
+{
+};
+
+template <std::DerivedFrom<Shape> T> i32 sidesOf(const T& shape) { return shape.sides(); }
+
+i32 main()
+{
+  Id id(5);
+  std::println(id + 2, " ", id + u8(3), " ", 4 + id, " ", id + true);
+  std::println(kind(-3), " ", kind(3u), " ", kind(true), " ", kind(2.5f), " ", kind(i64(1)), " ", kind(u8(1)));
+  std::println(width(3), " ", width(3u));
+  std::println(YieldsI32<Counter>, " ", YieldsI32Ref<Counter>, " ", YieldsI32<i32*>, " ", YieldsI32Ref<i32*>);
+  std::println(std::SameAs<i32, i32>, " ", std::SameAs<i32, const i32>, " ", std::SameAs<i32, i64>);
+  std::println(std::DerivedFrom<Square, Shape>, " ", std::DerivedFrom<Shape, Square>, " ", std::DerivedFrom<Shape, Shape>, " ",
+               std::DerivedFrom<Hidden, Shape>, " ", std::DerivedFrom<i32, i32>);
+  std::println(std::Integral<const i32>, " ", std::Integral<i32&>, " ", std::Integral<f64>, " ", std::FloatingPoint<f32>, " ",
+               std::FloatingPoint<i32>, " ", std::UnsignedIntegral<bool>);
+  std::println(sidesOf(Square()));
+  return 0;
+}

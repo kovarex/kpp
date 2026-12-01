@@ -1,0 +1,50 @@
+// spec: std::Duration has <=> with a duration of any type (std::chrono::duration's, C++20), in their common duration as its other comparisons: the counts' ordering there, unordered when either is a NaN, of which only != is true (C++20 orders <= and >= by <=> too); std::TimePoint has <=> between time points of its clock; a class's `auto operator<=>` returns a duration's, which orders a sort and holds in a constant expression; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): timer_game_realtime.h's TimerGameRealtime::TPeriod, `constexpr auto operator<=>(const TPeriod &other) const noexcept { if (this->trigger != other.trigger) return this->trigger <=> other.trigger; return this->period <=> other.period; }` of a std::chrono::milliseconds ("no operator<=> between const std::Duration<int64, std::Milli> and const std::Duration<int64, std::Milli>")
+enum class Trigger
+{
+  Always,
+  Unpaused,
+};
+
+struct Period
+{
+  Trigger trigger = Trigger::Always;
+  std::Milliseconds period;
+
+  constexpr auto operator<=>(const Period& other) const
+  {
+    if (this.trigger != other.trigger)
+      return this.trigger <=> other.trigger;
+    return this.period <=> other.period;
+  }
+};
+
+static_assert((Period{Trigger::Always, std::Milliseconds(5)} <=> Period{Trigger::Always, std::Milliseconds(6)}) < 0);
+
+std::StringView name(std::strong_ordering o)
+{
+  if (o == std::strong_ordering::unordered)
+    return "unordered";
+  return o < 0 ? "less" : o > 0 ? "greater" : "equal";
+}
+
+i32 main()
+{
+  std::println(name(std::Milliseconds(1500) <=> std::Seconds(1)), " ", name(std::Seconds(2) <=> std::Milliseconds(2000)), " ",
+               name(std::Minutes(1) <=> std::Seconds(61)));
+  std::Duration<f64> half(0.5);
+  std::Duration<f64> nan(std::Limits<f64>::quiet_NaN());
+  std::println(name(half <=> std::Milliseconds(500)), " ", name(nan <=> half), " ", name(half <=> std::Seconds(1)));
+  std::println(i32(nan == nan), " ", i32(nan != half), " ", i32(nan < half), " ", i32(nan <= half), " ", i32(nan > half), " ",
+               i32(nan >= half));
+  std::SteadyClock::time_point a;
+  std::SteadyClock::time_point b = a + std::Seconds(1);
+  std::println(name(a <=> b), " ", name(b <=> b));
+  std::Vector<Period> periods = {Period{Trigger::Unpaused, std::Milliseconds(10)}, Period{Trigger::Always, std::Milliseconds(30)},
+                                 Period{Trigger::Always, std::Milliseconds(20)}};
+  std::sort(periods.begin(), periods.end());
+  for (const Period& p : periods)
+    std::print(p.trigger, " ", p.period.count(), " ");
+  std::println(i32(periods[0] < periods[1]));
+  return 0;
+}

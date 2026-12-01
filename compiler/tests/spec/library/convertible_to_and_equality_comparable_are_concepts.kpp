@@ -1,0 +1,73 @@
+// spec: the library's ConvertibleTo and EqualityComparable (std::convertible_to and std::equality_comparable) are concepts, as C++ has them: a compound requirement's type-constraint (`{ a.base() } noexcept -> std::ConvertibleTo<i64>`, `-> std::EqualityComparable`), a template parameter's (`template <std::EqualityComparable T>`) and a constrained placeholder's (`std::ConvertibleTo<i64> auto`) take them, the expression's or the argument's type their first argument, and they are values as before; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): they were variable templates, which a compound requirement took for false for every type, silently: OpenTTD's ConvertibleThroughBase, `{ a.base() } noexcept -> std::convertible_to<int64_t>`, held for none of its strong types, so WindowNumber's constructor from one took none (about 230 errors once those types are declared)
+template <typename T>
+concept ConvertibleThroughBase = requires(T const a) {
+  typename T::BaseType;
+  { a.base() } noexcept -> std::ConvertibleTo<i64>;
+};
+
+struct Index
+{
+  using BaseType = u32;
+
+  u32 value = 0;
+
+  u32 base() const noexcept { return this.value; }
+};
+
+struct Throwing
+{
+  using BaseType = u32;
+
+  u32 base() const { return 1; }
+};
+
+struct Text
+{
+  using BaseType = const char*;
+
+  const char* base() const noexcept { return "x"; }
+};
+
+class WindowNumber
+{
+public:
+  implicit WindowNumber(i32 value) : value(value) {}
+  implicit WindowNumber(ConvertibleThroughBase auto value) : value(i32(value.base()) * 10) {}
+
+  i32 value = 0;
+};
+
+i32 number(WindowNumber n) { return n.value; }
+
+template <std::EqualityComparable T>
+bool same(const T& a, const T& b) { return a == b; }
+
+i64 widened(std::ConvertibleTo<i64> auto v) { return v; }
+
+template <typename T>
+concept ComparableSize = requires(T const a) { { a.size() } -> std::EqualityComparable; };
+
+struct Sized
+{
+  u8 size() const { return 1; }
+};
+
+class Opaque
+{
+};
+
+struct OpaqueSized
+{
+  Opaque size() const { return Opaque(); }
+};
+
+i32 main()
+{
+  std::println(ConvertibleThroughBase<Index>, " ", ConvertibleThroughBase<Throwing>, " ", ConvertibleThroughBase<Text>);
+  std::println(number(Index(7)), " ", number(3));
+  std::println(same(2, 2), " ", same(Index(1).value, 2u), " ", widened(u16(9)));
+  std::println(ComparableSize<Sized>, " ", ComparableSize<OpaqueSized>, " ", std::EqualityComparable<Opaque>);
+  std::println(std::ConvertibleTo<u32, i64>, " ", std::ConvertibleTo<const char*, i64>);
+  return 0;
+}

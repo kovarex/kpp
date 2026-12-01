@@ -1,0 +1,19 @@
+// OpenTTD's debug.h: `#define Debug(facility, severity, format_string, ...) do { if (...) DebugPrint(facility,
+// severity, fmt::format(FMT_STRING(format_string) __VA_OPT__(,) __VA_ARGS__)); } while (false)`. C++20's
+// __VA_OPT__(x) is x where the macro's `...` has arguments and nothing where it has none; the conversion left it in
+// the expansion, `f(a __VA_OPT__(,) b)`: 941 errors in converted OpenTTD.
+i32 total = 0;
+
+void record(i32 value) { total += value; }
+void record(i32 value, i32 more) { total += value * more; }
+i32 sum(i32 a, i32 b) { return a + b; }
+
+i32 main()
+{
+  if ((1) > 0) record(2);
+  if ((1) > 0) record(3, 4);
+  if ((0) > 0) record(100);
+  i32 none = (0);
+  i32 some = (0 + sum(5, 6));
+  return total == 14 && none == 0 && some == 11 ? 0 : 1;
+}

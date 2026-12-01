@@ -117,6 +117,11 @@
 
     // The name a class descriptor (slot -1 of a vtable) starts with.
     std::string descriptorName(const std::string& descriptor);
+    // typeid's identity of a type that has no descriptor (no class, or a class never defined): a constant of its own, which
+    // TypeInfo compares by address as it does a class's descriptor. Defined in every module that asks (linkonce_odr, one in
+    // the program), named and filled with the type as the IR names it, qualified (`a::Foo*`, a local class's with its
+    // number), so that no two types share one and no linker folds two of them (/OPT:ICF folds constants of equal bytes).
+    std::string typeIdentity(const Ty* type);
 
     // dynamic_cast<T*>(p) / dynamic_cast<T&>(x) from a polymorphic class: the whole object (found
     // with the offset in slot -2 of the vtable p's pointer leads to) has its class's descriptor in

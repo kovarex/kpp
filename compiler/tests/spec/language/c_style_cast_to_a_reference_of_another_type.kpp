@@ -1,0 +1,68 @@
+// spec: a C cast to a reference is what C++ reads it as ([expr.cast] 4, the first of a const_cast, a static_cast and a reinterpret_cast it can be): to a non-const T& of another scalar type, the operand's bytes read as a T (`(u32&)f` is a float's bits, as a value, bound to a reference, passed or assigned through); to a const T& or a T&&, the operand converted into a temporary (`(const u32&)f` is 1, at compile time too); to a class neither the operand's nor a base or derived one, with no conversion, its bytes as that class (an object placement new made in raw bytes, its member read and its destructor called); to a base or derived class, that part's address, a second base's too
+// found: Unreal Engine's Core, whose sparse array destroys its elements as `((ElementType&)DataPtr[i].ElementData).~ElementType()` over aligned bytes ("codegen does not support a conversion from TAlignedBytes<104, 8> to ...", 108 errors of its code generation in the cloud); looking at it, `(u32&)f` was f's value converted (1 for clang's 1065353216), `(const u32&)f` bound to a reference was its bits (1065353216 for 1), and `&(B&)d` with B a second base pointed at the first, all silently
+template <i32 Size, i32 Align>
+struct AlignedBytes
+{
+  alignas(Align) u8 pad[Size];
+};
+
+class Item
+{
+public:
+  Item(i32 id) : id(id) {}
+
+  ~Item() { std::println("destroy ", this.id); }
+
+  i32 id = 0;
+};
+
+class A
+{
+public:
+  i32 a = 1;
+};
+
+class B
+{
+public:
+  i32 b = 2;
+};
+
+class D : public A, public B
+{
+public:
+  i32 d = 3;
+};
+
+u32 take(const u32& r) { return r; }
+u32 bitsOf(f32 f) { return (u32&)f; }
+i32 secondOf(B* p) { return p->b; }
+
+constexpr u32 one = (const u32&)1.5f;
+
+int main()
+{
+  f32 f = 1.0f;
+  u32& bits = (u32&)f;
+  const u32& converted = (const u32&)f;
+  u32&& moved = (u32&&)f;
+  std::println((u32&)f, " ", (u32&)f + 1, " ", bits, " ", bitsOf(2.0f), " ", take((u32&)f));
+  std::println(converted, " ", moved, " ", take((const u32&)f), " ", (const u32&)f + 1, " ", one);
+  (u32&)f = 0x40400000;
+  f64 d = 1.5;
+  std::println(f, " ", (i64&)d);
+  AlignedBytes<sizeof(Item), alignof(Item)> storage;
+  new (&storage) Item(7);
+  std::println("id ", ((Item&)storage).id);
+  ((Item&)storage).~Item();
+  D x;
+  B* p = &(B&)x;
+  D& back = (D&)*p;
+  B& second = (B&)x;
+  std::println(p->b, " ", secondOf(&(B&)x), " ", back.d, " ", second.b, " ", ((B&)x).b);
+  ((A&)x).a = 8;
+  ((B&)x).b = 9;
+  second.b += 1;
+  std::println(x.a, " ", x.b, " ", ((D&)(B&)x).d);
+  return 0;
+}

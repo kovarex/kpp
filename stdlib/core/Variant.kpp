@@ -55,6 +55,13 @@ auto getIf(V* variant) -> decltype(&variant->template get<I>())
 template<typename V>
 constexpr i32 variantSize = V::size;
 
+// Monostate: the alternative of a variant that holds no value, listed first so that the variant is built holding it
+// (std::monostate, [variant.monostate]). Every Monostate equals every other and none is less than another.
+struct Monostate
+{
+  strong_ordering operator<=>(const Monostate&) const { return strong_ordering::equal; }
+};
+
 // VariantAlternative<I, U>: the type of the typed union U's I-th alternative, a built-in of the
 // compiler's (design.md 8.5), as std::variant_alternative_t is.
 

@@ -1,0 +1,38 @@
+// spec: std::ignore (C++'s std::ignore), an object any value is assigned to, keeping none: in a tie it stands for an element that is not wanted, so `std::tie(cost, std::ignore, tile) = tuple` assigns the first and third elements alone and `std::tie(std::ignore, name) = pair` the second, from an lvalue or an rvalue, a move-only element too (it is not moved from); `std::ignore = value;` does nothing; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): `std::tie(cost, new_veh_id, std::ignore, std::ignore, std::ignore) = Command<Commands::BuildVehicle>::Do(...)`, `std::tie(std::ignore, end_z) = GetTileSlopeZ(tile)` (6 errors "'std::ignore' is not declared")
+struct Cost
+{
+  i64 money = 0;
+  bool success = false;
+};
+
+std::Tuple<Cost, u32, i32, std::String, u16> buildVehicle() { return std::makeTuple(Cost{1500, true}, 42u, 9, std::String("bus"), u16(3)); }
+std::Pair<i32, std::String> savegame() { return std::Pair<i32, std::String>(2, "old game"); }
+std::Tuple<std::UniquePtr<i32>, i32> owning() { return std::makeTuple(std::makeUnique<i32>(5), 6); }
+
+i32 main()
+{
+  Cost cost;
+  u32 id = 0;
+  std::tie(cost, id, std::ignore, std::ignore, std::ignore) = buildVehicle();
+  std::println(cost.money, " ", cost.success, " ", id);
+
+  std::String name;
+  std::tie(std::ignore, name) = savegame();
+  i32 type = 0;
+  std::Pair<i32, std::String> kept = savegame();
+  std::tie(type, std::ignore) = kept;
+  std::println(name, " ", type, " ", kept.second);
+
+  std::Tuple<std::UniquePtr<i32>, i32> both = owning();
+  i32 second = 0;
+  std::tie(std::ignore, second) = std::move(both);
+  std::UniquePtr<i32> first;
+  std::tie(first, std::ignore) = owning();
+  std::println(second, " ", *std::get<0>(both), " ", *first);
+
+  std::ignore = 5;
+  std::ignore = name;
+  std::println(name);
+  return 0;
+}

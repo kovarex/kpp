@@ -1,0 +1,31 @@
+// spec: a Span of const elements views an InitializerList's, as C++20's span does through its range constructor: an InitializerList object (`private constexpr std::InitializerList<Part> parts = {...}`, a local one) converts to a `std::Span<const Part>` parameter, result or variable, makes a Span of its count explicitly, and `std::Span(parts)` deduces a `std::Span<const Part>`; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): its windows pass `static constexpr std::initializer_list<NWidgetPart>` lists and its sorters `std::initializer_list<const StringID>` ones as spans of const elements (29 errors "does not convert to std::Span")
+struct Part
+{
+  i32 kind = 0;
+  i32 size = 0;
+};
+
+private constexpr std::InitializerList<Part> parts = {Part(1, 10), Part(2, 20), Part(3, 30)};
+private constexpr std::InitializerList<const i32> weights = {5, 7};
+
+i32 total(std::Span<const Part> items)
+{
+  i32 sum = 0;
+  for (const Part& p : items)
+    sum += p.size;
+  return sum;
+}
+
+std::Span<const Part> all() { return parts; }
+
+i32 main()
+{
+  std::Span<const i32> w = weights;
+  std::Span deduced(parts);
+  std::Span<const Part, 3> fixed(parts);
+  const std::InitializerList<i32> local = {4, 5, 6};
+  std::Span<const i32> l = local;
+  std::println(total(parts), " ", all().size(), " ", all()[1].kind, " ", w[0] + w[1], " ", deduced.back().size, " ", fixed.extent, " ", l[2]);
+  return 0;
+}

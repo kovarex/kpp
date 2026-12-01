@@ -1,0 +1,32 @@
+// cppinput: a `<` whose right side a macro's argument shifts (monocypher-ed25519.cpp's `#define FOR(i, min, max) for
+// (size_t i = min; i < max; i++)` used as `FOR (i, 0, message_size >> 7)`): kpp reads `i < message_size >> 7` two ways
+// (design.md 22), so the expansion has that side in parentheses, as the file's own code gets it; `->`, `::` and a
+// shift inside parentheses keep the side whole, and `>>=` is no shift.
+
+struct Buffer
+{
+	usize size;
+};
+
+namespace limits
+{
+constexpr usize blockBits = 7;
+}
+
+i32 main()
+{
+	usize size = 1024;
+	usize blocks = 0;
+	for (usize i = 0; i < (size >> 7); i++) {
+		blocks++;
+	}
+	Buffer buffer{256};
+	Buffer* view = &buffer;
+	usize halves = 0;
+	for (usize i = 0; i < (view->size >> limits::blockBits); i++)
+		halves++;
+	usize shifted = 64;
+	shifted >>= 1;
+	bool below = (shifted < (size >> 4)) && !(size >> 4 < (shifted >> 1));
+	return blocks == 8 && halves == 2 && below ? 0 : 1;
+}

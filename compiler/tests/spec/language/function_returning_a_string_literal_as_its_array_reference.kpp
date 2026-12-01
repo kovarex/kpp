@@ -1,0 +1,22 @@
+// spec: a function whose result is a reference to an array of characters (`const char (&name())[6]`, `const Word&` of `using Word = const char[6]`, a lambda's `-> decltype(auto)`) returns a string literal of that length as the literal's own array, an lvalue ([expr.prim.literal] 1): the caller reads its elements, takes its size, prints it and lets it decay to a pointer; a wide literal too; clang prints the same
+// found in Unreal Engine's Core (2026-11-30, its CHARTEXT macro, `[]() -> decltype(auto) { return L"%03d"; }()`): an error, "returns a value of type const wchar_t*: a reference result refers only to an object of its type", 48 times
+const char (&name())[6]
+{
+  return "hello";
+}
+
+using Word = const char[6];
+
+const Word& other() { return "world"; }
+
+i32 main()
+{
+  auto text = []() -> decltype(auto) { return "abc"; };
+  auto wide = []() -> decltype(auto) { return L"wide"; };
+  static_assert(std::isSame<decltype(text()), const char (&)[4]>);
+  std::print(sizeof(name()), " ", name()[1], " ", sizeof(text()), " ", text(), " ");
+  std::println(sizeof(wide()) / sizeof(wchar_t), " ", other());
+  const char* first = text();
+  std::println(first[2], " ", i32(wide()[3]));
+  return 0;
+}

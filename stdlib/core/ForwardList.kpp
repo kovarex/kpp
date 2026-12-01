@@ -214,8 +214,8 @@ public:
   template<typename... Args>
   ForwardIterator<T> emplace_after(ForwardIterator<T> position, Args&&... args)
   {
-    ForwardNode<T>* node = (ForwardNode<T>*)allocateBytes(sizeof(ForwardNode<T>));
-    OwnedBlock block(node); // freed when the element's constructor throws
+    ForwardNode<T>* node = (ForwardNode<T>*)allocateBytes(sizeof(ForwardNode<T>), alignof(ForwardNode<T>));
+    OwnedBlock block(node, alignof(ForwardNode<T>)); // freed when the element's constructor throws
     new (&node->value) T(forward<Args>(args)...);
     block.release();
     node->next = position.node->next;
@@ -428,7 +428,7 @@ private:
   void destroyNode(ForwardLinks* node)
   {
     ((ForwardNode<T>*)node)->value.~T();
-    free(node);
+    freeBytes(node, alignof(ForwardNode<T>));
   }
 
   static T& valueOf(ForwardLinks* node) { return ((ForwardNode<T>*)node)->value; }

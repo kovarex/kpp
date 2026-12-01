@@ -1,0 +1,41 @@
+// spec: a class template's arguments that end in an expansion whose pattern is a reference or a pointer to a pack (`Row<Types&...>`, `Row<const Types&...>`, `Row<K, Types*...>`) deduce the pack from the arguments left, each element as the pattern deduces it: no reference, pointer or const of its own. Before, the call did not resolve ("codegen does not support a call that did not resolve yet"): Unreal Engine's Swap of two tuples of references, which a sort through a zip of two arrays calls. clang and g++ print the same
+// found converting Unreal Engine's Core (Algo::IntroSortBy over a TRangeTuple)
+template<typename... Ts>
+struct Row
+{
+  i32 count = sizeof...(Ts);
+};
+
+template<typename... Types>
+usize sizes(const Row<Types&...>& row)
+{
+  return usize(row.count) * 1000 + sizeof...(Types) * 100 + (sizeof(Types) + ... + usize(0));
+}
+
+template<typename... Types>
+usize constSizes(Row<const Types&...> row) { return usize(row.count) * 1000 + (sizeof(Types) + ... + usize(0)); }
+
+template<typename K, typename... Types>
+usize keyed(const Row<K, Types*...>& row) { return usize(row.count) * 1000 + sizeof(K) * 100 + (sizeof(Types) + ... + usize(0)); }
+
+template<typename... Types>
+bool anyReference(const Row<Types&...>&) { return (std::isReference<Types> || ... || false); }
+
+template<typename T>
+void swapBoth(T&, T&) { std::println("one type"); }
+
+template<typename... Types>
+void swapBoth(const Row<Types&...>&, const Row<Types&...>&) { std::println("rows of ", sizeof...(Types), " references"); }
+
+Row<i32&, f64&> rowAt(i32) { return Row<i32&, f64&>(); }
+
+i32 main()
+{
+  std::println(sizes(Row<i32&, f64&, char&>()), " ", sizes(Row<>()), " ", constSizes(Row<const i16&, const f64&>()));
+  std::println(keyed(Row<i16, char*, i64*>()), " ", anyReference(Row<i32&, f32&>()));
+  swapBoth(rowAt(0), rowAt(1));
+  i32 a = 1;
+  i32 b = 2;
+  swapBoth(a, b);
+  return 0;
+}

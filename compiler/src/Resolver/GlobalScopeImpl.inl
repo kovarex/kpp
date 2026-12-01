@@ -47,16 +47,26 @@
   // when the name is a type where it is written, the cast of the unary expression it reads as in
   // C++, `(HANDLE)(-1)`, rewritten in place before any walk. The cast takes the leftmost operand
   // of what the parser took for the right side (`(T) -a * b` is `((T)(-a)) * b`). A parameter of
-  // the function of the same name hides the type, so stays a subtraction. Run by finishIndex.
+  // the function of the same name hides the type, so stays a subtraction. `(uint32)(uint8) *p`, which
+  // the parser read as the call `(uint32)(uint8)` times p, is two casts when both names are types
+  // (until 2026-11-30 "codegen does not support the type uint8 used as a value": Unreal's
+  // Utf8Iterator). Run by finishIndex.
   void castFromBinary(BinaryExpr* b, Decl* where)
   {
     Expr** paren = &b->lhs; // `(long long)(HANDLE) -2`: the parenthesised name under the casts before it
     while ((*paren)->kind == NodeKind::CastExpr)
       paren = &static_cast<CastExpr*>(*paren)->operand;
-    if ((*paren)->kind != NodeKind::ParenExpr || !static_cast<ParenExpr*>(*paren)->inner ||
-        static_cast<ParenExpr*>(*paren)->inner->kind != NodeKind::NameExpr)
+    auto parenthesisedName = [](Expr* x) {
+      return x && x->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(x)->inner &&
+             static_cast<ParenExpr*>(x)->inner->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(static_cast<ParenExpr*>(x)->inner) : nullptr;
+    };
+    NameExpr* name = parenthesisedName(*paren);
+    NameExpr* second = nullptr; // `(uint8)` of `(uint32)(uint8)`
+    if (!name && (*paren)->kind == NodeKind::CallExpr && static_cast<CallExpr*>(*paren)->args.size() == 1 &&
+        static_cast<CallExpr*>(*paren)->args[0]->kind == NodeKind::NameExpr && (name = parenthesisedName(static_cast<CallExpr*>(*paren)->callee)))
+      second = static_cast<NameExpr*>(static_cast<CallExpr*>(*paren)->args[0]);
+    if (!name)
       return;
-    auto* name = static_cast<NameExpr*>(static_cast<ParenExpr*>(*paren)->inner);
     LocalStack locals;
     Scope* scope = lexicalScopeOf(where);
     if (where && where->kind == NodeKind::FunctionDecl)
@@ -74,11 +84,13 @@
         if (static_cast<ParamDecl*>(p)->name != UINT32_MAX)
           locals.push(static_cast<ParamDecl*>(p)->name, p);
     }
-    Decl* d = lookupQualified(name->name, scope, &locals, 0).decl;
-    bool type = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-                      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-                      (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
-    if (!type)
+    auto isType = [&](NameExpr* n) {
+      Decl* d = lookupQualified(n->name, scope, &locals, 0).decl;
+      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+                   (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+    };
+    if (!isType(name) || (second && !isType(second)))
       return;
     Arena& arena = instanceArena();
     Expr** slot = &b->rhs;
@@ -91,16 +103,19 @@
     u->op = b->op;
     u->isKeyword = false;
     u->postfix = false;
-    auto* t = arena.make<NamedType>();
-    t->kind = NodeKind::NamedType;
-    t->token = name->token;
-    t->name = name->name;
-    auto* c = arena.make<CastExpr>();
-    c->kind = NodeKind::CastExpr;
-    c->token = (*paren)->token;
-    c->type = t;
-    c->operand = u;
-    *paren = c;
+    auto castTo = [&](NameExpr* n, Expr* operand, uint32_t token) {
+      auto* t = arena.make<NamedType>();
+      t->kind = NodeKind::NamedType;
+      t->token = n->token;
+      t->name = n->name;
+      auto* c = arena.make<CastExpr>();
+      c->kind = NodeKind::CastExpr;
+      c->token = token;
+      c->type = t;
+      c->operand = operand;
+      return c;
+    };
+    *paren = castTo(name, second ? static_cast<Expr*>(castTo(second, u, second->token)) : u, (*paren)->token);
     if (slot == &b->rhs)
     {
       static_assert(sizeof(CastExpr) <= sizeof(BinaryExpr) && alignof(CastExpr) <= alignof(BinaryExpr));
@@ -212,6 +227,11 @@
   bool debug = true;         // GlobalScope::setDebug: config::debug (false: an assert's expression is discarded code)
   bool cLong64 = false;      // GlobalScope::setCLong64: the target's C long is 64 bits (printf's %ld)
   bool msvcAbi = false;      // GlobalScope::setMsvcAbi: MSVC's C++ ABI (a pointer to a data member is 4 bytes)
+  bool windowsTarget = false; // GlobalScope::setWindowsTarget: Windows' C (bit fields by MSVC's rules, windows-gnu's too)
+  // The layouts constants took from the front end's (noteFrontLayout, noteFrontOffset): GlobalScope::takeFrontLayouts.
+  std::mutex frontLayoutsMutex;
+  std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
+  std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
   bool emitted(const FunctionDecl* f) const { return codeGenerated && emittedFunctions.count(f); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
@@ -294,6 +314,7 @@
           return;
         }
       }
+    FileOfLookups ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
     Lookup l = lookupQualified(name, scope, nullptr, 0);
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
@@ -341,6 +362,15 @@
     DraftShard& shard = tagShards[symbol % draftShardCount];
     std::lock_guard lock(shard.mutex);
     shard.map.emplace(DraftKey{scope, symbol}, c);
+  }
+
+  // The class getOrCreateTag made for a namespace and name already, if any.
+  ClassDecl* madeTag(Scope* scope, uint32_t symbol)
+  {
+    DraftShard& shard = tagShards[symbol % draftShardCount];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(DraftKey{scope, symbol});
+    return it == shard.map.end() ? nullptr : it->second;
   }
 
   ClassDecl* getOrCreateDraft(Scope* scope, uint32_t symbol)
@@ -982,6 +1012,13 @@
     LambdaExpr* l = lambdaOf(t);
     return l && !l->templateParams.empty();
   }
+  // Whether a closure has the conversion to a pointer to its function: only a lambda without a lambda-capture has one,
+  // nothing in its brackets, a capture-default neither ([expr.prim.lambda.closure] 8: `[=]` capturing nothing has none).
+  static bool hasFunctionPointerConversion(const Ty* t)
+  {
+    LambdaExpr* l = lambdaOf(t);
+    return l && l->captures.empty() && !l->defaultCapture;
+  }
 
   // Returns the record and whether the caller just became its producer.
   Instantiation* claimClass(const Ty* classTy, bool& producer)
@@ -1077,6 +1114,16 @@
     const Ty* type;
   };
   std::vector<BuiltinName> builtinNames; // uint32_t, size_t... which come from headers outside the corpus.
+  // kpp's number types' names (design.md 13), built in as C++'s int is: a lookup from kpp code finds no declaration
+  // of one (lookupUnqualified), so the name is kpp's type there, and only a data member, member function or enumerator
+  // may take one (Walker::checkNotNumberName).
+  std::vector<uint32_t> kppNumberSymbols;
+  uint32_t kppNumberSymbolMin = UINT32_MAX, kppNumberSymbolMax = 0;
+  bool isKppNumberName(uint32_t symbol) const
+  {
+    return symbol >= kppNumberSymbolMin && symbol <= kppNumberSymbolMax &&
+           std::find(kppNumberSymbols.begin(), kppNumberSymbols.end(), symbol) != kppNumberSymbols.end();
+  }
 
   explicit Impl(SymbolTable& symbols) : symbols(symbols)
   {
@@ -1122,6 +1169,13 @@
     add("usize", types.sizeType());
     add("f32", types.floatType(32));
     add("f64", types.floatType(64));
+    for (const char* name : {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64"})
+    {
+      uint32_t symbol = symbols.intern(name);
+      kppNumberSymbols.push_back(symbol);
+      kppNumberSymbolMin = std::min(kppNumberSymbolMin, symbol);
+      kppNumberSymbolMax = std::max(kppNumberSymbolMax, symbol);
+    }
     add("int16_t", types.intType(16));
     add("int32_t", types.intType(32));
     add("int64_t", types.intType(64));
@@ -1150,6 +1204,10 @@
     add("__m256", types.vectorType(types.floatType(32), 8));
     add("__m256d", types.vectorType(types.floatType(64), 4));
     add("__m256i", types.vectorType(types.intType(32), 8));
+    // MMX's register, clang's `long long __attribute__((vector_size(8)))`: a type to point at, for SSE's loads and stores
+    // of half a register (`_mm_loadh_pi(v, (const __m64*)p)`, Unreal Engine's VectorLoadTwoPairsFloat). The MMX
+    // operations on it are not built (their bodies in clang's mmintrin.h use the vector typedefs the import leaves out).
+    add("__m64", types.vectorType(types.intType(64), 1));
   }
 
   const Ty* builtinByName(uint32_t symbol) const

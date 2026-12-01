@@ -1,0 +1,33 @@
+// An object-like macro whose body reads a member or an element is written out at its uses, as the preprocessor writes
+// it, its names the use's (a local, a member of the function's class), the macros its text names that hold there
+// written out in turn: Squirrel's sqvm.h `#define TARGET _stack._vals[_stackbase+arg0]`, sqvm.cpp's `#define arg0
+// (_i_._arg0)` (`_i_` its interpreter loop's instruction) and `#define COND_LITERAL (arg3!=0?ci->_literals[arg1]:
+// STK(arg1))`. A constant at the file's scope, `const auto arg0 = (_i_._arg0);`, sees no `_i_` (4 errors in converted
+// OpenTTD), and TARGET was left a TODO: 44 errors "'TARGET' is not declared", sarg1 9, sarg3 4, COND_LITERAL 3.
+
+// macro written out at its uses: arg0
+// macro written out at its uses: arg1
+// macro written out at its uses: COND_VALUE
+
+enum Op : u8 { OP_LOAD, OP_MOVE, OP_COND };
+
+i32 VM::Execute(const Instruction *code, i32 count)
+{
+	for (i32 pc = 0; pc < count; ++pc) {
+		const Instruction &_i_ = code[pc];
+		switch (_i_.op) {
+			case OP_LOAD: _stack[_base + (_i_.a0)] = this->_literals[(_i_.a1)];
+			case OP_MOVE: _stack[_base + (_i_.a0)] = _stack[_base + ((_i_.a1))];
+			case OP_COND: _stack[_base + (3)] = ((_i_.a0) != 0 ? _literals[(_i_.a1)] : _stack[_base + ((_i_.a1))]);
+		}
+	}
+	return _stack[_base + (0)] + _stack[_base + (1)] + _stack[_base + (3)];
+}
+
+i32 main()
+{
+	VM vm;
+	const Instruction code[] = {{OP_LOAD, 0, 1}, {OP_MOVE, 1, 0}, {OP_COND, 1, 2}, {OP_LOAD, 2, 3}};
+	i32 result = vm.Execute(code, 4);
+	return result == 40 + 40 + 50 && vm._stack[4] == 60 ? 0 : 1;
+}

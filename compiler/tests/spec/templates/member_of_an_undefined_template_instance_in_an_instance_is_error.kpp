@@ -1,0 +1,23 @@
+// spec: in a function template's instance, a member named through a class template's instance that has no definition (`Id<T>::value` and `Id<T>::get()` for a T no specialization of Id matches, Id's primary only declared) is an error of that instance, as clang's "implicit instantiation of undefined template 'Id<double>'" in read<double>
+// found looking at Unreal's TCallableInfoImpl, a primary only declared (2026-11-30): read<f64>() and call<f32>() returned Id<i16>'s 16, silently
+// error: member_of_an_undefined_template_instance_in_an_instance_is_error.kpp:11: error: Id<double> is only declared (its primary template has no definition in the program, and no specialization matches): it has no member 'value' (in T = double)
+// error: member_of_an_undefined_template_instance_in_an_instance_is_error.kpp:17: error: Id<float> is only declared (its primary template has no definition in the program, and no specialization matches): it has no member 'get' (in T = float)
+template <typename T> struct Id;
+template <> struct Id<i16> { static i32 get() { return 16; } static constexpr i32 value = 16; };
+
+template <typename T>
+i32 read()
+{
+  return Id<T>::value;
+}
+
+template <typename T>
+i32 call()
+{
+  return Id<T>::get();
+}
+
+i32 main()
+{
+  return read<i16>() + read<f64>() + call<f32>();
+}

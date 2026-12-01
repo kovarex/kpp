@@ -1,0 +1,79 @@
+// A variant named by a typedef (OpenTTD's settings_internal.h: `typedef std::Variant<IntSettingDesc, BoolSettingDesc,
+// ...> SettingVariant;`) is a typed union as an alias's is, and a construction in place, in braces or parentheses
+// (`SettingVariant { std::in_place_type<BoolSettingDesc>, ... }`, written by table/settings.h's NSD macro), builds that
+// alternative: 427 errors in converted OpenTTD, "'std::in_place_type' is not declared". In parentheses the
+// alternative's type once came out as a call, `DescVariant(::DescVariant::IntDesc("last", ...))`.
+
+struct Desc
+{
+	std::String name;
+	implicit Desc(const std::String &name) : name(name) {}
+};
+
+struct IntDesc : Desc
+{
+	i32 def;
+	i32 min;
+	i32 max;
+	IntDesc(const std::String &name, i32 def, i32 min, i32 max) : Desc(name), def(def), min(min), max(max) {}
+};
+
+struct BoolDesc : Desc
+{
+	bool def;
+	BoolDesc(const std::String &name, bool def) : Desc(name), def(def) {}
+};
+
+union enum DescVariant
+{
+  { {IntDesc, ::IntDesc}, {BoolDesc, ::BoolDesc} }
+  template<typename Other> requires (std::isSame<Other, DescVariant>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(DescVariant))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(DescVariant)) if constexpr (std::isSame<a.type, T>) { this->~DescVariant(); new (this) DescVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+};
+
+private const Desc *GetDesc(const DescVariant &desc)
+{
+	return [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::DescVariant::IntDesc: return visitor(value[::DescVariant::IntDesc]); case ::DescVariant::BoolDesc: return visitor(value[::DescVariant::BoolDesc]); } }([](auto &&arg) -> const Desc * { return &arg; }, desc);
+}
+
+private const DescVariant _table[] = {
+	DescVariant { ::DescVariant::IntDesc, "speed", 5, 0, 10 },
+	DescVariant { ::DescVariant::BoolDesc, "flag", true },
+	DescVariant { ::DescVariant::IntDesc, "count", 7, 1, 9 },
+	DescVariant(::DescVariant::BoolDesc, "other", false),
+	DescVariant(::DescVariant::IntDesc, "last", 11, 0, 20),
+};
+
+i32 main()
+{
+	std::String names;
+	i32 sum = 0;
+	for (const DescVariant &desc : _table) {
+		names << GetDesc(desc)->name + ",";
+		if (((desc) == ::DescVariant::IntDesc)) {
+			sum += (desc)[::DescVariant::IntDesc].def;
+		} else if (const BoolDesc *b = (*(&desc) == ::DescVariant::BoolDesc ? &(*(&desc))[::DescVariant::BoolDesc] : nullptr)) {
+			sum += b->def ? 100 : 1000;
+		}
+	}
+	return names == "speed,flag,count,other,last," && sum == 5 + 100 + 7 + 1000 + 11 ? 0 : 1;
+}

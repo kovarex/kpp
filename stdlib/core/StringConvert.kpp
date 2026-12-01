@@ -91,3 +91,67 @@ long double stold(const String& str, usize* idx = nullptr)
   checkStringConversion(str, end, "stold", idx);
   return value;
 }
+
+// What fromChars gives (std::from_chars_result): where the reading stopped, and Errc() or the error.
+struct FromCharsResult
+{
+  const char* ptr = nullptr;
+  Errc ec = Errc();
+
+  // (written: a struct with a pointer member has none of its own; C++20 gives from_chars_result a defaulted one)
+  bool operator==(const FromCharsResult& other) const = default;
+};
+
+// The value of c as a digit of a base up to 36 ('0' to '9', then 'a' to 'z' or 'A' to 'Z'), 36 for any other character.
+constexpr i32 fromCharsDigit(char c)
+{
+  if (c >= '0' && c <= '9')
+    return i32(c) - i32('0');
+  if (c >= 'a' && c <= 'z')
+    return i32(c) - i32('a') + 10;
+  if (c >= 'A' && c <= 'Z')
+    return i32(c) - i32('A') + 10;
+  return 36;
+}
+
+// An integer from [first, last) (std::from_chars of an integer type): a '-' for a signed T, then digits of base, 2 to
+// 36 (after 9 the letters, of either case), and nothing else (no whitespace, '+' or 0x). The result's ptr is the first
+// character after the digits and ec Errc(), and value the number; with no digit there ptr is first and ec
+// Errc::invalid_argument, with a number T cannot hold ptr is after the digits and ec Errc::result_out_of_range; value
+// changes only with Errc().
+template<typename T> requires (isIntegral<T> && !isSame<T, bool>)
+constexpr FromCharsResult fromChars(const char* first, const char* last, T& value, i32 base = 10)
+{
+  assert(base >= 2 && base <= 36, "fromChars of base ", base);
+  const char* at = first;
+  bool negative = false;
+  if constexpr (isSigned<T>)
+    if (at != last && *at == '-')
+    {
+      negative = true;
+      ++at;
+    }
+  u64 limit = u64(Limits<T>::max());
+  if (negative)
+    ++limit; // (the minimum's magnitude)
+  const char* digits = at;
+  u64 number = 0;
+  bool tooLarge = false;
+  for (; at != last; ++at)
+  {
+    i32 digit = fromCharsDigit(*at);
+    if (digit >= base)
+      break;
+    if (tooLarge || number > (limit - u64(digit)) / u64(base))
+      tooLarge = true;
+    else
+      number = number * u64(base) + u64(digit);
+  }
+  if (at == digits)
+    return FromCharsResult{first, Errc::invalid_argument};
+  if (tooLarge)
+    return FromCharsResult{at, Errc::result_out_of_range};
+  // (a negative number's magnitude, up to the type's minimum's, which i64 cannot negate from a u64 directly)
+  value = negative && number != 0 ? T(-i64(number - 1) - 1) : T(number);
+  return FromCharsResult{at, Errc()};
+}

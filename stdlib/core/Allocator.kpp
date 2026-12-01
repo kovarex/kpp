@@ -1,0 +1,33 @@
+// The default allocator (std::allocator<T>): storage for n objects of T, not made yet, from the global allocation
+// function `::operator new` (for a T aligned to more than malloc's 16 bytes, a block of T's alignment from
+// allocateBytes), given back to `::operator delete` with its size (to freeBytes). The library's containers take none
+// (docs/stdlib/common.md): it is what a program that keeps memory of its own calls (OpenTTD's pools and its script
+// allocator). Two allocators are equal: either gives back what the other took.
+template<typename T>
+struct Allocator
+{
+  using value_type = T;
+
+  // (an allocator of another type, as std's: rebound)
+  template<typename U>
+  implicit Allocator(const Allocator<U>&) {}
+
+  // BadAlloc when n objects' bytes do not fit in a usize (C++'s bad_array_new_length, a bad_alloc) or cannot be had.
+  [[nodiscard]] T* allocate(usize n)
+  {
+    if (n > ~usize(0) / sizeof(T))
+      throwBadAlloc();
+    if constexpr (alignof(T) > mallocAlignment)
+      return (T*)allocateBytes(n * sizeof(T), alignof(T));
+    return (T*)::operator new(n * sizeof(T));
+  }
+
+  // p from allocate(n), the same n.
+  void deallocate(T* p, usize n)
+  {
+    if constexpr (alignof(T) > mallocAlignment)
+      freeBytes(p, alignof(T));
+    else
+      ::operator delete(p, n * sizeof(T));
+  }
+};

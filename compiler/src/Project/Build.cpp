@@ -820,14 +820,16 @@ namespace projects
       return 2;
     }
     // A program for another platform does not run here: an error before the build, as kpp --run's
-    // (run.cpp), never a build that then fails to start an ELF.
-    if (Target t = programTarget(*chosen[0], request); request.run && (t.os != hostTarget().os || t.arch != hostTarget().arch))
-    {
-      fprintf(stderr, "error: %s %s is built for %s, which does not run on this machine: build it without --run (%s)\n",
-              chosen[0]->name.c_str(), chosen[0]->configuration.c_str(), t.name.c_str(),
-              exeOf(root, *chosen[0], request).string().c_str());
-      return 2;
-    }
+    // (run.cpp), never a build that then fails to start an ELF. Only with --run, whose one cell this
+    // reads: a library project's build has none (`kpp` in a library's directory read the first of none).
+    if (request.run)
+      if (Target t = programTarget(*chosen[0], request); t.os != hostTarget().os || t.arch != hostTarget().arch)
+      {
+        fprintf(stderr, "error: %s %s is built for %s, which does not run on this machine: build it without --run (%s)\n",
+                chosen[0]->name.c_str(), chosen[0]->configuration.c_str(), t.name.c_str(),
+                exeOf(root, *chosen[0], request).string().c_str());
+        return 2;
+      }
     if (chosen.empty())
       printf("kpp: build.kpp describes no executable; kpp --test builds and runs its library's tests\n");
     for (const Program* p : chosen)

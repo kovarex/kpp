@@ -1,0 +1,54 @@
+// spec: an explicit destructor call on a closure (`p->~C()` with C a lambda's type, as a type-erased holder, std::destroyAt and std::Optional call it) destroys the captures it holds by copy, the last first, as the closure going out of scope does, a captured closure's own captures too; one that captures by reference destroys nothing; clang and g++ print the same
+// found in Unreal Engine's Core (TTaskDelegate's Destroy, `LocalPtr->~TCallableType()`, of a lambda holding a TDeleter that finalizes its task, 2026-11-30): the call did nothing, silently, on master too: no `destroy 22` and `destroy 21` here, and a std::Optional of a lambda never destroyed its captures
+class Probe
+{
+public:
+  Probe(i32 id) : id(id) {}
+  Probe(const Probe& other) : id(other.id + 10) {}
+
+  ~Probe() { std::println("destroy ", this.id); }
+
+  i32 id = 0;
+};
+
+template <typename F>
+void runMoved(F&& f)
+{
+  using C = std::Decay<F>;
+  alignas(8) u8 storage[64] = {};
+  C* moved = new (storage) C(std::forward<F>(f));
+  std::println("call ", (*moved)());
+  moved->~C();
+  std::println("destroyed");
+}
+
+i32 main()
+{
+  {
+    Probe a(1);
+    Probe b(2);
+    runMoved([a, b]() { return a.id + b.id; });
+    std::println("--");
+  }
+  {
+    Probe c(3);
+    auto inner = [c]() { return c.id; };
+    runMoved([inner]() { return inner() * 2; });
+    std::println("--");
+  }
+  {
+    Probe d(4);
+    runMoved([&d]() { return d.id; });
+    std::println("--");
+  }
+  {
+    Probe e(5);
+    auto f = [e]() { return e.id; };
+    alignas(8) u8 storage[64] = {};
+    auto* copy = new (storage) decltype(f)(f);
+    std::println("copied ", (*copy)());
+    std::destroyAt(copy);
+    std::println("--");
+  }
+  return 0;
+}

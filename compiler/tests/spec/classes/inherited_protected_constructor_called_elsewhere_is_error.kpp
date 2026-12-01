@@ -1,0 +1,30 @@
+// spec: a constructor a class inherits from a base's protected one is protected whatever the using-declaration's access: `public: using Base::Base;` does not make it public, and outside the class, its friends and its derived classes a call of it is an error ([namespace.udecl] 19), as clang's and g++'s
+// error: inherited_protected_constructor_called_elsewhere_is_error.kpp:26: error: Base::Base is protected, named in the function main
+// error: inherited_protected_constructor_called_elsewhere_is_error.kpp:27: error: Base::Base is protected, named in the function main
+class Base
+{
+protected:
+  Base(i32 value) : value(value) {}
+
+public:
+  i32 value = 0;
+};
+
+class Open : public Base
+{
+public:
+  using Base::Base;
+};
+
+class Closed : public Base
+{
+  using Base::Base;
+};
+
+i32 main()
+{
+  Open open(1);
+  Closed closed(2);
+  std::println(open.value, " ", closed.value);
+  return 0;
+}

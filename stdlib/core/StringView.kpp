@@ -310,3 +310,7 @@ String toString(StringView text) { return text.toString(); }
 // String's hash for the same text, as std::hash of a string_view equals that of a string with the
 // same characters (heterogeneous lookup relies on it).
 usize hashOf(StringView text) { return hashBytes(text.data(), text.size()); }
+
+// `"text"sv`: a view of the literal's chars, its zeros too (C++'s operator""sv, which a kpp program has with no
+// `using namespace std::literals`, design.md 4; the parser calls it for the suffix).
+StringView operator""sv(const char* text, usize length) noexcept { return StringView(text, ContainerSize(length)); }

@@ -48,12 +48,17 @@ Functions:
   is an rvalue; a `ref(x)` argument makes a reference element.
 - `tie(a1, ..., an)`: a Tuple of references to the variables, `Tuple<A1&, ..., An&>`; assigning a
   Tuple or a Pair to it assigns the variables.
+- `ignore` (std::ignore): a const object of the type `Ignore`, which any value can be assigned to,
+  keeping none of it (the value is not moved from). In a tie it stands for an element that is not
+  wanted: `tie(cost, ignore, tile) = command()` assigns cost and tile alone.
 - `forwardAsTuple(a1, ..., an)`: a Tuple of references to the arguments as they were passed, an
   lvalue reference for an lvalue and an rvalue reference for an rvalue; for passing arguments on
   (Pair's piecewise constructor). It refers to temporaries that end with the full expression.
 
 Tuple-like types: `TupleSize<E>::value` is the number of elements of a tuple-like type E
-(`tupleSize<E>` for short) and `TupleElement<i, E>::Type` its element i's type. Tuple, Pair
+(`tupleSize<E>` for short) and `TupleElement<i, E>::Type` its element i's type (`TupleElementType<i,
+E>` for short). A const tuple-like type is one too, of as many elements, each const
+(`TupleElementType<1, const Tuple<int, double>>` is `const double`). Tuple, Pair
 (two elements, first and second) and `Array<T, N>` are tuple-like (an Array has N elements of type
 T, and `get<i>(array)` is element i of it). Tuple-like is what a structured binding goes by: `auto [a, b, c] = e` with E tuple-like
 binds a, b and c to `get<0>(e)`, `get<1>(e)` and `get<2>(e)` (`e.get<i>()` where E has such a
@@ -82,6 +87,13 @@ moved afterwards); with forwardAsTuple, from the arguments as they were passed.
 indices (`get<I>(t)...`). `MakeIndexSequence<n>` is `IndexSequence<0, 1, ..., n - 1>`, and
 `IndexSequenceFor<T...>` is `MakeIndexSequence<sizeof...(T)>`. `IndexSequence<...>::size()` is
 the number of its constants.
+
+`IntegerSequence<T, i1, ..., in>` (std::integer_sequence): the same of constants of the integer type
+T, each converted to T (`IntegerSequence<u8, 1>` is `IntegerSequence<u8, u8(1)>`); its `value_type` is
+T and its `size()` a usize, as in C++. `MakeIntegerSequence<T, n>` is `IntegerSequence<T, 0, 1, ...,
+n - 1>`. IndexSequence is a class of its own, not `IntegerSequence<i32, ...>`: a function template
+taking an IntegerSequence does not take an IndexSequence, where C++'s index_sequence is an
+integer_sequence of size_t.
 
 Costs: a Tuple is as big as a struct of its elements in some order (padding included); get,
 construction and comparison cost what the elements' own operations cost, with no more indirection.

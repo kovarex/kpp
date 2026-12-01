@@ -1,0 +1,79 @@
+// A stream over a String (std::stringstream, std::ostringstream and std::istringstream convert to it): `<<` writes
+// to it as to any OutStream, str() is its text, and getline(stream, line[, delimiter]) reads it from where the last
+// read stopped. As std's, writing starts at the beginning of the text the stream was made with, overwriting it
+// (`StringStream s("abc"); s << "X";` holds "Xbc"), and str(text) starts both over. getline keeps a '\r' (a String
+// has no lines of a file). The state is std's, as an InFileStream's: reading at the end sets the end, and fails when
+// nothing was read; a stream that failed reads nothing until clear().
+class StringStream : public OutStream
+{
+public:
+  StringStream(const String& text) : text(text) {}
+
+  void writeBytes(const char* data, ContainerSize count) override
+  {
+    ContainerSize over = std::min(count, this.text.size() - this.putAt);
+    for (ContainerSize i = 0; i < over; ++i)
+      this.text[this.putAt + i] = data[i];
+    this.text.append(data + over, count - over);
+    this.putAt += count;
+  }
+
+  String str() const { return this.text; }
+
+  void str(const String& text)
+  {
+    this.text = text;
+    this.putAt = 0;
+    this.getAt = 0;
+  }
+
+  bool good() const { return !this.atEnd && !this.failed; }
+  bool eof() const { return this.atEnd; }
+  bool fail() const { return this.failed; }
+  operator bool() const { return !this.failed; }
+  bool operator!() const { return this.failed; }
+
+  void clear()
+  {
+    this.atEnd = false;
+    this.failed = false;
+  }
+
+  // What getline reads (std::getline): a stream that is not good fails and leaves line as it was; the end before any
+  // character fails and sets the end, the end after a last line with no delimiter only sets it.
+  bool readLine(String& line, char delimiter)
+  {
+    if (!this.good())
+    {
+      this.failed = true;
+      return false;
+    }
+    line = String();
+    if (this.getAt == this.text.size())
+    {
+      this.atEnd = true;
+      this.failed = true;
+      return false;
+    }
+    ContainerSize end = this.text.find(delimiter, this.getAt);
+    if (end == String::npos)
+    {
+      line.append(this.text.data() + this.getAt, this.text.size() - this.getAt);
+      this.getAt = this.text.size();
+      this.atEnd = true;
+      return true;
+    }
+    line.append(this.text.data() + this.getAt, end - this.getAt);
+    this.getAt = end + 1;
+    return true;
+  }
+
+private:
+  String text;
+  ContainerSize putAt = 0;
+  ContainerSize getAt = 0;
+  bool atEnd = false;
+  bool failed = false;
+};
+
+bool getline(StringStream& stream, String& line, char delimiter = '\n') { return stream.readLine(line, delimiter); }

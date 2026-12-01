@@ -44,6 +44,22 @@ auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
     case TyKind::Class: return structFor(t, at).name;
     case TyKind::Enum: return llType(enumUnderlying(t), at);
     default:
+      // `ParamTypeHelper<Owner, PassByValue>::ParamType` with PassByValue no constant the checker could evaluate: which of
+      // the template's classes has the member is not known (the resolver's convertType), never the primary's.
+      for (const Ty* q = t; q && q->kind == TyKind::DependentMember; q = q->inner)
+        if (const Ty* c = q->inner; c && c->kind == TyKind::Class && c->decl && (c->decl->attributes & ATTR_Specialized))
+          for (size_t i = 0; i < c->args.size(); ++i)
+            if (!c->args[i] || !c->args[i]->isKnown())
+            {
+              Span<Decl*> params = c->decl->templateParams;
+              auto* p = i < params.size() ? static_cast<TemplateParamDecl*>(params[i]) : nullptr;
+              std::string which = p && p->name != UINT32_MAX ? "the argument for " + sym(p->name) : "argument " + std::to_string(i + 1);
+              std::string name = c->decl->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(c->decl)->name.empty() ? sym(static_cast<ClassDecl*>(c->decl)->name.last().symbol) : "?";
+              // (said by the checker already where a function's signature names it: Walker::checkUndecidedMember)
+              bool shown = !(at && at->kind == NodeKind::FunctionDecl && global.checkerErrorIn(static_cast<FunctionDecl*>(at)));
+              fail(at, "the type " + types.toString(t, &symbols) + ": " + which + ", which picks among " + name + "'s specializations, is " +
+                           (p && p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"), shown);
+            }
       unsupported(at, "the type " + types.toString(t, &symbols) + (t->kind == TyKind::Pack ? " (a parameter pack)" : t->kind == TyKind::Param ? " (a template parameter)" : "") +
                         (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()));
   }
@@ -82,15 +98,120 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
   // out with no size: its byte would be the next member's, or past the object).
   if (isClass(t) && structFor(t, at).empty)
     return;
+  // A pointer to a data member is -1 when null (MSVC's, as Values.cpp's convert makes one from nullptr): zero bytes
+  // are one to the first member. So value-initialization stores -1 there, and in an object holding one after its zero
+  // bytes (storeNullMemberPointers). Until 2026-12-01 `Data d{};`, `Data()`, a member left to its zero, `Holder{}`
+  // and the elements after an array's initializers pointed at the first member, silently.
+  if (isDataMemberPointer(t))
+  {
+    fn += "  store " + memberOffsetType() + " -1, ptr " + addr + "\n";
+    return;
+  }
   std::string ty = llType(t, at);
   if (ty[0] == '%' || ty[0] == '[' || ty.compare(0, 2, "<{") == 0)
   {
     if (declaredNames.claim("@llvm.memset.p0.i64"))
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
     fn += "  call void @llvm.memset.p0.i64(ptr " + addr + ", i8 0, i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64), i1 false)\n";
+    if (holdsDataMemberPointer(t, at))
+      storeNullMemberPointers(t, addr, at);
     return;
   }
   fn += "  store " + ty + " zeroinitializer, ptr " + addr + "\n";
+}
+
+auto codegen::Emitter::isDataMemberPointer(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(t) : nullptr;
+  return t && t->kind == TyKind::MemberPointer && !(t->inner && t->inner->kind == TyKind::Function);
+}
+
+auto codegen::Emitter::holdsDataMemberPointer(const Ty* t, Node* at) -> bool
+{
+  t = t ? types.unqualified(t) : nullptr;
+  if (!t)
+    return false;
+  if (isDataMemberPointer(t))
+    return true;
+  if (t->kind == TyKind::Array)
+    return t->count && t->inner && holdsDataMemberPointer(t->inner, at);
+  if (!isClass(t))
+    return false;
+  if (auto known = dataMemberPointerHolders.find(t); known != dataMemberPointerHolders.end())
+    return known->second;
+  dataMemberPointerHolders[t] = false; // (no class holds itself)
+  bool holds = false;
+  for (const Ty* part : zeroedParts(t, at))
+    holds = holds || holdsDataMemberPointer(part, at);
+  dataMemberPointerHolders[t] = holds;
+  return holds;
+}
+
+auto codegen::Emitter::zeroedParts(const Ty* t, Node* at) -> std::vector<const Ty*>
+{
+  // A union's first member is the one its zero-initialization makes ([dcl.init] 6.4), at its start.
+  StructInfo& info = structFor(t, at);
+  if (info.isUnion)
+  {
+    const Ty* first = info.fieldDecls.empty() ? nullptr : declType(info.fieldDecls[0]);
+    return first && first->isKnown() && !types.isDependent(first) ? std::vector<const Ty*>{first} : std::vector<const Ty*>{};
+  }
+  std::vector<const Ty*> parts(info.fieldTypes.size(), nullptr);
+  for (size_t i = 0; i < parts.size(); ++i)
+    if (!(i < info.zeroSize.size() && info.zeroSize[i]))
+      parts[i] = info.fieldTypes[i]; // (an empty base has no storage)
+  return parts;
+}
+
+auto codegen::Emitter::storeNullMemberPointers(const Ty* t, const std::string& addr, Node* at) -> void
+{
+  t = types.unqualified(t);
+  if (isDataMemberPointer(t))
+  {
+    fn += "  store " + memberOffsetType() + " -1, ptr " + addr + "\n";
+    return;
+  }
+  if (t->kind == TyKind::Array)
+  {
+    std::string element = llType(t->inner, at);
+    auto clearElement = [&](const std::string& index) {
+      std::string e = newTemp();
+      fn += "  " + e + " = getelementptr inbounds " + element + ", ptr " + addr + ", i64 " + index + "\n";
+      storeNullMemberPointers(t->inner, e, at);
+    };
+    if (t->count <= 8)
+    {
+      for (uint32_t i = 0; i < t->count; ++i)
+        clearElement(std::to_string(i));
+      return;
+    }
+    std::string slot = "%v" + std::to_string(temp++);
+    allocas += "  " + slot + " = alloca i64\n";
+    fn += "  store i64 0, ptr " + slot + "\n";
+    std::string loopL = newLabel("nullmembers.loop"), bodyL = newLabel("nullmembers.body"), endL = newLabel("nullmembers.end");
+    emitBranch(loopL);
+    startBlock(loopL);
+    std::string index = newTemp(), done = newTemp();
+    fn += "  " + index + " = load i64, ptr " + slot + "\n";
+    fn += "  " + done + " = icmp eq i64 " + index + ", " + std::to_string(t->count) + "\n";
+    fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+    startBlock(bodyL);
+    clearElement(index);
+    std::string next = newTemp();
+    fn += "  " + next + " = add i64 " + index + ", 1\n";
+    fn += "  store i64 " + next + ", ptr " + slot + "\n";
+    emitBranch(loopL);
+    startBlock(endL);
+    return;
+  }
+  if (!isClass(t))
+    return;
+  std::vector<const Ty*> parts = zeroedParts(t, at);
+  std::string name = structFor(t, at).name;
+  bool isUnion = structFor(t, at).isUnion;
+  for (size_t i = 0; i < parts.size(); ++i)
+    if (parts[i] && holdsDataMemberPointer(parts[i], at))
+      storeNullMemberPointers(parts[i], isUnion ? addr : gep(name, addr, uint32_t(i)), at);
 }
 
 auto codegen::Emitter::copyBytes(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void

@@ -13,6 +13,7 @@ class BadCast : public Exception
 {
 public:
   BadCast() : Exception(String("bad dynamic_cast")) {}
+  BadCast(const String& message) : Exception(message) {} // (a derived one's: BadAnyCast)
 };
 
 class BadTypeid : public Exception
@@ -78,6 +79,7 @@ enum class Errc
   file_too_large = 27,
   no_space_on_device = 28,
   read_only_file_system = 30,
+  result_out_of_range = 34,
   resource_deadlock_would_occur = platform::errnoDeadlock,
   filename_too_long = platform::errnoNameTooLong,
   function_not_supported = platform::errnoNoSys,

@@ -1,0 +1,111 @@
+// spec: a deduction guide's target is its written type under the arguments deduced from the call, a type transform of a parameter included: `Holder(U&&) -> Holder<std::RemoveCvRef<U>>` makes a Holder<i32> of an i32 lvalue, a copy, and of a const i32 one; `View(const R&) -> View<ElementOf<R>>`, an alias of a decltype of the argument's member, a View<char> of a String; `Decayed(U&) -> Decayed<std::Decay<U>>` a Decayed<i32*> of an array; a guide that deduces what no constructor does gives a class to a signature's `decltype(TextView(x))`, whose constructor template's constraint names the class's parameter; clang and g++ print the same
+// found while restoring Unreal's Core's TStringView guide (`TStringView(CharRangeType&&) -> TStringView<TElementType_T<CharRangeType>>`, 2026-11-30): the guide's type with the deduced arguments put in kept each transform's argument as it was, so `Holder h(n)` was a Holder<i32&>, a reference to n (`7 8` where clang prints `5 4`), silently, on master too; the View guide made a View<<unknown>> ("the layout of View<<unknown>>") and makeTextView's did not form ("the constraint on Range of TextView cannot be evaluated")
+template <typename T>
+struct Holder
+{
+  template <typename U>
+  implicit Holder(U&& u) : value(std::forward<U>(u)) {}
+
+  T value;
+};
+
+template <typename U>
+Holder(U&&) -> Holder<std::RemoveCvRef<U>>;
+
+template <typename R>
+using ElementOf = std::RemoveCv<std::RemovePointer<decltype(std::declval<const R&>().data())>>;
+
+template <typename CharType>
+struct View
+{
+  template <typename R>
+  implicit View(const R& r) : data(r.data()), size(i32(r.size())) {}
+
+  const CharType* data = nullptr;
+  i32 size = 0;
+};
+
+template <typename R>
+View(const R&) -> View<ElementOf<R>>;
+
+template <typename T>
+struct Decayed
+{
+  template <typename U>
+  implicit Decayed(U& u) : value(u) {}
+
+  T value;
+};
+
+template <typename U>
+Decayed(U&) -> Decayed<std::Decay<U>>;
+
+template <typename T, typename U>
+concept NotSameAs = !std::isSame<std::RemoveCvRef<T>, U>;
+
+template <typename CharType>
+class TextView
+{
+public:
+  using ViewType = TextView<CharType>;
+
+  implicit TextView(const CharType* p) : data(p) {}
+
+  template <NotSameAs<ViewType> Range>
+  implicit TextView(const Range& r) : data(r.data()) {}
+
+  const CharType* data = nullptr;
+};
+
+template <typename Range>
+TextView(Range&&) -> TextView<ElementOf<Range>>;
+
+template <typename T>
+auto makeTextView(const T& x) -> decltype(TextView(x))
+{
+  return TextView(x);
+}
+
+struct Builder
+{
+  Builder& append(const char* p)
+  {
+    this.total += i32(std::strlen(p));
+    return this;
+  }
+
+  i32 total = 0;
+};
+
+template <typename R>
+auto operator<<(Builder& b, R&& r) -> decltype(b.append(makeTextView(std::forward<R>(r)).data))
+{
+  return b.append(makeTextView(std::forward<R>(r)).data);
+}
+
+Builder& operator<<(Builder& b, i32 n)
+{
+  b.total += n * 100;
+  return b;
+}
+
+i32 main()
+{
+  i32 n = 5;
+  Holder h(n);
+  const i32 c = 3;
+  Holder k(c);
+  n = 7;
+  std::println(h.value, " ", sizeof(h), " ", k.value, " ", i32(std::isSame<decltype(k), Holder<i32>>));
+  std::String s = "abcd";
+  View v(s);
+  std::println(v.size, " ", i32(std::isSame<decltype(v), View<char>>));
+  i32 numbers[3] = {1, 2, 3};
+  Decayed d(numbers);
+  std::println(d.value[2], " ", i32(std::isSame<decltype(d), Decayed<i32*>>));
+  Builder b;
+  std::String text = "abc";
+  b << text << 5;
+  std::println(b.total);
+  return 0;
+}

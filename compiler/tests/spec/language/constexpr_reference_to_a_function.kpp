@@ -1,0 +1,56 @@
+// spec: a constexpr reference to a function (`static constexpr auto& proc = twice;`, `constexpr i32 (&typed)(i32) = thrice;`, one an overload set or a function template gives by its type, a noexcept one) is a constant: a call through it runs in a constant expression, as one through a pointer does, and at run time; its address, and the pointer it gives, are the function's; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): its command traits, `static constexpr auto &proc = CmdBuildRailroadTrack;` in each specialization of CommandTraits (102 of them), were "the constexpr variable proc is no constant"
+i32 twice(i32 x) { return 2 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+f64 thrice(f64 x) { return 3.5 * x; }
+template <typename T> T negate(T x) { return -x; }
+i32 quiet(i32 x) noexcept { return x + 2; }
+
+struct Traits
+{
+  static constexpr auto& proc = twice;
+  static constexpr i32 (&typed)(i32) = thrice;
+};
+
+template <i32 N> struct Command;
+
+template <> struct Command<1>
+{
+  static constexpr auto& proc = twice;
+};
+
+template <> struct Command<2>
+{
+  static constexpr auto& proc = negate<i32>;
+};
+
+template <i32 N> i32 execute(i32 x) { return Command<N>::proc(x); }
+
+constexpr f64 (&chosen)(f64) = thrice;
+constexpr i32 (&instance)(i32) = negate;
+constexpr auto& named = negate<i64>;
+constexpr i32 (&loud)(i32) = quiet;
+constexpr i32 (*pointer)(i32) = &Traits::typed;
+constexpr i32 (*decayed)(i32) = Traits::proc;
+
+template <typename F> i32 run(F&& f) { return f(5); }
+
+static_assert(Traits::proc(4) == 8);
+static_assert(Traits::typed(3) == 9);
+static_assert(chosen(2.0) == 7.0);
+static_assert(instance(6) == -6);
+static_assert(named(7) == -7);
+static_assert(loud(1) == 3);
+static_assert(&Traits::proc == &twice);
+static_assert(pointer == &Traits::typed && decayed == &twice && pointer(2) == 6);
+static_assert(run(Traits::proc) == 10);
+static_assert(execute<1>(3) == 6 && execute<2>(3) == -3);
+
+i32 main()
+{
+  i32 (*local)(i32) = Traits::typed;
+  std::println(Traits::proc(4), " ", Traits::typed(3), " ", chosen(2.0), " ", instance(6), " ", named(7), " ", loud(1));
+  std::println(&Traits::proc == &twice, " ", local == pointer, " ", pointer(2), " ", decayed(2), " ", run(Traits::proc), " ",
+               execute<1>(4) + execute<2>(4));
+  return 0;
+}

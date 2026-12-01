@@ -37,9 +37,9 @@ function TextSections([string]$object)
 $functions = 40
 $source = Join-Path $work 'functions.kpp'
 $text = ''
-for ($i = 0; $i -lt $functions; $i++) { $text += "int f$i(int x) { return x + $i; }`n" }
+for ($i = 0; $i -lt $functions; $i++) { $text += "int step$i(int x) { return x + $i; }`n" }
 $text += "int main()`n{`n  int sum = 0;`n"
-for ($i = 0; $i -lt $functions; $i++) { $text += "  sum = f$i(sum);`n" }
+for ($i = 0; $i -lt $functions; $i++) { $text += "  sum = step$i(sum);`n" }
 $text += "  std::println(`"sum `", sum);`n  return 0;`n}`n"
 [IO.File]::WriteAllText($source, $text)
 $expected = 'sum ' + (($functions - 1) * $functions / 2)
@@ -62,16 +62,16 @@ foreach ($mode in 'incremental', 'whole')
 }
 if ($sections['whole'] -lt $functions) { "FAIL sections: a build linked whole has $($sections['whole']) .text sections for $functions functions (one per function)"; $failed++ }
 if ($sections['incremental'] * 4 -gt $sections['whole']) { "FAIL sections: an --incremental-link build has $($sections['incremental']) .text sections, the build linked whole $($sections['whole']): a section per function"; $failed++ }
-# The edit loop on the --incremental-link build: f5's body changed, then grown well past its old size
+# The edit loop on the --incremental-link build: step5's body changed, then grown well past its old size
 # (a loop of calls), each built again into the same executable (link.exe relinks the module whose
 # object changed, all its functions in one section) and run: the program is the edited one.
 $exe = Join-Path $work 'incremental.exe'
 $edits = @(
-  @("int f5(int x) { return x + 1005; }", (($functions - 1) * $functions / 2 + 1000)),
-  @("int f5(int x)`n{`n  int y = x;`n  for (int i = 0; i < 1000; ++i)`n    y = f0(y) + f1(0) - f1(0) + 1;`n  return y + 6;`n}", (($functions - 1) * $functions / 2 + 1001)))
+  @("int step5(int x) { return x + 1005; }", (($functions - 1) * $functions / 2 + 1000)),
+  @("int step5(int x)`n{`n  int y = x;`n  for (int i = 0; i < 1000; ++i)`n    y = step0(y) + step1(0) - step1(0) + 1;`n  return y + 6;`n}", (($functions - 1) * $functions / 2 + 1001)))
 foreach ($edit in $edits)
 {
-  [IO.File]::WriteAllText($source, $text.Replace("int f5(int x) { return x + 5; }", $edit[0]))
+  [IO.File]::WriteAllText($source, $text.Replace("int step5(int x) { return x + 5; }", $edit[0]))
   $output = Native @('--quiet', '--toolchain', 'msvc', '--modules', '2', '--incremental-link', '--exe', $exe, $source)
   $printed = if ($code -eq 0) { & $exe } else { '' }
   if ($code -ne 0 -or "$printed" -ne "sum $($edit[1])") { "FAIL sections: the --incremental-link build edited ($($edit[0].Split("`n")[0])...) printed '$printed', not 'sum $($edit[1])': $($output -join "`n")"; $failed++ }

@@ -97,6 +97,9 @@ public:
   const Ty* param(Decl* decl);
   const Ty* param(Decl* decl, Span<const Ty*> args); // `Container<T>`: a template template parameter applied to arguments
   const Ty* dependentMember(const Ty* of, uint32_t symbol); // `T::Unit`
+  // A built-in type trait of a dependent type, `std::RemoveReference<T>` (symbol the trait's name): the trait applied when
+  // the type is substituted, as `typename std::remove_reference<T>::type` is in C++, never the type itself.
+  const Ty* dependentTrait(const Ty* of, uint32_t symbol);
   const Ty* valueType(const Ty* of, int64_t value); // a non-type template argument
   // A floating value as a non-type template argument (C++20, [temp.arg.nontype]): valueType's value is its bits in
   // its own type, a float's 32 (zero-extended), a double's 64, so that two arguments are one exactly when they are

@@ -319,6 +319,9 @@
     // (their specialisations and instances have bodies of their own) nor a `conditional(...)` one
     // (alternatives of which one exists).
     void checkDefinedOnce(FunctionDecl* f);
+    // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
+    // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
+    void checkSpecializesTemplate(FunctionDecl* f);
     // A ref-qualified member function called on an object its implicit object parameter does not
     // bind ([over.match.funcs] 4): `f() &&` on an lvalue, a non-const `f() &` on an rvalue, is an
     // error at the call, as in C++. objectTy: the object with its value category (T& or T&&).
@@ -479,6 +482,11 @@
     // int*>::v()`, `S<A, B>::Inner::f`): its partial specializations' tie, as checkSpecializationTie
     // checks a type name. A call's callee reached none: it was taken silently, the first declared.
     void checkQualifierTies(const QualifiedName& name, uint32_t token);
+    // `CallTraits<Owner>::Param` whose alias is `typename ParamHelper<T, ByValue>::Param` with ByValue no constant the
+    // checker could evaluate: which of ParamHelper's classes has the member is not known (convertType's dependent member of
+    // the primary), an error where the name is written, naming the argument (the alias's own walk, in the class template,
+    // has no T; the code generator says the same where it needs such a type).
+    void checkUndecidedMember(NamedType* t, const Lookup& l);
 
     // Converts a type written in the current context.
     const Ty* typeOf(Type* t) { return impl.convertType(t, ctx(), 0); }
@@ -486,6 +494,13 @@
     // Type of a name expression from the declaration it resolved to.
     // The hidden object of `auto [a, b] = e;` (v) as this walk deduced it; null when not known.
     const Ty* hiddenObjectType(VariableDecl* v);
+
+    // A type deduced for v, const when v is constexpr (not a reference), as the declaration's own walk and declaredTypeOf
+    // make it.
+    const Ty* constexprConst(const VariableDecl* v, const Ty* t)
+    {
+      return t && (v->flags & DF_Constexpr) && t->isKnown() && !t->isReference() ? types.qualified(t, true, false) : t;
+    }
 
     // `auto [a, b] = pair;`: the type of the binding named `symbol`, the matching data member (or
     // array element) of the hidden object the declaration names; null when symbol is no binding.
@@ -550,6 +565,7 @@
     std::unordered_set<const Node*> thisRuleNoted; // the bare names required `this.` reported (bareMemberRule)
     // A declaration in kpp code named `This`, the keyword for the class around the code: an error (design.md 23c).
     void checkNotThis(uint32_t symbol, uint32_t token);
+    void checkNotNumberName(uint32_t symbol, uint32_t token, const Decl* member);
     // The name of a scoped enum the scopes around declare with an enumerator spelled symbol, for "write
     // Direction::North"; empty when there is none.
     std::string scopedEnumeratorNamed(uint32_t symbol);
@@ -565,6 +581,12 @@
     // Behavior): the class template's scope links no such base, so the name is looked up as a
     // member of the qualifier's type, through its instantiated bases.
     Lookup memberOfQualifierInstance(NameExpr* e);
+    // `L::operator()` of a lambda's closure type L (`decltype(&T::operator())` with T a lambda's type, Unreal's
+    // TCallableInfo): the call operator, the one member a closure has (impl.closureCall), of the type a member function's
+    // name has, `R(A...) const` (not const for a mutable lambda); a generic lambda's, a template, names no one function.
+    // Until 2026-11-30 the name had no type, so a trait's partial specializations of member function pointers saw none,
+    // silently. Null when the name is no closure's call operator.
+    const Ty* closureCallNamed(NameExpr* e);
 
     // --- member access through the object's type ---
 
@@ -575,6 +597,9 @@
       const std::vector<Entry>* overloads = nullptr;
       std::shared_ptr<std::vector<Entry>> merged; // what overloads points to when built here (a using-declaration's set joined)
       Subst subst;
+      // The class arguments of merged's entries where two instances of one class template bring them (InstanceArgs);
+      // pickOverload takes them as EntrySubsts::build makes them of subst.
+      std::shared_ptr<InstanceArgs> instances;
       Why why = Why::None;
     };
 
@@ -596,8 +621,25 @@
     // `using Vector2::save;` beside the class's own save overloads (l found in a class scope; t the
     // class as the object or `this` has it, cls its scope): both sets as candidates, own first,
     // with the arguments of the base instances the using-declarations reach in baseArgs; null when
-    // l has no such mix.
-    std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs);
+    // l has no such mix. Where two of those instances are of one class template, binding its parameters to other types
+    // (`using Base<i16>::width; using Base<i64>::width;`), each entry's in instances (InstanceArgs), and the
+    // parameters they differ in bound to no type in baseArgs.
+    std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs, InstanceArgs* instances = nullptr);
+
+    // The class instance a using-declaration's qualifier names without any class's arguments (`using Base<i64>::width;`):
+    // null where it names a class that is no template's instance, or depends on a parameter (usingQualifierIn's then).
+    const Ty* instanceQualifierOf(const UsingNameDecl* u);
+
+    // The class a using-declaration `using Q::name;` of a class template names Q as in owner, the instance whose class
+    // declares it: Q under owner's arguments where they decide it (an alias `using Super = Handler<Mode>;`, a template-id
+    // `Handler<Mode>`), an explicit or partial specialization they choose too; null where Q depends on none of them
+    // (a lookup without them finds the same class) or is no known class.
+    const Ty* usingQualifierIn(const UsingNameDecl* u, const Ty* owner);
+    // `using Base<Ts>::size...;` in owner, an instance with Ts bound: the qualifier once per element of the packs it names
+    // (Base<i32> and Base<f64> for Ts = i32, f64), appended to out; false (out as it was) where u is no such expansion or
+    // an element is no known class. (usingQualifierIn read the qualifier with the pack whole, as one class: Base<i32, f64>,
+    // the first instance's arguments, until 2026-12-01.)
+    bool usingPackQualifiersIn(const UsingNameDecl* u, const Ty* owner, std::vector<const Ty*>& out);
 
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
 
@@ -652,7 +694,9 @@
     const Ty* alignValType();
     bool newExtended(const Ty* t);
 
-    FunctionDecl* pickOverload(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const NamePart* namePart = nullptr, Span<Expr*> callArgs = {}, std::vector<FunctionDecl*>* tied = nullptr);
+    // instances (EntrySubsts::build of the set's InstanceArgs): each entry of overloads with its own class arguments,
+    // chooseAmong's candidateSubsts, and there the arguments and the class of the instance whose function was chosen.
+    FunctionDecl* pickOverload(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const NamePart* namePart = nullptr, Span<Expr*> callArgs = {}, std::vector<FunctionDecl*>* tied = nullptr, EntrySubsts* instances = nullptr);
 
     // Argument types of a call; a pack expansion `args...` contributes one type per element.
     // Lvalues present themselves as lvalue references (argumentType).
@@ -687,7 +731,10 @@
     // `f(forward<Args>(args)...)` under an instantiation with an empty Args: no argument at all.
     bool isEmptyExpansion(Expr* a);
 
-    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args);
+    // The types of the arguments args gives, an expansion of a known pack (`a...`) one per element and an empty one none.
+    // from, when given, gets the argument each came from (an expansion for each of its elements), and null for an
+    // expansion whose pack is not known yet, whose elements are not known either.
+    std::vector<const Ty*> argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from = nullptr);
 
     // The argument list of the call being typed and the types this walk gave its expressions, which
     // argTypesOf uses for it instead of the types on the AST nodes: the AST is shared, and another
@@ -742,7 +789,10 @@
     // associated with the argument types declare (Impl::associatedNamespaces) added, and the
     // friend functions their classes define (Impl::hiddenFriendLookup), whose classes' template
     // arguments go into friendArgs.
-    void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token);
+    // instances: where the friends of two instances of one class template are among them, theirs (InstanceArgs), l's set
+    // made for them.
+    void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
+                                        InstanceArgs* instances = nullptr);
 
     // An error of the code being walked: in an instance, said with the instance; in a template's
     // own walk, left to its instances.
@@ -751,6 +801,7 @@
     // Whether d is the only function of its name there (overloads: the entries found with it)
     // and no template.
     bool onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads);
+    bool leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes);
 
     // Whether e, walked (under parentheses and a `&`), names a function template without template
     // arguments, or several functions: with no target type to choose one by, C++ has no expression
@@ -946,10 +997,14 @@
     // no template arguments by its namespaces and classes; else empty (a printed type is not always kpp:
     // `int32`).
     std::string spelledParameterType(ParamDecl* p, const Ty* to);
-    // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`), or empty where it cannot
-    // (a specialization's own arguments, a class template's member, a function type); and the namespaces and
+    // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
+    // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
     // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.
     std::string kppSpelling(const Ty* t, int depth = 0);
+    // Class or enumeration d of an instance with these arguments (as a Ty's, effectiveParams'), as kpp code writes it:
+    // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
+    // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
+    std::string kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth);
     std::optional<std::string> scopePath(Decl* d);
     // An explicit check's error: as reportHere while converting, otherwise in template code too, a
     // template's own walk reporting it at once (the check's types are not dependent: every instance would say
@@ -979,6 +1034,10 @@
     // function that is no template, a global's initializer. A template's own nodes are shared
     // with the walks copying them for its instances (and with probes), which rewrite their own.
     bool ownsNodes() const;
+
+    // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
+    // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
+    Expr* subscriptsThroughOperator(Type* t);
 
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).
@@ -1258,6 +1317,9 @@
 
     const Ty* typeOfBinaryOperator(BinaryExpr* b, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
+    // `o.*p`, `q->*p` of a pointer to a member: the member, an lvalue. A member function's only as a call's callee.
+    const Ty* memberPointerAccess(BinaryExpr* b, const Ty* pointer);
+
     // `forward<Args>(args)...` under an instantiation: the pattern typed once per element with the
     // packs bound to that element, as C++ instantiates an expansion; its type the pack of the
     // results (Args = (int, String&): (int&&, String&)). Null when the pattern names no pack
@@ -1346,9 +1408,16 @@
     void walkParam(ParamDecl* p);
 
     void pushTemplateParams(Span<Decl*> params);
+    // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]
+    // 2, [expr.prim.req.compound] 1.3): t, which the walk resolved, naming something else (a variable template, a function;
+    // a class in a compound requirement) is an error, as clang's "expected concept name". Until 2026-12-01 such a parameter
+    // took every argument and such a requirement was false, silently. parameter: a template parameter's, where a type's
+    // name is a constant parameter of that type (`template <Mode M>`).
+    void reportConstraintNotConcept(const ParsedFile* in, NamedType* t, bool parameter);
 
-    // Scope in which the body of a (possibly out-of-line) member is resolved.
-    Scope* semanticScopeFor(const QualifiedName& name);
+    // Scope in which the body of a (possibly out-of-line) member d, named name, is resolved: an out-of-line member of a
+    // specialisation, full or partial, is in the specialisation's (specializationMembers).
+    Scope* semanticScopeFor(const Decl* d, const QualifiedName& name);
 
     // A probe of a requires-expression under arguments walks the template's own nodes, which other
     // walks share: nothing it finds is cached on them. (An instance's walk has its own copy.)
@@ -1620,7 +1689,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(f);
     if (f->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(f->name);
+      w.scope = w.semanticScopeFor(f, f->name);
     return w.instantiateFunction(f, subst, true);
   }
 
@@ -1666,7 +1735,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     w.scope = lexicalScopeOf(def);
     if (def->name.parts.size() > 1)
-      w.scope = w.semanticScopeFor(def->name);
+      w.scope = w.semanticScopeFor(def, def->name);
     InstanceRecord* record = nullptr;
     w.instantiateFunction(def, own, true, classSubst.empty() ? nullptr : &classSubst, nullptr, &record);
     if (!record || record->state.load(std::memory_order_acquire) != 2 || !record->body)
@@ -1691,7 +1760,7 @@
     {
       ResolveStats scratch;
       if (v->file && v->file->tokens)
-        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v->name);
+        scope = Walker(*this, scratch, *v->file->tokens, v->file->text).semanticScopeFor(v, v->name);
     }
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }

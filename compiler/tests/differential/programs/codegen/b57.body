@@ -25,9 +25,9 @@ int main()
   const char raw[] = R"x(a\nb"c)x";
   printf("%d %s %d %s\n", (int)sizeof(joined), joined, (int)sizeof(raw), raw);
   const wchar_t wide[] = L"widé";
-  const char16_t u16[] = u"é\U0001F600";
-  const char32_t u32[] = U"\U0001F600x";
-  printf("%d %d %d %d %d %d\n", (int)sizeof(wide), (int)wide[3], (int)sizeof(u16), (int)u16[1], (int)sizeof(u32), (int)u32[0]);
+  const char16_t t16[] = u"é\U0001F600";
+  const char32_t t32[] = U"\U0001F600x";
+  printf("%d %d %d %d %d %d\n", (int)sizeof(wide), (int)wide[3], (int)sizeof(t16), (int)t16[1], (int)sizeof(t32), (int)t32[0]);
   printf("%d %d %d\n", (int)'\n', (int)'\x7f', (int)sizeof(u8"é"));
   {
     Cell grid[2][3];

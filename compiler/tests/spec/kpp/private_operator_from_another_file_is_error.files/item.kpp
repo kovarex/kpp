@@ -1,0 +1,9 @@
+// The class private_operator_from_another_file_is_error.kpp compares, and this file's private operator== for it.
+struct Item
+{
+  i32 id = 0;
+};
+
+private bool operator==(const Item& item, i32 id) { return item.id == id; }
+
+bool matchesHere(const Item& item) { return item == 3; }

@@ -1,0 +1,39 @@
+// spec: a class that inherits the constructors of two bases (`using A::A; using B::B;`) runs the one overload resolution chooses among them and builds the base that declares it, the other base and the members from their defaults; a class inheriting those again (`using D::D;`) builds D by it. clang and g++ print the same. Before, the first using-declaration's base was built from the arguments: `D d("x")` ran A(bool) through the pointer's conversion to bool and printed 7 0 for 0 2.5 (a silent wrong answer)
+// found reading the code generator's inherited constructors, for Unreal Engine's TFuture (`using BaseType::TFutureBase;`)
+struct A
+{
+  i32 a = 0;
+  A() = default;
+  A(bool x) : a(x ? 7 : 1) {}
+};
+
+struct B
+{
+  f64 b = 0;
+  B() = default;
+  B(const char* s) : b(2.5) { (void)s; }
+};
+
+struct D : A, B
+{
+  using A::A;
+  using B::B;
+  i32 own = 4;
+};
+
+struct E : D
+{
+  using D::D;
+  i32 more = 3;
+};
+
+i32 main()
+{
+  D d("x");
+  D e(true);
+  E f("y");
+  E g(false);
+  std::println(d.a, " ", d.b, " ", d.own, " | ", e.a, " ", e.b, " ", e.own, " | ", f.a, " ", f.b, " ", f.own, " ", f.more, " | ", g.a, " ", g.b, " ",
+               g.own, " ", g.more);
+  return 0;
+}

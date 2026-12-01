@@ -1,0 +1,174 @@
+// kpp standard library: Any (std::any), one value of any copyable type, or none. Specified in docs/stdlib/any.md. The value
+// lives on the heap, and its type is told by the address of its type's AnyOperations.
+
+// What anyCast throws when the Any holds no value of the type asked for (std::bad_any_cast).
+class BadAnyCast : public BadCast
+{
+public:
+  BadAnyCast() : BadCast(String("bad any_cast")) {}
+};
+
+// What an Any does with a value of a type it holds: copies it, deletes it, names its type.
+struct AnyOperations
+{
+  void* (*copy)(const void* value) = nullptr;
+  void (*destroy)(void* value) = nullptr;
+  TypeInfo (*type)() = nullptr;
+};
+
+// The operations of a T, one table per T, whose address tells an Any's value is a T: a variable's, which no linker folds
+// with another, where an optimized build's link (/OPT:ICF) folds two functions of the same code (an i32's copy and a
+// u32's), so that a function's address does not tell two types apart.
+template<typename T>
+struct AnyValue
+{
+  static void* copy(const void* value) { return new T(*(const T*)value); }
+  static void destroy(void* value) { delete (T*)value; }
+  static TypeInfo type() { return typeid(T); }
+
+  static AnyOperations operations = AnyOperations(&This::copy, &This::destroy, &This::type);
+};
+
+// One value of any copyable type, or none: `Any a = 5;`, `a = String("text");`, `anyCast<i32>(&a)` its value or null,
+// `anyCast<i32>(a)` its value or BadAnyCast.
+class Any
+{
+public:
+  Any() {}
+
+  Any(const Any& other)
+    : value(other.value ? other.operations->copy(other.value) : nullptr), operations(other.value ? other.operations : nullptr)
+  {
+  }
+
+  Any(Any&& other) noexcept : value(other.value), operations(other.operations)
+  {
+    other.value = nullptr;
+    other.operations = nullptr;
+  }
+
+  // (a value of any other copyable type, copied or moved in: std's converting constructor)
+  template<typename T>
+    requires (!isSame<Decay<T>, Any> && isCopyConstructible<Decay<T>>)
+  implicit Any(T&& v)
+  {
+    this.emplace<Decay<T>>(forward<T>(v));
+  }
+
+  ~Any() { this.reset(); }
+
+  Any& operator=(const Any& other)
+  {
+    Any copied(other);
+    this.swap(copied);
+    return this;
+  }
+
+  Any& operator=(Any&& other) noexcept
+  {
+    Any moved(move(other));
+    this.swap(moved);
+    return this;
+  }
+
+  template<typename T>
+    requires (!isSame<Decay<T>, Any> && isCopyConstructible<Decay<T>>)
+  Any& operator=(T&& v)
+  {
+    Any made(forward<T>(v));
+    this.swap(made);
+    return this;
+  }
+
+  // A value of T made from args, in place of the one held (which goes first: none is held when the making throws).
+  template<typename T, typename... Args>
+    requires isCopyConstructible<Decay<T>>
+  Decay<T>& emplace(Args&&... args)
+  {
+    this.reset();
+    Decay<T>* made = new Decay<T>(forward<Args>(args)...);
+    this.value = made;
+    this.operations = &AnyValue<Decay<T>>::operations;
+    return *made;
+  }
+
+  void reset() noexcept
+  {
+    if (this.value)
+      this.operations->destroy(this.value);
+    this.value = nullptr;
+    this.operations = nullptr;
+  }
+
+  bool has_value() const noexcept { return this.value != nullptr; }
+  bool hasValue() const noexcept { return this.value != nullptr; }
+  // The held value's type, `typeid(void)` with none.
+  TypeInfo type() const noexcept { return this.value ? this.operations->type() : typeid(void); }
+
+  void swap(Any& other) noexcept
+  {
+    std::swap(this.value, other.value);
+    std::swap(this.operations, other.operations);
+  }
+
+  // The held value as a T, null when there is none or it is of another type (anyCast's pointer form).
+  template<typename T>
+  const T* holding() const noexcept { return this.operations == &AnyValue<T>::operations ? (const T*)this.value : nullptr; }
+
+private:
+  void* value = nullptr;
+  AnyOperations* operations = nullptr;
+};
+
+// A pointer to a's value when it is a T, else null; null for a null a (std::any_cast of a pointer). T's const is the
+// pointer's: `anyCast<const i32>(&a)` is the i32 held.
+template<typename T>
+const T* anyCast(const Any* a) noexcept
+{
+  return a ? a->holding<RemoveCv<T>>() : nullptr;
+}
+
+template<typename T>
+T* anyCast(Any* a) noexcept
+{
+  return a ? const_cast<T*>(a->holding<RemoveCv<T>>()) : nullptr;
+}
+
+// a's value as a T: a copy, or a reference to it when T is one; BadAnyCast when a holds no value of T without its
+// reference and const.
+template<typename T>
+T anyCast(const Any& a)
+{
+  const RemoveCvRef<T>* held = a.holding<RemoveCvRef<T>>();
+  if (!held)
+    throw BadAnyCast();
+  return static_cast<T>(*held);
+}
+
+template<typename T>
+T anyCast(Any& a)
+{
+  RemoveCvRef<T>* held = const_cast<RemoveCvRef<T>*>(a.holding<RemoveCvRef<T>>());
+  if (!held)
+    throw BadAnyCast();
+  return static_cast<T>(*held);
+}
+
+// (the value moved out when T is no reference)
+template<typename T>
+T anyCast(Any&& a)
+{
+  RemoveCvRef<T>* held = const_cast<RemoveCvRef<T>*>(a.holding<RemoveCvRef<T>>());
+  if (!held)
+    throw BadAnyCast();
+  return static_cast<T>(move(*held));
+}
+
+// An Any holding a T made from args (std::make_any).
+template<typename T, typename... Args>
+Any makeAny(Args&&... args)
+{
+  Any a;
+  a.emplace<T>(forward<Args>(args)...);
+  return a;
+}

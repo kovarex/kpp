@@ -37,15 +37,29 @@
   std::set<std::string> typedefNames(const std::string& text);
 
 
+  // The names the preprocessed headers declare as functions or enumerators, which an object-like
+  // macro may alias (`#define res_ninit __res_ninit`); the functions alone also in *functions.
+  std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions = nullptr);
+
+
+  // The names the headers declare and then make a macro of another declared name of the same kind,
+  // a type's or a function's (tlhelp32.h under UNICODE: `#define PROCESSENTRY32 PROCESSENTRY32W`
+  // after its ANSI PROCESSENTRY32), mean what C reads after the macro: each is renamed in the
+  // preprocessed text, where it is the declaration before the macro, to NAME__before_its_macro (a
+  // function keeping its symbol, symbolPrefix and NAME, the target's C symbol: macOS's `_`), and the
+  // macro's meaning takes the name. Returns the typedefs that give each type's name its macro's type;
+  // a function's name, in renamedFunctions, is macroConstants' constant of its macro's function.
+  std::string renameNamesBeforeTheirMacros(std::string& text, const std::string& defines, const std::string& symbolPrefix,
+                                           std::set<std::string>& renamedFunctions);
+
+
   // Turns `#define NAME body` lines (clang -dM output) into kpp constant declarations where the
   // body looks like a constant: numbers, string literals, operators, parentheses and names (other
   // macros', type words, and the typedefs of the headers: `(u_long)0x00000000`). A body that calls
-  // function-like macros is taken as clang expanded it (expansions).
-  // The names the preprocessed headers declare as functions or enumerators, which an object-like
-  // macro may alias (`#define res_ninit __res_ninit`).
-  std::set<std::string> valueNames(const std::string& text);
+  // function-like macros is taken as clang expanded it (expansions). A name of renamedFunctions is a
+  // constant of its macro's function, an internal one (`__setusermatherr`) too.
   std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                             const std::set<std::string>& values);
+                             const std::set<std::string>& values, const std::set<std::string>& renamedFunctions);
 
 
   // Lexes one large text on several threads: the C import, 10 MB of preprocessed headers (the

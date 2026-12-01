@@ -1,0 +1,85 @@
+// spec: a class template's code may call the protected constructor of a base its arguments choose, as C++ lets a derived class: a base named through its argument (`class Derived : public P::Extras`, by its defaulted default constructor and by a constructor's initializer `P::Extras(n * 2)`) and one an alias template chooses by a trait (`class Atomic final : public BaseOf<T>` with `template<typename T, bool Integral = std::isIntegral<T>> using BaseOf = Choose<T, Integral>::Type`, a partial specialization's); clang prints the same
+// found: Unreal Engine's Core, whose multicast delegates derive from their policy's base and atomics from an alias template's: 90 of its code-generation errors were "TMulticastDelegateBase::TMulticastDelegateBase is protected, named in TMulticastDelegateRegistration" and the like, the access check not seeing such a base
+template<typename T>
+class Base
+{
+public:
+  i32 value() const { return this.v; }
+
+protected:
+  Base() : v(7) {}
+  Base(i32 n) : v(n) {}
+
+private:
+  i32 v = 0;
+};
+
+struct Policy
+{
+  using Extras = Base<Policy>;
+};
+
+template<typename P>
+class Derived : public P::Extras
+{
+public:
+  Derived() = default;
+};
+
+template<typename P>
+class Counted : public P::Extras
+{
+public:
+  Counted(i32 n) : P::Extras(n * 2) {}
+};
+
+template<typename T>
+class Holder
+{
+public:
+  T get() const { return this.held; }
+
+protected:
+  Holder(T held) : held(held) {}
+
+private:
+  T held;
+};
+
+template<typename T>
+class Plain
+{
+public:
+  T get() const { return T(); }
+};
+
+template<typename T, bool Integral>
+struct Choose
+{
+  using Type = Plain<T>;
+};
+
+template<typename T>
+struct Choose<T, true>
+{
+  using Type = Holder<T>;
+};
+
+template<typename T, bool Integral = std::isIntegral<T>>
+using BaseOf = Choose<T, Integral>::Type;
+
+template<typename T>
+class Atomic final : public BaseOf<T>
+{
+public:
+  Atomic(T v) : BaseOf<T>(v + 1) {}
+};
+
+int main()
+{
+  Derived<Policy> d;
+  Counted<Policy> c(21);
+  Atomic<i64> a(41);
+  std::println(d.value(), " ", c.value(), " ", a.get());
+  return 0;
+}

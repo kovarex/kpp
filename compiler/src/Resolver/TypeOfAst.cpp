@@ -65,16 +65,18 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   for (const Ty* a : args)
     if (!a || !a->isKnown() || types.isDependent(a))
       return primary;
-  Lookup l;
-  if (!lookupInScope(lexicalScopeOf(primary), primary->name.last().symbol, l, 0) || !l.overloads)
-    return primary;
+  // Its specializations: the declarations of its name where it is, in a file with private names beyond them too
+  // (forEachDeclarationAt; until 2026-12-01 the private names' alone there, none, and `width<f64>` was the template's 4
+  // where `template<> constexpr i32 width<f64> = 8;` gives 8, silently).
+  std::vector<Decl*> beside;
+  forEachDeclarationAt(lexicalScopeOf(primary), primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
   struct Match { VariableDecl* v; Subst s; std::vector<const Ty*> patterns; };
   std::vector<Match> matches;
-  for (const Entry& e : *l.overloads)
+  for (Decl* d : beside)
   {
-    if (!e.decl || e.decl == primary || e.decl->kind != NodeKind::VariableDecl)
+    if (!d || d == primary || d->kind != NodeKind::VariableDecl)
       continue;
-    auto* v = static_cast<VariableDecl*>(e.decl);
+    auto* v = static_cast<VariableDecl*>(d);
     if (v->name.empty() || !v->name.last().hasTemplateArgs)
       continue;
     Span<Node*> written = v->name.last().templateArgs;
@@ -364,8 +366,39 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
   if (part.templateArgs.size() != 1 || !isTypeNode(part.templateArgs[0]))
     return types.unknown();
   const Ty* t = convertType(static_cast<Type*>(part.templateArgs[0]), ctx, depth + 1);
-  if (!t || !t->isKnown() || types.isDependent(t))
-    return t; // settled when the instantiation substitutes the argument
+  if (!t || !t->isKnown())
+    return t;
+  // Of a dependent type, the trait applied once the type is known: substitute applies it (a pack's elements each), and a
+  // deduction reads nothing through it, as through C++'s `typename std::remove_reference<T>::type` ([temp.deduct.type] 5.1).
+  // Until 2026-11-30 the type itself, so a function template's parameter `std::RemoveReference<U>* hint`, typed under the
+  // deduced arguments by substitution, was a `U*`: given an i32 lvalue, U is i32& and the parameter no pointer to i32, the
+  // template no candidate, and `f(n, &n)` beside an `f(f64, const void*)` took that one, silently (501 for clang's 6), and
+  // the parameter deduced U on its own (spec templates/type_trait_of_a_deduced_parameter).
+  auto of = [&](const Ty* x) -> const Ty*
+  {
+    if (!x || !x->isKnown())
+      return x;
+    if (types.isDependent(x))
+      return types.dependentTrait(x, part.symbol);
+    const Ty* r = applyTypeTrait(part.symbol, x, ctx, depth);
+    return r ? r : types.unknown();
+  };
+  // Of a pack (`std::Decay<VarTypes>...` with VarTypes bound): the trait of each element. (Until 2026-11-30 the pack as it
+  // was: Unreal's TDelegate::CreateStatic, `TIdentity_T<R (*)(ParamTypes..., std::Decay<VarTypes>...)> InFunc` given an
+  // FString lvalue for `VarTypes&&... Vars`, wanted a function taking an FString&.)
+  if (t->kind == TyKind::Pack)
+  {
+    std::vector<const Ty*> elements;
+    for (const Ty* e : t->args)
+      elements.push_back(of(e));
+    return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
+  return of(t);
+}
+
+auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth) -> const Ty*
+{
+  std::string_view name = symbols.name(symbol);
   if (name == "RemoveConst" || name == "RemoveCv")
     return types.unqualified(t);
   if (name == "RemoveReference")
@@ -514,7 +547,7 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   std::optional<bool> answer = traitValueUncached(name, a);
   if (evaluation.tripped())
     return std::nullopt; // (an answer an evaluation past a bound decided is none)
-  if (answer)
+  if (answer && !evaluation.cutFromOutside())
   {
     std::unique_lock lock(shard.mutex);
     if (!collected.uses.empty())
@@ -565,7 +598,9 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   {
     // `isInstanceOf<T, Template>` (kovarex 2026-11-19, a serialiser's one `if constexpr` chain over containers): T,
     // through const and a reference, is an instance of the class template, an instance of one of its partial or explicit
-    // specializations counting as the primary's (as deduction of a template template parameter takes it).
+    // specializations counting as the primary's (as deduction of a template template parameter takes it). The primary
+    // is found where the specialization is, in a file with private names beyond them too (lookupAt; until 2026-12-01
+    // not there, and an explicit specialization's instance was no instance of its template, silently).
     if (a.size() != 2 || !a[0] || !a[1])
       return std::nullopt;
     const Ty* given = a[1];
@@ -580,7 +615,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     if ((of->flags & DF_Specialization) && !static_cast<ClassDecl*>(of)->name.empty())
     {
       Lookup l;
-      if (lookupInScope(lexicalScopeOf(of), static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
+      if (lookupAt(lexicalScopeOf(of), static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
         if (Decl* primary = primaryOf(*l.overloads))
           of = primary;
     }
@@ -590,7 +625,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     {
       Lookup l;
       if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty() &&
-          lookupInScope(lexicalScopeOf(d), static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
+          lookupAt(lexicalScopeOf(d), static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
         return l.scope->owner;
       return d;
     };
@@ -620,9 +655,9 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       if (m->kind != NodeKind::UsingNameDecl)
         continue;
       // `using Vector2::Vector2;`: the base's constructors, but its copy and move ones, are
-      // the class's too, under the base's arguments.
+      // the class's too, under the base's arguments (`using BaseType::TFutureBase;` through an alias too).
       const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
-      if (q.parts.size() < 2 || q.parts[q.parts.size() - 1].symbol != q.parts[q.parts.size() - 2].symbol)
+      if (!inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
         continue;
       QualifiedName baseName = q;
       baseName.parts.count -= 1;
@@ -818,7 +853,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       for (Decl* m : membersRead(static_cast<ClassDecl*>(def)))
         declaresDeleted = declaresDeleted || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && (m->flags & DF_Delete));
       if (ctors.empty() && !(declaresDeleted && memberwiseBesideConstructors(static_cast<ClassDecl*>(def))))
-        return destructibleOutside(static_cast<ClassDecl*>(def)) &&
+        return destructibleOutside(static_cast<ClassDecl*>(def), t) &&
                (aggregateTakes(t, static_cast<ClassDecl*>(def), args) || memberwiseByType(t, static_cast<ClassDecl*>(def), args, nullptr)); // (design.md 32)
       bool ambiguous = false;
       FunctionDecl* taken = nullptr;
@@ -845,7 +880,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         if (FunctionDecl* d = chooseAmong(deleted, args, s.pairs.empty() ? nullptr : &s, nullptr, deletedAmbiguous, nullptr, nullptr, &deletedTied);
             (d || deletedAmbiguous) && !memberwiseOutranks(t, static_cast<ClassDecl*>(def), args, d, deletedTied, s))
           return false;
-      return destructibleOutside(static_cast<ClassDecl*>(def)) &&
+      return destructibleOutside(static_cast<ClassDecl*>(def), t) &&
              (memberwiseTakes(t, static_cast<ClassDecl*>(def), args) || memberwiseByType(t, static_cast<ClassDecl*>(def), args, nullptr)); // (design.md 32)
     }
     if (args.empty())
@@ -959,6 +994,29 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
   if (name == "isTriviallyCopyConstructible") return one() ? endsTrivially(constructibleFromSelf(one(), false, TraitForm::Trivially)) : std::nullopt;
   if (name == "isTriviallyCopyAssignable") return one() ? assignableFromSelf(one(), false, TraitForm::Trivially) : std::nullopt;
   if (name == "isTriviallyDefaultConstructible") return one() ? endsTrivially(triviallyDefaultConstructible(one())) : std::nullopt;
+  // std::is_trivial_v ([class.prop] 2): trivially copyable, with a trivial default constructor. kpp keeps a class's implicit
+  // one beside its other constructors (design.md 29), so a class with only others is trivial, where C++ has it not; a
+  // reference member deletes it, so a class of one is not (C++20's eligible constructors, where clang's __is_trivial has
+  // it trivial). A reference and void are none.
+  if (name == "isTrivial")
+  {
+    if (!one() || one()->isReference())
+      return one() ? std::optional<bool>(false) : std::nullopt;
+    std::optional<bool> copyable = triviallyCopyable(one());
+    if (!copyable || !*copyable)
+      return copyable;
+    return triviallyDefaultConstructible(one());
+  }
+  if (name == "isStandardLayout") return one() ? standardLayout(one()) : std::nullopt;
+  // std::is_pod_v (deprecated in C++20 but there, [depr.meta.types]): trivial and standard layout. Unreal's TIsPODType asks
+  // it as `__is_pod(T)`, which the converter writes as std::isPod.
+  if (name == "isPod")
+  {
+    std::optional<bool> trivial = one() ? traitValue("isTrivial", {one()}) : std::nullopt;
+    if (!trivial || !*trivial)
+      return trivial;
+    return standardLayout(one());
+  }
   if (name == "isSame") return a.size() == 2 && a[0] == a[1];
   if (name == "isBaseOf") return a.size() == 2 && derivesFrom(a[1], a[0]);
   if (name == "isConvertible")
@@ -1105,7 +1163,8 @@ auto GlobalScope::Impl::isBoolTraitName(uint32_t symbol) -> bool
          n == "isTriviallyMoveConstructible" || n == "isMoveAssignable" || n == "isCopyAssignable" || n == "isNothrowMoveAssignable" ||
          n == "isTriviallyMoveAssignable" || n == "isMemberPointer" || n == "isMemberFunctionPointer" || n == "isMemberObjectPointer" ||
          n == "isInvocable" || n == "isInvocableR" || n == "isLvalueReference" || n == "isRvalueReference" || n == "isVolatile" ||
-         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate";
+         n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate" ||
+         n == "isTrivial" || n == "isStandardLayout" || n == "isPod";
 }
 
 auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
@@ -1412,6 +1471,23 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of, const Ty*
   return s;
 }
 
+auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> FunctionDecl*
+{
+  of = of ? types.unqualified(types.stripRef(of)) : nullptr;
+  Subst args = of && of->kind == TyKind::Class && !of->args.empty() ? substFor(of) : Subst{};
+  for (Decl* m : membersRead(def))
+  {
+    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Destructor))
+      continue;
+    auto* f = static_cast<FunctionDecl*>(m);
+    if (f->requiresClause && !args.pairs.empty())
+      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
+        continue;
+    return f;
+  }
+  return nullptr;
+}
+
 auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int depth) -> std::optional<bool>
 {
   derived = types.unqualified(types.stripRef(derived));
@@ -1538,7 +1614,7 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
     std::optional<bool> isAbstract = abstractClass(u, {});
     if (!isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (!destructibleOutside(def))
+    if (!destructibleOutside(def, u))
       return false;
   }
   SpecialMembers s = specialMembersOf(def, u);
@@ -1735,11 +1811,10 @@ auto GlobalScope::Impl::aggregateTakes(const Ty* t, ClassDecl* def, const std::v
   return true;
 }
 
-auto GlobalScope::Impl::destructibleOutside(ClassDecl* def) -> bool
+auto GlobalScope::Impl::destructibleOutside(ClassDecl* def, const Ty* of) -> bool
 {
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
-      return !(m->flags & DF_Delete) && m->access != Access::Private && m->access != Access::Protected;
+  if (FunctionDecl* d = eligibleDestructor(def, of))
+    return !(d->flags & DF_Delete) && d->access != Access::Private && d->access != Access::Protected;
   return true;
 }
 
@@ -1880,10 +1955,8 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
   ClassDecl* def = classDefinition(s.cls);
   if (!def)
     return std::nullopt;
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) &&
-        ((m->flags & DF_Delete) || !(m->flags & DF_Default) || (m->flags & (DF_Virtual | DF_Override))))
-      return false;
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((d->flags & DF_Delete) || !(d->flags & DF_Default) || (d->flags & (DF_Virtual | DF_Override))))
+    return false;
   if (hasVirtualDestructor(s.cls))
     return false; // (a polymorphic class's, virtual by kpp's rule: design.md 23b)
   if (std::optional<bool> boxed = boxesAnyAlternative(s.cls, def); !boxed || *boxed)
@@ -1944,12 +2017,11 @@ auto GlobalScope::Impl::destructorMayThrowUncached(const Ty* t) -> std::optional
   if (!def)
     return std::nullopt;
   Subst subst = substFor(t);
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (m->flags & DF_Noexcept))
-    {
-      std::optional<bool> declared = isNoexcept(static_cast<FunctionDecl*>(m), subst.pairs.empty() ? nullptr : &subst);
-      return declared ? std::optional<bool>(!*declared) : std::nullopt;
-    }
+  if (FunctionDecl* d = eligibleDestructor(def, t); d && (d->flags & DF_Noexcept))
+  {
+    std::optional<bool> declared = isNoexcept(d, subst.pairs.empty() ? nullptr : &subst);
+    return declared ? std::optional<bool>(!*declared) : std::nullopt;
+  }
   return destructorPartsMayThrow(t);
 }
 
@@ -2075,9 +2147,8 @@ auto GlobalScope::Impl::triviallyCopyable(const Ty* t) -> std::optional<bool>
     return std::nullopt;
   // Its own members decide, whoever may call them: a private copy constructor, `C(C&)` and
   // `operator=(C&)` copy as a public one does; a deleted destructor is none of its own.
-  for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (!(m->flags & (DF_Default | DF_Delete)) || (m->flags & (DF_Virtual | DF_Override))))
-      return false;
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && (!(d->flags & (DF_Default | DF_Delete)) || (d->flags & (DF_Virtual | DF_Override))))
+    return false;
   SpecialMembers own = specialMembersOf(def, s.cls);
   for (FunctionDecl* f : {own.copyCtor, own.copyCtorNonConst, own.moveCtor, own.copyAssign, own.copyAssignNonConst, own.moveAssign})
     if (f && !(f->flags & (DF_Default | DF_Delete)))
@@ -2151,7 +2222,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
   {
     if (std::optional<bool> isAbstract = abstractClass(u, {}); !isAbstract || *isAbstract)
       return isAbstract ? std::optional<bool>(false) : std::nullopt;
-    if (!destructibleOutside(def))
+    if (!destructibleOutside(def, u))
       return false;
   }
   // A default constructor the class declares decides; with none (other constructors or not), the implicit one,
@@ -2263,6 +2334,150 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
     if (!r || !*r)
       return r;
   }
+  return true;
+}
+
+auto GlobalScope::Impl::standardLayout(const Ty* t, int depth) -> std::optional<bool>
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (t->isReference())
+    return false;
+  TrivialSubject s = trivialSubject(t); // (through arrays and cv-qualifiers)
+  if (!s.cls)
+    return s.answer; // a scalar, a pointer, an enumeration, a closure without captures; void and a function are none
+  ClassDecl* def = classDefinition(s.cls);
+  if (!def)
+    return std::nullopt;
+  // The data members class c declares itself, each with its access: an anonymous union or struct is one, of its type
+  // (a typed union's tag and the anonymous union of its alternatives are its own).
+  struct Member
+  {
+    Decl* decl;
+    const Ty* type;
+    Access access;
+  };
+  auto dataOf = [&](const Ty* cls, ClassDecl* c, std::vector<Member>& out)
+  {
+    Subst sub = substFor(cls);
+    for (Decl* m : membersRead(c))
+    {
+      const Ty* mt = nullptr;
+      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+        mt = declaredTypeOf(m, sub.pairs.empty() ? nullptr : &sub, 0);
+      else if (ClassDecl* anonymous = m->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(m) : nullptr;
+               anonymous && anonymous->name.empty() && anonymous->isDefinition)
+        mt = types.classType(m, cls->args); // (under the enclosing instance's arguments, as the layout has it)
+      else
+        continue;
+      if (!mt || !mt->isKnown() || types.isDependent(mt))
+        return false;
+      Access access = m->access != Access::Default ? m->access : c->keyword == Kw::class_ ? Access::Private : Access::Public;
+      out.push_back({m, mt, access});
+    }
+    return true;
+  };
+  // Every base subobject of cls, the bases' bases too (no base is virtual in kpp).
+  auto basesOf = [&](const Ty* cls, ClassDecl* c, std::vector<const Ty*>& out)
+  {
+    std::vector<const Ty*> pending;
+    if (!directBases(cls, c, pending))
+      return false;
+    while (!pending.empty())
+    {
+      const Ty* b = types.unqualified(pending.back());
+      pending.pop_back();
+      ClassDecl* bd = classDefinition(b);
+      if (!bd || out.size() > 4096 || !directBases(b, bd, pending))
+        return false;
+      out.push_back(b);
+    }
+    return true;
+  };
+  // The data members of cls or of the one of its bases that declares them (3.6 holds for a standard-layout class).
+  auto heldData = [&](const Ty* cls, std::vector<Member>& out)
+  {
+    ClassDecl* c = classDefinition(cls);
+    std::vector<const Ty*> bases;
+    if (!c || !dataOf(cls, c, out) || !basesOf(cls, c, bases))
+      return false;
+    for (const Ty* b : bases)
+      if (out.empty() && !dataOf(b, classDefinition(b), out))
+        return false;
+    return true;
+  };
+  for (const ClassDecl::Base& b : def->bases)
+    if (b.isVirtual)
+      return false;
+  std::optional<bool> polymorphic = polymorphicClass(s.cls);
+  if (!polymorphic || *polymorphic)
+    return polymorphic ? std::optional<bool>(false) : std::nullopt;
+  // Its own data members: no reference, each of a standard-layout type, all under one access.
+  std::vector<Member> own;
+  if (!dataOf(s.cls, def, own))
+    return std::nullopt;
+  for (const Member& m : own)
+  {
+    if (m.type->isReference() || m.access != own[0].access)
+      return false;
+    if (std::optional<bool> r = standardLayout(m.type, depth + 1); !r || !*r)
+      return r;
+  }
+  // Its bases: standard-layout classes, no two subobjects of one class, and the data members in one class of them all.
+  std::vector<const Ty*> direct;
+  std::vector<const Ty*> bases;
+  if (!directBases(s.cls, def, direct) || !basesOf(s.cls, def, bases))
+    return std::nullopt;
+  for (const Ty* b : direct)
+    if (std::optional<bool> r = standardLayout(b, depth + 1); !r || !*r)
+      return r;
+  size_t holders = own.empty() ? 0 : 1;
+  for (size_t i = 0; i < bases.size(); ++i)
+  {
+    if (std::find(bases.begin() + i + 1, bases.end(), bases[i]) != bases.end())
+      return false;
+    std::vector<Member> data;
+    if (!dataOf(bases[i], classDefinition(bases[i]), data))
+      return std::nullopt;
+    holders += data.empty() ? 0 : 1;
+  }
+  if (holders > 1)
+    return false;
+  // No base of a type in M(S): the type of its first data member, through arrays, then that type's first member's
+  // type and so on (each member's type of a union, a member of no size, an empty one [[no_unique_address]] makes, too).
+  auto inM = [&](const std::vector<Member>& members, size_t i, ClassDecl* of)
+  {
+    const Member& m = members[i];
+    return i == 0 || of->keyword == Kw::union_ || ((m.decl->attributes & ATTR_NoUniqueAddress) && classDeclaredEmpty(m.type, 0));
+  };
+  std::vector<const Ty*> firsts;
+  std::vector<const Ty*> pending;
+  std::vector<Member> held;
+  if (!heldData(s.cls, held))
+    return std::nullopt;
+  for (size_t i = 0; i < held.size(); ++i)
+    if (inM(held, i, def))
+      pending.push_back(held[i].type);
+  while (!pending.empty())
+  {
+    const Ty* x = types.unqualified(pending.back());
+    pending.pop_back();
+    while (x->kind == TyKind::Array && x->inner)
+      x = types.unqualified(x->inner);
+    if (x->kind != TyKind::Class || std::find(firsts.begin(), firsts.end(), x) != firsts.end())
+      continue;
+    firsts.push_back(x);
+    ClassDecl* xd = classDefinition(x);
+    std::vector<Member> members;
+    if (!xd || firsts.size() > 4096 || !heldData(x, members))
+      return std::nullopt;
+    for (size_t i = 0; i < members.size(); ++i)
+      if (inM(members, i, xd))
+        pending.push_back(members[i].type);
+  }
+  for (const Ty* b : bases)
+    if (std::find(firsts.begin(), firsts.end(), b) != firsts.end())
+      return false;
   return true;
 }
 
@@ -2492,8 +2707,18 @@ auto GlobalScope::Impl::initializerNothrow(Expr* e, const Ty* part) -> std::opti
 
 auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std::optional<bool>
 {
+  if (part->kind == TyKind::Array)
+  {
+    // An array of classes from a list (`Quiet values[2] = { Quiet { 1.5 }, Quiet { 2.5 } }`): element by element.
+    if (e->kind != NodeKind::BraceInitExpr || !static_cast<BraceInitExpr*>(e)->designators.empty())
+      return std::nullopt;
+    Span<Expr*> list = static_cast<BraceInitExpr*>(e)->args;
+    size_t next = 0;
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than elements: not decided here)
+  }
   if (part->kind != TyKind::Class)
-    return std::nullopt; // (an array of classes from a list: not decided here)
+    return std::nullopt;
   ClassDecl* def = classDefinition(part);
   if (!def)
     return std::nullopt;
@@ -2559,30 +2784,11 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
     anyConstructor = anyConstructor || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor));
   if (!anyConstructor && braced)
   {
-    // An aggregate: the list's elements initialize the members in order, the rest by their default
-    // member initializers or their default construction.
-    std::vector<const Ty*> bases;
-    if (!directBases(part, def, bases) || !bases.empty() || def->keyword == Kw::union_)
-      return std::nullopt;
-    Subst s = substFor(part);
-    std::optional<bool> answer = true;
+    // An aggregate: the list's elements initialize the members in order, a member whose braces are elided taking as
+    // many as its own elements, the rest by their default member initializers or their default construction.
     size_t next = 0;
-    for (Decl* m : membersRead(def))
-    {
-      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
-        continue;
-      auto* v = static_cast<VariableDecl*>(m);
-      const Ty* mt = declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
-      std::optional<bool> r = next < list.size() ? initializerNothrow(list[next], mt)
-                              : v->init        ? initializerNothrow(v->init, mt)
-                                               : traitValue("nothrowDefaultConstruction", {mt});
-      ++next;
-      if (r && !*r)
-        return false;
-      if (!r)
-        answer = std::nullopt;
-    }
-    return next >= list.size() ? answer : std::nullopt;
+    std::optional<bool> answer = aggregateInitializerNothrow(part, list, next, 0);
+    return !answer || !*answer || next >= list.size() ? answer : std::nullopt; // (more values than members: not decided here)
   }
   if (unknownArgument)
     return std::nullopt;
@@ -2635,6 +2841,77 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part) -> std:
   return list.size() <= f->params.size() ? answer : std::nullopt;
 }
 
+auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth) -> std::optional<bool>
+{
+  part = part ? types.unqualified(types.stripRef(part)) : nullptr;
+  if (!part || !part->isKnown() || types.isDependent(part) || depth > maxNestedLevels ||
+      (depth == 0 && std::any_of(list.begin(), list.end(), [](Expr* v) { return constIsExpansion(v); }))) // (`{args...}`: not decided here)
+    return std::nullopt;
+  // An element: from the next value, or, its braces elided, from the values its own elements take, as the interpreter's
+  // constElided counts them (until 2026-11-30 each member took one value: `std::Array<u32, 3> values = { 1u, 2u, 3u }`
+  // left two over, isNothrowDefaultConstructible of its class undecided, and Vector::resize's `if constexpr` on it did
+  // not compile, kovarex's report). With no value left, by its default member initializer, else as it is default
+  // constructed (copy-initialized from an empty list, [dcl.init.aggr] 5).
+  auto element = [&](const Ty* et, Expr* defaultInitializer) -> std::optional<bool> {
+    if (!et)
+      return std::nullopt;
+    if (next >= list.size())
+      return defaultInitializer ? initializerNothrow(defaultInitializer, et) : traitValue("nothrowDefaultConstruction", {et});
+    Expr* value = list[next];
+    if (!et->isReference() && bracesElided(et, value, value ? value->ty : nullptr, depth))
+      return aggregateInitializerNothrow(et, list, next, depth + 1);
+    ++next;
+    return initializerNothrow(value, et);
+  };
+  std::optional<bool> answer = true;
+  if (part->kind == TyKind::Array)
+  {
+    if (part->count == 0)
+      return std::nullopt; // (of unknown bound: not decided here)
+    for (uint32_t i = 0; i < part->count; ++i)
+    {
+      // The elements no value reaches are all alike: one answer for them.
+      bool rest = next >= list.size();
+      std::optional<bool> r = rest ? traitValue("nothrowDefaultConstruction", {part->inner}) : element(part->inner, nullptr);
+      if (r && !*r)
+        return false; // (one element that may throw decides it, whatever the others)
+      if (!r)
+        answer = std::nullopt;
+      if (rest)
+        break;
+    }
+    return answer;
+  }
+  ClassDecl* def = classDefinition(part);
+  std::vector<const Ty*> bases;
+  if (!def || def->keyword == Kw::union_ || def->isTypedUnion || !directBases(part, def, bases) || !bases.empty())
+    return std::nullopt; // (a base, a union: not decided here)
+  Subst s = substFor(part);
+  const Subst* sp = s.pairs.empty() ? nullptr : &s;
+  for (Decl* m : membersRead(def))
+  {
+    // An anonymous struct or union member is an element of its own (constLayoutOf): one a value reaches is not decided
+    // here; with none left it is left out, as the default construction leaves it (nothrowDefaultConstructionUncached).
+    if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+    {
+      if (next < list.size())
+        return std::nullopt;
+      continue;
+    }
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+      continue;
+    auto* v = static_cast<VariableDecl*>(m);
+    if (v->bitfield && v->name.empty())
+      continue; // an unnamed bit field: no element ([dcl.init.aggr] 3.1)
+    std::optional<bool> r = element(declaredTypeOf(m, sp, 0), v->init);
+    if (r && !*r)
+      return false; // (one element that may throw decides it, whatever the others)
+    if (!r)
+      answer = std::nullopt;
+  }
+  return answer;
+}
+
 auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result) -> std::optional<bool>
 {
   for (const Ty* a : args)
@@ -2645,13 +2922,15 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
   const Ty* c = types.unqualified(types.stripRef(f));
   if (c->kind == TyKind::Pointer && c->inner && c->inner->kind == TyKind::Function)
     c = c->inner;
-  // Whether params take the arguments from the first-th on.
-  auto accepts = [&](Span<const Ty*> params, bool variadic, size_t first = 0) -> std::optional<bool>
+  // Whether params take the arguments from the first-th on: as many as they are, or no fewer than required, where the
+  // last ones have default arguments (a lambda's: until 2026-11-30 isInvocable<decltype([](i32 x, i32 by = 10) {...}),
+  // i32> was false, where C++ has it true; spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
+  auto accepts = [&](Span<const Ty*> params, bool variadic, size_t first = 0, size_t required = SIZE_MAX) -> std::optional<bool>
   {
     size_t given = args.size() - first;
-    if (given < params.size() || (!variadic && given > params.size()))
+    if (given < std::min(required, size_t(params.size())) || (!variadic && given > params.size()))
       return false;
-    for (size_t i = 0; i < params.size(); ++i)
+    for (size_t i = 0; i < params.size() && i < given; ++i)
     {
       if (!params[i] || !params[i]->isKnown() || types.isDependent(params[i]))
         return std::nullopt;
@@ -2675,7 +2954,10 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     {
       if (result)
         *result = c->inner;
-      return accepts(c->args, false);
+      size_t required = 0;
+      for (Decl* p : l->params)
+        required += !static_cast<ParamDecl*>(p)->defaultValue;
+      return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
     }
     // A generic lambda: its `auto` parameters deduce from the arguments; its result needs the
     // body typed for them, which is left to the call.
@@ -2797,6 +3079,24 @@ auto GlobalScope::Impl::declaredMemberType(const MemberExpr* m, const Ty* t, Typ
     return types.qualified(types.unqualified(x), x->isConst && !(m->objectQualifiers & 1), x->isVolatile && !(m->objectQualifiers & 2));
   };
   return without(without, t);
+}
+
+auto GlobalScope::Impl::decltypeOfExpression(const Expr* e, const Ty* t, TypeTable& types) -> const Ty*
+{
+  if (namesTupleBinding(e) && t)
+    return types.stripRef(t); // `decltype(auto) x = a;` of a tuple-like binding a: what get gives, no reference
+  if (e && t && e->kind == NodeKind::MemberExpr)
+    return declaredMemberType(static_cast<const MemberExpr*>(e), t, types); // `decltype(auto) r = c.key;` of a const c: the member's type
+  if (t && t->kind == TyKind::Pointer)
+    if (const Ty* array = stringLiteralArray(e, t, types))
+      return types.lref(array); // `decltype(auto) s = "abc";`: an lvalue of its array, const char(&)[4]
+  if (!e || !t || !t->isKnown() || e->kind == NodeKind::NameExpr)
+    return t;
+  if (t->kind == TyKind::RRef && isLvalueExpression(e))
+    return types.lref(t->inner); // (`(x.r)` of an `int&& r`: what a name says is an lvalue)
+  if (!t->isReference() && parenthesizedXvalueMember(e))
+    return types.rref(t); // `(move(h).v)`: an xvalue, T&& (Unreal's TTuple Get of an rvalue tuple)
+  return t->isReference() || !isLvalueExpression(e) ? t : types.lref(t);
 }
 
 auto GlobalScope::Impl::namesTupleBinding(const Expr* e) -> bool
@@ -3222,10 +3522,22 @@ auto GlobalScope::Impl::lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std
 
 auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<std::vector<GlobalScope::ClosurePart>>
 {
+  std::optional<std::vector<ClosureSlot>> slots = closureSlots(lambdaTy);
+  if (!slots)
+    return std::nullopt;
+  std::vector<GlobalScope::ClosurePart> out;
+  for (const ClosureSlot& s : *slots)
+    if (!s.byRef)
+      out.push_back({s.type, s.init});
+  return out;
+}
+
+auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::vector<ClosureSlot>>
+{
   LambdaExpr* l = lambdaTy ? lambdaOf(types.unqualified(lambdaTy)) : nullptr;
   if (!l)
     return std::nullopt;
-  std::vector<GlobalScope::ClosurePart> out;
+  std::vector<ClosureSlot> out;
   if (l->captures.empty() && !l->defaultCapture)
     return out;
   // The slots and their types as the code generator's capture list makes them (Codegen/Lambdas.cpp,
@@ -3253,7 +3565,10 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       return;
     bindingsTaken.push_back({d, name});
     if (byRef)
+    {
+      out.push_back({nullptr, nullptr, true});
       return;
+    }
     const Ty* bt = nullptr;
     for (const GlobalScope::BindingUse& b : bindingUses)
       if (!bt && b.object == d && b.name == name && b.type && b.type->isKnown())
@@ -3267,7 +3582,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       known = false;
       return;
     }
-    out.push_back({types.stripRef(bt), nullptr});
+    out.push_back({types.stripRef(bt), nullptr, false});
   };
   auto variable = [&](Decl* d, Expr* init, bool byRef)
   {
@@ -3278,7 +3593,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
     }
     if (!init && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
     {
-      // A parameter pack of the function around: a part per element (typeInInstanceOf).
+      // A parameter pack of the function around: a slot per element (typeInInstanceOf).
       const Subst* s = l->closure ? instanceSubstOf(l->closure) : nullptr;
       const Ty* pack = s ? declaredTypeOf(d, s, 0) : nullptr;
       if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
@@ -3286,13 +3601,15 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
         known = false;
         return;
       }
-      if (!byRef)
-        for (const Ty* element : pack->args)
-          out.push_back({types.stripRef(element), nullptr});
+      for (const Ty* element : pack->args)
+        out.push_back({byRef ? nullptr : types.stripRef(element), nullptr, byRef});
       return;
     }
     if (byRef)
+    {
+      out.push_back({nullptr, init, true});
       return;
+    }
     const Ty* held = nullptr;
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
       held = types.stripRef(cached);
@@ -3307,8 +3624,9 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       known = false;
       return;
     }
-    out.push_back({held, init});
+    out.push_back({held, init, false});
   };
+  bool thisCaptured = false;
   for (const LambdaCapture& cap : l->captures)
   {
     if (cap.init)
@@ -3317,25 +3635,28 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
         return std::nullopt;
       if (cap.isPack)
       {
-        // `[...w = v * 2]`: a part per element of the pack the pattern expands to.
+        // `[...w = v * 2]`: a slot per element of the pack the pattern expands to.
         const Ty* pack = cap.init->ty ? types.unqualified(cap.init->ty) : nullptr;
         if (!pack || pack->kind != TyKind::Pack)
           pack = declaredTypeOf(cap.decl, nullptr, 0);
         if (!pack || pack->kind != TyKind::Pack || types.isDependent(pack))
           return std::nullopt;
-        if (!cap.byRef)
-          for (const Ty* element : pack->args)
-          {
-            const Ty* e = types.stripRef(element);
-            out.push_back({e->kind == TyKind::Array ? types.pointer(e->inner) : types.unqualified(e), static_cast<UnaryExpr*>(cap.init)->operand});
-          }
+        for (const Ty* element : pack->args)
+        {
+          const Ty* e = types.stripRef(element);
+          out.push_back({cap.byRef ? nullptr : e->kind == TyKind::Array ? types.pointer(e->inner) : types.unqualified(e),
+                         static_cast<UnaryExpr*>(cap.init)->operand, cap.byRef});
+        }
         continue;
       }
       variable(cap.decl, cap.init, cap.byRef);
       continue;
     }
     if (cap.isThis)
-      continue; // a pointer
+    {
+      thisCaptured = true; // a pointer, the last slot
+      continue;
+    }
     Decl* d = lambdaCaptured(l, cap.symbol, used);
     if (bindingObject(d))
     {
@@ -3348,6 +3669,7 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
     variable(d, nullptr, cap.byRef);
   }
   if (l->defaultCapture != 0)
+  {
     for (Decl* d : used)
     {
       if (bindingObject(d))
@@ -3362,6 +3684,10 @@ auto GlobalScope::Impl::closureValueParts(const Ty* lambdaTy) -> std::optional<s
       variablesTaken.push_back(d);
       variable(d, nullptr, l->defaultCapture == 2);
     }
+    thisCaptured = thisCaptured || usesThis;
+  }
+  if (thisCaptured)
+    out.push_back({nullptr, nullptr, true});
   if (!known)
     return std::nullopt;
   return out;

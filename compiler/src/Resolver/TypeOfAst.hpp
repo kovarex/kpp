@@ -107,6 +107,9 @@
 
   // RemoveConst<T> and the other type-valued traits; null when `part` is not one.
   const Ty* typeTrait(const NamePart& part, const TypeContext& ctx, int depth);
+  // A one-argument type trait (RemoveReference, Decay, ...: symbol its name) applied to t, a known type no template
+  // parameter decides; null when symbol names none.
+  const Ty* applyTypeTrait(uint32_t symbol, const Ty* t, const TypeContext& ctx, int depth);
 
   static bool isArithmeticKind(const Ty* t);
 
@@ -203,6 +206,11 @@
   // instance: the instance of def's template whose own special members are asked for, whatever their requires
   // clauses: none whose parameter names another instance (namesAnotherInstance).
   SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr, const Ty* instance = nullptr);
+  // The destructor of class def's type `of`: the first whose requires clause its arguments satisfy (a prospective
+  // destructor is selected so, [class.dtor] 4), or null where it declares none. Until 2026-11-30 the traits took any
+  // destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
+  // destructible, nor trivially copyable, silently (spec classes/constrained_special_members_of_a_class_template).
+  FunctionDecl* eligibleDestructor(ClassDecl* def, const Ty* of);
 
   // Whether derived reaches base, a class it derives from, through bases it derives from publicly, so that converting a
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
@@ -233,8 +241,8 @@
   // Whether class def (or a base) declares an operator== (deleted ones too) or an implicit conversion operator.
   bool declaresEqualityOrConversion(const Ty* t, ClassDecl* def, int depth);
 
-  // Whether code outside class def can destroy one: no deleted, private or protected destructor.
-  bool destructibleOutside(ClassDecl* def);
+  // Whether code outside class def (of type of) can destroy one: no deleted, private or protected destructor.
+  bool destructibleOutside(ClassDecl* def, const Ty* of);
 
   // A user-declared special member chosen for the trait: deleted is false; a user-provided one
   // is not trivial, and nothrow as declared; a defaulted one is as the implicit one (nullopt:
@@ -272,6 +280,17 @@
   Decl* lambdaCaptured(LambdaExpr* l, uint32_t symbol, const std::vector<Decl*>& used);
   // GlobalScope::closureValueParts.
   std::optional<std::vector<GlobalScope::ClosurePart>> closureValueParts(const Ty* lambdaTy);
+  // A closure's slots, its fields as the code generator lays them out in its order (Codegen/Lambdas.cpp, captureList):
+  // the explicit captures, then the default ones in the order its body names them, a pack's elements in the pack's place,
+  // `this` last. Each is by value, of its type (with an init-capture's initializer), or by reference, a pointer (type
+  // null). Null where one of them is not known here. closureValueParts is those by value; constClosureLayout their layout.
+  struct ClosureSlot
+  {
+    const Ty* type;
+    Expr* init;
+    bool byRef;
+  };
+  std::optional<std::vector<ClosureSlot>> closureSlots(const Ty* lambdaTy);
   // The closure type t is, or holds as elements of an array, when its lambda has a lambda-capture
   // (`[=]` with nothing to take counts, [expr.prim.lambda.closure] 13: no default constructor, a
   // deleted copy assignment); null otherwise.
@@ -320,6 +339,14 @@
 
   std::optional<bool> triviallyDefaultConstructible(const Ty* t, int depth = 0);
 
+  // isStandardLayout ([class.prop] 3): a scalar, a closure without captures, or a class with no virtual function or
+  // virtual base whose data members (an anonymous union or struct one of its type) are no references and of
+  // standard-layout types under one access, whose bases are standard-layout classes no two of one type, whose data
+  // members and its bases' are declared in one of them, and with no base of the type of its first data member, or of
+  // the first that member holds (M(S)); an array of such, cv-qualifiers aside. nullopt where that is not decided here
+  // (a closure with captures, a class without definition, a type not known).
+  std::optional<bool> standardLayout(const Ty* t, int depth = 0);
+
   // Whether T(), for a t defaultConstructible says is built, throws nothing ([except.spec] 8, the
   // destruction aside): a class by its declared default constructor's noexcept and its default
   // arguments, else by the implicit one's parts, the bases and members it builds and the default
@@ -330,9 +357,17 @@
   // that is not noexcept or throws, true when it reads only constants and variables of scalar
   // types through built-in operators, or value-initializes the part (`{}`, `T()`); nullopt otherwise.
   std::optional<bool> initializerNothrow(Expr* e, const Ty* part);
-  // initializerNothrow of a class part: an aggregate's list member by member, else the constructor
-  // overload resolution chooses, noexcept with scalar arguments to scalar parameters.
+  // initializerNothrow of a class part (or an array of classes): an aggregate's list member by
+  // member (aggregateInitializerNothrow), else the constructor overload resolution chooses, noexcept
+  // with scalar arguments to scalar parameters.
   std::optional<bool> classInitializerNothrow(Expr* e, const Ty* part);
+  // Whether the elements of an aggregate part (an array, or a class without constructors, bases or
+  // virtual functions) built from list's values from next on throw nothing: each element from the
+  // next value, or from as many as its own elements take when its braces are elided ([dcl.init.aggr]
+  // 16: `std::Array<u32, 3> values = { 1u, 2u, 3u }`, the braces of its items), an element no value
+  // reaches by its default member initializer, else as it is default constructed. next ends past the
+  // values taken, which the caller holds against the list's size.
+  std::optional<bool> aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth);
 
   // isInvocable: whether a value of type f can be called with arguments of these types (each a
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
@@ -358,6 +393,11 @@
   // decltype of the member access m, which the walk typed t ([dcl.type.decltype] 1.3): the member's declared type, t
   // without the qualifiers its object added (MemberExpr::objectQualifiers).
   static const Ty* declaredMemberType(const MemberExpr* m, const Ty* t, TypeTable& types);
+
+  // decltype(e) of e, which a walk typed t ([dcl.type.decltype] 1): a name's or a member access's declared type, else by
+  // its value category, T& of an lvalue and T&& of an xvalue (`decltype(auto) r = (x);` is a reference). The walk's
+  // decltype(auto) takes it, and the code generator's type of such a local in a template's instance (typeOfDeclIn).
+  static const Ty* decltypeOfExpression(const Expr* e, const Ty* t, TypeTable& types);
 
   // `auto [a, b] = e;` of class type t: whether the library's TupleSize<t> (std::tuple_size) has
   // a member named value, which makes the binding tuple-like (design.md 4, structured bindings);

@@ -1,0 +1,12 @@
+// cppinput: clang's, GCC's and MSVC's `__builtin_bit_cast(To, from)`, which takes the type as its first argument,
+// converts to the library's std::bitCast<To>(from) (Unreal's BitCast), where the builtin was undeclared
+
+template <typename ToType, typename FromType>
+inline ToType BitCast(const FromType& From) { return std::bitCast<ToType>(From); }
+
+i32 main()
+{
+  u32 One = BitCast<u32>(1.0f);
+  f32 Back = std::bitCast<f32>(One + 0x00800000u);
+  return One == 0x3f800000u && Back == 2.0f ? 0 : 1;
+}

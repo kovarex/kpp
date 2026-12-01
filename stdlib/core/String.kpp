@@ -1001,3 +1001,7 @@ String operator+(const char* left, const String& right)
   result.append(right);
   return result;
 }
+
+// `"text"s`: a String of the literal's chars, its zeros too (C++'s operator""s, which a kpp program has with no
+// `using namespace std::literals`, design.md 4; the parser calls it for the suffix).
+String operator""s(const char* text, usize length) { return String(text, ContainerSize(length)); }

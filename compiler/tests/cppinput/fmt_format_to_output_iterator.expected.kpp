@@ -1,0 +1,45 @@
+// {fmt}'s format_to into an output iterator is formatTo(iterator, pieces) (design.md 14), the iterator as it is:
+// OpenTTD's gamelog, whose `virtual void FormatTo(std::BackInsertIterator<std::String> &output_iterator, ...)`
+// overrides write `fmt::format_to(output_iterator, "GRF ID {}", ...)`, its StringBuilder's `fmt::format_to(builder.
+// back_inserter(), ...)`, and a macro's. 58 errors in converted OpenTTD, "'fmt' is not declared", and 41 for the
+// iterator's type, "'back_insert_iterator' is not declared".
+
+class Change
+{
+public:
+	virtual ~Change() = default;
+	virtual void FormatTo(std::BackInsertIterator<std::String> &output_iterator, i32 index) const = 0;
+};
+
+class ModeChange : public Change
+{
+public:
+	i32 mode = 2;
+	void FormatTo(std::BackInsertIterator<std::String> &output_iterator, i32 index) const override
+	{
+		std::formatTo(output_iterator, "#", index, ": mode ", std::zeroPadded(this->mode, 2));
+	}
+};
+
+struct Builder
+{
+	std::String *dest;
+	using back_insert_iterator = std::BackInsertIterator<std::String>;
+	back_insert_iterator back_inserter() { return back_insert_iterator(*this->dest); }
+};
+
+i32 main()
+{
+	std::String message = "log:";
+	auto output_iterator = std::backInserter(message);
+	ModeChange change;
+	change.FormatTo(output_iterator, 1);
+	std::BackInsertIterator<std::String> again = std::backInserter(message);
+	again = std::formatTo(again, ";", std::hex(255));
+	*again++ = '!';
+	std::String built;
+	Builder builder{&built};
+	std::formatTo(builder.back_inserter(), "a", " and ", 'b');
+	std::formatTo(builder.back_inserter(), " [", 7, "]");
+	return message == "log:#1: mode 02;ff!" && built == "a and b [7]" ? 0 : 1;
+}

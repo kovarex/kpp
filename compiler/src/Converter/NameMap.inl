@@ -20,9 +20,76 @@
     return value;
   }
 
+  // One of kpp's number types' names (design.md 13), which nothing in kpp code may declare.
+  bool kppNumberName(std::string_view name)
+  {
+    static const std::set<std::string_view> names = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64"};
+    return names.count(name) != 0;
+  }
+
+  // The kpp number name (design.md 13) a type written in C or C++ is: `uint8_t` and `unsigned char` are u8, `int` i32,
+  // `unsigned long long` and MSVC's `unsigned __int64` u64, `double` f64, and kpp's names are themselves; none for C's
+  // long, plain char, long double or any other type.
+  std::string_view kppNumberNameOf(const Type* type, const SymbolTable& symbols)
+  {
+    if (type && type->kind == NodeKind::BuiltinType)
+    {
+      auto* b = static_cast<const BuiltinType*>(type);
+      switch (b->keyword)
+      {
+        case Kw::char_: return b->isUnsigned ? "u8" : b->isSigned ? "i8" : "";
+        case Kw::short_: return b->isUnsigned ? "u16" : "i16";
+        case Kw::int_:
+        case Kw::long_: // (`int` with longCount for `long` and `long long`, `long` for MSVC's __int64)
+          if (b->longCount == 0 && b->keyword == Kw::int_)
+            return b->isUnsigned ? "u32" : "i32";
+          return b->longCount == 2 ? (b->isUnsigned ? "u64" : "i64") : "";
+        case Kw::float_: return "f32";
+        case Kw::double_: return b->longCount == 0 ? "f64" : "";
+        default: return "";
+      }
+    }
+    if (!type || type->kind != NodeKind::NamedType)
+      return "";
+    const QualifiedName& name = static_cast<const NamedType*>(type)->name;
+    if (name.parts.empty() || name.parts.size() > 2 || name.last().hasTemplateArgs || name.last().symbol == UINT32_MAX ||
+        (name.parts.size() == 2 && (name.parts[0].symbol == UINT32_MAX || symbols.name(name.parts[0].symbol) != "std")))
+      return "";
+    static const std::map<std::string_view, std::string_view> names = {
+      {"uint8_t", "u8"},   {"uint16_t", "u16"}, {"uint32_t", "u32"},  {"uint64_t", "u64"},  {"int8_t", "i8"},     {"int16_t", "i16"},
+      {"int32_t", "i32"},  {"int64_t", "i64"},  {"size_t", "usize"},  {"ptrdiff_t", "i64"}, {"intptr_t", "i64"},  {"uintptr_t", "u64"},
+      {"u8", "u8"},        {"u16", "u16"},      {"u32", "u32"},       {"u64", "u64"},       {"i8", "i8"},         {"i16", "i16"},
+      {"i32", "i32"},      {"i64", "i64"},      {"usize", "usize"},   {"f32", "f32"},       {"f64", "f64"}};
+    auto it = names.find(symbols.name(name.last().symbol));
+    return it == names.end() ? std::string_view() : it->second;
+  }
+
+  // A C or C++ alias of a kpp number name for that same type (Monocypher's `typedef uint8_t u8;` and `typedef int32_t
+  // i32;`): kpp's names are built in and nothing may declare one (design.md 13), so it goes (FileConverter::convertDecls)
+  // and its uses are kpp's type, which it named. One for another type (`typedef unsigned u8;`) stays, an error.
+  bool kppNumberSelfAlias(const Decl* d, const SymbolTable& symbols)
+  {
+    uint32_t name = UINT32_MAX;
+    const Type* type = nullptr;
+    if (d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+    {
+      name = static_cast<const UsingAliasDecl*>(d)->name;
+      type = static_cast<const UsingAliasDecl*>(d)->type;
+    }
+    else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<const VariableDecl*>(d)->name.parts.size() == 1)
+    {
+      name = static_cast<const VariableDecl*>(d)->name.parts[0].symbol;
+      type = static_cast<const VariableDecl*>(d)->type;
+    }
+    if (name == UINT32_MAX || !type)
+      return false;
+    std::string_view number = kppNumberNameOf(type, symbols);
+    return !number.empty() && symbols.name(name) == number;
+  }
+
   // The aliases the program declares (`using X = ...;` and typedefs), at any scope: their name,
   // the file, and whether at namespace scope (in C++ a .cpp file's namespace-scope alias is its
-  // own; in kpp every namespace-scope name is the program's).
+  // own; in kpp every namespace-scope name is the program's). Not an alias of a kpp number name for that type, which goes.
   struct AliasDeclaration
   {
     std::string name;
@@ -37,9 +104,12 @@
       {
         case NodeKind::NamespaceDecl: collectAliases(static_cast<NamespaceDecl*>(d)->decls, file, true, symbols, out); break;
         case NodeKind::ClassDecl: collectAliases(static_cast<ClassDecl*>(d)->members, file, false, symbols, out); break;
-        case NodeKind::UsingAliasDecl: out.push_back({std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)), file, namespaceScope}); break;
+        case NodeKind::UsingAliasDecl:
+          if (!kppNumberSelfAlias(d, symbols))
+            out.push_back({std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)), file, namespaceScope});
+          break;
         case NodeKind::VariableDecl:
-          if ((d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1)
+          if ((d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1 && !kppNumberSelfAlias(d, symbols))
             out.push_back({std::string(symbols.name(static_cast<VariableDecl*>(d)->name.parts[0].symbol)), file, namespaceScope});
           break;
         case NodeKind::FunctionDecl: collectAliasesIn(static_cast<FunctionDecl*>(d)->body, file, symbols, out); break;

@@ -1,0 +1,54 @@
+// spec: a value template parameter whose type is an earlier parameter (`template<typename T, T V>`, `template<typename T, T... I>`) has that type, whatever its argument's own: `IntSeq<u8, 1>` and `IntSeq<u8, u8(1)>` are one class with one static member, `IntSeq<i64, 1, 2>` is `IntSeq<i64, i64(1), i64(2)>`, and a function's V of `typed<u8, 1>()` is a u8, each element of its pack too, written or deduced from an `IntSeq<u16, 3, 4>`, as a variable template's, also in a constant expression; a parameter named as its type (`template<typename S, Mode Mode>`) has the type, which the name is where the parameter's type is written; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01), writing the library's IntegerSequence (std::integer_sequence): a pack's arguments kept their own type, an int literal an int, so `IntSeq<u8, 1>` was another class than `IntSeq<u8, u8(1)>` with a static member of its own, silently; a function template's and a variable template's such parameter took its argument's type too (`decltype(V)` an i32 in `typed<u8, 1>()`)
+template<typename T, T... I>
+struct IntSeq
+{
+  static i32 count;
+};
+template<typename T, T V>
+struct One
+{
+  static i32 count;
+};
+
+template<typename T, typename U>
+i32 isOf(U) { return std::isSame<T, U> ? 1 : 0; }
+template<typename T, T V>
+i32 typeOfOne() { return isOf<T>(V); }
+template<typename T, T... V>
+i32 typesOfPack() { return (0 + ... + isOf<T>(V)); }
+template<typename T, T... V>
+i32 deduced(IntSeq<T, V...>) { return (0 + ... + isOf<T>(V)); }
+template<typename T, T V>
+T same() { return V; }
+template<typename T, T V>
+constexpr i32 typedValue = std::isSame<decltype(V), T> ? 1 : 0;
+template<typename T, T V>
+using Alias = One<T, V>;
+
+template<typename S>
+struct Length { static constexpr i32 value = -1; };
+template<typename T, T... I>
+struct Length<IntSeq<T, I...>> { static constexpr i32 value = i32(sizeof...(I)); };
+
+enum class Mode : u8 { Off, On };
+template<typename S, Mode Mode>
+i32 modeOf() { return i32(Mode) + i32(sizeof(S)); }
+
+static_assert(typeOfOne<u8, 1>() == 1);
+static_assert(typesOfPack<u8, 1, 2>() == 2);
+static_assert(deduced(IntSeq<u16, 3, 4>{}) == 2);
+static_assert(std::isSame<decltype(same<u8, 1>()), u8>);
+constexpr i32 folded = typesOfPack<i64, 5, 6, 7>();
+
+i32 main()
+{
+  std::println(std::isSame<One<u8, u8(1)>, One<u8, 1>>, " ", std::isSame<IntSeq<u8, u8(1)>, IntSeq<u8, 1>>, " ",
+               std::isSame<IntSeq<i64, 1, 2>, IntSeq<i64, i64(1), i64(2)>>, " ", std::isSame<Alias<u16, 7>, One<u16, u16(7)>>);
+  IntSeq<u8, 1>::count = 5;
+  One<i16, 2>::count = 6;
+  std::println(IntSeq<u8, u8(1)>::count, " ", One<i16, i16(2)>::count, " ", typeOfOne<u8, 1>(), " ", typesOfPack<u8, 1, 2>(), " ",
+               deduced(IntSeq<u16, 3, 4>{}), " ", typedValue<u8, 1>, " ", Length<IntSeq<u8, 1, 2, 3>>::value);
+  std::println(folded, " ", same<i8, -3>(), " ", modeOf<u16, Mode::On>());
+  return 0;
+}

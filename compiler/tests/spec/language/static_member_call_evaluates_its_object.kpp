@@ -1,0 +1,44 @@
+// spec: the object of a static member function's call is evaluated, for what it does, as any member access's is ([expr.ref] 1): `get().f()` calls get(), `pointer()->f()` calls pointer(), `Noisy().f()` builds and destroys its temporary; clang prints the same
+// found looking at Unreal's static accessors named through an object (2026-11-30): the call took only the object's type, so get() and pointer() were never called and no temporary was built, silently (0 for 11)
+struct S
+{
+  i32 id = 7;
+
+  static i32 f() { return 1; }
+};
+
+struct Noisy
+{
+  Noisy() { This::made += 1; }
+  ~Noisy() { This::gone += 1; }
+
+  static i32 f() { return 2; }
+
+  static i32 made = 0;
+  static i32 gone = 0;
+};
+
+i32 counter = 0;
+S shared;
+
+S& get()
+{
+  counter += 1;
+  return shared;
+}
+
+S* pointer()
+{
+  counter += 10;
+  return &shared;
+}
+
+i32 main()
+{
+  i32 x = get().f();
+  i32 y = pointer()->f();
+  i32 z = Noisy().f();
+  i32 w = shared.f();
+  std::println(counter, " ", x, " ", y, " ", z, " ", w, " ", Noisy::made, " ", Noisy::gone);
+  return 0;
+}

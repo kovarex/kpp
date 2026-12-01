@@ -1,0 +1,11 @@
+// spec: an imported C macro whose body compares (`!=`, `<=`, `>=`, `==`), chooses (`?:`) or takes a remainder (`%`) is a constant, through a function-like macro of an enumerator too, and a comparison's or a logical operator's (`&&`, `!`) value is C's int, not a bool (`131072 131074 196611 32 1 0 144 0 1 1 4`)
+// found by thread UE (2026-11-30): such a body was no constant, "'PROC_THREAD_ATTRIBUTE_HANDLE_LIST' is not declared" (Unreal's WindowsPlatformProcess, CreateProc's inherited handles, 2)
+extern "C" import "c_macro_constant_with_a_comparison.h";
+
+int main()
+{
+  std::println(QQ_ATTRIBUTE_PARENT_PROCESS, " ", QQ_ATTRIBUTE_HANDLE_LIST, " ", QQ_ATTRIBUTE_GROUP_AFFINITY, " ", QQ_BITS, " ",
+               QQ_THREAD_FIRST, " ", QQ_THREAD_LAST, " ", QQ_REMAINDER, " ", QQ_BOTH, " ", QQ_NOT_FALSE, " ", QQ_SAME, " ",
+               sizeof(QQ_THREAD_FIRST));
+  return 0;
+}

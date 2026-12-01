@@ -1,0 +1,16 @@
+// spec: typeid of two types that are no classes and are written alike, of classes or enums of one name in two namespaces (`a::Foo*` and `b::Foo*`, `a::Mode` and `b::Mode`, pointers to instances and functions of them), are two types ([expr.typeid]), as two such classes are (classes/typeid_tells_classes_of_one_name_apart); clang and g++ print the same
+// found writing std::Any (the OpenTTD thread, 2026-12-01): each pair compared equal, silently; kpp's TypeInfo told classes apart by their descriptor and any other type by its name, the short one (`Foo*`, `Mode`), without its namespace: now such a type has a constant of its own, named and filled with the type as the IR names it
+extern "C" int printf(const char* format, ...);
+namespace a { struct Foo { int x = 1; }; enum class Mode { On, Off }; }
+namespace b { struct Foo { int x = 2; }; enum class Mode { On, Off }; }
+template<typename T> struct Box { T value{}; };
+int main()
+{
+  printf("%d %d %d\n", typeid(a::Foo*) == typeid(b::Foo*), typeid(const a::Foo*) == typeid(const b::Foo*), typeid(a::Foo**) == typeid(b::Foo**));
+  printf("%d %d %d\n", typeid(a::Mode) == typeid(b::Mode), typeid(a::Mode*) == typeid(b::Mode*), typeid(const a::Mode*) == typeid(const b::Mode*));
+  printf("%d %d %d\n", typeid(Box<a::Foo>*) == typeid(Box<b::Foo>*), typeid(void (*)(a::Foo)) == typeid(void (*)(b::Foo)), typeid(int*) == typeid(int*));
+  a::Foo* p = nullptr;
+  a::Mode m = a::Mode::On;
+  printf("%d %d %d %d\n", typeid(p) == typeid(a::Foo*), typeid(p) == typeid(b::Foo*), typeid(m) == typeid(a::Mode), typeid(m) == typeid(b::Mode));
+  return 0;
+}

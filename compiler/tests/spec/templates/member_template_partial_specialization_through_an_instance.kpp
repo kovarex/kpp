@@ -1,0 +1,144 @@
+// spec: a partial specialization of a member class template (`template<typename T> struct Impl<T, false>` in Outer<R>) is picked by its own arguments as one at namespace scope is, the enclosing instance's arguments bound to the enclosing template's parameters: named through an instance (`Outer<i32>::Impl<f64, false>`, `Outer<i16>::Impl<i8, false>::Type`, a derived class's instance, `super::`), in the enclosing template's members and in its member function templates; its members name the enclosing template's parameters (`sizeof(R)`, `using Type = R;`); a pattern naming one (`Pick<T, R>`) is taken for Pick<f64, i32> of Outer<i32>, never for Pick<f64, f64>; a delegate's inline and heap holders as Unreal's TTaskDelegate has them; clang and g++ print the same
+// found in Unreal Engine's Core (TTaskDelegate's `TTaskDelegateImpl<TCallableType, false>`, 36 code-generation errors, 2026-11-30): such a name was no class ("a local of unknown type"), the member template's specializations not matched by their own arguments; and through an instance a pattern's enclosing parameter was deduced as one of its own, so `Outer<i32>::Pick<f64, f64>::kind` was the `Pick<T, R>` specialization's 4 for clang's 3, silently, on master too
+template <typename R>
+class Outer
+{
+public:
+  template <typename T, bool Heap>
+  struct Impl;
+
+  template <typename T>
+  struct Impl<T, false>
+  {
+    static const i32 kind = 7;
+    using Type = R;
+
+    i32 tag() const { return 1; }
+    usize size() const { return sizeof(T) + sizeof(R); }
+
+    R extra = R(0);
+  };
+
+  template <typename T>
+  struct Impl<T*, true>
+  {
+    static const i32 kind = 9;
+    using Type = T;
+
+    i32 tag() const { return 2; }
+  };
+
+  template <typename T, typename U>
+  struct Pick
+  {
+    static const i32 kind = 3;
+
+    i32 tag() const { return 3; }
+  };
+
+  template <typename T>
+  struct Pick<T, R>
+  {
+    static const i32 kind = 4;
+
+    i32 tag() const { return 4; }
+  };
+
+  i32 plain() const
+  {
+    Impl<f64, false> a;
+    Impl<f64*, true> b;
+    return a.tag() * 10 + b.tag();
+  }
+
+  template <typename T>
+  i32 make() const
+  {
+    Impl<T, false> a;
+    Pick<T, R> p;
+    Pick<T, T> q;
+    return a.tag() * 100 + p.tag() * 10 + q.tag();
+  }
+
+  static i32 probe()
+  {
+    return Pick<f64, R>::kind * 1000 + Pick<f64, f64>::kind * 100 + Pick<f64, f64>().tag() * 10 + Pick<i8, R>().tag();
+  }
+};
+
+template <typename Q>
+class Derived : public Outer<Q*>
+{
+public:
+  static i32 probe()
+  {
+    return super::Pick<f64, Q*>::kind * 1000 + super::Pick<f64, Q>::kind * 100 + super::Pick<f64, Q>().tag() * 10 +
+           super::Pick<i8, Q*>().tag();
+  }
+};
+
+template <typename F, u32 Size = 48>
+class Delegate;
+
+template <u32 Size, typename Ret, typename... Params>
+class Delegate<Ret(Params...), Size>
+{
+public:
+  template <typename C, bool Heap>
+  struct Holder;
+
+  template <typename C>
+  struct Holder<C, false>
+  {
+    Ret call(Params... params) { return this.callable(params...); }
+
+    C callable;
+  };
+
+  template <typename C>
+  struct Holder<C, true>
+  {
+    Ret call(Params... params) { return (*this.callable)(params...); }
+
+    C* callable = nullptr;
+  };
+
+  template <typename C>
+  Ret run(C callable, Params... params)
+  {
+    if constexpr (sizeof(C) <= Size)
+    {
+      Holder<C, false> local{callable};
+      return local.call(params...);
+    }
+    else
+    {
+      Holder<C, true> heap{&callable};
+      return heap.call(params...);
+    }
+  }
+};
+
+i32 main()
+{
+  Outer<i32> o;
+  Outer<i32>::Impl<f64, false> x;
+  Outer<i16>::Impl<i8, false> y;
+  std::println(x.tag(), " ", x.size(), " ", y.size(), " ", o.plain(), " ", o.make<f64>(), " ", o.make<i32>());
+  Outer<i16>::Impl<i8, false>::Type v = 3;
+  Outer<i16>::Impl<i8*, true>::Type w = 4;
+  std::println(Outer<i32>::Impl<f64, false>::kind, " ", Outer<i32>::Impl<f64*, true>::kind, " ", sizeof(v), " ", sizeof(w), " ",
+               v, " ", w);
+  std::println(Outer<i32>::Pick<f64, f64>::kind, " ", Outer<i32>::Pick<f64, i32>::kind, " ", Outer<i32>::probe(), " ",
+               Outer<f64>::probe());
+  Derived<i32>::Pick<i8, i32> a;
+  Derived<i32>::Pick<i8, i32*> b;
+  std::println(Derived<i32>::probe(), " ", Derived<i32>::Pick<f64, i32*>::kind, " ", Derived<i32>::Pick<f64, i32>::kind, " ",
+               a.tag(), " ", b.tag());
+  Delegate<i32(i32)> d;
+  i32 base = 5;
+  u8 big[64] = {};
+  big[63] = 9;
+  std::println(d.run([base](i32 v) { return v + base; }, 2), " ", d.run([big](i32 v) { return v + big[63]; }, 1));
+  return 0;
+}

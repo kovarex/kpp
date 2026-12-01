@@ -1,0 +1,20 @@
+// spec: a member function of a class declared in a function template's body whose return type is deduced (`auto`) names the template's parameters, a type (`sizeof(T)`) and a pack (`sizeof...(Args)`), as a member whose return type is written does (classes/local_class_in_function_template); clang's and g++'s output for the same program in C++
+// pending: "'T' is not declared (in T = int64, Args = int32, double)" at the member whose return type is deduced, and "'Args' is not declared" without it; the member whose return type is written compiles (found 2026-11-30 checking that pack expansions' statement paths leave local classes' members as they were)
+template<typename T, typename... Args>
+i32 countAll(Args...)
+{
+  struct Counter
+  {
+    auto size() const { return i32(sizeof(T)); }
+    auto count() const { return i32(sizeof...(Args)); }
+    i32 written() const { return i32(sizeof(T) + sizeof...(Args)) * 100; }
+  };
+  Counter counter;
+  return counter.written() + counter.size() * 10 + counter.count();
+}
+
+i32 main()
+{
+  std::println(countAll<i64>(1, 2.5));
+  return 0;
+}

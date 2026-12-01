@@ -1,0 +1,69 @@
+// spec: a lambda capturing the pack of a function template whose body expands it, beside what the walk of the instance makes of its own (a local class, a local enum, a call matched by type that skips a default argument or moves the pack's elements apart), and one returned to the caller: the code generator emits such an instance from a copy of its own, which keeps the instance's types and closures, and is typed again where that walk made something of its own
+extern "C" int printf(const char* format, ...);
+
+enum class Pace : u8 { Slow, Fast };
+using Loud = explicit bool;
+
+i32 place(i32 at, Pace pace = Pace::Fast, Loud loud = Loud::False)
+{
+  return at * 100 + i32(u8(pace)) * 10 + (bool(loud) ? 1 : 0);
+}
+
+i32 weight(i32 x) { return x; }
+i32 weight(Loud loud) { return bool(loud) ? 7 : 0; }
+
+template <typename... Args>
+i32 withLocalClass(Args... args)
+{
+  struct Sum
+  {
+    void add(i32 x) { this.total += x; }
+
+    i32 total = 0;
+  };
+  Sum sum;
+  (sum.add(args), ...);
+  auto product = [&] { return (args * ...); };
+  return sum.total * 1000 + product();
+}
+
+template <typename... Args>
+i32 withLocalEnum(Args... args)
+{
+  enum class Kind { One, Many };
+  Kind kind = sizeof...(args) > 1 ? Kind::Many : Kind::One;
+  auto total = [=] { return (0 + ... + args); };
+  return (kind == Kind::Many ? 100 : 0) + total();
+}
+
+template <typename... Args>
+i32 withDefaultSkipped(Args... args)
+{
+  auto total = [&] { return (args + ...); };
+  return place(total(), Loud::True) + (0 + ... + args);
+}
+
+template <typename... Args>
+i32 withElementsMovedApart(Args... args)
+{
+  auto weights = [&] { return (0 + ... + weight(args)); };
+  return place(args...) + weights();
+}
+
+template <typename... Args>
+auto summer(Args... args)
+{
+  i32 n = (0 + ... + args);
+  return [=] { return n * 100 + (args + ...); };
+}
+
+int main()
+{
+  printf("%d\n", withLocalClass(1, 2, 3));
+  printf("%d %d\n", withLocalEnum(4, 5), withLocalEnum(7));
+  printf("%d\n", withDefaultSkipped(2, 3));
+  printf("%d\n", withElementsMovedApart(4, Loud::True));
+  auto sum = summer(1, 2, 3);
+  printf("%d\n", sum());
+  return 0;
+}

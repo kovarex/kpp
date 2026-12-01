@@ -97,7 +97,7 @@ auto codegen::Emitter::staticLocalName(const std::string& function, VariableDecl
 auto codegen::Emitter::sharedStaticText(const std::string& name, VariableDecl* v, const Ty* t, uint64_t alignment) -> std::string
 {
   std::string storage = (v->flags & DF_ThreadLocal) ? " = linkonce_odr thread_local global " : " = linkonce_odr global ";
-  std::string value = t->isReference() ? "ptr null, comdat" : llType(t, v) + " zeroinitializer, comdat" + alignSuffix(t, alignment, v);
+  std::string value = t->isReference() ? "ptr null, comdat" : llType(t, v) + " " + zeroImage(t, v) + ", comdat" + alignSuffix(t, alignment, v);
   return "$" + name.substr(1) + " = comdat any\n" + name + storage + value + "\n";
 }
 
@@ -237,7 +237,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (isRef)
     addOwnedEntry(name + storage + "ptr null\n");
   else if (!constantValue)
-    addOwnedEntry(name + storage + llType(t, v) + " zeroinitializer" + alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
+    addOwnedEntry(name + storage + llType(t, v) + " " + zeroImage(t, v) + alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
   addOwnedEntry(guard + storage + "i8 0\n");
   {
     auto lock = sharedLock();
@@ -426,7 +426,7 @@ auto codegen::Emitter::initializeExtending(const std::string& slot, const Ty* t,
 auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
 {
   std::string name = extendingStatic.substr(0, extendingStatic.size() - 1) + ".temp" + std::to_string(extendingCount++) + "\"";
-  addOwnedEntry(name + (extendingThreadLocal ? " = internal thread_local global " : " = internal global ") + llType(type, at) + " zeroinitializer" +
+  addOwnedEntry(name + (extendingThreadLocal ? " = internal thread_local global " : " = internal global ") + llType(type, at) + " " + zeroImage(type, at) +
                 alignSuffix(type, 0, at) + "\n");
   if (extendingThreadLocal)
     name = threadLocalAddress(name); // (this thread's)
@@ -1232,10 +1232,19 @@ auto codegen::Emitter::statement(Stmt* s) -> void
           // bytes were returned as the double.
           const Ty* want = types.unqualified(types.stripRef(currentReturn));
           const Ty* have = r->value->ty && r->value->ty->isKnown() && !types.isDependent(r->value->ty) ? types.unqualified(types.stripRef(r->value->ty)) : nullptr;
-          if (have && want->isKnown() && !types.isDependent(want) && !isAggregate(have) && have != want && llType(have, s) != llType(want, s))
-            fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
-                               ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
-          retText = lvalue(r->value);
+          // `[]() -> decltype(auto) { return L"%lld"; }` (Unreal's CHARTEXT), a const wchar_t(&)[5] result: the literal's own
+          // characters, an lvalue of that array, whose address the value the checker types it with (the pointer it decays
+          // to) is. Until 2026-11-30 an error, "returns a value of type const wchar_t*".
+          const Ty* literal = have && have->kind == TyKind::Pointer && want->kind == TyKind::Array ? stringLiteralArray(r->value, r->value->ty, types) : nullptr;
+          if (literal && types.unqualified(literal) == want)
+            retText = rvalue(r->value).text;
+          else
+          {
+            if (have && want->isKnown() && !types.isDependent(want) && !isAggregate(have) && have != want && llType(have, s) != llType(want, s))
+              fail(r->value, "a function returning " + types.toString(currentReturn, &symbols) + " returns a value of type " + types.toString(have, &symbols) +
+                                 ": a reference result refers only to an object of its type (another type's would be a temporary, which dies with the return)");
+            retText = lvalue(r->value);
+          }
         }
       }
       else
@@ -1535,46 +1544,77 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     compare = findMemberFunction(begin.ty, "operator==", argTypes, begin.ty, f, &in);
     negate = true;
   }
+  std::string cL, bL, sL, eL;
   if (!compare)
-    unsupported(f, "an iterator without operator!= or operator==");
-  TemplateArgs compareArgs = global.classArgsOf(in);
-  std::string compareName = useFunction(compare, compareArgs, in);
-  Signature compareSig;
   {
-    ArgsScope scope(*this, &compareArgs);
-    compareSig = signatureOf(compare);
-  }
-  std::string cL = newLabel("iter.cond"), bL = newLabel("iter.body"), sL = newLabel("iter.step"), eL = newLabel("iter.end");
-  emitBranch(cL);
-  startBlock(cL);
-  std::string thisArg = begin.text;
-  if (canonicalClass(begin.ty, f) != in)
-    baseAddress(begin.ty, in, begin.text, thisArg, f);
-  // (a comparison taking the iterator by value gets a copy of the end, its own: argumentCopy)
-  std::string endArg = "ptr " + (isClass(end.ty) && compareSig.paramTys.size() > 1 ? argumentCopy(compareSig.paramTys[1], end.text, f) : end.text);
-  if (!isClass(end.ty) && compareSig.paramTys.size() > 1 && compareSig.paramTys[1])
-  {
-    const Ty* pt = compareSig.paramTys[1];
-    if (pt->isReference())
+    // No operator== of the iterator's own: `__begin != __end` as that expression is anywhere ([stmt.ranged] 1), of
+    // the two as lvalues: `!(__begin == __end)` through a free operator== (a function template with a requires
+    // clause, a hidden friend), the operands the other way round among them (C++20's rewritten and reversed
+    // candidates), or a struct's implicit == (design.md 31). Unreal's arrays compare their iterators through a
+    // function template; until 2026-11-30 "an iterator without operator!= or operator==" (spec
+    // language/range_for_iterator_compared_by_a_free_operator).
+    const Ty* endTy = types.stripRef(end.ty);
+    std::string endObject = end.text;
+    if (!end.ty->isReference() && !isClass(endTy))
     {
-      std::string slot = newObjectSlot(end.ty, f);
-      store(end, slot, end.ty, f);
-      endArg = "ptr " + slot;
+      endObject = newObjectSlot(endTy, f);
+      store(end, endObject, endTy, f);
     }
-    else
-      endArg = compareSig.paramTypes[1] + " " + convert(end, pt, f).text;
+    cL = newLabel("iter.cond"), bL = newLabel("iter.body"), sL = newLabel("iter.step"), eL = newLabel("iter.end");
+    emitBranch(cL);
+    startBlock(cL);
+    Value cond;
+    {
+      Restore restoreLoop(comparedIterators);
+      Restore restoreEnd(comparedEnd);
+      comparedIterators = f;
+      comparedEnd = endTy;
+      cond = convert(comparedAt(P::NotEq, begin.text, begin.ty, endObject, endTy, false, f), types.boolType(), f, false, ConversionContext::Direct);
+    }
+    destroyTemps(); // (the comparison's temporaries, a by-value parameter's copy: at the end of its full-expression)
+    fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + eL + "\n";
   }
-  std::string cond = newTemp();
-  emitCall(cond + " = ", compareSig.returnType + " " + compareName + "(ptr " + thisArg + ", " + endArg + ")", callMayThrow(compare, compareArgs, false));
-  if (compareSig.returnType != "i1")
-    cond = convert(Value{cond, types.intType(32)}, types.boolType(), f).text;
-  if (negate)
+  else
   {
-    std::string flipped = newTemp();
-    fn += "  " + flipped + " = xor i1 " + cond + ", true\n";
-    cond = flipped;
+    TemplateArgs compareArgs = global.classArgsOf(in);
+    std::string compareName = useFunction(compare, compareArgs, in);
+    Signature compareSig;
+    {
+      ArgsScope scope(*this, &compareArgs);
+      compareSig = signatureOf(compare);
+    }
+    cL = newLabel("iter.cond"), bL = newLabel("iter.body"), sL = newLabel("iter.step"), eL = newLabel("iter.end");
+    emitBranch(cL);
+    startBlock(cL);
+    std::string thisArg = begin.text;
+    if (canonicalClass(begin.ty, f) != in)
+      baseAddress(begin.ty, in, begin.text, thisArg, f);
+    // (a comparison taking the iterator by value gets a copy of the end, its own: argumentCopy)
+    std::string endArg = "ptr " + (isClass(end.ty) && compareSig.paramTys.size() > 1 ? argumentCopy(compareSig.paramTys[1], end.text, f) : end.text);
+    if (!isClass(end.ty) && compareSig.paramTys.size() > 1 && compareSig.paramTys[1])
+    {
+      const Ty* pt = compareSig.paramTys[1];
+      if (pt->isReference())
+      {
+        std::string slot = newObjectSlot(end.ty, f);
+        store(end, slot, end.ty, f);
+        endArg = "ptr " + slot;
+      }
+      else
+        endArg = compareSig.paramTypes[1] + " " + convert(end, pt, f).text;
+    }
+    std::string cond = newTemp();
+    emitCall(cond + " = ", compareSig.returnType + " " + compareName + "(ptr " + thisArg + ", " + endArg + ")", callMayThrow(compare, compareArgs, false));
+    if (compareSig.returnType != "i1")
+      cond = convert(Value{cond, types.intType(32)}, types.boolType(), f).text;
+    if (negate)
+    {
+      std::string flipped = newTemp();
+      fn += "  " + flipped + " = xor i1 " + cond + ", true\n";
+      cond = flipped;
+    }
+    fn += "  br i1 " + cond + ", label %" + bL + ", label %" + eL + "\n";
   }
-  fn += "  br i1 " + cond + ", label %" + bL + ", label %" + eL + "\n";
   startBlock(bL);
   // The iteration's scope, the loop variable's: break and continue leave it too, destroying the
   // variable on the way (until 2026-11-15 their depth was inside it, and neither did: spec

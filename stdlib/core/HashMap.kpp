@@ -164,6 +164,14 @@ public:
       return (ContainerSize)sizeof(E);
   }
 
+  static usize slotAlignment()
+  {
+    if constexpr (stable)
+      return alignof(E*);
+    else
+      return alignof(E);
+  }
+
   E* entryAt(ContainerSize slot) const
   {
     if constexpr (stable)
@@ -245,8 +253,8 @@ public:
     E* entry;
     if constexpr (stable)
     {
-      entry = (E*)allocateBytes(sizeof(E));
-      OwnedBlock block(entry); // freed when the entry's constructor throws
+      entry = (E*)allocateBytes(sizeof(E), alignof(E));
+      OwnedBlock block(entry, alignof(E)); // freed when the entry's constructor throws
       new (entry) E(forward<Args>(args)...);
       block.release();
       ((E**)this.slots)[slot] = entry;
@@ -275,8 +283,8 @@ public:
     {
       // The node is freed, and the entry destroyed, when its constructor, the hasher, the key
       // equality or growing throws, and when the key is here already.
-      E* entry = (E*)allocateBytes(sizeof(E));
-      OwnedBlock block(entry);
+      E* entry = (E*)allocateBytes(sizeof(E), alignof(E));
+      OwnedBlock block(entry, alignof(E));
       BuiltObjects built(destroyObjects<E>);
       built.add(new (entry) E(forward<Args>(args)...));
       usize hash = this.hashKey(KeyOf::of(*entry));
@@ -320,7 +328,7 @@ public:
     E* entry = this.entryAt(slot);
     entry->~E();
     if constexpr (stable)
-      free(entry);
+      freeBytes(entry, alignof(E));
     // No probe path runs through this slot when the next one is empty, so it can be empty too.
     if (this.tags[(slot + 1) & (this.capacity - 1)] == hashSlotEmpty)
     {
@@ -447,12 +455,12 @@ public:
         E* entry = this.entryAt(i);
         entry->~E();
         if constexpr (stable)
-          free(entry);
+          freeBytes(entry, alignof(E));
       }
     if (this.tags)
     {
-      free(this.tags);
-      free(this.slots);
+      freeArray(this.tags);
+      freeBytes(this.slots, HashTable::slotAlignment());
     }
     this.tags = nullptr;
     this.slots = nullptr;
@@ -469,12 +477,9 @@ private:
   void allocate(ContainerSize newCapacity)
   {
     u8* newTags = allocateArray<u8>(newCapacity);
-    char* newSlots = (char*)malloc((usize)newCapacity * HashTable::slotSize());
-    if (!newSlots)
-    {
-      free(newTags);
-      throwBadAlloc();
-    }
+    OwnedBlock tagsBlock(newTags, alignof(u8)); // freed when the slots cannot be had
+    char* newSlots = (char*)allocateBytes((usize)newCapacity * HashTable::slotSize(), HashTable::slotAlignment());
+    tagsBlock.release();
     memset(newTags, hashSlotEmpty, (usize)newCapacity);
     this.tags = newTags;
     this.slots = newSlots;
@@ -511,8 +516,8 @@ private:
       }
     if (oldTags)
     {
-      free(oldTags);
-      free(oldSlots);
+      freeArray(oldTags);
+      freeBytes(oldSlots, HashTable::slotAlignment());
     }
   }
 
@@ -530,8 +535,8 @@ private:
       {
         if constexpr (stable)
         {
-          E* entry = (E*)allocateBytes(sizeof(E));
-          OwnedBlock block(entry);
+          E* entry = (E*)allocateBytes(sizeof(E), alignof(E));
+          OwnedBlock block(entry, alignof(E));
           new (entry) E(*other.entryAt(i));
           block.release();
           ((E**)this.slots)[i] = entry;

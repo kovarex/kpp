@@ -28,7 +28,9 @@ enum class TyKind : uint8_t
            // count = 1 marks a brace list argument (TypeTable::braceList)
   Enum,    // decl = EnumDecl
   Param,   // decl = TemplateParamDecl: dependent on a template parameter
-  DependentMember, // inner = a dependent type, value = a member's symbol: `T::Unit`, resolved when T is substituted
+  DependentMember, // inner = a dependent type, value = a member's symbol: `T::Unit`, resolved when T is substituted;
+                   // count = 1 marks a type trait applied to it instead, value the trait's symbol: `std::RemoveReference<T>`,
+                   // applied when T is substituted (TypeTable::dependentTrait)
   Lambda,  // inner = return type (null if unknown), args = parameters; decl = the LambdaExpr owner (unused)
   MemberPointer, // inner = member type, decl = owning class decl (may be null)
   Auto,    // Placeholder inside a declared type, replaced by deduction.
@@ -53,6 +55,7 @@ struct Ty
   bool isNoexcept() const { return kind == TyKind::Function && (count & 2); }    // TypeTable::function's noexcept
   uint8_t memberQualifiers() const { return kind == TyKind::Function ? uint8_t(count >> 2) : uint8_t(0); } // TypeTable::function's
   bool isObjectValue() const { return kind == TyKind::Value && count == 1; }     // TypeTable::objectValue
+  bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
 
   TyKind kind;
   uint8_t bits = 0;
@@ -64,6 +67,9 @@ struct Ty
   // (GlobalScope::Impl::directBases). No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint16_t instanceBases = 0;
   uint32_t count = 0;
+  // Whether the type depends on a template parameter, with none bound (TypeTable::isDependent): 0 not worked out yet, 1 no,
+  // 2 yes. No part of the type's identity. Written from several threads, through atomic_ref.
+  mutable uint8_t dependence = 0;
   int64_t value = 0; // Value kinds only.
   const Ty* inner = nullptr;
   Span<const Ty*> args;

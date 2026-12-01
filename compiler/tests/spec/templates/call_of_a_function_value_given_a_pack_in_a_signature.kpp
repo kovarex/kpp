@@ -1,0 +1,87 @@
+// spec: in a function template's signature, a call of a lambda, a generic lambda, a pointer to a function, a reference to one or an object with an operator() given a pack expansion (`decltype(f(a...))`, `decltype(std::forward<F>(f)(std::forward<A>(a)...))`, `decltype(((F&&)f)((A&&)a...))`, as an Invoke is written) takes each element of the pack as an argument of its own, none for an empty pack; and the call forms only when its arguments are as many as the parameters take (a lambda's default argument counted) and each converts to its parameter, so that a priority tag's fallback is chosen otherwise, with a pack and without ([temp.deduct] 8, [over.match.viable] 2); std::isInvocable counts a lambda's default argument so too; clang prints the same
+// found: Unreal Engine's Core, whose Invoke is written so: the pack was one argument, matched with the first parameter, so the result type never formed for a lambda or a pointer to a function given one element ("its result type does not form", and "a call that did not resolve yet" in its code generation), and where a priority tag's fallback stood beside it, the fallback ran instead, silently (`-1 -1` for `12 8`); a call given more arguments than a lambda takes formed, so the fallback was not chosen ("codegen does not support too many arguments to a lambda"); and isInvocable of a lambda given fewer arguments than it has parameters, the rest with defaults, was false (C++'s is true)
+i32 twice(const i32& x) { return x * 2; }
+i32 sum3(i32 a, i32 b, i32 c) { return a + b + c; }
+
+template<typename F, typename... A>
+auto invokePlain(F&& f, A&&... a) -> decltype(f(a...))
+{
+  return f(a...);
+}
+
+template<typename F, typename... A>
+auto invokeForward(F&& f, A&&... a) -> decltype(std::forward<F>(f)(std::forward<A>(a)...))
+{
+  return std::forward<F>(f)(std::forward<A>(a)...);
+}
+
+template<typename F, typename... A>
+auto invokeCast(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...))
+{
+  return ((F&&)f)((A&&)a...);
+}
+
+struct Adder
+{
+  i32 operator()(i32 a, i32 b) const { return a + b; }
+};
+
+struct Low
+{
+};
+
+struct High : Low
+{
+};
+
+template<typename F, typename... A>
+auto tryPack(High, F&& f, A&&... a) -> decltype(f(a...))
+{
+  return f(a...);
+}
+
+template<typename F, typename... A>
+i32 tryPack(Low, F&&, A&&...)
+{
+  return -1;
+}
+
+template<typename F, typename X, typename Y>
+auto tryTwo(High, F&& f, X&& x, Y&& y) -> decltype(f(x, y))
+{
+  return f(x, y);
+}
+
+template<typename F, typename X, typename Y>
+i32 tryTwo(Low, F&&, X&&, Y&&)
+{
+  return -2;
+}
+
+int main()
+{
+  auto triple = [](i32 x) { return x * 3; };
+  auto product = [](i32 x, i32 y) { return x * y; };
+  auto five = []() { return 5; };
+  auto scaled = [](i32 x, i32 by = 10) { return x * by; };
+  auto next = [](auto x) { return x + 1; };
+  Adder adder;
+  i32 (*doubled)(const i32&) = &twice;
+  std::println(invokePlain(triple, 4), " ", invokePlain(doubled, 4), " ", invokePlain(product, 4, 5), " ",
+               invokePlain(five), " ", invokePlain(sum3, 1, 2, 3), " ", invokePlain(scaled, 4));
+  std::println(invokeForward(triple, 4), " ", invokeForward(doubled, 4), " ", invokeForward(product, 4, 5), " ",
+               invokeForward(five), " ", invokeForward(sum3, 1, 2, 3));
+  std::println(invokeCast(triple, 4), " ", invokeCast(doubled, 4), " ", invokeCast(product, 4, 5), " ", invokeCast(five), " ",
+               invokeCast(sum3, 1, 2, 3));
+  std::println(tryPack(High{}, triple, 4), " ", tryPack(High{}, triple, 4, 5), " ", tryPack(High{}, triple), " ",
+               tryPack(High{}, triple, "four"), " ", tryPack(High{}, five, 1));
+  std::println(tryPack(High{}, doubled, 4), " ", tryPack(High{}, doubled, 4, 5), " ", tryPack(High{}, doubled), " ",
+               tryPack(High{}, sum3, 1, 2), " ", tryPack(High{}, sum3, 1, 2, 3));
+  std::println(tryPack(High{}, scaled, 4), " ", tryPack(High{}, scaled, 4, 2), " ", tryPack(High{}, scaled));
+  std::println(tryPack(High{}, next, 4), " ", tryPack(High{}, next, 4, 5), " ", tryPack(High{}, next), " ",
+               tryPack(High{}, adder, 1, 2), " ", tryPack(High{}, adder, 1), " ", tryPack(High{}, adder, 1, 2, 3));
+  std::println(std::isInvocable<decltype(scaled), i32>, " ", std::isInvocable<decltype(scaled)>, " ",
+               std::isInvocable<decltype(triple), i32, i32>, " ", std::isInvocableR<i64, decltype(scaled), i32>);
+  std::println(tryTwo(High{}, product, 4, 5), " ", tryTwo(High{}, triple, 4, 5), " ", tryTwo(High{}, doubled, 4, 5));
+  return 0;
+}

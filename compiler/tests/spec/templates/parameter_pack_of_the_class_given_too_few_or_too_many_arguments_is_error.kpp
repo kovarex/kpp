@@ -1,0 +1,34 @@
+// spec: a function parameter pack of a class template's member whose pattern is the class's pack (`static i32 call(Ts... ts)` of Caller<i32, i32>) has the elements the class's arguments give, and the call gives one argument per element, as C++ has it ("too few arguments", "too many arguments"): too few or too many is an error, for a static member, a member function, a member template whose own parameter the call deduces and a constructor
+// found by the OpenTTD thread (2026-12-01): until then such a pack took any number of arguments, so a call short of its elements read the rest where nothing was passed and one past them dropped the rest, silently (this program printed 432092101005107), and OpenTTD's `Command<Commands::OpenCloseAirport>::Post(window_number)` was ambiguous between `Post(Targs... args)` and `Post(StringID err_message, Targs... args)`
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:26: error: the call of call gives 1 argument, and call takes 2 arguments
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:27: error: the call of call gives 3 arguments, and call takes 2 arguments: an argument is never dropped
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:28: error: the call of member gives 2 arguments, and member takes 3 arguments
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:29: error: the call of member gives 4 arguments, and member takes 3 arguments: an argument is never dropped
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:30: error: no withOwn takes (int32, int32): it takes 3 arguments, its parameter pack the elements its class's arguments give (line 18)
+// error: parameter_pack_of_the_class_given_too_few_or_too_many_arguments_is_error.kpp:31: error: no constructor of Caller<int32, int32> takes (int32, int32)
+template <typename... Ts>
+class Caller
+{
+public:
+  Caller(i32 first, Ts... ts) : sum(first * 100 + (0 + ... + ts)) {}
+
+  static i32 call(Ts... ts) { return (0 + ... + ts); }
+  i32 member(i32 first, Ts... ts) const { return this.sum + first * 100 + (0 + ... + ts); }
+  template <typename U>
+  static i32 withOwn(U u, Ts... ts) { return i32(u) * 1000 + (0 + ... + ts); }
+
+  i32 sum = 0;
+};
+
+i32 main()
+{
+  Caller<i32, i32> c(1, 2, 3);
+  i32 a = Caller<i32, i32>::call(1);
+  i32 b = Caller<i32, i32>::call(1, 2, 3);
+  i32 d = c.member(1, 2);
+  i32 e = c.member(1, 2, 3, 4);
+  i32 f = Caller<i32, i32>::withOwn(1, 2);
+  Caller<i32, i32> g(1, 2);
+  std::println(a, b, d, e, f, g.sum);
+  return 0;
+}

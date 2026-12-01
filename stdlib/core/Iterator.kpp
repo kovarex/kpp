@@ -6,6 +6,12 @@ struct ForwardIteratorTag : InputIteratorTag {};
 struct BidirectionalIteratorTag : ForwardIteratorTag {};
 struct RandomAccessIteratorTag : BidirectionalIteratorTag {};
 
+// The end of a range whose iterator knows itself where the range ends (std::default_sentinel_t): the
+// range's end() returns a DefaultSentinel, and the iterator's `bool operator==(DefaultSentinel) const`
+// says whether it is at the end, which a range-for asks of it.
+struct DefaultSentinel {};
+const DefaultSentinel defaultSentinel;
+
 // What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
 // class's from its value_type, difference_type and the rest.
 template<typename It>
@@ -109,6 +115,7 @@ template<typename Container>
 class BackInsertIterator
 {
 public:
+  using container_type = Container;
   using value_type = void;
   using difference_type = i64;
   using pointer = void;
@@ -131,6 +138,7 @@ public:
 
   BackInsertIterator<Container>& operator*() { return this; }
   BackInsertIterator<Container>& operator++() { return this; }
+  BackInsertIterator<Container> operator++(i32) { return this; }
 
 protected: // as the standard's container
   Container* container;
@@ -144,6 +152,7 @@ template<typename Container>
 class InsertIterator
 {
 public:
+  using container_type = Container;
   using value_type = void;
   using difference_type = i64;
   using pointer = void;
@@ -161,6 +170,7 @@ public:
 
   InsertIterator<Container>& operator*() { return this; }
   InsertIterator<Container>& operator++() { return this; }
+  InsertIterator<Container> operator++(i32) { return this; }
 
 protected: // as the standard's container
   Container* container;

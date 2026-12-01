@@ -6,6 +6,11 @@
 # Usage: gen.py SEED TESTS MODE > file   (MODE: int, float, mixed)
 import random, struct, sys, math
 
+# kpp's number types' names (i8 ... u64, usize, f32, f64) are built in, and a program may not declare one (design.md 13):
+# a name made of a letter and a number that is one gets a `_` after it (function f32 is `f32_`).
+NUMBER_NAMES = {'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'f32', 'f64'}
+def notNumberName(name): return name + '_' if name in NUMBER_NAMES else name
+
 class Ty:
     def __init__(s, name, kind, bits=0, signed=True, rank=0, tag=''):
         s.name, s.kind, s.bits, s.signed, s.rank, s.tag = name, kind, bits, signed, rank, tag
@@ -351,15 +356,15 @@ def main():
     calls = []
     for i in range(count):
         lines, params = g.test(r.randint(2, 5))
-        out.append('constexpr auto f%d(%s)' % (i, ', '.join(t.name + ' ' + n for n, t, v in params)))
+        out.append('constexpr auto %s(%s)' % (notNumberName('f%d' % i), ', '.join(t.name + ' ' + n for n, t, v in params)))
         out.append('{')
         out += lines
         out.append('}')
         args = ', '.join(g.lit_text(v, t) for n, t, v in params)
-        out.append('constexpr auto c%d = f%d(%s);' % (i, i, args))
+        out.append('constexpr auto c%d = %s(%s);' % (i, notNumberName('f%d' % i), args))
         calls.append('  show(%d, \'c\', c%d);' % (i, i))
         decl = ''.join('  volatile %s v%d_%d = %s;\n' % (t.name, i, j, g.lit_text(v, t)) for j, (n, t, v) in enumerate(params))
-        calls.append('  {\n' + decl + '  show(%d, \'r\', f%d(%s));\n  }' % (i, i, ', '.join('v%d_%d' % (i, j) for j in range(len(params)))))
+        calls.append('  {\n' + decl + '  show(%d, \'r\', %s(%s));\n  }' % (i, notNumberName('f%d' % i), ', '.join('v%d_%d' % (i, j) for j in range(len(params)))))
     n = 0
     for start in range(0, len(calls), 200):
         out.append('void part%d()\n{' % n)

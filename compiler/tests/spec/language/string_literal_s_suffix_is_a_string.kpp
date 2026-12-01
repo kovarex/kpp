@@ -1,0 +1,17 @@
+// spec: `"text"s` is a std::String of the literal's chars, its zeros too (C++'s operator""s), and `L"text"s` a std::WString, with no using-directive
+// ([basic.string.literals]): `==` compares the chars, auto deduces a String, which << appends to; until 2026-12-01 the suffix was
+// dropped and the literal was its chars' array, silently (`chars == "abc"s` compared addresses)
+void show(const char* text) { std::println("pointer ", text); }
+void show(const std::String& text) { std::println("string ", text); }
+int main()
+{
+  show("abc"s);
+  std::String owned = "abc";
+  const char* chars = owned.c_str();
+  auto text = "xyz"s;
+  text << "w";
+  std::String zeros = "a\0b"s;
+  std::WString wide = L"wide"s;
+  std::println(chars == "abc"s, " ", text, " ", zeros.size(), " ", wide.size(), " ", "ab"s + "cd");
+  return 0;
+}

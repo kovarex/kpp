@@ -1,0 +1,106 @@
+// spec: a class template's special members constrained by its arguments (`Opt(const Opt&) requires (std::isTriviallyCopyConstructible<T>) = default` beside one written for the other types, and `= delete` where T cannot be copied, as Unreal's TOptional declares them) are the ones whose requires clause holds for the instance's arguments: the copy and move constructors, copy assignment and destructor that copy, move, assign and destroy an object, a member's too, the destructor run at compile time, and those the traits read (isTriviallyDestructible, isTriviallyCopyable, isTriviallyCopyConstructible); clang prints the same
+// found: Unreal Engine's Core (TOptional): the code generator took the last copy constructor and the first destructor written, whatever their constraints, so a TOptional<FText>'s copy was "whose copy constructor is deleted" and, without the deleted one, an Opt<int> ran those written for other types, a silent wrong answer (`1 1 0 4` for `0 0 0 0`); the evaluator ran the last destructor written (`300 3` for `102 102`), and the traits counted any destructor written
+i32 copies = 0;
+i32 moves = 0;
+i32 assigns = 0;
+i32 destroys = 0;
+
+template<typename T>
+struct Opt
+{
+  Opt() = default;
+  Opt(const Opt& other) requires (std::isTriviallyCopyConstructible<T>) = default;
+  Opt(const Opt& other) requires (!std::isTriviallyCopyConstructible<T>) : set(other.set) { ++copies; }
+  Opt(const Opt& other) requires (!std::isCopyConstructible<T>) = delete;
+  Opt(Opt&& other) requires (std::isTriviallyCopyConstructible<T>) = default;
+  Opt(Opt&& other) requires (!std::isTriviallyCopyConstructible<T>) : set(other.set) { ++moves; }
+  Opt& operator=(const Opt& other) requires (std::isTriviallyCopyConstructible<T>) = default;
+
+  Opt& operator=(const Opt& other) requires (!std::isTriviallyCopyConstructible<T>)
+  {
+    this.set = other.set;
+    ++assigns;
+    return this;
+  }
+
+  ~Opt() requires (std::isTriviallyCopyConstructible<T>) = default;
+  ~Opt() requires (!std::isTriviallyCopyConstructible<T>) { ++destroys; }
+
+  bool set = false;
+};
+
+struct Text
+{
+  Text() = default;
+  Text(const Text& o) : n(o.n) {}
+
+  i32 n = 0;
+};
+
+struct Holder
+{
+  Opt<Text> text;
+  Opt<i32> number;
+};
+
+template<typename T>
+void exercise()
+{
+  {
+    Opt<T> a;
+    a.set = true;
+    Opt<T> b = a;
+    Opt<T> c = std::move(a);
+    Opt<T> d;
+    d = b;
+    std::print(b.set, c.set, d.set, " ");
+  }
+  std::println(copies, " ", moves, " ", assigns, " ", destroys);
+}
+
+template<typename T>
+struct Tracked
+{
+  Tracked(i32& log) : log(&log) {}
+  ~Tracked() requires (std::isIntegral<T>) { *this.log += 1; }
+  ~Tracked() requires (!std::isIntegral<T>) { *this.log += 100; }
+
+  i32* log = nullptr;
+};
+
+i32 destroyed()
+{
+  i32 log = 0;
+  {
+    Tracked<i32> a(log);
+    Tracked<f64> b(log);
+    Tracked<u8> c(log);
+  }
+  return log;
+}
+
+constexpr i32 atCompileTime = destroyed();
+
+int main()
+{
+  exercise<i32>();
+  exercise<Text>();
+  copies = 0;
+  moves = 0;
+  assigns = 0;
+  destroys = 0;
+  {
+    Holder h;
+    h.text.set = true;
+    Holder g = h;
+    Holder k;
+    k = g;
+    std::print(g.text.set, k.text.set, " ");
+  }
+  std::println(copies, " ", moves, " ", assigns, " ", destroys);
+  std::println(std::isTriviallyDestructible<Opt<i32>>, " ", std::isTriviallyDestructible<Opt<Text>>, " ",
+               std::isTriviallyCopyable<Opt<i32>>, " ", std::isTriviallyCopyable<Opt<Text>>, " ",
+               std::isTriviallyCopyConstructible<Opt<i32>>, " ", std::isTriviallyCopyConstructible<Opt<Text>>);
+  std::println(atCompileTime, " ", destroyed());
+  return 0;
+}

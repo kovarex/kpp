@@ -1,0 +1,227 @@
+// spec: std::isTrivial<T>, std::isStandardLayout<T> and std::isPod<T> are std::is_trivial_v, is_standard_layout_v and is_pod_v ([class.prop] 2 and 3, [basic.types.general] 9; is_pod_v deprecated in C++20 but there, Unreal's TIsPODType asks it as `__is_pod(T)`, which the converter writes as std::isPod): trivial is trivially copyable with a trivial default constructor; standard layout is no virtual function or base, data members of standard-layout types and no references under one access, standard-layout bases no two of one type, the data members of a class and its bases in one of them, and no base of its first member's type; a POD is both; a scalar is all three, an array as its element, cv-qualifiers aside, a reference and void none; a constant, in a template too (a TCallTraits that passes a small POD by value); clang prints the same but for two answers: Converting is trivial and a POD, kpp keeping a class's implicit default constructor beside its others (design.md 29; clang 010), and Reference is not trivial, its default constructor deleted by its reference member (C++20's eligible constructors, CWG 1496; clang 100)
+// found in Unreal Engine's Core (2026-11-30, TIsPODType's `enum { Value = __is_pod(T) };` in TCallTraits' pass-by-value test): no kpp trait, no constant, so every TCallTraitsParamTypeHelper<T, <unknown>>, 561 errors, where until then a primary template was taken silently
+struct Plain
+{
+  i32 x;
+  f64 y;
+};
+
+struct Initialized
+{
+  i32 x = 0;
+};
+
+struct UserDefault
+{
+  UserDefault() {}
+
+  i32 x;
+};
+
+struct Converting
+{
+  Converting(i32 v) : x(v) {}
+
+  i32 x;
+};
+
+struct Copying
+{
+  Copying() = default;
+  Copying(const Copying& other) : x(other.x) {}
+
+  i32 x;
+};
+
+class Mixed
+{
+public:
+  i32 sum() const { return this.a + this.b; }
+
+  i32 a;
+
+private:
+  i32 b;
+};
+
+class Hidden
+{
+public:
+  i32 sum() const { return this.a + this.b; }
+
+private:
+  i32 a;
+  i32 b;
+};
+
+class Virtual
+{
+public:
+  virtual i32 get() const { return 1; }
+};
+
+struct Base
+{
+  i32 a;
+};
+
+struct DerivedData : Base
+{
+  i32 b;
+};
+
+struct DerivedPlain : Base
+{
+  i32 twice() const { return this.a * 2; }
+};
+
+struct Empty
+{
+};
+
+struct FirstIsBase : Empty
+{
+  Empty first;
+  i32 x;
+};
+
+struct LaterIsBase : Empty
+{
+  i32 x;
+  Empty later;
+};
+
+struct Left : Empty
+{
+};
+
+struct Right : Empty
+{
+};
+
+struct Twice : Left, Right
+{
+  i32 x;
+};
+
+struct Reference
+{
+  i32& r;
+};
+
+struct HoldsMixed
+{
+  Mixed m;
+};
+
+union Number
+{
+  i32 i;
+  f32 f;
+};
+
+struct Bits
+{
+  u32 low : 4;
+  u32 high : 28;
+};
+
+template <typename T>
+struct Box
+{
+  T value;
+};
+
+enum class Mode
+{
+  A,
+  B
+};
+
+struct Anonymous
+{
+  union
+  {
+    i32 i;
+    f32 f;
+  };
+  i32 tag;
+};
+
+struct Small
+{
+  i32 x;
+  i32 y;
+};
+
+template <typename T>
+struct IsPodType
+{
+  enum { Value = std::isPod<T> };
+};
+
+template <typename T, bool Small>
+struct ParamHelper
+{
+  using Param = const T&;
+};
+
+template <typename T>
+struct ParamHelper<T, true>
+{
+  using Param = const T;
+};
+
+template <typename T>
+struct CallTraits
+{
+  enum { PassByValue = sizeof(T) <= sizeof(void*) && IsPodType<T>::Value };
+  using Param = typename ParamHelper<T, PassByValue>::Param;
+};
+
+static_assert(std::isSame<CallTraits<Small>::Param, const Small> && std::isSame<CallTraits<Copying>::Param, const Copying&>);
+static_assert(std::isSame<CallTraits<Plain>::Param, const Plain&> && std::isSame<CallTraits<i32*>::Param, i32* const>);
+
+template <typename T>
+void show() { std::print(i32(std::isTrivial<T>), i32(std::isStandardLayout<T>), i32(std::isPod<T>), " "); }
+
+i32 main()
+{
+  auto none = []() { return 1; };
+  i32 v = 2;
+  auto byValue = [v]() { return v; };
+  show<Plain>();
+  show<Initialized>();
+  show<UserDefault>();
+  show<Converting>();
+  show<Copying>();
+  show<Mixed>();
+  show<Hidden>();
+  show<Virtual>();
+  show<DerivedData>();
+  show<DerivedPlain>();
+  show<FirstIsBase>();
+  show<LaterIsBase>();
+  show<Twice>();
+  show<Reference>();
+  show<HoldsMixed>();
+  std::println();
+  show<Number>();
+  show<Bits>();
+  show<Box<i32>>();
+  show<Box<Mixed>>();
+  show<Mode>();
+  show<Anonymous>();
+  show<i32>();
+  show<i32*>();
+  show<const Plain>();
+  show<Plain[3]>();
+  show<Initialized[2]>();
+  show<i32&>();
+  show<void>();
+  show<decltype(none)>();
+  std::println();
+  std::println(i32(std::isTrivial<decltype(byValue)>), i32(std::isPod<decltype(byValue)>), " ", i32(IsPodType<Small>::Value),
+               i32(IsPodType<Copying>::Value));
+  return none() + byValue() - 3;
+}

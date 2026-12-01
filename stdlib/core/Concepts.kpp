@@ -1,0 +1,18 @@
+// Concepts of the standard's <concepts> that converted code names (std::same_as, std::integral ...), defined as C++
+// defines them, so that one subsumes another as there (SignedIntegral<T> is Integral<T> and more: a template taking a
+// SignedIntegral is chosen over one taking an Integral for an i32). A type-constraint names them: `template <Integral T>`,
+// `const Integral auto& value`, `{ *it } -> SameAs<i32&>` (the expression's type with its value category, decltype's).
+// ConvertibleTo and EqualityComparable were variable templates until 2026-12-01, which a type-constraint may not name.
+
+// std::same_as: both ways, as C++ has it, so that SameAs<T, U> and SameAs<U, T> subsume each other.
+template<typename T, typename U> concept SameAs = isSame<T, U> && isSame<U, T>;
+// std::derived_from: Base is a public base of Derived, or Derived itself (a class); no base of a scalar.
+template<typename Derived, typename Base> concept DerivedFrom = isBaseOf<Base, Derived> && isConvertible<const volatile Derived*, const volatile Base*>;
+template<typename From, typename To> concept ConvertibleTo = isConvertible<From, To>;
+template<typename T> concept EqualityComparable = requires (const T& a, const T& b) { a == b; a != b; };
+// std::integral, signed_integral, unsigned_integral, floating_point: bool and the character types are integral, bool
+// unsigned; a reference is none (Integral<i32&> is false), a const or volatile type is.
+template<typename T> concept Integral = isIntegral<T>;
+template<typename T> concept SignedIntegral = Integral<T> && isSigned<T>;
+template<typename T> concept UnsignedIntegral = Integral<T> && !SignedIntegral<T>;
+template<typename T> concept FloatingPoint = isFloatingPoint<T>;

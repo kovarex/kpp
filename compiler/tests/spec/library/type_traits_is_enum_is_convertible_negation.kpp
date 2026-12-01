@@ -1,0 +1,24 @@
+// spec: the library's IsEnum, IsConvertible (std::is_enum, std::is_convertible) and Negation (std::negation) as types with `::value`, which conjunction and disjunction (std::conjunction_v, disjunction_v) take: an enum class is an enum that converts to no integer, an integer and a class are no enum, a class converts by its implicit conversion operator; clang prints the same
+// found by the OpenTTD thread (2026-12-01): OpenTTD's core/enum_type.hpp defines `is_scoped_enum_v = std::conjunction_v<std::is_enum<T>, std::negation<std::is_convertible<T, int>>>` and the library had none of the three, so every requires clause naming is_scoped_enum_v (WindowNumber's, Hotkey's, MakeDropDownListStringItem's constructors) failed: 279 of the converted game's errors
+enum class Color : u8
+{
+  Red,
+  Green
+};
+
+struct Holder
+{
+  implicit operator i32() const { return 1; }
+};
+
+template<typename T>
+constexpr bool isScopedEnum = std::conjunction<std::IsEnum<T>, std::Negation<std::IsConvertible<T, i32>>>;
+
+i32 main()
+{
+  std::println(isScopedEnum<Color>, " ", isScopedEnum<i32>, " ", isScopedEnum<Holder>, " ", std::IsEnum<Color>::value, " ",
+               std::IsEnum<Holder>::value, " ", std::IsConvertible<Holder, i32>::value, " ",
+               std::IsConvertible<Color, i32>::value, " ", std::Negation<std::IsEnum<i32>>::value, " ",
+               std::disjunction<std::IsEnum<i32>, std::Negation<std::IsConvertible<Holder, i32>>>);
+  return 0;
+}

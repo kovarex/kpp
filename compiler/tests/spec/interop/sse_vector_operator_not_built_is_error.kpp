@@ -1,0 +1,39 @@
+// spec: the operators kpp does not build on SSE vectors are errors (sse_vector_operators_lane_by_lane has the ones it builds): a comparison, which clang makes lane by lane into a vector of masks; an operator of two vector types, which clang computes on the left one's lanes with the right one's bits (`a + d` of an __m128 and an __m128d adds a double's halves as floats); a float vector's & % and ~, which clang refuses; ++ and --, which clang refuses
+// found comparing kpp's vector operators with clang's: each was an instruction clang refused (`fcmp` of vectors used as one bool, `add <4 x float>` of an __m128 and an __m128d), and `++a` was lane 0's bits read as an int32, plus 1, in every lane (1065353216 of 1.0f), a silent wrong answer
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_vector_operator_not_built_is_error.kpp:13: error: < on __m128 is not built: clang compares vectors lane by lane, a vector of masks; use an intrinsic (_mm_cmplt_ps, _mm_cmpeq_epi32 ...) (in less(__m128, __m128))
+// error: sse_vector_operator_not_built_is_error.kpp:14: error: == on __m128i is not built: clang compares vectors lane by lane, a vector of masks; use an intrinsic (_mm_cmplt_ps, _mm_cmpeq_epi32 ...) (in same(__m128i, __m128i))
+// error: sse_vector_operator_not_built_is_error.kpp:15: error: + of __m128 and __m128d, two vector types, is refused (clang reads the right one's bits as the left one's lanes): convert one first, by its value or its bits (an intrinsic: _mm_cvtpd_ps, _mm_castpd_ps ...) (in mixed(__m128, __m128d))
+// error: sse_vector_operator_not_built_is_error.kpp:16: error: & on __m128 is not built: a float vector has + - * / only (clang refuses the others too) (in bits(__m128, __m128))
+// error: sse_vector_operator_not_built_is_error.kpp:17: error: % on __m128 is not built: a float vector has + - * / only (clang refuses the others too) (in remainder(__m128, __m128))
+// error: sse_vector_operator_not_built_is_error.kpp:18: error: ~ on __m128 is not built: a float vector has + - * / only (clang refuses the others too) (in complement(__m128))
+// error: sse_vector_operator_not_built_is_error.kpp:22: error: ++ on __m128: a vector is not incremented or decremented (clang refuses it too): add or subtract a vector of ones (in stepped(__m128))
+extern "C" import "intrin.h";
+
+bool less(__m128 a, __m128 b) { return a < b; }
+bool same(__m128i a, __m128i b) { return a == b; }
+__m128 mixed(__m128 a, __m128d d) { return a + d; }
+__m128 bits(__m128 a, __m128 b) { return a & b; }
+__m128 remainder(__m128 a, __m128 b) { return a % b; }
+__m128 complement(__m128 a) { return ~a; }
+
+__m128 stepped(__m128 a)
+{
+  ++a;
+  return a;
+}
+
+int main()
+{
+  __m128 a = {};
+  __m128i i = {};
+  __m128d d = {};
+  (void)less(a, a);
+  (void)same(i, i);
+  (void)mixed(a, d);
+  (void)bits(a, a);
+  (void)remainder(a, a);
+  (void)complement(a);
+  (void)stepped(a);
+  return 0;
+}

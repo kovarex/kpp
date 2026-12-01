@@ -1,0 +1,52 @@
+// cppinput: C++'s stringstream, ostringstream and istringstream (<sstream>) are the library's StringStream: `<<`
+// writes text, a string_view and characters to it, str() is the text, and getline reads it a line or a field at a
+// time. As OpenTTD builds its information texts (engine_gui.cpp's `std::StringStream res; res << GetString(...);
+// res << '\n'; return res.str();`, cargotype.cpp's `line << list_separator` of a string_view) and splits text
+// (driver.cpp's `std::StringStream buffer(name); std::getline(buffer, dname, ':'); while (std::getline(buffer,
+// param, ','))`, fileio.cpp's getline in a for's condition, console_cmds.cpp's lines).
+
+private std::String Describe(std::StringView separator)
+{
+	std::StringStream res;
+	res << std::String("cost");
+	res << separator;
+	res << "weight" << '\n';
+	return res.str();
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	if (Describe(", ") != "cost, weight\n") ++failures;
+
+	std::StringStream out;
+	out << "a" << 'b';
+	if (out.str() != "ab") ++failures;
+
+	std::String name = "null:a,b,,c";
+	std::StringStream buffer(name);
+	std::String dname;
+	std::getline(buffer, dname, ':');
+	std::String param;
+	std::Vector<std::String> parms;
+	while (std::getline(buffer, param, ',')) parms.push_back(param);
+	if (dname != "null" || parms.size() != 4 || parms[2] != "" || parms[3] != "c") ++failures;
+
+	std::StringStream ss(std::String("a/../b/./c"));
+	std::Vector<std::String> tokens;
+	for (std::String token; std::getline(ss, token, '/'); /* nothing */) {
+		if (token == "..") {
+			tokens.pop_back();
+		} else if (token != ".") {
+			tokens.push_back(token);
+		}
+	}
+	if (tokens.size() != 2 || tokens[0] != "b" || tokens[1] != "c") ++failures;
+
+	std::StringStream in(std::String("one\ntwo\n"));
+	std::String line;
+	i32 lines = 0;
+	while (std::getline(in, line)) ++lines;
+	if (lines != 2 || !in.eof()) ++failures;
+	return failures;
+}

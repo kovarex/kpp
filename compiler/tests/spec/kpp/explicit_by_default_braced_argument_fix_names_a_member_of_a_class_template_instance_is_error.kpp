@@ -1,0 +1,100 @@
+// spec: the fix of a function argument's braces names a type declared in a class template's instance by that instance, its arguments first (`game::Timer<Calendar>::Trigger{}` of an enumeration, `game::Timer<i32>::Period::Mark{3}`, `game::Timer<i32>::Box<f64>::Lid{1.5}` in a member class template), and a full specialization by its template and the arguments it writes (`Flag<true>{}`, `Set<i32, Order<void>>{}` of a default `Order<>`), where the parameter's type is a template's parameter or a dependent alias, which the fix cannot write as the parameter does. Found in OpenTTD's openttd.cpp, whose `TimerManager<TimerGameCalendar>::Elapsed({})` gives `TimerGame<struct Calendar>::Trigger` its `{}` (the error named `Trigger<Calendar>{...}`, no fix), and industry_cmd.cpp's `Industry::industries.fill({})` of a `FlatSet<IndustryID, std::less<>>` (`FlatSet<IndustryID, std::Less/spec37677ed9_0>{...}`)
+// kpp: --no-std
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:86: error: the braces of a function argument name their type: write `game::Timer<Calendar>::Trigger{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:88: error: the braces of a function argument name their type: write `game::Timer<i32>::Period{1, 2}`, not `{1, 2}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:90: error: the braces of a function argument name their type: write `game::Timer<i32>::Period::Mark{3}`, not `{3}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:92: error: the braces of a function argument name their type: write `game::Timer<i32>::Box<f64>{2.5}`, not `{2.5}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:94: error: the braces of a function argument name their type: write `game::Timer<i32>::Box<f64>::Lid{1.5}`, not `{1.5}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:96: error: the braces of a function argument name their type: write `Flag<true>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_member_of_a_class_template_instance_is_error.kpp:98: error: the braces of a function argument name their type: write `Set<i32, Order<void>>{}`, not `{}` (design.md "Explicit by default")
+struct Calendar;
+
+namespace game
+{
+template<typename T> struct Timer
+{
+  enum class Trigger : u8
+  {
+    Day,
+    Week
+  };
+
+  struct Period
+  {
+    i32 a = 0;
+    i32 b = 0;
+
+    struct Mark
+    {
+      i32 at = 0;
+    };
+  };
+
+  template<typename U> struct Box
+  {
+    U value;
+
+    struct Lid
+    {
+      U cover;
+    };
+  };
+};
+}
+
+template<typename T> struct Manager
+{
+  using Elapsed = typename T::Trigger;
+
+  static i32 elapsed(Elapsed value) { return i32(value); }
+};
+
+template<typename T> struct Slot
+{
+  T value;
+
+  void put(const T& v) { this.value = v; }
+};
+
+template<typename T = void> struct Order
+{
+  i32 kind = 0;
+};
+
+template<> struct Order<void>
+{
+  i32 kind = 1;
+};
+
+template<bool B> struct Flag
+{
+  i32 value = 1;
+};
+
+template<> struct Flag<true>
+{
+  i32 value = 2;
+};
+
+template<typename K, typename C = Order<>> struct Set
+{
+  K key = K();
+};
+
+i32 main()
+{
+  i32 total = Manager<game::Timer<Calendar>>::elapsed({});
+  Slot<game::Timer<i32>::Period> period;
+  period.put({1, 2});
+  Slot<game::Timer<i32>::Period::Mark> mark;
+  mark.put({3});
+  Slot<game::Timer<i32>::Box<f64>> box;
+  box.put({2.5});
+  Slot<game::Timer<i32>::Box<f64>::Lid> lid;
+  lid.put({1.5});
+  Slot<Flag<true>> flag;
+  flag.put({});
+  Slot<Set<i32>> set;
+  set.put({});
+  return total + period.value.a + mark.value.at + i32(box.value.value) + i32(lid.value.cover) + flag.value.value + set.value.key;
+}

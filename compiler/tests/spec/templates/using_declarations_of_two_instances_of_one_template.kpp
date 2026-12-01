@@ -1,0 +1,57 @@
+// spec: the functions using-declarations bring from two instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, `using Base<i16>::width; using Base<i64>::width;`) are two functions each, as C++ has them: overload resolution ranks each with its instance's arguments, and the call runs the instance it chose, through an object, `this`, the class's name (`This::size` too), a qualified name (`d.Overloads<i32, f64>::width(2.5)`) and in a constant expression; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): the set had the first instance's arguments, so `o.width(2.5)` was ranked and called as Base<i32>'s (40 for 87), `Overloads<i32, f64>::size(2.5)` was 4 for 8 at run time and in a static_assert, and `o.twice(1.25)` 2 for 2.5, silently
+template <typename T>
+struct Base
+{
+  i32 tag = 0;
+
+  static usize size(T) { return sizeof(T); }
+  usize width(T) const { return sizeof(T) * 10 + usize(this.tag); }
+  T twice(T x) const { return x + x; }
+};
+
+template <typename... Ts>
+struct Overloads : Base<Ts>...
+{
+  using Base<Ts>::size...;
+  using Base<Ts>::width...;
+  using Base<Ts>::twice...;
+
+  usize both(i32 i, f64 d) const { return this.width(i) * 1000 + this.width(d); }
+  static usize sizes() { return This::size(1) * 10 + This::size(2.5); }
+};
+
+struct Pair : Base<i16>, Base<i64>
+{
+  using Base<i16>::width;
+  using Base<i64>::width;
+};
+
+struct Derived : Overloads<i32, f64>
+{
+  usize viaQualifier() const { return this.Overloads<i32, f64>::width(2.5) * 1000 + this.Overloads<i32, f64>::width(1); }
+  static usize sizes() { return Overloads<i32, f64>::size(2.5) * 10 + Derived::size(1); }
+};
+
+usize constantWidth()
+{
+  Overloads<i32, f64> o;
+  return o.width(2.5) * 100 + o.width(1);
+}
+
+static_assert(Overloads<i32, f64>::size(2.5) == 8);
+static_assert(constantWidth() == 8040);
+
+i32 main()
+{
+  Overloads<i32, f64> o;
+  static_cast<Base<f64>&>(o).tag = 7;
+  std::println(Overloads<i32, f64>::size(1), " ", Overloads<i32, f64>::size(2.5), " ", o.width(1), " ", o.width(2.5), " ", o.both(1, 2.5));
+  std::println(o.twice(1.25), " ", o.twice(21), " ", Overloads<f64, i32>::size(1), " ", Overloads<f64, i32>::size(2.5), " ", Overloads<i32, f64>::sizes());
+  Pair p;
+  std::println(p.width(i16(1)), " ", p.width(i64(1)), " ", constantWidth());
+  Derived d;
+  static_cast<Base<f64>&>(d).tag = 7;
+  std::println(d.Overloads<i32, f64>::width(2.5), " ", d.viaQualifier(), " ", Derived::sizes(), " ", d.size(2.5));
+  return 0;
+}

@@ -1,0 +1,41 @@
+// spec: a file's `private` operator functions (design.md 15) are candidates in that file only, as a C++ source file's static operators are in its translation unit: two files' private operator== and operator- for one global class each call their own, a private one hides the global one of its parameters in its file (the global one stays the other files'), the file's functions in a namespace, out of their class's file and a global's initializer and a static_assert call it, and a private class's private operator< sorts it in a library template's instance
+// factorio: none yet (OpenTTD's script_priorityqueue.cpp `static bool operator==(const PriorityItem&, const HSQOBJECT&)` and newgrf_badge_gui.cpp's `static auto operator<=>`, Unreal's CustomVersion.cpp operator<< in an anonymous namespace); until 2026-12-01 this file called there.kpp's operators (Item a class of a file with private names) and the global operator== of Tag instead of its own, silently: `false false false false false` and `false true 3 -3 -3`, and the static_assert failed
+private bool operator==(const Item& item, i32 id) { return item.id + 1 == id; }
+private bool operator==(const Tag& tag, i32 id) { return tag.id + 100 == id; }
+private Item operator-(const Item& item) { return Item(item.id * -10); }
+
+private bool startFlag = Item(3) == 4;
+static_assert(Item(3) == 4);
+
+namespace Checks
+{
+  bool inNamespace(const Item& item) { return item == 4; }
+}
+
+bool Holder::check(const Item& item) const { return item == 4; }
+
+private struct Rank
+{
+  i32 value = 0;
+};
+
+private bool operator<(const Rank& a, const Rank& b) { return a.value > b.value; }
+
+i32 firstRank()
+{
+  std::Vector<Rank> ranks;
+  ranks.push_back(Rank(1));
+  ranks.push_back(Rank(3));
+  ranks.push_back(Rank(2));
+  std::sort(ranks.begin(), ranks.end());
+  return ranks[0].value;
+}
+
+i32 main()
+{
+  Item item(3);
+  Tag tag(3);
+  std::println(item == 4, " ", matchesThere(item), " ", Checks::inNamespace(item), " ", Holder().check(item), " ", startFlag);
+  std::println(tag == 103, " ", tagThere(tag), " ", firstRank(), " ", (-item).id, " ", negatedThere(item));
+  return 0;
+}

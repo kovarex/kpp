@@ -1,0 +1,18 @@
+// spec: `o.*p` or `q->*p` of a pointer to a member function anywhere but as a call's callee is an error ([expr.mptr.oper] 6: the result can only be called), as clang's
+// found writing language/member_function_pointer_access_is_only_called (2026-11-30): such an access was the member function itself, a value of a function's type
+// error: member_function_pointer_access_not_called_is_error.kpp:15: error: the member function that .* gives can only be called, `(object.*member)(arguments)` ([expr.mptr.oper] 6)
+// error: member_function_pointer_access_not_called_is_error.kpp:16: error: the member function that ->* gives can only be called, `(pointer->*member)(arguments)` ([expr.mptr.oper] 6)
+struct Field
+{
+  i32 twice(i32 x) const { return x * 2; }
+};
+
+i32 main()
+{
+  Field f;
+  const Field* p = &f;
+  i32 (Field::*twice)(i32) const = &Field::twice;
+  auto bound = f.*twice;
+  auto alsoBound = p->*twice;
+  return (f.*twice)(2) - 4;
+}

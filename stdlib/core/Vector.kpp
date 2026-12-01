@@ -65,7 +65,7 @@ public:
   {
     this.clear();
     if (this.items)
-      free(this.items);
+      freeArray(this.items);
   }
 
   Vector<T>& operator=(const Vector<T>& other)
@@ -82,7 +82,7 @@ public:
       return this;
     this.clear();
     if (this.items)
-      free(this.items);
+      freeArray(this.items);
     this.items = other.items;
     this.length = other.length;
     this.allocated = other.allocated;
@@ -163,7 +163,7 @@ public:
       return;
     if (this.length == 0)
     {
-      free(this.items);
+      freeArray(this.items);
       this.items = nullptr;
       this.allocated = 0;
       return;
@@ -248,7 +248,7 @@ public:
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       new (grown + this.length) T(value);
       block.release();
       this.adoptBlock(grown, newCapacity);
@@ -269,7 +269,7 @@ public:
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       new (grown + this.length) T(move(value));
       block.release();
       this.adoptBlock(grown, newCapacity);
@@ -292,7 +292,7 @@ public:
     {
       ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
       T* grown = allocateArray<T>(newCapacity);
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       new (grown + this.length) T(forward<Args>(args)...);
       block.release();
       this.adoptBlock(grown, newCapacity);
@@ -369,7 +369,7 @@ public:
       // fewer, the differential test stdlib-e/ct1). A throw leaves the vector as it was.
       ContainerSize newCapacity = this.capacityFor(newLength);
       T* grown = allocateArray<T>(newCapacity);
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       BuiltObjects built(destroyObjects<T>);
       while (built.count() < i64(newLength - this.length))
         built.add(new (grown + this.length + built.count()) T(value));
@@ -650,7 +650,7 @@ private:
       relocate(block, this.items, (i64)index);
       relocate(block + index + count, this.items + index, (i64)following);
       if (this.items)
-        free(this.items);
+        freeArray(this.items);
       this.items = block;
       this.allocated = newCapacity;
       this.length = needed;
@@ -754,7 +754,7 @@ private:
     {
       ContainerSize newCapacity = needed > this.allocated ? this.capacityFor(needed) : this.allocated;
       T* grown = allocateArray<T>(newCapacity);
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       BuiltObjects fresh(destroyObjects<T>);
       for (; fresh.count() < (i64)count; ++first)
         fresh.add(new (grown + index + fresh.count()) T(*first));
@@ -780,7 +780,7 @@ private:
       for (ContainerSize i = 0; i < this.length; ++i)
         this.items[i].~T();
       if (this.items)
-        free(this.items);
+        freeArray(this.items);
       block.release();
       this.items = grown;
       this.allocated = newCapacity;
@@ -858,7 +858,7 @@ private:
       this.adoptBlock(grown, newCapacity);
     else
     {
-      OwnedBlock block(grown);
+      OwnedBlock block(grown, alignof(T));
       this.adoptBlock(grown, newCapacity);
       block.release();
     }
@@ -876,7 +876,7 @@ private:
         relocate(block, this.items, this.length);
       else
         relocateIfNoexcept(block, this.items, this.length);
-      free(this.items);
+      freeArray(this.items);
     }
     this.items = block;
     this.allocated = newCapacity;
@@ -900,7 +900,7 @@ private:
   {
     ContainerSize newCapacity = this.capacityFor((u64)this.length + 1);
     T* grown = allocateArray<T>(newCapacity);
-    OwnedBlock block(grown);
+    OwnedBlock block(grown, alignof(T));
     BuiltObjects appended(destroyObjects<T>);
     appended.add(new (grown + this.length) T(forward<Args>(args)...));
     this.adoptBlock(grown, newCapacity);

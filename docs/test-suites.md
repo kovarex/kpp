@@ -499,3 +499,31 @@ identifiers, are UndergroundPipe2x2SmartFixing and ZipFile4GBWriteRead (override
 - UnitTest++'s CheckStartsWith answers true for a container that does not start with the prefix
   (Checks.h:290, after writing its failure). `UnitTest::startsWith` answers as it does, as
   Deconstruction.DragAndDropDeconstructionPlanner{Entity,Tile}FilterWithLatency fail otherwise.
+
+## Catch2's tests (2026-12-01)
+
+OpenTTD's tests are Catch2's (95 `TEST_CASE`s in 18 files of src/tests, 953 `CHECK`s). The converter writes them
+as kpp's own in any file that includes Catch2's header (catch.hpp, or a catch2/ header of version 3), whether or
+not the header is converted: Converter/CatchTests.inl, with or without `--convert-native-tests`. Catch2's own
+`main` (test_main.cpp's `CATCH_CONFIG_MAIN`) is the runner's.
+
+| Catch2 | kpp |
+|---|---|
+| `TEST_CASE("FlatSet - basic")` | `test FlatSetBasic`: the name's words, each from a capital, its letters, digits and underscores kept; a second test of one identifier in a file gets `2`, `3`, ... |
+| `TEST_CASE("name", "[tag]")` | the tags left out (kpp's tests have none); a hidden one (`[.]`, `[.name]`, `[!hide]`) or one expected to fail (`[!shouldfail]`, `[!mayfail]`) stays `TEST_CASE`, a compile error |
+| `TEST_CASE_METHOD(Fixture, "name")` | `test Name : Fixture` |
+| `CHECK(x)` / `REQUIRE(x)` | `check(x)` / `require(x)`: Catch2's CHECK goes on after a failure, as `check` does. `CHECK((a == b))` is `check(a == b)`, which shows the operands. |
+| `CHECK_FALSE(x)` / `REQUIRE_FALSE(x)` | `check(!x)` / `require(!x)`, `!(x)` where x is more than a name, a call, a member or an element |
+| `REQUIRE_NOTHROW(e)` | `e;`: an exception that leaves a test fails it and ends it |
+| `REQUIRE_THROWS_AS(e, T)` | `requireThrows<T>(e)` |
+| `FAIL(a << b)` | `fail(a, b)` |
+| `SECTION("name") { ... }` at the top of a test | a test of its own per section, `Test_Name`: the test's statements outside sections and that section's, in their order (Catch2 runs the test once per section). The section's statements take its place, or its block where statements outside sections follow it. A section inside another, or not at the top, stays `SECTION`. |
+| `T x = GENERATE(...);` at the top of a test | `for (T x : values)` around the statements after it (Catch2 runs the rest once per value): `from_range(std::begin(c), std::end(c))` and `from_range(c)` are `c`, `values({a, b})` and `a, b` are `{a, b}`. Catch2's other generators, one elsewhere and one a `return` outside a lambda follows (which would end the loop) stay `GENERATE`. A failed `require` ends the loop, where Catch2 goes on with the next value: the test fails either way. |
+| `INFO(a << b);` / `CAPTURE(x, y);` | the messages of the checks after it in its scope (Catch2 shows them with a failed assertion there): `check(c, a, b, "; x := ", x, "; y := ", y)`. A check in a function called there does not get them. |
+| a function that uses a check | a `test` function (withTestDeclarationsMarked) |
+
+The rest of Catch2 (`CHECK_NOTHROW`, `CHECK_THROWS`, matchers, `DYNAMIC_SECTION`, `TEMPLATE_TEST_CASE`, BDD's
+`SCENARIO`) stays Catch2's macros, compile errors. The tests are checked only by a test build: OpenTTD's pipeline
+checks with `--tests` (kovarex/OpenTTD, kpp/run.sh), and `kpp --test --this-pointer` runs converted tests before
+the passes convert `this` (kpp/test_runner_beside_this_pointer). The case: compiler/tests/cppinput/
+catch2_tests_as_kpp_tests.cpp, whose tests cppinput.ps1 runs.

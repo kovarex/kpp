@@ -6,12 +6,51 @@
 // The marks the bodies put around a check's operands, resolved once the arguments are in:
 // \x06 operand \x07 is the operand, in parentheses when an operator in it binds less tightly than a
 // comparison (`require((flags & 3) == 1)`, `require(a == b)`); \x0e value \x0f is CHECK_FAILED's
-// stream (`"no " << name`), its `<<` pieces as fail's arguments (`fail("no ", name)`).
+// stream (`"no " << name`), its `<<` pieces as fail's arguments (`fail("no ", name)`). Catch2's
+// (CatchTests.inl): \x10 condition \x11 is a check's condition without the parentheses around all of
+// it (`CHECK((a == b))`, which Catch2 needs and kpp does not: `check(a == b)` shows the operands), and
+// \x12 operand \x13 the operand of a `!`, in parentheses unless it is a name, a call, a member or an
+// element (`check(!set.insert(0).second)`, `check(!(a == b))`).
 static const char nativeOperandOpen = '\x06', nativeOperandClose = '\x07', nativeStreamOpen = '\x0e', nativeStreamClose = '\x0f';
+static const char nativeConditionOpen = '\x10', nativeConditionClose = '\x11', nativeNegatedOpen = '\x12', nativeNegatedClose = '\x13';
+
+// The expression without parentheses that hold all of it, unless a comma stands in them (Catch2's
+// `CHECK((a == b))` is `a == b`; `(a, b)` stays).
+static std::string withoutEnclosingParentheses(const std::string& expression)
+{
+  if (expression.size() < 2 || expression.front() != '(' || expression.back() != ')')
+    return expression;
+  int depth = 0;
+  bool comma = false;
+  for (size_t k = 0; k < expression.size(); ++k)
+  {
+    char c = expression[k];
+    if (c == '"' || c == '\'')
+    {
+      for (++k; k < expression.size() && expression[k] != c; ++k)
+        k += expression[k] == '\\';
+      continue;
+    }
+    if (c == '(' || c == '[' || c == '{')
+      ++depth;
+    else if (c == ')' || c == ']' || c == '}')
+    {
+      if (--depth == 0 && k + 1 < expression.size())
+        return expression; // (`(a) == (b)`: the first closes before the end)
+    }
+    else if (c == ',' && depth == 1)
+      comma = true;
+  }
+  if (comma)
+    return expression;
+  std::string inner = expression.substr(1, expression.size() - 2);
+  size_t b = inner.find_first_not_of(" \t\r\n"), e = inner.find_last_not_of(" \t\r\n");
+  return b == std::string::npos ? expression : inner.substr(b, e + 1 - b);
+}
 
 static std::string withTestMarksResolved(std::string text)
 {
-  const char marks[] = {nativeOperandOpen, nativeStreamOpen, 0};
+  const char marks[] = {nativeOperandOpen, nativeStreamOpen, nativeConditionOpen, nativeNegatedOpen, 0};
   if (text.find_first_of(marks) == std::string::npos)
     return text;
   // The characters at the inner text's top level, outside brackets and literals.
@@ -42,10 +81,12 @@ static std::string withTestMarksResolved(std::string text)
   };
   for (size_t open = text.find_first_of(marks); open != std::string::npos; open = text.find_first_of(marks, open))
   {
-    bool operand = text[open] == nativeOperandOpen;
+    char kind = text[open];
+    bool operand = kind == nativeOperandOpen;
     // (the innermost: an operand's own marks are resolved by its own expansion, but a mark may
     // still hold one put in by an argument passed on)
-    size_t close = text.find(operand ? nativeOperandClose : nativeStreamClose, open);
+    char closing = operand ? nativeOperandClose : kind == nativeStreamOpen ? nativeStreamClose : kind == nativeConditionOpen ? nativeConditionClose : nativeNegatedClose;
+    size_t close = text.find(closing, open);
     if (close == std::string::npos)
       break;
     size_t nested = text.find_first_of(marks, open + 1);
@@ -74,6 +115,23 @@ static std::string withTestMarksResolved(std::string text)
       for (const char* call : {".c_str()", "->c_str()", ".what()", "->what()", ".get<const char*>()", "->get<const char*>()", ".str()", "->str()"})
         if (!loose && inner.size() > strlen(call) && inner.compare(inner.size() - strlen(call), strlen(call), call) == 0)
           out = "std::StringView(" + inner + ")";
+    }
+    else if (kind == nativeConditionOpen)
+      out = withoutEnclosingParentheses(inner);
+    else if (kind == nativeNegatedOpen)
+    {
+      out = withoutEnclosingParentheses(inner);
+      bool postfix = !out.empty();
+      scan(out, [&](size_t k)
+      {
+        char c = out[k];
+        bool scope = c == ':' && ((k + 1 < out.size() && out[k + 1] == ':') || (k > 0 && out[k - 1] == ':'));
+        bool arrow = (c == '-' && k + 1 < out.size() && out[k + 1] == '>') || (c == '>' && k > 0 && out[k - 1] == '-');
+        if (!isIdentChar(c) && c != '.' && !scope && !arrow)
+          postfix = false;
+      });
+      if (!postfix)
+        out = "(" + out + ")";
     }
     else
     {
@@ -456,10 +514,14 @@ static std::vector<std::string> testScanFunctionName(const std::string& head)
   return parts;
 }
 
-static bool hasTestCheck(const std::string& masked, size_t from, size_t to)
+// (with checks, `check(` too: Catch2's CHECK, CatchTests.inl; the game's tests have their own functions of
+// that name, withLocalChecksRenamed)
+static bool hasTestCheck(const std::string& masked, size_t from, size_t to, bool checks)
 {
-  for (const char* word : {"require(", "fail(", "requireThrows<"})
+  for (const char* word : {"require(", "fail(", "requireThrows<", "check(", "checkThrows<"})
   {
+    if (!checks && word[0] == 'c')
+      continue;
     size_t length = strlen(word) - 1;
     for (size_t at = masked.find(word, from); at != std::string::npos && at < to; at = masked.find(word, at + 1))
       if (isBareWord(masked, at, length))
@@ -511,7 +573,7 @@ static std::string testScanClassName(const std::string& head)
 
 // Reads the declarations of the namespace scope [from, to): into namespaces, `when` blocks and
 // `extern "C"`, past suites and tests, whose declarations are test ones already.
-static void scanTestDeclarations(const std::string& masked, size_t from, size_t to, std::vector<TestScanDeclaration>& out)
+static void scanTestDeclarations(const std::string& masked, size_t from, size_t to, std::vector<TestScanDeclaration>& out, bool checks)
 {
   for (size_t at = from; at < to;)
   {
@@ -546,7 +608,7 @@ static void scanTestDeclarations(const std::string& masked, size_t from, size_t 
         size_t close = closingBrace(masked, k, to);
         if (first == "namespace" || first == "extern" || first == "when" || first == "else")
         {
-          scanTestDeclarations(masked, k + 1, close, out);
+          scanTestDeclarations(masked, k + 1, close, out, checks);
           scope = true;
           end = close + 1;
           break;
@@ -586,7 +648,7 @@ static void scanTestDeclarations(const std::string& masked, size_t from, size_t 
     {
       if (declaration.name.empty())
         declaration.name = testScanFunctionName(masked.substr(at, end - at));
-      declaration.hasCheck = hasTestCheck(masked, at, end);
+      declaration.hasCheck = hasTestCheck(masked, at, end, checks);
       out.push_back(std::move(declaration));
     }
     at = end;
@@ -596,12 +658,13 @@ static void scanTestDeclarations(const std::string& masked, size_t from, size_t 
 // The file's functions and classes outside suites that use a check are `test` ones (design.md 8.7):
 // each such definition, and in the file the declarations of what it defines (`test class` for an
 // out-of-class member's class, `test` on a function declared before its definition), as a test
-// function's first declaration decides. The tests' .hpp and .cpp are one text here.
-static std::string withTestDeclarationsMarked(std::string text, Counts& counts)
+// function's first declaration decides. The tests' .hpp and .cpp are one text here. With checks, a
+// `check` counts too (Catch2's files).
+static std::string withTestDeclarationsMarked(std::string text, Counts& counts, bool checks = false)
 {
   std::string masked = maskedForTestScan(text);
   std::vector<TestScanDeclaration> declarations;
-  scanTestDeclarations(masked, 0, masked.size(), declarations);
+  scanTestDeclarations(masked, 0, masked.size(), declarations, checks);
   std::set<std::string> functions, classes;
   for (const TestScanDeclaration& d : declarations)
     if (d.hasCheck && !d.isClass && !d.name.empty())

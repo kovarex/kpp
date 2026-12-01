@@ -1,0 +1,95 @@
+// spec: a function template whose signature, under its arguments, has an array of a zero or negative bound is no candidate ([temp.deduct.general] 11.2), and an array of a negative bound is no type ([dcl.array] 1): Unreal's concept idiom, `auto refines() -> i32 (&)[!!(models<Concept, Args...>) * 2 - 1]` in a concept's `decltype(refines<...>())`, holds only where the refined concept does, and `pick<0>` of a `char (*)[N * 2 - 1]` parameter, `pickZero<0>` of a `char (*)[N]` one and `onlyIf<false>` of a `char (*)[B]` one take the overload beside them
+// found: Unreal Engine's Core, whose TModels_V<CEqualityComparable, TSet<...>> held although TSet's operator== is deleted, as every concept refining one the type does not model held: ContainersTest's `if constexpr (TModels_V<CEqualityComparable, Container>)` compared sets and maps, "no operator== between TSet<...> and TSet<...>" and "codegen does not support TSet has no operator==" (38 errors of its code generation in the cloud, two for each of 19 comparisons), and where the branch compiles, a silent wrong answer
+class Set
+{
+public:
+  friend bool operator==(const Set&, const Set&) = delete;
+
+  i32 value = 0;
+};
+
+class Same
+{
+public:
+  bool operator==(const Same&) const = default;
+
+  i32 value = 0;
+};
+
+struct EqualityComparableWith
+{
+  template<typename T, typename U>
+  auto check(bool& result, const T& a, const U& b) -> decltype(result = a == b, result = b == a);
+};
+
+template<typename Concept, typename... Args>
+char (&resolveModel(decltype(&Concept::template check<Args...>)))[2];
+template<typename Concept, typename... Args>
+char (&resolveModel(...))[1];
+
+template<typename Concept, typename... Args>
+constexpr bool models = sizeof(resolveModel<Concept, Args...>(nullptr)) == 2;
+
+template<typename Concept, typename... Args>
+auto refines() -> i32 (&)[!!(models<Concept, Args...>) * 2 - 1];
+
+struct EqualityComparable
+{
+  template<typename T>
+  auto check() -> decltype(refines<EqualityComparableWith, T, T>());
+};
+
+template<typename C>
+i32 selfEqual(const C& c)
+{
+  if constexpr (models<EqualityComparable, C>)
+    return c == c ? 1 : 0;
+  return 2;
+}
+
+template<i32 N>
+i32 pick(i32 x, char (*)[N * 2 - 1] = nullptr)
+{
+  return x;
+}
+
+template<i32 N>
+i32 pick(i64 x)
+{
+  return i32(x) + 100;
+}
+
+template<i32 N>
+i32 pickZero(i32 x, char (*)[N] = nullptr)
+{
+  return x;
+}
+
+template<i32 N>
+i32 pickZero(i64 x)
+{
+  return i32(x) + 200;
+}
+
+template<bool B>
+i32 onlyIf(i32 x, char (*)[B] = nullptr)
+{
+  return x;
+}
+
+template<bool B>
+i32 onlyIf(i64 x)
+{
+  return i32(x) + 300;
+}
+
+i32 main()
+{
+  Set s;
+  Same a;
+  std::println(models<EqualityComparable, Set>, " ", models<EqualityComparable, Same>, " ",
+               models<EqualityComparableWith, Set, Set>);
+  std::println(selfEqual(s), " ", selfEqual(a), " ", pick<1>(5), " ", pick<0>(5));
+  std::println(pickZero<2>(5), " ", pickZero<0>(5), " ", onlyIf<true>(5), " ", onlyIf<false>(5));
+  return 0;
+}

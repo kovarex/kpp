@@ -46,13 +46,34 @@
     // Retypes the body being emitted for args (a pack bound to one element, or the instance's own
     // arguments again): the function's copy (currentFunction), or a generic lambda's private copy
     // (retypedLambda) when its call operator is emitted.
-    // path: a `for constexpr`'s statement path (statementPath), the rest of a function's body left as it is typed.
+    // path: a `for constexpr`'s or a pack expansion's statement path (statementPath, elementPath), the rest of a
+    // function's body left as it is typed.
     void retypeForElement(const TemplateArgs& args, bool packElement = false, const std::vector<Stmt*>* path = nullptr)
     {
       if (retypedLambda)
         global.retypeLambdaFor(retypedLambdaTy, retypedLambda, args, packElement);
       else
         global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
+      if (retypedLambda || !path || path->empty())
+        ++wholeRetypes;
+    }
+
+    // The statements a pack expansion's elements retype instead of the whole function (retypeForElement's path): from
+    // the body down to the statement being emitted (requestingStatement), which holds the pattern, walked whole, and
+    // beside them the declarations; an expansion of n elements retyped the function n + 1 times, as a `for constexpr`
+    // did until 2026-11-17. Inside another expansion's pattern, that one's path (elementPathInEffect), so that this
+    // one's retyping back leaves nothing typed for an element that the outer one's does not type back. Empty, the
+    // whole function as before, where the statement is none of the function's body (a constructor's initializers, a
+    // lambda's body, a generic lambda's private copy).
+    std::vector<Stmt*> elementPath()
+    {
+      if (elementPathInEffect)
+        return *elementPathInEffect;
+      std::vector<Stmt*> path;
+      if (!retypedLambda && currentFunction && currentFunction->body && requestingStatement &&
+          !statementPath(currentFunction->body, static_cast<Stmt*>(requestingStatement), path))
+        path.clear();
+      return path;
     }
 
     // Runs body on each value arguments stand for: an expression as it is, a pack expansion's
@@ -118,6 +139,9 @@
       for (Decl* p : params)
         if (auto l = locals.find(p); l != locals.end())
           outerLocals.push_back({p, l->second});
+      std::vector<Stmt*> path = elementPath();
+      const std::vector<Stmt*>* outerPath = elementPathInEffect;
+      uint64_t wholeBefore = wholeRetypes;
       for (size_t n = 0; n < count; ++n)
       {
         size_t i = reversed ? count - 1 - n : n;
@@ -127,27 +151,35 @@
         elementArgs.elementPacks = packs;
         elementArgs.elementIndex = uint32_t(i);
         elementArgs.elementPattern = pattern;
-        retypeForElement(elementArgs, true);
+        retypeForElement(elementArgs, true, &path);
         elementInEffect = &elementArgs;
+        elementPathInEffect = &path;
         for (Decl* p : params)
           locals[p] = packLocals[p][i];
-        if (namedBeside)
         {
-          ArgsScope scope(*this, &elementArgs);
-          body(i);
+          Restore typingRestore(elementTyping);
+          elementTyping = {&elementArgs, true, &path};
+          if (namedBeside)
+          {
+            ArgsScope scope(*this, &elementArgs);
+            body(i);
+          }
+          else
+            body(i);
         }
-        else
-          body(i);
         elementInEffect = outer;
+        elementPathInEffect = outerPath;
       }
       for (Decl* p : params)
         locals.erase(p);
       for (auto& [p, l] : outerLocals)
         locals[p] = l;
+      if (wholeRetypes != wholeBefore)
+        path.clear(); // (the pattern retyped the whole function, a lambda's expansion in it: all of it back)
       if (outer)
-        retypeForElement(*outer, true);
+        retypeForElement(*outer, true, &path);
       else
-        retypeForElement(original);
+        retypeForElement(original, false, &path);
     }
 
     // Runs body with element k of the packs args name bound, as forEachPackElement's pass k: the
@@ -181,6 +213,8 @@
         retypeForElement(elementArgs, true);
         {
           ArgsScope scope(*this, &elementArgs);
+          Restore typingRestore(elementTyping);
+          elementTyping = {&elementArgs, true, nullptr};
           body();
         }
         retypeForElement(original);
@@ -201,7 +235,11 @@
       retypeForElement(elementArgs, true);
       for (Decl* p : params)
         locals[p] = packLocals[p][k];
-      body();
+      {
+        Restore typingRestore(elementTyping);
+        elementTyping = {&elementArgs, true, nullptr};
+        body();
+      }
       for (Decl* p : params)
         locals.erase(p);
       retypeForElement(original);
@@ -227,6 +265,8 @@
       for (auto& [d, t] : original.pairs)
         if (d == pack)
           bound = t;
+      std::vector<Stmt*> path = elementPath();
+      uint64_t wholeBefore = wholeRetypes;
       for (size_t n = 0; bound && n < bound->args.size(); ++n)
       {
         size_t i = reversed ? bound->args.size() - 1 - n : n;
@@ -237,11 +277,17 @@
         elementArgs.elementIndex = uint32_t(i);
         if (pattern)
           addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
-        retypeForElement(elementArgs, true);
+        retypeForElement(elementArgs, true, &path);
         ArgsScope scope(*this, &elementArgs);
+        Restore pathRestore(elementPathInEffect);
+        elementPathInEffect = &path;
+        Restore typingRestore(elementTyping);
+        elementTyping = {&elementArgs, true, &path};
         body(i);
       }
-      retypeForElement(original);
+      if (wholeRetypes != wholeBefore)
+        path.clear(); // (as forEachPackElement's)
+      retypeForElement(original, false, &path);
     }
 
     bool isPackExpansion(Expr* e);

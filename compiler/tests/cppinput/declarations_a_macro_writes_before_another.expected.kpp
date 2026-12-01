@@ -1,0 +1,34 @@
+// cppinput: the declarations that a macro's uses write stay where a declaration after the uses goes or changes. The parser
+// reads such uses as specifiers of the declaration after them, and its removal took them along: OpenTTD's command headers
+// lost 44 of their 146 `DEF_CMD_TRAIT(...)` lines, each a `template <> struct CommandTraits<...> { ... };`, with the
+// forward declaration of a callback after them (depot_cmd.h's `void CcCloneVehicle(...);`), silently. A source file's
+// static after one is written private, its static gone (newgrf_storage.cpp's `static std::Set<...>
+// *_changed_storage_arrays` after INSTANTIATE_POOL_METHODS(PersistentStorage) stayed a global static). A use of a macro whose
+// body ends in a use of another that writes a declaration writes one too: OpenTTD's airport.cpp has `AIRPORT(country, 0, true)`,
+// AIRPORT's body `AIRPORT_GENERIC(name, ...)` and AIRPORT_GENERIC's `static const AirportFTAClass _airportfta_ ## name(...);`,
+// and its eleven airports' state machines went with the forward declaration of a static function after them. Such an object,
+// constructed by parentheses after its specifiers (`static const`), is written with braces, as one without them is.
+
+i32 BuildCount() { return 7; }
+private i32 _built = 0;
+
+struct Size
+{
+	implicit Size(i32 value) : value(value) {}
+	i32 value;
+};
+
+static const Size _size_small{3 + (0)};
+static const Size _size_large{3 + (2)};
+
+i32 CmdBuild(i32 x) { return x + 1; }
+i32 CmdRemove(i32 x) { return x - 1; }
+void CcBuild(i32 result, i32 tile) { _built = result + tile; }
+private i32 Twice(i32 x) { return 2 * x; }
+
+i32 main()
+{
+	CcBuild(2, 3);
+	return _built == 5 && BuildCount() == 7 && Traits<1>::proc(1) == 2 && Traits<2>::proc(1) == 0 && Traits<2>::number == 2 &&
+		Twice(_size_small.value + _size_large.value) == 16 ? 0 : 1;
+}

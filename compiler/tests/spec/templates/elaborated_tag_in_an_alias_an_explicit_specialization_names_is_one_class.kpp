@@ -1,0 +1,47 @@
+// spec: an elaborated type specifier in an alias's type (`using StationID = ID<u16, struct StationTag>;`) declares one class however early the program needs the alias: a member of an explicit specialization defined out of its class (`template <> i32 Registry<StationID>::count()`, `template <> i32 Registry<SignID>::made = 5;`), whose class is found before the program's elaborated names are declared, takes the class `StationTag` names everywhere, so the alias is one type under an instance's arguments (a class template's member taking it), std::isSame of the alias and `ID<u16, StationTag>` holds, and the class stays only declared
+// found by the OpenTTD thread (2026-12-01): its StationClassID, `PoolID<uint16_t, struct StationClassIDTag, UINT16_MAX, UINT16_MAX>`, named by newgrf_station.cpp's `template <> void StationClass::InsertDefaults()`, kept a class made for the name before the index declared its own: "a PoolID<uint16, StationClassIDTag, 65535, 65535> does not convert to PoolID<uint16, StationClassIDTag, 65535, 65535>" where a class template's member took one (rail_gui, road_gui and the script API's rail and road commands, 10 errors), and std::isSame of the two was false, silently
+template <typename T, typename TTag>
+struct ID
+{
+  T value = 0;
+};
+
+using StationID = ID<u16, struct StationTag>;
+using SignID = ID<u16, struct SignTag>;
+
+template <typename TIndex>
+struct Registry
+{
+  static i32 count() { return 1; }
+  static i32 made;
+};
+
+template <typename TIndex>
+i32 Registry<TIndex>::made = 2;
+
+template <>
+i32 Registry<StationID>::count() { return 3; }
+
+template <>
+i32 Registry<SignID>::made = 5;
+
+template <typename T>
+struct Holder
+{
+  static i32 station(StationID id) { return i32(id.value); }
+  static i32 sign(SignID id) { return i32(id.value) * 10; }
+};
+
+i32 main()
+{
+  StationID station;
+  station.value = 4;
+  SignID sign;
+  sign.value = 6;
+  StationTag* none = nullptr;
+  std::println(Holder<i32>::station(station) + Registry<StationID>::count(), " ", Holder<i32>::sign(sign) + Registry<SignID>::made, " ",
+               Registry<ID<u16, StationTag>>::count(), " ", Registry<ID<u16, SignTag>>::made, " ", Registry<i32>::count(), " ",
+               Registry<i32>::made, " ", std::isSame<StationID, ID<u16, StationTag>>, " ", std::isSame<SignID, ID<u16, SignTag>>, " ",
+               none == nullptr);
+  return 0;
+}

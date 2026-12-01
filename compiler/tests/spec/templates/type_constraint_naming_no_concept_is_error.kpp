@@ -1,0 +1,37 @@
+// spec: a type-constraint names a concept ([temp.param] 2, [dcl.spec.auto.general] 2, [expr.prim.req.compound] 1.3): one naming a variable template (a template parameter's, a constrained placeholder's, a compound requirement's), a class template or nothing is an error, as clang's "expected concept name with optional arguments", not a parameter taken as unconstrained or a requirement taken for false
+// factorio: none
+// error: type_constraint_naming_no_concept_is_error.kpp:18: error: 'Small' is a variable template, not a concept: a type-constraint names a concept
+// error: type_constraint_naming_no_concept_is_error.kpp:20: error: 'Small' is a variable template, not a concept: a type-constraint names a concept
+// error: type_constraint_naming_no_concept_is_error.kpp:22: error: 'Small' is a variable template, not a concept: a type-constraint names a concept
+// error: type_constraint_naming_no_concept_is_error.kpp:24: error: 'Holder' is a class template, not a concept: a type-constraint names a concept
+// error: type_constraint_naming_no_concept_is_error.kpp:26: error: 'NoSuchConcept' is not declared
+// found by the OpenTTD thread (2026-12-01): the library's ConvertibleTo was a variable template, so OpenTTD's `{ a.base() } noexcept -> std::ConvertibleTo<i64>` was false for every type, silently; here constrained(i64(1)) and placeholder(i64(1)) were called, and the three requirements were false
+template <typename T>
+constexpr bool Small = sizeof(T) < 4;
+
+template <typename T>
+struct Holder
+{
+  T value;
+};
+
+template <Small T>
+i32 constrained(T) { return 1; }
+i32 placeholder(Small auto) { return 2; }
+template <typename T>
+concept SmallSize = requires(T const a) { { a.size() } -> Small; };
+template <typename T>
+concept HeldSize = requires(T const a) { { a.size() } -> Holder<i64>; };
+template <typename T>
+concept UndeclaredSize = requires(T const a) { { a.size() } -> NoSuchConcept<i64>; };
+
+struct Sized
+{
+  u8 size() const { return 1; }
+};
+
+i32 main()
+{
+  std::println(constrained(i64(1)), " ", placeholder(i64(1)), " ", SmallSize<Sized>, " ", HeldSize<Sized>, " ", UndeclaredSize<Sized>);
+  return 0;
+}

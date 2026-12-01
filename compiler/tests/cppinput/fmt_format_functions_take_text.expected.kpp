@@ -1,0 +1,38 @@
+// OpenTTD's own format functions are function templates that take {fmt}'s format_string and pass their arguments on to
+// fmt::format or fmt::format_to (console_func.h: `template <typename A, typename ... Args> void
+// IConsolePrint(ExtendedTextColour colour_code, fmt::format_string<A, Args...> format, A&& first_arg, Args&&...
+// other_args)`; saveload_error.hpp's SlErrorCorruptFmt, core/format.hpp's format_append). Each takes a Text
+// (design.md 14), its calls the pieces, in a macro's expansion too: 145 errors in converted OpenTTD, "no IConsolePrint
+// takes (const TextColour, const char[28], std::StringView)". A call of no value keeps the overload of a string.
+
+std::String console;
+i32 failures = 0;
+
+void Print(i32 colour, const std::String &string) { console << std::toString(colour) + ":" + string + "\n"; }
+
+/* The separate first_arg keeps a call of no value to the overload above, as IConsolePrint's does. */
+inline void Print(i32 colour, std::Text text) { Print(colour, std::toString(text)); }
+void format_append(std::String &out, std::Text text) { out << text; }
+
+void Fail(std::Text text)
+{
+	Print(9, std::toString(text));
+	++failures;
+}
+
+i32 main()
+{
+	Print(1, "plain {{text}}");
+	Print(2, 3, " of ", 4);
+	Print(3, std::hex(255, 4));
+	std::String out = "a";
+	format_append(out, 'b', 7);
+	format_append(out, "!");
+	Fail("broken {}");
+	Fail("bad ", out);
+	Print(4, "count", " = ", std::alignRight(42, 3));
+	/* A call in a use's argument is written where it is, and the expansion keeps it as it is. */
+	{ Print(5, 1, " and ", out); Print(5, 1, " and ", out); }
+	{ Print(4, "twice", " = ", std::alignRight(7, 3)); Print(4, "twice", " = ", std::alignRight(7, 3)); }
+	return console == "1:plain {{text}}\n2:3 of 4\n3:00ff\n9:broken {}\n9:bad ab7!\n4:count =  42\n5:1 and ab7!\n5:1 and ab7!\n4:twice =   7\n4:twice =   7\n" && out == "ab7!" && failures == 2 ? 0 : 1;
+}

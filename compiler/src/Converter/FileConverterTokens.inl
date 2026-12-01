@@ -57,7 +57,8 @@
 
     // The body of a local macro with its parameters replaced by the argument texts; `#x` quotes,
     // `##` pastes. __VA_ARGS__ is the arguments of a variadic macro's `...`, joined by commas; when
-    // there are none, a comma right before it goes too, as the game's compiler (MSVC) has it.
+    // there are none, a comma right before it goes too, as the game's compiler (MSVC) has it, and
+    // C++20's `__VA_OPT__(x)` goes (withVaOpt).
     // An argument passed on from one macro to another: its rewritten text and its spelling, between
     // \x01, \x02 and \x03, until the inner macro takes one of them (untagged).
     static std::string taggedArgument(const std::string& rewritten, const std::string& spelling)
@@ -89,6 +90,86 @@
       }
       return out;
     }
+    // A variadic macro's body with each C++20 `__VA_OPT__(x)` made x where its `...` has arguments (present) and
+    // nothing where it has none, before the parameters are put in: OpenTTD's Debug and GrfMsg, whose
+    // `fmt::format(FMT_STRING(format_string) __VA_OPT__(,) __VA_ARGS__)` was left with `__VA_OPT__` in it. The
+    // white space goes with it as in written code: `f(a, b)` and `f(a)`, not `f(a , b)` and `f(a )`; an empty
+    // __VA_ARGS__ right after one that goes goes too, taking a comma before it along (expandMacroOnce's rule).
+    // String and character literals and comments are passed by.
+    static std::string withVaOpt(const std::string& body, bool present)
+    {
+      std::string out;
+      auto trimmed = [&]
+      {
+        while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+          out.pop_back();
+      };
+      for (size_t i = 0; i < body.size();)
+      {
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          out.append(body, i, end - i);
+          i = end;
+          continue;
+        }
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t j = i + 1;
+          if (size_t raw = rawStringEnd(body, i); raw != std::string_view::npos)
+            j = raw - 1;
+          while (j < body.size() && body[j] != c)
+            j += body[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, body.size());
+          out.append(body, i, end - i);
+          i = end;
+          continue;
+        }
+        if (body.compare(i, 10, "__VA_OPT__") == 0 && (i == 0 || !isIdentChar(body[i - 1])) &&
+            (i + 10 == body.size() || !isIdentChar(body[i + 10])))
+        {
+          size_t open = body.find_first_not_of(" \t", i + 10);
+          size_t close = open != std::string::npos && body[open] == '(' ? closingParen(body, open) : std::string::npos;
+          if (close != std::string::npos)
+          {
+            std::string content = body.substr(open + 1, close - open - 1);
+            i = close + 1;
+            size_t first = content.find_first_not_of(" \t");
+            bool comma = first != std::string::npos && content[first] == ',';
+            if (present)
+            {
+              // (`x __VA_OPT__(,) __VA_ARGS__`: the comma right after x.)
+              if (comma)
+                trimmed();
+              out += comma ? content.substr(first) : content;
+              continue;
+            }
+            trimmed();
+            size_t next = body.find_first_not_of(" \t", i);
+            if (next != std::string::npos && body.compare(next, 11, "__VA_ARGS__") == 0 &&
+                (next + 11 == body.size() || !isIdentChar(body[next + 11])))
+            {
+              i = next + 11;
+              if (!out.empty() && out.back() == ',')
+                out.pop_back();
+              trimmed();
+              next = body.find_first_not_of(" \t", i);
+            }
+            // One space stays between what was on either side, but none before `)`, `,`, `;` or `]` or after `(`
+            // or `[`: the tokens it parted (`+ +`) are not glued.
+            bool tight = out.empty() || out.back() == '(' || out.back() == '[' ||
+                         (next != std::string::npos && std::string_view("),;]").find(body[next]) != std::string_view::npos);
+            if (next != std::string::npos && !tight)
+              out += ' ';
+            i = next == std::string::npos ? body.size() : next;
+            continue;
+          }
+        }
+        out += c;
+        ++i;
+      }
+      return out;
+    }
     // The macro's body with the arguments put in. spellings, when given, are the arguments as written,
     // which # and ## take (C++ stringizes and pastes the tokens as they are), a place right after
     // `.`, `->` or `::` (a member's name: Agui's Listener puts its argument in `this->NAME` and
@@ -105,7 +186,19 @@
       bool withoutId = args.size() == 4 && m.body == replacedMacroBodies.at("CHECK_INTERNAL") &&
                        args[3].find_first_not_of(" \t") != std::string::npos &&
                        args[3].substr(args[3].find_first_not_of(" \t"), args[3].find_last_not_of(" \t") + 1 - args[3].find_first_not_of(" \t")) == "nullptr";
-      const std::string& b = withoutId ? checkInternalWithoutId : m.body;
+      const std::string& written = withoutId ? checkInternalWithoutId : m.body;
+      std::string withOptional;
+      bool optional = variadic(m) && written.find("__VA_OPT__") != std::string::npos;
+      if (optional)
+      {
+        bool present = false;
+        for (size_t k = m.params.size() - 1; k < args.size(); ++k)
+          present = present || withoutProtection(untagged(args[k], false)).find_first_not_of(" \t\r\n") != std::string::npos;
+        withOptional = withVaOpt(written, present);
+        counts.add(present ? "__VA_OPT__ of a variadic macro's arguments written out"
+                           : "__VA_OPT__ of no variadic arguments dropped");
+      }
+      const std::string& b = optional ? withOptional : written;
       if (m.body == replacedMacroBodies.at("CHECK_INTERNAL"))
         counts.add(withoutId ? "checks written as a call of UnitTest::checkInternal" : "checks with an id written as a call of UnitTest::checkInternal");
       auto variadicOf = [&](const std::vector<std::string>& list)
@@ -428,7 +521,7 @@
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
       std::string text = this->renameOutsideArguments(withFileAndLine(untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset), true), useOffset));
-      text = withTestMarksResolved(std::move(text));
+      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(std::move(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
@@ -499,10 +592,24 @@
         size_t before = text.find_last_not_of(" \t\r\n", i == 0 ? std::string::npos : i - 1);
         if (i > 0 && before != std::string::npos && !strchr(";{}", text[before]))
           continue;
-        size_t typeEnd = i;
+        // (after its specifiers: OpenTTD's AIRPORT_GENERIC, `static const AirportFTAClass _airportfta_ ## name(...);`)
+        size_t typeStart = i;
+        for (;;)
+        {
+          size_t wordEnd = typeStart;
+          while (wordEnd < text.size() && isIdentChar(text[wordEnd]))
+            ++wordEnd;
+          std::string_view word = std::string_view(text).substr(typeStart, wordEnd - typeStart);
+          size_t next = text.find_first_not_of(" \t", wordEnd);
+          if ((word != "static" && word != "const" && word != "constexpr" && word != "inline" && word != "thread_local") || next == std::string::npos ||
+              next == wordEnd || !(isalpha((unsigned char)text[next]) || text[next] == '_'))
+            break;
+          typeStart = next;
+        }
+        size_t typeEnd = typeStart;
         while (typeEnd < text.size() && (isIdentChar(text[typeEnd]) || (text[typeEnd] == ':' && typeEnd + 1 < text.size() && text[typeEnd + 1] == ':')))
           typeEnd += text[typeEnd] == ':' ? 2 : 1;
-        std::string type = text.substr(i, typeEnd - i);
+        std::string type = text.substr(typeStart, typeEnd - typeStart);
         if (!braceableClasses->count(type))
           continue;
         size_t name = text.find_first_not_of(" \t", typeEnd);
@@ -692,23 +799,23 @@
                 continue;
               }
             }
-            auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-            size_t close = kf != knownFunctionMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+            size_t close = kf && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // As in convertTokens: $1 stands for the argument text.
-              size_t dollar = kf->second.find("$1");
+              size_t dollar = kf->find("$1");
               if (dollar == std::string::npos)
-                next += withFileAndLine(kf->second, useOffset);
+                next += withFileAndLine(*kf, useOffset);
               else
-                next += withFileAndLine(kf->second.substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
-                        withFileAndLine(kf->second.substr(dollar + 2), useOffset);
+                next += withFileAndLine(kf->substr(0, dollar), useOffset) + result.substr(j + 1, close - j - 1) +
+                        withFileAndLine(kf->substr(dollar + 2), useOffset);
               changed = true;
               i = close + 1;
               continue;
             }
-            auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-            close = am != argumentMacros.end() && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
+            const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+            close = am && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
               // The arguments are text here already: $N and #N both come from it.
@@ -738,9 +845,9 @@
                   argStart = k + 1;
                 }
               }
-              if (args.size() == arityOf(am->second))
+              if (args.size() == arityOf(*am))
               {
-                next += expandArguments(am->second, args, args);
+                next += expandArguments(*am, args, args);
                 changed = true;
                 i = close + 1;
                 continue;
@@ -751,13 +858,13 @@
             // Another name for a function is one before a call too: luaconf.h's lua_number2str is
             // `sprintf(...)`, which override_printf.h's `#define sprintf trio_sprintf` makes trio's
             // in Lua's C++ build (the C runtime's printed 0/0 as `-nan(ind)`, trio `nan`).
-            if (auto om = objectMacros.find(name); om != objectMacros.end() &&
-                (!(j < result.size() && result[j] == '(') || isAliasMacro(om->first, om->second)) &&
+            if (const std::string* om = objectMacroUseAt(name, useOffset);
+                om && (!(j < result.size() && result[j] == '(') || isAliasMacro(name, *om)) &&
                 !(i > 0 && (result[i - 1] == '.' || (result[i - 1] == '>' && i > 1 && result[i - 2] == '-') ||
                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
-                macroHoldsAt(om->first, useOffset) && !cOwnConstant(om->first))
+                !cOwnConstant(name))
             {
-              next += om->second;
+              next += *om;
               changed = true;
               i = j;
               continue;
@@ -855,6 +962,92 @@
       }
       return out;
     }
+    // Whether a C++ object macro's text calls a function-like macro that holds at a use (OpenTTD's smallmap_gui.cpp:
+    // `#define MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file).
+    bool callsLocalMacro(const std::string& body, uint32_t offset) const
+    {
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          i = std::min(e + 1, body.size());
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        if (e == i)
+        {
+          ++i;
+          continue;
+        }
+        size_t before = i == 0 ? std::string::npos : body.find_last_not_of(" \t", i - 1);
+        bool member = before != std::string::npos &&
+                      (body[before] == '.' || (before > 0 && (body.compare(before - 1, 2, "->") == 0 || body.compare(before - 1, 2, "::") == 0)));
+        size_t after = body.find_first_not_of(" \t", e);
+        if (!isdigit((unsigned char)body[i]) && !member && after != std::string::npos && body[after] == '(' &&
+            localMacroAt(body.substr(i, e - i), offset))
+          return true;
+        i = e;
+      }
+      return false;
+    }
+    // C++: an object macro that reads a member or an element (readsMemberOrElement), or calls a function-like macro
+    // (callsLocalMacro), written out at a use as the preprocessor rescans it there: the object macros its text names
+    // that hold at the use, and a function-like one's call expanded (Squirrel's sqvm.h `#define TARGET
+    // _stack._vals[_stackbase+arg0]`, used in sqvm.cpp below its `#define arg0 (_i_._arg0)`; sqvm.cpp's `#define
+    // COND_LITERAL (arg3!=0?ci->_literals[arg1]:STK(arg1))`; smallmap_gui.cpp's MKCOLOUR_0000).
+    // (expanding: the macros being written out, which the preprocessor does not expand again inside their own text)
+    std::string cppWrittenOutObject(const std::string& body, uint32_t offset, std::vector<std::string> expanding, int depth = 0)
+    {
+      std::string out;
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          e = std::min(e + 1, body.size());
+          out.append(body, i, e - i);
+          i = e;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        i = e;
+        size_t p = out.find_last_not_of(" \t");
+        bool member = p != std::string::npos && (out[p] == '.' || (p > 0 && out[p] == '>' && out[p - 1] == '-') || (p > 0 && out[p] == ':' && out[p - 1] == ':'));
+        bool active = std::find(expanding.begin(), expanding.end(), name) != expanding.end();
+        const std::string* inner = member || active || depth >= 8 ? nullptr : objectMacroUseAt(name, offset);
+        if (inner && !cNamedConstant(name))
+        {
+          expanding.push_back(name);
+          out += cppWrittenOutObject(*inner, offset, expanding, depth + 1);
+          expanding.pop_back();
+        }
+        else
+          out += name;
+      }
+      if (depth > 0)
+        return out;
+      // (a function-like macro's expansion names object macros in turn, once more)
+      std::string rescanned = rescanMacros(out, offset);
+      return renameGameClasses(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
+    }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names
     // its ieee_double_shape_type in its EXTRACT_WORDS macros, whose expansions are such text.
@@ -929,6 +1122,36 @@
       auto range = ownMacroRanges.find(name);
       return range == ownMacroRanges.end() || (range->second.first <= offset && offset < range->second.second);
     }
+    // The text a string, name or spliced macro (objectMacros) writes at offset, or null where it is no macro there:
+    // objectMacroAt's in C++, C's as macroHoldsAt has it (C's own objects are cOwnObjects').
+    const std::string* objectMacroUseAt(const std::string& name, uint32_t offset) const
+    {
+      if (!in.c)
+        return objectMacroAt(name, offset);
+      auto macro = objectMacros.find(name);
+      return macro != objectMacros.end() && macroHoldsAt(name, offset) ? &macro->second : nullptr;
+    }
+    // A name this file defines more than once has the body of the definition that holds at offset: objectMacros' text
+    // where it is that one's, else the definition's own where it is a string or a qualified name, the text that needs
+    // nothing more (OpenTTD's engines.h: `#define S LandscapeType::Tropic`, later `#define S EngineClass::Steam`). One
+    // made a constant (`#define S 5`: `const auto S = 5;`) is no macro there: the use names the constant.
+    const std::string* objectMacroAt(const std::string& name, uint32_t offset) const
+    {
+      auto macro = objectMacros.find(name);
+      auto own = ownMacroDefinitions.find(name);
+      if (own == ownMacroDefinitions.end() || own->second.size() < 2)
+        return macro != objectMacros.end() && macroHoldsAt(name, offset) ? &macro->second : nullptr;
+      for (const OwnMacroDefinition& definition : own->second)
+        if (definition.from <= offset && offset < definition.to)
+        {
+          if (definition.functionLike)
+            return nullptr;
+          if (macro != objectMacros.end() && collapsedSpaces(macro->second) == definition.body)
+            return &macro->second;
+          return isStringLiterals(definition.body) || isQualifiedName(definition.body) ? &definition.body : nullptr;
+        }
+      return nullptr; // (before its first definition, or between an #undef and the next, as macroHoldsAt has it)
+    }
 
     // The name at token i is a member reached through `.`, or a method called through `->`
     // (`immediateContext->Map(...)`, a COM method): not the game's class of that name, so none of the
@@ -957,6 +1180,21 @@
     bool memberAccessAt(uint32_t i) const
     {
       return i > 0 && (toks[i - 1].is(P::Dot) || (toks[i - 1].is(P::Arrow) && i + 1 < toks.size() && toks[i + 1].is(P::LParen)));
+    }
+
+    // std::chrono's names, as the library's time types and functions (Time.kpp, docs/stdlib/time.md): what
+    // `std::chrono::NAME` is written as, and a bare NAME after `using namespace std::chrono;`.
+    static const std::map<std::string_view, std::string>& chronoNames()
+    {
+      static const std::map<std::string_view, std::string> names = {
+        {"nanoseconds", "Nanoseconds"}, {"microseconds", "Microseconds"}, {"milliseconds", "Milliseconds"},
+        {"seconds", "Seconds"}, {"minutes", "Minutes"}, {"hours", "Hours"}, {"days", "Days"},
+        {"weeks", "Weeks"}, {"months", "Months"}, {"years", "Years"},
+        {"duration", "Duration"}, {"time_point", "TimePoint"}, {"steady_clock", "SteadyClock"},
+        {"system_clock", "SystemClock"}, {"high_resolution_clock", "HighResolutionClock"}, {"file_clock", "FileClock"},
+        {"hh_mm_ss", "HoursMinutesSeconds"}, {"duration_cast", "durationCast"}, {"time_point_cast", "timePointCast"},
+        {"floor", "floor"}, {"ceil", "ceil"}, {"round", "round"}, {"abs", "abs"}};
+      return names;
     }
 
     // A printf-style format's conversions, in the order of the arguments they read: the conversion
@@ -2165,6 +2403,50 @@
         }
       todo(toks[first].offset, "std::to_string without the std:: rename's edit");
     }
+    // A path's native() given to a parameter of a narrow string (std::string_view, std::string) is its string(): C++'s
+    // path off Windows is narrow, its native() the string string() gives, where kpp's path is wide on every target, its
+    // native() a WString (docs/stdlib-conformance.md). OpenTTD's `FS2OTTD(dir_entry.path().filename().native())`, its
+    // FS2OTTD taking a std::string_view off Windows (14 calls); on Windows FS2OTTD takes a std::wstring_view, and the
+    // call stays. A member the program declares is no path's (`handle.native()`), nor one given to any other parameter.
+    void pathNativeAsString(CallExpr* call)
+    {
+      if (in.c || call->callee->kind != NodeKind::NameExpr)
+        return;
+      Decl* f = static_cast<NameExpr*>(call->callee)->resolved;
+      if (!f || f->kind != NodeKind::FunctionDecl)
+        return;
+      auto* function = static_cast<FunctionDecl*>(f);
+      auto narrowString = [&](const Type* t)
+      {
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType))
+          t = t->kind == NodeKind::ConstType ? static_cast<const ConstType*>(t)->inner : static_cast<const LRefType*>(t)->referenced;
+        if (!t || t->kind != NodeKind::NamedType)
+          return false;
+        const QualifiedName& n = static_cast<const NamedType*>(t)->name;
+        return n.parts.size() == 2 && !n.parts[0].hasTemplateArgs && !n.parts[1].hasTemplateArgs && n.parts[0].symbol != UINT32_MAX &&
+               n.parts[1].symbol != UINT32_MAX && symbols.name(n.parts[0].symbol) == "std" &&
+               (symbols.name(n.parts[1].symbol) == "string_view" || symbols.name(n.parts[1].symbol) == "string");
+      };
+      for (size_t i = 0; i < call->args.size() && i < function->params.size(); ++i)
+      {
+        Expr* a = call->args[i];
+        if (!a || a->kind != NodeKind::CallExpr || !static_cast<CallExpr*>(a)->args.empty() || !static_cast<CallExpr*>(a)->callee ||
+            static_cast<CallExpr*>(a)->callee->kind != NodeKind::MemberExpr)
+          continue;
+        auto* m = static_cast<MemberExpr*>(static_cast<CallExpr*>(a)->callee);
+        const QualifiedName& member = m->member;
+        if ((m->resolved && !(m->resolved->file && m->resolved->file->isLibrary)) || member.parts.size() != 1 || member.parts[0].hasTemplateArgs ||
+            member.parts[0].special != 0 || member.parts[0].symbol == UINT32_MAX || symbols.name(member.parts[0].symbol) != "native")
+          continue;
+        if (function->params[i]->kind != NodeKind::ParamDecl || !narrowString(static_cast<ParamDecl*>(function->params[i])->type))
+          continue;
+        uint32_t name = m->token + 1; // (a member's token is its `.` or `->`)
+        if (name >= toks.size() || spelling(name) != "native")
+          continue;
+        replace(toks[name].offset, toks[name].length, "string");
+        counts.add("a path's native() given to a narrow string parameter written string() (kpp's path is wide on every target)");
+      }
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())
@@ -2720,6 +3002,81 @@
       }
     }
 
+    // parenthesizeShiftsAfterLess on a macro's expansion, which is no token of the file (monocypher-ed25519.cpp's `#define
+    // FOR(i, min, max) for (size_t i = min; i < max; i++)` used as `FOR (i, 0, message_size >> 7)`, so `i < message_size
+    // >> 7`, which kpp reads two ways: "`a < b >> c` reads two ways", design.md 22). The same rule on its text: where a
+    // `<` with space before it after a name, `)` or `]` has a `>>` at its level before what ends a relational operator's
+    // right side, that side is written in parentheses, which C++ reads the same.
+    std::string parenthesizeShiftsAfterLessText(std::string text)
+    {
+      auto skipLiteral = [&](size_t q) -> size_t
+      {
+        if (size_t raw = rawStringEnd(text, q); raw != std::string_view::npos)
+          return raw;
+        if (text[q] != '"' && (text[q] != '\'' || isDigitSeparator(text, q)))
+          return q;
+        size_t e = q + 1;
+        while (e < text.size() && text[e] != text[q] && text[e] != '\n')
+          e += text[e] == '\\' ? 2 : 1;
+        return std::min(e + 1, text.size());
+      };
+      for (size_t p = 1; p < text.size(); ++p)
+      {
+        if (size_t skipped = skipLiteral(p); skipped != p)
+        {
+          p = skipped - 1;
+          continue;
+        }
+        if (text[p] != '<' || text[p - 1] != ' ' || (p + 1 < text.size() && (text[p + 1] == '<' || text[p + 1] == '=')))
+          continue;
+        size_t before = text.find_last_not_of(" \t", p - 1);
+        if (before == std::string::npos || !(isIdentChar(text[before]) || text[before] == ')' || text[before] == ']'))
+          continue;
+        bool shift = false;
+        size_t end = p + 1;
+        for (int depth = 0; end < text.size(); ++end)
+        {
+          if (size_t skipped = skipLiteral(end); skipped != end)
+          {
+            end = skipped - 1;
+            continue;
+          }
+          char c = text[end];
+          char next = end + 1 < text.size() ? text[end + 1] : 0;
+          if (c == '(' || c == '[' || c == '{')
+            ++depth;
+          else if (c == ')' || c == ']' || c == '}')
+          {
+            if (depth-- == 0)
+              break;
+          }
+          else if (depth > 0)
+            continue;
+          else if ((c == '-' && next == '>') || (c == ':' && next == ':'))
+            ++end; // (`->`, `::`: no operator that ends the side)
+          else if (c == '>' && next == '>' && !(end + 2 < text.size() && text[end + 2] == '='))
+          {
+            shift = true;
+            ++end;
+          }
+          else if (c == ';' || c == ',' || c == '?' || c == ':' || c == '<' || c == '>' || c == '=' || c == '&' || c == '|' || c == '^' ||
+                   (c == '!' && next == '=') || c == '\n')
+            break;
+        }
+        if (!shift)
+          continue;
+        size_t from = text.find_first_not_of(" \t", p + 1);
+        size_t to = text.find_last_not_of(" \t", end - 1) + 1;
+        if (from == std::string::npos || from >= to)
+          continue;
+        text.insert(to, ")");
+        text.insert(from, "(");
+        counts.add("comparisons with a shift in a macro's expansion written in parentheses (`i < (n >> 7)`)");
+        p = from;
+      }
+      return text;
+    }
+
     void convertTokens()
     {
       parenthesizeShiftsAfterLess();
@@ -2809,6 +3166,18 @@
           counts.add("C++ names `This` renamed (kpp's keyword)");
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && kppNumberName(spelling(i)) &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          if (auto l = localNames.find(std::string(spelling(i))); l != localNames.end())
+            if (std::any_of(l->second.begin(), l->second.end(), [&](auto range) { return range.first <= t.offset && t.offset < range.second; }))
+            {
+              // A local or parameter named as one of kpp's number types (Monocypher's `size_t i16 = 0;`), which are built in:
+              // only a data member, member function or enumerator may take one's name (design.md 13). Renamed, where it is in
+              // scope (to its function's end).
+              replace(t.offset, t.length, std::string(spelling(i)) + "_");
+              counts.add("locals and parameters named as a kpp number type renamed (`i16` is i16_)");
+              continue;
+            }
         if (in.c && t.getKind() == TokenKind::Identifier && lookupKeyword(spelling(i)) != UINT32_MAX)
         {
           // A C name that is a C++ keyword (trio's `class`, curl's `new`): kpp has the keyword.
@@ -2867,6 +3236,18 @@
           i += 3;
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && (spelling(i).rfind("IID_", 0) == 0 || spelling(i).rfind("CLSID_", 0) == 0) && i > 2 &&
+            (toks[i - 1].is(P::EqEq) || toks[i - 1].is(P::NotEq)) && toks[i - 2].getKind() == TokenKind::Identifier &&
+            !(toks[i - 3].is(P::Dot) || toks[i - 3].is(P::Arrow) || toks[i - 3].is(P::ColonColon)) && i + 1 < toks.size() &&
+            !(toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Dot) || toks[i + 1].is(P::Arrow) || toks[i + 1].is(P::ColonColon) || toks[i + 1].is(P::LBracket)))
+        {
+          // `riid == IID_IUnknown`, the id named as the SDK declares it (Unreal's FNLMEventListener::QueryInterface):
+          // compared by value as `iid == __uuidof(IUnknown)` is, riid a REFIID (a pointer, above).
+          insert(toks[i - 2].offset, "(memcmp(");
+          replace(toks[i - 1].offset, endOffset(i) - toks[i - 1].offset, ", &" + std::string(spelling(i)) + ", sizeof(IID)) " + std::string(spelling(i - 1)) + " 0)");
+          counts.add("interface ids compared by value");
+          continue;
+        }
         if (t.getKind() == TokenKind::Identifier && spelling(i) == "__uuidof" && i + 3 < toks.size() && toks[i + 1].is(P::LParen) &&
             toks[i + 2].getKind() == TokenKind::Identifier && toks[i + 3].is(P::RParen))
         {
@@ -2880,13 +3261,14 @@
         if (t.getKind() == TokenKind::Identifier && i + 1 < toks.size() && toks[i + 1].is(P::LParen) && spelling(i).rfind("__is_", 0) == 0)
         {
           // Clang's and MSVC's type trait built-ins (Unreal's Templates: `enum { Value = __is_enum(T) };`, `__is_polymorphic(T)`,
-          // `__is_constructible(T, Args...)`): kpp's trait of each, as std::is_enum_v converts to. One kpp has no trait of
-          // (`__is_pod`, `__is_union`) stays, an error where it is used.
+          // `__is_constructible(T, Args...)`, TIsPODType's `__is_pod(T)`): kpp's trait of each, as std::is_enum_v converts to.
+          // One kpp has no trait of (`__is_union`) stays, an error where it is used.
           static const std::map<std::string, std::string, std::less<>> builtinTraits = {
             {"__is_abstract", "std::isAbstract"}, {"__is_base_of", "std::isBaseOf"}, {"__is_class", "std::isClass"},
             {"__is_constructible", "std::isConstructible"}, {"__is_convertible", "std::isConvertible"}, {"__is_convertible_to", "std::isConvertible"},
             {"__is_empty", "std::isEmpty"}, {"__is_enum", "std::isEnum"}, {"__is_final", "std::isFinal"}, {"__is_polymorphic", "std::isPolymorphic"},
-            {"__is_same", "std::isSame"}, {"__is_trivially_copyable", "std::isTriviallyCopyable"},
+            {"__is_pod", "std::isPod"}, {"__is_same", "std::isSame"}, {"__is_standard_layout", "std::isStandardLayout"},
+            {"__is_trivial", "std::isTrivial"}, {"__is_trivially_copyable", "std::isTriviallyCopyable"},
             {"__is_trivially_destructible", "std::isTriviallyDestructible"}};
           if (auto trait = builtinTraits.find(spelling(i)); trait != builtinTraits.end())
             if (uint32_t close = closingParenToken(i + 1); close != UINT32_MAX)
@@ -3020,30 +3402,33 @@
         // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`.)
         if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() &&
             !(i > 0 && (((toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow)) && !in.c) || toks[i - 1].is(P::ColonColon))))
-          if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
-              !cNamedConstant(macro->first))
+          if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset); body && !cNamedConstant(std::string(spelling(i))))
           {
-            std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : scopedQualified(macro->second);
+            std::string name(spelling(i));
+            bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
+            bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset);
+            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
+                                  : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
+                                                              : scopedQualified(*body);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
             // literals, `(config::platform == Platform::Windows ? "left-" "windows" : "left-" "super")`.
             // Another name (FileOperations' ftello64, `_ftelli64` on Windows and `ftello` on Linux)
             // is marked alone: a use whose names differ is merged as the statement around it.
-            if (convertMarks && !isStringLiterals(macro->second) &&
-                (in.c || isQualifiedName(macro->second) || isAliasMacro(macro->first, macro->second)))
+            if (convertMarks && !isStringLiterals(*body) && (in.c || isQualifiedName(*body) || isAliasMacro(name, *body)))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
               written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
             }
-            if (convertMarks && !in.c && isStringLiterals(macro->second))
+            if (convertMarks && !in.c && isStringLiterals(*body))
             {
               auto stringMacro = [&](uint32_t k)
               {
                 if (toks[k].getKind() != TokenKind::Identifier || (k > 0 && toks[k - 1].is(P::ColonColon)))
                   return false;
-                auto m = objectMacros.find(std::string(spelling(k)));
-                return m != objectMacros.end() && macroHoldsAt(m->first, toks[k].offset) && !cNamedConstant(m->first) && isStringLiterals(m->second);
+                const std::string* m = objectMacroUseAt(std::string(spelling(k)), toks[k].offset);
+                return m && !cNamedConstant(std::string(spelling(k))) && isStringLiterals(*m);
               };
               auto joined = [&](uint32_t k) { return toks[k].getKind() == TokenKind::String || stringMacro(k); };
               uint32_t first = i, last = i;
@@ -3077,9 +3462,11 @@
               }
             }
             replace(t.offset, t.length, written);
-            counts.add(isStringLiterals(macro->second)                                       ? "string macros written out"
-                       : isQualifiedName(macro->second) || isAliasMacro(macro->first, macro->second) ? "name macros written out"
-                                                                                                      : "spliced macros written out");
+            counts.add(isStringLiterals(*body)                                 ? "string macros written out"
+                       : isQualifiedName(*body) || isAliasMacro(name, *body) ? "name macros written out"
+                       : readsMember                                         ? "macros reading a member or an element written out"
+                       : callsMacro                                          ? "macros calling a function-like macro written out"
+                                                                             : "spliced macros written out");
             continue;
           }
         if (t.getKind() == TokenKind::Identifier && headerAliases && !headerAliases->empty() &&
@@ -3217,6 +3604,20 @@
           {
             removeWholeLine(t.offset, endOffset(j));
             counts.add("using namespace for chrono removed");
+            if (path == "std::chrono")
+            {
+              // Its names are found bare to the end of the block it is in (OpenTTD's framerate_gui.cpp:
+              // `using namespace std::chrono;` in a function, then `time_point_cast<microseconds>(high_resolution_clock::now())`):
+              // written as `std::chrono::NAME` is (chronoUsingEnd).
+              uint32_t end = j + 1;
+              for (int depth = 0; end < toks.size(); ++end)
+                if (toks[end].is(P::LBrace))
+                  ++depth;
+                else if (toks[end].is(P::RBrace) && depth-- == 0)
+                  break;
+              chronoUsingEnd = std::max(chronoUsingEnd, end);
+              chronoLocals.clear();
+            }
             i = j;
             continue;
           }
@@ -3237,6 +3638,25 @@
           }
           todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for");
         }
+        if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
+            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          if (auto c = chronoNames().find(spelling(i)); c != chronoNames().end())
+          {
+            // A name `using namespace std::chrono;` finds: std::chrono's, unless the block declares one of its own
+            // (`int hours = 2;`, found first, from there on). floor, ceil and round are chrono's with a template
+            // argument (`floor<seconds>(d)`; `floor(x)` is the C library's, as C++ finds it), and abs is left as it
+            // is written: chrono's takes a duration, which the call's argument says, not the name.
+            std::string name(spelling(i));
+            if (declaredNameAt(i))
+              chronoLocals.insert(name);
+            else if (!chronoLocals.contains(name) && name != "abs" &&
+                     (!(name == "floor" || name == "ceil" || name == "round") || toks[i + 1].is(P::Less)))
+            {
+              replace(t.offset, t.length, "std::" + c->second);
+              counts.add("std::chrono names after using namespace std::chrono renamed");
+              continue;
+            }
+          }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           if (auto used = stdUsingNames.find(std::string(spelling(i))); used != stdUsingNames.end())
@@ -3417,11 +3837,14 @@
             i += 14;
             continue;
           }
-          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less) &&
+              !(i > 1 && toks[i - 2].getKind() == TokenKind::Identifier && isVariantUnionName(spelling(i - 2))))
           {
             // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative
             // T (DrawCommandBatch's batches.emplace_back): the alternative's own constructor,
-            // `f(T(a, b))`, which sets the typed union's alternative from the value.
+            // `f(T(a, b))`, which sets the typed union's alternative from the value. (Not in a
+            // construction of the variant itself, `V(std::in_place_type<T>, a)`, which
+            // variantConstruction writes `V(V::T, a)`.)
             uint32_t j = i + 4;
             int depth = 0;
             for (; j < toks.size(); ++j)
@@ -3463,17 +3886,8 @@
           }
           if (name == "chrono" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
           {
-            // std::chrono's names are the library's time types (Time.kpp, docs/stdlib/time.md).
-            static const std::map<std::string_view, std::string> chronoNames = {
-              {"nanoseconds", "Nanoseconds"}, {"microseconds", "Microseconds"}, {"milliseconds", "Milliseconds"},
-              {"seconds", "Seconds"}, {"minutes", "Minutes"}, {"hours", "Hours"}, {"days", "Days"},
-              {"weeks", "Weeks"}, {"months", "Months"}, {"years", "Years"},
-              {"duration", "Duration"}, {"time_point", "TimePoint"}, {"steady_clock", "SteadyClock"},
-              {"system_clock", "SystemClock"}, {"high_resolution_clock", "HighResolutionClock"}, {"file_clock", "FileClock"},
-              {"hh_mm_ss", "HoursMinutesSeconds"}, {"duration_cast", "durationCast"}, {"time_point_cast", "timePointCast"},
-              {"floor", "floor"}, {"ceil", "ceil"}, {"round", "round"}, {"abs", "abs"}};
-            auto c = chronoNames.find(spelling(i + 4));
-            if (c != chronoNames.end())
+            auto c = chronoNames().find(spelling(i + 4));
+            if (c != chronoNames().end())
             {
               replace(t.offset, endOffset(i + 4) - t.offset, "std::" + c->second);
               counts.add("std::chrono renamed");
@@ -4026,12 +4440,12 @@
               }
             }
           }
-          auto am = declaresFunction(name) ? argumentMacros.end() : argumentMacros.find(name);
-          if (am != argumentMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+          if (am && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
             // the other rewrites, and run() replaces the whole use.
-            ArgumentMacroUse use{t.offset, 0, {}, &am->second};
+            ArgumentMacroUse use{t.offset, 0, {}, am};
             uint32_t j = i + 2, argStart = j;
             int depth = 0;
             for (; j < toks.size(); ++j)
@@ -4052,7 +4466,7 @@
               use.args.push_back({toks[argStart].offset, endOffset(j - 1)});
               use.end = endOffset(j);
             }
-            if (use.end && use.args.size() == arityOf(am->second))
+            if (use.end && use.args.size() == arityOf(*am))
             {
               argumentMacroUses.push_back(std::move(use));
               counts.add("argument macro expanded");
@@ -4061,8 +4475,8 @@
               todo(t.offset, name + " with arguments it does not take: left as written");
             continue;
           }
-          auto kf = declaresFunction(name) ? knownFunctionMacros.end() : knownFunctionMacros.find(name);
-          if (kf != knownFunctionMacros.end() && toks[i + 1].is(P::LParen))
+          const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+          if (kf && toks[i + 1].is(P::LParen))
           {
             int depth = 0;
             uint32_t j = i + 1;
@@ -4077,9 +4491,9 @@
             {
               // The text before $1 replaces `MACRO(`, the text after it the closing `)`; the
               // argument's own tokens stay in the stream for the other rewrites.
-              size_t dollar = kf->second.find("$1");
-              std::string before = withFileAndLine(dollar == std::string::npos ? kf->second : kf->second.substr(0, dollar), t.offset);
-              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->second.substr(dollar + 2), t.offset);
+              size_t dollar = kf->find("$1");
+              std::string before = withFileAndLine(dollar == std::string::npos ? *kf : kf->substr(0, dollar), t.offset);
+              std::string after = withFileAndLine(dollar == std::string::npos ? std::string() : kf->substr(dollar + 2), t.offset);
               if (dollar == std::string::npos && j > i + 2)
               {
                 // The arguments go with the macro (LOG_DEBUG is `((void)0)` here); the use stays

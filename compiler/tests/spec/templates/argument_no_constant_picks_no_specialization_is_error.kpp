@@ -1,0 +1,44 @@
+// spec: a class template with specializations named with a value argument the compiler cannot evaluate (a C function's result here; Unreal's `__is_pod` until kpp had std::isPod) names none of its classes, since which one the argument picks is not known: an error naming the argument where the name is written (a type, a qualifier, an alias of the member a class's instance gives), never the primary template; C++ wants a constant there ([temp.arg.nontype] 2), which clang finds or rejects
+// found in Unreal Engine's Core (2026-11-30, TCallTraits' pass-by-value test `TAndValue<(sizeof(T) <= sizeof(void*)), TIsPODType<T>>` of an `__is_pod`): the primary templates were taken silently, so a small class that is no POD was passed by value, a TUniquePtr copied (12 errors)
+// error: argument_no_constant_picks_no_specialization_is_error.kpp:35: error: the type ParamHelper<Owner, <unknown>>::Param: the argument for Small, which picks among ParamHelper's specializations, is a constant the compiler could not evaluate
+// error: argument_no_constant_picks_no_specialization_is_error.kpp:40: error: ParamHelper<Owner, <unknown>>: the argument for Small, which picks among ParamHelper's specializations, is a constant the compiler could not evaluate (a call to opaqueSmall, a C function, which has no body to run at compile time)
+// error: argument_no_constant_picks_no_specialization_is_error.kpp:41: error: ParamHelper<Owner, <unknown>>: the argument for Small, which picks among ParamHelper's specializations, is a constant the compiler could not evaluate (a call to opaqueSmall, a C function, which has no body to run at compile time)
+// error: argument_no_constant_picks_no_specialization_is_error.kpp:42: error: the type ParamHelper<Owner, <unknown>>::Param: the argument for Small, which picks among ParamHelper's specializations, is a constant the compiler could not evaluate
+extern "C" bool opaqueSmall(usize size); // a C function: no body the compiler could run
+
+template <typename T, bool Small>
+struct ParamHelper
+{
+  using Param = const T&;
+  static constexpr i32 copies = 0;
+};
+
+template <typename T>
+struct ParamHelper<T, true>
+{
+  using Param = const T;
+  static constexpr i32 copies = 1;
+};
+
+template <typename T>
+struct CallTraits
+{
+  enum { ByValue = opaqueSmall(sizeof(T)) };
+  using Param = typename ParamHelper<T, ByValue>::Param;
+};
+
+struct Owner
+{
+  i32* pointer = nullptr;
+};
+
+i32 take(CallTraits<Owner>::Param owner) { return owner.pointer ? 1 : 0; }
+
+i32 main()
+{
+  Owner owner;
+  ParamHelper<Owner, opaqueSmall(8)> helper;
+  std::println(take(owner), " ", ParamHelper<Owner, opaqueSmall(8)>::copies, " ", sizeof(helper));
+  std::println(std::isSame<CallTraits<Owner>::Param, const Owner&>);
+  return 0;
+}

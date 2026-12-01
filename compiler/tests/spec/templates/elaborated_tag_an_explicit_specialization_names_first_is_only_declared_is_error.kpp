@@ -1,0 +1,27 @@
+// spec: the class an elaborated type specifier in an alias's type declares (`using StationID = ID<u16, struct StationTag>;`) is only declared also where the program needs the alias before its elaborated names are declared (a member of an explicit specialization defined out of its class, `template <> i32 Registry<StationID>::count()`): a use that needs its layout, sizeof in the alias's class template, is an error, as C++'s incomplete type is
+// found by the OpenTTD thread (2026-12-01): until then such a class was a complete empty class of its own, and `sizeof(TTag)` gave 1, silently (clang: "invalid application of 'sizeof' to an incomplete type 'StationTag'")
+// error: elaborated_tag_an_explicit_specialization_names_first_is_only_declared_is_error.kpp:7: error: StationTag is only declared (no definition in the program), and this use needs its layout (in StationID::tagSize(), requested by main())
+template <typename T, typename TTag>
+struct ID
+{
+  static usize tagSize() { return sizeof(TTag); }
+
+  T value = 0;
+};
+
+using StationID = ID<u16, struct StationTag>;
+
+template <typename TIndex>
+struct Registry
+{
+  static i32 count() { return 1; }
+};
+
+template <>
+i32 Registry<StationID>::count() { return 3; }
+
+i32 main()
+{
+  std::println(StationID::tagSize(), " ", Registry<StationID>::count());
+  return 0;
+}

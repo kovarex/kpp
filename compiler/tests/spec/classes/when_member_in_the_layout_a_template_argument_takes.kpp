@@ -1,0 +1,35 @@
+// spec: a constant the front end evaluates (a template argument, an array's length) takes a class's size from its layout in the program, kpp's own rules too: a class template's `when` member (design.md 19) only in an instance whose arguments make its condition hold (`Holder<sizeof(Counter<false>)>` 4 bytes), a [[no_unique_address]] member of an empty class without storage (design.md 9: `Holder<sizeof(Tagged)>` 8 bytes)
+// found: with classes/size_of_a_class_in_a_template_argument_is_its_layout (the front end's own model of a class, until 2026-11-30): it counted a `when` member whatever its condition and gave a [[no_unique_address]] member a byte, so `Holder<sizeof(Counter<false>)>` had 16 bytes for the program's 4 and `Holder<sizeof(Tagged)>` 16 for 8, silently
+template <bool Debug>
+struct Counter
+{
+  i32 value = 0;
+  when (Debug) i64 checks = 0;
+};
+
+struct Empty
+{
+};
+
+struct Tagged
+{
+  [[no_unique_address]] Empty tag;
+  i64 value = 0;
+};
+
+template <usize N>
+struct Holder
+{
+  u8 data[N];
+};
+
+int main()
+{
+  Holder<sizeof(Counter<false>)> off;
+  Holder<sizeof(Counter<true>)> on;
+  Holder<sizeof(Tagged)> tagged;
+  u8 local[sizeof(Counter<false>) + sizeof(Tagged)];
+  std::println(sizeof(off.data), " ", sizeof(Counter<false>), " ", sizeof(on.data), " ", sizeof(Counter<true>));
+  std::println(sizeof(tagged.data), " ", sizeof(Tagged), " ", sizeof(local));
+  return 0;
+}

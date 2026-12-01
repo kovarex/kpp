@@ -1,0 +1,21 @@
+// spec: `"text"sv` is a std::StringView of the literal's chars, its zeros too (C++'s operator""sv), with no `using namespace std::literals`
+// ([string.view.literals]): the overload taking a StringView is chosen over the one taking a pointer, `==` compares the chars, auto
+// and a template deduce the view, a raw string's suffix too, and it is a view at compile time; until 2026-12-01 the suffix was
+// dropped and the literal was its chars' array, silently (the pointer's overload, `chars == "abc"sv` comparing addresses, "a\0b"sv
+// one char long)
+void show(const char* text) { std::println("pointer ", text); }
+void show(std::StringView text) { std::println("view ", text); }
+template <typename T> usize lengthOf(T text) { return text.size(); }
+static_assert("a\0b"sv.size() == 3 && "xyz"sv[2] == 'z');
+int main()
+{
+  show("abc"sv);
+  std::StringView zeros = "a\0b"sv;
+  std::String owned = "abc";
+  const char* chars = owned.c_str();
+  auto view = "abcd"sv;
+  auto raw = R"(a\b)"sv;
+  std::println(zeros.size(), " ", chars == "abc"sv, " ", view.size(), " ", lengthOf("xy"sv), " ", raw.size(), " ",
+               sizeof("abc"sv) == sizeof(std::StringView));
+  return 0;
+}

@@ -1,0 +1,29 @@
+// spec: each SIMD vector type is a type of its own in a template's instances and among overloads: an instance for __m256 is not the one for __m128 (nor __m256d's __m128d's, __m256i's __m128i's), and overloads on __m128 and __m256 are two functions
+// found adding __m64 for Unreal Engine's Core: every vector type was named __m128, __m128d or __m128i (by its lanes' kind alone), so bytes<__m256> had bytes<__m128>'s name and its call ran that instance, 16 for 32 (a silent wrong answer), and lanes(__m256) was a second lanes(__m128), "invalid redefinition"
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+template<typename T>
+i32 bytes(T value)
+{
+  (void)value;
+  return i32(sizeof(T));
+}
+
+i32 lanes(__m128) { return 4; }
+i32 lanes(__m256) { return 8; }
+i32 lanes(__m128d) { return 2; }
+i32 lanes(__m256d) { return 4; }
+
+int main()
+{
+  __m128 a = {};
+  __m256 b = {};
+  __m128d c = {};
+  __m256d d = {};
+  __m128i e = {};
+  __m256i f = {};
+  std::println(bytes(a), " ", bytes(b), " ", bytes(c), " ", bytes(d), " ", bytes(e), " ", bytes(f));
+  std::println(lanes(a), " ", lanes(b), " ", lanes(c), " ", lanes(d));
+  return 0;
+}

@@ -212,6 +212,73 @@
   std::optional<bool> boxesAnyAlternative(const Ty* cls, ClassDecl* def);
 
   std::optional<int64_t> constSizeOf(const Ty* t, int depth);
+  // A class's or a closure's layout as the code generator makes it (Codegen/Layout.cpp: buildStruct, alignPadding and
+  // fieldsSize; Codegen/Lambdas.cpp: a closure's fields its captures), for sizeof, alignof and offsetof in a constant
+  // the front end evaluates without the code generator (a template argument, an array's length, an if constexpr, a
+  // requires clause): its vtable pointer, its polymorphic bases first (MSVC's order) and then the others, an empty base
+  // without a byte of its own, bit fields in their storage units (MSVC's rules on Windows, SysV's elsewhere), #pragma
+  // pack and [[packed]], alignas, [[no_unique_address]] members of empty classes, `when` members, MSVC's push back
+  // after a vtable pointer of its own. (Until 2026-11-30 a model of its own without the first four and closures:
+  // `Holder<sizeof(Virtual)>` had 4 bytes for the program's 16, silently.) The code generator checks each class and
+  // closure whose layout a constant took against its own (frontLayoutsTaken).
+  struct ByteLayout
+  {
+    int64_t size = 1;
+    int64_t align = 1;
+    int64_t llvmAlign = 1;     // the natural alignment of its LLVM struct type (structFor's llvmAlign)
+    int64_t requiredAlign = 1; // MSVC's required alignment, which #pragma pack keeps (__declspec(align), an SSE vector)
+    bool polymorphic = false;
+    bool empty = false;        // no data, no vtable pointer, every base empty: no byte of its own as a base
+    bool overAligned = false;  // aligned to more than its LLVM struct type is
+    bool flexible = false;     // a flexible array member last
+    std::vector<const Ty*> held;                          // its fields' types (bases, data members): holdsClass's
+    std::vector<std::pair<const Decl*, int64_t>> members; // each data member's offset (not a bit field's)
+    std::vector<std::pair<const Ty*, int64_t>> bases;     // each base's offset
+  };
+  // A type's size and alignments as a field of a layout sees them (codegen's sizeOf, alignOf, llvmAlignOf,
+  // requiredAlignment, overAlignedType), and its layout where it is a class or a closure.
+  struct FieldBytes
+  {
+    int64_t size = 0;
+    int64_t align = 1;
+    int64_t llvmAlign = 1;
+    int64_t requiredAlign = 1;
+    bool overAligned = false;
+    std::shared_ptr<const ByteLayout> layout; // (a class's or a closure's, arrays stripped)
+  };
+  // (kept for the evaluation, or the outermost sizeof, alignof or offsetof outside one: constLayouts)
+  std::shared_ptr<const ByteLayout> byteLayoutOf(const Ty* t, int depth);
+  std::optional<FieldBytes> fieldBytes(const Ty* t, int depth);
+  std::optional<ByteLayout> classByteLayout(const Ty* t, int depth);
+  std::optional<ByteLayout> closureByteLayout(const Ty* t, int depth);
+  // Whether a field of type t (arrays stripped) is of class wanted or holds one in its fields, down (codegen's holdsClass).
+  bool layoutHoldsClass(const Ty* t, const Ty* wanted, int depth);
+  // The class a class type names, its definition's (codegen's canonicalClass, its arguments as they are).
+  const Ty* layoutClassKey(const Ty* t);
+  // A class or closure whose size and alignment (or a data member's offset in it) a constant took from the front end's
+  // layout (constSizeOf, constAlignOf, constFieldOffset without the code generator's hooks), for the code generator to
+  // check against its own: GlobalScope::takeFrontLayouts.
+  void noteFrontLayout(const Ty* t, int64_t size, int64_t align);
+  void noteFrontOffset(const Ty* t, const Decl* m, int64_t offset);
+  // While the outermost sizeof, alignof or offsetof outside an evaluation runs, the layouts it computes are kept
+  // (constLayouts), and dropped with it: a compile server's next build may put another type at the same address.
+  struct ByteLayoutScope
+  {
+    ByteLayoutScope() { ++depth(); }
+    ~ByteLayoutScope()
+    {
+      if (--depth() == 0 && constEvaluating() == 0)
+        byteLayouts().clear();
+    }
+    ByteLayoutScope(const ByteLayoutScope&) = delete;
+    ByteLayoutScope& operator=(const ByteLayoutScope&) = delete;
+
+    static int& depth()
+    {
+      static thread_local int d = 0;
+      return d;
+    }
+  };
   // GlobalScope::hasBaseAtOffset, and the declaration-based facts it rests on (structFor's: a class
   // with a virtual function of its own or a polymorphic base is polymorphic; one with no data member,
   // not polymorphic, and only empty bases is empty).
@@ -235,7 +302,10 @@
   // a T, a number; nullopt for any other operand of `&`.
   std::optional<int64_t> constMemberOffset(Expr* e, const TypeContext& ctx, int depth);
 
-  std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth);
+  // A cast's value: a static_cast's, a const_cast's (form Static), a C cast's (form C) or a reinterpret_cast's (form
+  // Reinterpret). One that reads a scalar's bytes as another type is no constant (constWhy says so).
+  enum class CastForm : uint8_t { Static, C, Reinterpret };
+  std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form = CastForm::Static);
 
   // Whether this thread's stack has room for more nested evaluation (a megabyte kept spare). Every
   // thread of the front end has the same large stack (host::compilerStack), so the bounds below
@@ -281,17 +351,19 @@
 
     bool ok;
   };
-  // A cached answer's computation (memberConstant, constLayoutOf, resolveSpecialization,
-  // traitValue, declaredTypeOf, an alias template's type): how much deeper it nested (needed),
-  // whether it tripped (then it is not cached), and its own budget of steps and values and its own
+  // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
+  // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),
+  // whether it tripped (then it is not cached), whether a recursion inside it was cut through a computation around it
+  // (cutFromOutside: then it is not cached either), and its own budget of steps and values and its own
   // const globals' values (constGlobalValues), as if nothing had been evaluated before it: an answer,
   // and what it needed, are the same whoever asked first.
   struct CachedEvaluation
   {
     CachedEvaluation()
       : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        trips(evaluationTrips), steps(constSteps()), made(constValuesMade())
+        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade())
     {
+      cycleCutAt = INT_MAX;
       deepestNames = names;
       deepestCalls = calls;
       deepestLevels = ++cachedLevels;
@@ -309,6 +381,7 @@
     ~CachedEvaluation()
     {
       --cachedLevels;
+      cycleCutAt = std::min(outerCut, cycleCutAt);
       deepestNames = std::max(outerNames, deepestNames);
       deepestCalls = std::max(outerCalls, deepestCalls);
       deepestLevels = std::max(outerLevels, deepestLevels);
@@ -323,6 +396,10 @@
 
     Nesting needed() const { return {deepestNames - names, deepestCalls - calls, deepestLevels - levels}; }
     bool tripped() const { return evaluationTrips != trips; }
+    // A recursion inside it cut through a computation outside it (a declaration's type, a variable template's value or a
+    // requirement in progress around it, or the bound of signature nesting reached from outside): its answer holds for
+    // the way this asker came, not for every asker, and kept it would answer by which came first.
+    bool cutFromOutside() const { return cycleCutAt <= levels; }
 
     bool ok; // false: past the bound of levels (a trip); compute nothing
     int names;
@@ -331,6 +408,7 @@
     int outerNames;
     int outerCalls;
     int outerLevels;
+    int outerCut;
     uint64_t trips;
     uint64_t steps;
     uint64_t made;
@@ -392,4 +470,19 @@
   };
   std::map<std::vector<const void*>, MemberConstant> memberConstants;
   std::optional<ConstValue> memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst);
+  // A variable template's value for the arguments it is given, kept as a static member's is (memberConstant), by the
+  // specialization they pick and its arguments: Unreal's TModels_V<CInsertable<FArchive&>, T> is asked by the constraint
+  // of an operator<< candidate of every insertion of a T, and its own insertion has that candidate.
+  std::mutex variableTemplateValuesMutex;
+  std::map<std::vector<const void*>, MemberConstant> variableTemplateValues;
+  // The variable template values this thread is computing, each with its computation's level. One asked again while it is
+  // computed has no value there, as clang and g++ have it (a variable read in its own initializer is no constant; Unreal's
+  // operator<<(FArchive&, T&), constrained by !TModels_V<CInsertable<FArchive&>, T>, is a candidate of the insertion that
+  // value checks, and is none there), and what is computed through that cut is kept by none (cycleCutAt).
+  struct ValueInProgress
+  {
+    const std::vector<const void*>* key;
+    int level;
+  };
+  static thread_local std::vector<ValueInProgress> valuesInProgress;
 

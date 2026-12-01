@@ -1,0 +1,143 @@
+// spec: `(Name)-x`, `(Name)+x`, `(Name)*p` and `(Name)&x` are a cast where Name is a type the function declares (a local `using` or typedef, a lambda's template parameter, a for constexpr's type), and the operation where Name is a local variable, a structured binding, a lambda's parameter or init-capture or a handler's parameter, as C++ reads them whatever the program's own names are: a local name is known from its declaration to its block's end, a case group's to the group's end, a loop's to the loop's end
+// found: Unreal Engine's Core, whose IndexOf returns `(SizeType)-1` with a local `using SizeType = decltype(Num);` and whose string conversion reads `(uint32)(UnsignedFromType)*Source` with a local alias: they were read as a subtraction and a multiplication of the type's name ("codegen does not support taking the address of SizeType", 23 errors of its code generation in the cloud); `(Count) - 1` with a local variable Count beside the program's type Count was the error "'Count' is a variable, not a type"
+using Count = i32;
+i32 Size = 10;
+i32 Level = 7;
+
+struct Pair
+{
+  i32 first = 0;
+  i32 second = 0;
+};
+
+template <typename T>
+auto lastIndex(T n)
+{
+  using SizeType = decltype(n);
+  for (SizeType i = 0; i < n; ++i)
+    if (i == 100)
+      return i;
+  return (SizeType)-1;
+}
+
+u32 firstCode(const i8* source)
+{
+  using Unsigned = u8;
+  return (u32)(Unsigned)*source;
+}
+
+i64 viaLocalAlias()
+{
+  using Size = i64;
+  return (Size)-1;
+}
+
+u32 viaLocalTypedef()
+{
+  typedef u8 Byte;
+  return (Byte)-1;
+}
+
+i32 viaPointerAlias()
+{
+  i32 x = 41;
+  using IntPtr = i32*;
+  IntPtr p = (IntPtr)&x;
+  return *p + 1;
+}
+
+i32 viaLambdaTemplate()
+{
+  auto top = []<typename T>(T) { return i32((T)-1); };
+  return top(u8(0)) + top(i8(0));
+}
+
+i32 topsOfTypes()
+{
+  i32 total = 0;
+  for constexpr (typename T : types<u8, u16>)
+    total += i32((T)-1);
+  return total;
+}
+
+i32 viaLocalVariable()
+{
+  i32 Count = 5;
+  return ((Count) - 1) * 1000 + ((Count) * 2) * 10 + ((Count) & 1);
+}
+
+i32 viaLambdaParameter()
+{
+  auto less = [](i32 Count) { return (Count) - 1; };
+  return less(3);
+}
+
+i32 viaInitCapture()
+{
+  auto less = [Count = 5]() { return (Count) - 1; };
+  return less();
+}
+
+i32 viaBinding()
+{
+  Pair p(9, 2);
+  auto [Count, other] = p;
+  return (Count) - other;
+}
+
+i32 viaHandler()
+{
+  try
+  {
+    throw 6;
+  }
+  catch (i32 Count)
+  {
+    return (Count) - 1;
+  }
+}
+
+i32 afterTheLoop()
+{
+  i32 values[3] = {1, 2, 3};
+  i32 total = 0;
+  for (i32 Count : values)
+    total += (Count) * 2;
+  return (Count)-1 + total * 10;
+}
+
+i32 afterTheBlock()
+{
+  i32 inner = 0;
+  {
+    using Level = u8;
+    inner = (Level)-1;
+  }
+  return inner * 100 + ((Level) - 1);
+}
+
+i32 inCases(i32 which)
+{
+  switch (which)
+  {
+    case 1:
+      using Level = u8;
+      return (Level)-1;
+    case 2:
+      return (Level) - 1;
+    default:
+      return 0;
+  }
+}
+
+int main()
+{
+  std::println(lastIndex(5), " ", lastIndex(i64(7)), " ", lastIndex(u32(3)));
+  i8 text[2] = {-3, 5};
+  std::println(firstCode(text), " ", firstCode(text + 1));
+  std::println(viaLocalAlias(), " ", viaLocalTypedef(), " ", Size, " ", viaPointerAlias(), " ", viaLambdaTemplate(), " ",
+               topsOfTypes());
+  std::println(viaLocalVariable(), " ", viaLambdaParameter(), " ", viaInitCapture(), " ", viaBinding(), " ", viaHandler());
+  std::println(afterTheLoop(), " ", afterTheBlock(), " ", inCases(1), " ", inCases(2));
+  return 0;
+}

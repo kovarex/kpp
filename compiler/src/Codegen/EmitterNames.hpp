@@ -23,8 +23,10 @@
     Node* initializerAloneAt = nullptr;
     Decl* initializerAloneOf = nullptr;
     // The class whose implicit construction is being emitted where its object is made (not in a
-    // constructor of its own): the constructors it calls are its to call (--access-warnings).
+    // constructor of its own): the constructors it calls are its to call (--access-warnings). Its
+    // type: the instance, whose bases its arguments choose (checkConstructorAccess's self).
     Decl* implicitConstructionOf = nullptr;
+    const Ty* implicitConstructionTy = nullptr;
     // The closure of the lambda whose body is being emitted, or null: names written in the body
     // are typed from it (the lambda's template parameters, the aliases its body declares), not
     // from the function that happens to emit it (a generic lambda's is the one calling it).
@@ -57,6 +59,18 @@
     // zeroinitializer` into a node per element and crashed on a member `char buffer[1 << 20]`
     // (BufferedReadStream); the size is LLVM's own (`getelementptr (T, ptr null, i32 1)`).
     void storeZero(const Ty* t, const std::string& addr, Node* at);
+
+    // A pointer to a data member (not to a member function), whose null is -1, not zero bytes.
+    bool isDataMemberPointer(const Ty* t);
+    // Whether an object of type t holds a pointer to a data member that its zero-initialization makes null: itself, an
+    // element, a base's or a member's, a union's first member's. Then its zero is no zero bytes.
+    bool holdsDataMemberPointer(const Ty* t, Node* at);
+    std::unordered_map<const Ty*, bool> dataMemberPointerHolders; // this emitter's answers
+    // The parts of class t that its zero-initialization makes: its fields' types in its layout's order (nullptr for an
+    // empty base's), or a union's first member's type alone.
+    std::vector<const Ty*> zeroedParts(const Ty* t, Node* at);
+    // Stores -1 into each pointer to a data member in the object of type t at addr, whose other bytes are zero.
+    void storeNullMemberPointers(const Ty* t, const std::string& addr, Node* at);
 
     // Copies the bytes of an object of type t from src to dst: a struct or an array with a memcpy of
     // its size, anything else with a load and a store. A struct loaded as one value crashed the

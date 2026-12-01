@@ -1,0 +1,15 @@
+// spec: a choice between two objects of an imported C struct where a C function takes a pointer to it (C++ binds the choice, an lvalue, to its reference parameter, which the C header declares as a pointer: Unreal's `SHGetKnownFolderPath(low ? FOLDERID_LocalAppDataLow : FOLDERID_LocalAppData, ...)`) is an error at each of the two, naming the fix, its address: `low ? &A : &B`, which the fix pass writes, as for one object (interop/c_struct_where_its_pointer_is_wanted_is_error_with_the_fix)
+// found by thread UE (2026-11-30): "a class (_GUID) does not convert to const _GUID*: it has no implicit conversion operator to a scalar", with no fix, for WindowsPlatformProcess's two SHGetKnownFolderPath calls of a choice
+// error: c_struct_chosen_where_its_pointer_is_wanted_is_error_with_the_fix.kpp:9: error: a ZChoiceGuid where its C function takes a const ZChoiceGuid* (C++'s reference, the C header's pointer): write `&ZCHOICE_Roaming`, not `ZCHOICE_Roaming`
+// error: c_struct_chosen_where_its_pointer_is_wanted_is_error_with_the_fix.kpp:9: error: a ZChoiceGuid where its C function takes a const ZChoiceGuid* (C++'s reference, the C header's pointer): write `&ZCHOICE_Local`, not `ZCHOICE_Local`
+extern "C" import "c_struct_chosen_where_its_pointer_is_wanted_is_error_with_the_fix.h";
+
+int folderOf(bool roaming)
+{
+  return zChoiceFolder(roaming ? ZCHOICE_Roaming : (ZCHOICE_Local));
+}
+
+int main()
+{
+  return folderOf(true);
+}

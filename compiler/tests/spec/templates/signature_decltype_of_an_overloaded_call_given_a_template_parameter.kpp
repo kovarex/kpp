@@ -1,0 +1,91 @@
+// spec: a decltype of an overloaded call given a template's parameter in a function template's signature (`decltype(bindingType(std::declval<T>()))`, through an alias template such as `ToStringType<T>` or written in place) is decided by the argument that parameter takes, whether the call is by name, of a member (`.` or `->`), of a class's operator() or of its operator[]: `h<std::String>(s)` takes `h(ToStringType<T>)`, an exact match, over `h(Any)`, a conversion; `which<std::String>(s)` binds the String; a parameter after a deduced one and a member template's parameter alike; clang and g++ print the same
+// found while fixing Unreal's Core's FPaths::CombineImpl (2026-11-30), whose pack parameter is of such an alias: typed with the template's own parameters, the call took the first of its overloads, so the parameter was a `const char*` in the signature and `h<std::String>(s)` took h(Any), silently (2 for clang's 1), as did the member, `->`, operator() and operator[] forms; `which<std::String>(s)` and `memberWhich<std::String>(s)` did not compile
+const char* bindingType(const char* p);
+const std::String& bindingType(const std::String& s);
+
+class Binder
+{
+public:
+  const char* bind(const char* p) const { return p; }
+  const std::String& bind(const std::String& s) const { return s; }
+  const char* operator()(const char* p) const { return p; }
+  const std::String& operator()(const std::String& s) const { return s; }
+  const char* operator[](const char* p) const { return p; }
+  const std::String& operator[](const std::String& s) const { return s; }
+};
+
+template <typename T>
+using ToStringType = decltype(bindingType(std::declval<T>()));
+
+template <typename T>
+using MemberString = decltype(std::declval<Binder>().bind(std::declval<T>()));
+
+struct Any
+{
+  implicit Any(const std::String&) {}
+};
+
+i32 pick(const char*) { return 1; }
+i32 pick(const std::String&) { return 2; }
+
+template <typename T>
+i32 h(ToStringType<T>) { return 1; }
+
+template <typename T>
+i32 h(Any) { return 2; }
+
+template <typename T>
+i32 which(ToStringType<T> x) { return pick(x); }
+
+template <typename T>
+i32 both(const T& first, ToStringType<T> second) { return pick(first) * 10 + pick(second); }
+
+template <typename T>
+struct Box
+{
+  template <typename U>
+  i32 take(ToStringType<U> x) const { return pick(x) * 100; }
+};
+
+template <typename T>
+i32 member(MemberString<T>) { return 1; }
+
+template <typename T>
+i32 member(Any) { return 2; }
+
+template <typename T>
+i32 memberWhich(MemberString<T> x) { return pick(x); }
+
+template <typename T>
+i32 arrow(decltype(std::declval<const Binder*>()->bind(std::declval<T>()))) { return 1; }
+
+template <typename T>
+i32 arrow(Any) { return 2; }
+
+template <typename T>
+i32 called(decltype(std::declval<Binder>()(std::declval<T>()))) { return 1; }
+
+template <typename T>
+i32 called(Any) { return 2; }
+
+template <typename T>
+i32 indexed(decltype(std::declval<Binder>()[std::declval<T>()])) { return 1; }
+
+template <typename T>
+i32 indexed(Any) { return 2; }
+
+template <typename T>
+i32 named(decltype(bindingType(std::declval<T>()))) { return 1; }
+
+template <typename T>
+i32 named(Any) { return 2; }
+
+i32 main()
+{
+  std::String s = "abc";
+  std::println(h<std::String>(s), " ", h<const char*>("x"), " ", which<std::String>(s), " ", which<const char*>("x"));
+  std::println(both(s, s), " ", Box<i32>().take<std::String>(s), " ", Box<i32>().take<const char*>("x"));
+  std::println(member<std::String>(s), " ", memberWhich<std::String>(s), " ", memberWhich<const char*>("x"), " ", arrow<std::String>(s), " ",
+               called<std::String>(s), " ", indexed<std::String>(s), " ", named<std::String>(s));
+  return 0;
+}

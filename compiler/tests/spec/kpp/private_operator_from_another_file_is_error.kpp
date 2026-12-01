@@ -1,0 +1,11 @@
+// spec: another file's `private` operator function is no candidate (design.md 15), as a C++ source file's static operator is none in another translation unit: `item == 3` with only item.kpp's private operator== for Item is an error, in a function and in main
+// factorio: none yet; until 2026-12-01 both called item.kpp's operator==, silently (the program returned 1)
+// error: private_operator_from_another_file_is_error.kpp:5: error: no operator== between const Item and int32
+// error: private_operator_from_another_file_is_error.kpp:9: error: no operator== between Item and int32
+bool matches(const Item& item) { return item == 3; }
+
+i32 main()
+{
+  bool same = Item(3) == 3;
+  return same && matches(Item(3)) ? 1 : 0;
+}

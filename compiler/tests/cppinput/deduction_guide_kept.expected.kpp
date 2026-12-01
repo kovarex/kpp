@@ -1,0 +1,34 @@
+// cppinput: a deduction guide stays, as kpp deduces a class's arguments by its guides as C++ does: `Text t("hi")` is a
+// Text<std::String> by its guide where its constructor alone deduces a Text<const char*>, and a guide gives arguments no
+// constructor deduces (`Range(v)` of a vector a Range<int>); they were removed, so the first was a Text<const char*>,
+// silently, and the second deduced nothing (Unreal's TStringView(CharRangeType&&) -> TStringView<TElementType_T<...>>)
+
+template <typename T>
+struct Text
+{
+  implicit Text(T v) : value(v) {}
+  T value;
+};
+
+Text(const char*) -> Text<std::String>;
+
+template <typename T>
+struct Range
+{
+  template <typename R>
+  implicit Range(const R& r) : count(i32(r.size())) {}
+  i32 count;
+};
+
+template <typename R>
+Range(const R&) -> Range<R::value_type>;
+
+i32 main()
+{
+  Text t("hi");
+  std::Vector<i32> v = {1, 2, 3};
+  Range r(v);
+  static_assert(std::isSame<decltype(t), Text<std::String>>);
+  static_assert(std::isSame<decltype(r), Range<i32>>);
+  return i32(t.value.size()) + r.count - 5;
+}

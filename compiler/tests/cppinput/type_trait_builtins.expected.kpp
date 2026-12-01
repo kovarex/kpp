@@ -1,6 +1,6 @@
 // cppinput: clang's and MSVC's type trait built-ins (`__is_enum(T)`, `__is_polymorphic(T)`, `__is_abstract(T)`,
-// `__is_constructible(T, Args...)`, Unreal's Templates/IsEnumClass.h and IsPolymorphic.h) are kpp's traits of them
-// (std::isEnum<T> ...), as std::isEnum is: the converter left them, "'__is_enum' is not declared"
+// `__is_constructible(T, Args...)`, `__is_pod(T)`, Unreal's Templates/IsEnumClass.h, IsPolymorphic.h and IsPODType.h) are
+// kpp's traits of them (std::isEnum<T> ...), as std::isEnum is: the converter left them, "'__is_enum' is not declared"
 enum class Color
 {
   Red
@@ -31,8 +31,16 @@ struct IsPolymorphic
   enum { Value = std::isPolymorphic<T> };
 };
 
+template <typename T>
+struct IsPODType
+{
+  enum { Value = std::isPod<T> };
+};
+
 static_assert(IsEnumClass<Color>::Value && !IsEnumClass<i32>::Value, "enum");
 static_assert(std::isAbstract<Shape> && !std::isAbstract<Square>, "abstract");
 static_assert(std::isConstructible<Square> && !std::isConstructible<Square, i32>, "constructible");
+static_assert(IsPODType<Color>::Value && IsPODType<i32*>::Value && !IsPODType<Square>::Value, "pod");
+static_assert(std::isTrivial<Color> && !std::isTrivial<Square> && !std::isStandardLayout<Square>, "trivial and standard layout");
 
 i32 main() { return IsPolymorphic<Square>::Value && !IsPolymorphic<Color>::Value ? 0 : 1; }

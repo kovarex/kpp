@@ -1,0 +1,60 @@
+// std::Monostate, the alternative of a variant that holds no value (OpenTTD's StringParameterData, NewsReference,
+// ResolverResult and ClickedAtResult: `std::Variant<std::Monostate, uint64_t, std::String>`), is the library's
+// Monostate: a value of it (`std::Monostate{}`, an empty parameter of GetString), the alternative holds_alternative
+// asks for and a visitor's operator() takes: 60 errors in converted OpenTTD, "'monostate' is not declared".
+
+union enum ParameterData
+{
+  { {Monostate, std::Monostate}, {Uint64_t, u64}, {String, std::String} }
+  template<typename Other> requires (std::isSame<Other, ParameterData>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(ParameterData))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ParameterData)) if constexpr (std::isSame<a.type, T>) { this->~ParameterData(); new (this) ParameterData(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+};
+
+struct Describe
+{
+	std::String operator()(const std::Monostate &) { return "none"; }
+	std::String operator()(u64 value) { return value == 5 ? "5" : "?"; }
+	std::String operator()(const std::String &text) { return text; }
+};
+
+private i32 CountEmpty(const std::Vector<ParameterData> &params)
+{
+	i32 count = 0;
+	for (const ParameterData &p : params) {
+		if (((p) == ::ParameterData::Monostate)) ++count;
+	}
+	return count;
+}
+
+i32 main()
+{
+	std::Vector<ParameterData> params;
+	params.emplace_back(std::Monostate{});
+	params.emplace_back(u64{5});
+	params.emplace_back(std::String("five"));
+	ParameterData empty;
+	params.push_back(empty);
+	std::String out;
+	for (const ParameterData &p : params) out << [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::ParameterData::Monostate: return visitor(value[::ParameterData::Monostate]); case ::ParameterData::Uint64_t: return visitor(value[::ParameterData::Uint64_t]); case ::ParameterData::String: return visitor(value[::ParameterData::String]); } }(Describe{}, p) + ",";
+	bool same = std::Monostate{} == std::Monostate{} && !(std::Monostate{} < std::Monostate{});
+	return out == "none,5,five,none," && CountEmpty(params) == 2 && same ? 0 : 1;
+}

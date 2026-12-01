@@ -1,0 +1,56 @@
+// spec: `sizeof...(Types)` in the pattern of a pack expansion of base initializers (`: Element<Types, Indices, sizeof...(Types)>(values)...`) is the whole pack's length in every element, as in the list of bases (sizeof_pack_in_a_pack_expansion_of_bases): each element initializes its own base, a partial specialization's among them (`Element<T, 0, 2>`, a pair's first); clang prints the same
+// found: Unreal Engine's Core, whose tuples are built so (TTupleBase): 263 of its code-generation errors were "the constructor initializer `TTupleBaseElement(...)` names no direct base or data member", each element having counted a pack of one
+template<typename T, u32 Index, u32 Size>
+struct Element
+{
+  Element(const T& v) : value(v) {}
+
+  T value;
+};
+
+template<typename T>
+struct Element<T, 0, 2>
+{
+  Element(const T& v) : key(v) {}
+
+  T key;
+};
+
+template<u32... Ns>
+struct Seq
+{
+};
+
+template<typename Indices, typename... Types>
+struct Base;
+
+template<u32... Indices, typename... Types>
+struct Base<Seq<Indices...>, Types...> : Element<Types, Indices, sizeof...(Types)>...
+{
+  Base(const Types&... values) : Element<Types, Indices, sizeof...(Types)>(values)... {}
+};
+
+template<typename T, u32 N>
+struct Scaled
+{
+  Scaled(const T& v) : value(v * T(N)) {}
+
+  T value;
+};
+
+template<typename... Ts>
+struct Many : Scaled<Ts, sizeof...(Ts)>...
+{
+  Many(const Ts&... values) : Scaled<Ts, sizeof...(Ts)>(values)... {}
+};
+
+int main()
+{
+  Base<Seq<0, 1, 2>, i32, i16, char> three(1, 2, 'c');
+  std::println(three.Element<i32, 0, 3>::value, " ", three.Element<i16, 1, 3>::value, " ", three.Element<char, 2, 3>::value);
+  Base<Seq<0, 1>, i32, f64> pair(4, 2.5);
+  std::println(pair.Element<i32, 0, 2>::key, " ", pair.Element<f64, 1, 2>::value);
+  Many<i32, i64> many(5, 7);
+  std::println(many.Scaled<i32, 2>::value, " ", many.Scaled<i64, 2>::value, " ", sizeof(many));
+  return 0;
+}

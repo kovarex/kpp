@@ -546,6 +546,14 @@ usize eraseIf(Container& container, F predicate)
   return before - container.size();
 }
 
+// Erases the elements of a sequence (Vector, Deque, List, String) equal to value and returns how many
+// (std::erase), as eraseIf does with `element == value`. A map or set has none, as in C++: its erase(key) is a member.
+template<typename Container, typename U> requires (!requires { typename Container::key_type; })
+usize erase(Container& container, const U& value)
+{
+  return eraseIf(container, [&](const auto& element) { return element == value; });
+}
+
 // Keeps the first of every run of equal neighbours (equal by == or by same(a, b)), moved to the
 // front; returns the end of the kept ones.
 template<typename It>
@@ -860,7 +868,7 @@ void stableSort(It first, It last, F less)
     }
     if (from != first)
       relocate(first, from, count);
-    free(buffer);
+    freeArray(buffer);
   }
 }
 
@@ -1013,7 +1021,7 @@ struct Identity
   constexpr T&& operator()(T&& value) const noexcept { return forward<T>(value); }
 };
 
-// Comparator objects (std::less, std::greater, std::equal_to): `Less<T>` compares two T with <,
+// Comparator objects (std::less, std::greater, std::equal_to, std::not_equal_to): `Less<T>` compares two T with <,
 // the transparent `Less<>` compares any two operands (and says so with `is_transparent`), so
 // `Map<String, V, Less<>>` can look a String up by a StringView.
 template<typename T = void>
@@ -1056,6 +1064,20 @@ struct EqualTo<void>
   using is_transparent = void;
   template<typename A, typename B>
   bool operator()(const A& a, const B& b) const { return a == b; }
+};
+
+template<typename T = void>
+struct NotEqualTo
+{
+  bool operator()(const T& a, const T& b) const { return a != b; }
+};
+
+template<>
+struct NotEqualTo<void>
+{
+  using is_transparent = void;
+  template<typename A, typename B>
+  bool operator()(const A& a, const B& b) const { return a != b; }
 };
 
 // True when the comparator (or hasher) C declares `is_transparent`: the containers then look keys

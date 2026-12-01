@@ -1,0 +1,19 @@
+// spec: `kpp --test --this-pointer` builds and runs the tests of converted code, whose `this` is still C++'s pointer
+// before the passes convert it: the driver's own sources (the test runner's) keep `this` the object, as the standard
+// library does
+// kpp: --this-pointer
+// test:
+// exit: 0
+class Counter
+{
+public:
+  int twice() const { return this->count * 2; }
+
+  int count = 3;
+};
+
+test twiceOfThree
+{
+  Counter counter;
+  check(counter.twice() == 6);
+}

@@ -1,0 +1,40 @@
+// spec: a scalar given to every lane of an SSE float vector converts to the lane's type only where nothing is lost, as clang's GCC vectors have it ("cannot convert between scalar type 'double' and vector type '__m128' as implicit conversion would cause truncation"): with float lanes a double or an int32 that is no constant, with double lanes an int64, a constant the lane holds inexactly (0.1 or 16777217 as a float), an enumerator, and the same in a compound assignment (sse_vector_operators_lane_by_lane has the ones that convert)
+// found building the vector operators lane by lane
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:15: error: a value of type double does not convert to __m128's lanes, float, without loss (clang refuses it too): convert it to float first (in ofDouble(__m128, double))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:16: error: a value of type int32 does not convert to __m128's lanes, float, without loss (clang refuses it too): convert it to float first (in ofInt(__m128, int32))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:17: error: a value of type int64 does not convert to __m128d's lanes, double, without loss (clang refuses it too): convert it to double first (in ofLong(__m128d, int64))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:18: error: the constant 0.1 is no float exactly, so it does not convert to __m128's lanes (clang refuses it too): convert it to float first (in inexact(__m128))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:19: error: the constant 16777217 is no float exactly, so it does not convert to __m128's lanes (clang refuses it too): convert it to float first (in inexactInt(__m128))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:20: error: a value of an enumeration (Mode) does not convert to __m128's lanes (clang refuses it too): convert it to float first (in ofEnum(__m128))
+// error: sse_vector_and_a_scalar_it_would_truncate_is_error.kpp:24: error: a value of type double does not convert to __m128's lanes, float, without loss (clang refuses it too): convert it to float first (in compound(__m128, double))
+extern "C" import "intrin.h";
+
+enum Mode { Fast = 1 };
+
+__m128 ofDouble(__m128 a, f64 x) { return a * x; }
+__m128 ofInt(__m128 a, i32 x) { return a + x; }
+__m128d ofLong(__m128d d, i64 x) { return d - x; }
+__m128 inexact(__m128 a) { return a * 0.1; }
+__m128 inexactInt(__m128 a) { return a + 16777217; }
+__m128 ofEnum(__m128 a) { return a * Fast; }
+
+__m128 compound(__m128 a, f64 x)
+{
+  a *= x;
+  return a;
+}
+
+int main()
+{
+  __m128 a = {};
+  __m128d d = {};
+  (void)ofDouble(a, 1.0);
+  (void)ofInt(a, 1);
+  (void)ofLong(d, 1);
+  (void)inexact(a);
+  (void)inexactInt(a);
+  (void)ofEnum(a);
+  (void)compound(a, 1.0);
+  return 0;
+}

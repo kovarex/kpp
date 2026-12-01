@@ -1,0 +1,74 @@
+// spec: a function template named with some of its arguments (or none) where a pointer to a function of a known type initializes a constant is that type's instance, its other arguments deduced from the type's parameters: a constexpr variable (`constexpr Fn d = &deduced<3>;`), a constexpr array's elements, with `&` or without, a member variable template of a class template whose type and arguments are the instance's, and a table of those built from packs whose function template has a pack before its deduced parameters (`&apply<E, Is...>` for `template<usize E, usize... Is, typename F, typename... Vs>`) and a decltype(auto) result its body deduces, as a variant's visit builds one; an auto result is deduced from the body where the pointer is made at run time too
+// found in Unreal Engine's Core (2026-11-30): TVariant's Visit, `static constexpr InvokeFn FuncPtr = &VisitApplyEncoded<EncodedIndex, VariantIndices...>;` in TWrapper<InvokeFn, VariantIndices...>, was no constant ("the constexpr variable Invokers is no constant"), and `Fn a = &scaled<3>;` of an auto function was codegen's "taking the address of a function template without all its arguments"
+template <usize E, typename T>
+i32 deduced(T x) { return i32(E) * 10 + i32(x); }
+
+template <usize E, typename T>
+auto scaled(T x) { return i32(E) * 100 + i32(x); }
+
+using Fn = i32 (*)(i32);
+
+template <typename F, usize K>
+struct Deducing
+{
+  template <usize E>
+  static constexpr F ptr = &deduced<E + K>;
+};
+
+template <usize... Es>
+i32 viaMember(usize e)
+{
+  using D = Deducing<Fn, 1>;
+  static constexpr Fn table[] = { D::ptr<Es>... };
+  return table[e](5);
+}
+
+struct Op
+{
+  i32 bias = 0;
+
+  i32 operator()(usize e, i32 a, i32 b) const { return i32(e) * 1000 + a * 10 + b + this.bias; }
+};
+
+template <usize E, usize... Is, typename F, typename... Vs>
+decltype(auto) apply(F&& f, Vs&&... vs)
+{
+  constexpr usize sum = (Is + ... + 0);
+  return f(E + sum, vs...);
+}
+
+template <typename InvokeFn, usize... Is>
+struct Wrapper
+{
+  template <usize E>
+  static constexpr InvokeFn invoker = &apply<E, Is...>;
+};
+
+template <usize... Is>
+struct Seq
+{
+};
+
+template <typename F, usize... Es, usize... Is, typename... Vs>
+decltype(auto) visit(usize e, F&& f, Seq<Es...>&&, Seq<Is...>&&, Vs&&... vs)
+{
+  using ReturnType = decltype(apply<0, Is...>(std::forward<F>(f), std::forward<Vs>(vs)...));
+  using InvokeFn = ReturnType (*)(F&&, Vs&&...);
+  using W = Wrapper<InvokeFn, Is...>;
+  static constexpr InvokeFn invokers[] = { W::invoker<Es>... };
+  return invokers[e](std::forward<F>(f), std::forward<Vs>(vs)...);
+}
+
+i32 main()
+{
+  constexpr Fn d = &deduced<3>;
+  static constexpr Fn table[] = { &deduced<1>, deduced<2> };
+  constexpr Fn s = &scaled<4>;
+  Fn r = &scaled<5>;
+  Op op{7};
+  i32 a = 1;
+  i32 b = 2;
+  i32 v = visit(2, op, Seq<0, 1, 2>{}, Seq<3, 4>{}, a, b);
+  std::println(d(6), " ", table[0](1), " ", table[1](2), " ", s(7), " ", r(8), " ", viaMember<0, 1>(1), " ", v);
+  return 0;
+}

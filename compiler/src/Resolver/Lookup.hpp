@@ -27,6 +27,38 @@
 
   Scope* lexicalScopeOf(Decl* d);
 
+  // The declarations of symbol where a declaration whose lexical scope is lexical has its others (its redeclarations, a
+  // template's specializations): lexical's and, when lexical is a file's private names (lexicalScopeOf: a top-level
+  // declaration's in a file with private names, design.md 15), the scope around them, where a declaration not private
+  // itself is (homeScope). Until 2026-12-01 lexical's alone: in a file with a private helper a public template's
+  // specializations and a function's other declarations were none, silently (`kind(2.0)` ran the template where
+  // `template<> i32 kind<f64>(f64)` gives 102, `width<f64>` was the template's 4 where its specialization gives 8).
+  template<class Each>
+  void forEachDeclarationAt(Scope* lexical, uint32_t symbol, Each&& each)
+  {
+    for (Scope* s : {lexical, lexical && lexical->privateTo ? lexical->parent : nullptr})
+      if (const std::vector<Entry>* entries = s ? s->find(symbol) : nullptr)
+        for (const Entry& e : *entries)
+          each(e.decl);
+  }
+
+  // lookupInScope in lexical, and where it finds nothing beyond a file's private names (forEachDeclarationAt).
+  bool lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
+
+  // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
+  // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
+  // (lexicalScopeOf), where a file's private names (design.md 15) stand for the global scope they hide
+  // unless d is private to that file, as a function's argument-dependent lookup has it
+  // (associatedNamespaces): another file's private operator is no candidate for d.
+  Scope* operandScopeOf(Decl* d);
+
+  // Takes from all the global functions that a function private to own's file (own: that file's private
+  // scope, design.md 15) declares again, of its parameters: a file's private operator hides the global one
+  // C++ would never declare in its translation unit (kpp/private_operators_of_two_files). The private
+  // operators are the file's beside the global ones otherwise, as C++ overloads a source file's static
+  // operator with those its headers declare.
+  void hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own);
+
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 
@@ -48,8 +80,16 @@
   // through two base subobjects, it is two members.
   static bool isInstanceMember(const Decl* d);
 
-  // Looks a symbol up in one scope: its own entries, template parameters, using-enums, bases.
-  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false);
+  // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
+  // parameters, which a member of a base hides ([temp.local] 9).
+  bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
+                     bool withTemplateParams = true);
+  // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
+  // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
+  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)
+  {
+    return lookupInScope(s, symbol, out, depth, true, false, false);
+  }
 
   // The name in namespace s's inline namespaces (Scope::inlineScopes, and theirs), added to out: what
   // out found (found) and they find are one lookup, the functions of the name one overload set
@@ -123,11 +163,45 @@
   };
   void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr);
 
+  // The class arguments an overload set's candidates differ in: the functions two instances of one class template bring
+  // into one set (`using Base<i16>::width; using Base<i64>::width;`, `using Base<Ts>::size...;` over Base<i32> and
+  // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin), each its instance's, as C++ has
+  // them: two functions (chooseAmong's candidateSubsts). The set's shared arguments bind the parameters the instances
+  // bind differently to no type, so that a use that does not take these sees no function of either instance. Until
+  // 2026-12-01 a set had one Subst, its first instance's: `width(i64(1))` was ranked and called as Base<i16>'s,
+  // silently, and two instances' hidden friends were an error.
+  struct InstanceArgs
+  {
+    std::vector<Subst> substs;                 // one per instance
+    // per instance: the class it is, which a call of one of its functions records (CallExpr::calleeClass): the base a
+    // using-declaration names (Base<f64>, whose own base may declare the function), the class declaring a hidden friend
+    std::vector<const Ty*> classes;
+    std::vector<int32_t> entry;                // per entry of the set: an index into substs, or -1 (the set's shared arguments)
+    std::shared_ptr<std::vector<Entry>> owned; // the set, where it was made for these (several instances' hidden friends)
+    bool empty() const { return substs.empty(); }
+    // Whether two of the instances bind one parameter to two types (else one Subst serves them all).
+    bool conflicting() const;
+  };
+  // The class arguments of each entry of a set that instances describes, for pickOverload: its instance's, then shared's
+  // other pairs; null for an entry of the shared arguments. build gives null without instances. pickOverload leaves in
+  // chosen and chosenClass the arguments and the class of the instance whose function it chose (null: the shared ones).
+  struct EntrySubsts
+  {
+    std::vector<Subst> storage;
+    std::vector<const Subst*> perEntry;
+    std::vector<const Ty*> classes; // per entry: its instance's class
+    const Subst* chosen = nullptr;
+    const Ty* chosenClass = nullptr;
+    EntrySubsts* build(const InstanceArgs* instances, const Subst* shared);
+  };
+
   // The hidden friends named symbol the arguments find (hiddenFriends) as one lookup, and in subst
   // their classes' template arguments; the classes of two found sets being instances of one template
   // (`Box<int> == Box<long>` with Box's friend operator==), whose parameters would take two
-  // arguments, is said in conflict and nothing is found.
-  Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr);
+  // arguments, is said in conflict and nothing is found, unless instances is given: then each set's
+  // friends are candidates with their class's arguments there (InstanceArgs), subst the ones they share.
+  Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
+                            InstanceArgs* instances = nullptr);
 
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);
   // `a` alone when either found something other than functions.
@@ -191,13 +265,18 @@
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
   // argument that is itself a pack parameter (the patterns of another specialisation, when
   // ordering them) matches only a pack expansion. False when c does not match.
-  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth);
+  // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
+  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+                     const Subst* enclosing = nullptr);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
   bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
 
   bool argsDependent(const std::vector<const Ty*>& args);
+  // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
+  // evaluate) and none is dependent: of a template with specializations, they name no class, never the primary's.
+  bool argsUndecided(const std::vector<const Ty*>& args);
 
   // Among the entries a class template's name resolved to, the specialisation for `args`: a full
   // one whose arguments are exactly `args` (its own class, without arguments), or else the most

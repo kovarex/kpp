@@ -11,16 +11,31 @@
   };
   struct VariantInfo
   {
-    Decl* decl = nullptr;  // the UsingAliasDecl, or the member's VariableDecl
+    Decl* decl = nullptr;  // the UsingAliasDecl, or the member's VariableDecl; none for an anonymous variant's union
     std::string unionName; // AIState, DataVariant
     std::string qualified; // ::SegmentedUnitAI::AIState
     std::vector<VariantAlternative> alternatives;
     std::set<std::string> localTypes; // a block's union: the classes declared in its blocks, which it names as written
+    // A member's whose alternatives an anonymous variant has too: that union is its type, and it declares none
+    // (collectAnonymousVariants).
+    bool shared = false;
+  };
+  // A `std::variant<...>` written as a type of no alias, typedef or member of its own (OpenTTD's `const
+  // std::variant<PixelColour, PaletteID> &colour`, a parameter's): collectAnonymousVariants.
+  struct AnonymousVariantUse
+  {
+    uint32_t start, close;                           // its tokens: `std` (or the `::` before it) to its closing `>`
+    std::vector<std::pair<uint32_t, uint32_t>> args; // its alternatives' token ranges [first, last)
+    size_t info = 0;                                 // its union, in Variants::all
+    bool declares = false;                           // the program's first use of its alternatives: its file declares the union
   };
   struct Variants
   {
     std::vector<VariantInfo> all;
     std::map<Decl*, size_t> byDecl;
+    std::map<std::string, size_t> byKey;                                // an anonymous variant's alternatives (variantKey) -> its union
+    std::map<const void*, std::vector<AnonymousVariantUse>> anonymous; // by input: its ConvertInput
+    std::map<std::pair<const void*, uint32_t>, size_t> byToken;       // an anonymous variant's union by its file (ParsedFile) and token
   };
 
   // Whether a written type is `std::variant<...>`.
@@ -31,6 +46,15 @@
     const QualifiedName& n = static_cast<NamedType*>(t)->name;
     return n.parts.size() == 2 && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
            symbols.name(n.parts[0].symbol) == "std" && symbols.name(n.parts[1].symbol) == "variant" && n.parts[1].hasTemplateArgs;
+  }
+
+  // Whether a declaration is `typedef std::variant<...> Name;`, which names its union as an alias does.
+  bool isVariantTypedef(Decl* d, const SymbolTable& symbols)
+  {
+    if (d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
+      return false;
+    auto* v = static_cast<VariableDecl*>(d);
+    return v->name.parts.size() == 1 && v->name.last().symbol != UINT32_MAX && isStdVariant(v->type, symbols);
   }
 
   // The token ranges [first, last) of the arguments of the first `std::variant<...>` in tokens
@@ -131,6 +155,37 @@
     return name;
   }
 
+  // A variant's alternatives as written by the token ranges of its arguments: their spellings, and names from them (the
+  // second of a name `Int2`, an unnamed one `Alternative`).
+  std::vector<VariantAlternative> variantAlternatives(const std::vector<std::pair<uint32_t, uint32_t>>& args, const std::vector<Token>& tk,
+                                                      std::string_view text)
+  {
+    std::vector<VariantAlternative> alternatives;
+    std::set<std::string> used;
+    for (auto [a0, a1] : args)
+    {
+      VariantAlternative alternative;
+      alternative.spelling = normalizedSpelling(text.substr(tk[a0].offset, tk[a1 - 1].offset + tk[a1 - 1].length - tk[a0].offset));
+      alternative.name = alternativeName(alternative.spelling);
+      if (alternative.name.empty())
+        alternative.name = "Alternative";
+      std::string base = alternative.name;
+      for (int n = 2; !used.insert(alternative.name).second; ++n)
+        alternative.name = base + std::to_string(n);
+      alternatives.push_back(alternative);
+    }
+    return alternatives;
+  }
+
+  // What tells two variants' alternatives apart: their spellings, in order (`TileIndex,VehicleID`).
+  std::string variantKey(const std::vector<VariantAlternative>& alternatives)
+  {
+    std::string key;
+    for (const VariantAlternative& a : alternatives)
+      key += (key.empty() ? "" : ",") + a.spelling;
+    return key;
+  }
+
   void collectVariants(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& tk, std::string_view text,
                        const SymbolTable& symbols, Variants& out);
   // A function body's block-local aliases (`using VariantType = std::variant<...>;` in a test):
@@ -208,7 +263,13 @@
         type = static_cast<UsingAliasDecl*>(d)->type;
         unionName = std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name));
       }
-      else if (d->kind == NodeKind::VariableDecl && isStdVariant(static_cast<VariableDecl*>(d)->type, symbols) &&
+      else if (isVariantTypedef(d, symbols))
+      {
+        // `typedef std::variant<A, B> V;` (OpenTTD's SettingVariant): an alias as `using V = ...;` is.
+        type = static_cast<VariableDecl*>(d)->type;
+        unionName = std::string(symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol));
+      }
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && isStdVariant(static_cast<VariableDecl*>(d)->type, symbols) &&
                static_cast<VariableDecl*>(d)->name.parts.size() == 1 && d->parent && d->parent->kind == NodeKind::ClassDecl)
       {
         type = static_cast<VariableDecl*>(d)->type;
@@ -226,21 +287,146 @@
       info.decl = d;
       info.unionName = unionName;
       info.qualified = "::" + prefix + unionName;
-      std::set<std::string> used;
-      for (auto [a0, a1] : args)
-      {
-        VariantAlternative alternative;
-        alternative.spelling = normalizedSpelling(text.substr(tk[a0].offset, tk[a1 - 1].offset + tk[a1 - 1].length - tk[a0].offset));
-        alternative.name = alternativeName(alternative.spelling);
-        if (alternative.name.empty())
-          alternative.name = "Alternative";
-        std::string base = alternative.name;
-        for (int n = 2; !used.insert(alternative.name).second; ++n)
-          alternative.name = base + std::to_string(n);
-        info.alternatives.push_back(alternative);
-      }
+      info.alternatives = variantAlternatives(args, tk, text);
       out.byDecl[d] = out.all.size();
       out.all.push_back(std::move(info));
+    }
+  }
+
+  // Where a file's anonymous variants are not looked for: function bodies and the declarations collectVariants
+  // records (skipped), and templates, by the names of their parameters (a variant of one is left as written).
+  struct VariantScan
+  {
+    std::vector<std::pair<uint32_t, uint32_t>> skipped;
+    std::vector<std::pair<std::pair<uint32_t, uint32_t>, std::set<std::string>>> templates;
+  };
+  void scanVariantRanges(Span<Decl*> decls, const SymbolTable& symbols, const Variants& variants, VariantScan& out)
+  {
+    for (Decl* d : decls)
+    {
+      if (!d || d->endToken <= d->token)
+        continue;
+      if (!d->templateParams.empty())
+      {
+        std::set<std::string> names;
+        for (Decl* p : d->templateParams)
+          if (p && p->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p)->name != UINT32_MAX)
+            names.insert(std::string(symbols.name(static_cast<TemplateParamDecl*>(p)->name)));
+        out.templates.push_back({{d->token, d->endToken}, names});
+      }
+      if (variants.byDecl.count(d))
+        out.skipped.push_back({d->token, d->endToken});
+      else if (d->kind == NodeKind::NamespaceDecl)
+        scanVariantRanges(static_cast<NamespaceDecl*>(d)->decls, symbols, variants, out);
+      else if (d->kind == NodeKind::ClassDecl)
+        scanVariantRanges(static_cast<ClassDecl*>(d)->members, symbols, variants, out);
+      else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
+        out.skipped.push_back({static_cast<FunctionDecl*>(d)->body->token, d->endToken});
+    }
+  }
+
+  // The anonymous std::variant types: `std::variant<...>` written as the type of a parameter, a global, an array's
+  // element (OpenTTD's `const std::variant<PixelColour, PaletteID> &colour`, `std::array<std::variant<CargoLabel,
+  // MixedCargoType>, N> accepts_cargo_label`), of no alias, typedef or member of its own. C++ has one type for each
+  // list of alternatives, and so does kpp: a union named after them (PixelColourOrPaletteID), declared in the global
+  // namespace at the end of the file of the first use (by the inputs' order), its alternatives as that use writes
+  // them, or the union of an alias of the program's with the same alternatives as written. A member declared as a
+  // variant of such alternatives (engine_type.h's cargo_label, given to `GetActiveCargoLabel(const
+  // std::variant<CargoLabel, MixedCargoType> &label)`) has that union as its type and declares none (shared). Left
+  // as written ("'std::Variant' is not declared"): one in a function body, in a template whose alternatives name its
+  // parameters, of a pack, and one inside another.
+  void collectAnonymousVariants(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols, const ScopeNames& scopeNames, Variants& out)
+  {
+    std::map<std::string, size_t> aliases; // the program's aliases and typedefs of variants by their alternatives
+    for (size_t i = 0; i < out.all.size(); ++i)
+      if (const Decl* d = out.all[i].decl; d && (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef)) && out.all[i].qualified.rfind("::", 0) == 0)
+        aliases.emplace(variantKey(out.all[i].alternatives), i); // (not a block's, unqualified)
+    std::set<std::string> taken; // the global namespace's names, and the unions' there
+    if (auto g = scopeNames.find("(global)"); g != scopeNames.end())
+      taken = g->second;
+    for (const VariantInfo& v : out.all)
+      if (v.qualified == "::" + v.unionName)
+        taken.insert(v.unionName);
+    for (const ConvertInput& in : inputs)
+    {
+      if (!in.parsed || in.parsed->isImported || in.c || !in.tokens)
+        continue;
+      const std::vector<Token>& tk = *in.tokens;
+      VariantScan scan;
+      scanVariantRanges(in.parsed->decls, symbols, out, scan);
+      auto spelled = [&](uint32_t k) { return in.text.substr(tk[k].offset, tk[k].length); };
+      for (uint32_t k = 0; k + 3 < tk.size(); ++k)
+      {
+        if (spelled(k) != "std" || !tk[k + 1].is(P::ColonColon) || spelled(k + 2) != "variant" || !tk[k + 3].is(P::Less))
+          continue;
+        uint32_t start = k;
+        if (k > 0 && tk[k - 1].is(P::ColonColon))
+        {
+          if (k > 1 && (tk[k - 2].getKind() == TokenKind::Identifier || tk[k - 2].is(P::Greater)))
+            continue; // `a::std::variant`: no std's
+          start = k - 1;
+        }
+        uint32_t variantStart = 0, close = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(tk, in.text, k, uint32_t(tk.size()), variantStart, close);
+        if (args.empty() || variantStart != k)
+          continue;
+        bool leave = false;
+        for (auto [from, to] : scan.skipped)
+          leave = leave || (from <= k && k < to);
+        std::set<std::string> params;
+        for (const auto& [range, names] : scan.templates)
+          if (range.first <= k && k < range.second)
+            params.insert(names.begin(), names.end());
+        for (uint32_t j = k + 4; j < close && !leave; ++j)
+          leave = tk[j].is(P::Ellipsis) || (tk[j].getKind() == TokenKind::Identifier && params.count(std::string(spelled(j)))) ||
+                  (spelled(j) == "variant" && j >= 2 && tk[j - 1].is(P::ColonColon) && spelled(j - 2) == "std");
+        if (leave)
+        {
+          k = close;
+          continue;
+        }
+        std::vector<VariantAlternative> alternatives = variantAlternatives(args, tk, in.text);
+        std::string key = variantKey(alternatives);
+        AnonymousVariantUse use;
+        use.start = start;
+        use.close = close;
+        use.args = args;
+        if (auto known = out.byKey.find(key); known != out.byKey.end())
+          use.info = known->second;
+        else if (auto alias = aliases.find(key); alias != aliases.end())
+          use.info = out.byKey[key] = alias->second;
+        else
+        {
+          VariantInfo info;
+          for (const VariantAlternative& a : alternatives)
+            info.unionName += (info.unionName.empty() ? "" : "Or") + a.name;
+          std::string base = info.unionName;
+          for (int n = 2; taken.count(info.unionName); ++n)
+            info.unionName = base + "Variant" + (n > 2 ? std::to_string(n - 1) : "");
+          taken.insert(info.unionName);
+          info.qualified = "::" + info.unionName;
+          info.alternatives = alternatives;
+          use.info = out.byKey[key] = out.all.size();
+          use.declares = true;
+          out.all.push_back(std::move(info));
+        }
+        out.byToken[{in.parsed, k}] = out.byToken[{in.parsed, start}] = use.info;
+        out.anonymous[&in].push_back(std::move(use));
+        k = close;
+      }
+    }
+    // A member of the same alternatives has the anonymous variants' union.
+    for (auto& [d, i] : out.byDecl)
+    {
+      VariantInfo& member = out.all[i];
+      if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef) || member.qualified.rfind("::", 0) != 0)
+        continue;
+      auto anonymous = out.byKey.find(variantKey(member.alternatives));
+      if (anonymous == out.byKey.end() || out.all[anonymous->second].decl)
+        continue; // (an alias's union is the alias's)
+      member.unionName = out.all[anonymous->second].unionName;
+      member.qualified = out.all[anonymous->second].qualified;
+      member.shared = true;
     }
   }
 

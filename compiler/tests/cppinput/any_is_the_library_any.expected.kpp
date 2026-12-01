@@ -1,0 +1,54 @@
+// cppinput: C++'s any (<any>) is the library's Any: std::Any, std::anyCast (a value, a reference, a pointer from a
+// pointer), std::makeAny and std::BadAnyCast. As OpenTTD's fontcache keeps a native font's handle (fontcache.h's
+// `std::Any os_handle;` member and `const std::Any &os_handle = {}` parameters, font_win32.cpp's
+// `if (auto ptr = std::anyCast<LOGFONT>(&os_handle))`).
+
+struct LogFont {
+	i32 height = 0;
+	std::String face;
+};
+
+struct FontCacheSubSetting {
+	std::String font;
+	std::Any os_handle; ///< Optional native OS font info.
+};
+
+private FontCacheSubSetting setting;
+
+private void AddFallback(const std::String &name, const std::Any &os_handle = {})
+{
+	setting.font = name;
+	setting.os_handle = os_handle;
+}
+
+private i32 LoadFont(const std::Any &os_handle)
+{
+	if (auto ptr = std::anyCast<LogFont>(&os_handle)) return ptr->height;
+	return -1;
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	AddFallback("sans");
+	if (setting.os_handle.has_value()) ++failures;
+	if (LoadFont(setting.os_handle) != -1) ++failures;
+	LogFont logfont;
+	logfont.height = 12;
+	logfont.face = "Arial";
+	AddFallback("arial", logfont);
+	if (!setting.os_handle.has_value()) ++failures;
+	if (LoadFont(setting.os_handle) != 12) ++failures;
+	if (std::anyCast<const LogFont &>(setting.os_handle).face != "Arial") ++failures;
+	std::Any count = std::makeAny<i32>(3);
+	std::anyCast<i32 &>(count) += 1;
+	if (std::anyCast<i32>(count) != 4) ++failures;
+	try {
+		std::anyCast<std::String>(count);
+		++failures;
+	} catch (const std::BadAnyCast &) {
+	}
+	count.reset();
+	if (count.has_value()) ++failures;
+	return failures;
+}

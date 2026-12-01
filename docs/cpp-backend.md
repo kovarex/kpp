@@ -39,7 +39,7 @@ error.
 | `getelementptr` | Byte arithmetic on a `char*`, the offsets folded by the module's data layout |
 | Integers | Unsigned types of their size; a signed operation casts its operands |
 | A struct or array as a value | A struct `T<n>` of the same layout, asserted by `static_assert` |
-| A vector | The compiler's vector type (`vector_size`); an x86 intrinsic is the compiler's builtin |
+| A vector | The compiler's vector type (`vector_size`); an x86 intrinsic is the compiler's builtin, in a function given its extension's `target` attribute where the IR's has its "target-features"; a nontemporal store `__builtin_nontemporal_store` |
 | A global | A packed struct `G<n>` of its parts that are not zero at their offsets, initialized statically |
 | `linkonce_odr`, `weak_odr` | `inline`, kept in the object (`used`) |
 | `llvm.global_ctors` | `__attribute__((constructor))` functions, in its order |
@@ -106,7 +106,7 @@ that has cleanups.
 ## What the C++ compiler has to accept
 
 clang and GCC extensions, which Nintendo's clang has and Visual C++ has not: `__asm__` labels, `__attribute__`
-(`may_alias`, `aligned`, `used`, `constructor`, `vector_size`, `weak`), `__int128`, the `__atomic_*` and
+(`may_alias`, `aligned`, `used`, `constructor`, `vector_size`, `weak`, `target`), `__int128`, the `__atomic_*` and
 `__builtin_*` functions, `__thread`.
 
 The flags, besides the level and the target: `-x c++ -std=c++17 -fexceptions -fcxx-exceptions -fno-rtti

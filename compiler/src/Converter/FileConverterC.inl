@@ -362,16 +362,54 @@
     }
     void writePrivate(Decl* d, const Span<Decl*>* scope = nullptr, size_t index = 0)
     {
+      uint32_t start = 0;
+      if (!privateOrSharedStart(d, start))
+        return;
+      uint32_t first = dropStatic(d, start);
+      std::string before;
+      if (scope && !in.c && (d->flags & DF_ExternC))
+      {
+        privateInExternC.insert(d);
+        if (!(index > 0 && privateInExternC.count((*scope)[index - 1]) && !braceBetween((*scope)[index - 1], d)))
+        {
+          // (the block's first declaration: its `extern "C" {` goes instead, which would hold nothing)
+          if (first >= 3 && toks[first - 1].is(P::LBrace) && toks[first - 2].getKind() == TokenKind::String && toks[first - 3].is(Kw::extern_))
+            removeWholeLine(toks[first - 3].offset, endOffset(first - 1));
+          else
+            before = "}\n\n";
+          counts.add("extern \"C\" blocks closed around private declarations");
+        }
+      }
+      cInsertBefore(start, before + "private ");
+      counts.add(in.c ? "C names kept to their file written private" : "C++ names kept to their file written private");
+    }
+    // C++: a source file's own name that a header only it includes names (headerSharedNames) stays global, as the
+    // header's own names do: its `static` goes, as writePrivate takes it, and no `private` comes.
+    void writeShared(Decl* d)
+    {
+      uint32_t start = 0;
+      if (!privateOrSharedStart(d, start))
+        return;
+      dropStatic(d, start);
+      counts.add("C++ names of a source file that a header only it includes names kept global");
+    }
+    // Where writePrivate or writeShared writes d (start: its first character), once; not a function's prototype or a
+    // type's forward declaration, which the conversion removes.
+    bool privateOrSharedStart(Decl* d, uint32_t& start)
+    {
       if ((d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->body) ||
           (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition) ||
           (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isDefinition))
-        return;
-      uint32_t start = declStart(d);
+        return false;
+      start = declStart(d);
       while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
         ++start;
-      if (!cPrivateAt.insert(start).second)
-        return;
-      uint32_t k = d->token;
+      return cPrivateAt.insert(start).second;
+    }
+    // A declaration's `static` gone, also one a keyword macro writes; the index of the declaration's first token.
+    uint32_t dropStatic(Decl* d, uint32_t start)
+    {
+      uint32_t k = declFirstToken(d);
       while (k > 0 && toks[k - 1].offset >= start)
         --k;
       uint32_t first = k;
@@ -415,22 +453,7 @@
           }
           break;
         }
-      std::string before;
-      if (scope && !in.c && (d->flags & DF_ExternC))
-      {
-        privateInExternC.insert(d);
-        if (!(index > 0 && privateInExternC.count((*scope)[index - 1]) && !braceBetween((*scope)[index - 1], d)))
-        {
-          // (the block's first declaration: its `extern "C" {` goes instead, which would hold nothing)
-          if (first >= 3 && toks[first - 1].is(P::LBrace) && toks[first - 2].getKind() == TokenKind::String && toks[first - 3].is(Kw::extern_))
-            removeWholeLine(toks[first - 3].offset, endOffset(first - 1));
-          else
-            before = "}\n\n";
-          counts.add("extern \"C\" blocks closed around private declarations");
-        }
-      }
-      cInsertBefore(start, before + "private ");
-      counts.add(in.c ? "C names kept to their file written private" : "C++ names kept to their file written private");
+      return first;
     }
     // A rewrite of the token at offset, which another rewrite of it (a keyword macro written out:
     // stb_image_write's `STBIWDEF` as `extern`) would cancel: then it takes that one's place.
@@ -1064,7 +1087,7 @@
           {
             // The whole declaration, to its `;`: `typedef struct { ... } stbtt__buf;`'s name and the
             // `;` after an enum's braces too.
-            uint32_t start = declStart(d), k = d->token;
+            uint32_t start = declStart(d), k = declFirstToken(d);
             while (k > 0 && toks[k - 1].offset >= start)
               --k;
             int depth = 0;
@@ -1122,7 +1145,7 @@
           }
           if (cPrivateNames && !cPrivateNames->empty() && !written)
           {
-            uint32_t k = d->token;
+            uint32_t k = declFirstToken(d);
             for (uint32_t start = declStart(d); k > 0 && toks[k - 1].offset >= start;)
               --k;
             for (; k < toks.size() && !toks[k].is(P::LBrace); ++k)

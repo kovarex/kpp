@@ -1,0 +1,36 @@
+// spec: std::IntegerSequence<T, I...> (std::integer_sequence) is a sequence of constants of the integer type T as a type, each converted to T (`IntegerSequence<u8, 1>` is `IntegerSequence<u8, u8(1)>`), with value_type T and a usize size(); std::MakeIntegerSequence<T, N> (std::make_integer_sequence) is IntegerSequence<T, 0, ..., N - 1>, of 0 too; a function template deduces T and the pack from one and expands it, in a constant expression too; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): command.cpp's `MakeCommandsFromTraits(std::make_integer_sequence<std::underlying_type_t<Commands>, to_underlying(Commands::End)>{})` of a `template <typename T, T... i> constexpr auto MakeCommandsFromTraits(std::integer_sequence<T, i...>)`, and network_command.cpp's MakeDispatchTable ("'integer_sequence' is not declared", 4 errors)
+enum class Colour : u16
+{
+  Red,
+  Green,
+  Blue,
+  End
+};
+
+template<typename T, T... I>
+std::Vector<Colour> colours(std::IntegerSequence<T, I...>)
+{
+  return std::Vector<Colour>{static_cast<Colour>(I)...};
+}
+
+template<typename T, T... I>
+constexpr T sum(std::IntegerSequence<T, I...>) { return (T(0) + ... + I); }
+
+private constexpr u64 total = sum(std::MakeIntegerSequence<u64, 5>{});
+
+i32 main()
+{
+  static_assert(std::isSame<std::MakeIntegerSequence<u8, 3>, std::IntegerSequence<u8, 0, 1, 2>>);
+  static_assert(std::isSame<std::IntegerSequence<u8, 1>, std::IntegerSequence<u8, u8(1)>>);
+  static_assert(std::isSame<std::MakeIntegerSequence<i64, 0>, std::IntegerSequence<i64>>);
+  static_assert(std::isSame<std::MakeIntegerSequence<u16, 2>::value_type, u16>);
+  static_assert(std::isSame<decltype(std::MakeIntegerSequence<u16, 2>::size()), usize>);
+  static_assert(std::MakeIntegerSequence<i32, 7>::size() == 7);
+  static_assert(total == 10);
+  auto all = colours(std::MakeIntegerSequence<std::UnderlyingType<Colour>, u16(Colour::End)>{});
+  for (Colour colour : all)
+    std::print(colour, " ");
+  std::println(all.size(), " ", total, " ", std::IntegerSequence<i8, -1, 5>::size());
+  return 0;
+}

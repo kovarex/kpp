@@ -1313,14 +1313,14 @@ static std::string programPieceText(const Shared& sh, unsigned k, const std::str
     std::sort(part->begin(), part->end());
     part->erase(std::unique(part->begin(), part->end()), part->end());
   }
-  size_t size = prefix.size() + 1 + (sh.debugInfo ? 1024 : 0); // (and the tail)
+  size_t size = prefix.size() + 1;
   for (const std::vector<std::string_view>* part : {&types, &lines, &owned, &declarations})
     for (std::string_view text : *part)
       size += text.size() + 1;
   for (const Shared::Definition* d : definitions)
     size += d->text.size();
   std::string out;
-  out.reserve(size);
+  out.reserve(size + debugMetadataRoom(sh, size));
   out += prefix;
   for (const std::vector<std::string_view>* part : {&types, &lines})
     for (std::string_view text : *part)
@@ -1697,6 +1697,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   emitLevels();
+  e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
   publishClassLayouts(sh, global);
   e.finishAssertRuntime();
   e.finishThreadExitRuntime();

@@ -161,6 +161,7 @@ void usage(FILE* out)
           "  --convert-predefines FILE  with --convert-platform linux: the compiler's predefined macros (clang -dM -E)\n"
           "  --convert-merge-platform W L OUT  one configuration's marked Windows and Linux conversions as one, by config::platform\n"
           "  --convert-define NAME, --convert-undefine NAME  with --convert: a variant of the build, NAME defined or not\n"
+          "                (UNICODE: a wide build, Windows' W functions where the game's narrow one has A)\n"
           "  --convert-merge-flag OFF ON OUT COND  two builds' marked conversions as one, by the config constant\n"
           "                COND (config::steam): false in OFF's builds, true in ON's\n"
           "  --convert-this-reference DIR...  write `this` as a reference in the .kpp files below each directory\n"

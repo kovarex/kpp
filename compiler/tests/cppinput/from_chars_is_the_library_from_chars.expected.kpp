@@ -1,0 +1,30 @@
+// cppinput: C++'s from_chars and from_chars_result (<charconv>) are the library's fromChars and FromCharsResult: an
+// integer read from a range of characters, the result's ptr where the reading stopped and its ec errc() or the error.
+// As OpenTTD reads numbers: network.cpp's `auto [_, err] = std::fromChars(...)` of a uint8_t compared with
+// `std::Errc()`, string_consumer.hpp's `result.ec == std::Errc::result_out_of_range` and `result.ptr - src.data()`,
+// vehicle_cmd.cpp's `std::fromChars(..., num, 10).ec`, network.cpp's bytes in hex (base 16).
+
+i32 main()
+{
+	i32 failures = 0;
+	std::StringView company = "12";
+	u8 company_value = 0;
+	auto [_, err] = std::fromChars(company.data(), company.data() + company.size(), company_value);
+	if (err != std::Errc() || company_value != 12) ++failures;
+
+	std::StringView big = "70000";
+	u16 port = 5;
+	std::FromCharsResult result = std::fromChars(big.data(), big.data() + big.size(), port);
+	if (result.ec != std::Errc::result_out_of_range || port != 5 || result.ptr - big.data() != 5) ++failures;
+
+	std::StringView hex = "fF";
+	u8 e = 0;
+	std::fromChars(hex.data(), hex.data() + hex.size(), e, 16);
+	if (e != 255) ++failures;
+
+	std::StringView name = "x";
+	i32 num = 3;
+	auto ec = std::fromChars(name.data(), name.data() + name.size(), num, 10).ec;
+	if (ec != std::Errc::invalid_argument || num != 3 || ec == std::Errc{}) ++failures;
+	return failures;
+}

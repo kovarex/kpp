@@ -1,0 +1,14 @@
+// spec: clang's rotations, __builtin_rotateleft8, 16, 32 and 64 and __builtin_rotateright8 to 64, which clang's ia32intrin.h's __rolb to __rorq call, are the code generator's own, as GCC's other builtins are: the value's bits rotated by the count taken modulo the width (`3 24 878082066 5001117282205630755`, `192 32768 2014458966 9223372036854775808`, `3 878082066 18 17298946664678735070`). Until 2026-11-30 the import did not declare them ("'__builtin_rotateleft8' is not declared")
+// factorio: none; MinGW-w64's intrin.h makes _rotl64 and _rotr64 macros of __rolq and __rorq (interop/c_macro_renaming_a_name_the_header_declares), which Unreal Engine's Core calls (xxhash, CityHash) in its windows-gnu check
+extern "C" import "stdint.h";
+
+int main()
+{
+  std::println(__builtin_rotateleft8(u8(0x81), u8(1)), " ", __builtin_rotateleft16(u16(0x8001), u16(4)), " ",
+               __builtin_rotateleft32(0x12345678u, 8u), " ", __builtin_rotateleft64(0x0123456789ABCDEFull, 16ull));
+  std::println(__builtin_rotateright8(u8(0x81), u8(1)), " ", __builtin_rotateright16(u16(1), u16(1)), " ",
+               __builtin_rotateright32(0x12345678u, 8u), " ", __builtin_rotateright64(1ull, 1ull));
+  std::println(__builtin_rotateleft8(u8(0x81), u8(9)), " ", __builtin_rotateleft32(0x12345678u, 40u), " ",
+               __builtin_rotateright8(u8(0x12), u8(0)), " ", __builtin_rotateright64(0x0123456789ABCDEFull, 68ull));
+  return 0;
+}

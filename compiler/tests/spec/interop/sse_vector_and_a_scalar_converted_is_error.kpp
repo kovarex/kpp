@@ -1,0 +1,61 @@
+// spec: an SSE vector converts to no scalar and a scalar to no vector, implicitly or by a cast, as clang has it ("cannot initialize a variable of type 'float' with an lvalue of type '__m128'", "C-style cast from '__m128' to 'float' is not allowed"): an argument, a return value, a functional and a C-style cast, a bool; a vector converts to a vector of its size only (by its bits, as clang's), never to one of another size; a scalar in a conditional with a float vector is a lane only where nothing is lost (sse_vector_conditional_with_a_scalar), and none is one beside an integer vector, whose lanes are kpp's int32 where clang's are int64. A scalar given to every lane is an operator's (sse_vector_operators_lane_by_lane); MMX's __m64 and a 64-bit integer convert by their bits (sse_half_register_loads_and_stores)
+// found comparing kpp's vector conversions with clang's: a vector converted to its lowest lane and a scalar to every lane, implicitly too, where clang refuses both, and so `c ? 2.0f : v` (typed float) gave v's lowest lane in every lane; a vector of another size was a bitcast clang rejected
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:24: error: a vector (__m128) does not convert to float, nor by a cast (clang refuses both): an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...) (in lowest(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:25: error: a vector (__m128) does not convert to float, nor by a cast (clang refuses both): an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...) (in passed(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:26: error: a vector (__m128) does not convert to float, nor by a cast (clang refuses both): an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...) (in cast(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:27: error: a vector (__m128) does not convert to float, nor by a cast (clang refuses both): an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...) (in cCast(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:28: error: a vector (__m128i) does not convert to int32, nor by a cast (clang refuses both): an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...) (in integer(__m128i))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:29: error: a vector (__m128) does not convert to bool, nor by a cast (clang refuses both): an intrinsic tests its lanes (_mm_movemask_ps, _mm_testz_si128 ...) (in tested(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:30: error: a value of type float does not convert to a vector (__m128), nor by a cast (clang refuses both): _mm_set1_ps and the like give every lane a value, a brace list (`__m128{x}`) the lowest lane (in splat())
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:31: error: a value of type float does not convert to a vector (__m128), nor by a cast (clang refuses both): _mm_set1_ps and the like give every lane a value, a brace list (`__m128{x}`) the lowest lane (in given())
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:32: error: a value of type float does not convert to a vector (__m128), nor by a cast (clang refuses both): _mm_set1_ps and the like give every lane a value, a brace list (`__m128{x}`) the lowest lane (in castSplat(float))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:33: error: a value of type float does not convert to a vector (__m128), nor by a cast (clang refuses both): _mm_set1_ps and the like give every lane a value, a brace list (`__m128{x}`) the lowest lane (in cCastSplat(float))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:34: error: a vector (__m128) does not convert to __m256, a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, _mm256_castps256_ps128 ...) (in wider(__m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:35: error: a vector (__m256) does not convert to __m128, a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, _mm256_castps256_ps128 ...) (in narrower(__m256))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:36: error: the constant 0.1 is no float exactly, so it does not convert to __m128's lanes (clang refuses it too): convert it to float first (in inexact(bool, __m128))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:37: error: a value of type double does not convert to __m128's lanes, float, without loss (clang refuses it too): convert it to float first (in ofDouble(bool, __m128, double))
+// error: sse_vector_and_a_scalar_converted_is_error.kpp:38: error: a conditional of __m128i and int32 is not built: the scalar would be given to every lane of an integer vector, kpp's 4 of int32 where clang's are 2 of int64; give it a vector of the value (_mm_set1_epi32, _mm_set1_epi64x ...) (in oneOr(bool, __m128i))
+extern "C" import "intrin.h";
+
+void take(f32 x) { (void)x; }
+void takeVector(__m128 v) { (void)v; }
+
+f32 lowest(__m128 v) { return v; }
+void passed(__m128 v) { take(v); }
+f32 cast(__m128 v) { return f32(v); }
+f32 cCast(__m128 v) { return (f32)v; }
+i32 integer(__m128i v) { return v; }
+bool tested(__m128 v) { return v; }
+__m128 splat() { return 2.0f; }
+void given() { takeVector(2.0f); }
+__m128 castSplat(f32 x) { return __m128(x); }
+__m128 cCastSplat(f32 x) { return (__m128)x; }
+__m256 wider(__m128 v) { return v; }
+__m128 narrower(__m256 w) { return (__m128)w; }
+__m128 inexact(bool c, __m128 v) { return c ? v : 0.1; }
+__m128 ofDouble(bool c, __m128 v, f64 x) { return c ? x : v; }
+__m128i oneOr(bool c, __m128i v) { return c ? 1 : v; }
+
+int main()
+{
+  __m128 a = {};
+  __m128i i = {};
+  __m256 w = {};
+  (void)lowest(a);
+  passed(a);
+  (void)cast(a);
+  (void)cCast(a);
+  (void)integer(i);
+  (void)tested(a);
+  (void)splat();
+  given();
+  (void)castSplat(1.0f);
+  (void)cCastSplat(1.0f);
+  (void)wider(a);
+  (void)narrower(w);
+  (void)inexact(true, a);
+  (void)ofDouble(true, a, 1.0);
+  (void)oneOr(true, i);
+  return 0;
+}

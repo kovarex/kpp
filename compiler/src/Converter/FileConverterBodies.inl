@@ -758,12 +758,28 @@
           if (hoistLocalFunctionDeclarations(static_cast<DeclStmt*>(s)))
             break;
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
-            if (d->kind == NodeKind::VariableDecl)
+            if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`
+            else if (d->kind == NodeKind::VariableDecl)
               walkExpr(static_cast<VariableDecl*>(d)->init, owner);
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
             else if (d->kind == NodeKind::ClassDecl)
-              structAsClass(static_cast<ClassDecl*>(d)); // a local struct (MainLoop's `struct : ProgressObserver { ... }`)
+            {
+              // A local class of C++ (MainLoop's `struct : ProgressObserver { ... }`, Unreal's FInitStorageVisitor in a
+              // lambda): its members as convertDecls converts any class's, `override` added and their bodies walked
+              // (a printf format written as pieces, a member used bare written `this->`). Only structAsClass ran here,
+              // so MainLoop's Logging::log(LogLevel::Info, "Saving progress: %f%%", ...) printed its format's text.
+              // (A C struct has no member functions: its conversion is as it was.)
+              auto* c = static_cast<ClassDecl*>(d);
+              structAsClass(c);
+              if (c->isDefinition && !in.c)
+              {
+                classStack.push_back(c);
+                convertDecls(c->members, false, nameText(c->name, symbols) + "::");
+                classStack.pop_back();
+              }
+            }
           break;
         case NodeKind::IfStmt:
         {
@@ -955,6 +971,15 @@
         return;
       }
     }
+    // Whether the body walked is a static member function's (its in-class declaration's `static`, which an out-of-line
+    // definition takes): it has no object, so a member it names bare gets no `this->`, a function there being a static one of
+    // the name's overloads, which C++ calls without an object. The name's first declaration, which the walk's NameExpr
+    // resolves to where the call waits for its instance, may be a non-static overload: Unreal's FLogTemplate::FormatTo,
+    // a static member template, calls FormatLocalizedTo, whose const member overload is declared first, and FName's static
+    // IsValidXName another of its overloads. Until 2026-11-30 they got `this->` by that declaration: "codegen does not
+    // support a member used outside a method" (cppinput/static_member_function_calls_its_static_overload_bare).
+    bool inStaticMemberBody = false;
+
     void walkExprs(Span<Expr*> es, Decl* owner)
     {
       for (Expr* e : es)
@@ -985,7 +1010,7 @@
               member = memberNames(owner).count(n->name.parts[0].symbol) != 0; // unresolved, but spelled like a member
             // (A fixture's test body, now parsed as its helper's Run(): the fixture handling writes
             // `this->` there, by text.)
-            if (member && !fixtureBodyAt(n->token))
+            if (member && !fixtureBodyAt(n->token) && !inStaticMemberBody)
             {
               insert(toks[n->token].offset, "this->");
               counts.add("this-> added");
@@ -1044,8 +1069,11 @@
           // (A printf-style call's 64-bit arguments: widenFormatArguments, by the format; its
           // 64-bit arguments read as 32 bits, by the declarations:)
           stdToString(call);
+          pathNativeAsString(call);
           if (!rewritePrintfCall(call))
             narrowFormatArguments(call);
+          rewriteFmtCall(call, owner);
+          noteMacroArguments(call, owner);
           if (variants && call->callee->kind == NodeKind::NameExpr)
             if (auto v = variants->byDecl.find(static_cast<NameExpr*>(call->callee)->resolved); v != variants->byDecl.end())
               variantConstruction(variants->all[v->second], call->callee->token, call->args);
@@ -1150,8 +1178,8 @@
               replace(toks[op].offset, toks[op].length, "<<");
               if (asChar || cText || loose)
               {
-                insert(toks[rhsFirst].offset, asChar ? "char(" : cText ? "std::StringView(" : "(");
-                insert(toks[end].offset, ")");
+                insertBefore(toks[rhsFirst].offset, asChar ? "char(" : cText ? "std::StringView(" : "(");
+                insertBefore(toks[end].offset, ")");
               }
               counts.add(asChar  ? "std::string += of an integer written << char(x)"
                          : cText ? "std::string += of C text written << StringView(x)"
@@ -1191,7 +1219,10 @@
         {
           auto* cast = static_cast<FunctionalCastExpr*>(e);
           if (const VariantInfo* info = variants ? variantOfType(cast->type) : nullptr)
-            variantConstruction(*info, cast->type->token, cast->args);
+            variantConstruction(*info, cast->type->token,
+                                cast->braced && cast->args.size() == 1 && cast->args[0]->kind == NodeKind::BraceInitExpr
+                                  ? static_cast<BraceInitExpr*>(cast->args[0])->args // (`V{...}`: its braces' elements)
+                                  : cast->args);
           walkExprs(cast->args, owner);
           break;
         }

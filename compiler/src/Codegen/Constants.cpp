@@ -610,6 +610,29 @@ auto codegen::Emitter::descriptorName(const std::string& descriptor) -> std::str
   return n;
 }
 
+auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
+{
+  std::string key = irString(type);
+  std::string name = "@\"kpp.typeid." + key + "\"";
+  auto lock = sharedLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
+  noteTableUser(name);
+  if (!vtablesIn[currentModule].insert(name).second)
+    return name;
+  std::string bytes = key + '\0', escaped;
+  for (unsigned char c : bytes)
+    if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\')
+      escaped += char(c);
+    else
+    {
+      char hex[8];
+      snprintf(hex, sizeof hex, "\\%02X", c);
+      escaped += hex;
+    }
+  moduleDecls[currentModule] += "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant [" + std::to_string(bytes.size()) +
+                                " x i8] c\"" + escaped + "\", comdat\n";
+  return name;
+}
+
 auto codegen::Emitter::dynamicCast(NamedCastExpr* c, Expr* e) -> std::optional<Value>
 {
   const Ty* target = types.stripRef(e->ty);
@@ -2036,7 +2059,7 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   for (const Shared::Definition* d : definitions)
     size += d->text.size();
   std::string out;
-  out.reserve(size);
+  out.reserve(size + debugMetadataRoom(sh, size));
   out += prefix;
   out += types;
   out += decls;

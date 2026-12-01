@@ -1,0 +1,44 @@
+// cppinput: a member function of a local class is converted as any other: a printf format written as pieces
+// (Unreal Engine's FInitStorageVisitor, a class in a lambda in FPersistentStorageManager::Initialize, around
+// UE_LOGF's ssprintf; the game's MainLoop, `class : public ProgressObserver` around Logging::log(LogLevel::Info,
+// "Saving progress: %f%%", progress * 100.0f), which printed `Saving progress: %f%%50`), `override` added and a
+// member used bare written `this->`. The converter walked no local class's member functions
+class Observer
+{
+public:
+  virtual ~Observer() {}
+  virtual i32 update(f64 progress) = 0;
+};
+
+i32 report(Observer& observer) { return observer.update(0.5); }
+
+i32 main()
+{
+  auto run = []()
+  {
+    class : public Observer
+    {
+    public:
+      virtual i32 update(f64 progress) override
+      {
+        auto text = std::toString("Saving progress: ", std::fixed(progress * 100.0, 1), "%");
+        return text == "Saving progress: 50.0%" ? 0 : 1;
+      }
+    } observer;
+    return report(observer);
+  };
+  class Counted : public Observer
+  {
+  public:
+    i32 calls = 0;
+
+    virtual i32 update(f64 progress) override
+    {
+      ++this->calls;
+      return std::toString(i32(progress * 4), " of ", 4) == "2 of 4" ? 0 : 1;
+    }
+  };
+  Counted counted;
+  i32 failed = run() + report(counted);
+  return failed + (counted.calls == 1 ? 0 : 1);
+}

@@ -1,0 +1,13 @@
+// spec: clang's ia32intrin.h's rotations __rolb, __rorb, __rolw, __rorw, __rold, __rord, __rolq and __rorq, inline functions of the header that call clang's rotation builtins, are compiled from the header: the value's bits rotated by the count, an int, a negative one rotating the other way (`3 192 24 32768 878082066 2014458966`, `5001117282205630755 9223372036854775808 13835058055282163712 2443359168`). Until 2026-11-30 each was "codegen does not support a call that did not resolve yet" (the builtins were not declared)
+// arch: x86_64 (x86intrin.h)
+// factorio: zstd's xxhash calls _rotl64, which MinGW-w64's intrin.h makes a macro of __rolq (interop/c_macro_renaming_a_name_the_header_declares): the game's windows-gnu build, and Unreal Engine's Core in its windows-gnu check; MSVC's headers keep _rotl64 an intrinsic (interop/msvc_intrinsics)
+extern "C" import "x86intrin.h";
+
+int main()
+{
+  std::println(__rolb(u8(0x81), 1), " ", __rorb(u8(0x81), 1), " ", __rolw(u16(0x8001), 4), " ", __rorw(u16(1), 1), " ",
+               __rold(0x12345678u, 8), " ", __rord(0x12345678u, 8));
+  std::println(__rolq(0x0123456789ABCDEFull, 16), " ", __rorq(1ull, 1), " ", __rolq(0x8000000000000001ull, -1), " ",
+               __rord(0x12345678u, -3));
+  return 0;
+}

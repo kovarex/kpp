@@ -1,0 +1,8 @@
+4 7 0
+vector 40 0
+stableSort 100 0
+deque 400 0
+list 9 0
+map 19 20 0
+fastMap 50 300 0
+hashMap 99 100 100 0

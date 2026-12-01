@@ -1,0 +1,63 @@
+// spec: a function parameter pack whose type is a decltype its template's parameters decide, through an alias template (`ToStringType<std::Decay<Ps>>... in` with `template <typename T> using ToStringType = decltype(bindingType(std::declval<T>()))`) or written in place, expands as any other: a local array of its elements by a brace list (`{View(in)...}`, as long as the pack), a fold, `sizeof...(in)` and the pack passed on (`lengths(in...)`); clang and g++ print the same
+// found in Unreal's Core (2026-11-30): the code generator looked for the template parameter packs a parameter pack expands in its declared type, where such a decltype names none: "a pack expansion outside an instantiation" (FPaths::Combine's CombineImpl, 47 errors); and the count of a brace list's expansion looked through a parameter's type into no decltype, so a decltype written in place left the array without a length ("an array whose length is no constant the compiler could evaluate")
+class View
+{
+public:
+  implicit View(const std::String& s) : n(i32(s.size())) {}
+  implicit View(const char* s) : n(i32(std::strlen(s))) {}
+
+  i32 n = 0;
+};
+
+const char* bindingType(const char* p);
+const std::String& bindingType(const std::String& s);
+
+template <typename T>
+using ToStringType = decltype(bindingType(std::declval<T>()));
+
+i32 lengths()
+{
+  return 0;
+}
+
+template <typename First, typename... Rest>
+i32 lengths(const First& first, const Rest&... rest)
+{
+  return View(first).n + lengths(rest...);
+}
+
+class Paths
+{
+public:
+  template <typename... Ps>
+  static i32 combine(Ps&&... ps) { return This::combineImpl<Ps...>(std::forward<Ps>(ps)...); }
+
+  template <typename... Ps>
+  static i32 direct(Ps&&... ps) { return This::directImpl<Ps...>(std::forward<Ps>(ps)...); }
+
+private:
+  template <typename... Ps>
+  static i32 combineImpl(ToStringType<std::Decay<Ps>>... in)
+  {
+    const View views[] = {View(in)...};
+    i32 total = 0;
+    for (const View& v : views)
+      total = total * 10 + v.n;
+    return total;
+  }
+
+  template <typename... Ps>
+  static i32 directImpl(decltype(bindingType(std::declval<std::Decay<Ps>>()))... in)
+  {
+    const View views[] = {View(in)...};
+    return i32(sizeof(views) / sizeof(View)) * 1000 + i32(sizeof...(in)) * 100 + (View(in).n + ... + 0) * 10 + lengths(in...) % 10;
+  }
+};
+
+i32 main()
+{
+  std::String a = "abc";
+  std::println(Paths::combine(a, "de", std::String("fghi")), " ", Paths::combine("x"));
+  std::println(Paths::direct(a, "de"), " ", Paths::direct(std::String("fghi"), "x", a));
+  return 0;
+}

@@ -1,0 +1,39 @@
+// spec: kpp's number types (i8 ... i64, u8 ... u64, usize, f32, f64) are built in, as C++'s int is (design.md 13): what a bare name finds may not take one of their names (a typedef or an alias, a class, a class's own type, a function or a variable of a namespace, a parameter, a template parameter, a local), and in kpp code a bare name of one is kpp's type beside such a declaration too, so the library's code and the rest of the program's keep it (until 2026-12-01 a program's `typedef i64 i32;` made i32 eight bytes in every file, an error only where the library's overloads of i32 and i64 became two of one function, and `struct f32` was f32); a data member, member function or enumerator may: language/kpp_number_name_as_a_member_or_enumerator
+// found in OpenTTD (2026-12-01): Monocypher's `typedef int32_t i32;` in its namespace, converted to `typedef i32 i32;`, made 4,509 errors of the library's code and a check 30 times slower
+// error: kpp_number_name_declared_is_error.kpp:14: error: `i32` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:17: error: `u8` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:20: error: `f32` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:26: error: `u16` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:29: error: `u64` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:30: error: `u32` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:31: error: `u16` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:32: error: `i8` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// error: kpp_number_name_declared_is_error.kpp:35: error: `usize` is built in: it names a kpp number type, and only a data member, a member function or an enumerator may take its name (design.md 13)
+// no-warning: is defined twice
+// no-warning: is not declared
+typedef i64 i32;
+namespace pixels
+{
+  using u8 = u16;
+  usize sizeOfByte() { return sizeof(u8); }
+}
+struct f32
+{
+  i32 x = 1;
+};
+struct Holder
+{
+  using u16 = i8;
+  i32 count = 0;
+};
+i32 u64 = 3;
+u64 u32(u64 v) { return v + 1; }
+i32 twice(i32 u16, i32 x) { return 2 * x + (i32)sizeof(u16); }
+template<typename i8> usize width() { return sizeof(i8); }
+int main()
+{
+  f64 usize = 2.0;
+  Holder h;
+  std::println(pixels::sizeOfByte(), " ", sizeof(i32), " ", width<u64>(), " ", h.count, " ", usize, " ", twice(1, 2));
+  return 0;
+}

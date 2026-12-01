@@ -1,0 +1,13 @@
+// spec: an imported header's object-like macro of another name the headers declare, where the header also declares the macro's own name before it (the Windows SDK's tlhelp32.h under UNICODE: the ANSI PROCESSENTRY32 and Process32First, then `#define PROCESSENTRY32 PROCESSENTRY32W` and `#define Process32First Process32FirstW`), means in the program what it means in C code after the header: ENTRY is WIDE_ENTRY and first is firstWide (`16 2016`); the header's own declarations of those names (PENTRY's ENTRY, the function first) keep what they were written with, the function its symbol, which the header's inline firstOfNarrow calls (`1004`). Until 2026-11-30 the import kept the header's ENTRY and first and dropped the macros (`4 1004 1004`, a silent wrong answer)
+// factorio: none (the game builds without UNICODE, and glibc's string.h and libgen.h's basename it does not import together); Unreal Engine's Core, under UNICODE: WindowsPlatformProcess's PROCESSENTRY32 and Process32First were the ANSI ones, and FProcEnumInfo's constructor matched no declaration (Windows::PROCESSENTRY32 is PROCESSENTRY32W)
+extern "C" import "c_macro_renaming_a_name_the_header_declares.h";
+
+int main()
+{
+  ENTRY entry;
+  entry.size = int(sizeof(ENTRY));
+  NarrowEntry narrow;
+  narrow.size = int(sizeof(NarrowEntry));
+  std::println(sizeof(ENTRY), " ", first(&entry), " ", firstOfNarrow(&narrow));
+  return 0;
+}

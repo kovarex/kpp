@@ -347,12 +347,31 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
   startBlock(endL);
 }
 
-auto codegen::Emitter::findDestructor(ClassDecl* c) -> FunctionDecl*
+auto codegen::Emitter::findDestructor(ClassDecl* c, const Ty* t, Node* at) -> FunctionDecl*
 {
+  // (until 2026-11-30 the first one written, whatever its constraint: `~Opt() requires (!trivial<T>) { ... }` beside
+  // `~Opt() requires trivial<T> = default` ran for an Opt<int> too, silently; spec
+  // classes/constrained_special_members_of_a_class_template)
+  std::optional<TemplateArgs> args;
   for (Decl* m : c->members)
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && !(m->flags & DF_Default))
-      return static_cast<FunctionDecl*>(m);
+    {
+      auto* f = static_cast<FunctionDecl*>(m);
+      if (f->requiresClause)
+      {
+        if (!args)
+          args = global.classArgsOf(canonicalClass(t, at));
+        if (!memberHolds(f, *args))
+          continue;
+      }
+      return f;
+    }
   return nullptr;
+}
+
+auto codegen::Emitter::memberHolds(FunctionDecl* f, const TemplateArgs& args) -> bool
+{
+  return !f->requiresClause || global.constraintsHold(f, args);
 }
 
 auto codegen::Emitter::hasUserConstructors(ClassDecl* c) -> bool
@@ -463,7 +482,7 @@ auto codegen::Emitter::needsDestruction(const Ty* t, Node* at) -> bool
   }
   else
   {
-    result = findDestructor(c) != nullptr;
+    result = findDestructor(c, t, at) != nullptr;
     for (size_t i = 0; i < info.fieldTypes.size() && !result; ++i)
       result = !info.fieldTypes[i]->isReference() && needsDestruction(info.fieldTypes[i], at); // a reference member owns nothing
   }
@@ -554,7 +573,7 @@ auto codegen::Emitter::destroy(const std::string& addr, const Ty* t, Node* at, b
     destroyTypedUnion(c, t, addr, at);
     return;
   }
-  if (FunctionDecl* dtor = findDestructor(c))
+  if (FunctionDecl* dtor = findDestructor(c, t, at))
   {
     TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
     callDestructor(useFunction(dtor, args, canonicalClass(t, at)), addr, destructionMayThrow(t, at));
@@ -658,7 +677,7 @@ auto codegen::Emitter::destructionCalls(const Ty* t, Node* at, int depth) -> siz
   else if (isClass(t) && needsDestruction(t, at))
   {
     ClassDecl* c = classDef(t->decl, at);
-    if (c->isTypedUnion || findDestructor(c))
+    if (c->isTypedUnion || findDestructor(c, t, at))
       n = 1;
     else
     {
@@ -867,12 +886,17 @@ auto codegen::Emitter::packInitializerOf(const Ty* t, const Ty* baseTy, Span<Fun
     if (init.isPack)
       for (size_t k = 0; k < count; ++k)
       {
-        // The pattern's element k: each pack of the class bound to its element k (as the resolver
-        // converts a pack expansion's pattern, convertType).
+        // The pattern's element k: its mentions of the class's packs name their element k, the packs bound whole
+        // (TemplateArgs::elementPacks), so that `sizeof...(Types)` in `Element<Types, sizeof...(Types)>(values)...`
+        // counts them all, as in the list of bases (the resolver's convertType, wholePacks). Until 2026-11-30 each pack
+        // was bound to its element: sizeof... was no constant and no base matched, "names no direct base or data
+        // member" (Unreal's TTupleBase; spec templates/sizeof_pack_in_a_pack_expansion_of_base_initializers).
         TemplateArgs one = args;
+        one.elementPacks.clear();
         for (auto& [d, bound] : one.pairs)
           if (bound && bound->kind == TyKind::Pack && k < bound->args.size())
-            bound = bound->args[k];
+            one.elementPacks.push_back(d);
+        one.elementIndex = uint32_t(k);
         if (initializerClass(t, init, at, &one) == base)
         {
           element = k;
@@ -1065,15 +1089,23 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
   const StructInfo& info = structFor(t, at);
   struct ImplicitScope
   {
-    ~ImplicitScope() { e.implicitConstructionOf = saved; }
+    ~ImplicitScope()
+    {
+      e.implicitConstructionOf = saved;
+      e.implicitConstructionTy = savedTy;
+    }
 
     Emitter& e;
     Decl* saved;
-  } implicitScope{*this, implicitConstructionOf};
+    const Ty* savedTy;
+  } implicitScope{*this, implicitConstructionOf, implicitConstructionTy};
   if (isClass(t) && t->decl)
     if (Decl* own = currentFunction && (currentFunction->flags & DF_Constructor) ? global.owningClass(currentFunction) : nullptr;
         !own || classDef(own, at) != classDef(t->decl, at))
+    {
       implicitConstructionOf = classDef(t->decl, at);
+      implicitConstructionTy = t;
+    }
   // Each base and member made is destroyed if a later one's initializer throws ([except.ctor] 3):
   // an unwind-only cleanup. In a constructor's own body (built) its scope ends with the function.
   // Done inline (an implicit or defaulted constructor's work, no function of its own) the cleanups go
@@ -1279,6 +1311,13 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       else if (values == 1)
         forEachExpanded(init->args, at, [&](Expr* one)
         {
+          // `: buffer(0)` for a pointer: the literal 0, the walk's error at the 0 (design.md 4), not
+          // a second one here at the constructor (initializeFrom stores the null C++ makes).
+          if ((ft->kind == TyKind::Pointer || ft->kind == TyKind::MemberPointer) && nullPointerConstant(one))
+          {
+            initializeFrom(fieldAddr, ft, one, at);
+            return;
+          }
           // A member initializer is direct-initialization: a class value converts through an
           // explicit conversion operator too (Pair's `second(forward<U2>(second))` with
           // ParsedNoiseExpression's `explicit operator const NoiseExpression*()`).
@@ -1684,7 +1723,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   // (a direct-initialization's an explicit one too, `A x(b);` with `explicit operator A()`, as clang and g++ take it;
   // a list's as well, as clang does, where g++ takes none for `A x = {b};`)
   if (!copyLike && !converts && (!hasUserConstructors(c) || !constructorFor(t, args, at, copyInit)))
-    if (std::optional<QualifiedName> base = inheritedConstructorBase(c))
+    if (std::optional<QualifiedName> base = inheritedConstructorBase(c, t, args, at, copyInit))
     {
       // Inherited constructors: the arguments build that base, everything else is default.
       FunctionDecl::CtorInit init{};
@@ -2287,7 +2326,7 @@ auto codegen::Emitter::initializesWhole(const Ty* et, Expr* value, Node* at) -> 
   if (!isClass(et) || !et->decl || isInitializerListType(et) || typedUnionOf(et, at))
     return true;
   ClassDecl* c = classDef(et->decl, at);
-  if (!c || inheritedConstructorBase(c) || structFor(et, at).polymorphic)
+  if (!c || inheritsAnyConstructors(c) || structFor(et, at).polymorphic)
     return true;
   for (Decl* m : c->members)
     if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Virtual)))
@@ -2909,8 +2948,8 @@ auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& 
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
-      if (f->params.size() != 1)
-        continue;
+      if (f->params.size() != 1 || !memberHolds(f, args))
+        continue; // (one whose constraint fails is not this class's: memberHolds)
       const Ty* pt = declType(f->params[0]);
       bool ownMove = pt && pt->kind == TyKind::RRef && isClass(pt->inner) && classKey(pt->inner) == classKey(t);
       if (f->flags & DF_Default)
@@ -3000,7 +3039,10 @@ auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& 
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
-      if (f->params.size() != 1)
+      // (one whose constraint fails is not this class's, memberHolds: until 2026-11-30 the last one written was called,
+      // whatever its constraint, TOptional<FText>'s deleted one an error and an Opt<int>'s written one a silent wrong
+      // answer, spec classes/constrained_special_members_of_a_class_template)
+      if (f->params.size() != 1 || !memberHolds(f, args))
         continue;
       const Ty* pt = declType(f->params[0]);
       if (!pt || !pt->isReference() || !isClass(pt->inner) || classKey(pt->inner) != classKey(t))
@@ -3033,7 +3075,7 @@ auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& 
   // member's lifetime (an Optional's storage), whose bytes a copy would share.
   if (!defaultedCopy && declaresMoveMember(c, t, true, at))
     unsupported(at, "copying " + qualifiedName(c) + ", which declares a move assignment but no copy constructor");
-  if (!defaultedCopy && c->keyword == Kw::union_ && findDestructor(c))
+  if (!defaultedCopy && c->keyword == Kw::union_ && findDestructor(c, t, at))
     unsupported(at, "copying " + qualifiedName(c) + ", a union with a destructor but no copy constructor");
   // A base's or member's copy constructor deleted deletes this class's implicit one (or a defaulted
   // one) as C++ does: no copy of its bytes (until 2026-11-05 `U b = a;` copied a member T whose
@@ -3086,7 +3128,7 @@ auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size
       ArgsScope scope(*this, &args);
       for (Decl* m : c->members)
         if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Default) &&
-            static_cast<FunctionDecl*>(m)->params.size() == 1)
+            static_cast<FunctionDecl*>(m)->params.size() == 1 && memberHolds(static_cast<FunctionDecl*>(m), args))
           if (const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]); pt && pt->isReference() && isClass(pt->inner) &&
                                                                                  classKey(pt->inner) == classKey(t))
             own = true; // a copy or move constructor written for it: one call
@@ -3153,8 +3195,9 @@ auto codegen::Emitter::implicitCopyDeletedBy(const Ty* t, Node* at, int depth) -
     bool written = false;
     for (Decl* m : pc->members)
     {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1)
-        continue;
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1 ||
+          !memberHolds(static_cast<FunctionDecl*>(m), args))
+        continue; // (TOptional's `= delete` one for a type that cannot be copied is not a copyable type's)
       const Ty* param = declType(static_cast<FunctionDecl*>(m)->params[0]);
       if (!param || param->kind != TyKind::LRef || !isClass(param->inner) || classKey(param->inner) != classKey(pt))
         continue;
@@ -3404,7 +3447,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
   // implicit copy assignment.
   if (!defaulted && !move && declaresMoveMember(classDef(t->decl, at), t, false, at))
     unsupported(at, "assignment to " + qualifiedName(t->decl) + ", which declares a move constructor but no operator=");
-  if (!defaulted && classDef(t->decl, at)->keyword == Kw::union_ && findDestructor(classDef(t->decl, at)))
+  if (!defaulted && classDef(t->decl, at)->keyword == Kw::union_ && findDestructor(classDef(t->decl, at), t, at))
     unsupported(at, "assignment to " + qualifiedName(t->decl) + ", a union with a destructor but no operator=");
   // Through its helper (copyHelper) where the member-wise assignment spells out more than a few calls, as its copy.
   if (size_t calls = memberwiseCalls(t, at); calls > 8 && calls != copiedInline)
@@ -3567,9 +3610,9 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       init = list->args[0];
       directList = context == ConversionContext::Direct && init->ty && init->ty->isKnown() && isClass(types.stripRef(init->ty));
     }
-  // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings),
-  // here where the walk does not see it: a brace list's member (`Heap hh = { 0, 0, 0 };`). Reported
-  // at the 0 itself, the null stored as C++ would.
+  // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings):
+  // a brace list's member (`Heap hh = { 0, 0, 0 };`), which the walk reports too since 2026-11-30
+  // (said once: firstZeroNull). Reported at the 0 itself, the null stored as C++ would.
   if (init && t->kind == TyKind::Pointer && nullPointerConstant(init))
   {
     zeroIsNoPointer(init);
@@ -3909,7 +3952,7 @@ auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> boo
     for (Decl* m : c->members)
     {
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || (m->flags & (DF_Default | DF_Delete)) ||
-          !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1)
+          !m->templateParams.empty() || static_cast<FunctionDecl*>(m)->params.size() != 1 || !memberHolds(static_cast<FunctionDecl*>(m), args))
         continue;
       const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]);
       if (pt && pt->isReference() && isClass(pt->inner) && classKey(pt->inner) == classKey(key))
@@ -3956,7 +3999,7 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
       bool isAssignment = !f->name.empty() && f->name.last().special == 2 && P(f->name.last().opToken) == P::Assign;
-      if (!isAssignment || f->params.size() != 1)
+      if (!isAssignment || f->params.size() != 1 || !memberHolds(f, args))
         continue;
       const Ty* pt = declType(f->params[0]);
       if (pt && pt->isReference() && isClass(pt->inner) && classKey(pt->inner) == classKey(key))
@@ -3984,7 +4027,7 @@ auto codegen::Emitter::movableByConstructor(const Ty* t, Node* at) -> bool
   for (Decl* m : c->members)
   {
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor) || !m->templateParams.empty() ||
-        static_cast<FunctionDecl*>(m)->params.size() != 1)
+        static_cast<FunctionDecl*>(m)->params.size() != 1 || !memberHolds(static_cast<FunctionDecl*>(m), args))
       continue;
     const Ty* pt = declType(static_cast<FunctionDecl*>(m)->params[0]);
     if (!pt || !pt->isReference() || !isClass(pt->inner) || classKey(pt->inner) != classKey(t))

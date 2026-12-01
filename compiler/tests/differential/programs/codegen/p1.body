@@ -49,9 +49,9 @@ int main()
   printf("B20 %lld\n", 3000000000u * 2ll);
   printf("B21 %u\n", 3000000000u * 2);
 
-  int i32 = -1;
-  long long ll = i32;
-  unsigned long long ull = i32;
+  int negOne = -1;
+  long long ll = negOne;
+  unsigned long long ull = negOne;
   printf("C1 %lld %llu\n", ll, ull);
   unsigned u4 = 4000000000u;
   unsigned long long ull2 = u4;

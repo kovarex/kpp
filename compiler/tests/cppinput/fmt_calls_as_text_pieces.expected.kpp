@@ -1,0 +1,35 @@
+// cppinput: {fmt}'s calls with a literal format are text pieces (design.md 14), as a printf's are: OpenTTD's
+// `fmt::format("{}.{}", name, version)`, and its Debug macro's `fmt::format(FMT_STRING(format_string) __VA_OPT__(,)
+// __VA_ARGS__)`. The format's text between its fields is literals, each field its argument as the piece that writes it
+// so (`{:08X}` hexUpper(x, 8), `{:4.1f}` alignRight(fixed(x, 1), 4), `{:->{}}` alignRight(x, width, '-')), and an
+// enumeration's `{}` its number, as OpenTTD's formatter for enumerations writes it (core/format.hpp).
+
+enum class Kind : u8 { Rail, Road, Water };
+
+std::String last;
+
+void Record(std::String &&message) { last = message; }
+
+i32 main()
+{
+  std::String name = "ai";
+  i32 version = 3;
+  u32 value = 0xABCD;
+  i32 minute = 7;
+  f64 ratio = 12.345;
+  Kind kind = Kind::Water;
+  i32 failures = 0;
+  if (std::toString(name, ".", version) != "ai.3") ++failures;
+  if (std::toString(std::hexUpper(value, 8), " ", std::hex(value)) != "0000ABCD abcd") ++failures;
+  if (std::toString(std::zeroPadded(minute, 2), ":", std::zeroPadded(30, 2)) != "07:30") ++failures;
+  if (std::toString(std::alignRight(std::fixed(ratio, 1), 4), "%") != "12.3%") ++failures;
+  if (std::toString("kind ", u8(kind)) != "kind 2") ++failures;
+  if (std::toString("+", std::alignRight("", minute, '-'), "+") != "+-------+") ++failures;
+  if (std::toString("{", version, "}") != "{3}") ++failures;
+  if (std::toString(std::alignLeft(name, 4), "|", std::alignRight(version, 4)) != "ai  |   3") ++failures;
+  Record(std::toString("Building sign list"));
+  if (last != "Building sign list") ++failures;
+  Record(std::toString("tile ", version, " (0x", std::hex(version), ") of ", u8(kind)));
+  if (last != "tile 3 (0x3) of 2") ++failures;
+  return failures;
+}

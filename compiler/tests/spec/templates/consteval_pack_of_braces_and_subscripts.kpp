@@ -1,0 +1,72 @@
+// spec: the compile-time evaluator expands a pack whose pattern is a brace list (`{ {I, I * 10}... }` initializing a std::Array's or an array's elements, an array of no written length too) or a braced functional cast (`Two{I, I}...`, `i32{I}...` as a call's arguments), and a subscript naming the pack (`VALUES[I]...`, a local array's `own[I]...`), as codegen does at run time; each constant beside its run-time value; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): network_command.cpp's `static constexpr auto _cmd_dispatch = MakeDispatchTable(...)`, whose `EnumIndexArray<CommandDispatch, Commands, ...>{{{ { &SanitizeCmdStrings<static_cast<Commands>(i)>, ... }... }}}` was "the constexpr variable _cmd_dispatch is no constant" with no reason given (a pack of braces was not expanded); `Two t[] = { {I, I}... }` had no length
+struct Two
+{
+  i32 a;
+  i32 b;
+};
+
+struct Dispatch
+{
+  i32 (*apply)(i32);
+  i32 extra;
+};
+
+template<i32 N>
+i32 addN(i32 x) { return x + N; }
+
+constexpr i32 VALUES[4] = {5, 6, 7, 8};
+
+constexpr i32 sum(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+constexpr i32 sumTwo(Two x, Two y, Two z) { return x.b + y.b + z.b; }
+
+template<i32... I>
+constexpr std::Array<Two, sizeof...(I)> pairs(std::IndexSequence<I...>)
+{
+  return std::Array<Two, sizeof...(I)>{{ {I, I * 10}... }};
+}
+
+template<i32... I>
+constexpr i32 lastOfUnsized(std::IndexSequence<I...>)
+{
+  Two t[] = { {I + 1, I * 2}... };
+  return i32(sizeof(t) / sizeof(t[0])) * 100 + t[sizeof...(I) - 1].b;
+}
+
+template<i32... I>
+constexpr i32 typedCalls(std::IndexSequence<I...>)
+{
+  return sumTwo(Two{I, I + 1}...) * 1000 + sum(i32{I}...);
+}
+
+template<i32... I>
+constexpr i32 subscripts(std::IndexSequence<I...>)
+{
+  i32 own[3] = {1, 2, 3};
+  return sum(VALUES[I]...) * 1000 + sum(own[I]...);
+}
+
+template<i32... I>
+constexpr std::Array<Dispatch, sizeof...(I)> table(std::IndexSequence<I...>)
+{
+  return std::Array<Dispatch, sizeof...(I)>{{ {&addN<I>, I * 3}... }};
+}
+
+private constexpr std::Array<Two, 3> PAIRS = pairs(std::MakeIndexSequence<3>{});
+private constexpr i32 UNSIZED = lastOfUnsized(std::MakeIndexSequence<3>{});
+private constexpr i32 TYPED = typedCalls(std::MakeIndexSequence<3>{});
+private constexpr i32 SUBSCRIPTS = subscripts(std::MakeIndexSequence<3>{});
+private constexpr std::Array<Dispatch, 3> TABLE = table(std::MakeIndexSequence<3>{});
+static_assert(PAIRS[2].b == 20 && UNSIZED == 304 && TYPED == 6012 && SUBSCRIPTS == 567123 && TABLE[2].extra == 6);
+
+i32 main()
+{
+  std::Array<Two, 3> runPairs = pairs(std::MakeIndexSequence<3>{});
+  std::Array<Dispatch, 3> runTable = table(std::MakeIndexSequence<3>{});
+  std::println(PAIRS[1].a, " ", PAIRS[2].b, " ", runPairs[2].b);
+  std::println(UNSIZED, " ", lastOfUnsized(std::MakeIndexSequence<3>{}));
+  std::println(TYPED, " ", typedCalls(std::MakeIndexSequence<3>{}));
+  std::println(SUBSCRIPTS, " ", subscripts(std::MakeIndexSequence<3>{}));
+  std::println(TABLE[2].apply(40), " ", TABLE[1].extra, " ", runTable[2].apply(40), " ", TABLE[0].apply == &addN<0>);
+  return 0;
+}

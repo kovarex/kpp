@@ -232,6 +232,21 @@ namespace
     }
     std::string_view spelling(const Token& t) const { return std::string_view(text + t.offset, t.length); }
     std::string_view spelling(int ahead = 0) const { return spelling(tok(ahead)); }
+    // What follows a string literal token's closing quote: a suffix the lexer kept in it (`"text"sv`: sv), one not
+    // starting with '_' (a program's own, `"text"_x`, is a token of its own).
+    std::string_view literalSuffix(const Token& t) const
+    {
+      std::string_view s = spelling(t);
+      size_t quote = s.rfind('"');
+      return quote == std::string_view::npos ? std::string_view() : s.substr(quote + 1);
+    }
+    // A message built here, kept as long as the file's nodes.
+    const char* keptMessage(const std::string& message)
+    {
+      char* kept = static_cast<char*>(out.arena.allocate(message.size() + 1, 1));
+      memcpy(kept, message.c_str(), message.size() + 1);
+      return kept;
+    }
     void advance()
     {
       if (pos < toks.size() - 1)
@@ -327,6 +342,16 @@ namespace
       return letter;
     }
     bool atMacroName(int ahead = 0) const { return atIdent(ahead) && isAllCaps(spelling(ahead)); }
+
+    // A name in capitals used where a declaration stands as C++ uses a macro (`GENERATED_BODY()`, `DECLARE_FIELD;`, a
+    // call among an enum's values): C++'s, which the parser cannot expand and passes over (the converter's input). kpp
+    // has no macros (design.md 7), so in kpp source it is an error: the resolver never sees it, and a struct of Unreal's
+    // with its UE_PRIVATE_DECLARE_ERROR_FIELD left unexpanded declared none of its fields, without a word.
+    void macroUseInKpp(uint32_t at, const char* what)
+    {
+      if (isKpp())
+        out.diagnostics.push_back({at, what});
+    }
 
     static bool isDeclStartKeyword(Kw k)
     {
@@ -616,8 +641,10 @@ namespace
             else if (a == "noreturn" || a == "__noreturn__" || a == "_Noreturn" ||
                      ((a == "gnu" || a == "__gnu__") && at(P::ColonColon, 1) && atIdent(2) && (spelling(2) == "noreturn" || spelling(2) == "__noreturn__")))
               pendingAttributes |= ATTR_NoReturn; // (C23's spellings and GNU's, a C header's: `[[__noreturn__]]`, `[[gnu::noreturn]]`)
-            else if (a == "no_unique_address")
-              pendingAttributes |= ATTR_NoUniqueAddress;
+            else if (a == "no_unique_address" ||
+                     (a == "msvc" && at(P::ColonColon, 1) && atIdent(2) && spelling(2) == "no_unique_address"))
+              pendingAttributes |= ATTR_NoUniqueAddress; // (MSVC's spelling, the one MSVC honours: Unreal's UE_NO_UNIQUE_ADDRESS
+                                                         // converted for Windows; skipped until 2026-11-30, its member took storage)
             else if (a == "maybe_unused" || a == "__maybe_unused__")
               pendingAttributes |= ATTR_MaybeUnused;
             else if (a == "__kpp_startup")
@@ -955,16 +982,29 @@ namespace
       if (at(TokenKind::String))
       {
         // A literal operator, `operator"" _km` or `operator""_km`: a function named `operator""_km`
-        // (a name of its own per suffix, which a literal with that suffix calls: userLiteral).
+        // (a name of its own per suffix, which a literal with that suffix calls: userLiteral). The
+        // standard library's `operator""sv` and `operator""s` too, whose suffix the literal's token
+        // holds: a program's suffix not starting with '_' is an error, as C++ reserves it for the
+        // standard library ([over.literal] 8), and a literal with it calls the library's
+        // (standardLiteral).
+        uint32_t literal = pos;
+        std::string suffix(literalSuffix(tok()));
         advance();
-        if (atIdent())
+        if (suffix.empty() && atIdent())
         {
-          part.special = 0;
-          part.symbol = symbols.intern("operator\"\"" + std::string(spelling()));
+          suffix = spelling();
           advance();
         }
-        else
+        if (suffix.empty())
+        {
           part.opToken = 0;
+          return true;
+        }
+        if (suffix[0] != '_' && !out.isLibrary && !roles) // (format mode reads the library's files as a program's)
+          errorAt(literal, keptMessage("operator\"\"" + suffix + ": a literal suffix that does not start with '_' is the standard "
+                                       "library's (C++ reserves it, [over.literal] 8): name it _" + suffix));
+        part.special = 0;
+        part.symbol = symbols.intern("operator\"\"" + suffix);
         return true;
       }
       // Conversion operator: operator Type
@@ -1222,7 +1262,7 @@ namespace
         return false;
       std::string_view s = spelling();
       return s == "__int64" || s == "__int32" || s == "__int16" || s == "__int8" || s == "size_t" || s == "__m128" ||
-             s == "__m128i" || s == "__m256" || s == "__m256i" || s == "__m128d" || s == "__m256d";
+             s == "__m128i" || s == "__m256" || s == "__m256i" || s == "__m128d" || s == "__m256d" || s == "__m64";
     }
 
     // Parses a type (specifier + abstract pointer/reference suffixes, but not declarator names
@@ -1613,8 +1653,9 @@ namespace
       d->endToken = pos;
       // A C typedef of a SIMD vector (`typedef float __m128 __attribute__((__vector_size__(16)))`,
       // clang's intrinsics headers) is left out: the importer would make it a plain float. So
-      // __m128, __m128i and __m128d stay the compiler's own vector types, which the code generator's
-      // SSE operations work on, and a use of another one (__v4sf) is an unresolved name.
+      // __m128, __m128i, __m128d (their __m256 forms and MMX's __m64) stay the compiler's own vector
+      // types, which the code generator's SSE operations work on, and a use of another one (__v4sf) is
+      // an unresolved name.
       if (isC() && sawVectorSize)
       {
         sawVectorSize = false;
@@ -2319,6 +2360,102 @@ namespace
       return false;
     }
 
+    // The innermost declaration of a name among the local names of the blocks being parsed (localNames): 1 a type, -1 a
+    // name of something else, 0 none (a name of the program, or of the function's parameters, which the resolver knows).
+    int localNameKind(uint32_t symbol) const
+    {
+      for (size_t i = localNames.size(); i-- > 0;)
+        if (localNames[i].first == symbol)
+          return localNames[i].second ? 1 : -1;
+      return 0;
+    }
+
+    // `count` where a local variable (or a lambda's parameter, ...) of that name is declared: no type, whatever the
+    // program's names are.
+    bool localValueName(const QualifiedName& name) const
+    {
+      return name.parts.size() == 1 && !name.global && !name.parts[0].hasTemplateArgs && name.parts[0].special == 0 &&
+             localNameKind(name.parts[0].symbol) == -1;
+    }
+
+    // `SizeType` where a local `using SizeType = decltype(n);` declares it: a type, as a template's type parameter is.
+    bool isLocalTypeName(Type* t) const
+    {
+      if (!t || t->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& name = static_cast<NamedType*>(t)->name;
+      return name.parts.size() == 1 && !name.global && !name.parts[0].hasTemplateArgs && name.parts[0].special == 0 &&
+             localNameKind(name.parts[0].symbol) == 1;
+    }
+
+    void declareLocal(uint32_t symbol, bool type)
+    {
+      if (isKpp() && symbol != UINT32_MAX)
+        localNames.push_back({symbol, type});
+    }
+
+    // The names a local declaration declares, from where it is parsed to the end of its block (localNames).
+    void declareLocal(Decl* d)
+    {
+      if (!d)
+        return;
+      auto onlyName = [](const QualifiedName& name) { return name.parts.size() == 1 && !name.global ? name.parts[0].symbol : UINT32_MAX; };
+      switch (d->kind)
+      {
+        case NodeKind::UsingAliasDecl:
+          declareLocal(static_cast<UsingAliasDecl*>(d)->name, true);
+          return;
+        case NodeKind::ClassDecl:
+          declareLocal(onlyName(static_cast<ClassDecl*>(d)->name), true);
+          return;
+        case NodeKind::EnumDecl:
+        {
+          auto* e = static_cast<EnumDecl*>(d);
+          declareLocal(onlyName(e->name), true);
+          if (!e->isClass) // an unscoped enumeration's enumerators are the block's names too
+            for (Decl* x : e->enumerators)
+              if (x && x->kind == NodeKind::EnumeratorDecl)
+                declareLocal(static_cast<EnumeratorDecl*>(x)->name, false);
+          return;
+        }
+        case NodeKind::VariableDecl:
+        {
+          auto* v = static_cast<VariableDecl*>(d);
+          declareLocal(onlyName(v->name), (v->flags & DF_Typedef) != 0);
+          for (Expr* b : v->structuredBindings)
+            if (b && b->kind == NodeKind::NameExpr)
+              declareLocal(onlyName(static_cast<NameExpr*>(b)->name), false);
+          return;
+        }
+        case NodeKind::FunctionDecl:
+          declareLocal(onlyName(static_cast<FunctionDecl*>(d)->name), false);
+          return;
+        case NodeKind::ParamDecl:
+          declareLocal(static_cast<ParamDecl*>(d)->name, false);
+          return;
+        case NodeKind::TemplateParamDecl:
+          declareLocal(static_cast<TemplateParamDecl*>(d)->name, static_cast<TemplateParamDecl*>(d)->isType);
+          return;
+        default:
+          return;
+      }
+    }
+
+    void declareLocals(Span<Decl*> decls)
+    {
+      for (Decl* d : decls)
+        declareLocal(d);
+    }
+
+    // Drops the local names declared after it was made, when it goes (a block's, a statement's, a lambda's).
+    struct LocalNamesMark
+    {
+      ~LocalNamesMark() { names.resize(mark); }
+
+      std::vector<std::pair<uint32_t, bool>>& names;
+      size_t mark;
+    };
+
     void parseDeclarationInner(Scope scope, TemplateHeader templ)
     {
       pendingAttributes = carriedAttributes;
@@ -2376,6 +2513,7 @@ namespace
           (at(TokenKind::End, 1) || at(P::LBracket, 1) || at(P::RBrace, 1) || at(TokenKind::Directive, 1) ||
            (at(TokenKind::Keyword, 1) && !isDeclStartKeyword(Kw(tok(1).id)))))
       {
+        macroUseInKpp(start, "kpp has no macros (design.md 7): a name alone is no declaration");
         MacroDecl* m = decl<MacroDecl>(start);
         m->name = tok().id;
         advance();
@@ -2702,6 +2840,7 @@ namespace
           if (at(P::LBrace))
             skipBalanced();
           accept(P::Semi);
+          macroUseInKpp(start, "kpp has no macros (design.md 7): a call is no declaration");
           MacroDecl* m = decl<MacroDecl>(start);
           m->name = name;
           m->endToken = pos;
@@ -2713,6 +2852,7 @@ namespace
       // Bare ALL_CAPS macro statement at class/namespace scope: `MACRO;` or `MACRO` on its own line.
       if (atMacroName() && at(P::Semi, 1))
       {
+        macroUseInKpp(start, "kpp has no macros (design.md 7): a name alone is no declaration");
         MacroDecl* m = decl<MacroDecl>(start);
         m->name = tok().id;
         advance();
@@ -3232,6 +3372,26 @@ namespace
         result = suffixes[i];
       }
       return result;
+    }
+
+    // The tokens from `from` to `to` (the `)` a type's reading stopped at) read again as an expression, when that is a
+    // subscript (`view[0]`) and the reading took them all, else none: sizeof's operand, which the walk decides between
+    // (the parser does not know whether the name is a type). Its diagnostics and token splits are undone; the parser
+    // ends at `to`.
+    Expr* indexReading(uint32_t from, uint32_t to)
+    {
+      size_t savedDiagnostics = out.diagnostics.size();
+      size_t mark = scratch.size();
+      bool savedRecovery = inRecovery;
+      restore(from);
+      Expr* index = parseExpression();
+      bool whole = !inRecovery && pos == to && index && index->kind == NodeKind::IndexExpr && splitsFrom(from).empty();
+      inRecovery = savedRecovery;
+      out.diagnostics.resize(savedDiagnostics);
+      scratch.resize(mark);
+      restore(from);
+      restore(to);
+      return whole ? index : nullptr;
     }
 
     // At the `(` after a declarator's name, `(a, m);`: only names, then the declaration's end.
@@ -3778,6 +3938,64 @@ namespace
       part.symbol = symbols.intern("operator\"\"" + std::string(spelling()));
       callee->name.parts = makeSpanOf(std::vector<NamePart>{part});
       advance();
+      return literalOperatorCall(l, start, callee);
+    }
+
+    // A string literal with the standard library's suffix, `"text"sv` (a std::StringView) or `"text"s` (a std::String;
+    // `L"text"s` a std::WString): the call of std::operator""sv or std::operator""s with the literal and its length, as
+    // C++'s, which a kpp program has with no `using namespace std::literals` (kpp has no using-directive for std). Any
+    // other suffix not starting with '_' is an error, as in C++, where no literal operator has it. Until 2026-12-01 the
+    // suffix was dropped and the literal was its chars' array, silently: `f("abc"sv)` called f(const char*) over
+    // f(std::StringView), `chars == "abc"s` compared addresses, "a\0b"sv was one char long. In C++ (the converter's
+    // input) the literal stays as it is: the converter writes it unchanged.
+    Expr* standardLiteral(LiteralExpr* l, uint32_t start)
+    {
+      if (!isKpp())
+        return userLiteral(l, start);
+      std::string_view suffix;
+      uint32_t at = start;
+      for (uint32_t i = start; i < pos; ++i)
+        if (toks[i].getKind() == TokenKind::String)
+          if (std::string_view written = literalSuffix(toks[i]); !written.empty())
+          {
+            // (`"a"sv "b"sv` is one literal with that suffix; two suffixes, C++ refuses too)
+            if (!suffix.empty() && written != suffix)
+            {
+              errorAt(i, "two suffixes in one string literal (its pieces concatenate)");
+              return l;
+            }
+            suffix = written;
+            at = i;
+          }
+      // (a raw string's suffix is a token of its own, `R"(text)"sv`: an identifier right after it, no space between)
+      if (suffix.empty() && atIdent() && !spelling().starts_with("_") && toks[pos - 1].getKind() == TokenKind::String &&
+          toks[pos - 1].offset + toks[pos - 1].length == tok().offset)
+      {
+        suffix = spelling();
+        at = pos;
+        advance();
+      }
+      if (suffix.empty())
+        return userLiteral(l, start);
+      if (suffix != "s" && suffix != "sv")
+      {
+        errorAt(at, keptMessage("the suffix " + std::string(suffix) + " of a string literal is no suffix kpp has: the standard library's "
+                                "are s (a std::String) and sv (a std::StringView), and a program's own starts with '_' "
+                                "(operator\"\"_" + std::string(suffix) + ")"));
+        return l;
+      }
+      NameExpr* callee = node<NameExpr>(start);
+      NamePart part;
+      part.symbol = symbols.intern("operator\"\"" + std::string(suffix));
+      callee->name.parts = libraryNameParts(part);
+      callee->name.global = true;
+      return literalOperatorCall(l, start, callee);
+    }
+
+    // The call of a literal operator with the literal (C++'s [lex.ext]: a number as itself, a string with its length after
+    // it, sizeof(s) / sizeof(*s) - 1 written with no literal of its own).
+    Expr* literalOperatorCall(LiteralExpr* l, uint32_t start, NameExpr* callee)
+    {
       CallExpr* call = node<CallExpr>(start);
       call->callee = callee;
       std::vector<Expr*> args{l};
@@ -3851,6 +4069,8 @@ namespace
         if (!accept(P::Ellipsis))
           h.param = parseParameter();
         expect(P::RParen, "expected ')'");
+        LocalNamesMark handlerNames{localNames, localNames.size()};
+        declareLocal(h.param);
         h.body = parseBlock();
         handlers.push_back(h);
       }
@@ -5854,7 +6074,12 @@ namespace
       }
       advance();
       skipAttributes();
-      skipMacroSpecifier();
+      // (and a name in capitals between the keyword and the name of a class whose bases or `final` follow it: OpenTTD's
+      // `struct EMPTY_BASES PoolID : PoolIDBase`, stdafx.h's EMPTY_BASES being MSVC's __declspec(empty_bases) or nothing)
+      // (not the name of a class that is final, `class C4 final : public C1`)
+      if (!skipMacroSpecifier() && !isC() && !isKpp() && atMacroName() && atIdent(1) && spelling(1) != "final" &&
+          (at(P::Colon, 2) || (atIdent(2) && spelling(2) == "final")))
+        advance();
       ClassDecl* c = decl<ClassDecl>(start);
       c->keyword = keyword;
       c->flags |= flags;
@@ -5884,10 +6109,12 @@ namespace
       if (templ.present && !c->name.empty() && c->name.last().hasTemplateArgs)
         c->flags |= DF_Specialization; // `template<typename T> struct Describe<T*>`: a partial specialisation
       numberType(c, c->name.empty());
-      if (!c->templateParams.empty() && !(c->flags & DF_Specialization) && c->name.parts.size() == 1)
+      if (!c->templateParams.empty() && c->name.parts.size() == 1)
       {
         // A class template declared in a class template: its instances are made with the enclosing
-        // template's arguments, then its own (ClassDecl::instanceParams).
+        // template's arguments, then its own (ClassDecl::instanceParams). So is a partial specialization of
+        // one declared there (`template<typename T> struct Impl<T, false>` in Outer<R>), whose own are its
+        // parameters: its members may name R. (Until 2026-11-30 none was made: GlobalScope::Impl::typeOfTypeDecl.)
         Span<Decl*> enclosing;
         for (Decl* p = c->parent; p && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl) && enclosing.empty(); p = p->parent)
           enclosing = p->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(p)->instanceParams.empty() ? static_cast<ClassDecl*>(p)->instanceParams
@@ -6240,6 +6467,7 @@ namespace
         if (atMacroName() && at(P::LParen, 1))
         {
           // Enumerators generated by a macro.
+          macroUseInKpp(pos, "kpp has no macros (design.md 7): a call is no enumerator");
           MacroDecl* m = decl<MacroDecl>(pos);
           m->name = tok().id;
           advance();
@@ -6461,11 +6689,14 @@ namespace
       if (!expect(P::LBrace, "expected '{'"))
         return b;
       size_t mark = scratch.size();
+      LocalNamesMark blockNames{localNames, localNames.size()};
       while (!at(P::RBrace) && !at(TokenKind::End))
       {
         Stmt* s = parseStatement();
         if (s)
           scratch.push_back(s);
+        if (s && isKpp() && (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt))
+          localNames.resize(blockNames.mark); // each group is a scope of its own (design.md, No implicit fallthrough, rule 4)
       }
       if (isKpp())
         implicitElses(mark, pos);
@@ -6489,7 +6720,10 @@ namespace
       uint32_t start = pos;
       size_t mark = scratch.size();
       size_t everyMark = everyAlternative.size();
+      size_t namesMark = localNames.size();
       Stmt* s = parseStatementInner();
+      if (!s || s->kind != NodeKind::DeclStmt)
+        localNames.resize(namesMark); // an if's, a for's, a handler's names are its own
       if (!inRecovery && s && everyAlternative.size() > everyMark && !roles) // (format mode reads the statement as written)
       {
         // `u[]` (design.md 8.5): the statement once per alternative of the typed union u, in a switch on its tag. Its
@@ -7065,6 +7299,7 @@ namespace
       carriedAttributes = pendingAttributes & (ATTR_MaybeUnused | ATTR_C); // (the statement read `[[maybe_unused]] int x;`'s attribute, `[[c]] enum E {...};`'s)
       parseDeclarationInner(Scope::Local, {});
       s->decls = makeSpan<Decl*>(mark);
+      declareLocals(s->decls);
       return s;
     }
 
@@ -7114,6 +7349,7 @@ namespace
             }
           if (!uninitialised)
           {
+            declareLocals(d->decls);
             if (initStatement)
             {
               init = d;
@@ -7179,6 +7415,7 @@ namespace
       expect(P::RParen, "expected ')' after for constexpr");
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.push_back(v->name);
+      declareLocal(v);
       s->body = parseStatement();
       if (s->body && (s->body->kind == NodeKind::CaseStmt || s->body->kind == NodeKind::DefaultStmt))
       {
@@ -7276,6 +7513,7 @@ namespace
           expect(P::Colon, "expected ':' in range for");
           s->range = at(P::LBrace) ? parseBraceInit() : parseExpression();
           expect(P::RParen, "expected ')'");
+          declareLocal(v);
           s->body = parseStatement();
           if (withInit)
           {
@@ -7726,8 +7964,19 @@ namespace
         Expr* paren = lhs; // also under casts: `(long long)(HANDLE) -2`
         while (paren->kind == NodeKind::CastExpr && static_cast<CastExpr*>(paren)->operand)
           paren = static_cast<CastExpr*>(paren)->operand;
-        if (!isKeyword && !isC() && paren->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(paren)->inner &&
-            static_cast<ParenExpr*>(paren)->inner->kind == NodeKind::NameExpr &&
+        // Not where the name is a local variable's (localNames): `(count) - 1` subtracts, whatever type of the program
+        // is named count (a local type's name was read as a cast already, parseUnary). Also `(uint32)(uint8) *p`, read
+        // as the call `(uint32)(uint8)` (Unreal's Utf8Iterator, two typedefs of the program): two casts if both are types.
+        auto parenthesisedName = [](Expr* x) {
+          return x && x->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(x)->inner &&
+                 static_cast<ParenExpr*>(x)->inner->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(static_cast<ParenExpr*>(x)->inner) : nullptr;
+        };
+        NameExpr* castName = parenthesisedName(paren);
+        bool notLocalValues = castName && !localValueName(castName->name);
+        if (!castName && paren->kind == NodeKind::CallExpr && static_cast<CallExpr*>(paren)->args.size() == 1 &&
+            static_cast<CallExpr*>(paren)->args[0]->kind == NodeKind::NameExpr && (castName = parenthesisedName(static_cast<CallExpr*>(paren)->callee)))
+          notLocalValues = !localValueName(castName->name) && !localValueName(static_cast<NameExpr*>(static_cast<CallExpr*>(paren)->args[0])->name);
+        if (!isKeyword && !isC() && notLocalValues &&
             (op == uint32_t(P::Minus) || op == uint32_t(P::Plus) || op == uint32_t(P::Star) || op == uint32_t(P::Amp)))
           out.castCandidates.push_back({b, currentParent});
         lhs = b;
@@ -7829,14 +8078,22 @@ namespace
                 t = parseArraySuffixes(t); // sizeof(int[4])
               if (t && at(P::RParen))
               {
-                advance();
-                s->type = t;
                 // (a name here, or under subscripts, `sizeof(nums[1])`, may be a variable's: NamedType::sizeofOperand)
                 Type* named = t;
+                bool sized = true;
                 while (named->kind == NodeKind::ArrayType && static_cast<ArrayType*>(named)->element)
+                {
+                  sized = sized && static_cast<ArrayType*>(named)->size;
                   named = static_cast<ArrayType*>(named)->element;
+                }
                 if (named->kind == NodeKind::NamedType)
                   static_cast<NamedType*>(named)->sizeofOperand = true;
+                // `sizeof(view[0])`: the subscripts read as an expression too (ArrayType::asIndex), which the walk takes
+                // when the name is a variable whose element a class's operator[] gives.
+                if (t->kind == NodeKind::ArrayType && sized && named->kind == NodeKind::NamedType && !roles && splitsFrom(save).empty())
+                  static_cast<ArrayType*>(t)->asIndex = indexReading(save + 1, pos);
+                advance();
+                s->type = t;
                 return s;
               }
               restore(save);
@@ -8037,14 +8294,15 @@ namespace
       uint32_t nodes = out.nodeCount;
       advance();
       Type* t = parseType();
-      bool type = t && at(P::RParen) && (t->kind != NodeKind::NamedType || isTemplateTypeName(t));
-      // Or a parenthesised name that a name, literal, `!` or `~` follows, which only a cast can be
-      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`.
+      bool type = t && at(P::RParen) && (t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t));
+      // Or a parenthesised name that a name, literal, `!`, `~` or `::` follows, which only a cast can be
+      // followed by: `(uint32)(uint8)Pos[1]` (Unreal's Utf8Iterator.cpp) is `(uint32)((uint8)Pos[1])`, and OpenTTD's
+      // `(ScriptRoad::RoadType)(uint)::RoadVehInfo(engine_id)->roadtype` casts `(uint)::RoadVehInfo(...)`.
       if (t && !type && at(P::RParen))
       {
         advance();
         type = atIdent() || at(TokenKind::Number) || at(TokenKind::String) || at(TokenKind::Char) || at(P::Bang) || at(P::Tilde) ||
-               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_);
+               at(Kw::this_) || at(Kw::true_) || at(Kw::false_) || at(Kw::nullptr_) || at(P::ColonColon);
       }
       restore(save);
       scratch.resize(mark);
@@ -8056,7 +8314,7 @@ namespace
     {
       // After `(T)`: a cast if T is obviously a type (builtin, pointer, const...) or the next
       // token cannot continue an expression that `(T)` started.
-      bool obviousType = t->kind != NodeKind::NamedType || isTemplateTypeName(t);
+      bool obviousType = t->kind != NodeKind::NamedType || isTemplateTypeName(t) || isLocalTypeName(t);
       if (!obviousType && isC())
       {
         const QualifiedName& name = static_cast<NamedType*>(t)->name;
@@ -8345,7 +8603,7 @@ namespace
               error("a name next to a string literal (only string literals concatenate)");
             advance();
           }
-          return userLiteral(l, start);
+          return standardLiteral(l, start);
         }
         case TokenKind::Keyword:
           switch (Kw(tok().id))
@@ -8860,6 +9118,12 @@ namespace
         return l;
       }
       uint32_t bodyAt = pos;
+      LocalNamesMark lambdaNames{localNames, localNames.size()};
+      declareLocals(l->templateParams);
+      declareLocals(l->params);
+      for (const LambdaCapture& c : l->captures)
+        if (c.init)
+          declareLocal(c.symbol, false);
       l->body = parseBlock();
       noteRole(bodyAt, FormatLambdaBody);
       return l;
@@ -8905,6 +9169,12 @@ namespace
           advance();
           CallExpr* c = node<CallExpr>(start);
           c->callee = e;
+          Expr* called = e; // `(o.*p)(args)`: the access of a member function that C++ allows (BinaryExpr::called)
+          while (called && called->kind == NodeKind::ParenExpr)
+            called = static_cast<ParenExpr*>(called)->inner;
+          if (called && called->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(called)->isKeyword &&
+              (P(static_cast<BinaryExpr*>(called)->op) == P::DotStar || P(static_cast<BinaryExpr*>(called)->op) == P::ArrowStar))
+            static_cast<BinaryExpr*>(called)->called = true;
           size_t mark = scratch.size();
           parseExpressionList(P::RParen);
           c->args = makeSpan<Expr*>(mark);
@@ -9060,6 +9330,12 @@ namespace
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
     uint64_t tag = 0;
     std::vector<uint32_t> templateTypeNames; // type parameters of the templates being parsed: known type names
+    // kpp's own sources: the names the blocks being parsed declare, in order, each a type (a local `using`, typedef, class
+    // or enumeration, a type parameter of a lambda or a for constexpr) or not (a variable, a structured binding, a
+    // lambda's parameter or init-capture, a handler's parameter, a for constexpr's value): `(SizeType)-1` casts where
+    // SizeType is a local type, and `(count) - 1` subtracts where count is a local variable, whatever the program's names
+    // are (localNameKind). A block, a statement and (in kpp) a case label drop the names declared in them.
+    std::vector<std::pair<uint32_t, bool>> localNames;
     // The value variables of the for constexpr loops being parsed (`for constexpr (auto a :
     // alternatives(U))`): `a.type` names a type (design.md 8.5).
     std::vector<uint32_t> descriptorNames;

@@ -121,6 +121,14 @@ auto codegen::Emitter::callConversion(FunctionDecl* op, const Ty* objectTy, cons
   return keepReference ? result : callRvalue(result, at); // (keepReference: a reference's address, for a reference to bind)
 }
 
+auto codegen::Emitter::scalarZero(const Ty* t, Node* at) -> Value
+{
+  // (Until 2026-12-01 a pointer to a data member's was 0, one to the first member, silently: `Data()`, `T{}` of one.)
+  if (types.unqualified(t)->kind == TyKind::MemberPointer)
+    return convert(Value{"null", types.nullptrType()}, t, at);
+  return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+}
+
 auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
 {
   if (!currentFile || currentFile->isImported)
@@ -219,6 +227,18 @@ static std::optional<std::string> convertedIntegerLiteral(const std::string& tex
   if (toBits < 64)
     bits = signExtended(bits & ((uint64_t(1) << toBits) - 1), toBits);
   return std::to_string(int64_t(bits));
+}
+
+// MMX's __m64, one int64 (GlobalScope's built-in names), and a scalar: a 64-bit integer converts to it and from it, its
+// bits, and nothing else does, as clang's casts between a vector and a scalar ("C-style cast from scalar 'int' to vector
+// '__m64' of different size", "from 'double' to '__m64' is not allowed"): a splat would be the value widened.
+auto codegen::Emitter::oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at) -> void
+{
+  const Ty* s = types.unqualified(scalar);
+  const Ty* integer = s->kind == TyKind::Enum ? enumUnderlying(s) : s;
+  if (integer->kind != TyKind::Int || sizeOf(s, at) != sizeOf(vector, at))
+    fail(at, "no conversion between " + types.toString(vector, &symbols) + " and " + types.toString(scalar, &symbols) +
+                 ": MMX's __m64 converts to and from a 64-bit integer only, its bits, as in C++ (clang)");
 }
 
 auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCast, ConversionContext context) -> Value
@@ -568,52 +588,43 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     fn += "  " + result() + " = ptrtoint ptr " + (fk == TyKind::Nullptr ? std::string("null") : v.text) + " to " + toT + "\n";
     return {r, to};
   }
-  // SSE vector to scalar: extract lane 0.
-  // __m128 -> float, __m128d -> double, __m128i -> int32/int64.
-  if (fk == TyKind::Vector && (tk == TyKind::Float || tk == TyKind::Int || tk == TyKind::Char))
-  {
-    // If element types differ, bitcast the vector first.
-    const Ty* elemTy = from->inner;
-    if (elemTy && elemTy->kind != tk)
-    {
-      // e.g. <4 x i32> -> double: bitcast <4 x i32> to <2 x double> then extract.
-      // or <4 x float> -> int32: bitcast <4 x float> to <4 x i32> then extract.
-      uint32_t totalBits = from->count * (elemTy->bits ? elemTy->bits : 32);
-      uint32_t newCount = totalBits / to->bits;
-      const Ty* newVec = types.vectorType(to, newCount);
-      std::string t1 = newTemp();
-      fn += "  " + t1 + " = bitcast " + fromT + " " + v.text + " to " + llType(newVec, at) + "\n";
-      fn += "  " + result() + " = extractelement " + llType(newVec, at) + " " + t1 + ", i32 0\n";
-    }
-    else
-    {
-      fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
-    }
-    return {r, to};
-  }
-  // Scalar to SSE vector: splat (broadcast to all lanes).
-  if (tk == TyKind::Vector && (fk == TyKind::Float || fk == TyKind::Int || fk == TyKind::Char || fk == TyKind::Bool))
-  {
-    const Ty* elemTy = to->inner;
-    // Convert the scalar to the element type first if needed.
-    Value scalar = (from != elemTy && types.unqualified(from) != types.unqualified(elemTy))
-                    ? convert(v, elemTy, at) : v;
-    std::string t1 = newTemp(), t2 = newTemp();
-    fn += "  " + t1 + " = insertelement " + toT + " undef, " + llType(elemTy, at) + " " + scalar.text + ", i32 0\n";
-    // Shuffle to splat lane 0 to all lanes.
-    std::string mask = "<";
-    for (uint32_t i = 0; i < to->count; ++i)
-      mask += (i ? ", " : "") + std::string("i32 0");
-    mask += ">";
-    fn += "  " + t2 + " = shufflevector " + toT + " " + t1 + ", " + toT + " undef, <" + std::to_string(to->count) + " x i32> " + mask + "\n";
-    return {t2, to};
-  }
-  // Vector to vector bitcast (same total size, different element types).
+  // An SSE vector converts to a vector of its size, by its bits (clang's lax vector conversion, and its cast), to none of
+  // another size, and to or from no scalar, implicitly or by a cast, as clang has it ("cannot initialize a variable of type
+  // 'float' with an lvalue of type '__m128'", "C-style cast from '__m128' to 'float' is not allowed"): a scalar given to every
+  // lane is an operator's (vectorArithmetic) or a conditional's, and MMX's __m64 and a 64-bit integer convert by their bits
+  // (oneLaneVectorScalar). Until 2026-11-30 a vector converted to its lowest lane and a scalar to every lane, implicitly
+  // too, so `c ? 2.0f : v` (typed float) gave v's lowest lane in every lane (interop/sse_vector_and_a_scalar_converted_is_error).
   if (fk == TyKind::Vector && tk == TyKind::Vector)
   {
+    if (sizeOf(from, at) != sizeOf(to, at))
+      fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) +
+                   ", a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, "
+                   "_mm256_castps256_ps128 ...)");
     fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
     return {r, to};
   }
+  if (fk == TyKind::Vector && from->count == 1)
+  {
+    oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane
+    fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
+    return {r, to};
+  }
+  if (tk == TyKind::Vector && to->count == 1)
+  {
+    oneLaneVectorScalar(from, to, at); // MMX's __m64 of a 64-bit integer, its bits
+    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    return {r, to};
+  }
+  auto number = [](TyKind k) { return k == TyKind::Float || k == TyKind::Int || k == TyKind::Char; };
+  if (fk == TyKind::Vector)
+    fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + ", nor by a cast (clang refuses both)" +
+                 (tk == TyKind::Bool ? ": an intrinsic tests its lanes (_mm_movemask_ps, _mm_testz_si128 ...)"
+                  : number(tk)       ? ": an intrinsic gives its lowest lane (_mm_cvtss_f32, _mm_cvtsd_f64, _mm_cvtsi128_si32 ...)"
+                                     : ""));
+  if (tk == TyKind::Vector)
+    fail(at, "a value of type " + types.toString(from, &symbols) + " does not convert to a vector (" + types.toString(to, &symbols) + "), nor by a cast (clang refuses both)" +
+                 (number(fk) || fk == TyKind::Bool ? ": _mm_set1_ps and the like give every lane a value, a brace list (`" + types.toString(to, &symbols) + "{x}`) the lowest lane"
+                                                   : ""));
   unsupported(at, "a conversion from " + types.toString(from, &symbols) + " to " + types.toString(to, &symbols));
 }
 
@@ -635,6 +646,46 @@ auto codegen::Emitter::explicitConvert(Value v, const Ty* to, Node* at) -> Value
     }
   }
   return convert(v, to, at, true);
+}
+
+auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> ReferenceCast
+{
+  if (!to || !to->isReference() || !operand || !operand->ty)
+    return ReferenceCast::Same;
+  const Ty* target = types.stripRef(to);
+  const Ty* t = withCurrentArgs(types.unqualified(target));
+  const Ty* u = withCurrentArgs(types.unqualified(types.stripRef(operand->ty)));
+  if (!t || !u || t == u || !t->isKnown() || !u->isKnown() || types.isDependent(t) || types.isDependent(u) ||
+      t->kind == TyKind::Function || u->kind == TyKind::Function)
+    return ReferenceCast::Same;
+  // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
+  // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
+  bool bindsNoTemporary = to->kind == TyKind::LRef && !target->isConst;
+  if (isClass(u))
+  {
+    if (isClass(t))
+    {
+      if (classKey(t) == classKey(u))
+        return ReferenceCast::Same;
+      std::vector<std::pair<std::string, uint32_t>> path;
+      if (basePath(u, t, path, at) || basePath(t, u, path, at))
+        return ReferenceCast::Converts; // a base's part, or the derived object around a base's: the address moves
+    }
+    // `operator TrainStop&()` (a reference to non-const T must be one of it, [dcl.init.ref] 5.1.2), `operator u32()`
+    if (FunctionDecl* op = conversionOperator(operand->ty, target, at, nullptr, true))
+    {
+      const Ty* ft = declType(op);
+      const Ty* result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
+      if (!bindsNoTemporary || (result && result->kind == TyKind::LRef))
+        return ReferenceCast::Converts;
+    }
+    return ReferenceCast::Reinterprets;
+  }
+  if (isClass(t)) // (a constructor of T from x makes the temporary of a reference to const: as before)
+    return bindsNoTemporary || u->kind == TyKind::Array ? ReferenceCast::Reinterprets : ReferenceCast::Same;
+  if (u->kind == TyKind::Array && t->kind != TyKind::Pointer)
+    return ReferenceCast::Reinterprets; // `(u32&)bytes`: no value of an array converts to a number
+  return bindsNoTemporary ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
 }
 
 auto codegen::Emitter::keepNull(const std::string& original, const std::string& adjusted) -> std::string
@@ -966,7 +1017,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     if (declaredNames.claim(name))
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
-      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : "zeroinitializer") + ", comdat\n";
+      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
     }
     return name;
   }
@@ -1096,7 +1147,42 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         d = findFieldByName(baseTy, m->member.last().symbol, e);
       if (!d || d->kind != NodeKind::VariableDecl)
       {
-        std::string name = m->member.empty() ? std::string() : std::string(symbols.name(m->member.last().symbol));
+        // (an operator's part has no symbol: `this.Base::operator[](0)` crashed here naming it, 2026-12-01)
+        std::string name;
+        if (const NamePart* part = m->member.empty() ? nullptr : &m->member.last())
+          name = part->special == 2 && part->opToken < uint32_t(P::Count) ? operatorName(P(part->opToken)) : sym(part->symbol);
+        if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl && (m->resolved->flags & DF_Static))
+        {
+          // `object.f` of a static member function, not called (Unreal's `Invoke(Accessors.AsType, Field)`): the function, an
+          // lvalue ([expr.ref] 6.3.1) as `Class::f` is, its object evaluated above for what it does; of a class template's
+          // instance or a base's, that instance's, as a call through the object takes it (Operators.cpp).
+          auto* f = static_cast<FunctionDecl*>(m->resolved);
+          if (!f->templateParams.empty())
+            unsupported(e, "a static member function template named through an object without a call (" + name + ")");
+          const Ty* objectTy = canonicalClass(baseTy, e);
+          Decl* owner = global.owningClass(f);
+          // (Of several of the name, the walk gave the first: one the target type does not choose, so none is taken.)
+          if (ClassDecl* def = owner && !f->name.empty() ? classDef(owner, e) : nullptr)
+          {
+            int named = 0;
+            for (Decl* member : def->members)
+              if (member->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(member)->name.empty() &&
+                  static_cast<FunctionDecl*>(member)->name.last().symbol == f->name.last().symbol)
+                ++named;
+            if (named > 1)
+              unsupported(e, "an overloaded static member function named through an object without a call (" + name + ")");
+          }
+          if (owner && classDef(owner, e) != static_cast<ClassDecl*>(objectTy->decl))
+          {
+            const Ty* qualifier = memberQualifier(m, e);
+            if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, e) : nullptr)
+              objectTy = base;
+            else if (const Ty* base = baseInstantiation(objectTy, owner, e))
+              objectTy = base;
+          }
+          refuseCAddress(f, e);
+          return useFunction(f, calleeArgs(f, objectTy, nullptr, e), objectTy, e);
+        }
         if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
           fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is a member function, not a value: call it", !followsUndeclared(baseTy));
         fail(e, "'" + name + "' of " + types.toString(baseTy, &symbols) + " is no data member", !followsUndeclared(baseTy) && !holdsCheckerError(e, 1));
@@ -1179,10 +1265,13 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     case NodeKind::HeldExpr: return heldAddress(static_cast<HeldExpr*>(e)->holder, e);
     case NodeKind::CastExpr:
     {
-      // `(T&&)value` in forward, `(Base&)derived`: a cast to a reference names the operand
-      // itself; a copy in a temporary would be a dangling reference once returned.
+      // `(T&&)value` in forward, `(u32&)f`: a cast to a reference names the operand itself (or its bytes as a T); a copy in a
+      // temporary would be a dangling reference once returned. A base's or a derived object's part, a conversion operator's
+      // result and a value converted for a reference to const are the cast's value (below), as static_cast's are: the
+      // operand's own address was a B& to the first base of a D (`&(B&)d` read D's A, `(D&)b` a D at B's address) and the
+      // float's bits for `(const u32&)f` (1065353216 for C++'s 1), until 2026-11-30.
       auto* c = static_cast<CastExpr*>(e);
-      if (e->ty && e->ty->isReference())
+      if (e->ty && e->ty->isReference() && referenceCast(e->ty, c->operand, e) != ReferenceCast::Converts)
         return lvalue(c->operand);
       break;
     }
@@ -1673,20 +1762,55 @@ auto codegen::Emitter::enclosingInstantiationIn(const Ty* cls, Decl* owner, Node
   return nullptr;
 }
 
-auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c) -> std::optional<QualifiedName>
+auto codegen::Emitter::inheritsAnyConstructors(ClassDecl* c) -> bool
 {
   for (Decl* m : c->members)
+    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
+      return true;
+  return false;
+}
+
+auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit) -> std::optional<QualifiedName>
+{
+  std::vector<UsingNameDecl*> inheriting;
+  for (Decl* m : c->members)
+    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
+      inheriting.push_back(static_cast<UsingNameDecl*>(m));
+  if (inheriting.empty())
+    return std::nullopt;
+  // The constructor overload resolution chooses among the class's own and the inherited ones (chooseConstructor) and the
+  // using-declaration that brings it: that base is built from the arguments, its own choice the same constructor, or the one
+  // it inherits in turn. Until 2026-11-30 the first `using X::X;`'s base, whatever was chosen (`D d("x")` of `struct D : A,
+  // B { using A::A; using B::B; }` ran A(bool) through the pointer's conversion), and through an alias (`using
+  // BaseType::TFutureBase;`) none: the class was built as an aggregate, `D(5)` putting 5 into its first base.
+  std::vector<bool> nulls;
+  bool anyNull = false, pack = false;
+  for (Expr* a : args)
   {
-    if (m->kind != NodeKind::UsingNameDecl)
-      continue;
-    const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
-    if (q.parts.size() < 2 || q.parts[q.parts.size() - 1].symbol != q.parts[q.parts.size() - 2].symbol)
-      continue;
-    QualifiedName base = q;
-    base.parts.count -= 1;
-    return base;
+    pack = pack || (a && isPackExpansion(a));
+    nulls.push_back(a && !pack && nullPointerConstant(a));
+    anyNull = anyNull || nulls.back();
   }
-  return std::nullopt;
+  const Ty* cls = canonicalClass(t, at);
+  const Ty* declaring = nullptr;
+  FunctionDecl* chosen = global.chooseConstructor(cls, argTypesOf(args), anyNull && !pack ? &nulls : nullptr, &declaring, copyInit);
+  UsingNameDecl* through = chosen && declaring ? global.inheritingDeclaration(cls, declaring) : nullptr;
+  if (!through && inheriting.size() > 1)
+    unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from one of several bases, none chosen for these arguments");
+  if (!through)
+    through = inheriting[0]; // (no inherited one chosen: the one base's construction from the arguments says why)
+  // Its access, where it is called: named in the class it builds, a protected one callable in that class's friends (TPromise
+  // calling TFuture's, which TFuture inherits from TFutureBase's protected one by a private using-declaration); the base's
+  // construction below is checked as the class's own part.
+  if (chosen && declaring)
+    if (std::string denied = global.checkConstructorAccess(chosen, implicitConstructionOf ? implicitConstructionOf : typingContext(),
+                                                           implicitConstructionOf ? implicitConstructionOf : at,
+                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy, cls);
+        !denied.empty())
+      error(at, denied);
+  QualifiedName base = through->name;
+  base.parts.count -= 1;
+  return base;
 }
 
 auto codegen::Emitter::threadLocalAddress(const std::string& global) -> std::string

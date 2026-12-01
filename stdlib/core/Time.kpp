@@ -162,7 +162,10 @@ public:
   Duration<double, Period> operator/(F divisor) const { return Duration<double, Period>((double)this.ticks / divisor); }
   template<typename N> requires (isIntegral<N>)
   Duration<Rep, Period> operator%(N divisor) const { return Duration<Rep, Period>(this.ticks % divisor); }
-  // Comparisons with a duration of any type, in their common duration.
+  // Comparisons with a duration of any type, in their common duration: its counts' (C++20's, which orders by <=>: a
+  // NaN count is unordered, and only != is true of it).
+  template<typename Rep2, typename Period2>
+  strong_ordering operator<=>(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other); }
   template<typename Rep2, typename Period2>
   bool operator==(const Duration<Rep2, Period2>& other) const { return compareDurations(this, other) == 0; }
   template<typename Rep2, typename Period2>
@@ -296,13 +299,12 @@ auto inCommonDuration(const Duration<R1, P1>& a, const Duration<R2, P2>& b)
     return Duration<decltype(a.count() + b.count()), Ratio<gcd(P1::num, P2::num), P1::den / gcd(P1::den, P2::den) * P2::den>>(a);
 }
 
-// The ticks of a and b in their common duration, compared.
+// The ticks of a and b in their common duration, compared: unordered when either is a NaN (until 2026-12-01 equal, so
+// `==`, `<=` and `>=` were true of a NaN duration).
 template<typename R1, typename P1, typename R2, typename P2>
-i32 compareDurations(const Duration<R1, P1>& a, const Duration<R2, P2>& b)
+strong_ordering compareDurations(const Duration<R1, P1>& a, const Duration<R2, P2>& b)
 {
-  auto x = inCommonDuration(a, b);
-  auto y = inCommonDuration(b, a);
-  return x.count() < y.count() ? -1 : y.count() < x.count() ? 1 : 0;
+  return inCommonDuration(a, b).count() <=> inCommonDuration(b, a).count();
 }
 
 // --- TimePoint and the clocks ---
@@ -360,6 +362,8 @@ public:
   template<typename Dur2>
   auto operator-(const TimePoint<Clock, Dur2>& other) const { return this.sinceEpoch - other.sinceEpoch; }
   // Comparisons with a time point of the clock in any duration.
+  template<typename Dur2>
+  strong_ordering operator<=>(const TimePoint<Clock, Dur2>& other) const { return this.sinceEpoch <=> other.sinceEpoch; }
   template<typename Dur2>
   bool operator==(const TimePoint<Clock, Dur2>& other) const { return this.sinceEpoch == other.sinceEpoch; }
   template<typename Dur2>

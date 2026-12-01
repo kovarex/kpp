@@ -1,0 +1,32 @@
+// spec: `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a function template's instance, a class template's member template's too, is the size of the type that instance gives it, as `sizeof n` is: one instance's 8, another's 2. Code generation said "codegen does not support this sizeof yet": the parenthesized name is read as a type, and the local's type is each instance's own
+// found converting Unreal Engine's Core (TArray::Append's `sizeof(InCount)` of `auto InCount = GetNum(Source)`)
+template<typename T>
+T twice(T v) { return T(v + v); }
+
+template<typename T>
+usize sizeOfDeduced(T v)
+{
+  auto n = twice(v);
+  const auto& r = n;
+  return sizeof(n) * 10 + sizeof(r);
+}
+
+template<typename SizeType>
+struct Counter
+{
+  template<typename R>
+  usize add(const R& range)
+  {
+    auto count = range.size();
+    auto wide = i64(count);
+    return sizeof(count) * 100 + sizeof(wide) * 10 + sizeof(SizeType);
+  }
+};
+
+i32 main()
+{
+  Counter<i16> c;
+  std::Vector<i32> v;
+  std::println(sizeOfDeduced(i64(3)), " ", sizeOfDeduced(i16(3)), " ", sizeOfDeduced('a'), " ", c.add(v));
+  return 0;
+}

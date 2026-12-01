@@ -1,6 +1,45 @@
 // FileConverterPreprocessorLines.inl: FileConverter's members: preprocessor lines: #define to kpp, #if marks.
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
+    // An object-like #define's body as its uses get it: without comments, continuations and runs of spaces.
+    std::string objectMacroBody(const std::string& line) const
+    {
+      size_t p = line.find("define") + 6;
+      while (p < line.size() && isspace((unsigned char)line[p]))
+        ++p;
+      while (p < line.size() && isIdentChar(line[p]))
+        ++p;
+      std::string text = continuationsAsSpaces(line.substr(p)), body;
+      for (size_t i = 0; i < text.size();)
+        if (text.compare(i, 2, "//") == 0)
+          break;
+        else if (text.compare(i, 2, "/*") == 0)
+        {
+          size_t e = text.find("*/", i + 2);
+          body += ' ';
+          i = e == std::string::npos ? text.size() : e + 2;
+        }
+        else if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+        {
+          body += text.substr(i, raw - i);
+          i = raw;
+        }
+        else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t e = i + 1;
+          while (e < text.size() && text[e] != text[i])
+            e += text[e] == '\\' ? 2 : 1;
+          e = std::min(e + 1, text.size());
+          body += text.substr(i, e - i);
+          i = e;
+        }
+        else
+          body += text[i++];
+      body = collapsedSpaces(body);
+      size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
+      return a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+    }
+
     std::string macroToKpp(const std::string& line, uint32_t offset)
     {
       std::string out = macroToKppText(line, offset);
@@ -296,7 +335,7 @@
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());
-      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name))
+      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name))
       {
         counts.add("macro known");
         return ""; // its uses are rewritten
@@ -398,10 +437,10 @@
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name))))
         body = objectMacros.at(name);
       if (!functionLike && (isSplicedMacroBody(body) || (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
-                            (functionMacroNames && callsFunction(body, *functionMacroNames))))
+                            (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words,
-        // another name.
+        // another name, a member or an element read (cppWrittenOutObject).
         counts.add("spliced macros");
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
         // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
@@ -843,12 +882,12 @@
           auto cxx = cxxToC.find(base);
           if (cxx != cxxToC.end())
             base = cxx->second;
-          // C libraries the game uses, by their include path prefix.
+          // C libraries the game uses, by their include path prefix, and OpenTTD's liblzma (lzma.h).
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
           // game compiles in its own .cpp files.)
           static const char* cLibraries[] = {"SDL3/", "SDL2/", "SDL", "zlib", "zconf", "curl/", "png", "jpeg", "zstd", "opus", "ogg",
                                              "vorbis", "minizip", "stb_image", "fontstash", "imgui/stb_rect_pack", "jc_voronoi/", "sdf/", "glad/",
-                                             "CL/"};
+                                             "CL/", "lzma"};
           bool cLibrary = false;
           for (const char* prefix : cLibraries)
             if (header.rfind(prefix, 0) == 0)
@@ -918,6 +957,8 @@
                 range->second.second = offset;
               else if (range == ownMacroRanges.end())
                 ownMacroRanges[name] = {0, offset}; // an included header's, until here (zstd_common.c's `#undef ZSTD_isError`)
+              if (auto own = ownMacroDefinitions.find(name); own != ownMacroDefinitions.end() && own->second.back().to == UINT32_MAX)
+                own->second.back().to = offset;
             }
           }
           counts.add("#" + word + " removed");
@@ -928,7 +969,19 @@
             size_t n = rest.find_first_not_of(" \t");
             size_t e = n == std::string::npos ? n : rest.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", n);
             if (n != std::string::npos)
-              ownMacroRanges[rest.substr(n, e == std::string::npos ? std::string::npos : e - n)] = {offset, UINT32_MAX};
+            {
+              std::string name = rest.substr(n, e == std::string::npos ? std::string::npos : e - n);
+              ownMacroRanges[name] = {offset, UINT32_MAX};
+              std::vector<OwnMacroDefinition>& own = ownMacroDefinitions[name];
+              if (!own.empty() && own.back().to == UINT32_MAX)
+                own.back().to = offset; // (a redefinition without #undef replaces the earlier one)
+              OwnMacroDefinition definition;
+              definition.from = offset;
+              definition.functionLike = e != std::string::npos && rest[e] == '(';
+              if (!definition.functionLike)
+                definition.body = objectMacroBody(line);
+              own.push_back(std::move(definition));
+            }
           }
           std::string replacement = macroToKpp(line, offset);
           if (!replacement.empty())

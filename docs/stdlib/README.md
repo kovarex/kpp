@@ -26,7 +26,7 @@ Files:
 - [Deque, Queue, Stack](deque.md), [List, ForwardList](list.md), [PriorityQueue](priorityqueue.md)
 - [Algorithms](algorithms.md): sorting and searching ranges.
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)
-- [Optional](optional.md), [Function](function.md)
+- [Optional](optional.md), [Function](function.md), [Any](any.md): one value of any copyable type (std::any)
 - [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, TupleSize, IndexSequence, Pair's piecewise
   constructor (std::tuple and its helpers).
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables

@@ -1,0 +1,55 @@
+// spec: a class or enumeration defined by a qualified name whose scope nothing declares (`template<> struct fmt::formatter<Label>` with no fmt, `struct Missing::Inner`, `struct Shapes::Hidden::Leaf` in a namespace Shapes without Hidden) is an error naming the first part of the qualifier that names no scope; one in a declared namespace is that namespace's, as written in it (Shapes::Circle). Until 2026-12-01 such a definition was attached nowhere and reported nowhere: a partial specialization's or a C enumeration's went silently, and a member function's body stopped code generation ("fatal: unknown exception"): language/specialization_of_an_undeclared_template_is_error
+// found in OpenTTD (2026-12-01): its core/format.hpp's `struct fmt::formatter<T, Char>` specializations, converted, with {fmt} not in the program
+// error: qualified_definition_in_an_undeclared_scope_is_error.kpp:21: error: 'fmt' is not declared (a definition of fmt::formatter names it as its scope)
+// error: qualified_definition_in_an_undeclared_scope_is_error.kpp:26: error: 'fmt' is not declared (a definition of fmt::formatter names it as its scope)
+// error: qualified_definition_in_an_undeclared_scope_is_error.kpp:30: error: 'Missing' is not declared (a definition of Missing::Inner names it as its scope)
+// error: qualified_definition_in_an_undeclared_scope_is_error.kpp:37: error: 'Shapes::Hidden' is not declared (a definition of Shapes::Hidden::Leaf names it as its scope)
+// error: qualified_definition_in_an_undeclared_scope_is_error.kpp:42: error: 'Gone' is not declared (a definition of Gone::Level names it as its scope)
+namespace Shapes
+{
+  struct Square
+  {
+    i32 side = 2;
+  };
+}
+
+struct Label
+{
+  i32 width = 3;
+};
+
+template<> struct fmt::formatter<Label>
+{
+  i32 format(const Label& label) const { return label.width; }
+};
+
+template<typename T> struct fmt::formatter<T*>
+{
+};
+
+struct Missing::Inner
+{
+  i32 value = 0;
+
+  i32 get() const { return this.value; }
+};
+
+struct Shapes::Hidden::Leaf
+{
+  i32 depth = 1;
+};
+
+enum Gone::Level { Low, High };
+
+struct Shapes::Circle
+{
+  i32 radius = 1;
+};
+
+i32 main()
+{
+  Shapes::Circle circle;
+  Shapes::Square square;
+  std::println(circle.radius + square.side);
+  return 0;
+}

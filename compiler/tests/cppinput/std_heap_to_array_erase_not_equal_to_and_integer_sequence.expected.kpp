@@ -1,0 +1,46 @@
+// cppinput: C++'s push_heap and pop_heap, to_array, C++20's erase of a value from a sequence, not_equal_to,
+// integer_sequence and make_integer_sequence are the library's pushHeap and popHeap, toArray, erase, NotEqualTo,
+// IntegerSequence and MakeIntegerSequence. As OpenTTD's sprite cache and script priority queue (a heap in a vector), its
+// NewGRF action 5 table and flat set test (`to_array<T>({...})`), its company colours (`erase(colours, c->colour)`), its
+// NewGRF action 2 (`adjacent_find(..., not_equal_to<>())`) and its command table (`MakeCommandsFromTraits` of a
+// make_integer_sequence of the commands' underlying type).
+
+template <typename T, T... i>
+constexpr T SumOf(std::IntegerSequence<T, i...>) noexcept { return (T(0) + ... + i); }
+
+i32 main()
+{
+	std::Vector<i32> heap;
+	for (i32 value : {4, 9, 1, 7}) {
+		heap.push_back(value);
+		std::pushHeap(heap.begin(), heap.end());
+	}
+	std::popHeap(heap.begin(), heap.end());
+	i32 largest = heap.back();
+	heap.pop_back();
+	std::Vector<i32> smallestFirst{5, 3, 8};
+	std::makeHeap(smallestFirst.begin(), smallestFirst.end(), std::Greater<>());
+	std::popHeap(smallestFirst.begin(), smallestFirst.end(), std::Greater<>());
+
+	static constexpr auto table = std::toArray<u16>({10, 20, 30});
+	const auto values = std::toArray<u8>({5, 10, 15});
+
+	std::Vector<i32> colours{1, 2, 1, 3};
+	usize erased = std::erase(colours, 1);
+
+	std::Vector<i32> same{7, 7, 7};
+	bool allSame = std::adjacentFind(same.begin(), same.end(), std::NotEqualTo<>()) == same.end();
+	bool differ = std::NotEqualTo<i32>()(1, 2);
+
+	constexpr u32 sum = SumOf(std::MakeIntegerSequence<u32, 5>{});
+	constexpr usize three = std::IntegerSequence<u8, 1, 2, 3>::size();
+
+	i32 failures = 0;
+	if (largest != 9 || heap.front() != 7) ++failures;
+	if (smallestFirst.back() != 3) ++failures;
+	if (table.size() != 3 || table[2] != 30 || values[1] != 10) ++failures;
+	if (erased != 2 || colours.size() != 2 || colours[0] != 2) ++failures;
+	if (!allSame || !differ) ++failures;
+	if (sum != 10 || three != 3) ++failures;
+	return failures;
+}

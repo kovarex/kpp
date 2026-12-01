@@ -692,6 +692,16 @@ namespace codegen
     return key;
   }
 
+  // What a module text reserves past the texts it is assembled from: room for what its debug information appends after
+  // the definitions (appendDebugTypes' types and globals, debugModuleTailFor's tail). Until 2026-11-30 they found none,
+  // and the whole text was copied to a block twice its size, every page of it touched again: each of the 32 pieces of
+  // the game's debug build. A quarter of the text with variables (the game's pieces take 1.8 to 11%, kpp-factorio
+  // e0392b17); a text that takes more grows as before.
+  inline size_t debugMetadataRoom(const Shared& sh, size_t size)
+  {
+    return (sh.debugInfo ? 4096 : 0) + (sh.fullDebugInfo ? size / 4 : 0);
+  }
+
   // --debug-info with variables: the types a module's definitions (out from `from` on) name by
   // placeholder (Emitter::debugType), with the types those name, and the classes homed here (their
   // definitions: homed, Shared::debugHomes; every other class its declaration), each once: appended
@@ -724,7 +734,10 @@ namespace codegen
         if (at + 1 < out.size() && (out[at + 1] == 'T' || out[at + 1] == 'G'))
           places.push_back(uint32_t(at));
     std::vector<uint32_t> globalPlaces; // (every `!G` before out's end now, in order)
-    for (size_t at = out.find("!G"); at != std::string::npos && at < from; at = out.find("!G", at + 2))
+    // (the text before the definitions searched, theirs being in places: until 2026-11-30 the search went on into them up
+    // to their first `!G`, through all of them in a module that has none)
+    std::string_view before(out.data(), std::min(out.size(), from + 1));
+    for (size_t at = before.find("!G"); at != std::string_view::npos && at < from; at = before.find("!G", at + 2))
       globalPlaces.push_back(uint32_t(at));
     for (uint32_t at : places)
       if (out[at + 1] == 'G')

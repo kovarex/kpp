@@ -1,6 +1,6 @@
 // kpp standard library: Tuple, one or more values of any types together (what std::tuple converts
-// to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, forwardAsTuple, and
-// IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
+// to), and what goes with it: get<I>, TupleSize, TupleElement, makeTuple, tie, ignore, forwardAsTuple,
+// and IndexSequence (std::index_sequence). Specified in docs/stdlib/tuple.md.
 
 // The number of elements of a tuple-like type E (std::tuple_size): specialized for one, it says that
 // `auto [a, b] = e` binds a and b to get<0>(e) and get<1>(e) rather than to e's data members
@@ -13,6 +13,15 @@ constexpr i32 tupleSize = TupleSize<E>::value;
 // The type of element I of a tuple-like type E (std::tuple_element).
 template<i32 I, typename E>
 struct TupleElement {};
+template<i32 I, typename E>
+using TupleElementType = typename TupleElement<I, E>::Type;
+
+// A const tuple-like type is one too (std::tuple_size<const T>, std::tuple_element<I, const T>): as many
+// elements, each const, as `tupleSize<decltype(table)>` asks of a `constexpr auto table = makeTuple(...)`.
+template<typename E> requires requires { TupleSize<E>::value; }
+struct TupleSize<const E> { static constexpr i32 value = TupleSize<E>::value; };
+template<i32 I, typename E> requires requires { typename TupleElement<I, E>::Type; }
+struct TupleElement<I, const E> { using Type = const typename TupleElement<I, E>::Type; };
 
 // One element of a Tuple, which is one of the Tuple's bases: I counts from the last element, so
 // that the leaves of a Tuple differ.
@@ -263,6 +272,16 @@ Tuple<Args&...> tie(Args&... args)
   return Tuple<Args&...>(args...);
 }
 
+// What std::ignore is: an object every value can be assigned to, keeping none of them, so that
+// `tie(cost, ignore, tile) = command()` assigns the first and third elements alone.
+struct Ignore
+{
+  template<typename T>
+  const Ignore& operator=(const T&) const noexcept { return this; }
+};
+
+const Ignore ignore;
+
 // A Tuple of references to the arguments as they were passed, lvalue or rvalue
 // (std::forward_as_tuple): the arguments of a piecewise construction.
 template<typename... Args>
@@ -367,3 +386,27 @@ template<i32 N>
 using MakeIndexSequence = typename IndexSequenceOf<N, IndexSequence<>>::Type;
 template<typename... T>
 using IndexSequenceFor = MakeIndexSequence<i32(sizeof...(T))>;
+
+// A sequence of constants of the integer type T as a type (std::integer_sequence): `IntegerSequence<u16, 0, 1, 2>`;
+// MakeIntegerSequence<T, N> is IntegerSequence<T, 0, ..., N - 1>. IndexSequence, of i32, is a class of its own.
+template<typename T, T... I>
+struct IntegerSequence
+{
+  using value_type = T;
+
+  static constexpr usize size() { return sizeof...(I); }
+};
+
+template<typename T, i64 N, typename S>
+struct IntegerSequenceOf {};
+
+template<typename T, i64 N, T... I>
+struct IntegerSequenceOf<T, N, IntegerSequence<T, I...>>
+{
+  using Type = typename IntegerSequenceOf<T, N - 1, IntegerSequence<T, T(N - 1), I...>>::Type;
+};
+
+template<typename T, T... I>
+struct IntegerSequenceOf<T, 0, IntegerSequence<T, I...>> { using Type = IntegerSequence<T, I...>; };
+template<typename T, T N>
+using MakeIntegerSequence = typename IntegerSequenceOf<T, i64(N), IntegerSequence<T>>::Type;

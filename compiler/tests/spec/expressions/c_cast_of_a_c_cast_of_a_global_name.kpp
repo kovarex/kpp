@@ -1,0 +1,30 @@
+// spec: a C-style cast to a type named by an alias or a class casts a C-style cast that follows it whose operand starts with `::` (`(Road::Type)(Number)::lookup(3)->value`), as it casts one whose operand starts with a name, a literal, `!` or `~`: a parenthesised name that `::` follows can only be a cast
+// factorio: none yet (OpenTTD's script_engine.cpp `return (ScriptRoad::RoadType)(uint)::RoadVehInfo(engine_id)->roadtype;` failed to parse: "expected ';' after return (at '::')")
+using Number = u32;
+
+class Road
+{
+public:
+  enum Type
+  {
+    ROAD = 0,
+    TRAM = 1,
+  };
+};
+
+struct Info
+{
+  Number value = 0;
+};
+
+Info infos[2] = { Info(4), Info(1) };
+
+Info* lookup(i32 i) { return &infos[i % 2]; }
+
+i32 main()
+{
+  Road::Type type = (Road::Type)(Number)::lookup(3)->value;
+  u64 wide = (u64)(Number)::lookup(2)->value;
+  std::println(i32(type), " ", wide);
+  return 0;
+}

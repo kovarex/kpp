@@ -46,10 +46,15 @@
 
     // Whether d declares a function through a function type's alias (`typedef void AesFunc(const uint8* Key);`
     // then `static AesFunc AesEncryptSW;`, which C++ reads as a function's declaration, not a variable's)
-    // that one of decls defines with a body.
+    // that one of decls defines with a body, or, for a declaration with external linkage, that any converted file
+    // defines (definedFunctions: OpenTTD's airport_cmd.h declares `CommandCallback CcBuildAirport;`, airport_gui.cpp
+    // defines it). C++ declares no variable of a function's name in the function's scope, so beside the function's
+    // definition in decls the declaration is the function's also through a type the converter does not see through
+    // (vehicle_gui.cpp's `static BaseVehicleListWindow::VehicleIndividualSortFunction VehicleNumberSorter;`: an alias of
+    // a class template's member alias, GUIList's SortFunction, which is a std::conditional_t of two function types).
     bool functionDeclaredByType(Decl* d, Span<Decl*> decls)
     {
-      if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef))
+      if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Typedef | DF_ExternC)))
         return false;
       auto* v = static_cast<VariableDecl*>(d);
       if (v->init || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX)
@@ -58,12 +63,17 @@
       for (int depth = 0; t && t->kind == NodeKind::NamedType && depth < 8; ++depth)
       {
         Decl* alias = static_cast<NamedType*>(t)->resolved;
-        t = !alias ? nullptr
-            : alias->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(alias)->type
-            : alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef) ? static_cast<VariableDecl*>(alias)->type
-            : nullptr;
+        if (!alias)
+          break; // (a type the converter does not see through)
+        if (alias->kind == NodeKind::UsingAliasDecl)
+          t = static_cast<UsingAliasDecl*>(alias)->type;
+        else if (alias->kind == NodeKind::VariableDecl && (alias->flags & DF_Typedef))
+          t = static_cast<VariableDecl*>(alias)->type;
+        else
+          return false; // a class, an enum, a template's parameter
       }
-      if (!t || t->kind != NodeKind::FunctionType)
+      bool functionType = t && t->kind == NodeKind::FunctionType;
+      if (!functionType && (!t || t->kind != NodeKind::NamedType))
         return false;
       for (Decl* other : decls)
         if (other->kind == NodeKind::FunctionDecl)
@@ -72,15 +82,25 @@
           if (f->body && f->name.parts.size() == 1 && f->name.last().symbol == v->name.last().symbol)
             return true;
         }
-      return false;
+      if (!functionType || (d->flags & DF_Static) || !definedFunctions)
+        return false;
+      for (Decl* p = d->parent; p; p = p->parent)
+        if (p->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(p)->name == UINT32_MAX)
+          return false; // (an anonymous namespace's: its file's own)
+      return definedFunctions->count(global.qualifiedName(d)) != 0;
     }
 
     void convertDecls(Span<Decl*> decls, bool namespaceScope, const std::string& prefix = "")
     {
       if (!in.c)
         for (Decl* d : decls)
+        {
+          size_t formatIndex = 0, least = 0;
           if (isFormatFunction(d))
             convertFormatFunction(static_cast<FunctionDecl*>(d));
+          else if (fmtFormatFunctionShape(d, symbols, formatIndex, least))
+            convertFmtFormatFunction(static_cast<FunctionDecl*>(d), formatIndex);
+        }
       size_t position = 0;
       for (Decl* d : decls)
       {
@@ -99,6 +119,22 @@
           counts.add("replaced by the override file");
           continue;
         }
+        if (kppNumberSelfAlias(d, symbols))
+        {
+          // `typedef uint8_t u8;` (Monocypher's): kpp's u8 is built in, and nothing may declare it (design.md 13)
+          removeDecl(d);
+          counts.add("aliases of a kpp number type by its own name removed (`typedef uint8_t u8;`)");
+          continue;
+        }
+        if (fmtFormatters && fmtFormatters->count(d))
+        {
+          // `struct fmt::formatter<T, Char> : fmt::formatter<typename T::BaseType> { ... };` (OpenTTD's core/format.hpp):
+          // the types it formats have its text as their appendTo (fmtTextMembers), an enumeration's field the rewrite's
+          // number (fmtKindOf)
+          removeDecl(d);
+          counts.add("{fmt} formatters of the program's types removed (each type's appendTo writes its text; an enumeration's field, its number)");
+          continue;
+        }
         if ((d->flags & DF_Friend) && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::FunctionDecl))
         {
           // kpp keeps friend (design.md "struct and class", kovarex 2026-11-01): a friend class or
@@ -111,14 +147,17 @@
         }
         if (d->kind == NodeKind::DeductionGuideDecl)
         {
-          removeDecl(d); // kpp deduces class arguments from constructors
-          counts.add("deduction guides removed");
+          // kpp deduces a class's arguments by its guides as C++ does (design.md, class template argument deduction): kept
+          // as written, its types renamed as any. (Until 2026-11-30 removed, so `Text t("hi")` beside
+          // `Text(const char*) -> Text<std::string>;` was a Text<const char*>, silently, and Unreal's
+          // `TStringView(CharRangeType&&) -> TStringView<TElementType_T<CharRangeType>>` deduced no view of a range.)
+          counts.add("deduction guides kept");
           continue;
         }
         if (namespaceScope && functionDeclaredByType(d, decls))
         {
           // `static AesFunc AesEncryptSW;` (a typedef of a function type): a function's forward declaration,
-          // defined further on (AES.cpp), which goes as one written with its parameters does
+          // defined further on (AES.cpp) or in another file, which goes as one written with its parameters does
           removeDecl(d);
           counts.add("forward declarations removed");
           continue;
@@ -126,10 +165,16 @@
         // C++: a source file's names of its own, a `static` at the global namespace's scope and what
         // an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in
         // a named namespace, where private is no kpp, nor in a header, which other files include).
+        // One that a header only this file includes names stays global, its `static` gone (headerSharedNames).
         if (!in.c && namespaceScope && !isHeader() && (d->flags & DF_Static) && prefix.empty() &&
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d, &decls, index);
+        {
+          if (headerSharedNames.count(cDeclName(d)))
+            writeShared(d);
+          else
+            writePrivate(d, &decls, index);
+        }
         // (and a function beside it of the same name that no other file names, which C++ overloads with it, privateOverloads)
         else if (!in.c && namespaceScope && !isHeader() && prefix.empty() && d->kind == NodeKind::FunctionDecl &&
                  static_cast<FunctionDecl*>(d)->body && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
@@ -142,7 +187,16 @@
             (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl ||
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d);
+        {
+          auto* alias = static_cast<UsingAliasDecl*>(d);
+          std::string name = d->kind != NodeKind::UsingAliasDecl ? cDeclName(d)
+                             : alias->name != UINT32_MAX     ? std::string(symbols.name(alias->name))
+                                                             : std::string();
+          if (!name.empty() && headerSharedNames.count(name))
+            writeShared(d);
+          else
+            writePrivate(d);
+        }
         if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && isHeader() &&
             !cGivenHeader)
         {
@@ -153,7 +207,7 @@
           // are its own, stb_truetype.h's fallback stbrp_init_target and stbrp_pack_rects beside
           // the game's stb_rect_pack.)
           uint32_t start = declStart(d);
-          uint32_t first = d->token;
+          uint32_t first = declFirstToken(d);
           while (first > 0 && toks[first - 1].offset >= start)
             --first;
           for (uint32_t k = first; k < toks.size(); ++k)
@@ -180,6 +234,27 @@
           counts.add("generic std::variant code removed");
           continue;
         }
+        if (fmtTextMembers && d->endToken > d->token && d->endToken <= toks.size())
+          if (auto line = fmtTextMembers->find(d); line != fmtTextMembers->end())
+          {
+            // {fmt}'s formatter of this function's class (convertToKpp's pass, fmtFormatterShape): its text, the value of
+            // this function's call written as kpp's text writes it, is the class's appendTo, on the line after it
+            uint32_t at = endOffset(d->endToken - 1);
+            while (at < text.size() && text[at] != '\n')
+              ++at;
+            uint32_t lineStart = declStart(d);
+            while (lineStart > 0 && text[lineStart - 1] != '\n')
+              --lineStart;
+            uint32_t indentEnd = lineStart;
+            while (indentEnd < text.size() && (text[indentEnd] == ' ' || text[indentEnd] == '\t'))
+              ++indentEnd;
+            std::string written = std::string(text.substr(lineStart, indentEnd - lineStart)) + line->second;
+            if (at < text.size())
+              insertBefore(at + 1, written + "\n");
+            else
+              insertBefore(at, "\n" + written);
+            counts.add("appendTo written from the program's {fmt} formatter of its class (`out << this->base()`)");
+          }
         dropAllocatorParameters(d);
         switch (d->kind)
         {
@@ -340,7 +415,7 @@
             if (f->name.parts.size() > 1 && f->endToken > f->token)
               if (const SuperAlias* other = superNamesOther(global.owningClass(f)))
               {
-                uint32_t first = f->token, start = declStart(f);
+                uint32_t first = declFirstToken(f), start = declStart(f);
                 while (first > 0 && toks[first - 1].offset >= start)
                   --first;
                 renameSuper(*other, first, f->endToken, {});
@@ -362,7 +437,7 @@
             // (a definition whose declaration says [[noreturn]], unless its body moves into that declaration)
             if (inlineBodies && inlineBodies->noreturn.count(f) && !inlineBodies->definitions.count(f))
             {
-              uint32_t first = f->token, start = declStart(f);
+              uint32_t first = declFirstToken(f), start = declStart(f);
               while (first > 0 && toks[first - 1].offset >= start)
                 --first;
               if (spelling(first) == "template")
@@ -388,7 +463,14 @@
             if (!isDefinition(f) && namespaceScope && !(f->flags & DF_ExternC))
             {
               Decl* def = global.definitionOf(f);
-              if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+              // A function template only declared, which explicit specializations define (`template<ENameCase S>
+              // FNameHash HashName(FNameStringView);` beside `template<> FNameHash HashName<ENameCase::IgnoreCase>(...)
+              // {...}`, Unreal's UnrealNames.cpp): the declaration is the template they specialize, kept (it went, and
+              // `HashName<Sensitivity>(InName)` was a call of no template).
+              bool specializedOnly = def && def != f && !f->templateParams.empty() && (def->flags & DF_Specialization) && def->templateParams.empty();
+              if (specializedOnly)
+                counts.add("function templates only specialized kept");
+              else if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
               {
                 removeDecl(d);
                 counts.add("forward declarations removed");
@@ -428,7 +510,10 @@
             if (f->body)
             {
               Decl* owner = global.owningClass(f);
+              bool aroundStatic = inStaticMemberBody; // (a local class's members in a static member function have their object)
+              inStaticMemberBody = owner && (f->flags & DF_Static);
               walkStmt(f->body, owner);
+              inStaticMemberBody = aroundStatic;
             }
             for (const FunctionDecl::CtorInit& init : f->ctorInits)
               for (Expr* a : init.args)
@@ -838,7 +923,8 @@
       auto it = variants->byDecl.find(d);
       if (it == variants->byDecl.end())
         return;
-      Type* type = member ? static_cast<VariableDecl*>(d)->type : static_cast<UsingAliasDecl*>(d)->type;
+      member = member && !(d->flags & DF_Typedef); // (a typedef is written over as an alias is)
+      Type* type = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d)->type : static_cast<UsingAliasDecl*>(d)->type;
       uint32_t variantStart = 0, variantClose = 0;
       auto args = variantArgumentTokens(toks, text, type->token, d->endToken, variantStart, variantClose);
       if (args.empty())
@@ -846,6 +932,7 @@
       VariantDeclaration v;
       v.info = &variants->all[it->second];
       v.member = member;
+      v.declares = !(member && v.info->shared); // (a shared member's union is an anonymous variant's)
       v.memberStart = declStart(d);
       if (member)
       {
@@ -866,7 +953,7 @@
       counts.add("std::variant to union enum");
     }
 
-    // A std::variant's construction `V(...)` as the typed union's from a tag (design.md 8.5,
+    // A std::variant's construction `V(...)` or `V{...}` as the typed union's from a tag (design.md 8.5,
     // `U(U::Tag, args...)`): `V(std::in_place_index<I>, args...)` names the I-th alternative,
     // `V(std::in_place_type<T>, args...)` T's; and the C++ converting constructions the union's
     // from-a-value does not make, where std::variant selects an alternative by conversion: a
@@ -880,7 +967,7 @@
       if (args.empty())
         return;
       uint32_t open = typeToken;
-      while (open < toks.size() && !toks[open].is(P::LParen))
+      while (open < toks.size() && !toks[open].is(P::LParen) && !toks[open].is(P::LBrace))
         ++open;
       if (open >= toks.size())
         return;
@@ -940,22 +1027,52 @@
         return;
       // In place of the call's `(`: an insert at the argument would be taken by the argument's own
       // rewrite starting there (`std::nullopt`).
-      replace(toks[open].offset, toks[open].length, "(" + info.qualified + "::" + chosen->name + ", ");
+      replace(toks[open].offset, toks[open].length, std::string(spelling(open)) + info.qualified + "::" + chosen->name + ", ");
       counts.add("std::variant converting constructions written U(U::Tag, value)");
     }
 
     // The variant an expression is declared as: a variable, parameter or member whose type is one of
     // the variant aliases (or a variant member itself), or a call of a function returning one.
-    const VariantInfo* variantOfType(Type* t)
+    // file: the one t is written in (its tokens are that file's), this one when none is given.
+    const VariantInfo* variantOfType(Type* t, const ParsedFile* file = nullptr)
     {
       while (t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::ConstType))
         t = t->kind == NodeKind::LRefType ? static_cast<LRefType*>(t)->referenced
           : t->kind == NodeKind::RRefType ? static_cast<RRefType*>(t)->referenced
                                           : static_cast<ConstType*>(t)->inner;
+      if (t && isStdVariant(t, symbols))
+      {
+        // An anonymous variant's union: where it is written (Variants::byToken), or for one in this file's function
+        // bodies, which have none of their own, by its alternatives as written (Variants::byKey).
+        if (!file)
+          file = in.parsed;
+        if (auto it = variants->byToken.find({file, t->token}); it != variants->byToken.end())
+          return &variants->all[it->second];
+        if (file != in.parsed)
+          return nullptr;
+        uint32_t variantStart = UINT32_MAX, variantClose = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(toks, text, t->token, uint32_t(toks.size()), variantStart, variantClose);
+        if (args.empty() || variantStart > t->token + 1) // (the type's own tokens: `std` or the `::` before it)
+          return nullptr;
+        auto it = variants->byKey.find(variantKey(variantAlternatives(args, toks, text)));
+        return it == variants->byKey.end() ? nullptr : &variants->all[it->second];
+      }
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved)
         return nullptr;
       auto it = variants->byDecl.find(static_cast<NamedType*>(t)->resolved);
       return it == variants->byDecl.end() ? nullptr : &variants->all[it->second];
+    }
+    // An anonymous variant's union where a use writes it: its name, or where a scope around it declares that name its
+    // qualified one (as an alias's union always is).
+    std::string unionNameAt(const VariantInfo& info, uint32_t offset) const
+    {
+      if (info.qualified != "::" + info.unionName)
+        return info.qualified;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && scopeNames)
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(info.unionName))
+            return info.qualified;
+      return info.unionName;
     }
     // An argument that is a variable of a GUID type (GUID, IID, CLSID, WIC's pixel format GUID), by
     // name: C++ passes it to a REFGUID-like parameter, a reference, which C's (and so the import's
@@ -974,7 +1091,13 @@
       if (symbol == UINT32_MAX)
         return false;
       std::string_view name = symbols.name(symbol);
-      return name == "GUID" || name == "IID" || name == "CLSID" || name == "WICPixelFormatGUID";
+      if (name != "GUID" && name != "IID" && name != "CLSID" && name != "WICPixelFormatGUID")
+        return false;
+      // (an IID_ or CLSID_ name is passed by address by its name, with the SDK's ids: one the program declares, its
+      // `&` written twice, `&&IID_IThing`)
+      const QualifiedName& spelled = static_cast<NameExpr*>(e)->name;
+      std::string_view variable = spelled.parts.size() && spelled.parts[spelled.parts.size() - 1].symbol != UINT32_MAX ? symbols.name(spelled.parts[spelled.parts.size() - 1].symbol) : "";
+      return variable.rfind("IID_", 0) != 0 && variable.rfind("CLSID_", 0) != 0;
     }
     // `output << this->tagsByTagNumber.size()`: a std container's size() is a size_t in C++ and an
     // int in kpp (docs/stdlib/common.md), which a serialiser's operator<< writes in 4 bytes instead
@@ -1046,12 +1169,14 @@
       Type* first = nullptr;
       Type* second = nullptr;
       bool iterator = false;
+      const ParsedFile* file = nullptr; // the file the types are written in: their tokens are its
     };
     std::map<Decl*, Expr*> rangeForRanges; // a range-for's variable: its range
     // A std container's element: a map's key and value pair, an array's or a sequence's T.
     SeenType elementOf(const SeenType& of)
     {
       SeenType element;
+      element.file = of.file;
       if (!of.type)
         return element;
       Type* t = of.type;
@@ -1092,6 +1217,7 @@
       if (!t || t->kind != NodeKind::AutoType)
       {
         seen.type = type;
+        seen.file = d->file;
         return seen;
       }
       if (auto it = rangeForRanges.find(d); it != rangeForRanges.end())
@@ -1130,6 +1256,7 @@
             }
           std::string_view name = symbols.name(member->member.parts[0].symbol);
           seen.type = name == "first" ? base.first : name == "second" ? base.second : nullptr;
+          seen.file = base.file;
           return seen;
         }
         case NodeKind::IndexExpr:
@@ -1138,7 +1265,10 @@
           SeenType base = typeOfExpr(index->base, depth + 1);
           SeenType element = elementOf(base);
           if (element.first) // a map's [] is its value
+          {
             seen.type = element.second;
+            seen.file = element.file;
+          }
           else
             seen = element;
           return seen;
@@ -1173,7 +1303,7 @@
             return seen;
           seen = elementOf(base);
           if (name == "at" && seen.first)
-            seen = SeenType{seen.second};
+            seen = SeenType{seen.second, nullptr, nullptr, false, seen.file};
           seen.iterator = iterator;
           return seen;
         }
@@ -1460,17 +1590,17 @@
         Decl* f = callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee)->resolved
                 : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved
                                                        : nullptr;
-        return f && f->kind == NodeKind::FunctionDecl ? variantOfType(static_cast<FunctionDecl*>(f)->returnType) : nullptr;
+        if (f && f->kind == NodeKind::FunctionDecl)
+          return variantOfType(static_cast<FunctionDecl*>(f)->returnType, f->file);
       }
-      if (!d)
-        return nullptr;
-      if (auto it = variants->byDecl.find(d); it != variants->byDecl.end())
-        return &variants->all[it->second]; // a member declared as std::variant<...>
-      if (d->kind == NodeKind::VariableDecl)
-        return variantOfType(static_cast<VariableDecl*>(d)->type);
-      if (d->kind == NodeKind::ParamDecl)
-        return variantOfType(static_cast<ParamDecl*>(d)->type);
-      return nullptr;
+      if (d)
+        if (auto it = variants->byDecl.find(d); it != variants->byDecl.end())
+          return &variants->all[it->second]; // a member declared as std::variant<...>
+      // A variable or parameter by its declared type; a range-for's `auto` one, an element (`table[i]`) or a std
+      // container's front() by its container's (OpenTTD's `for (const auto &cl : _default_climate_cargo[l])` of a
+      // `std::variant<CargoLabel, int>` array's row).
+      SeenType seen = typeOfExpr(e, 0);
+      return seen.type && !seen.first && !seen.iterator ? variantOfType(seen.type, seen.file) : nullptr;
     }
 
     // `std::get<T>(x)` and its relatives at token i (`std`): recorded with the call's arguments; run()
@@ -1544,8 +1674,10 @@
     // An alternative's type as the union enum lists it. Inside the union, its alternatives' names
     // come first, so a name in the type spelled like one of them (`Patrolling` next to the
     // alternative Patrolling, `EntityWithQualityID` in `Pair<EntityWithQualityID, ...>`) is written
-    // qualified: by the innermost scope at offset that declares it, or as global.
-    std::string qualifiedAlternativeType(const std::string& type, const VariantInfo& info, uint32_t offset) const
+    // qualified: by the innermost scope at offset that declares it, or as global. global: the union is
+    // declared in the global namespace (an anonymous variant's), so is every name a scope around offset
+    // declares (`IndustryTileSpec`'s own types, a namespace's).
+    std::string qualifiedAlternativeType(const std::string& type, const VariantInfo& info, uint32_t offset, bool global = false) const
     {
       std::string out;
       for (size_t i = 0; i < type.size();)
@@ -1566,19 +1698,129 @@
         bool collides = false;
         for (const VariantAlternative& a : info.alternatives)
           collides = collides || (!laterPart && a.name == id);
-        if (collides)
-        {
-          std::string scope;
+        std::string scope;
+        if (collides || (global && !laterPart))
           for (const ScopeRange& r : scopeRanges)
             if (r.begin <= offset && offset < r.end && scopeNames)
               if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(id))
                 scope = r.key;
+        if (collides || !scope.empty())
           out += "::" + scope;
-        }
         out += id;
         i = e;
       }
       return out;
+    }
+
+    // variantConstruction's `std::in_place_type<T>` and `std::in_place_index<I>` in a macro's expansion, where there are
+    // no expressions (OpenTTD's table/settings.h: `#define NSD(type, ...) SettingVariant { std::in_place_type<type##
+    // SettingDesc>, __VA_ARGS__ }`, its 427 uses): by the text, as the first argument of `V(...)` or `V{...}` where V is
+    // one converted variant's union as written (qualified or not) and T one of its alternatives' types as the
+    // variant's declaration spells it. Anything else stays as written, an error ("'std::in_place_type' is not declared").
+    std::string rewriteVariantText(const std::string& t)
+    {
+      if (!variants || variants->all.empty() || t.find("in_place_") == std::string::npos)
+        return t;
+      std::string out;
+      size_t from = 0;
+      for (size_t i = 0; i < t.size(); ++i)
+      {
+        if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
+        {
+          // (a literal is no code: past its end, a raw one's at its delimiter)
+          size_t end = t[i] == '"' ? rawStringEnd(t, i) : std::string::npos;
+          if (end == std::string::npos)
+          {
+            for (end = i + 1; end < t.size() && t[end] != t[i];)
+              end += t[end] == '\\' ? 2 : 1;
+            ++end;
+          }
+          i = std::min(end, t.size()) - 1;
+          continue;
+        }
+        bool index = t.compare(i, 15, "in_place_index<") == 0, type = t.compare(i, 14, "in_place_type<") == 0;
+        if (!index && !type)
+          continue;
+        size_t start = i >= 5 && t.compare(i - 5, 5, "std::") == 0 ? i - 5 : i;
+        if (start > 0 && (isIdentChar(t[start - 1]) || t[start - 1] == ':'))
+          continue;
+        // the template argument, to its `>`
+        size_t argument = i + (index ? 15 : 14), close = argument;
+        bool closed = false;
+        for (int depth = 0; close < t.size() && !closed; ++close)
+          if (t[close] == '<' || t[close] == '(')
+            ++depth;
+          else if (t[close] == '>' || t[close] == ')')
+            closed = depth-- == 0;
+          else if (t[close] == ';' || t[close] == '{' || t[close] == '}' || t[close] == '"')
+            break;
+        if (!closed || t[--close] != '>')
+          continue;
+        // the first argument of `V(...)` or `V{...}`
+        size_t after = t.find_first_not_of(" \t\r\n", close + 1);
+        size_t opener = start == 0 ? std::string::npos : t.find_last_not_of(" \t\r\n", start - 1);
+        if (after == std::string::npos || (t[after] != ',' && t[after] != ')' && t[after] != '}') || opener == std::string::npos ||
+            opener == 0 || (t[opener] != '(' && t[opener] != '{'))
+          continue;
+        size_t nameEnd = t.find_last_not_of(" \t\r\n", opener - 1), nameStart = nameEnd + 1;
+        if (nameEnd == std::string::npos)
+          continue;
+        while (nameStart > 0 && (isIdentChar(t[nameStart - 1]) || t[nameStart - 1] == ':'))
+          --nameStart;
+        std::string name = t.substr(nameStart, nameEnd + 1 - nameStart);
+        if (name.empty() || !isIdentChar(name.back()))
+          continue;
+        if (name.rfind("::", 0) != 0)
+          name = "::" + name;
+        // one union of that name (its qualified name ends in what is written)
+        const VariantInfo* info = nullptr;
+        int matches = 0;
+        for (const VariantInfo& v : variants->all)
+          if (v.qualified.ends_with(name) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
+          {
+            info = &v;
+            ++matches;
+          }
+        if (matches != 1)
+          continue;
+        std::string written = normalizedSpelling(t.substr(argument, close - argument));
+        const VariantAlternative* chosen = nullptr;
+        if (index)
+        {
+          if (!written.empty() && written.size() < 6 && written.find_first_not_of("0123456789") == std::string::npos)
+            if (size_t n = size_t(std::stoul(written)); n < info->alternatives.size())
+              chosen = &info->alternatives[n];
+        }
+        else
+        {
+          matches = 0;
+          for (const VariantAlternative& a : info->alternatives)
+            if (a.spelling == written)
+            {
+              chosen = &a;
+              ++matches;
+            }
+          if (matches != 1)
+            chosen = nullptr;
+        }
+        if (!chosen)
+          continue;
+        out += t.substr(from, start - from) + info->qualified + "::" + chosen->name;
+        from = close + 1;
+        i = close;
+        counts.add("std::variant constructions in an alternative written U(U::Tag, ...) in a macro's expansion");
+      }
+      return from == 0 ? t : out + t.substr(from);
+    }
+
+    // Whether a name is a converted std::variant's union, as written (`SettingVariant`, `V` of `ns::V`).
+    bool isVariantUnionName(std::string_view name) const
+    {
+      if (variants)
+        for (const VariantInfo& v : variants->all)
+          if (v.unionName == name)
+            return true;
+      return false;
     }
 
     // The alternative of a variant that a written type names (exactly, or by its last component).
@@ -1882,11 +2124,78 @@
       return lineEnd < text.size() && text[lineEnd] == '\n' ? lineEnd + 1 : offset;
     }
 
+    // Whether a macro's expansion is a declaration of its own, ending in its `;` or `}`: its body's, or that of the
+    // local macro its body ends calling, as used at useOffset. OpenTTD's airport.cpp has `#define AIRPORT(name, ...)
+    // AIRPORT_GENERIC(name, ...)`, AIRPORT_GENERIC's body `static const AirportFTAClass _airportfta_ ## name(...);`.
+    bool declarationMacro(const LocalMacro& m, uint32_t useOffset, int depth = 0) const
+    {
+      const std::string& body = m.body;
+      size_t end = body.size();
+      while (end > 0 && (isspace((unsigned char)body[end - 1]) || body[end - 1] == '\\'))
+        --end;
+      if (end > 0 && (body[end - 1] == ';' || body[end - 1] == '}'))
+        return true;
+      if (end == 0 || body[end - 1] != ')' || depth > 16)
+        return false;
+      // The `(` the last `)` closes, outside literals; then the name before it.
+      std::vector<size_t> open;
+      size_t call = std::string::npos;
+      for (size_t k = 0; k < end; ++k)
+        if (body[k] == '"' || body[k] == '\'')
+        {
+          for (char quote = body[k++]; k < end && body[k] != quote; ++k)
+            k += body[k] == '\\';
+        }
+        else if (body[k] == '(')
+          open.push_back(k);
+        else if (body[k] == ')' && !open.empty())
+        {
+          call = open.back();
+          open.pop_back();
+        }
+      if (call == std::string::npos || !open.empty())
+        return false;
+      size_t nameEnd = call;
+      while (nameEnd > 0 && isspace((unsigned char)body[nameEnd - 1]))
+        --nameEnd;
+      size_t nameStart = nameEnd;
+      while (nameStart > 0 && isIdentChar(body[nameStart - 1]))
+        --nameStart;
+      if (nameStart == nameEnd || (nameStart > 0 && body[nameStart - 1] == '#'))
+        return false;
+      const LocalMacro* inner = localMacroAt(body.substr(nameStart, nameEnd - nameStart), useOffset);
+      return inner && inner != &m && declarationMacro(*inner, useOffset, depth + 1);
+    }
+
+    // A declaration's first token: d->token, but not the uses of a macro before it whose expansion is a declaration of
+    // its own, which the parser reads as its specifiers (skipMacroSpecifier). OpenTTD's command headers have lines of
+    // `DEF_CMD_TRAIT(Commands::RenameDepot, CmdRenameDepot, {}, CommandType::OtherManagement)`, each `template <> struct
+    // CommandTraits<...> { ... };`, before a callback's forward declaration (depot_cmd.h's `void CcCloneVehicle(...);`),
+    // whose removal took 44 of the 146 along; newgrf_storage.cpp has a static after INSTANTIATE_POOL_METHODS(...).
+    uint32_t declFirstToken(Decl* d) const
+    {
+      uint32_t first = d->token;
+      while (first + 1 < d->endToken && first < toks.size())
+      {
+        auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
+                                    [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro, use->begin))
+          break;
+        uint32_t next = first;
+        while (next < d->endToken && toks[next].offset < use->end)
+          ++next;
+        if (next >= d->endToken)
+          break;
+        first = next;
+      }
+      return first;
+    }
+
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
     uint32_t declStart(Decl* d) const
     {
-      uint32_t start = toks[d->token].offset;
+      uint32_t start = toks[declFirstToken(d)].offset;
       while (start > 0 && text[start - 1] != '\n' && text[start - 1] != ';' && text[start - 1] != '{' && text[start - 1] != '}')
         --start;
       // A `template<...>` header or `[[attributes]]` alone on the lines above belong to it too

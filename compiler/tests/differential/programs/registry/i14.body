@@ -21,8 +21,8 @@ int main()
   int z = vz;
   printf("round %.9g %.17g %g %g %d\n", 0.1f, (double)0.1f, 1e-400 + z, (double)(1e39f + z), 1e-400 == 0.0);
   unsigned long long big = 0xFFFFFFFFFFFFFFFFull + z;
-  long long i64 = 0x7FFFFFFFFFFFFFFFLL + z;
-  printf("toDouble %.17g %.17g %.9g %.9g\n", (double)big, (double)i64, (double)(float)big, (double)(float)(16777217LL + z));
+  long long s64 = 0x7FFFFFFFFFFFFFFFLL + z;
+  printf("toDouble %.17g %.17g %.9g %.9g\n", (double)big, (double)s64, (double)(float)big, (double)(float)(16777217LL + z));
   double tie1 = 1.0 + 0x1p-24 + z, tie2 = 1.0 + 0x3p-24 + z;
   printf("ties %.9g %.9g %a %a\n", (double)(float)tie1, (double)(float)tie2, (double)(float)tie1, (double)(float)tie2);
   double huge = 1.5e19 + z;

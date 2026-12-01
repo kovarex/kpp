@@ -1,0 +1,5 @@
+// spec: a program's literal operator whose suffix does not start with '_' is an error, as C++ reserves such a suffix for the standard library
+// ([over.literal] 8: ill-formed), whose operator""s and operator""sv a literal with that suffix calls
+// error: operator""xy: a literal suffix that does not start with '_' is the standard library's
+int operator""xy(const char* text, usize length) { return text[0] == 'a' ? int(length) : 0; }
+int main() { return 0; }

@@ -1,0 +1,107 @@
+// spec: in a class template whose base its arguments choose among explicit and partial specializations (`class Base : public Handler<Mode>`), the base's members named through a qualifier (`this.Super::get()` with `using Super = Handler<Mode>;`, `this.Handler<Mode>::get()`) or a using-declaration (`using Super::get;`, `using Super::make;` called as `This::make()`, `using Super::value;`, `using Super::Scope;`) are those of the specialization the instance's arguments choose, in the class and from outside; clang's output for the same program
+// found: Unreal Engine's Core, whose TDelegateBase takes FReadAccessScope, GetReadAccessScope and their write twins from TDelegateAccessHandlerBase<ThreadSafetyMode>, explicitly specialized per mode, by using-declarations (with classes/using_declaration_of_a_base_member_type_in_a_template, 129 errors of its code generation in the cloud went, in its delegates and compact sets); looking at it, each of these names was the first explicit specialization's member for every instance, so a Base<ModeB> called Handler<ModeA>'s functions and read Handler<ModeA>'s offset of value, silently (11 for clang's 22)
+struct ModeA
+{
+};
+
+struct ModeB
+{
+};
+
+template <typename Mode>
+class Handler
+{
+public:
+  struct Scope
+  {
+    i16 c = 3;
+  };
+
+  i32 get() const { return 3; }
+  static i32 make() { return 30; }
+
+  i32 value = 300;
+};
+
+template <>
+class Handler<ModeA>
+{
+public:
+  struct Scope
+  {
+    i32 a = 1;
+  };
+
+  i32 get() const { return 1; }
+  static i32 make() { return 10; }
+
+  i32 value = 100;
+};
+
+template <>
+class Handler<ModeB>
+{
+public:
+  struct Scope
+  {
+    i64 b = 2;
+  };
+
+  i32 get() const { return 2; }
+  static i32 make() { return 20; }
+
+  i64 pad = 0;
+  i32 value = 200;
+};
+
+template <typename Mode>
+class Handler<Mode*>
+{
+public:
+  struct Scope
+  {
+    u8 d = 4;
+  };
+
+  i32 get() const { return 4; }
+  static i32 make() { return 40; }
+
+  u8 pad[3] = {};
+  i32 value = 400;
+};
+
+template <typename Mode>
+class Base : public Handler<Mode>
+{
+  using Super = Handler<Mode>;
+
+public:
+  using Super::Scope;
+  using Super::get;
+  using Super::make;
+  using Super::value;
+
+  i32 run() const { return this.get() + This::make() + this.value; }
+  i32 qualified() const { return this.Super::get() * 10 + this.Handler<Mode>::get(); }
+
+  usize scopeSize() const
+  {
+    Scope s;
+    return sizeof(s);
+  }
+};
+
+template <typename T>
+void show(const Base<T>& b)
+{
+  std::println(b.run(), " ", b.qualified(), " ", b.get(), " ", b.value, " ", b.scopeSize());
+}
+
+int main()
+{
+  show(Base<ModeA>());
+  show(Base<ModeB>());
+  show(Base<ModeB*>());
+  show(Base<i32>());
+  return 0;
+}

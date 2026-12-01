@@ -1,0 +1,47 @@
+// spec: the null member pointer is a constant: a member pointer type's value-initialization (`Data{}`, `Data()`, `D{}` of a template's type) and nullptr given to one, which a constexpr variable keeps, a call takes, an if constexpr's condition tests and == compares; at run time a data member's is -1, as made there (`2 1`, `101 110`, `5 1 1`)
+// found converting Unreal Engine's Core: Projection's `if constexpr (UE::Core::Private::TIsMemberPointerToFunction(DecayedInvocable0Type{}))` of `FGuid FCustomVersion::*` (Algo::IntroSortBy by a member) was "the condition of an if constexpr is not a constant expression", and with it IntroSort's TLess and BinaryHeap's TReversePredicate had no argument for their call operators; `constexpr Data d{};` and `= nullptr` were no constants
+struct S
+{
+  i32 x = 0;
+  i32 y = 5;
+  i32 f() const { return 1; }
+};
+
+template <typename Class, typename MemberType>
+constexpr bool isFunction(MemberType Class::*) { return std::isFunction<MemberType>; }
+
+template <typename T>
+i32 pick(T)
+{
+  using D = std::Decay<T>;
+  if constexpr (isFunction(D{}))
+    return 1;
+  else
+    return 2;
+}
+
+using Data = i32 S::*;
+using Method = i32 (S::*)() const;
+
+constexpr Data noData{};
+constexpr Data alsoNoData = nullptr;
+constexpr Data toY = &S::y;
+constexpr Method noMethod{};
+
+constexpr i32 count(Data a, Data b) { return (a ? 1 : 0) + (b ? 1 : 0) + (a == b ? 10 : 0) + (a == nullptr ? 100 : 0); }
+
+int main()
+{
+  std::println(pick(&S::x), " ", pick(&S::f));
+  static_assert(noData == nullptr && alsoNoData == noData && !noData && noMethod == nullptr);
+  static_assert(toY != noData && Data() == nullptr && Method() == nullptr);
+  constexpr i32 counted = count(noData, toY);
+  constexpr i32 same = count(Data{}, alsoNoData);
+  std::println(counted, " ", same);
+  S s;
+  Data chosen = noData;
+  if (!chosen)
+    chosen = toY;
+  std::println(s.*chosen, " ", noData == nullptr ? 1 : 0, " ", noMethod == nullptr ? 1 : 0);
+  return 0;
+}

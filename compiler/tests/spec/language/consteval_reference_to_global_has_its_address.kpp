@@ -1,0 +1,66 @@
+// spec: at compile time a reference bound to a variable of static storage duration refers to it, as in C++: `&r` of a reference parameter given a constexpr global is the global's address (`addr(FIRST) == &FIRST`), so too through a second call, of a member, of an array's element, of a base part, of a global no constant reads (`i32 counter`), of a local reference, of `this` in a member function called on the global and of a function's reference result; a constructor keeps it (`Link(const Link& previous, i32 add) : previous(&previous)`, a chain of constexpr globals); the constants equal what the program computes
+// found converting OpenTTD (the OpenTTD thread, 2026-12-01): history.h's `constexpr HistoryRange HISTORY_QUARTER{HISTORY_MONTH, 3, HISTORY_PERIODS};`, whose constructor keeps `&hr` of its reference parameter, was no constant (the reference held a copy of the global's value, whose address was the evaluation's), nor any constant computed from it
+struct Range
+{
+  u8 last = 0;
+
+  const Range* self() const { return &this; }
+};
+struct Base
+{
+  i32 id = 0;
+};
+struct Derived : Base
+{
+  i32 extra = 0;
+};
+struct Link
+{
+  const Link* previous;
+  i32 value;
+
+  Link(i32 value) : previous(nullptr), value(value) {}
+  Link(const Link& previous, i32 add) : previous(&previous), value(previous.value + add) {}
+};
+constexpr Range FIRST{24};
+constexpr i32 TABLE[3] = {10, 20, 30};
+constexpr Derived DERIVED{Base{7}, 8};
+i32 counter = 0;
+constexpr Link ONE{1};
+constexpr Link TWO{ONE, 2};
+constexpr Link THREE{TWO, 3};
+const Range* addr(const Range& r) { return &r; }
+const Range* wrap(const Range& r) { return addr(r); }
+const u8* lastOf(const Range& r) { return &r.last; }
+const i32* element(const i32& e) { return &e; }
+const Base* baseOf(const Base& b) { return &b; }
+i32* counterAt(i32& c) { return &c; }
+
+const Range* local()
+{
+  const Range& r = FIRST;
+  return &r;
+}
+
+const Range& pick(const Range& r) { return r; }
+constexpr const Range* P1 = addr(FIRST);
+constexpr const Range* P2 = wrap(FIRST);
+constexpr const u8* P3 = lastOf(FIRST);
+constexpr const i32* P4 = element(TABLE[1]);
+constexpr const Base* P5 = baseOf(DERIVED);
+constexpr i32* P6 = counterAt(counter);
+constexpr const Range* P7 = local();
+constexpr const Range* P8 = FIRST.self();
+constexpr const Range* P9 = &pick(FIRST);
+static_assert(P1 == &FIRST && P2 == &FIRST && P3 == &FIRST.last && P4 == &TABLE[1] && P5 == &DERIVED && P6 == &counter);
+static_assert(P7 == &FIRST && P8 == &FIRST && P9 == &FIRST);
+static_assert(addr(FIRST)->last == 24 && *P4 == 20 && P5->id == 7);
+static_assert(THREE.previous == &TWO && THREE.previous->previous == &ONE && THREE.value == 6 && THREE.previous->previous->previous == nullptr);
+
+i32 main()
+{
+  std::println(P1 == &FIRST, " ", P2 == addr(FIRST), " ", P3 == &FIRST.last, " ", P4 == &TABLE[1], " ", P5 == &DERIVED, " ", P6 == &counter, " ",
+               P7 == &FIRST, " ", P8 == &FIRST, " ", P9 == &FIRST);
+  std::println(P1->last, " ", *P4, " ", P5->id, " ", THREE.previous->previous->value, " ", THREE.previous->value);
+  return 0;
+}

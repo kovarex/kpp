@@ -1,0 +1,82 @@
+// spec: a constant parameter of a named type in a file's private template is a constant parameter, as in a global template: `private template <i32 N>` called `times<5>(2)`, deduced from an array's bound, given by default, beside an overload whose parameter is a type (`pick<7>()`, `pick<i32>()`), of a private enum class, of a class template and its explicit specialization, of a private class's member template and constructor template, and a global template's parameter of its file's private enum class; clang and g++ print the same for the program in C++ with an anonymous namespace
+// found in Unreal's Core (2026-11-30): the index tells a constant parameter of a named type from a constrained type parameter (`template<Concept T>`, the parser's reading) by looking the name up, for the global scope's templates only and without their file's private names, so each such parameter here was a type parameter: "a call that did not resolve" (UnrealNames.cpp's file-private CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>), "ambiguous", "no constructor of Span3 takes"
+private enum class Shade : u8 { Light = 1, Dark = 2 };
+
+private template <i32 N>
+i32 times(i32 x)
+{
+  return x * N;
+}
+
+private template <usize N>
+usize countOf(const i32 (&)[N])
+{
+  return N;
+}
+
+private template <i32 N = 3>
+i32 withDefault()
+{
+  return N;
+}
+
+private template <i32 N>
+i32 pick()
+{
+  return N;
+}
+
+private template <typename T>
+i32 pick()
+{
+  return 100;
+}
+
+private template <Shade S>
+i32 tint()
+{
+  return i32(S) * 10;
+}
+
+private template <i32 N>
+struct Fact
+{
+  static constexpr i32 value = N * Fact<N - 1>::value;
+};
+
+private template <>
+struct Fact<0>
+{
+  static constexpr i32 value = 1;
+};
+
+private struct Grid
+{
+  template <i32 W>
+  i32 row(i32 y) const { return y * W; }
+};
+
+private struct Span3
+{
+  template <usize N>
+  Span3(const i32 (&)[N]) : size(N) {}
+
+  usize size = 0;
+};
+
+private enum class Kind : u8 { Small = 3, Large = 9 };
+
+template <Kind K>
+i32 weight()
+{
+  return i32(K) * 2;
+}
+
+i32 main()
+{
+  i32 values[3] = {1, 2, 3};
+  std::println(times<5>(2), " ", countOf(values), " ", withDefault(), " ", withDefault<4>());
+  std::println(pick<7>(), " ", pick<i32>(), " ", tint<Shade::Dark>(), " ", Fact<4>::value);
+  std::println(Grid().row<8>(2), " ", Span3(values).size, " ", weight<Kind::Large>());
+  return 0;
+}

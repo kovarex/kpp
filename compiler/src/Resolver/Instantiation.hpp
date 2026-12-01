@@ -45,8 +45,9 @@
 
   // The instantiation of the base class whose scope is `in` that class type t (scope cls)
   // derives from (`Prototype<ItemID>` for ItemPrototype and Prototype's scope), t itself when in
-  // is cls; null when in is no base of it.
-  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth);
+  // is cls; null when in is no base of it. unqualified: through the bases an unqualified name's
+  // lookup in cls searches, none that depends on cls's template parameters.
+  const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified = false);
 
   // l, the lookup of symbol in the scope of class type t (t's arguments known), made right for
   // t's bases as its arguments pick them: a member found in a base class template's primary
@@ -61,10 +62,10 @@
   // none does.
   bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth);
 
-  // Every instantiation of the base class whose scope is `in` that class type t (scope cls) is or
-  // derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0,
-  // String> of a tuple built from such bases.
-  void instantiationsOfBase(const Ty* t, Scope* cls, Scope* in, int depth, std::vector<const Ty*>& out);
+  // Every instance of the class template primary, or of one of its specializations, that class type t (scope cls) is
+  // or derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0, String> of a tuple
+  // built from such bases, the first an instance of `template<typename T> struct Holder<2, T>` maybe.
+  void instantiationsOfBase(const Ty* t, Scope* cls, Decl* primary, int depth, std::vector<const Ty*>& out);
 
   // The class whose own non-static data members `auto [a, b] = e` binds for class type t: t, or
   // the one base (direct or not) that declares them when t declares none, as C++ has it (Vector2D's
@@ -74,12 +75,38 @@
   // The classes a base written as b names under ctx: itself, or each element of the pack a base
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);
+  // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
+  // base, in order): for a t whose arguments are known, computed once per (t, cls) as a cached answer is
+  // (CachedEvaluation: as if asked from the top, kept only when nothing tripped or was cut from outside, what it read
+  // replayed to each asker), and not while a static_assert is checked (exactLayoutOnly). Deduction against a class
+  // template's pattern walks the argument's bases for every candidate (instantiationsOfBase): converting each base anew
+  // was four fifths of the front end's samples converting Unreal's Core (2026-11-30).
+  std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
+  struct DirectBases
+  {
+    std::vector<const Ty*> bases;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  struct DirectBasesShard
+  {
+    std::shared_mutex mutex;
+    std::map<std::pair<const Ty*, const Scope*>, DirectBases> answers;
+  };
+  DirectBasesShard directBasesShards[64];
 
   // A constant argument has its parameter's type, read with the arguments before it (`template<
   // class T, T V>`: V's type is the first argument), so that `Constant<bool, true>` and
   // `Constant<bool, isSigned<T>>` with a signed T are one class whichever way the constant was
-  // computed (a literal is typed by the parameter's type unbound, a trait as bool).
+  // computed (a literal is typed by the parameter's type unbound, a trait as bool). The arguments
+  // from a pack's position on are its elements (`IntSeq<u8, 1, 2>` of `template<class T, T... I>`).
   void normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth);
+  // The same of a function template's or variable template's arguments bound in s, a pack's
+  // elements each: `f<u8, 1>()` of `template<class T, T V>` has V a u8.
+  void normalizeValueSubst(Span<Decl*> params, Subst& s, int depth);
+  // Value a converted to type of, where of is known: a float's value by its bits in of's width, an
+  // integer's as of's (a bool's 0 or 1); a function's address, or an argument of no value, as it is.
+  const Ty* valueArgumentAs(const Ty* a, const Ty* of);
 
   // Whether class type t (scope cls) is, or derives from, the class instance `base` exactly,
   // through any of its bases as their arguments make them.
@@ -90,11 +117,25 @@
   // IDTypeParameter;` in the base Prototype<ItemID>), else t's own.
   Subst memberSubst(const Ty* t, Scope* foundIn, int depth);
 
-  // A name written unqualified inside a class and found in the scope of one of its base classes
-  // (`const_iterator(*this)` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>,
-  // the iterator a nested class of the base template): that base's substitution, so the name has
-  // its arguments; empty when the name was found elsewhere or the base is no template.
+  // A name written unqualified inside a class, or a class nested in it, and found in the scope of
+  // one of the class's base classes (`const_iterator(*this)` in a member of ParticleSurface :
+  // InfiniteRectangle<ParticleChunk*>, the iterator a nested class of the base template): that
+  // base's substitution, so the name has its arguments; empty when the name was found elsewhere or
+  // the base is no template.
   Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth);
+
+  // The instance of class scope `in` that a class around `scope` derives from: the innermost class
+  // around it whose bases reach `in`, as an unqualified name's lookup goes out through the classes
+  // around the code (`Internal::find(b)` in a class nested in Binned : Common<Binned, 3> is
+  // Common<Binned, 3>'s), through no base that depends on its template's parameters, and the one a
+  // class's using-declaration of the name (symbol) names. Null when `in` is a class around `scope`
+  // itself or none derives from it; own: the substitution of the code's instance, which the classes'
+  // own types take.
+  const Ty* baseInstanceAround(Scope* in, Scope* scope, const Subst* own, uint32_t symbol, int depth);
+  // cls's using-declaration of symbol (`using typename TBase<T>::Nested;`), if it has one.
+  UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
+  // The class u's qualifier names (`TBase<T>`) in cls's instance self (`TBase<f64>` in TDerived<f64>).
+  const Ty* usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope* cls, int depth);
 
   // For `Vector<int>::iterator`: the substitution of the instantiation the qualifier names
   // (its innermost part with template arguments), or of the base the member was found in
@@ -109,6 +150,10 @@
   const Ty* functionArgument(const Lookup& l, Decl* param, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth);
+  // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
+  // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
+  // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.
+  const Ty* undecidedClass(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth);
   // An alias template bound to a template template parameter (a class type whose declaration is the alias, its arguments
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them.
   const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth);
@@ -272,6 +317,10 @@
   const Subst* instanceSubstOf(const Decl* d);
   // subst with the pairs of the instance d is declared in added (those subst binds stay).
   Subst withInstanceSubst(const Decl* d, const Subst* subst);
+  // The substitution a walk of f's body (or of a copy's) is under for f's arguments subst (GlobalScope::typeFunctionFor), and
+  // records for a copy: subst, with the element's arguments added in a class of one element's copy of a `for constexpr`
+  // body (`L::size()` of such a class: called with no arguments of its own).
+  Subst bodySubst(FunctionDecl* f, Subst subst);
 
   // The class template t's arguments for variable v from its initializer, as the walk deduces them
   // (CTAD: a constructor or deduction guide, else an aggregate's members); null when its values'
@@ -348,8 +397,11 @@
 
   // A class's argument list against an instance's: element by element, a trailing parameter
   // pack taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), as
-  // an applied template template parameter's does below.
+  // an applied template template parameter's does below; a trailing reference or pointer to a pack an
+  // element from each argument left (`TList<Ts&...>` given TList<int&, float&>: Ts = int, float).
   void deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
+  // The pack a reference or pointer type is to (`Ts&`, `const Ts&`, `Ts*`, `Ts**`), or null.
+  Decl* packUnderReferenceOrPointer(const Ty* t);
 
   // Deduction from a template argument (a specialisation's pattern, an argument of a class
   // template's instance): a parameter takes the argument as it is, a reference type included
@@ -421,6 +473,13 @@
   // parameters (`parse<ForceID>`, or deduced from its parameter types as in `template<> const
   // char* kind(bool)`) whose signature is f's with them; null when there is none.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
+  // Whether spec, an explicit specialisation, specializes function template f (primary: f's declared type): the
+  // arguments its name writes for f's parameters and those deduced from its type give f's type spec's (and are args,
+  // when given).
+  bool specializationMatches(FunctionDecl* f, const Ty* primary, FunctionDecl* spec, const Subst* args);
+  // The function template an explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32)`) of an unqualified
+  // name specializes, among its scope's templates of the name; null when none does (`template<>` beside no template).
+  FunctionDecl* specializedTemplateOf(FunctionDecl* spec);
 
   const Ty* typeAs(FunctionDecl* candidate, FunctionDecl* f);
 

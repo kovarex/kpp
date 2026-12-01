@@ -1,0 +1,157 @@
+// spec: AES-NI's operations (_mm_aesenc_si128, _mm_aesenclast_si128, _mm_aesdec_si128, _mm_aesdeclast_si128, _mm_aesimc_si128 and _mm_aeskeygenassist_si128: FIPS-197's example key expanded, its block encrypted and decrypted), SHA's (_mm_sha1rnds4_epu32, _mm_sha1nexte_epu32, _mm_sha1msg1_epu32, _mm_sha1msg2_epu32: SHA-1 of "abc", the same as the words' own computation where the processor has them) and WAITPKG's _tpause, each the instruction in a function compiled for its extension, as MSVC compiles them anywhere: whether the processor has it is the program's to ask (cpuid); the expected output is clang's for the same program in C++ (-msse4.1 -maes -msha -mwaitpkg)
+// found converting Unreal Engine's Core: AES.cpp's AesEncryptX86HW and AesDecryptX86HW (_mm_aeskeygenassist_si128, a macro of MinGW's headers: "a call that did not resolve"; _mm_aesimc_si128, whose body there calls clang's builtin), SecureHash.cpp's Sha1TransformX86 and FCPUIDQueriedData::CheckForTimedPauseInstruction (_tpause); clang compiles them in functions given the extension (Unreal's `#pragma clang attribute push (__attribute__((target("aes"))), ...)`, -mwaitpkg)
+// arch: x86_64 (x86's AES-NI, SHA and WAITPKG: intrin.h and cpuid.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" import "cpuid.h";
+
+void printHex(__m128i v)
+{
+  u8 bytes[16] = {};
+  _mm_storeu_si128((__m128i*)bytes, v);
+  std::String line;
+  for (i32 i = 0; i < 16; ++i)
+    line << std::hex(bytes[i], 2);
+  std::println(line);
+}
+
+__m128i expandKey(__m128i key, __m128i generated)
+{
+  generated = _mm_shuffle_epi32(generated, 0xff);
+  key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
+  key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
+  key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
+  return _mm_xor_si128(key, generated);
+}
+
+u32 rotateLeft(u32 x, i32 n) { return (x << n) | (x >> (32 - n)); }
+
+// SHA-1 of one 64-byte block, on 32-bit words
+void sha1Words(u32* state, const u8* block)
+{
+  u32 w[80] = {};
+  for (i32 i = 0; i < 16; ++i)
+    w[i] = u32(block[4 * i]) << 24 | u32(block[4 * i + 1]) << 16 | u32(block[4 * i + 2]) << 8 | u32(block[4 * i + 3]);
+  for (i32 i = 16; i < 80; ++i)
+    w[i] = rotateLeft(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+  u32 a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
+  for (i32 i = 0; i < 80; ++i)
+  {
+    u32 f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+    u32 k = i < 20 ? 0x5A827999u : i < 40 ? 0x6ED9EBA1u : i < 60 ? 0x8F1BBCDCu : 0xCA62C1D6u;
+    u32 t = rotateLeft(a, 5) + f + e + k + w[i];
+    e = d;
+    d = c;
+    c = rotateLeft(b, 30);
+    b = a;
+    a = t;
+  }
+  state[0] += a;
+  state[1] += b;
+  state[2] += c;
+  state[3] += d;
+  state[4] += e;
+}
+
+__m128i shaRounds(__m128i abcd, __m128i e, i32 function)
+{
+  if (function == 0)
+    return _mm_sha1rnds4_epu32(abcd, e, 0);
+  if (function == 1)
+    return _mm_sha1rnds4_epu32(abcd, e, 1);
+  if (function == 2)
+    return _mm_sha1rnds4_epu32(abcd, e, 2);
+  return _mm_sha1rnds4_epu32(abcd, e, 3);
+}
+
+// The same with SHA's instructions: the message's words in each register highest lane first
+void sha1Instructions(u32* state, const u8* block)
+{
+  __m128i reverse = _mm_set_epi64x(0x0001020304050607, 0x08090a0b0c0d0e0f);
+  __m128i abcd = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)state), 0x1B);
+  __m128i e0 = _mm_set_epi32(i32(state[4]), 0, 0, 0);
+  __m128i w[20] = {};
+  for (i32 i = 0; i < 4; ++i)
+    w[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(block + 16 * i)), reverse);
+  for (i32 i = 4; i < 20; ++i)
+    w[i] = _mm_sha1msg2_epu32(_mm_xor_si128(_mm_sha1msg1_epu32(w[i - 4], w[i - 3]), w[i - 2]), w[i - 1]);
+  __m128i before = abcd;
+  __m128i next = abcd;
+  abcd = shaRounds(abcd, _mm_add_epi32(e0, w[0]), 0);
+  for (i32 i = 1; i < 20; ++i)
+  {
+    __m128i e = _mm_sha1nexte_epu32(next, w[i]);
+    next = abcd;
+    abcd = shaRounds(abcd, e, i / 5);
+  }
+  e0 = _mm_sha1nexte_epu32(next, e0);
+  abcd = _mm_add_epi32(abcd, before);
+  _mm_storeu_si128((__m128i*)state, _mm_shuffle_epi32(abcd, 0x1B));
+  state[4] = u32(_mm_extract_epi32(e0, 3));
+}
+
+int main()
+{
+  u32 eax = 0, ebx = 0, ecx = 0, edx = 0;
+  __get_cpuid(1, &eax, &ebx, &ecx, &edx);
+  bool aes = ((ecx >> 25) & 1) != 0;
+  __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx);
+  bool sha = ((ebx >> 29) & 1) != 0;
+  bool waitpkg = ((ecx >> 5) & 1) != 0;
+  if (!aes)
+  {
+    std::println("no AES-NI");
+    return 1;
+  }
+  u8 keyBytes[16] = {};
+  u8 plainBytes[16] = {};
+  for (i32 i = 0; i < 16; ++i)
+  {
+    keyBytes[i] = u8(i);
+    plainBytes[i] = u8(i * 0x11);
+  }
+  __m128i keys[11] = {};
+  keys[0] = _mm_loadu_si128((const __m128i*)keyBytes);
+  keys[1] = expandKey(keys[0], _mm_aeskeygenassist_si128(keys[0], 0x01));
+  keys[2] = expandKey(keys[1], _mm_aeskeygenassist_si128(keys[1], 0x02));
+  keys[3] = expandKey(keys[2], _mm_aeskeygenassist_si128(keys[2], 0x04));
+  keys[4] = expandKey(keys[3], _mm_aeskeygenassist_si128(keys[3], 0x08));
+  keys[5] = expandKey(keys[4], _mm_aeskeygenassist_si128(keys[4], 0x10));
+  keys[6] = expandKey(keys[5], _mm_aeskeygenassist_si128(keys[5], 0x20));
+  keys[7] = expandKey(keys[6], _mm_aeskeygenassist_si128(keys[6], 0x40));
+  keys[8] = expandKey(keys[7], _mm_aeskeygenassist_si128(keys[7], 0x80));
+  keys[9] = expandKey(keys[8], _mm_aeskeygenassist_si128(keys[8], 0x1B));
+  keys[10] = expandKey(keys[9], _mm_aeskeygenassist_si128(keys[9], 0x36));
+  printHex(keys[10]);
+  __m128i block = _mm_xor_si128(_mm_loadu_si128((const __m128i*)plainBytes), keys[0]);
+  for (i32 i = 1; i < 10; ++i)
+    block = _mm_aesenc_si128(block, keys[i]);
+  block = _mm_aesenclast_si128(block, keys[10]);
+  printHex(block);
+  block = _mm_xor_si128(block, keys[10]);
+  for (i32 i = 9; i >= 1; --i)
+    block = _mm_aesdec_si128(block, _mm_aesimc_si128(keys[i]));
+  block = _mm_aesdeclast_si128(block, keys[0]);
+  printHex(block);
+
+  u8 message[64] = {};
+  message[0] = 'a';
+  message[1] = 'b';
+  message[2] = 'c';
+  message[3] = 0x80;
+  message[63] = 24;
+  u32 words[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
+  u32 instructions[5] = {};
+  for (i32 i = 0; i < 5; ++i)
+    instructions[i] = words[i];
+  sha1Words(words, message);
+  if (sha)
+    sha1Instructions(instructions, message);
+  bool same = true;
+  for (i32 i = 0; i < 5; ++i)
+    same = same && (!sha || instructions[i] == words[i]);
+  std::println(std::hex(words[0], 8), std::hex(words[1], 8), std::hex(words[2], 8), std::hex(words[3], 8), std::hex(words[4], 8), " ", same ? 1 : 0);
+  if (waitpkg)
+    _tpause(0, 0);
+  std::println("paused");
+  return 0;
+}

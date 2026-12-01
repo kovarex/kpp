@@ -1,0 +1,8 @@
+// spec: a string literal's suffix that is neither the standard library's (s, sv) nor a program's own (one starting with '_') is an error
+// as in C++, where no literal operator has it; until 2026-12-01 it was dropped, silently
+// error: the suffix xyz of a string literal is no suffix kpp has
+int main()
+{
+  const char* text = "abc"xyz;
+  return text[0] == 'a' ? 0 : 1;
+}

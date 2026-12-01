@@ -105,20 +105,20 @@ private:
   i64 built = 0;
 };
 
-// A block from allocateArray that is freed when the owner goes, unless it is released first: a
+// A block from allocateArray or allocateBytes that is freed when the owner goes, unless it is released first: a
 // container's new block while the elements are built in it. Not a template, so that no element
-// type instantiates it.
+// type instantiates it: it is told the block's alignment, and gives the block back as it was taken.
 class OwnedBlock
 {
 public:
-  OwnedBlock(void* block) : block(block) {}
+  OwnedBlock(void* block, usize alignment) : block(block), alignment(alignment) {}
   OwnedBlock(const OwnedBlock&) = delete;
   OwnedBlock& operator=(const OwnedBlock&) = delete;
 
   ~OwnedBlock()
   {
     if (this.block)
-      free(this.block);
+      freeBytes(this.block, this.alignment);
   }
 
   // The block stays: the destructor leaves it.
@@ -126,6 +126,7 @@ public:
 
 private:
   void* block;
+  usize alignment;
 };
 
 // As relocate, into memory apart from the source (a new block). When the move constructor may

@@ -40,8 +40,9 @@ Ratio, `Ratio<1>` unless given). The usual durations count in `long long`: `Nano
   number of times d2 fits in d1, a count of the common rep; `d * n`, `n * d`, `d / n` and `d % n`
   for an integer n of any type keep the type, `d * x`, `x * d` and `d / x` for a floating-point x
   (f32 or f64) give `Duration<double, Period>`. `+=`, `-=`, `*=`, `/=`, `++`, `--` change the count (`d++` and `d--` return the old duration).
-- `==`, `!=`, `<`, `<=`, `>`, `>=` compare durations of any two types in their common duration,
-  by the time they stand for (`Minutes(1) == Seconds(60)`).
+- `==`, `!=`, `<`, `<=`, `>`, `>=` and `<=>` compare durations of any two types in their common duration,
+  by the time they stand for (`Minutes(1) == Seconds(60)`): as the counts there compare, so a NaN count is
+  unordered (`<=>` gives `strong_ordering::unordered`, std::partial_ordering's) and only `!=` is true of it.
 - `abs(d)`: d without its sign (a signed or floating-point rep). `treatAsFloatingPoint<Rep>`:
   whether Rep is floating point (std::chrono::treat_as_floating_point_v).
 - `Weeks` (7 days), `Years` (365.2425 days, Ratio<31556952>) and `Months` (a twelfth of that,
@@ -63,7 +64,7 @@ unless given).
 - `t + d`, `d + t` and `t - d` for any duration d: a time point of the clock in the common duration
   of Dur and d's (a `TimePoint<SystemClock, Seconds>` plus Milliseconds counts in milliseconds);
   `t += d`, `t -= d` (d converted to Dur); `t1 - t2` for two time points of the clock: the common
-  duration of theirs between them; `==`, `!=`, `<`, `<=`, `>`, `>=` between time points of the
+  duration of theirs between them; `==`, `!=`, `<`, `<=`, `>`, `>=` and `<=>` between time points of the
   clock in any durations.
 - `timePointCast<To>(t)`: t with its duration cast to To.
 

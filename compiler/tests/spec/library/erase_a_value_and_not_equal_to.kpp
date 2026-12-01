@@ -1,0 +1,33 @@
+// spec: std::erase(container, value) (std::erase) erases the elements of a sequence equal to value (by ==, a value of another type too) and returns how many, the others keeping their order: a Vector's, a Deque's, a List's, a String's characters, a Vector of pointers' pointer; std::NotEqualTo<T> (std::not_equal_to) is `a != b`, and NotEqualTo<> (T left at void) takes any two operands and is transparent; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): company_cmd.cpp's `std::erase(colours, c->colour)` and debug.cpp's `std::erase(GetStates(), this)` ("'erase' is not declared"), newgrf_act2.cpp's `std::adjacent_find(loaded.begin(), loaded.end(), std::not_equal_to<>()) == loaded.end()` ("'not_equal_to' is not declared")
+struct Listener
+{
+  i32 id = 0;
+};
+
+i32 main()
+{
+  std::Vector<i32> colours{1, 2, 1, 3, 1};
+  usize ones = std::erase(colours, 1);
+  std::Deque<i64> deque{4, 5, 4};
+  usize fours = std::erase(deque, 4);
+  std::List<std::String> names{"a", "b", "a"};
+  usize as = std::erase(names, std::StringView("a"));
+  std::String text = "a-b-c";
+  usize dashes = std::erase(text, '-');
+  Listener first{1};
+  Listener second{2};
+  std::Vector<Listener*> listeners{&first, &second, &first};
+  usize firsts = std::erase(listeners, &first);
+  usize none = std::erase(colours, 9);
+  std::println(ones, " ", colours[0], " ", colours[1], " | ", fours, " ", deque.size(), " ", deque[0], " | ", as, " ",
+    names.front(), " | ", dashes, " ", text, " | ", firsts, " ", listeners[0]->id, " | ", none, " ", colours.size());
+  std::Vector<u8> same{7, 7, 7};
+  std::Vector<u8> mixed{7, 7, 8};
+  bool allSame = std::adjacentFind(same.begin(), same.end(), std::NotEqualTo<>()) == same.end();
+  bool mixedSame = std::adjacentFind(mixed.begin(), mixed.end(), std::NotEqualTo<>()) == mixed.end();
+  static_assert(std::isTransparent<std::NotEqualTo<>> && !std::isTransparent<std::NotEqualTo<i32>>);
+  std::println(allSame, " ", mixedSame, " ", std::NotEqualTo<i32>()(1, 2), " ", std::NotEqualTo<i32>()(3, 3), " ",
+    std::NotEqualTo<>()(std::String("x"), std::StringView("x")));
+  return 0;
+}

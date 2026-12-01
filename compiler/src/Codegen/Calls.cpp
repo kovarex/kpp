@@ -481,6 +481,17 @@ auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>
   return canonicalClass(cls, at);
 }
 
+auto codegen::Emitter::calleeInstance(CallExpr* c, Node* at) -> const Ty*
+{
+  if (!c || !c->calleeClass)
+    return nullptr;
+  const Ty* t = withCurrentArgs(types.unqualified(c->calleeClass));
+  if (!t || !isClass(t) || types.isDependent(t))
+    unsupported(at, "a call of a function of one of several instances of a class template (" + types.toString(c->calleeClass, &symbols) +
+                        "), the instance not known here");
+  return canonicalClass(t, at);
+}
+
 auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* call, Node* at) -> TemplateArgs
 {
   TemplateArgs args;
@@ -1050,8 +1061,12 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (global.isExternC(f))
     if (std::optional<Value> v = atomicBuiltin(f, callArgs, at))
       return *v;
+  // (in a class template's instance, the instance: a base its arguments choose, `class Derived : public P::Extras`, may
+  // have its protected constructor called; until 2026-11-30 refused, the scopes not linking such a base: Unreal's
+  // TMulticastDelegateRegistration, spec classes/protected_constructor_of_a_base_its_arguments_choose)
   if (f->flags & DF_Constructor) // (access: the checker does not choose constructors)
-    if (std::string denied = global.checkConstructorAccess(f, implicitConstructionOf ? implicitConstructionOf : typingContext(), implicitConstructionOf ? implicitConstructionOf : at);
+    if (std::string denied = global.checkConstructorAccess(f, implicitConstructionOf ? implicitConstructionOf : typingContext(), implicitConstructionOf ? implicitConstructionOf : at,
+                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy);
         !denied.empty())
       error(at, denied); // (at the construction: an implicit one's names the class whose constructor it is)
   if (f->flags & DF_Default)
@@ -1219,19 +1234,30 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   for (auto& [t, text] : argList)
     argText += std::string(argText.empty() ? "" : ", ") + text;
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
-  if (provided < f->params.size())
+  // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
+  // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
+  // `template<typename... A> d(A... a, i32 x = 7)` none, `d<i32, i32>(1, 2)` two before x's default). Until 2026-11-30 a
+  // parameter's place was taken to be its declaration's: `d(5)` had x without an argument, and `d<i32, i32>(1, 2)` x
+  // never given its default.
+  size_t packs = 0, single = 0;
+  for (Decl* p : f->params)
+    ++(static_cast<ParamDecl*>(p)->isPack ? packs : single);
+  size_t instanceParams = s.paramTys.size() - slot;
+  size_t width = packs == 1 && !s.variadic && instanceParams >= single ? instanceParams - single : 0; // (the pack's elements)
+  for (size_t i = 0, at = 0; i < f->params.size(); ++i)
   {
-    // Parameters the call left out take their default arguments (defaultArgument).
-    for (size_t i = provided; i < f->params.size(); ++i)
+    bool pack = static_cast<ParamDecl*>(f->params[i])->isPack;
+    if (pack && packs > 1)
+      break; // (after several packs, no parameter is left out)
+    if (!pack && at >= provided)
     {
-      if (static_cast<ParamDecl*>(f->params[i])->isPack)
-        break;
       const Ty* pt = position < s.paramTys.size() ? s.paramTys[position] : nullptr;
       std::string text = defaultArgument(i, pt);
       argText += std::string(argText.empty() ? "" : ", ") + text;
       passed.push_back(text);
       ++position;
     }
+    at += pack ? width : 1;
   }
   handOverArguments(passed);
   std::string sig = (s.variadic || !indirect.empty()) ? signatureText(s) + " " : s.returnType + " ";
@@ -1509,24 +1535,28 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
 
 auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
 {
+  return comparedAt(op, a, t, b, t, true, at);
+}
+
+auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at) -> Value
+{
   VariableDecl& va = comparedVariables.emplace_back();
   VariableDecl& vb = comparedVariables.emplace_back();
   NameExpr& na = comparedNames.emplace_back();
   NameExpr& nb = comparedNames.emplace_back();
   BinaryExpr& cmp = comparisons.emplace_back();
-  const Ty* operand = types.lref(types.qualified(t, true, false));
   for (VariableDecl* v : {&va, &vb})
   {
     v->kind = NodeKind::VariableDecl;
     v->token = at ? at->token : 0;
     v->file = currentFile;
   }
-  for (auto [n, v] : {std::pair{&na, &va}, std::pair{&nb, &vb}})
+  for (auto [n, v, t] : {std::tuple{&na, &va, ta}, std::tuple{&nb, &vb, tb}})
   {
     n->kind = NodeKind::NameExpr;
     n->token = at ? at->token : 0;
     n->resolved = v;
-    n->ty = operand;
+    n->ty = types.lref(asConst ? types.qualified(t, true, false) : t);
   }
   cmp.kind = NodeKind::BinaryExpr;
   cmp.token = at ? at->token : 0;
@@ -1535,8 +1565,8 @@ auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string&
   cmp.op = uint32_t(op);
   cmp.isKeyword = false;
   cmp.ty = op == P::Spaceship ? orderingType() : types.boolType();
-  locals[&va] = Local{a, t, false};
-  locals[&vb] = Local{b, t, false};
+  locals[&va] = Local{a, ta, false};
+  locals[&vb] = Local{b, tb, false};
   struct Forget
   {
     ~Forget()

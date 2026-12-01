@@ -1,0 +1,124 @@
+// spec: a qualified name of a class's member (`KeyFuncs::KeyType` in a template, `Wrapper<i8>::Value`, `HashableKeyFuncs<i16, f64>::KeyType`) is the member, inherited too, never the class's template parameter of that name, which is no member ([temp.local] 7, [class.member.lookup] 1); nor does a class see its base template's parameters (`Triple` in a class deriving Base<i8>, whose parameter is named Triple, is the global struct); and a member of a base that does not depend on a class template's parameters hides a parameter of its name (`Element element;` in `template <typename Element> struct Shadowed : Plain` is Plain::Element, [temp.local] 9), in a nested class and a member function's body too, but not a member template's own parameter, nor does a member of a base that depends on the parameters hide one; clang prints the same
+// found in Unreal Engine's Core (2026-11-30, TSet's key iterator: `TTypeTraits<KeyFuncs::KeyType>` with KeyFuncs a TDefaultMapHashableKeyFuncs<KeyType, ValueType, bool>, whose KeyType is BaseKeyFuncs' member): "the member Key has an unknown type", 28 times; Shadowed<u8>'s element was a u8, its size 1 for 8, silently (the parameters, which the walk keeps among the locals, were found before the class's members and bases)
+template <typename ElementType, typename InKeyType>
+struct BaseKeyFuncs
+{
+  using KeyType = InKeyType;
+};
+
+template <typename KeyType, typename ValueType>
+struct MapKeyFuncs : BaseKeyFuncs<KeyType, ValueType>
+{
+};
+
+template <typename KeyType, typename ValueType>
+struct HashableKeyFuncs : MapKeyFuncs<KeyType, ValueType>
+{
+};
+
+template <typename ElementType, typename KeyFuncs>
+struct Set
+{
+  using Key = typename KeyFuncs::KeyType;
+
+  Key key;
+};
+
+template <typename T>
+struct Holder
+{
+  using Value = f64;
+};
+
+template <typename Value>
+struct Wrapper : Holder<Value>
+{
+};
+
+template <typename W>
+struct User
+{
+  using Inner = typename W::Value;
+};
+
+struct Triple
+{
+  i32 a = 0;
+  i32 b = 0;
+  i32 c = 0;
+};
+
+template <typename Triple>
+struct Base
+{
+  Triple first;
+};
+
+template <typename U>
+struct Derived : Base<i8>
+{
+  Triple member;
+};
+
+struct Plain
+{
+  struct Element
+  {
+    i32 x = 7;
+    i32 y = 8;
+  };
+  struct Own
+  {
+    i32 z = 9;
+  };
+};
+
+template <typename Element>
+struct Shadowed : Plain
+{
+  struct Inner
+  {
+    Element element; // Plain::Element too: Inner is inside Shadowed
+  };
+
+  usize sizeInBody() const
+  {
+    Element local;
+    return sizeof(local);
+  }
+
+  template <typename Own>
+  usize sizeOfOwn() const
+  {
+    Own own; // the member template's own parameter, which no member hides
+    return sizeof(own);
+  }
+
+  Element element;
+};
+
+template <typename X>
+struct DependentBase
+{
+  using Element = i16;
+};
+
+template <typename Element>
+struct OverDependent : DependentBase<Element>
+{
+  Element element; // the parameter: a base that depends on the parameters is not searched ([temp.dep] 3)
+};
+
+i32 main()
+{
+  Set<f64, HashableKeyFuncs<i16, f64>> set;
+  Shadowed<u8> shadowed;
+  std::println(sizeof(set), " ", sizeof(Wrapper<i8>::Value), " ", sizeof(User<Wrapper<i8>>::Inner), " ", sizeof(Derived<u8>), " ",
+               sizeof(shadowed), " ", shadowed.element.y);
+  bool same = std::isSame<Wrapper<i8>::Value, f64>;
+  bool param = std::isSame<Wrapper<i8>::Value, i8>;
+  bool inherited = std::isSame<HashableKeyFuncs<i16, f64>::KeyType, f64>;
+  std::println(same, " ", param, " ", inherited);
+  std::println(sizeof(Shadowed<u8>::Inner), " ", shadowed.sizeInBody(), " ", shadowed.sizeOfOwn<u8>(), " ", sizeof(OverDependent<u8>));
+  return 0;
+}

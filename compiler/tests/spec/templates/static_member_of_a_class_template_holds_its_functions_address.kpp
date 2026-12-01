@@ -1,0 +1,46 @@
+// spec: a static data member of a class template whose initializer takes the address of the instance's own static member functions (`&This::copy`, `&Held<T>::size`, a member function template's `&This::sizeOf<U>`) holds that instance's functions, which are instantiated for it: called through the member, they run with the instance's arguments, in a struct of function pointers (a table of operations, as std::Any's per type) and in a plain function pointer
+// found writing std::Any (2026-12-01): the functions were never instantiated, and clang rejected the module ("use of undefined value '@Held<int32>::copy(const void*)'"): the constant's address of a member of a class template instance took the function's own template arguments only, not its class's
+struct Operations
+{
+  void* (*copy)(const void* value) = nullptr;
+  void (*destroy)(void* value) = nullptr;
+  usize (*size)() = nullptr;
+};
+
+template<typename T>
+struct Held
+{
+  static void* copy(const void* value) { return new T(*(const T*)value); }
+  static void destroy(void* value) { delete (T*)value; }
+  static usize size() { return sizeof(T); }
+
+  template<typename U>
+  static usize sizeOf() { return sizeof(T) + sizeof(U); }
+
+  static Operations operations = Operations(&This::copy, &This::destroy, &Held<T>::size);
+  static usize (*sizes)() = &This::sizeOf<u8>;
+};
+
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+template<typename T>
+void roundTrip(const T& value)
+{
+  const Operations& ops = Held<T>::operations;
+  T* copied = (T*)ops.copy(&value);
+  std::println(ops.size(), " ", *copied == value, " ", Held<T>::sizes());
+  ops.destroy(copied);
+}
+
+i32 main()
+{
+  roundTrip(i32(5));
+  roundTrip(f64(2.5));
+  roundTrip(Pair(1, 2));
+  std::println(&Held<i32>::operations != &Held<u32>::operations);
+  return 0;
+}

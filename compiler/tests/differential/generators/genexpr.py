@@ -10,6 +10,11 @@
 # One source for kpp and C++; the oracle is the other compiler. Usage: genexpr.py SEED SCENARIOS > file
 import random, sys
 
+# kpp's number types' names (i8 ... u64, usize, f32, f64) are built in, and a program may not declare one (design.md 13):
+# a name made of a letter and a number that is one gets a `_` after it (function f32 is `f32_`).
+NUMBER_NAMES = {'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'f32', 'f64'}
+def notNumberName(name): return name + '_' if name in NUMBER_NAMES else name
+
 PRELUDE = r'''
 extern "C" int printf(const char* format, ...);
 int ticks = 0, limit = 0;
@@ -140,11 +145,11 @@ class G:
             s.vars.append(name)
             return [line]
         if k == 13:
-            i = 'i%d' % n
+            i = notNumberName('i%d' % n)
             return [p + 'for (int %s = 0; %s && %s < 3; %s += use(%s) > 0 ? 1 : 2)' % (i, s.cond(0), i, i, s.tmp()), p + '{'] + \
                    [p + '  printf("it%%d ", %s);' % i] + s.block(depth - 1, ind + 1, True) + [p + '}']
         if k == 14:
-            i = 'i%d' % n
+            i = notNumberName('i%d' % n)
             head = [p + '{', p + '  int %s = 0;' % i, p + '  while (%s < 2 && use(%s) %% 2 == %d)' % (i, s.tmp(), r.randint(0, 1)), p + '  {', p + '    ++%s;' % i]
             return head + s.block(depth - 1, ind + 2, True) + [p + '  }', p + '}']
         if k == 15:

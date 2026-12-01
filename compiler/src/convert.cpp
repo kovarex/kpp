@@ -40,6 +40,7 @@ namespace
     uint32_t offset;
     uint32_t length; // 0: an insertion
     std::string text;
+    bool before = false; // an insertion that goes before a replacement at its offset (FileConverter::insertBefore)
   };
 
   struct Counts
@@ -58,6 +59,7 @@ namespace
 #include "Converter/MacroKinds.inl"
 #include "Converter/ParamNamePlace.inl"
 #include "Converter/NativeTests.inl"
+#include "Converter/CatchTests.inl"
 #include "Converter/AlignContinuations.inl"
 #include "Converter/FileConverter.hpp"
 

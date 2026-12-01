@@ -1,0 +1,43 @@
+// spec: an SSE integer vector has only & | ^ of two of its type, and ~ (sse_vector_operators_lane_by_lane): its + - * / % << >>, its negation and any operator with a scalar are errors, for kpp's __m128i has 4 lanes of int32 (a brace list's, sse_brace_list_fills_lanes_in_order) where clang's has 2 of int64 and MSVC has no operators on it, so `i + j` would add other lanes than clang's and `i & 1` give 1 to every int32 where clang gives it to every int64; an intrinsic names its lanes (_mm_add_epi32, _mm_add_epi64). __m256i's 8 lanes are clang's 4, and MMX's __m64 has none of its operations built
+// found building the vector operators lane by lane: `i + j` added 4 int32 where clang adds 2 int64, and `i + 1` was lane 0 plus 1 in every lane, both silent wrong answers; `i << 1` was an IR shift by a scalar, which clang refused
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_integer_vector_arithmetic_is_error.kpp:14: error: + on __m128i is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in sum(__m128i, __m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:15: error: + on __m128i and int32 is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in plusOne(__m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:16: error: & on __m128i and int32 is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in masked(__m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:17: error: - on __m128i is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in negated(__m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:18: error: << on __m128i and int32 is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in shifted(__m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:22: error: * on __m128i is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m128i has 4 lanes of int32, clang's 2 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in product(__m128i, __m128i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:26: error: - on __m256i is not built: an integer vector has only & | ^ of two of its type, and ~ (kpp's __m256i has 8 lanes of int32, clang's 4 of int64: another operator, or a scalar, would work on other lanes than clang's); use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in wide(__m256i, __m256i))
+// error: sse_integer_vector_arithmetic_is_error.kpp:27: error: + on __m64 is not built: an integer vector has only & | ^ of two of its type, and ~; use an intrinsic, which names its lanes (_mm_add_epi32, _mm_slli_epi32 ...) (in mmx(__m64, __m64))
+extern "C" import "intrin.h";
+
+__m128i sum(__m128i a, __m128i b) { return a + b; }
+__m128i plusOne(__m128i a) { return a + 1; }
+__m128i masked(__m128i a) { return a & 1; }
+__m128i negated(__m128i a) { return -a; }
+__m128i shifted(__m128i a) { return a << 2; }
+
+__m128i product(__m128i a, __m128i b)
+{
+  a *= b;
+  return a;
+}
+
+__m256i wide(__m256i a, __m256i b) { return a - b; }
+__m64 mmx(__m64 a, __m64 b) { return a + b; }
+
+int main()
+{
+  __m128i i = {};
+  __m256i w = {};
+  __m64 m = {};
+  (void)sum(i, i);
+  (void)plusOne(i);
+  (void)masked(i);
+  (void)negated(i);
+  (void)shifted(i);
+  (void)product(i, i);
+  (void)wide(w, w);
+  (void)mmx(m, m);
+  return 0;
+}

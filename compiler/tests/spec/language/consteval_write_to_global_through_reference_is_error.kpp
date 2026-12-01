@@ -1,0 +1,26 @@
+// spec: a write to a variable of static storage duration through a reference in a compile-time evaluation is an error (C++20 [expr.const] 5.16: a constant expression changes no object whose lifetime began outside it): `c = 5` of `bump(i32& c)` given a global, a const_cast's write to a constexpr global; never a change of a copy the program does not see
+// found with language/consteval_reference_to_global_has_its_address: the reference held a copy of the global's value, which the const_cast's write changed, so `lift(LIMIT)` was the constant 4 where C++ rejects it
+// error: consteval_write_to_global_through_reference_is_error.kpp:20: error: the constexpr variable X is no constant: a write to counter, a variable whose lifetime began outside the evaluation
+// error: consteval_write_to_global_through_reference_is_error.kpp:21: error: the constexpr variable Y is no constant
+i32 counter = 0;
+constexpr i32 LIMIT = 3;
+
+i32 bump(i32& c)
+{
+  c = 5;
+  return c;
+}
+
+i32 lift(const i32& c)
+{
+  const_cast<i32&>(c) = 4;
+  return c;
+}
+
+constexpr i32 X = bump(counter);
+constexpr i32 Y = lift(LIMIT);
+
+i32 main()
+{
+  return X + Y;
+}

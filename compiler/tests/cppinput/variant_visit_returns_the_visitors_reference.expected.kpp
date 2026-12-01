@@ -1,0 +1,49 @@
+// std::visit returns what its visitor returns, a reference too, and its arguments live until the end of the full
+// expression around it: `std::visit(Pick{}, slot).Add(4)` adds to the alternative Pick returns, and
+// `std::visit(Pick{}, number).weight` reads the spare of a Pick that is still there. The rewrite was a lambda holding
+// the visitor and the variant as its locals and returning by value: Add changed a copy, a silent wrong answer.
+
+struct Cargo {
+	i32 weight;
+	void Add(i32 w) { this->weight += w; }
+};
+union enum Slot
+{
+  { {Int, i32}, {Cargo, ::Cargo} }
+  template<typename Other> requires (std::isSame<Other, Slot>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(Slot))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(Slot)) if constexpr (std::isSame<a.type, T>) { this->~Slot(); new (this) Slot(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+};
+
+struct Pick {
+	Cargo spare{0};
+	Cargo &operator()(i32 &) { return this->spare; }
+	Cargo &operator()(Cargo &c) { return c; }
+};
+
+i32 main()
+{
+	Slot slot = Cargo{3};
+	[](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Slot::Int: return visitor(value[::Slot::Int]); case ::Slot::Cargo: return visitor(value[::Slot::Cargo]); } }(Pick{}, slot).Add(4);
+	Slot number = 5;
+	i32 spare = [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Slot::Int: return visitor(value[::Slot::Int]); case ::Slot::Cargo: return visitor(value[::Slot::Cargo]); } }(Pick{}, number).weight;
+	return (slot)[::Slot::Cargo].weight == 7 && spare == 0 ? 0 : 1;
+}

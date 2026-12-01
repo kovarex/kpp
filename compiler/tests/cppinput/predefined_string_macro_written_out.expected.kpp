@@ -1,0 +1,13 @@
+// cppinput: a string macro the build defines (a -D flag, OpenTTD's `-DPERSONAL_DIR=".openttd"`, which reaches the
+// converter in --convert-predefines' file: predefined_string_macro_written_out.predefines here) is written out at its
+// uses, as a header's string macro is: no file defines it, so no file could declare it. A std::String's += of an
+// expression that starts with one keeps its parentheses (OpenTTD's fileio.cpp).
+
+i32 main()
+{
+  std::String home = std::String("/home/") + ".openttd";
+  std::String config = "/config/";
+  config << (".openttd"[0] == '.' ? &".openttd"[1] : ".openttd");
+  std::String shown = "in " ".openttd";
+  return home == "/home/.openttd" && config == "/config/openttd" && shown == "in .openttd" && sizeof(".openttd") == 9 ? 0 : 1;
+}

@@ -1,0 +1,10 @@
+// spec: a function parameter pack before other parameters is not deduced ([temp.deduct.type] 5.7), so with no elements written for it it has none, and a call giving more arguments than the parameters after it is an error, as clang's and g++'s "no matching function": `g(1, 2)` of `template<typename... A> usize g(A... a, i32 x)`. Before, the pack took both arguments and x none, and the call read a third argument nobody passed (a silent wrong answer)
+// error: function_parameter_pack_before_other_parameters_given_more_arguments_is_error.kpp:8: error: no g takes (int32, int32): a pack before other parameters is given only the elements written for it ([temp.deduct.type] 5.7), here none, so it takes 1 argument
+template<typename... A>
+usize g(A... a, i32 x) { return sizeof...(a) * 10 + usize(x); }
+
+i32 main()
+{
+  std::println(g(1, 2));
+  return 0;
+}

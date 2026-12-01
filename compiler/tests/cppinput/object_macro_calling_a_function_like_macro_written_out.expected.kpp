@@ -1,0 +1,28 @@
+// An object-like macro whose text calls a function-like macro, written out at its uses: the call in its text is
+// expanded there, as the preprocessor rescans it. OpenTTD's smallmap_gui.cpp: `#define MKCOLOUR_0000
+// MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file, which the text written at each
+// use kept as a call (23 errors "'MKCOLOUR_XXXX' is not declared").
+
+struct PixelColour
+{
+  u8 p;
+};
+
+// macro written out at its uses: MKCOLOUR_0000
+// macro written out at its uses: MKCOLOUR_F00F
+
+struct AndOr
+{
+  u32 mor;
+  u32 mand;
+};
+
+private const AndOr _andor[] = {
+  {((0x01010101) * (u32)(PixelColour{0x00}.p)), ((0x01000001) * (u32)(PixelColour{0xFF}.p))},
+  {((0x01010101) * (u32)(PixelColour{0x02}.p)), ((0x01010101) * (u32)(PixelColour{0x00}.p))},
+};
+
+i32 main()
+{
+  return _andor[0].mor == 0 && _andor[0].mand == 0xFF0000FF && _andor[1].mor == 0x02020202 && _andor[1].mand == 0 ? 0 : 1;
+}

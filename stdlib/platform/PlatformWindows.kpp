@@ -4,6 +4,9 @@ requires config::platform == Platform::Windows;
 
 // errno, which the UCRT defines as (*_errno()).
 extern "C" int* _errno();
+// The UCRT's blocks of an alignment past malloc's 16 bytes, which only _aligned_free gives back (allocateAligned).
+extern "C" void* _aligned_malloc(size_t size, size_t alignment);
+extern "C" void _aligned_free(void* block);
 
 namespace platform
 {
@@ -46,6 +49,11 @@ namespace platform
 
   // Lets another thread run.
   void yield() { win32::SwitchToThread(); }
+
+  // A block of bytes aligned to alignment, a power of two past malloc's 16 bytes, or null (Sizes.kpp's allocateBytes):
+  // _aligned_malloc's, which freeAligned gives back (_aligned_free; free cannot).
+  void* allocateAligned(usize bytes, usize alignment) { return _aligned_malloc(bytes, alignment); }
+  void freeAligned(void* block) { _aligned_free(block); }
 
   // C's errno of the calling thread.
   i32* errnoLocation() { return _errno(); }

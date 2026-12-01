@@ -1,0 +1,31 @@
+// spec: a name that the entity a using-declaration names does not declare is not declared, as through the entity's own name: `Priority::Lowest` after `using Low::Priority;`, `Box::eight` after `using Low::Box;`
+// error: using_declaration_of_a_scope_without_the_name_is_error.kpp:23: error: 'Priority::Lowest' is not declared
+// error: using_declaration_of_a_scope_without_the_name_is_error.kpp:24: error: Box has no member 'eight'
+namespace Low
+{
+  enum class Priority : i8
+  {
+    High,
+    Normal,
+  };
+
+  struct Box
+  {
+    static const i32 seven = 7;
+  };
+}
+
+namespace Up
+{
+  using Low::Priority;
+  using Low::Box;
+
+  i32 missing() { return i32(Priority::Lowest); }
+  i32 none() { return Box::eight; }
+}
+
+i32 main()
+{
+  std::println(Up::missing(), " ", Up::none());
+  return 0;
+}

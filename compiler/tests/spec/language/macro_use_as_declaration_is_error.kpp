@@ -1,0 +1,35 @@
+// spec: kpp has no macros (design.md 7), so a name in capitals where a declaration stands, used as C++ uses a macro (`NAME;`, `NAME(...);`, `NAME(...)` before a declaration, `NAME` before a `}`, a call among an enum's values), is an error in kpp source, at namespace scope, in a namespace, in a class and in an enum; the parser takes it for a macro of the C++ it converts, which it cannot expand
+// error: macro_use_as_declaration_is_error.kpp:10: error: kpp has no macros (design.md 7): a name alone is no declaration (at 'UNDECLARED_THING')
+// error: macro_use_as_declaration_is_error.kpp:11: error: kpp has no macros (design.md 7): a call is no declaration (at 'REGISTER_TYPE')
+// error: macro_use_as_declaration_is_error.kpp:14: error: kpp has no macros (design.md 7): a name alone is no declaration (at 'NAMESPACE_MACRO')
+// error: macro_use_as_declaration_is_error.kpp:18: error: kpp has no macros (design.md 7): a call is no declaration (at 'GENERATED_BODY')
+// error: macro_use_as_declaration_is_error.kpp:20: error: kpp has no macros (design.md 7): a name alone is no declaration (at 'DECLARE_FIELD')
+// error: macro_use_as_declaration_is_error.kpp:21: error: kpp has no macros (design.md 7): a name alone is no declaration (at 'TRAILING_MACRO')
+// error: macro_use_as_declaration_is_error.kpp:26: error: kpp has no macros (design.md 7): a call is no enumerator (at 'MORE_KINDS')
+// found by thread UE (2026-11-30): Unreal's CoreErrorTypes.h, expanded with UE_PRIVATE_DECLARE_ERROR_FIELD left in a struct (the expander's `, ## __VA_ARGS__`), declared none of the struct's fields and said nothing; each of these was passed over, and the program printed `0 4 Last`
+UNDECLARED_THING;
+REGISTER_TYPE(Payload);
+namespace Storage
+{
+  NAMESPACE_MACRO;
+}
+struct Payload
+{
+  GENERATED_BODY()
+  i32 value = 0;
+  DECLARE_FIELD;
+  TRAILING_MACRO
+};
+enum class Kind
+{
+  First,
+  MORE_KINDS(Second),
+  Last
+};
+
+i32 main()
+{
+  Payload p;
+  std::println(p.value, " ", sizeof(Payload), " ", Kind::Last);
+  return 0;
+}

@@ -93,7 +93,7 @@ const int limit = 2;   // error: top-level names are global
   namespace only; inside a namespace it is an error.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_name_from_another_file_is_error`.
+  `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper
@@ -357,10 +357,13 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **kpp:** built-in names, each one of C++'s types under another name (`i32` is `int`, `i64` is
   `long long`), so overloads and layouts are C++'s. `usize` is `u64`. `int`, `long`, `size_t` and the
   like keep C++'s meanings for C interop and are deprecated elsewhere: `--c-type-warnings` warns at
-  each, off by default so far.
+  each, off by default so far. Like C++'s `int`, the names are built in: only a data member, a member
+  function or an enumerator may take one (`typedef uint8_t u8;` or a local `i16` is an error, which the
+  converter drops or renames), and a bare name of one is kpp's type in every file.
 - **Why:** kovarex: "I always didn't like that they were so ambigous."
 - **See:** [design 13][d13]; specs `language/kpp_number_names_are_types_to_the_parser`,
-  `language/c_type_names_outside_extern_c_warn`, `language/integer_types_are_distinct`.
+  `language/c_type_names_outside_extern_c_warn`, `language/integer_types_are_distinct`,
+  `language/kpp_number_name_declared_is_error`, `language/kpp_number_name_as_a_member_or_enumerator`.
 
 ### A character literal holds at most four characters (built)
 
@@ -390,6 +393,17 @@ Container::value_type first(const Container& container) { return container[0]; }
   `&"abc"[n]` is the pointer.
 - **Why:** a reader expects text, and the program gets the wrong address silently.
 - **See:** [design 14][d14]; spec `language/string_literal_plus_integer_is_error`.
+
+### The library's literal suffixes need no using-directive (built)
+
+- **C++:** `"text"sv` and `"text"s` call the standard library's `operator""sv` and `operator""s`, found only after
+  `using namespace std::literals;` (or one of its inline namespaces).
+- **kpp:** they are a `std::StringView` and a `std::String` (`L"text"s` a `std::WString`) in every file, with no
+  using-directive, which kpp has none of for a library. Any other suffix that does not start with `_` is an error, as
+  in C++, and a program's literal operators keep the `_` (`operator""_km`).
+- **Why:** a library has no per-file imports (design 16), and converted code keeps C++'s `"text"sv`.
+- **See:** [design 4][d4]; specs `language/string_literal_sv_suffix_is_a_string_view`,
+  `language/string_literal_s_suffix_is_a_string`, `language/string_literal_unknown_suffix_is_error`.
 
 ### `T^` is `std::UniquePtr<T>` (built)
 
@@ -594,7 +608,8 @@ struct Celsius { implicit Celsius(double degrees); };
 - **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose
   parameters all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be
   default-initialized (a reference or const scalar member without an initializer, a member or base without
-  one). `std::isConstructible<T>` and the other traits answer by it. Where a class has none, `T x;` and `new T` are
+  one). `std::isConstructible<T>` and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a
+  class with only other constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are
   the checker's error naming why. A kpp enum with constructors keeps its implicit default the same way, which
   makes the zero value (2026-11-21, the game's RailLayer).
 - **Why:** kovarex (2026-11-17), after removing a `RemoteViewSurfaceData() = default;` from the game: the same
@@ -1228,11 +1243,14 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 
 ### `[[no_unique_address]]` works on every target (built)
 
-- **C++:** MSVC ignores it. Itanium also places a repeated empty member inside the class.
+- **C++:** MSVC ignores it, and honours `[[msvc::no_unique_address]]`, which clang and g++ ignore on the
+  other targets. Itanium also places a repeated empty member inside the class.
 - **kpp:** an empty member takes no storage, as an empty base. A member whose class another part of the
   class holds keeps its byte, so some classes are larger than Itanium's. Anywhere but on a non-static
-  data member that is no bit field it is an error.
-- **See:** [design 9][d9]; spec `classes/no_unique_address_empty_member_takes_no_storage`.
+  data member that is no bit field it is an error. `[[msvc::no_unique_address]]` is the same attribute,
+  on every target.
+- **See:** [design 9][d9]; specs `classes/no_unique_address_empty_member_takes_no_storage`,
+  `classes/msvc_no_unique_address_is_no_unique_address`.
 
 ### A pointer to a member of an incomplete class (built)
 

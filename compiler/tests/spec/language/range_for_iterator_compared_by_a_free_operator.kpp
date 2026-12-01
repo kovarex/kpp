@@ -1,0 +1,171 @@
+// spec: a range-for compares its iterators as C++'s `__begin != __end` does: where the iterator has no operator== of its own, `!(__begin == __end)` through a free operator== (C++20's rewritten candidate): a function, a function template whose requires clause asks for the iterator's own comparison (`template<typename L, typename R> requires ... bool operator==(const L&, const R&)`), a hidden friend of a class template's iterator, and `operator==(Done, const Counter&)` of a sentinel and the iterator, the operands the other way round (C++20's reversed candidate); in a function template's instance too. clang prints the same
+// found: Unreal Engine's Core, whose arrays' iterator compares through such a function template: 246 of its code-generation errors were "an iterator without operator!= or operator==", where the checker had found the operator
+struct Iter
+{
+  i32* at = nullptr;
+
+  i32& operator*() const { return *this.at; }
+
+  Iter& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+};
+
+bool operator==(const Iter& a, const Iter& b) { return a.at == b.at; }
+
+struct Three
+{
+  i32 values[3] = {1, 2, 3};
+
+  Iter begin() { return Iter{&this.values[0]}; }
+  Iter end() { return Iter{&this.values[0] + 3}; }
+};
+
+i32 compared = 0;
+
+template<typename L, typename R>
+concept WithOpEquals = requires(const L& l, const R& r) { l.opEquals(r); };
+
+template<typename L, typename R>
+  requires WithOpEquals<L, R> || WithOpEquals<R, L>
+bool operator==(const L& l, const R& r)
+{
+  if constexpr (WithOpEquals<L, R>)
+    return l.opEquals(r);
+  return r.opEquals(l);
+}
+
+template<typename T>
+class Checked
+{
+public:
+  Checked(T* at) : at(at) {}
+
+  T& operator*() const { return *this.at; }
+
+  Checked& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+
+  bool opEquals(const Checked& other) const
+  {
+    ++compared;
+    return this.at == other.at;
+  }
+
+private:
+  T* at = nullptr;
+};
+
+template<typename T, i32 N>
+class Array
+{
+public:
+  Checked<T> begin() { return Checked<T>(&this.items[0]); }
+  Checked<T> end() { return Checked<T>(&this.items[0] + N); }
+
+  T items[N] = {};
+};
+
+template<typename T>
+struct List
+{
+  struct Node
+  {
+    T value;
+    Node* next = nullptr;
+  };
+
+  struct It
+  {
+    Node* node = nullptr;
+
+    T& operator*() const { return this.node->value; }
+
+    It& operator++()
+    {
+      this.node = this.node->next;
+      return this;
+    }
+
+    friend bool operator==(const It& a, const It& b) { return a.node == b.node; }
+  };
+
+  It begin() const { return It{this.head}; }
+  It end() const { return It{nullptr}; }
+
+  Node* head = nullptr;
+};
+
+struct Done
+{
+};
+
+struct Counter
+{
+  i32 left = 0;
+
+  i32 operator*() const { return this.left; }
+
+  Counter& operator++()
+  {
+    --this.left;
+    return this;
+  }
+};
+
+bool operator==(Done, const Counter& c) { return c.left == 0; }
+
+struct Countdown
+{
+  i32 from = 0;
+
+  Counter begin() const { return Counter{this.from}; }
+  Done end() const { return Done{}; }
+};
+
+template<typename R>
+i32 sum(R& range)
+{
+  i32 total = 0;
+  for (auto& v : range)
+    total += v;
+  return total;
+}
+
+int main()
+{
+  Three three;
+  i32 total = 0;
+  for (i32 v : three)
+    total += v;
+  std::println(total);
+  Array<i32, 4> a;
+  for (i32 i = 0; i < 4; ++i)
+    a.items[i] = (i + 1) * 10;
+  for (i32& v : a)
+    v += 1;
+  std::String line;
+  for (i32 v : a)
+    line << v << " ";
+  std::println(line, "| ", compared);
+  List<i32>::Node n3{3};
+  List<i32>::Node n2{2, &n3};
+  List<i32>::Node n1{1, &n2};
+  List<i32> list;
+  list.head = &n1;
+  std::String listed;
+  for (i32 v : list)
+    listed << v << " ";
+  std::println(listed);
+  i32 down = 0;
+  for (i32 v : Countdown{4})
+    down = down * 10 + v;
+  std::println(down);
+  std::println(sum(three), " ", sum(a), " ", sum(list));
+  return 0;
+}

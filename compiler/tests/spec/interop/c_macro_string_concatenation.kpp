@@ -1,0 +1,10 @@
+// spec: an imported C macro whose body is string literals beside each other, or beside names of macros of one (`__CC_PRI64_PREFIX "d"`), is the one literal C reads (`ld lx abcd ld! 2 Software\Policies\EFS`)
+// found by thread UE (2026-11-30): a literal beside a name was a `const char*` that kpp's C read without its value, glibc's PRId64 printed as "" (a silent wrong answer), and literals beside each other were no constant
+extern "C" import "c_macro_string_concatenation.h";
+
+int main()
+{
+  std::println(CC_PRId64, " ", CC_PRIx64, " ", CC_TWO, " ", CC_NESTED, " ", std::String(CC_PRId64).size(), " ",
+               CC_EFSBLOB_REGPATH);
+  return 0;
+}

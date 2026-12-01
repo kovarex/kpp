@@ -156,12 +156,41 @@ void GlobalScope::finishIndex()
       impl->indexDecl(d, l.scope);
     }
   }
+  // A qualified definition whose scope nothing declares (`template<> struct fmt::formatter<Label> { ... }` without fmt,
+  // `struct Missing::Inner { ... }`) is an error naming the first part of its qualifier that names no scope. Until
+  // 2026-12-01 it stayed unattached and unreported: a partial specialization's went silently, and code generation stopped
+  // at a member function's body ("fatal: unknown exception").
+  for (auto& [d, context] : impl->deferredQualified)
+  {
+    if (!d->file || d->file->isLibrary || d->file->isImported)
+      continue;
+    FileOfLookups ofFile(d->file);
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+    std::string written = name.global ? "::" : "";
+    for (uint32_t k = 0; k < name.parts.size(); ++k)
+      written += (k ? "::" : "") + std::string(name.parts[k].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k].symbol) : "");
+    QualifiedName prefix = name;
+    std::string spelled = name.global ? "::" : "";
+    for (uint32_t k = 1; k < name.parts.size(); ++k)
+    {
+      prefix.parts.count = k;
+      spelled += (k > 1 ? "::" : "") + std::string(name.parts[k - 1].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k - 1].symbol) : "");
+      if (!impl->lookupQualified(prefix, context, nullptr, 0).scope)
+      {
+        impl->reportCheckerError(d->file, d->token, "'" + spelled + "' is not declared (a definition of " + written + " names it as its scope)");
+        break;
+      }
+    }
+  }
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);
   // Attach out-of-line static data member definitions to the declarations in their classes.
+  std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
   for (auto& [v, context] : impl->deferredVariables)
   {
+    if (!v->templateParams.empty())
+      templateVariables.emplace_back(v, context);
     FileOfLookups ofFile(v->file);
     QualifiedName qualifier = v->name;
     qualifier.parts.count -= 1;
@@ -172,9 +201,11 @@ void GlobalScope::finishIndex()
     if (l.scope && l.scope->kind == ScopeKind::Class)
     {
       if (Scope* special = impl->fullSpecializationScope(qualifier, context, &params, v->file, v->token))
-        l.scope = special; // `int Flag<true>::counter = 100;`: the specialisation's member
+        l.scope = impl->specializationMembers[v] = special; // `int Flag<true>::counter = 100;`: the specialisation's member
       else if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, v->templateParams, v->file))
-        l.scope = partial; // `template<class T> int Box<T*>::made = 20;`: the partial specialisation's, never the primary's
+        l.scope = impl->specializationMembers[v] = partial; // `template<class T> int Box<T*>::made = 20;`: the partial
+                                                            // specialisation's, never the primary's (its initializer
+                                                            // reads that one's members too: declContextFor, the walk)
     }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
@@ -190,6 +221,8 @@ void GlobalScope::finishIndex()
         const Ty* written = impl->specializedClassOf(v, v->name);
         instanceOnly = written && !written->args.empty();
       }
+      if (l.scope->kind == ScopeKind::Class)
+        impl->noteOutOfLineParams(v, l.scope);
       if (const std::vector<Entry>* entries = l.scope->find(v->name.last().symbol))
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
@@ -225,6 +258,17 @@ void GlobalScope::finishIndex()
   for (auto& [file, own] : impl->privateScopes)
     impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
+  // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
+  // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
+  // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
+  for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
+  // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
+  // until 2026-12-01 First stayed a type parameter constrained by E.
+  for (auto& [v, context] : templateVariables)
+    for (Decl* p : v->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, v->templateParams);
   // `using enum E;` in classes and namespaces: resolved here, single-threaded, so that the
   // parallel lookups only read them.
   for (Scope* s : impl->scopesWithUsingEnums)
@@ -273,6 +317,11 @@ void GlobalScope::finishIndex()
     f->file = g->file;
     f->parent = g->parent;
     f->templateParams = g->templateParams;
+    // (`template<typename T, ContainerSize N> Span(T (&array)[N]) -> Span<T, N>;`: N a constant of a named type, as a
+    // function template's is, collectTemplateParamNames's; until 2026-12-01 it stayed a type parameter constrained by
+    // ContainerSize, and the guide took no array)
+    for (Decl* p : f->templateParams)
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), context, f->templateParams);
     f->isTemplate = g->isTemplate;
     f->flags = g->flags & DF_Explicit;
     f->name = g->name;
@@ -385,11 +434,7 @@ void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
         add(m);
   }
   else if (f->name.parts.size() == 1)
-  {
-    if (const std::vector<Entry>* entries = impl->lexicalScopeOf(f)->find(symbol))
-      for (const Entry& e : *entries)
-        add(e.decl);
-  }
+    impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, add);
   // (As in C++ ([dcl.fct.default] 4): an instance's defaults are its declaration's, in terms of that
   // declaration's template parameters.)
   if (declarations.size() > 1 && (!f->templateParams.empty() || isTemplateContext(f)))
@@ -694,13 +739,17 @@ void GlobalScope::setCodeGenerated(bool generated)
   impl->codeGenerated = generated;
 }
 
-std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at)
+std::string GlobalScope::checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self, const Ty* inheritedBy)
 {
   if ((!impl->accessWarnings && !impl->accessErrors) || !ctor || !in || !at || !in->file)
     return {};
   std::vector<Scope*> context;
   impl->accessContext(in, context);
-  std::string denied = impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, nullptr);
+  // (an inherited constructor named in the class it builds: its friends may call a protected one)
+  inheritedBy = inheritedBy ? impl->types.unqualified(impl->types.stripRef(inheritedBy)) : nullptr;
+  Scope* naming = inheritedBy && inheritedBy->kind == TyKind::Class && !impl->types.isDependent(inheritedBy) ? impl->classScopeOf(inheritedBy) : nullptr;
+  std::string denied =
+    impl->checkAccessUse(ctor, at, in, in->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(in) : nullptr, context, naming, self);
   return impl->accessErrors ? denied : std::string();
 }
 
@@ -713,6 +762,21 @@ void GlobalScope::setDebug(bool debug) { impl->debug = debug; }
 bool GlobalScope::isDebug() const { return impl->debug; }
 
 void GlobalScope::setMsvcAbi(bool msvc) { impl->msvcAbi = msvc; }
+
+void GlobalScope::setWindowsTarget(bool windows) { impl->windowsTarget = windows; }
+
+GlobalScope::FrontLayouts GlobalScope::takeFrontLayouts()
+{
+  FrontLayouts out;
+  std::lock_guard lock(impl->frontLayoutsMutex);
+  for (const auto& [t, layout] : impl->frontLayouts)
+    out.sizes.emplace_back(t, layout.first, layout.second);
+  for (const auto& [key, offset] : impl->frontOffsets)
+    out.offsets.emplace_back(key.first, key.second, offset);
+  impl->frontLayouts.clear();
+  impl->frontOffsets.clear();
+  return out;
+}
 
 void GlobalScope::setLP64(bool lp64, bool wcharUnsigned)
 {
@@ -889,31 +953,48 @@ bool GlobalScope::isLibraryClass(const Ty* t, std::string_view name)
 FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context)
 {
   // The arguments' classes' friend functions are candidates beside the namespaces' (hiddenFriendClass
-  // gives the class instance of the one chosen).
+  // gives the class instance of the one chosen); those of several instances of one class template each with its
+  // instance's arguments, as the walk's operatorFunction has them (InstanceArgs).
   Subst friendArgs;
-  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs);
+  Impl::InstanceArgs friendInstances;
+  Lookup friends = impl->hiddenFriendLookup(symbol, argTypes, friendArgs, nullptr, &friendInstances);
+  Impl::InstanceArgs allInstances; // (friendInstances as entries of `all`, below)
+  allInstances.substs = friendInstances.substs;
+  allInstances.classes = friendInstances.classes;
   auto choose = [&](const Lookup& look) -> FunctionDecl*
   {
+    Impl::EntrySubsts entrySubsts;
+    const std::vector<const Subst*>* each = entrySubsts.build(allInstances.empty() ? nullptr : &allInstances, &friendArgs) ? &entrySubsts.perEntry : nullptr;
     std::vector<FunctionDecl*> candidates;
+    std::vector<const Subst*> substs;
     if (look.overloads)
     {
-      for (const Entry& e : *look.overloads)
-        if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
+      for (size_t i = 0; i < look.overloads->size(); ++i)
+        if (const Entry& e = (*look.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl)
+        {
           candidates.push_back(static_cast<FunctionDecl*>(e.decl));
+          substs.push_back(each && i < each->size() ? (*each)[i] : nullptr);
+        }
     }
     else
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
+    return impl->chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr,
+                             each && substs.size() == candidates.size() ? &substs : nullptr);
   };
   std::vector<Scope*> places;
   for (const Ty* a : argTypes)
     if (const Ty* t = a ? impl->types.stripRef(a) : nullptr; t && (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl)
     {
-      places.push_back(impl->lexicalScopeOf(t->decl));
+      places.push_back(impl->operandScopeOf(t->decl));
       impl->associatedNamespaces(t, places); // (its bases' and its arguments' too, [basic.lookup.argdep] 2)
     }
   places.push_back(impl->lexicalScopeOf(context));
+  // The private operators of the file context is written in (design.md 15), as the walk has them (the walk's
+  // privateScopeFor: an out-of-line member's file, not its class's).
+  Scope* own = context && context->file ? context->file->privateScope : nullptr;
+  if (own)
+    places.push_back(own);
   // Every place's functions ranked together, as C++ ranks argument-dependent lookup's and ordinary
   // lookup's: from each place the innermost scope declaring the name, and the friends (the walker's
   // operatorFunction does the same: language/operator_from_every_associated_namespace).
@@ -928,6 +1009,7 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
     }
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && seen.insert(look.decl).second)
       all.push_back(Entry{look.decl, nullptr});
+    allInstances.entry.resize(all.size(), -1);
   };
   for (Scope* place : places)
     for (Scope* s = place; s; s = s->parent)
@@ -942,7 +1024,19 @@ FunctionDecl* GlobalScope::findFree(uint32_t symbol, const std::vector<const Ty*
         add(look);
       break;
     }
-  if (friends.decl)
+  impl->hideGlobalsRedeclared(all, own);
+  allInstances.entry.resize(all.size(), -1); // (none of them a friend yet)
+  if (friends.decl && !friendInstances.empty())
+  {
+    // (each instance's friends, one declaration as often as the instances have it)
+    for (size_t i = 0; i < friends.overloads->size(); ++i)
+      if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !seen.count(e.decl))
+      {
+        all.push_back(e);
+        allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
+      }
+  }
+  else if (friends.decl)
     add(friends);
   if (all.empty())
     return nullptr;
@@ -960,16 +1054,27 @@ const Ty* GlobalScope::hiddenFriendClass(FunctionDecl* f, const std::vector<cons
   uint32_t symbol = impl->functionSymbol(f->name);
   for (const Ty* a : argTypes)
     impl->hiddenFriends(a, symbol, sets);
-  const Ty* out = nullptr;
+  std::vector<const Ty*> classes; // the instances declaring f
   for (const Impl::HiddenFriends& h : sets)
     for (const Entry& e : *h.entries)
-      if (e.decl == f)
-      {
-        if (out && out != h.cls)
-          return nullptr; // (two instances: the resolver said so)
-        out = h.cls;
-      }
-  return out;
+      if (e.decl == f && std::find(classes.begin(), classes.end(), h.cls) == classes.end())
+        classes.push_back(h.cls);
+  if (classes.size() < 2)
+    return classes.empty() ? nullptr : classes[0];
+  // Two instances of one class template declare it (Compatible<i32>::mixin's and Compatible<i64>::mixin's operator==): the
+  // one whose function overload resolution prefers for these arguments, as the walk ranked each with its own (InstanceArgs);
+  // none when neither is (the walk said so). Until 2026-12-01 none: the walk did not take the call either.
+  std::vector<Subst> substs;
+  for (const Ty* cls : classes)
+    substs.push_back(impl->substFor(cls));
+  std::vector<const Subst*> each;
+  for (const Subst& own : substs)
+    each.push_back(&own);
+  std::vector<FunctionDecl*> candidates(classes.size(), f);
+  bool ambiguous = false;
+  size_t chosen = SIZE_MAX;
+  FunctionDecl* best = impl->chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous, nullptr, nullptr, nullptr, nullptr, &each, &chosen);
+  return best && !ambiguous && chosen < classes.size() ? classes[chosen] : nullptr;
 }
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }
@@ -1320,6 +1425,7 @@ thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
+thread_local std::vector<GlobalScope::Impl::ValueInProgress> GlobalScope::Impl::valuesInProgress;
 thread_local bool GlobalScope::Impl::constCallPlaceRan = false;
 thread_local CallExpr* GlobalScope::Impl::constSiteCall = nullptr;
 thread_local const FunctionDecl* GlobalScope::Impl::constBodyOf = nullptr;
@@ -1525,14 +1631,17 @@ Decl* GlobalScope::definitionOf(Decl* d)
     else if (!cls && f->name.parts.size() == 1)
     {
       // A free function declared and defined separately: find the entry with a body.
-      Scope* s = impl->lexicalScopeOf(f);
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
-      if (const std::vector<Entry>* entries = s->find(symbol))
-        for (const Entry& e : *entries)
-          if (e.decl->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(e.decl)->body &&
-              impl->typeAs(static_cast<FunctionDecl*>(e.decl), f) == ft)
-            return e.decl;
+      Decl* definition = nullptr;
+      impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, [&](Decl* d)
+      {
+        if (!definition && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
+            impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
+          definition = d;
+      });
+      if (definition)
+        return definition;
     }
     return f;
   }
@@ -1766,6 +1875,14 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
   return s ? impl->declaredTypeOf(d, s, 0) : nullptr;
 }
 
+std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
+{
+  std::vector<Decl*> packs;
+  Subst s = toSubst(args);
+  impl->packsNamedIn(written, s, packs);
+  return packs;
+}
+
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
 {
   if (args.empty())
@@ -1792,7 +1909,12 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
     // value of its own: the type the walk deduced from its element.
     bool braced = v->init && v->init->kind == NodeKind::BraceInitExpr;
     if (v->init && v->init->ty && !braced)
-      return impl->deduceVariable(v, t, v->init->ty, v->init);
+    {
+      // (`decltype(auto) r = (x);` is a reference, as the walk deduces it: until 2026-11-30 an instance's such local was
+      // the initializer's type, a copy of x, silently, and of an `int&& r` member's `(o.r)` an int&& given an lvalue)
+      const Ty* init = t == impl->types.decltypeAutoType() ? Impl::decltypeOfExpression(v->init, v->init->ty, impl->types) : v->init->ty;
+      return impl->deduceVariable(v, t, init, v->init);
+    }
     if (const Ty* cached = v->cachedType.load(std::memory_order_acquire); cached && !impl->containsAuto(cached))
       return cached; // a range-for variable: the element type the loop deduced
   }
@@ -2055,6 +2177,11 @@ FunctionDecl* GlobalScope::chooseConstructor(const Ty* classType, const std::vec
   return impl->chooseConstructor(classType, argTypes, nullConstants, inheritedFrom, implicitOnly);
 }
 
+UsingNameDecl* GlobalScope::inheritingDeclaration(const Ty* classType, const Ty* declaring)
+{
+  return impl->inheritingDeclaration(classType, declaring);
+}
+
 EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)
 {
   return impl->enumWithConstructors(t);
@@ -2100,13 +2227,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
     return nullptr;
-  Subst subst = toSubst(args);
-  for (Decl* p = f; p; p = p->parent) // (`L::size()` of such a class: called with no arguments of its own)
-    if (p->elementMark && (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl))
-    {
-      subst = impl.withInstanceSubst(f, &subst);
-      break;
-    }
+  Subst subst = impl.bodySubst(f, toSubst(args));
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, *f->file->tokens, f->file->text);
   FileOfLookups walkedFile(f->file);
@@ -2127,7 +2248,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   // from the definition's own namespace, where the class is visible.
   w.scope = impl.lexicalScopeOf(f);
   if (f->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(f->name);
+    w.scope = w.semanticScopeFor(f, f->name);
   w.activeSubst = subst.pairs.empty() ? nullptr : &subst; // no arguments: the generic pass again (lambda types keep their identity)
   static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
   if (debugCalls)
@@ -2197,17 +2318,142 @@ FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& arg
   return copy;
 }
 
+// KPP_CHECK_PRIVATE_COPY (privateInstance): where two copies of the same nodes differ, kept the copy that kept the types,
+// typed the one typed by a walk of its own. The copiers allocate their blocks in the same order: each pair byte for byte, a
+// pointer into one copy's blocks matching the same place in the other's. A declaration in a `for constexpr` body may have
+// no type in kept where the walk gave it the last element's (the elements' walks type it). A declaration's type that its
+// walk does not write, which someone asking for it cached on the instance's node before the copy (a captured local's,
+// the function's own), is in kept only: the same as typeOf (the type asked for) gives typed's. The first difference, as a
+// sentence ("" for none); differences counts them all.
+static std::string privateCopyDifference(const std::vector<InstanceCopier::Block>& kept, const std::vector<InstanceCopier::Block>& typed,
+                                         const std::function<size_t(uint32_t token)>& lineOf, const std::function<const Ty*(Decl*)>& typeOf,
+                                         size_t& differences)
+{
+  if (kept.size() != typed.size())
+  {
+    ++differences;
+    return "the copies allocated " + std::to_string(kept.size()) + " and " + std::to_string(typed.size()) + " blocks";
+  }
+  using Starts = std::vector<std::pair<uintptr_t, uint32_t>>;
+  auto startsOf = [](const std::vector<InstanceCopier::Block>& blocks)
+  {
+    Starts starts;
+    starts.reserve(blocks.size());
+    for (uint32_t i = 0; i < blocks.size(); ++i)
+      starts.push_back({uintptr_t(blocks[i].at), i});
+    std::sort(starts.begin(), starts.end());
+    return starts;
+  };
+  Starts keptStarts = startsOf(kept), typedStarts = startsOf(typed);
+  // A pointer's block and offset in it, or (UINT32_MAX, 0) outside the copy.
+  auto place = [](const std::vector<InstanceCopier::Block>& blocks, const Starts& starts, uintptr_t p) -> std::pair<uint32_t, uintptr_t>
+  {
+    auto it = std::upper_bound(starts.begin(), starts.end(), std::make_pair(p, UINT32_MAX));
+    if (it == starts.begin())
+      return {UINT32_MAX, 0};
+    --it;
+    if (p - it->first >= blocks[it->second].size)
+      return {UINT32_MAX, 0};
+    return {it->second, p - it->first};
+  };
+  std::string first;
+  for (size_t i = 0; i < kept.size(); ++i)
+  {
+    auto* a = static_cast<const unsigned char*>(kept[i].at);
+    auto* b = static_cast<const unsigned char*>(typed[i].at);
+    if (kept[i].size != typed[i].size || kept[i].node != typed[i].node || (kept[i].node && a[0] != b[0]))
+    {
+      ++differences;
+      if (first.empty())
+        first = "block " + std::to_string(i) + " is not the same node";
+      continue;
+    }
+    bool isDecl = kept[i].node && NodeKind(a[0]) >= NodeKind::NamespaceDecl && NodeKind(a[0]) <= NodeKind::ImportDecl;
+    for (size_t at = 0; at < kept[i].size; at += 8)
+    {
+      size_t length = std::min<size_t>(8, kept[i].size - at);
+      if (std::memcmp(a + at, b + at, length) == 0)
+        continue;
+      uintptr_t wordA = 0, wordB = 0;
+      std::memcpy(&wordA, a + at, length);
+      std::memcpy(&wordB, b + at, length);
+      if (length == 8)
+      {
+        std::pair<uint32_t, uintptr_t> pa = place(kept, keptStarts, wordA), pb = place(typed, typedStarts, wordB);
+        if (pa.first != UINT32_MAX && pa == pb)
+          continue;
+        bool cachedType = isDecl && a + at == reinterpret_cast<const unsigned char*>(&reinterpret_cast<const Decl*>(a)->cachedType);
+        if (cachedType && kept[i].inElementBody && wordA == 0)
+          continue;
+        if (cachedType && wordB == 0 && uintptr_t(typeOf(static_cast<Decl*>(const_cast<void*>(typed[i].at)))) == wordA)
+          continue;
+      }
+      ++differences;
+      if (!first.empty())
+        continue;
+      char hex[64];
+      std::snprintf(hex, sizeof hex, "%llx, typed %llx", (unsigned long long)wordA, (unsigned long long)wordB);
+      first = (kept[i].node ? std::string(nodeKindName(NodeKind(a[0]))) + " (line " + std::to_string(lineOf(reinterpret_cast<const Node*>(a)->token)) + ")"
+                            : "an array of " + std::to_string(kept[i].size) + " bytes") +
+              " at byte " + std::to_string(at) + ": kept " + hex;
+    }
+  }
+  return first;
+}
+
 FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
 {
   if (!f->file || !f->file->tokens)
     return f;
   FunctionDecl* shared = instanceBody(f, args, objectType);
   impl->declarationOfDefinition(f);
+  // The instantiation's nodes copied with the types their walk wrote, which a walk of the copy's own wrote again until
+  // 2026-12-01: 6.8% of codegen's CPU time in the game's debug build. Nodes that hold what that walk made of its own
+  // (InstanceCopier::keepTypes) are copied again without the types, and typed.
+  static const bool check = std::getenv("KPP_CHECK_PRIVATE_COPY") != nullptr;
+  std::vector<InstanceCopier::Block> keptBlocks;
   InstanceCopier copier(impl->instanceArena());
   copier.keepClosures = true; // its lambdas are the instantiation's types
+  copier.keepTypes = true;
+  if (check)
+    copier.blocks = &keptBlocks;
   FunctionDecl* copy = copier.function(shared);
-  copy->instanceMark = shared->instanceMark;
-  typeFunctionFor(f, copy, args, objectType);
+  if (copy)
+  {
+    copy->instanceMark = shared->instanceMark;
+    // What a walk of the copy records before it types it: its arguments, which the classes in it see (Impl::instanceSubstOf),
+    // the closures kept among them, which fixReferences made the copy's.
+    if (Subst s = impl->bodySubst(f, toSubst(args)); !s.pairs.empty())
+      impl->recordInstanceSubst(copy, s);
+    if (!check)
+      return copy;
+  }
+  std::vector<InstanceCopier::Block> typedBlocks;
+  InstanceCopier typing(impl->instanceArena());
+  typing.keepClosures = true;
+  if (check)
+    typing.blocks = &typedBlocks;
+  FunctionDecl* typed = typing.function(shared);
+  typed->instanceMark = shared->instanceMark;
+  typeFunctionFor(f, typed, args, objectType);
+  if (!copy)
+    return typed;
+  static std::atomic<size_t> checked{0}, differing{0};
+  auto lineOf = [&](uint32_t token)
+  {
+    size_t line = 1;
+    for (size_t i = 0, end = (*f->file->tokens)[std::min<size_t>(token, f->file->tokens->size() - 1)].offset; i < end && i < f->file->text.size(); ++i)
+      line += f->file->text[i] == '\n';
+    return line;
+  };
+  size_t differences = 0;
+  std::string first = privateCopyDifference(keptBlocks, typedBlocks, lineOf, [&](Decl* d) { return typeOfDecl(d); }, differences);
+  size_t n = ++checked, d = differing += !first.empty();
+  if (!first.empty())
+    std::fprintf(stderr, "%s:%zu: error: KPP_CHECK_PRIVATE_COPY: the private copy of %s that kept its types differs from one typed by its own walk in %zu places, the first %s\n",
+                 f->file->path.c_str(), lineOf(f->token), impl->debugName(f->name.last().symbol).c_str(), differences, first.c_str());
+  if (n % 2000 == 0)
+    std::fprintf(stderr, "KPP_CHECK_PRIVATE_COPY: %zu copies checked, %zu differ\n", n, d);
   return copy;
 }
 
@@ -2295,7 +2541,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   pushLoopVariables(w.locals, subst);
   w.scope = impl.lexicalScopeOf(v);
   if (v->name.parts.size() > 1)
-    w.scope = w.semanticScopeFor(v->name);
+    w.scope = w.semanticScopeFor(v, v->name);
   w.activeSubst = &subst;
   if (Decl* cls = Impl::enclosingClassDecl(w.scope))
     w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
@@ -2519,6 +2765,12 @@ void GlobalScope::beginRewalk()
   {
     std::lock_guard lock(membersOutsideMutex);
     membersOutsideSink = &impl->membersReadOutside;
+  }
+  {
+    // (what the last build's constants took: a type it named may be gone, and another at its address)
+    std::lock_guard lock(impl->frontLayoutsMutex);
+    impl->frontLayouts.clear();
+    impl->frontOffsets.clear();
   }
   {
     std::lock_guard made(impl->rewalkMadeMutex);
@@ -3358,12 +3610,15 @@ void GlobalScope::makeAliasNames()
 void GlobalScope::unindexFunction(FunctionDecl* f)
 {
   ++impl->indexVersion;
+  impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
   {
     std::vector<FunctionDecl*>& members = attachedTo->second->outOfLineMembers;
     members.erase(std::remove(members.begin(), members.end(), f), members.end());
     impl->outOfLineScope.erase(attachedTo);
+    for (const Decl* p : f->templateParams)
+      impl->outOfLineParamClass.erase(p);
   }
   else if (f->name.parts.size() == 1)
   {
@@ -3387,6 +3642,9 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
+  for (const Decl* p : v->templateParams)
+    impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
+  impl->specializationMembers.erase(v);
   if (v->name.parts.size() == 1)
   {
     uint32_t symbol = v->name.parts[0].symbol;

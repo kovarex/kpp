@@ -241,15 +241,15 @@ int nested()
   int inHandler = -1;
   try
   {
-    Tracked i11(11);
-    Tracked i12(12);
-    Tracked i13(13);
-    Tracked i14(14);
-    Tracked i15(15);
-    Tracked i16(16);
-    Tracked i17(17);
-    Tracked i18(18);
-    Tracked i19(19);
+    Tracked t11(11);
+    Tracked t12(12);
+    Tracked t13(13);
+    Tracked t14(14);
+    Tracked t15(15);
+    Tracked t16(16);
+    Tracked t17(17);
+    Tracked t18(18);
+    Tracked t19(19);
     take(o1, o2, 500);
   }
   catch (int)

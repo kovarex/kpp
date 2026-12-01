@@ -1,0 +1,117 @@
+// spec: a pack expansion's elements retype the statements from the function's body down to the expansion's statement (that statement whole, the declarations beside them), as a `for constexpr`'s elements do, not the whole function once per element: expansions in a case of a switch in a range-for in an if, in a while's condition and body in a try, in an if, in a `for constexpr`'s body, in a constructor's initializers and body, an expansion inside another's pattern (`firstPlusCount(args, args...)...`), a type pack's inside a parameter pack's, a lambda declared beside them that expands the pack and is called in a pattern, and after each the pack again (`count<Args...>()`, typed for the whole pack); clang's and g++'s output for the same program in C++
+i32 weigh(i32 x) { return x * 2; }
+i32 weigh(f64 x) { return i32(x * 10); }
+i32 weigh(const std::String& s) { return i32(s.size()) * 100; }
+
+i32 sum() { return 0; }
+
+template<typename T, typename... Rest>
+i32 sum(T first, Rest... rest) { return first + sum(rest...); }
+
+template<typename... Ts>
+i32 count() { return i32(sizeof...(Ts)); }
+
+template<typename... Args>
+i32 atDepth(i32 mode, Args... args)
+{
+  i32 total = 0;
+  auto scale = 3;
+  std::Vector<i32> rounds = {1, 2};
+  if (mode > 0)
+  {
+    for (i32 round : rounds)
+    {
+      switch (mode)
+      {
+        case 1:
+          total += (weigh(args) + ...) * scale * round;
+        case 2:
+          i32 inner = (... + weigh(args));
+          total += inner;
+        default:
+          total -= 1;
+      }
+    }
+  }
+  else
+  {
+    try
+    {
+      while (total < (weigh(args) + ...) * 2)
+        total += (weigh(args) * ... * 1);
+    }
+    catch (...)
+    {
+      total = -1;
+    }
+  }
+  total += sum(weigh(args)...) + count<Args...>() * 1000;
+  return total;
+}
+
+template<typename... Args>
+i32 lambdaInPattern(Args... args)
+{
+  i32 before = (weigh(args) + ...);
+  auto all = [&] { return sum(weigh(args)...); };
+  i32 each = ((weigh(args) + all()) + ...);
+  before += count<Args...>() * 1000;
+  return before * 10000 + each * 10 + count<Args...>();
+}
+
+template<typename T, typename... Rest>
+i32 firstPlusCount(T first, [[maybe_unused]] Rest... rest) { return weigh(first) + i32(sizeof...(rest)); }
+
+template<typename... Args>
+i32 nested(Args... args)
+{
+  i32 lead = 1;
+  if (lead > 0)
+    lead += sum(firstPlusCount(args, args...)...);
+  return lead + count<Args...>() * 1000;
+}
+
+template<typename... Ts>
+i32 sizesBeside(Ts... values)
+{
+  i32 total = 0;
+  if (sizeof...(Ts) > 0)
+    total = sum((weigh(values) + sum(i32(sizeof(Ts))...))...);
+  return total + count<Ts...>() * 1000;
+}
+
+template<typename... Args>
+i32 inForConstexpr(Args... args)
+{
+  i32 total = 0;
+  for constexpr (i32 k : {1, 2})
+    total += k * (weigh(args) + ...);
+  return total + count<Args...>() * 1000;
+}
+
+struct Totals
+{
+  template<typename... Args>
+  Totals(Args... args) : first(sum(weigh(args)...)), second((weigh(args) * ... * 1))
+  {
+    i32 extra = 0;
+    if (this.first > 0)
+      extra = (weigh(args) + ...);
+    this.third = extra + count<Args...>() * 1000;
+  }
+
+  i32 first = 0;
+  i32 second = 0;
+  i32 third = 0;
+};
+
+i32 main()
+{
+  std::String ab = "ab";
+  std::println(atDepth(1, 1, 2.5, ab), " ", atDepth(2, 1, 2.5), " ", atDepth(3, 1), " ", atDepth(0, 1, 2.5));
+  std::println(lambdaInPattern(1, 2.5), " ", lambdaInPattern(ab));
+  std::println(nested(1, 2.5, ab), " ", sizesBeside(1, 2.5), " ", inForConstexpr(1, 2.5));
+  Totals t(1, 2.5);
+  std::println(t.first, " ", t.second, " ", t.third);
+  return 0;
+}

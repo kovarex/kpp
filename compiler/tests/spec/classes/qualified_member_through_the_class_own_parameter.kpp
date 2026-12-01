@@ -1,0 +1,55 @@
+// spec: in a class template deriving from its own parameter (`template<typename Container, typename Index> class IndexedBy : public Container`), a member named through that parameter in an instance (`this.Container::at(i)`, `this.Container::operator[](i)`, const and not, beside deleted overloads of the name for another index type; `this.B::value()` of a virtual function) is the member of the class the instance binds it to, called without virtual dispatch; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): core/enum_type.hpp's EnumClassIndexContainer (`return this->Container::at(to_underlying(pos));`), whose calls had no function in an instance: the code generator said "'at' of const IndexedBy<...> is no data member", and crashed naming `operator[]`
+enum class Slot : u8
+{
+  First,
+  Second,
+  Third
+};
+
+template<typename Container, typename Index>
+class IndexedBy : public Container
+{
+public:
+  Container::reference at(usize pos) = delete;
+  Container::reference at(const Index& pos) { return this.Container::at(usize(pos)); }
+  Container::const_reference at(usize pos) const = delete;
+  Container::const_reference at(const Index& pos) const { return this.Container::at(usize(pos)); }
+  Container::reference operator[](usize pos) = delete;
+  Container::reference operator[](const Index& pos) { return this.Container::operator[](usize(pos)); }
+  Container::const_reference operator[](usize pos) const = delete;
+  Container::const_reference operator[](const Index& pos) const { return this.Container::operator[](usize(pos)); }
+};
+
+class Base
+{
+public:
+  virtual i32 value() const { return 1; }
+};
+
+class Derived : public Base
+{
+public:
+  i32 value() const override { return 2; }
+};
+
+template<typename B>
+class Wrapper : public B
+{
+public:
+  i32 value() const override { return 10 + this.B::value(); }
+};
+
+i32 main()
+{
+  IndexedBy<std::Array<i32, 3>, Slot> counts = {{{4, 5, 6}}};
+  counts[Slot::Second] = 50;
+  counts.at(Slot::Third) += 600;
+  const IndexedBy<std::Array<i32, 3>, Slot>& view = counts;
+  std::println(view[Slot::First], " ", view.at(Slot::Second), " ", view[Slot::Third], " ", counts.size());
+  Wrapper<Derived> w;
+  Wrapper<Base> plain;
+  const Base& b = w;
+  std::println(w.value(), " ", b.value(), " ", plain.value());
+  return 0;
+}

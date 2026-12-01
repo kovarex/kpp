@@ -1,0 +1,34 @@
+// spec: std::StringStream (std::stringstream, std::ostringstream, std::istringstream) is an OutStream over a String: `<<` writes text, a StringView, characters and numbers to it, str() is the String and str(text) starts it over; writing starts at the beginning of the text it was made with, overwriting it; getline(stream, line[, delimiter]) reads it from where the last read stopped, the last line without a delimiter too, a '\r' kept; reading at the end fails and sets the end, and a stream that is not good reads nothing until clear(); clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): engine_gui.cpp's `std::stringstream res; res << GetString(...); res << '\n'; ... return res.str();` (four of them), cargotype.cpp's and town_gui.cpp's ("'std::StringStream' is not declared", 6 errors), and driver.cpp's `std::istringstream buffer(name); std::getline(buffer, dname, ':'); while (std::getline(buffer, param, ','))`, fileio.cpp's and console_cmds.cpp's ("'istringstream' is not declared", 3)
+i32 main()
+{
+  std::StringStream out;
+  std::StringView unit = "weight";
+  out << "cost " << 125 << ", " << unit << ' ' << 2.5 << '\n';
+  std::print(out.str());
+  std::StringStream over("abcdef");
+  over << "XY";
+  std::StringStream again;
+  again << "old";
+  again.str("new text");
+  again << "N";
+  std::println(over.str(), " ", again.str());
+  std::StringStream in("ttd:a,b,,c");
+  std::String name;
+  std::getline(in, name, ':');
+  std::print(name, " ->");
+  std::String param;
+  while (std::getline(in, param, ','))
+    std::print(" [", param, "]");
+  std::println(" ", in.eof(), " ", in.fail(), " ", bool(in), " ", param.size());
+  in.clear();
+  in.str("x,y");
+  std::getline(in, param, ',');
+  std::println(param, " ", in.good());
+  std::StringStream text("one\r\ntwo\n\nthree");
+  std::String line;
+  while (std::getline(text, line))
+    std::print(line.size(), " ");
+  std::println(text.eof());
+  return 0;
+}

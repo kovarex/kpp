@@ -1,0 +1,98 @@
+// spec: the address of a member of a class template's instance is a pointer to a member of that instance, as `&Plain::get` is Plain's: `&Box<i32>::get` is an `i32 (Box<i32>::*)() const`, `&Box<i32>::v` an `i32 Box<i32>::*`, and `&Holder<i16>::v` of a member its base Box<i16> declares an `i16 Box<i16>::*`; so where a member function template of a class nested in an instance does not form under the arguments it is named with (`&Concept::check<Ts...>`, Concept `Task<Unmarked>::CMark`), a function template whose parameter is `decltype(&Concept::check<Ts...>)*` is no candidate, and a concept check made so (Unreal's TModels_V) is false for a type without the member, an `if constexpr` on it leaving the call out; clang prints the same
+// found in Unreal's Core (2026-11-30): such an address was a pointer to a member of the template's own Box<T>, dependent, so `std::isSame<decltype(&Box<i32>::get), i32 (Box<i32>::*)() const>` was no constant and a substitution that failed in it went unseen: `resolve<Outer<i32>::C, Unmarked>` took the `decltype` overload, silently (2 for 1), and FAsyncTask<TTask>::MarkAsCanceled's `if constexpr (TModels_V<CMarkAsCanceled, TTask>)` its branch for tasks without MarkAsCanceled ("FGenericReadRequestWorker has no member 'MarkAsCanceled'"); templates/member_template_of_a_class_template_instance_named_with_its_arguments had the gap left
+template <typename T>
+struct Outer
+{
+  struct C
+  {
+    template <typename U>
+    auto check(U& u) -> decltype(u.mark());
+  };
+};
+
+struct Plain
+{
+  template <typename U>
+  auto check(U& u) -> decltype(u.mark());
+};
+
+template <typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::check<Ts...>)*))[2];
+template <typename Concept, typename... Ts>
+char (&resolve(...))[1];
+
+template <typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+struct Marked
+{
+  i32 marks = 0;
+
+  void mark() { this.marks += 1; }
+};
+
+struct Unmarked
+{
+  i32 marks = 0;
+};
+
+template <typename T>
+struct Task
+{
+  struct CMark
+  {
+    template <typename TaskType>
+    auto check(TaskType& task) -> decltype(task.mark());
+  };
+
+  void cancel()
+  {
+    if constexpr (models<CMark, T>)
+      this.task.mark();
+  }
+
+  T task;
+};
+
+template <typename T>
+struct Box
+{
+  T v;
+
+  i32 get() const { return 1; }
+};
+
+template <typename T>
+struct Holder : Box<T>
+{
+};
+
+template <typename T>
+struct ClassOf;
+
+template <typename R, typename C>
+struct ClassOf<R C::*>
+{
+  using Type = C;
+};
+
+i32 main()
+{
+  std::println(sizeof(resolve<Outer<i32>::C, Marked>(nullptr)), sizeof(resolve<Outer<i32>::C, Unmarked>(nullptr)), " ",
+               sizeof(resolve<Plain, Marked>(nullptr)), sizeof(resolve<Plain, Unmarked>(nullptr)));
+  Task<Marked> marked;
+  marked.cancel();
+  Task<Unmarked> unmarked;
+  unmarked.cancel();
+  std::println(models<Task<Marked>::CMark, Marked>, " ", models<Task<Unmarked>::CMark, Unmarked>, " ", marked.task.marks, " ",
+               unmarked.task.marks);
+  std::println(std::isSame<decltype(&Box<i32>::get), i32 (Box<i32>::*)() const>, " ",
+               std::isSame<decltype(&Box<i32>::v), i32 Box<i32>::*>, " ",
+               std::isSame<decltype(&Holder<i16>::v), i16 Box<i16>::*>, " ",
+               sizeof(ClassOf<decltype(&Box<i8>::v)>::Type));
+  Holder<i16> holder;
+  holder.v = 5;
+  i16 Box<i16>::*member = &Holder<i16>::v;
+  std::println(holder.*member);
+  return 0;
+}

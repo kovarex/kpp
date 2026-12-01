@@ -1,0 +1,45 @@
+// spec: std::fromChars(first, last, value[, base]) (std::from_chars of an integer) reads a '-' for a signed type, then digits of the base (2 to 36, after 9 the letters of either case) and nothing else (no whitespace, '+' or 0x); its FromCharsResult's ptr is the first character after the digits and ec Errc(); with no digit ptr is first and ec Errc::invalid_argument, with a number the type cannot hold ptr is after the digits and ec Errc::result_out_of_range; value is set only when ec is Errc(); the result binds as `auto [ptr, ec]` and compares with ==; clang and g++ print the same
+// found by the OpenTTD thread (2026-12-01): network.cpp's `auto [_, err] = std::from_chars(company_string.data(), company_string.data() + company_string.size(), company_value)` of a uint8_t, string_consumer.hpp's `result.ec == std::errc::result_out_of_range`, vehicle_cmd.cpp's `std::from_chars(..., num, 10).ec` ("'from_chars' is not declared", 7 errors)
+template<typename T>
+void show(std::StringView text, T start, i32 base = 10)
+{
+  T value = start;
+  auto [ptr, ec] = std::fromChars(text.data(), text.data() + text.size(), value, base);
+  std::print(i64(value), "/", ptr - text.data(), "/", i32(ec), " ");
+}
+
+i32 main()
+{
+  show<u8>("123abc", 9);
+  show<u8>("255", 9);
+  show<u8>("256", 9);
+  show<u8>("-1", 9);
+  show<i8>("-128", 9);
+  show<i8>("-129", 9);
+  show<i8>("127", 9);
+  show<i8>("128", 9);
+  std::println();
+  show<i32>("", 9);
+  show<i32>(" 5", 9);
+  show<i32>("+5", 9);
+  show<i32>("-", 9);
+  show<i32>("-0", 9);
+  show<i32>("007x", 9);
+  show<i32>("0x1A", 9, 16);
+  show<i32>("1aF", 9, 16);
+  show<i32>("zZ", 9, 36);
+  show<i32>("1012", 9, 2);
+  std::println();
+  u64 big = 0;
+  std::StringView most = "18446744073709551615";
+  std::FromCharsResult result = std::fromChars(most.data(), most.data() + most.size(), big);
+  std::StringView over = "18446744073709551616";
+  u64 kept = 7;
+  std::FromCharsResult tooBig = std::fromChars(over.data(), over.data() + over.size(), kept);
+  i64 least = 0;
+  std::StringView lowest = "-9223372036854775808";
+  std::fromChars(lowest.data(), lowest.data() + lowest.size(), least);
+  bool same = tooBig == std::FromCharsResult{over.data() + over.size(), std::Errc::result_out_of_range};
+  std::println(big, " ", result.ptr == most.data() + most.size(), " ", result.ec == std::Errc(), " ", kept, " ", same, " ", least);
+  return 0;
+}

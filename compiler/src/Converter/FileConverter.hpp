@@ -206,6 +206,10 @@
       bool member;                                     // a member: the union goes before it, its type becomes the union
       uint32_t memberStart;                            // where the member's declaration starts (its line)
       std::vector<std::pair<uint32_t, uint32_t>> args; // the alternatives' types, as offsets
+      // An anonymous variant's use (Variants::anonymous): its type becomes the union, which the program's first use
+      // declares at the end of its file, in the global namespace. A shared member declares none either.
+      bool anonymous = false;
+      bool declares = true;
     };
     // std::get<T>(x), std::holds_alternative<T>(x), std::get_if<T>(p), std::visit(f, x) on a variant.
     struct VariantUse
@@ -629,10 +633,28 @@
       std::string text = expansion;
       while (!text.empty() && isspace((unsigned char)text.back()))
         text.pop_back();
-      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`)
-      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ") != std::string::npos)
+      // (--convert-native-tests: `test Name : Fixture`, `test Name : Fixture(Parameter)`; Catch2's
+      // TEST_CASE_METHOD `test kpp_catch_test_mark("name") : Fixture`, its fixture after the name's string)
+      size_t markEnd = 0;
+      if (text.rfind("test kpp_catch_test_mark(", 0) == 0)
       {
-        std::string fixture = text.substr(text.find(" : ") + 3);
+        int depth = 0;
+        for (; markEnd < text.size(); ++markEnd)
+        {
+          if (text[markEnd] == '"')
+          {
+            for (++markEnd; markEnd < text.size() && text[markEnd] != '"'; ++markEnd)
+              markEnd += text[markEnd] == '\\';
+          }
+          else if (text[markEnd] == '(')
+            ++depth;
+          else if (text[markEnd] == ')' && --depth == 0)
+            break;
+        }
+      }
+      if (classesByName && open < toks.size() && toks[open].is(P::LBrace) && text.rfind("test ", 0) == 0 && text.find(" : ", markEnd) != std::string::npos)
+      {
+        std::string fixture = text.substr(text.find(" : ", markEnd) + 3);
         fixture = fixture.substr(0, fixture.find('('));
         while (!fixture.empty() && isspace((unsigned char)fixture.back()))
           fixture.pop_back();
@@ -781,6 +803,19 @@
     }
     void seedHeaderMacros()
     {
+      // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
+      // their names.
+      if (!in.c && includesCatch(text))
+      {
+        catchTests = true;
+        for (const auto& [name, macro] : catchMacros())
+        {
+          LocalMacro m;
+          m.params = macro.first;
+          m.body = macro.second;
+          localMacros[name].push_back(m);
+        }
+      }
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {
@@ -804,7 +839,7 @@
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
           static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || rewrittenByName.count(name) ||
+          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name) || rewrittenByName.count(name) ||
               localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;
@@ -874,6 +909,10 @@
 
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
+    // An insertion before whatever a replacement at offset writes there (a macro's text written out, a rename), where
+    // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
+    // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
+    void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
     // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
@@ -1023,6 +1062,7 @@
 
 #include "FileConverterPreprocessorLines.inl"
 #include "FileConverterTokens.inl"
+#include "FileConverterFmt.inl"
 #include "FileConverterDeclarations.inl"
 #include "FileConverterBodies.inl"
 #include "FileConverterC.inl"
@@ -1036,6 +1076,7 @@
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
+      fmtOwnCallsByTokens();
       dropExplicitInstantiationsWithoutEffect();
       if (in.c)
       {
@@ -1048,8 +1089,10 @@
       removeUnparsedDefinitions();
       // (the printf rewrite's closings after its arguments: after every other edit there)
       edits.insert(edits.end(), backEdits.begin(), backEdits.end());
-      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it.
-      auto byOffset = [](const Edit& a, const Edit& b) { return a.offset != b.offset ? a.offset < b.offset : a.length > b.length; };
+      // By offset; at the same offset the longest first, so that a removal cancels the edits inside it (but an
+      // insertBefore's insertion first, before the replacement there).
+      auto byOffset = [](const Edit& a, const Edit& b)
+      { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
       // which cancels the edits inside it; the innermost first, as a use inside another's argument
@@ -1079,7 +1122,8 @@
                 args.push_back(applyEdits(edits, b, e, true));
                 spellings.push_back(std::string(text.substr(b, e - b)));
               }
-              std::string expansion = rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings));
+              noteFmtMacroArguments(use.args, args);
+              std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
@@ -1141,19 +1185,43 @@
           bool endsCase = false, takesSemicolon = false;
           size_t next = text.find_first_not_of(" \t\r\n", use.end);
           bool semicolonAfter = next != std::string_view::npos && text[next] == ';';
-          std::string expansion = dropTrailingBreaksInExpansion(rewritePrintfText(expandArguments(*use.replacement, args, spellings)), labelAfterUse(use.end),
-                                                                semicolonAfter, &endsCase, &takesSemicolon);
+          noteFmtMacroArguments(use.args, args);
+          std::string expansion = dropTrailingBreaksInExpansion(rewriteVariantText(rewriteFmtText(rewritePrintfText(expandArguments(*use.replacement, args, spellings)))),
+                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon);
           if (endsCase)
             withdrawFallthrough(use.begin);
           edits.push_back({use.begin, (takesSemicolon ? uint32_t(next + 1) : use.end) - use.begin, expansion});
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // The file's anonymous variants (Variants::anonymous): their uses, and the unions it declares.
+      if (variants)
+        if (auto anonymous = variants->anonymous.find(&in); anonymous != variants->anonymous.end())
+          for (const AnonymousVariantUse& use : anonymous->second)
+          {
+            VariantDeclaration v;
+            v.info = &variants->all[use.info];
+            v.member = true;
+            v.anonymous = true;
+            v.declares = use.declares;
+            v.begin = toks[use.start].offset;
+            v.end = toks[use.close].is(P::Shr) ? toks[use.close].offset + 1 : endOffset(use.close); // (`>>` closes another too)
+            v.memberStart = uint32_t(text.size());
+            for (auto [a0, a1] : use.args)
+              v.args.push_back({toks[a0].offset, endOffset(a1 - 1)});
+            variantDeclarations.push_back(std::move(v));
+            counts.add(use.declares ? "anonymous std::variant types to union enum" : "anonymous std::variant types written as their union");
+          }
       // std::variant declarations and uses, now that the edits inside their types and arguments are known.
       if (!variantDeclarations.empty() || !variantUses.empty())
       {
         for (const VariantDeclaration& v : variantDeclarations)
         {
+          if (!v.declares)
+          {
+            edits.push_back({v.begin, v.end - v.begin, unionNameAt(*v.info, v.begin)});
+            continue;
+          }
           size_t lineStart = v.memberStart;
           std::string indent;
           for (size_t p = lineStart; p < text.size() && (text[p] == ' ' || text[p] == '\t'); ++p)
@@ -1165,7 +1233,7 @@
             // A block's union names its blocks' classes as written (they have no qualified name),
             // the others qualified as any union's (an alternative named String hides the type).
             if (!v.info->localTypes.count(normalizedSpelling(type)))
-              type = qualifiedAlternativeType(type, *v.info, v.memberStart);
+              type = v.anonymous ? qualifiedAlternativeType(type, *v.info, v.begin, true) : qualifiedAlternativeType(type, *v.info, v.memberStart);
             list += std::string(list.empty() ? "" : ", ") + "{" + v.info->alternatives[a].name + ", " + type + "}";
           }
           // std::variant's ==, the same alternative with equal values; a template, so that as for
@@ -1191,7 +1259,12 @@
                                 "{ this->~" + u + "(); new (this) " + u + "(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }\n" + indent +
                                 "  size_t index() const { return size_t(this->tag()); }\n";
           std::string declaration = indent + "union enum " + u + "\n" + indent + "{\n" + indent + "  { " + list + " }\n" + equality + generic + indent + "};";
-          if (v.member)
+          if (v.anonymous)
+          {
+            edits.push_back({v.memberStart, 0, "\n" + declaration + "\n"});
+            edits.push_back({v.begin, v.end - v.begin, unionNameAt(*v.info, v.begin)});
+          }
+          else if (v.member)
           {
             edits.push_back({v.memberStart, 0, declaration + "\n"});
             edits.push_back({v.begin, v.end - v.begin, v.info->unionName});
@@ -1221,7 +1294,7 @@
           }
           if (!info && use.kind != "visit")
             for (const VariantInfo& v : variants->all)
-              if (alternativeFor(v, use.typeSpelling))
+              if (alternativeFor(v, use.typeSpelling) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
               {
                 if (info)
                 {
@@ -1249,13 +1322,14 @@
             replacement = "(*(" + args[0] + ") == " + u + alternative->name + " ? &(*(" + args[0] + "))[" + u + alternative->name + "] : nullptr)";
           else
           {
-            // std::visit(f, x): f called with the alternative x holds, by a switch over the alternatives.
+            // std::visit(f, x): f called with the alternative x holds, by a switch over the alternatives, in a generic
+            // lambda called with f and x. They are the call's arguments, as std::visit's are, and so live until the end
+            // of the full expression around it (`std::visit(Pick{}, slot)`'s Pick), and the lambda returns what f
+            // returns, a reference too: `std::visit(pick, slot).Add(4)` adds to the alternative pick returns.
             std::string cases;
             for (const VariantAlternative& a : info->alternatives)
               cases += "case " + u + a.name + ": return visitor(value[" + u + a.name + "]); ";
-            // (The visitor is held by value: `auto&&` bound to a lambda does not compile yet, spec
-            // language/forwarding_reference_to_lambda.)
-            replacement = "[&]() { auto visitor = " + args[0] + "; auto&& value = " + args[1] + "; switch (value) { " + cases + "} }()";
+            replacement = "[](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { " + cases + "} }(" + args[0] + ", " + args[1] + ")";
           }
           edits.push_back({use.begin, use.end - use.begin, replacement});
           counts.add("std::" + use.kind + " on a union enum");
@@ -1667,6 +1741,10 @@
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
     // std::ostream;`), by their kpp names: its later unqualified uses are the library's.
     std::map<std::string, std::string> stdUsingNames;
+    // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
+    // found bare, and the names of chrono's that block declares itself (a local `hours`), which are not chrono's.
+    uint32_t chronoUsingEnd = 0;
+    std::set<std::string> chronoLocals;
     // Every function-like macro's name (callsFunction): an object-like macro that calls something else
     // is written out at its uses.
     const std::set<std::string>* functionMacroNames = nullptr;
@@ -1676,6 +1754,9 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
+    // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
+    const std::set<std::string>* definedFunctions = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a
@@ -1754,11 +1835,26 @@
     // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
     // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
     std::set<std::string> privateOverloads;
+    // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
+    // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
+    // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.
+    std::set<std::string> headerSharedNames;
     // The casts `(T)(x)` whose postfix chain parenthesizeCastOperand wrote in parentheses (once, at its outermost node).
     std::set<Expr*> castOperandsParenthesized;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;
+    // Each of this file's own #defines of a name, in order: where it holds (to its #undef, or to the next #define of the
+    // name) and its body (empty for a function-like one). A name defined more than once (OpenTTD's engines.h: `#define S
+    // LandscapeType::Tropic`, `#undef S`, later `#define S EngineClass::Steam`) is written at a use with the body of the
+    // definition that holds there (objectMacroAt), where ownMacroRanges knows only the last.
+    struct OwnMacroDefinition
+    {
+      uint32_t from = 0, to = UINT32_MAX;
+      std::string body;
+      bool functionLike = false;
+    };
+    std::map<std::string, std::vector<OwnMacroDefinition>> ownMacroDefinitions;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).
     const Preprocessed* preprocessed = nullptr;
     // `#pragma pack(push, 1)` to its `#pragma pack(pop)`: the classes defined there are [[packed]]
@@ -1789,6 +1885,7 @@
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
     std::vector<std::string> todos; // "line: text"
+    bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
     std::string_view text;
     const std::vector<Token>& toks;
   };

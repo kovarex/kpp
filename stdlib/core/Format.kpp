@@ -139,6 +139,22 @@ String toString(Text text)
   return out;
 }
 
+// The pieces of a text written through an output iterator, a character at a time, as std::format_to writes a format's
+// (OpenTTD's `fmt::format_to(output_iterator, ...)` into a string's back_insert_iterator, design.md 14):
+// `formatTo(backInserter(log), "id ", id)`. The iterator is no piece; the result is the iterator past the last character.
+template<typename It>
+It formatTo(It out, Text text)
+{
+  String written;
+  text.appendTo(written);
+  for (char c : written)
+  {
+    *out = c;
+    ++out;
+  }
+  return out;
+}
+
 // Appends the pieces to out, and returns out for the next `<<`: out << left << " = " << right. The
 // only append on String (design.md 14: String has no +=).
 String& operator<<(String& out, Text text)
