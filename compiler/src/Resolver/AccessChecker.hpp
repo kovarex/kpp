@@ -68,10 +68,18 @@
   // null when not known (an operator-> returning auto).
   const Ty* arrowObject(const Ty* t, int depth = 0);
 
-  // The operator functions a requirement's probe chose on its copy of the requirement, by node: the function and whether it
-  // is a member. Such a probe, under an instance's arguments, records no operator's call on the nodes it walks
-  // (Walker::recordOperatorCall), so it keeps them here for namesOnlyAccessible.
-  using ProbedOperatorCalls = std::unordered_map<const Node*, std::pair<FunctionDecl*, bool>>;
+  // The operator functions a requirement's probe chose on its copy of the requirement, by node: the function, whether it is a
+  // member, and whether it takes the operands reversed (a comparison C++ rewrites, `3 == id` as `id == 3`). Such a probe,
+  // under an instance's arguments, records no operator's call on the nodes it walks (Walker::recordOperatorCall), and no
+  // walk records the function a rewritten comparison calls through (codegen chooses it again), so a probe keeps them here
+  // for namesOnlyAccessible.
+  struct ProbedOperator
+  {
+    FunctionDecl* function = nullptr;
+    bool member = false;
+    bool reversed = false;
+  };
+  using ProbedOperatorCalls = std::unordered_map<const Node*, ProbedOperator>;
 
   // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
   // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
@@ -85,9 +93,9 @@
   // where it is written ([expr.prim.req.general] 5, [temp.deduct] 8): a requirement naming a private
   // member from elsewhere is an invalid expression, and the requires-expression false
   // (LuaBinder<T>'s `requires() { &T::luaIndex; }` with LuaDebugAdapter's luaIndex private).
-  // It also converts a derived class's object, reference or pointer to a base only where that base is accessible
-  // (convertsOnlyToAccessibleBases): `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's
-  // FCbFieldView a protected base.
+  // It also converts a derived class's object, reference or pointer to a base only where that base is accessible, and a value
+  // by a user-defined conversion only through a function that code may call (convertsOnlyAccessibly):
+  // `std::isAssignable<FCbFieldView, const FCbObjectView&>` is false, FCbObjectView's FCbFieldView a protected base.
   bool namesOnlyAccessible(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
                            const ProbedOperatorCalls* probed = nullptr);
 
@@ -111,11 +119,14 @@
   // Class t itself, or the base of it (followed through its bases) whose class cls is; null when none is found.
   const Ty* baseOfClass(const Ty* t, Decl* cls, int depth = 0);
   // Whether node n of a typed requirement converts a derived class's object, reference or pointer to a base only where that
-  // base is accessible (baseAccessibleAt), C++ checking it where the requirement is written ([class.access.base] 4 to 6,
-  // [conv.ptr] 3, [dcl.init.ref] 5): an argument given to a parameter of the base's class, the right side of a class's
-  // assignment, the object an operator or member of a base is called on or named through.
-  // An operator's function a requirement's probe chose under an instance's arguments is in probed (usedAt).
-  bool convertsOnlyToAccessibleBases(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const ProbedOperatorCalls* probed = nullptr);
+  // base is accessible (baseAccessibleAt), and a value by a user-defined conversion only through a converting constructor or
+  // conversion operator the code of fn in the classes of context may call (userConversionFunction, accessOf; a base's
+  // conversion operator through an accessible base), C++ checking both where the requirement is written ([class.access.base]
+  // 4 to 6, [conv.ptr] 3, [dcl.init.ref] 5, [class.access] 4): an argument given to its parameter, an operand to its
+  // operator's, the right side of an assignment, the object an operator or member of a base is called on or named through.
+  // An operator's function a requirement's probe chose under an instance's arguments, and a rewritten comparison's, is in
+  // probed (usedAt).
+  bool convertsOnlyAccessibly(Node* n, FunctionDecl* fn, const std::vector<Scope*>& context, const ProbedOperatorCalls* probed = nullptr);
 
   // After the walk of d, a function or a variable: every name, member and type name in it (in a
   // function also its signature, member initializers and the lambdas and local classes of its

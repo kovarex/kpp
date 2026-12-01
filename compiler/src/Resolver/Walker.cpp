@@ -10284,25 +10284,43 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   return nullptr;
 }
 
-auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function, bool* member) -> bool
 {
   Subst subst;
   bool isMember;
   FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember);
-  return f && (f->flags & DF_Default);
+  if (!f || !(f->flags & DF_Default))
+    return false;
+  if (function)
+    *function = f;
+  if (member)
+    *member = isMember;
+  return true;
 }
 
-auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function, bool* member) -> bool
 {
   const Ty* cls = types.unqualified(types.stripRef(lhs));
   if (!cls || cls->kind != TyKind::Class)
     return false;
   // A struct's implicit == (design.md 31): two of one struct, never another type converted to it.
   if (const Ty* other = rhs ? types.unqualified(types.stripRef(rhs)) : nullptr; other == cls && impl.hasImplicitEquality(cls))
+  {
+    if (function)
+      *function = nullptr;
     return true;
-  if (!threeWayDefaulted(cls, cls, token))
+  }
+  FunctionDecl* threeWay = nullptr;
+  bool threeWayMember = false;
+  if (!threeWayDefaulted(cls, cls, token, &threeWay, &threeWayMember))
     return false;
-  return impl.conversionRank(rhs, types.lref(types.qualified(cls, true, false))) < Impl::NotViable;
+  if (impl.conversionRank(rhs, types.lref(types.qualified(cls, true, false))) >= Impl::NotViable)
+    return false;
+  if (function)
+    *function = threeWay;
+  if (member)
+    *member = threeWayMember;
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::deletedDefaultedEquality(const Ty* cls, uint32_t token, int level, const std::string& prefix) -> std::string
@@ -10393,19 +10411,27 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     return l == mine[0] && r == mine[1] && mineTemplate && g->templateParams.empty();
   };
   P with = op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship;
+  // (the winner, for a requirement's access check: rewrittenChosen)
+  auto wins = [&](FunctionDecl* g, bool member, bool reversed)
+  {
+    rewrittenChosen = g;
+    rewrittenMember = member;
+    rewrittenReversed = reversed;
+    return true;
+  };
   if (op != P::EqEq) // (`a == b`'s forward candidate is f itself)
   {
     Subst forward;
     bool forwardMember = false;
     if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember))
       if (beats(g, impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs), false))
-        return true;
+        return wins(g, forwardMember, false);
   }
   Subst reversed;
   bool reversedMember = false;
   if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember))
     if (beats(g, impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs), true))
-      return true;
+      return wins(g, reversedMember, true);
   return false;
 }
 
@@ -10420,6 +10446,9 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   // const char*)` binds the stream lvalue.
   operatorChosen = nullptr;
   operatorCall = OperatorCall::Undecided;
+  rewrittenChosen = nullptr;
+  rewrittenMember = false;
+  rewrittenReversed = false;
   // A left operand no reference is a prvalue (an lvalue came as T&, an xvalue as T&&): a member's object, for `&` beside `&&`.
   const Ty* prvalue = lhsOperand && lhsOperand->kind == TyKind::Class ? types.rref(lhsOperand) : nullptr;
   if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue))
@@ -10457,34 +10486,49 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   {
     // The comparisons C++ rewrites when the class defines no operator for them: `a != b` is
     // `!(a == b)`, `a < b` and the other orderings are `(a <=> b) < 0`, and a defaulted
-    // operator<=> gives `==` too.
+    // operator<=> gives `==` too. The function each calls through is kept, for a requirement's access check
+    // (rewrittenChosen; null for a struct's implicit ==).
+    auto rewritten = [&](FunctionDecl* g, bool member, bool reversed)
+    {
+      operatorCall = OperatorCall::Rewritten;
+      rewrittenChosen = g;
+      rewrittenMember = g && member;
+      rewrittenReversed = reversed;
+      return types.boolType();
+    };
+    FunctionDecl* g = nullptr;
+    bool gMember = false;
     switch (op)
     {
       case P::NotEq:
-        if (operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember) || threeWayDefaulted(lhs, rhs, token) ||
-            operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember) || implicitEquality(lhs, rhs, token) ||
-            implicitEquality(rhs, lhs, token))
-        {
-          operatorCall = OperatorCall::Rewritten; // `3 != id` through Id::operator==(int): the operands reversed
-          return types.boolType();
-        }
+        if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, false);
+        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true); // `3 != id` through Id::operator==(int): the operands reversed
+        if (implicitEquality(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if (implicitEquality(rhs, lhs, token, &g, &gMember))
+          return rewritten(g, gMember, true);
         break;
       case P::EqEq:
-        if (threeWayDefaulted(lhs, rhs, token) || operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember) ||
-            implicitEquality(lhs, rhs, token) || implicitEquality(rhs, lhs, token))
-        {
-          operatorCall = OperatorCall::Rewritten;
-          return types.boolType();
-        }
+        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true);
+        if (implicitEquality(lhs, rhs, token, &g, &gMember))
+          return rewritten(g, gMember, false);
+        if (implicitEquality(rhs, lhs, token, &g, &gMember))
+          return rewritten(g, gMember, true);
         break;
       case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
         // `minimum < scale` through scale's operator<=>(const double&) too: C++20's reversed
         // candidate, `0 < (scale <=> minimum)`.
-        if (operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember) || operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember))
-        {
-          operatorCall = OperatorCall::Rewritten;
-          return types.boolType();
-        }
+        if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, false);
+        if ((g = operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember)))
+          return rewritten(g, isMember, true);
         break;
       case P::Spaceship:
       {
@@ -10497,7 +10541,11 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
             operands.push_back(rhs);
           operands.push_back(lhs);
           operatorCall = OperatorCall::Rewritten;
-          return returnTypeOfCall(f, isMember || !reversed.empty() ? &reversed : nullptr, none, nullptr, nullptr, &operands);
+          const Ty* type = returnTypeOfCall(f, isMember || !reversed.empty() ? &reversed : nullptr, none, nullptr, nullptr, &operands);
+          rewrittenChosen = f;
+          rewrittenMember = isMember;
+          rewrittenReversed = true;
+          return type;
         }
         break;
       }
@@ -11101,6 +11149,10 @@ auto GlobalScope::Impl::Walker::typeOfBinary(BinaryExpr* b) -> const Ty*
         break;
     }
   recordOperatorCall(b, t, b->lhs, b->rhs, call, callee, member);
+  // A comparison C++ rewrites (`a != b`, `a < b`, `3 == id`): the operator== or operator<=> it calls through, which no walk
+  // records on the node (codegen chooses it again), kept by a requirement's probe for its access (Impl::usedAt).
+  if (call == OperatorCall::Rewritten && probing && probedOperatorCalls && rewrittenChosen)
+    (*probedOperatorCalls)[b] = {rewrittenChosen, rewrittenMember, rewrittenReversed};
   return t;
 }
 

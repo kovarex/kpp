@@ -4666,7 +4666,8 @@ such a class as to the member's. Until then a private operator[] or operator() w
 requiring `t[0]` or `t(0)` of one, isInvocable and isConvertible of a private one were true, an if constexpr or a
 constrained overload on them taking what C++ does not take (the template subscripting Box's private operator[]; silent
 wrong answers). Not checked yet: a conversion operator or converting constructor an implicit conversion calls in plain
-code (`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites (`a != b` as `!(a == b)`). Specs
+code (`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites there (`a != b` as `!(a == b)` of a
+private operator==; a requirement's are checked since, below). Specs
 classes/private_subscript_call_or_conversion_satisfies_no_trait,
 classes/private_subscript_or_call_operator_used_outside_its_class_is_error.
 
@@ -4680,6 +4681,27 @@ asked conversionRank, which looks at no access: isInvocable<void (*)(Base*), Hid
 isInvocable<void (*)(i32), Narrowing> of a private conversion operator and isInvocableR<Base*, Hidden* (*)()> were true,
 an if constexpr on them taking the branch C++ does not (silent wrong answers). Spec
 classes/conversion_through_a_private_base_or_private_conversion_satisfies_no_trait.
+
+**A requirement's conversion functions and rewritten comparisons (2026-12-01).** A requirement that converts a value by
+a user-defined conversion (an argument to its parameter, an operand to its operator's, the right side of an assignment)
+checks the function the conversion calls, a converting constructor or a conversion operator, as a named member: the
+requirement is unmet where the code the requires-expression is in may not call it, or reaches a base's conversion
+operator through a base it may not (convertsOnlyAccessibly, userConversionFunction; [class.access] 4). A comparison C++
+rewrites (`a != b` as `!(a == b)`, `a > b` as `(a <=> b) > 0`, `3 == id` as `id == 3`, `a == b` through the == a
+defaulted <=> implies, which has that <=>'s access, [class.compare.default] 4) names the operator== or operator<=> it
+calls through, as an operator's function, named through the right operand's class where reversed: the requirement's probe
+keeps it (Walker::rewrittenChosen, into Impl::ProbedOperatorCalls), no walk recording it on the node, which codegen and
+the debugger's views read as before. Until then a requirement giving a Narrowing to an i32 parameter through its private
+`implicit operator i32()`, an i32 to a Sealed one through its private `implicit Sealed(i32)`, a Hidden to an i32 one
+through a private base's public conversion operator, or comparing through a private operator== or operator<=> by a
+rewrite was met, an if constexpr or a constrained overload on it taking what C++ does not take (a function template
+converting a Narrowing through its private conversion operator; silent wrong answers). Plain code still accepts both, as
+it does a derived-to-base conversion through a private base (above). Not checked yet in a requirement either: the
+conversion a cast, a braced construction, a condition or a built-in operator's operand makes (`static_cast<i32>(t)`,
+`Sealed{t}`, `!t`, `t + 1` through a private conversion operator or constructor are met), and the object [class.protected]
+requires of a protected member named in a member or friend of a derived class (`t.get()` of Base's protected get on a
+Base, in a member of a class derived from Base, is met, and compiles in plain code; C++ requires an object of the derived
+class). Spec classes/private_conversion_or_rewritten_comparison_leaves_a_requirement_unmet.
 
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 

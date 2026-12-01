@@ -1,0 +1,146 @@
+// spec: a requirement converting a value by a user-defined conversion (an argument to its parameter, the right side of an assignment) is unmet where the function the conversion calls is one its code may not call, and one comparing as C++ rewrites (`a != b` as `!(a == b)`, `a > b` as `(a <=> b) > 0`, `3 == id` as `id == 3`) where the operator== or operator<=> it calls through is ([class.access] 4, [over.match.oper] 3.4, [expr.prim.req.general] 5): a private conversion operator, a private converting constructor and a private base's public conversion operator, a private operator== and operator<=> and the == a private defaulted <=> implies; in the class and in its friend the requirement is met, and an if constexpr and a constrained overload on them take what C++ takes (`false true false true false true`, `true true true false true`, `false false false false false false`, `false false true true true`, `-1 5 -1 7 -2 -2 1`, as clang and g++ print)
+// found checking kpp's requirements against clang's and g++'s (2026-12-01): kpp printed `true true true true true true`, `true true true true true`, `false true true false true true`, `true true true true true` and `1 5 7 7 0 0 1`, its requirements checking neither function: pick converted a Narrowing and a Hidden through their private conversion operators, and order compared two Ordered and two Defaulted through their private operators
+class Narrowing
+{
+public:
+  template <typename T>
+  static bool convertsHere()
+  {
+    return requires(const T& t) { takesInt(t); };
+  }
+
+private:
+  implicit operator i32() const { return 1; }
+};
+
+class Sealed
+{
+  implicit Sealed(i32) {}
+
+  template <typename T>
+  friend bool sealsHere();
+};
+
+template <typename T>
+bool sealsHere()
+{
+  return requires(const T& t) { takesSealed(t); };
+}
+
+class Base
+{
+public:
+  implicit operator i32() const { return 7; }
+};
+
+class Hidden : private Base
+{
+};
+
+class Shown : public Base
+{
+};
+
+class Ordered
+{
+public:
+  i32 v = 0;
+
+  template <typename T>
+  static bool comparesHere()
+  {
+    return requires(const T& a, const T& b) { a != b; a > b; };
+  }
+
+private:
+  bool operator==(const Ordered&) const { return true; }
+  std::strong_ordering operator<=>(const Ordered&) const { return std::strong_ordering::equal; }
+};
+
+class Defaulted
+{
+public:
+  i32 v = 0;
+
+private:
+  std::strong_ordering operator<=>(const Defaulted&) const = default;
+};
+
+class Id
+{
+public:
+  i32 v = 0;
+
+private:
+  bool operator==(i32 x) const { return this.v == x; }
+};
+
+struct Open
+{
+  i32 v = 0;
+
+  bool operator==(const Open&) const = default;
+  std::strong_ordering operator<=>(const Open&) const = default;
+};
+
+i32 takesInt(i32 x) { return x; }
+i32 takesSealed(Sealed) { return 2; }
+
+template <typename T>
+concept ToInt = requires(const T& t) { takesInt(t); };
+
+template <typename T>
+concept ToSealed = requires(const T& t) { takesSealed(t); };
+
+template <typename T>
+concept AssignsSealed = requires(Sealed& s, const T& t) { s = t; };
+
+template <typename T>
+concept Equal = requires(const T& a, const T& b) { a == b; };
+
+template <typename T>
+concept Unequal = requires(const T& a, const T& b) { a != b; };
+
+template <typename T>
+concept Greater = requires(const T& a, const T& b) { a > b; };
+
+template <typename T>
+concept ThreeUnequal = requires(const T& t) { 3 != t; };
+
+template <typename T>
+concept ThreeEqual = requires(const T& t) { 3 == t; };
+
+template <typename T>
+i32 pick(const T& t)
+{
+  if constexpr (ToInt<T>)
+    return takesInt(t);
+  return -1;
+}
+
+template <typename T>
+i32 order(const T& a, const T& b)
+  requires Greater<T>
+{
+  return a > b ? 1 : 0;
+}
+
+template <typename T>
+i32 order(const T&, const T&)
+{
+  return -2;
+}
+
+int main()
+{
+  std::println(ToInt<Narrowing>, " ", ToInt<i32>, " ", ToSealed<i32>, " ", ToSealed<Sealed>, " ", ToInt<Hidden>, " ",
+               ToInt<Shown>);
+  std::println(Narrowing::convertsHere<Narrowing>(), " ", sealsHere<i32>(), " ", Ordered::comparesHere<Ordered>(), " ",
+               AssignsSealed<i32>, " ", AssignsSealed<Sealed>);
+  std::println(Equal<Ordered>, " ", Unequal<Ordered>, " ", Greater<Ordered>, " ", Equal<Defaulted>, " ", Unequal<Defaulted>, " ",
+               Greater<Defaulted>);
+  std::println(ThreeUnequal<Id>, " ", ThreeEqual<Id>, " ", Equal<Open>, " ", Unequal<Open>, " ", Greater<Open>);
+  std::println(pick(Narrowing{}), " ", pick(5), " ", pick(Hidden{}), " ", pick(Shown{}), " ", order(Ordered{}, Ordered{}), " ",
+               order(Defaulted{}, Defaulted{}), " ", order(Open{2}, Open{1}));
+  return 0;
+}

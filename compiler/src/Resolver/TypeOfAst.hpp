@@ -216,6 +216,10 @@
   // object, reference or pointer to its base's through public bases alone (publicBaseOf), and a user-defined conversion's
   // converting constructor or conversion operator public. nullopt where that is not known.
   std::optional<bool> convertsFromAnywhere(const Ty* from, const Ty* to);
+  // The function a user-defined conversion of a value of type from to type to calls, where conversionRank ranks it one (4):
+  // the converting constructor of to's class that takes from, else from's conversion operator to to; null for any other
+  // conversion, or none known.
+  FunctionDecl* userConversionFunction(const Ty* from, const Ty* to);
 
   // Whether aggregate t takes args in parentheses (`Pod(1, 2.5f)`, [dcl.init] 17.6.2.2), and
   // false for a class that is no aggregate.

@@ -1149,13 +1149,16 @@
     // For a member, subst is the substitution of its class and isMember is set.
     FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object = nullptr);
 
-    // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well.
-    bool threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token);
+    // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well; that operator<=> in *function
+    // (and whether a member in *member) when it is.
+    bool threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function = nullptr, bool* member = nullptr);
 
     // The `==` a defaulted operator<=> declares implicitly takes the class itself, so `alertType ==
     // AlertType::ALERTS_COUNT` converts the enumerator to an AlertType (whatever `<=>` the class
-    // also has for it): whether lhs's class has it and rhs converts to the class.
-    bool implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token);
+    // also has for it): whether lhs's class has it and rhs converts to the class. In *function, the
+    // operator<=> it is implied by (whose access it has, [class.compare.default] 4), null for a
+    // struct's implicit == (design.md 31).
+    bool implicitEquality(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function = nullptr, bool* member = nullptr);
 
     // Why C++ defines the defaulted operator== that compares two objects of class cls (its own `= default`, or the one
     // a defaulted operator<=> implies) as deleted ([class.compare.default] 2, [class.eq] 2), or nothing: a reference
@@ -1179,6 +1182,14 @@
     // overloadedOperator's decision (design.md 24): Function (operatorChosen), Rewritten, Builtin, or
     // Undecided when it found nothing.
     OperatorCall operatorCall = OperatorCall::Undecided;
+    // A comparison overloadedOperator rewrote (operatorCall Rewritten): the operator== or operator<=> it calls through,
+    // whose access C++ checks ([over.match.oper] 3.4, [class.access] 4; for the == a defaulted <=> implies, that <=>, whose
+    // access it has), whether a member, and whether it takes the operands reversed (`3 == id` as `id == 3`). Null for a
+    // struct's implicit == (design.md 31). Not recorded on the node (codegen chooses it again): typeOfBinary keeps it for a
+    // requirement's probe, whose access check reads it (Impl::ProbedOperatorCalls).
+    FunctionDecl* rewrittenChosen = nullptr;
+    bool rewrittenMember = false;
+    bool rewrittenReversed = false;
     // rhsValue: a binary operator's right operand, where there is one (an assignment's value, checkExplicitCopy's source).
     const Ty* overloadedOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, bool countFailure = true, const Ty* lhsOperand = nullptr,
                                  const Expr* rhsValue = nullptr);

@@ -2946,25 +2946,32 @@ auto GlobalScope::Impl::convertsFromAnywhere(const Ty* from, const Ty* to) -> st
   }
   if (f->kind == TyKind::Class && t->kind == TyKind::Class && f != t && !types.isDependent(f) && !types.isDependent(t) && isBaseClass(t, f))
     return publicBaseOf(f, t, 0);
-  if (conversionRank(from, to) != 4)
-    return true;
   // A user-defined conversion: the converting constructor or conversion operator it calls must be public. Until 2026-12-01
   // a private or protected one converted, silently: isConvertible<i32, Q> of a private `implicit Q(i32)`, isConvertible<P,
   // i32> of a private `implicit operator i32()`.
-  auto outside = [](const FunctionDecl* fn) { return fn->access != Access::Private && fn->access != Access::Protected; };
+  const FunctionDecl* fn = userConversionFunction(from, to);
+  return !fn || (fn->access != Access::Private && fn->access != Access::Protected);
+}
+
+auto GlobalScope::Impl::userConversionFunction(const Ty* from, const Ty* to) -> FunctionDecl*
+{
+  if (!from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) || conversionRank(from, to) != 4)
+    return nullptr;
+  const Ty* f = types.unqualified(types.stripRef(from));
+  const Ty* t = types.unqualified(types.stripRef(to));
   if (t->kind == TyKind::Class && !t->isBraceList())
   {
     bool ambiguous = false;
     if (FunctionDecl* c = chooseConstructor(t, {from}, nullptr, nullptr, true, &ambiguous); c && !neverConversion(c))
-      return outside(c);
+      return c;
   }
   if (f->kind == TyKind::Class)
   {
     bool ambiguous = false;
     if (FunctionDecl* op = chooseConversion(conversionObject(from), to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous))
-      return outside(op);
+      return op;
   }
-  return true;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result) -> std::optional<bool>
