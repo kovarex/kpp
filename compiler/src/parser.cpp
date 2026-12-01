@@ -9038,7 +9038,34 @@ namespace
       for (const LambdaCapture& c : l->captures)
         if (c.init)
           declareLocal(c.symbol, false);
+      // Written outside any function (a global's or a static member's initializer, a data member's default, a default
+      // argument): its body's declarations and its init-captures belong to a function of their own, which stands for its
+      // call operator ([expr.prim.lambda.closure] 4), as those of a lambda written in a function belong to that function:
+      // its locals are what a lambda inside captures, its local aliases, classes and constants what a name in it finds.
+      // Until 2026-12-01 they belonged to the declaration around it (its namespace or class), so a local that a lambda
+      // inside captured was a global of its own to the code generator (`[&]` read its initializer's value: 15 where C++
+      // prints 25), and a local constant, alias or class named in the body the program's of that name (`using Cell = i8;`
+      // sized as a global Cell of i64).
+      Decl* aroundBody = currentParent;
+      FunctionDecl* own = nullptr;
+      if (!insideFunction())
+      {
+        own = decl<FunctionDecl>(start);
+        --out.declCount; // (no declaration written)
+        own->name = closure->name;
+        own->params = l->params;
+        for (const LambdaCapture& c : l->captures)
+          if (c.decl)
+            c.decl->parent = own;
+        l->ownFunction = own;
+        currentParent = own;
+      }
       l->body = parseBlock();
+      if (own)
+      {
+        own->body = l->body;
+        currentParent = aroundBody;
+      }
       noteRole(bodyAt, FormatLambdaBody);
       return l;
     }

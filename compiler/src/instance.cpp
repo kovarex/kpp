@@ -606,6 +606,17 @@ Expr* InstanceCopier::expr(const Expr* e)
         c->closure = decl(c->closure);
         if (c->closure && c->closure->kind == NodeKind::ClassDecl)
           static_cast<ClassDecl*>(c->closure)->lambda = c;
+        // The function the body's declarations belong to (one written outside any function): the copy's, its parameters
+        // and body the copy's, which the copies of those declarations name as their parent (fixReferences), as the
+        // closure is. A copy that keeps the closures keeps it, as it keeps the function around a lambda written in one.
+        if (c->ownFunction)
+        {
+          auto* own = raw(static_cast<const FunctionDecl*>(c->ownFunction));
+          decls[c->ownFunction] = own;
+          own->params = c->params;
+          own->body = c->body;
+          c->ownFunction = own;
+        }
       }
       out = c;
       break;
@@ -933,6 +944,8 @@ void InstanceCopier::fixReferences(Node* root)
         }
         push(l->body);
         push(l->closure);
+        if (l->ownFunction)
+          fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)
         break;
       }
       case NodeKind::BraceInitExpr:

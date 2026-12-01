@@ -110,6 +110,11 @@ struct LambdaExpr : Expr
   bool isMutable = false;     // `mutable`: its captures by copy may change (else they are const in its body)
   bool isNoexcept = false;    // `noexcept`, `noexcept(cond)`: its call operator's (FunctionDecl::noexceptCondition)
   Expr* noexceptCondition = nullptr;
+  // One written outside any function (a global's or a static member's initializer, a data member's default, a default
+  // argument): the function its body's declarations and its init-captures belong to (a FunctionDecl the parser makes,
+  // standing for its call operator: its name the closure's, its parameters and body the lambda's, in no scope), as those
+  // of a lambda written in a function belong to that function. Null for any other.
+  Decl* ownFunction = nullptr;
 };
 // designators: the member named per argument (`.x = 1`), UINT32_MAX for none; empty when no argument has one.
 // text: the arguments a call gives a Text parameter (design.md 14), packed by the type checker, the Text built from them.

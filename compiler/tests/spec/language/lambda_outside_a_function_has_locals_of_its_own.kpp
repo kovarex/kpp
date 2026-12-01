@@ -1,0 +1,182 @@
+// spec: a lambda written outside any function (a global's initializer, a static member's, a data member's default, a default argument, in a class template and a function template too) has locals of its own, as one written in a function has: a lambda inside it captures them by reference and by copy, by default and by name (a local, a parameter, an init-capture, a structured binding, a loop's and an if's variable, through two levels, with `this` beside them), and a constant, an alias or a static local named in its body is the body's own, not the program's of that name; clang and g++ print the same
+// found converting Unreal Engine's Core: the console command VerifyPersistentStorageCategory, a global made from a lambda, captures its locals by name in a lambda inside (`[&MaybeStat, &TotalSizeOnDisk](const TCHAR* FileOrDir, const FFileStatData& StatData) {...}`), "the closure of __lambda_4 could not be laid out (codegen does not support a capture that is not a local variable (MaybeStat) yet)"; captured by `[&]`, such a local was a global of its own made from its initializer, silently (15 where C++ prints 25), and a local constant or alias named in the body was the program's of its name (`using Cell = i8;` the global Cell of i64)
+private constexpr i32 offset = 1000;
+private using Cell = i64;
+
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+private auto byReference = [](i32 n)
+{
+  i32 base = 10;
+  auto add = [&](i32 x) { return base + x; };
+  base = 20;
+  return add(n);
+};
+
+private auto byCopy = [](i32 n)
+{
+  i32 base = n * 3;
+  auto add = [=](i32 x) { return base + x; };
+  base = 0;
+  return add(1);
+};
+
+private auto byName = [](i32 n)
+{
+  i32 factor = 2;
+  i32 kept = n;
+  auto apply = [&factor, kept](i32 x) { return factor * x + kept; };
+  factor = 5;
+  kept = 0;
+  return apply(n);
+};
+
+private auto ofParameter = [](i32 n)
+{
+  auto twice = [&] { return n * 2; };
+  n += 1;
+  return twice();
+};
+
+private auto ofInitCapture = [x = 5]() mutable
+{
+  auto twice = [&] { return x * 2; };
+  x = 7;
+  return twice();
+};
+
+private auto ofBindings = [](i32 n)
+{
+  auto [a, b] = Pair{n, n + 1};
+  auto sum = [&] { return a + b; };
+  a = 100;
+  return sum();
+};
+
+private auto ofLoops = [](i32 n)
+{
+  i32 total = 0;
+  for (i32 i = 0; i < n; ++i)
+    [&] { total += i; }();
+  std::Vector<i32> values = {1, 2, 3};
+  for (i32 v : values)
+    [&] { total += v * 100; }();
+  if (i32 extra = n * 1000; extra > 0)
+    [&] { total += extra; }();
+  return total;
+};
+
+private auto twoLevels = [](i32 n)
+{
+  i32 outer = 1;
+  auto first = [&]
+  {
+    i32 inner = 10;
+    auto second = [&] { return outer + inner + n; };
+    inner = 20;
+    return second();
+  };
+  outer = 2;
+  return first();
+};
+
+private auto ownConstantAndAlias = []
+{
+  constexpr i32 offset = 3;
+  constexpr i32 doubled = offset * 2;
+  using Cell = i8;
+  Cell cells[doubled];
+  auto inner = [&] { return sizeof(cells) * 100 + sizeof(Cell) * 10 + usize(doubled); };
+  return inner();
+};
+
+private auto firstCounter = []
+{
+  static i32 calls = 0;
+  return ++calls;
+};
+
+private auto secondCounter = []
+{
+  static i32 calls = 100;
+  auto bump = [] { return ++calls; };
+  return bump();
+};
+
+class Holder
+{
+public:
+  static i32 viaStatic(i32 n) { return This::helper(n); }
+
+  std::Function<i32(i32)> byDefault = [](i32 n)
+  {
+    i32 base = 10;
+    auto add = [&](i32 x) { return base + x; };
+    base = 20;
+    return add(n);
+  };
+  i32 scale = 3;
+  std::Function<i32(i32)> withThis = [&this](i32 n)
+  {
+    i32 factor = this.scale;
+    auto times = [&] { return factor * n + this.scale; };
+    factor = 5;
+    return times();
+  };
+
+private:
+  static std::Function<i32(i32)> helper = [](i32 n)
+  {
+    constexpr i32 offset = 2;
+    using Cell = i8;
+    i32 local = n;
+    auto inner = [&local] { return local * offset + i32(sizeof(Cell)); };
+    local += 1;
+    return inner();
+  };
+};
+
+template <typename T>
+class Box
+{
+public:
+  std::Function<T(T)> twice = [](T n)
+  {
+    T total = n;
+    auto add = [&] { total += n; };
+    add();
+    using Cell = i16;
+    return total + T(sizeof(Cell));
+  };
+};
+
+template <typename T>
+T applied(T n, std::Function<T(T)> f = [](T m)
+          {
+            T start = 1;
+            auto times = [&](T x) { return start * x; };
+            start = 3;
+            return times(m);
+          })
+{
+  return f(n);
+}
+
+int main()
+{
+  std::println(byReference(5), " ", byReference(1), " ", byCopy(2), " ", byName(3), " ", ofParameter(4), " ",
+               ofInitCapture(), " ", ofBindings(1), " ", ofLoops(3), " ", twoLevels(300));
+  firstCounter();
+  firstCounter();
+  secondCounter();
+  std::println(ownConstantAndAlias(), " ", firstCounter(), " ", secondCounter(), " ", offset, " ", sizeof(Cell));
+  Holder holder;
+  Box<i64> box;
+  std::println(holder.byDefault(5), " ", Holder::viaStatic(7), " ", holder.withThis(2), " ", box.twice(10), " ", applied(7), " ",
+               applied<i64>(2));
+  return 0;
+}
