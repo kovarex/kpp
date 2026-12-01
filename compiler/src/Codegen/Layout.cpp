@@ -619,6 +619,41 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
           fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is an array without a length in a union (no flexible array member there)");
       if (m->kind == NodeKind::ClassDecl)
         info.anonymous.push_back({m, 0});
+      // `uint32 childBits : 6;` in a union: its low bits at the union's start, read and written there as an integer of its
+      // type, unaligned (bytes): MSVC's layout, and so Windows', takes no bit field's alignment in a union, which is as
+      // large as the field's type, an unnamed one's too (`u32 : 12;` 4 bytes); SysV's takes a named one's, and an unnamed
+      // one's bytes alone (2), as clang lays them out for each target. Until 2026-12-01 it was laid out as a whole member of its
+      // type, and every use was "a bit-field whose place in its class is not known" (Unreal's FOctreeChildNodeSubset).
+      if (Expr* widthExpr = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->bitfield : nullptr)
+      {
+        ParsedFile* savedFile = currentFile;
+        currentFile = c->file ? c->file : currentFile;
+        std::optional<int64_t> w;
+        {
+          ArgsScope widthArgs(*this, &args);
+          ConstContextScope widthContext(*this, c);
+          w = evalConst(widthExpr);
+        }
+        currentFile = savedFile;
+        if (!w)
+          unsupported(m, "a bit field whose width is not a constant");
+        const Ty* unit = types.unqualified(ft);
+        if (unit->kind == TyKind::Enum)
+          unit = enumUnderlying(unit);
+        if (unit->kind == TyKind::Bool)
+          unit = types.intType(8, true);
+        if (*w < 0 || uint64_t(*w) > sizeOf(unit, m) * 8)
+          fail(m, "the layout of " + types.toString(key, &symbols) + ": the bit field " + memberName(m) + " has a width (" + std::to_string(*w) +
+                      ") outside its type's 0 to " + std::to_string(sizeOf(unit, m) * 8) + " bits");
+        bool named = !static_cast<VariableDecl*>(m)->name.empty();
+        if (named && *w > 0)
+          info.bitfields[m] = {0, uint32_t(*w), unit, true};
+        if (*w > 0)
+          size = std::max(size, named || sh.target.windows() ? sizeOf(unit, at) : (uint64_t(*w) + 7) / 8);
+        if (named && *w > 0 && !sh.target.windows())
+          align = std::max(align, alignOf(unit, at));
+        continue;
+      }
       size = std::max(size, sizeOf(ft, at));
       align = std::max(align, alignOf(ft, at));
       info.requiredAlign = std::max(info.requiredAlign, requiredAlignment(ft, at));

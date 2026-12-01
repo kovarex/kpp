@@ -1218,6 +1218,15 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           if (const FunctionDecl::CtorInit* init = initFor(static_cast<VariableDecl*>(d)->name.last().symbol))
           {
             const Ty* ft = unionMemberType(t, d, at);
+            if (const BitfieldInfo* bits = bitfieldIn(info, d))
+            {
+              // `Packed(u32 v) : low(v) {}`: the value's low bits at the union's start, the rest zero (initializeBitfield)
+              if (init->args.size() > 1)
+                unsupported(at, "a union member initializer of several values");
+              std::set<size_t> zeroed;
+              initializeBitfield(addr, t, info, static_cast<VariableDecl*>(d), *bits, true, init->args.empty() ? nullptr : init->args[0], zeroed, at);
+              break;
+            }
             if (isClass(ft))
               constructInto(addr, ft, init->args, at);
             else if (enumConstructs(ft, init->args))
@@ -1232,9 +1241,16 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
           }
     if (!named)
       for (Decl* d : info.fieldDecls)
-        if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init && !bitfieldIn(info, d))
+        if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init)
         {
           auto* v = static_cast<VariableDecl*>(d);
+          if (const BitfieldInfo* bits = bitfieldIn(info, d))
+          {
+            // `u32 low : 6 = 45;`: its low bits at the union's start, the rest zero (until 2026-12-01 none was set)
+            std::set<size_t> zeroed;
+            initializeBitfield(addr, t, info, v, *bits, false, nullptr, zeroed, at);
+            break;
+          }
           const Ty* ft = unionMemberType(t, d, at);
           if (const Ty* declared = global.typeOfDecl(v); !ft->isReference() && !(declared && declared->isReference()))
             withMemberInitializer(addr, t, v, [&](Expr* value) { initializeFrom(addr, ft, value, v, scalarContext(ft, v->bracedInit)); });
@@ -1431,12 +1447,42 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     return;
   }
   auto* v = static_cast<VariableDecl*>(chosen);
-  if (v->bitfield) // (a union's layout has no bit-field places: it would be its whole member)
-    unsupported(at, "a bit field of an anonymous union initialised by a constructor");
   const FunctionDecl::CtorInit* init = nullptr;
   for (const FunctionDecl::CtorInit& i : inits)
     if (!i.member.empty() && i.member.last().symbol == v->name.last().symbol)
       init = &i;
+  if (v->bitfield)
+  {
+    // `Subset(u32 bits) : childBits(bits) {}`, `u32 low : 6 = 3;`: the value's low bits at the union's start (its
+    // layout's place for the field), the rest of it zero. (Until 2026-12-01 a union's layout had no bit-field places.)
+    const BitfieldInfo* place = bitfieldIn(structFor(t, at), v);
+    if (!place)
+      unsupported(at, "a bit field of an anonymous union initialised by a constructor");
+    BitfieldInfo bits = *place;
+    const Ty* memberTy = types.unqualified(types.stripRef(mt));
+    auto store = [&](Expr* e, Node* where)
+    {
+      if (!e)
+        return; // (no default member initializer: zero)
+      if (e->kind == NodeKind::BraceInitExpr)
+      {
+        auto* list = static_cast<BraceInitExpr*>(e);
+        if (list->args.empty())
+          return; // `{}`: zero, as the union already is
+        if (list->args.size() != 1)
+          unsupported(where, "a bit field initialised with a list of several values");
+        e = list->args[0];
+      }
+      storeBitfield(convert(rvalue(e), memberTy, where), addr, bits, where);
+    };
+    if (!init)
+      withMemberInitializer(addr, t, v, [&](Expr* value) { store(value, v); });
+    else if (size_t values = expandedCount(init->args, at); values == 1)
+      forEachExpanded(init->args, at, [&](Expr* one) { store(one, at); });
+    else if (values != 0)
+      unsupported(at, "this member initializer");
+    return;
+  }
   if (const Ty* declared = global.typeOfDecl(v); mt->isReference() || (declared && declared->isReference()))
     unsupported(at, "a reference member of an anonymous union");
   if (!init)
@@ -2004,7 +2050,14 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     storeVptrs(addr, info);
     if (info.isUnion && designators.empty() && args.size() == 1 && !info.fieldDecls.empty())
     {
-      // `{nullptr}` for a union: its first member, at the union's start (Lua's TValue's Value).
+      // `{nullptr}` for a union: its first member, at the union's start (Lua's TValue's Value); a bit field's low bits
+      // there, the rest zero (`Packed{70}` of `u32 low : 6` is 6: its whole storage unit was 70 until 2026-12-01).
+      if (const BitfieldInfo* bits = bitfieldIn(info, info.fieldDecls[0]))
+      {
+        std::set<size_t> zeroed{0}; // (the union is zero already)
+        initializeBitfield(addr, t, info, static_cast<VariableDecl*>(info.fieldDecls[0]), *bits, true, args[0], zeroed, at);
+        return;
+      }
       initializeFrom(addr, unionMemberType(t, info.fieldDecls[0], at), args[0], at);
       return;
     }
@@ -2164,6 +2217,14 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
 auto codegen::Emitter::aggregateMembers(const StructInfo& info, ClassDecl* c) -> std::vector<Decl*>
 {
   std::vector<Decl*> members;
+  if (info.isUnion)
+  {
+    // A union's members each once (all of them share field 0, a bit field's storage unit too), an unnamed bit field none.
+    for (Decl* d : info.fieldDecls)
+      if (!(d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield && static_cast<VariableDecl*>(d)->name.empty()))
+        members.push_back(d);
+    return members;
+  }
   for (Decl* d : info.fieldDecls)
     if (d->kind == NodeKind::VariableDecl && bitfieldIn(info, d))
     {

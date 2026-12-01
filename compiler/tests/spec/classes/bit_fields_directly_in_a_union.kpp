@@ -1,0 +1,148 @@
+// spec: a bit field declared directly in a union, named or anonymous (`union { struct { u32 positiveX : 1; ... }; u32 childBits : 6; u32 allBits; };` in a class), takes its low bits at the union's start: read, written, compound-assigned and incremented within its width, sign-extended when signed, of an enum or bool type, beside the other members' bytes it shares, initialized first by braces (keeping only its bits of a wider value), by a designator, by a default member initializer, by the union's or a class's constructor's member initializer and in a template whose argument gives the width; a union of bit fields is as large as their types, and aligned as them except on Windows, where MSVC's layout gives a bit field no alignment in a union and an unnamed one its type's size (Linux its bytes alone), as clang lays them out; at run time and at compile time; clang and g++ print the same
+// found converting Unreal Engine's Core: FOctreeChildNodeSubset's `uint32 ChildBits : 6;` beside its anonymous structs of bit fields and `uint32 AllBits;` was "codegen does not support a bit-field whose place in its class is not known yet" in Contains
+enum class Shade : u8
+{
+  Red,
+  Green,
+  Blue
+};
+
+union Packed
+{
+  u32 low : 6;
+  u32 all;
+};
+
+union Defaulted
+{
+  u32 low : 6 = 45;
+  u32 all;
+};
+
+union Built
+{
+  Built(u32 v) : low(v) {}
+
+  u32 low : 5;
+  u32 all;
+};
+
+union Mixed
+{
+  i8 small : 3;
+  Shade shade : 2;
+  bool on : 1;
+  u8 raw;
+};
+
+union OnlyBits
+{
+  u32 a : 6;
+  u16 b : 3;
+};
+
+union Spaced
+{
+  u32 : 12;
+  u8 low;
+};
+
+template <u32 Width>
+union Masked
+{
+  u32 bits : Width;
+  u32 whole;
+};
+
+class Subset
+{
+public:
+  union
+  {
+    struct
+    {
+      u32 positiveX : 1;
+      u32 positiveY : 1;
+      u32 positiveZ : 1;
+      u32 negativeX : 1;
+      u32 negativeY : 1;
+      u32 negativeZ : 1;
+    };
+
+    struct
+    {
+      u32 positiveBits : 3;
+      u32 negativeBits : 3;
+    };
+
+    u32 childBits : 6;
+
+    u32 allBits;
+  };
+
+  Subset() : allBits(0) {}
+  Subset(u32 bits) : childBits(bits) {}
+
+  bool contains(const Subset& other) const { return (this.childBits & other.childBits) == other.childBits; }
+};
+
+class Holder
+{
+public:
+  union
+  {
+    u32 bits : 4 = 9;
+    u32 word;
+  };
+};
+
+u32 wrapAtCompileTime()
+{
+  Packed p{60};
+  p.low += 5;
+  ++p.low;
+  return p.low;
+}
+
+constexpr u32 WRAPPED = wrapAtCompileTime();
+
+int main()
+{
+  Subset s;
+  s.positiveX = 1;
+  s.negativeZ = 1;
+  Subset t(32);
+  s.allBits |= 0x100;
+  std::println(s.childBits, " ", s.positiveBits, " ", s.negativeBits, " ", s.allBits, " ", s.contains(t), " ", t.contains(s), " ", t.negativeZ);
+  s.childBits = 0x3f;
+  std::println(s.allBits, " ", s.negativeY);
+
+  Packed p{5};
+  Packed q{.all = 0xffff};
+  p.low += 60;
+  std::println(p.low, " ", q.low, " ", q.all);
+  q.low = 0;
+  q.low--;
+  std::println(q.low, " ", q.all, " ", sizeof(Packed), " ", sizeof(OnlyBits));
+
+  Mixed m{.raw = 0xff};
+  std::println(i32(m.small), " ", m.on, " ", u8(m.shade));
+  m.raw = 0x06;
+  std::println(i32(m.small), " ", m.on, " ", u8(m.shade));
+  m.shade = Shade::Green;
+  std::println(m.raw);
+
+  Packed big{70};
+  Defaulted defaulted;
+  Built built(35);
+  Holder holder;
+  std::println(big.low, " ", big.all, " ", defaulted.low, " ", built.low, " ", holder.bits);
+
+  Masked<4> k{.whole = 0x1234};
+  k.bits = 7;
+  std::println(k.bits, " ", k.whole, " ", WRAPPED, " ", wrapAtCompileTime());
+
+  bool windows = config::platform == Platform::Windows;
+  std::println(sizeof(Spaced) == (windows ? 4 : 2), " ", alignof(Spaced), " ", alignof(OnlyBits) == (windows ? 1 : 4), " ", alignof(Subset));
+  return 0;
+}
