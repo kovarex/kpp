@@ -7911,6 +7911,40 @@ auto GlobalScope::Impl::Walker::ownsNodes() const -> bool
   return true;
 }
 
+// The parser read `sizeof(view[0])` as the array type `view[0]` and as the expression (ArrayType::asIndex); convertType
+// takes a variable's name under subscripts as the variable's element, through arrays and pointers only. A class's
+// operator[] needs the expression, which C++ reads there: Unreal's `sizeof(VersionText[0])` of an FAnsiStringView was
+// "codegen does not support this sizeof yet". Only in nodes this walk owns: a template's own keep both readings, and each
+// instance's walk chooses for its copy.
+auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
+{
+  auto* array = t && t->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(t) : nullptr;
+  if (!array || !array->asIndex || !ownsNodes())
+    return nullptr;
+  size_t levels = 0;
+  Type* inner = t;
+  for (; inner && inner->kind == NodeKind::ArrayType; inner = static_cast<ArrayType*>(inner)->element)
+    ++levels;
+  auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
+  if (!named || !named->sizeofOperand)
+    return nullptr;
+  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  Decl* d = l.ambiguousWith ? nullptr : l.decl;
+  if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
+    return nullptr;
+  const Ty* element = impl.declaredTypeOf(d, activeSubst, 0);
+  for (size_t k = 0; k < levels && element && element->isKnown() && !types.isDependent(element); ++k)
+  {
+    element = types.unqualified(types.stripRef(element));
+    if (element->kind == TyKind::Class)
+      return array->asIndex;
+    if (element->kind != TyKind::Array && element->kind != TyKind::Pointer)
+      return nullptr;
+    element = element->inner;
+  }
+  return nullptr;
+}
+
 auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> void
 {
   if (!impl.textDecl() || !l->closure)
@@ -14885,6 +14919,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* z = static_cast<SizeofExpr*>(e);
       PatternScope pattern(*this, z->isPack); // (`sizeof...(args)` counts the pack)
+      if (Expr* subscripts = z->isPack ? nullptr : subscriptsThroughOperator(z->type))
+      {
+        z->operand = subscripts; // `sizeof(VersionText[0])` of an FAnsiStringView: the expression it is
+        z->type = nullptr;
+      }
       walkType(z->type);
       walkExpr(z->operand);
       // `sizeof(s->items)` of a flexible array member (or of `extern int table[];`): an array

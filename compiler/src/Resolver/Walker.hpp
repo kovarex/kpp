@@ -995,6 +995,10 @@
     // with the walks copying them for its instances (and with probes), which rewrite their own.
     bool ownsNodes() const;
 
+    // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
+    // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
+    Expr* subscriptsThroughOperator(Type* t);
+
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).
     void markTextCapture(LambdaExpr* l, size_t mark);

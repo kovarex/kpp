@@ -3346,6 +3346,26 @@ namespace
       return result;
     }
 
+    // The tokens from `from` to `to` (the `)` a type's reading stopped at) read again as an expression, when that is a
+    // subscript (`view[0]`) and the reading took them all, else none: sizeof's operand, which the walk decides between
+    // (the parser does not know whether the name is a type). Its diagnostics and token splits are undone; the parser
+    // ends at `to`.
+    Expr* indexReading(uint32_t from, uint32_t to)
+    {
+      size_t savedDiagnostics = out.diagnostics.size();
+      size_t mark = scratch.size();
+      bool savedRecovery = inRecovery;
+      restore(from);
+      Expr* index = parseExpression();
+      bool whole = !inRecovery && pos == to && index && index->kind == NodeKind::IndexExpr && splitsFrom(from).empty();
+      inRecovery = savedRecovery;
+      out.diagnostics.resize(savedDiagnostics);
+      scratch.resize(mark);
+      restore(from);
+      restore(to);
+      return whole ? index : nullptr;
+    }
+
     // At the `(` after a declarator's name, `(a, m);`: only names, then the declaration's end.
     // Without knowing what the names are, a function with unnamed parameters of those types, or an
     // object constructed from those variables; the names as expressions, for the resolver to
@@ -7967,14 +7987,22 @@ namespace
                 t = parseArraySuffixes(t); // sizeof(int[4])
               if (t && at(P::RParen))
               {
-                advance();
-                s->type = t;
                 // (a name here, or under subscripts, `sizeof(nums[1])`, may be a variable's: NamedType::sizeofOperand)
                 Type* named = t;
+                bool sized = true;
                 while (named->kind == NodeKind::ArrayType && static_cast<ArrayType*>(named)->element)
+                {
+                  sized = sized && static_cast<ArrayType*>(named)->size;
                   named = static_cast<ArrayType*>(named)->element;
+                }
                 if (named->kind == NodeKind::NamedType)
                   static_cast<NamedType*>(named)->sizeofOperand = true;
+                // `sizeof(view[0])`: the subscripts read as an expression too (ArrayType::asIndex), which the walk takes
+                // when the name is a variable whose element a class's operator[] gives.
+                if (t->kind == NodeKind::ArrayType && sized && named->kind == NodeKind::NamedType && !roles && splitsFrom(save).empty())
+                  static_cast<ArrayType*>(t)->asIndex = indexReading(save + 1, pos);
+                advance();
+                s->type = t;
                 return s;
               }
               restore(save);
