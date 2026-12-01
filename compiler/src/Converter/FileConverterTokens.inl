@@ -2457,6 +2457,21 @@
         }
       todo(toks[first].offset, "std::to_string without the std:: rename's edit");
     }
+    // C: whether the name at token i is a macro where it is used, the file's own object-like one, a header's the
+    // conversion writes out or a function-like one: a call of it is the macro's, not of the C library's function of
+    // that name.
+    bool cMacroNameAt(uint32_t i)
+    {
+      if (i >= toks.size() || toks[i].getKind() != TokenKind::Identifier)
+        return false;
+      std::string name(spelling(i));
+      uint32_t offset = toks[i].offset;
+      if (cOwnObjectAt(name, offset))
+        return true;
+      if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(macro->first, offset))
+        return true;
+      return localMacroAt(name, offset) != nullptr;
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())
@@ -2481,6 +2496,13 @@
       // trio's, gzprintf, stb's writef, keep C's `...`, and a write into a buffer, snprintf and its
       // relatives, has no piece)
       if (in.c && name != "printf" && name != "fprintf")
+        return false;
+      // (C: a printf or fprintf that is a macro of the library where it is called, curl's `#define fprintf
+      // curl_mfprintf` (curl_printf.h) or SDL3's `#define printf SDL_Log`, calls the macro's function, which reads the
+      // format itself: the call stays as C has it, the macro written out. Rewritten, the pieces were that function's
+      // arguments, the first its format: curl's cookie jar lines lost their line end, and a cookie's % was read as a
+      // conversion.)
+      if (in.c && call->callee->kind == NodeKind::NameExpr && cMacroNameAt(firstTokenOf(call->callee)))
         return false;
       if (name == "ssprintf")
         to = "std::toString";
