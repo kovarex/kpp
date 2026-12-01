@@ -1,0 +1,3 @@
+requires config::platform == Platform::Linux;
+extern "C" import "sys/resource.h";
+extern "C" import "sys/types.h";

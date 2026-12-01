@@ -385,12 +385,73 @@ def printed_functions(printed):
     return out
 
 
+# C++'s keywords that are no C keywords, which kpp has as its keywords (compiler/src/lexer.hpp's KPP_KEYWORDS): a C
+# header's typedef of such a name (stddef.h's `typedef int wchar_t`) is kpp's type, no typedef of the converter's.
+cpp_keywords = set("""alignas alignof and and_eq asm bitand bitor bool catch char8_t char16_t char32_t class compl concept
+    consteval constexpr constinit const_cast co_await co_return co_yield decltype delete dynamic_cast explicit export false
+    friend mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public reinterpret_cast
+    requires static_assert static_cast template this thread_local throw true try typeid typename using virtual wchar_t
+    when xor xor_eq""".split())
+
+
+def printed_types(printed):
+    # the top-level typedefs and enumerations of clang's -ast-print, each as a `declare` line writes it, on one line and
+    # without its `;` and attributes: name -> declaration, an enumeration's tag as "enum TAG" (`typedef enum X {...} Y`
+    # under both). A typedef of a struct or union is written without its members (`typedef struct _XDisplay Display`),
+    # one of an unnamed struct or union is left out (the converter knows nothing of it, as before), and so is one of a
+    # vector or of a mode attribute's type (__m128i's `__attribute__((__vector_size__(16)))`, which is no integer), one
+    # whose declarator this does not read (a function type's: `typedef void handler(int)`) and one that declares a name
+    # kpp has as a keyword (cpp_keywords).
+    out, lines, k = {}, printed.split("\n"), 0
+    while k < len(lines):
+        line, k = lines[k], k + 1
+        if not line or line[0] in " \t}#":
+            continue
+        if line.rstrip().endswith("{"):
+            end = next((e for e in range(k, len(lines)) if lines[e].startswith("}")), None)
+            if end is None:
+                break
+            head = " ".join(without_attributes(line.rstrip()[:-1]).split())
+            body = " ".join(without_attributes(" ".join(lines[k:end])).split())
+            tail = " ".join(without_attributes(lines[end]).split())
+            k = end + 1
+            m = re.match(r"^(typedef )?(enum|struct|union)(?: ([A-Za-z_][A-Za-z0-9_]*))?$", head)
+            name = re.match(r"^\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;$", tail)
+            if not m or (m.group(1) and not name) or (not m.group(1) and tail != "};"):
+                continue
+            enumerators = re.findall(r"(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)", body)
+            if (name and name.group(1) in cpp_keywords) or (m.group(2) == "enum" and cpp_keywords & set(enumerators)):
+                continue
+            if m.group(2) == "enum" and (m.group(3) or m.group(1)):
+                text = "%senum%s { %s } %s" % (m.group(1) or "", " " + m.group(3) if m.group(3) else "", body,
+                                               name.group(1) if m.group(1) else "")
+                for key in ([name.group(1)] if m.group(1) else []) + (["enum " + m.group(3)] if m.group(3) else []):
+                    out[key] = text.rstrip()
+            elif m.group(1) and m.group(3):
+                out[name.group(1)] = "typedef %s %s %s" % (m.group(2), m.group(3), name.group(1))
+            continue
+        if not line.startswith("typedef ") or not line.rstrip().endswith(";") or re.search(r"vector|__mode__|\bmode\b", line):
+            continue
+        text = " ".join(without_attributes(line.rstrip()[:-1]).split())
+        pointer = re.search(r"\(\s*\*+\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\)", text)
+        plain = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\]\s*)*$", text)
+        name = pointer or (plain if "(" not in text else None)
+        if name and name.group(1) not in c_words and name.group(1) not in cpp_keywords:
+            out[name.group(1)] = text
+    return out
+
+
+printed_type_lists = {}  # (text, view) -> its printed_types
+
+
 def printed(text, view, cache={}):
-    # the function declarations of a file of `text` (printed_functions), or why it does not compile
+    # the function declarations of a file of `text` (printed_functions), or why it does not compile; its typedefs and
+    # enumerations in printed_type_lists
     if (text, view) not in cache:
         more = ["-fsyntax-only"] if view == "import" or not cl else ["/Zs"]
         result = run(text, more + ["-Xclang", "-ast-print"], view)
         cache[(text, view)] = printed_functions(result.stdout) if result.returncode == 0 else result.stderr.strip()[:500]
+        printed_type_lists[(text, view)] = printed_types(result.stdout) if result.returncode == 0 else {}
     return cache[(text, view)]
 
 
@@ -774,6 +835,80 @@ for name, (spelled, where, built, imported) in sorted(differing.items()):
 for name in sorted(set(accepted) - set(differing)):
     importDifferences.append("import-differences-%s.txt accepts %s, which the build and kpp's C import declare alike" % (platform_name, name))
 
+# The typedefs and enumerations of the system headers that the library's code names, but those it declares itself, and
+# those that the `declare` lines' prototypes and they themselves name, as kpp's C import reads the headers
+# (printed_types; a declaration a line, those it names before it): the converter knows a type of such a name by them where
+# the library's files declare none of it (glibc's `__rlimit_resource_t`, getrlimit's parameter, is `enum
+# __rlimit_resource` with _GNU_SOURCE, whose integer C converts where kpp asks for a cast; X11's `GC` is a `struct _XGC
+# *`, its CARD8 an unsigned char).
+type_texts = {}  # name -> its declarations in the headers kpp's C import reads
+for spelled in sorted(sections, key=lambda s: s[1:-1]):
+    printed("#include %s\n" % spelled, "import")
+    for name, text in printed_type_lists.get(("#include %s\n" % spelled, "import"), {}).items():
+        type_texts.setdefault(name, set()).add(text)
+type_declarations = {name: min(texts) for name, texts in type_texts.items()}
+
+
+def top_level_split(text):
+    # text's parts between its commas outside parentheses and brackets
+    parts, depth, start = [], 0, 0
+    for k, c in enumerate(text):
+        depth += {"(": 1, ")": -1, "[": 1, "]": -1}.get(c, 0)
+        if c == "," and depth == 0:
+            parts.append(text[start:k])
+            start = k + 1
+    return parts + [text[start:]]
+
+
+def typedef_names(code):
+    # the names a file's code declares typedefs of: each declarator's after `typedef`, after a struct's or enumeration's
+    # body where it has one (`typedef struct X {...} Y, *PY;`), in a function pointer's parentheses (`typedef void
+    # (APIENTRYP PFNGLCULLFACEPROC)(GLenum mode);`)
+    out = set()
+    for m in re.finditer(r"\btypedef\b", code):
+        depth, j = 0, m.end()
+        while j < len(code) and not (code[j] == ";" and depth == 0):
+            depth += {"{": 1, "(": 1, "}": -1, ")": -1}.get(code[j], 0)
+            j += 1
+        statement = code[m.end():j]
+        for declarator in top_level_split(statement[statement.rfind("}") + 1:]):
+            name = (re.search(r"\(\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*\**\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\(", declarator) or
+                    re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\]\s*)*$", declarator.strip()))
+            if name:
+                out.add(name.group(1))
+    return out
+
+
+# (not a name the library's files declare a typedef of, which the converter reads from them: SDL_opengl.h has the
+# PFNGL...PROC typedefs of the system's GL/glext.h)
+library_typedefs = {n for code in codes for n in typedef_names(code)}
+
+
+def names_of_type(text):
+    # the names of type_declarations that a declaration names, an enumeration's by its tag
+    tags = {"enum " + tag for tag in re.findall(r"\benum\s+([A-Za-z_][A-Za-z0-9_]*)", text)}
+    return sorted({n for n in identifier.findall(text) if n in type_declarations} | (tags & type_declarations.keys()))
+
+
+written_types, type_lines = set(), []
+
+
+def write_type(name):
+    # the declaration of name after those it names
+    if name in written_types:
+        return
+    written_types.add(name)
+    text = type_declarations[name]
+    for other in names_of_type(text):
+        write_type(other)
+    if text not in type_lines:
+        type_lines.append(text)
+
+
+for name in sorted({n for n in named - library_typedefs if n in type_declarations} |
+                   {n for prototypes in declarations.values() for p in prototypes for n in names_of_type(p[0])}):
+    write_type(name)
+
 if importDifferences:
     for difference in importDifferences:
         print("system-macros.py: " + difference)
@@ -808,6 +943,8 @@ with open(out, "w", newline="\n") as f:
                 f.write("functions %s\n" % " ".join(context_functions[(spelled, context)]))
             for name in sorted(kept):
                 f.write(kept[name] + "\n")
+    for text in type_lines:
+        f.write("declare %s;\n" % text)
     for name in sorted(declarations):
         if name in accepted:
             f.write("// %s: the build declares it `%s`, kpp's C import `%s` (import-differences-%s.txt: %s)\n" % (
@@ -818,6 +955,7 @@ with open(out, "w", newline="\n") as f:
     for spelled in sorted(failing, key=lambda s: s[1:-1]):
         f.write("// %s does not compile alone here: %s\nfailing %s\n" % (spelled, failing[spelled], spelled))
 print("system-macros.py: %s: %d headers found (%d macros, %d by optimization, %d headers depending on the library's, %d sections for "
-      "the library's contexts, %d functions declared), %d not found, %d not compiling alone"
+      "the library's contexts, %d functions and %d types declared), %d not found, %d not compiling alone"
       % (out, len(sections), sum(len(s) for s in sections.values()), sum(len(o) for o in optimization.values()),
-         sum(1 for d in dependencies.values() if d), sum(len(v) for v in variants.values()), len(declarations), len(missing), len(failing)))
+         sum(1 for d in dependencies.values() if d), sum(len(v) for v in variants.values()), len(declarations), len(type_lines),
+         len(missing), len(failing)))

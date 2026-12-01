@@ -1862,6 +1862,12 @@
     // `declare` lines), by name, and the library's own functions and variables, all the declarations of each name: what a
     // call is typed by where the code names no declaration of its file (cTypeOf, cWalkExpr).
     const std::map<std::string, FunctionDecl*>* cSystemDeclarations = nullptr;
+    // C: the typedefs and enumerations of its system headers that the library's code names, as kpp's C import declares
+    // them (`declare` lines too), by name, an enumeration's by its tag, and their enumerators, by name: what a type of
+    // such a name is where the library's files declare none of it (cNamedTypeDecl: glibc's __rlimit_resource_t is an
+    // enumeration, X11's GC a pointer and its CARD8 an unsigned char).
+    const std::map<std::string, Decl*>* cSystemTypes = nullptr;
+    const std::map<std::string, EnumDecl*>* cSystemEnumerators = nullptr;
     const std::map<std::string, std::vector<Decl*>>* cLibraryCallees = nullptr;
     // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
     // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,

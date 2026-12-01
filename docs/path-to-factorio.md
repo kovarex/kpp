@@ -3086,6 +3086,34 @@ rules come as the libraries need them; ogg needed three:
   calls, which C leaves a call: the previous converter wrote `return static int (void) { return answer() + 1; } + 1;`).
   SDL3's conversion changes in that message alone, its code generation's errors 9 as before; the other libraries'
   conversions are unchanged.
+- A C library's system headers' typedefs and enumerations (2026-12-01, 6 of SDL3's 9 code generation errors). The
+  converter writes the cast that kpp asks for and C leaves implicit where an integer becomes an enumeration, and it
+  knew the library's own enumerations only: SDL3's threadprio.c gives an int to glibc's getrlimit, whose parameter is
+  an `__rlimit_resource_t`, an enumeration with _GNU_SOURCE; its ALSA and PulseAudio drivers initialize
+  snd_pcm_format_t and pa_stream_flags_t with 0, give 0 to pa_context_connect's pa_context_flags_t and an `|` of
+  enumerators to pa_context_subscribe's pa_subscription_mask_t (C's `|` is an int); and xsettings-client.c gives X11's
+  CARD8, an unsigned char, to SDL's XSettingsType ("a value of type int32 does not convert to the enumeration
+  __rlimit_resource without a cast"). Now:
+  - system-macros.py writes a `declare` line for each typedef and enumeration of the library's system headers that its
+    code names, where its files declare no typedef of the name (SDL_opengl.h has its own of GL/glext.h's PFNGL...PROC
+    types), and for those that the `declare` lines' functions and these declarations name, each after those it names,
+    as kpp's C import declares them (clang's -ast-print, as for the functions): an enumeration with its enumerators, a
+    typedef of a struct or union as `typedef struct X N`, without its members, and not a typedef of a vector or of a
+    name that is a word of kpp's (glibc's `typedef int wchar_t`).
+  - the converter reads them (FileConverter's cSystemTypes and cSystemEnumerators) and types by them a name of a type
+    or an enumerator that the library's files do not declare (cNamedTypeDecl, cSystemEnumeration): an integer given to
+    a system enumeration (an initializer, an assignment, `|=`, a system function's argument) gets the cast, and an
+    enumerator of it does not, as with the library's own; a system typedef of an integer type is an integer (CARD8). A
+    name that is a typedef's and another type's tag is neither (C keeps the two apart, the lookup by name cannot);
+    `typedef enum X X` is the enumeration's. A `declare` line that declares nothing of its own, and a name that two of
+    them declare, are errors.
+  Test: cppinput case `c_system_typedefs_and_enumerations` (on Linux: an int given to getrlimit and to a function
+  pointer of its type, an `__rlimit_resource_t` initialized with 0 and with an enumerator, an `|` of two assigned to
+  it, a u_char given to the library's enumeration): the previous converter refuses its type lines ("4 of its 5 declare
+  lines declare no function of a name of its own"), and without them its output fails kpp's check with that message.
+  SDL3's conversion changes in 11 lines and its code generation's errors went from 9 to 4: the 6 are fixed, and one
+  that was behind one of them shows (code generation names a function's first error), which the next change fixes. The
+  other libraries' conversions are unchanged, curl's and sdl-mixer's with their files written again too.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
@@ -3129,12 +3157,14 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
   zlib, so the two builds differ only in minizip.
 - `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
   (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
-  build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls,
-  as kpp's C import reads the headers ("A system header's function-like macros" above), and their macros of type
-  words and qualifiers its code names ("A system header's macros of type words and qualifiers" above). An include of
-  one of its headers is imported, as C includes it: the converter imported the system headers it knew by name only,
-  and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h,
-  stdbool.h and libgen.h; cppinput c_system_header_macros' endian.h).
+  build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls, as
+  kpp's C import reads the headers ("A system header's function-like macros" above), and their macros of type words and
+  qualifiers its code names ("A system header's macros of type words and qualifiers" above), and the declarations of
+  its system functions, typedefs and enumerations that its code names, as kpp's C import has them ("The declarations of
+  the system functions a C library calls", "A C library's system headers' typedefs and enumerations" above). An include
+  of one of its headers is imported, as C includes it: the converter imported the system headers it knew by name only,
+  and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA and evdev headers, curl's sys/ioctl.h, stdbool.h
+  and libgen.h; cppinput c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C

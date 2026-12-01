@@ -1,6 +1,28 @@
 // FileConverterC.inl: FileConverter's members: C's rules (--c-sources).
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
+    // The declaration a type's name names: the one the library's files have, or where they have none, a system header's
+    // typedef or enumeration of the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC), not a struct's or a union's.
+    Decl* cNamedTypeDecl(const NamedType* n) const
+    {
+      if (n->resolved || !cSystemTypes || n->elaborated || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
+          n->name.parts[0].symbol == UINT32_MAX || n->name.parts[0].hasTemplateArgs)
+        return n->resolved;
+      auto found = cSystemTypes->find(std::string(symbols.name(n->name.parts[0].symbol)));
+      return found != cSystemTypes->end() ? found->second : nullptr;
+    }
+    // The enumeration of a system header that the name of a C expression's enumerator is in, where the library's files
+    // declare nothing of the name (cSystemEnumerators: PulseAudio's PA_SUBSCRIPTION_MASK_SINK), or null.
+    const EnumDecl* cSystemEnumeration(const Expr* e) const
+    {
+      if (!e || e->kind != NodeKind::NameExpr || !cSystemEnumerators)
+        return nullptr;
+      auto* name = static_cast<const NameExpr*>(e);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX)
+        return nullptr;
+      auto found = cSystemEnumerators->find(std::string(symbols.name(name->name.parts[0].symbol)));
+      return found != cSystemEnumerators->end() ? found->second : nullptr;
+    }
     // The type a typedef names, followed through typedefs; const and volatile kept.
     Type* cUnaliased(Type* t, int depth = 0) const
     {
@@ -8,7 +30,7 @@
       {
         if (t->kind != NodeKind::NamedType)
           return t;
-        Decl* d = static_cast<NamedType*>(t)->resolved;
+        Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
         if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
           t = static_cast<VariableDecl*>(d)->type;
         else if (d && d->kind == NodeKind::UsingAliasDecl)
@@ -1520,13 +1542,14 @@
       return written != spelled && !compact.empty() && compact.back() == '*' && compact != "void*" && compact != "constvoid*" &&
              compact != "voidconst*";
     }
-    // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`), or null.
+    // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`; a system
+    // header's, PulseAudio's pa_stream_flags_t), or null.
     EnumDecl* cEnumerationOf(Type* t) const
     {
       t = cWithoutQualifiers(cUnaliased(t));
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
-      Decl* d = static_cast<NamedType*>(t)->resolved;
+      Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
       return d && d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
     }
     // Whether a C expression is an integer constant written as one: a literal, signed or parenthesized (kpp takes a
@@ -1568,6 +1591,8 @@
         Decl* enumerator = static_cast<NameExpr*>(bare)->resolved;
         return std::find(to->enumerators.begin(), to->enumerators.end(), enumerator) != to->enumerators.end();
       }
+      if (const EnumDecl* system = cSystemEnumeration(bare))
+        return system == to;
       if (bare->kind == NodeKind::ConditionalExpr)
       {
         auto* c = static_cast<ConditionalExpr*>(bare);
@@ -1996,7 +2021,7 @@
       if (t->kind == NodeKind::NamedType)
       {
         // (an enumeration, or a system header's integer type by its name: stdint.h's uint32_t, which SDL's Uint32 is)
-        Decl* d = static_cast<NamedType*>(t)->resolved;
+        Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
         return (d && d->kind == NodeKind::EnumDecl) || !exactIntegerName(t).empty() ? CArithmetic::Integer : CArithmetic::Unknown;
       }
       if (t->kind != NodeKind::BuiltinType)
@@ -2071,7 +2096,7 @@
         case NodeKind::NameExpr:
         {
           auto* name = static_cast<NameExpr*>(e);
-          if (name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl)
+          if ((name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl) || cSystemEnumeration(name))
             return CArithmetic::Integer;
           return cArithmeticOfType(cTypeOf(e));
         }
@@ -2508,9 +2533,13 @@
             auto declared = cSystemDeclarations && !macro ? cSystemDeclarations->find(std::string(name)) : std::map<std::string, FunctionDecl*>::const_iterator();
             if (cSystemDeclarations && !macro && declared != cSystemDeclarations->end())
             {
+              // (and its enumeration parameters an integer: glibc's `getrlimit(resource, &limit)` of an int resource, whose
+              // parameter is an __rlimit_resource_t, an enumeration with _GNU_SOURCE)
               for (size_t a = 0; a < call->args.size() && a < declared->second->params.size(); ++a)
                 if (declared->second->params[a]->kind == NodeKind::ParamDecl)
-                  cConvertPointer(call->args[a], cParameterType(static_cast<ParamDecl*>(declared->second->params[a])->type));
+                  if (Type* type = cParameterType(static_cast<ParamDecl*>(declared->second->params[a])->type);
+                      !cIntegerToEnumeration(call->args[a], type))
+                    cConvertPointer(call->args[a], type);
             }
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)

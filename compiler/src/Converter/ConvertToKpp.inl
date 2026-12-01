@@ -785,7 +785,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
   // declarations of each (FileConverter::cLibraryCallees): what a call written out from a macro's body calls (curl's
   // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`).
+  // And the system headers' typedefs and enumerations that the library's code names, and those the functions' declarations
+  // and they themselves name (`declare` lines too), by name, an enumeration's by its tag, and their enumerators:
+  // FileConverter's cSystemTypes and cSystemEnumerators (glibc's `typedef enum __rlimit_resource __rlimit_resource_t`,
+  // X11's `typedef unsigned char CARD8`). A name that is a typedef's and another's tag is none of them (C keeps the two
+  // apart, the lookup by name cannot), but the typedef of an enumeration of its own name, `typedef enum X X`, the tag's.
   std::map<std::string, FunctionDecl*> cSystemDeclarations;
+  std::map<std::string, Decl*> cSystemTypes;
+  std::map<std::string, EnumDecl*> cSystemEnumerators;
   std::map<std::string, std::vector<Decl*>> cLibraryCallees;
   std::string cSystemDeclarationText;
   LexResult cSystemDeclarationTokens;
@@ -806,18 +813,78 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               line < system.declarations.size() ? system.declarations[line].c_str() : "", d.message);
       ++convertErrors;
     }
+    // (each line declares a function, a typedef or an enumeration of a name no other line declares)
+    std::vector<bool> declaring(system.declarations.size());
+    std::set<std::string> twice, typedefs, tags, enumeratorsTwice;
+    auto lineOf = [&](const Decl* d)
+    {
+      uint32_t at = d->token < cSystemDeclarationTokens.tokens.size() ? cSystemDeclarationTokens.tokens[d->token].offset : 0;
+      return size_t(std::count(cSystemDeclarationText.begin(), cSystemDeclarationText.begin() + at, '\n'));
+    };
+    auto declare = [&](auto& names, const std::string& name, auto* d)
+    {
+      if (!names.emplace(name, d).second)
+        twice.insert(name);
+      if (size_t line = lineOf(d); line < declaring.size())
+        declaring[line] = true;
+    };
     for (Decl* d : cSystemDeclarationFile.decls)
     {
       auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
-      if (f && f->returnType && !f->name.empty() && f->name.last().symbol != UINT32_MAX)
-        cSystemDeclarations[std::string(symbols.name(f->name.last().symbol))] = f;
+      auto* e = d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
+      auto* t = d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) ? static_cast<VariableDecl*>(d) : nullptr;
+      const QualifiedName* name = f ? &f->name : e ? &e->name : t ? &t->name : nullptr;
+      if (!name || name->parts.size() != 1 || name->last().symbol == UINT32_MAX || (f && !f->returnType))
+        continue;
+      std::string spelled(symbols.name(name->last().symbol));
+      if (f)
+        declare(cSystemDeclarations, spelled, f);
+      else if (e)
+      {
+        tags.insert(spelled);
+        declare(cSystemTypes, spelled, static_cast<Decl*>(e));
+        for (Decl* enumerator : e->enumerators)
+          if (enumerator->kind == NodeKind::EnumeratorDecl)
+          {
+            std::string named(symbols.name(static_cast<EnumeratorDecl*>(enumerator)->name));
+            if (!cSystemEnumerators.emplace(named, e).second)
+              enumeratorsTwice.insert(named);
+          }
+      }
+      else
+      {
+        auto* named = t->type && t->type->kind == NodeKind::NamedType ? static_cast<NamedType*>(t->type) : nullptr;
+        bool ofItsTag =
+          named && !named->elaborated && named->name.parts.size() == 1 && named->name.last().symbol == name->last().symbol;
+        if (ofItsTag) // (`typedef enum X X`: the enumeration's)
+        {
+          if (size_t line = lineOf(t); line < declaring.size())
+            declaring[line] = true;
+          continue;
+        }
+        typedefs.insert(spelled);
+        declare(cSystemTypes, spelled, static_cast<Decl*>(t));
+      }
     }
-    if (cSystemDeclarationFile.diagnostics.empty() && cSystemDeclarations.size() != system.declarations.size())
+    for (const std::string& name : twice)
     {
-      fprintf(stderr, "error: %s: %zu of its %zu declare lines declare no function of a name of its own\n", system.file.c_str(),
-              system.declarations.size() - cSystemDeclarations.size(), system.declarations.size());
+      if (typedefs.count(name) && tags.count(name))
+      {
+        cSystemTypes.erase(name); // (a typedef's name and another's tag)
+        continue;
+      }
+      fprintf(stderr, "error: %s: two of its declare lines declare %s\n", system.file.c_str(), name.c_str());
       ++convertErrors;
     }
+    for (const std::string& name : enumeratorsTwice) // (an enumerator of two enumerations: of neither)
+      cSystemEnumerators.erase(name);
+    for (size_t line = 0; line < declaring.size() && cSystemDeclarationFile.diagnostics.empty(); ++line)
+      if (!declaring[line])
+      {
+        fprintf(stderr, "error: %s: its declaration `%s` declares no function, typedef or enumeration of a name of its own\n",
+                system.file.c_str(), system.declarations[line].c_str());
+        ++convertErrors;
+      }
   }
   for (const ConvertInput& in : inputs)
     if (in.c && in.parsed)
@@ -2119,6 +2186,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.functionMacroNames = &functionMacroNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.cSystemDeclarations = &cSystemDeclarations;
+    fc.cSystemTypes = &cSystemTypes;
+    fc.cSystemEnumerators = &cSystemEnumerators;
     fc.cLibraryCallees = &cLibraryCallees;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.classesByName = &classesByName;
