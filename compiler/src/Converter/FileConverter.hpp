@@ -920,15 +920,23 @@
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
-    // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
+    // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset (clang's and GCC's __FILE_NAME__,
+    // the name without its directory, SDL3's SDL_FILE, by the name too).
     std::string withFileAndLine(std::string s, uint32_t offset) const
     {
-      for (size_t p = s.find("__FILE__"); p != std::string::npos; p = s.find("__FILE__", p))
-      {
-        std::string literal = "\"" + in.path.filename().string() + "\"";
-        s.replace(p, 8, literal);
-        p += literal.size();
-      }
+      for (const char* macro : {"__FILE__", "__FILE_NAME__"})
+        for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
+        {
+          size_t length = strlen(macro);
+          if ((p > 0 && isIdentChar(s[p - 1])) || (p + length < s.size() && isIdentChar(s[p + length])))
+          {
+            p += length;
+            continue;
+          }
+          std::string literal = "\"" + in.path.filename().string() + "\"";
+          s.replace(p, length, literal);
+          p += literal.size();
+        }
       for (size_t p = s.find("__LINE__"); p != std::string::npos; p = s.find("__LINE__", p))
       {
         std::string line = std::to_string(1 + std::count(text.begin(), text.begin() + std::min<size_t>(offset, text.size()), '\n'));

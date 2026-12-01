@@ -3388,8 +3388,11 @@
             // and `long long` on Linux, is a group the platforms' merge chooses between). A scoped
             // library's names in it are qualified as in code (design.md 16): opusfile's
             // `#define OP_CHUNK_SIZE_MAX (1024*(opus_int32)1024)`, in an argument of its OP_MIN, which
-            // takes its arguments' rewrites as they are, kept `opus_int32` bare.
-            std::string written = qualifyScopedNames(rescanMacros(cExpandedObject(*own, t.offset), t.offset));
+            // takes its arguments' rewrites as they are, kept `opus_int32` bare. With the use's file, line and function, as
+            // a function-like macro's expansion has them (SDL3's CHECK_COMMAND_BUFFER calls SDL_assert_release, which
+            // reports `SDL_FUNCTION, SDL_FILE, SDL_LINE`).
+            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset);
+            written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
@@ -3405,10 +3408,11 @@
           if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
               !cNamedConstant(macro->first) && !aliasedFunctionMacroAt(i))
           {
-            // (C++: with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
-            // `LogMessageFatal(__FILE__, __LINE__)`)
-            std::string written = in.c ? qualifyScopedNames(rescanMacros(cExpandedObject(macro->second, t.offset), t.offset))
-                                       : scopedQualified(withFileAndLine(macro->second, t.offset));
+            // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
+            // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
+            std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : macro->second;
+            written = withFileAndLine(written, t.offset);
+            written = in.c ? qualifyScopedNames(written) : scopedQualified(written);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
             // walkSwitchBody takes for C++'s `[[fallthrough]];`)
             if (!in.c && isFallthroughAttribute(macro->second))

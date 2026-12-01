@@ -2532,6 +2532,23 @@ rules come as the libraries need them; ogg needed three:
   driver's function, written out at its use (SDL_egl_c.h's SDL_EGL_MakeCurrent_impl and SDL_EGL_CreateContext_impl, 3
   uses), reads the core's pointer uncast: still an error. The 16 C libraries', sdl-mixer's, curl's and the C++
   libraries' conversions are byte-identical.
+- SDL's assert macro, written out at each of its uses in SDL3's converted code (2026-12-01, 608 of the kpp check's
+  3,245 errors). SDL_assert reports `SDL_FUNCTION, SDL_FILE, SDL_LINE` and stops in a debugger:
+  - SDL_TriggerBreakpoint() is `__builtin_debugtrap()` where SDL_HAS_BUILTIN finds it, a builtin of clang's that no
+    header declares ("'__builtin_debugtrap' is not declared", 351): kpp's C import declares it now, wherever C headers
+    are imported, and a call is llvm.debugtrap, a breakpoint after which the program goes on (int3 on x86-64), as clang
+    emits it and as MSVC's `__debugbreak` already was;
+  - SDL_FILE is clang's and GCC's `__FILE_NAME__`, the file's name without its directory, which the converter wrote as
+    it is, a name nothing declares (205): it writes it as it writes `__FILE__`, the converted file's C name;
+  - a macro without parameters whose body calls SDL_assert (SDL_gpu.c's CHECK_COMMAND_BUFFER, CHECK_RENDERPASS and the
+    other passes' checks) was written out with SDL_assert's `__LINE__` and `__func__` as they are (52): C's object
+    macros, a .c file's own and a header's, are written out with the use's file, line and function now, as a
+    function-like macro's expansion is.
+  Tests: spec `interop/c_builtin_debugtrap` (a call that is not reached; on the previous kpp "'__builtin_debugtrap' is
+  not declared") and cppinput `c_file_name_and_line_of_the_use.c` (`__FILE_NAME__` through a macro and `__LINE__` and
+  `__func__` through a function-like macro an object macro calls; the previous converter's conversion does not build).
+  SDL3's kpp check went from 3,245 errors to 2,637, none of them these. The 16 C libraries', sdl-mixer's, curl's and
+  the C++ libraries' conversions are byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

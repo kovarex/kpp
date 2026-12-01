@@ -1358,6 +1358,16 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
           ", i32 " + std::to_string(locality & 3) + ", i32 1)\n";
     return Value{"", types.voidType(), false};
   }
+  if (base == "debugtrap")
+  {
+    // A breakpoint where the call is (int3 on x86-64, brk on arm64), after which the program goes on, as clang emits it
+    // and MSVC's __debugbreak (msvcBuiltin): llvm.debugtrap.
+    arguments(0, 0);
+    if (declaredNames.claim("@llvm.debugtrap"))
+      decls += "declare void @llvm.debugtrap()\n";
+    fn += "  call void @llvm.debugtrap()\n";
+    return Value{"", types.voidType(), false};
+  }
   if (base == "alloca")
   {
     // Stack memory for the rest of the function, as _alloca's (aligned to 16 bytes, as clang's).

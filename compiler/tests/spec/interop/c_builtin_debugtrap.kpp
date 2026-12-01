@@ -1,0 +1,16 @@
+// spec: clang's __builtin_debugtrap, which C code calls where clang has it (no header declares it: clang does), wherever C headers are imported: a breakpoint where it is called, after which the program goes on (llvm.debugtrap: int3), as clang emits it and as MSVC's __debugbreak is
+// found by the library thread (2026-12-01): SDL3's SDL_TriggerBreakpoint() is `__builtin_debugtrap()` where SDL_HAS_BUILTIN finds it, in every SDL_assert written out in its converted code ("'__builtin_debugtrap' is not declared", 351 of SDL3's kpp check)
+extern "C" import "stdint.h";
+
+[[noinline]] void stopIf(bool debugging)
+{
+  if (debugging)
+    __builtin_debugtrap();
+}
+
+int main()
+{
+  stopIf(false);
+  std::println(true);
+  return 0;
+}

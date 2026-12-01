@@ -1275,7 +1275,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "int __builtin_popcount(unsigned int)", "int __builtin_popcountl(unsigned long)", "int __builtin_popcountll(unsigned long long)",
         "unsigned short __builtin_bswap16(unsigned short)", "unsigned int __builtin_bswap32(unsigned int)",
         "unsigned long long __builtin_bswap64(unsigned long long)", "long __builtin_expect(long, long)",
-        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)",
+        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)", "void __builtin_debugtrap(void)",
         // (the tzcnt instruction, clang's bmiintrin.h's __tzcnt_u64 is a call of)
         "unsigned short __builtin_ia32_tzcnt_u16(unsigned short)", "unsigned int __builtin_ia32_tzcnt_u32(unsigned int)",
         "unsigned long long __builtin_ia32_tzcnt_u64(unsigned long long)"})
