@@ -406,11 +406,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         reach(included);
     }
   }
+  convertErrors = 0;
+  // C: a library's file that does not parse fails the conversion, its errors written already (the front end's): kpp's
+  // parse of C refuses what the conversion has no kpp for, the address of a compound literal (C's lives to the end of
+  // its block, kpp's `T{...}` to the end of its full expression), so that each is an error, not kpp of another meaning.
+  for (const ConvertInput& input : inputs)
+    if (input.c && input.parsed)
+      convertErrors += int(input.parsed->diagnostics.size());
   // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
   // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows, nor in a header it does not
   // reach, curl's config-win32.h off Windows: none of their #if lines reach the conversion.)
-  convertErrors = 0;
   if (configuration && configuration->impl->cBuild)
   {
     for (const std::string& error : configuration->impl->cDefineErrors)

@@ -7695,6 +7695,40 @@ namespace
       return at(P::Comma, ahead) || at(close, ahead);
     }
 
+    // At `[` after `(T`: brackets, `)` and a brace, a compound literal of an array's type (`(int[]){1, 2}`).
+    bool arrayCompoundLiteralAhead() const
+    {
+      int ahead = 0;
+      while (at(P::LBracket, ahead))
+        for (int depth = 0;; ++ahead)
+        {
+          if (at(TokenKind::End, ahead))
+            return false;
+          if (at(P::LBracket, ahead))
+            ++depth;
+          else if (at(P::RBracket, ahead) && --depth == 0)
+          {
+            ++ahead;
+            break;
+          }
+        }
+      return at(P::RParen, ahead) && at(P::LBrace, ahead + 1);
+    }
+
+    // A compound literal, or a member of one through `.` or `[]`: what `&` takes the address of.
+    bool ofCompoundLiteral(Expr* e) const
+    {
+      for (;;)
+        if (e->kind == NodeKind::ParenExpr)
+          e = static_cast<ParenExpr*>(e)->inner;
+        else if (e->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(e)->op == P::Dot)
+          e = static_cast<MemberExpr*>(e)->base;
+        else if (e->kind == NodeKind::IndexExpr)
+          e = static_cast<IndexExpr*>(e)->base;
+        else
+          return e->kind == NodeKind::FunctionalCastExpr && toks[e->token].is(P::LParen);
+    }
+
     Expr* parseBraceInit()
     {
       uint32_t start = pos;
@@ -8077,6 +8111,9 @@ namespace
             u->isKeyword = false;
             u->postfix = false;
             u->operand = parseUnary();
+            if (p == P::Amp && !isKpp() && ofCompoundLiteral(u->operand))
+              errorAt(start, "the address of a compound literal, `&(T){...}`: C's lives to the end of its block, and "
+                             "kpp's `T{...}`, which the conversion writes, to the end of its full expression");
             if (p == P::Amp && isObjectThis(u->operand))
             {
               // `&this`: the pointer itself, never a class's unary operator& (design.md 23d)
@@ -8326,9 +8363,28 @@ namespace
         uint32_t nodes = out.nodeCount;
         advance();
         Type* t = parseType();
+        if (t && !isKpp() && at(P::LBracket) && arrayCompoundLiteralAhead())
+          errorAt(pos, "a compound literal of an array's type, `(T[]){...}`: kpp has no value of one, and C reads a "
+                       "pointer to it for as long as its block runs");
         if (t && at(P::RParen))
         {
           advance();
+          // C's compound literal `(T){...}`, in the C or C++ the converter reads: a value of T, which the conversion writes
+          // `T{...}` (SDL's `return (VkComponentMapping){...};`, `X11_XSyncCreateCounter(display, (XSyncValue){0, 0})`);
+          // `(T)` before a brace is no cast and no parenthesised expression.
+          if (!isKpp() && at(P::LBrace))
+          {
+            if (t->kind != NodeKind::NamedType)
+              errorAt(start, "a compound literal of a type that is no name (a pointer's, a const one's, a builtin one's): "
+                             "kpp writes a value of a type by its name, `T{...}`");
+            FunctionalCastExpr* literal = node<FunctionalCastExpr>(start);
+            literal->type = t;
+            literal->braced = true;
+            size_t braces = scratch.size();
+            scratch.push_back(parseBraceInit());
+            literal->args = makeSpan<Expr*>(braces);
+            return parsePostfix(literal);
+          }
           if (looksLikeCastOperand(t) || parenthesisedTypeAhead())
           {
             CastExpr* c = node<CastExpr>(start);

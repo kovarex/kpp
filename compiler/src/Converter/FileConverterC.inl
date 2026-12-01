@@ -315,6 +315,7 @@
           return nullptr;
         }
         case NodeKind::CastExpr: return static_cast<CastExpr*>(e)->type;
+        case NodeKind::FunctionalCastExpr: return static_cast<FunctionalCastExpr*>(e)->type; // (a compound literal)
         case NodeKind::IndexExpr:
         {
           Type* t = cWithoutQualifiers(cUnaliased(cTypeOf(static_cast<IndexExpr*>(e)->base)));
@@ -1964,8 +1965,38 @@
         }
         case NodeKind::SizeofExpr: cWalkExpr(static_cast<SizeofExpr*>(e)->operand); break;
         case NodeKind::BraceInitExpr: cWalkExprs(static_cast<BraceInitExpr*>(e)->args); break;
+        case NodeKind::FunctionalCastExpr:
+        {
+          auto* literal = static_cast<FunctionalCastExpr*>(e);
+          cWalkExprs(literal->args);
+          if (literal->braced && literal->token < toks.size() && toks[literal->token].is(P::LParen))
+            cCompoundLiteral(literal);
+          break;
+        }
         default: break;
       }
+    }
+    // C: a compound literal `(T){...}` (the parse reads one of a type's name only), written `T{...}`, as kpp builds a
+    // value: SDL's `return (VkComponentMapping){...};` and `X11_XSyncCreateCounter(display, (XSyncValue){0, 0})`. Without
+    // its parentheses, and without the `struct` or `union` of an elaborated name (`(struct Point){1, 2}` is `Point{1, 2}`,
+    // as `struct Point{` would define one); its braces converted as an initializer's of T are.
+    void cCompoundLiteral(FunctionalCastExpr* literal)
+    {
+      if (literal->args.size() != 1 || literal->args[0]->kind != NodeKind::BraceInitExpr ||
+          literal->type->kind != NodeKind::NamedType)
+        return;
+      uint32_t open = literal->token, type = literal->type->token, brace = literal->args[0]->token;
+      uint32_t close = brace;
+      while (close > type && (close == brace || toks[close].getKind() == TokenKind::Directive))
+        --close;
+      if (close <= type || !toks[close].is(P::RParen) || !toks[brace].is(P::LBrace))
+        return;
+      remove(toks[open].offset, toks[type].offset - toks[open].offset);
+      if (toks[type].is(Kw::struct_) || toks[type].is(Kw::union_) || toks[type].is(Kw::enum_))
+        remove(toks[type].offset, toks[type + 1].offset - toks[type].offset);
+      remove(toks[close].offset, toks[brace].offset - toks[close].offset);
+      cBracedInitializer(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
+      counts.add("compound literals written T{...} (C)");
     }
     void cWalkVariable(Decl* d)
     {
