@@ -1,0 +1,108 @@
+// spec: SSSE3's and SSE4.1's operations: the absolute value of 8-, 16- and 32-bit lanes (the lowest value stays itself), the shuffle of bytes by a register of indices (_mm_shuffle_epi8: a byte whose top bit is set gives 0), the widening of the low lanes to 16-, 32- or 64-bit ones, by sign or by zero (_mm_cvtepi8_epi32, _mm_cvtepu8_epi32, _mm_cvtepi16_epi32 and the other nine), the rounding of float and double lanes by an immediate mode or the current one (_mm_round_ps, _mm_round_pd, _mm_floor_ps, _mm_ceil_pd, ...), the blends and _mm_insert_ps by an immediate mask, the extraction and insertion of a lane (_mm_extract_epi32, _mm_insert_epi8, _mm_extract_ps, ...) and _mm_packus_epi32; the instructions are the function's own whatever the target's baseline, as MSVC compiles them anywhere; the expected output is clang's for the same program in C++ (-msse4.1)
+// found converting Unreal Engine's Core: UnrealMathSSE.h's VectorIntAbs (_mm_abs_epi32), VectorLoadSignedByte4 (_mm_cvtepi8_epi32), VectorLoadSRGBA16N (_mm_cvtepi16_epi32), VectorLoadByte4Reverse (_mm_cvtepu8_epi32) and its SSE4.1 forms of VectorRound, VectorFloor, VectorSelect and the like, SecureHash.cpp's Sha1TransformX86 (_mm_shuffle_epi8): MinGW's bodies of them call clang's builtins ("a call that did not resolve"; MSVC's intrin.h declares them for its compiler to emit), and _mm_packus_epi32's instruction, emitted in a function compiled for x86-64's baseline, stopped LLVM's back end ("Cannot select")
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m128d v)
+{
+  f64 lanes[2] = {};
+  _mm_storeu_pd(lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+void printLanes(__m128i v)
+{
+  i32 lanes[4] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void printWords(__m128i v)
+{
+  i16 lanes[8] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3], " ", lanes[4], " ", lanes[5], " ", lanes[6], " ", lanes[7]);
+}
+
+void printBytes(__m128i v)
+{
+  i8 lanes[16] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::String line;
+  for (i32 i = 0; i < 16; ++i)
+  {
+    if (i)
+      line << " ";
+    line << lanes[i];
+  }
+  std::println(line);
+}
+
+void printHalves(__m128i v)
+{
+  i64 lanes[2] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+int main()
+{
+  __m128i lanes = _mm_setr_epi32(-5, 7, -2147483647 - 1, 0);
+  __m128i words = _mm_setr_epi16(-3, 4, -32768, 1, 0, -1, 2, -2);
+  __m128i bytes = _mm_setr_epi8(-1, 2, -128, 4, -5, 6, -7, 8, 9, -10, 11, -12, 13, -14, 15, -16);
+  printLanes(_mm_abs_epi32(lanes));
+  printWords(_mm_abs_epi16(words));
+  printBytes(_mm_abs_epi8(bytes));
+  __m128i counting = _mm_setr_epi8(10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25);
+  __m128i order = _mm_setr_epi8(15, 14, 13, 12, 3, 2, 1, 0, -128, 5, 0x15, -113, 7, 7, 0, 1);
+  printBytes(_mm_shuffle_epi8(counting, order));
+  printLanes(_mm_cvtepi8_epi32(bytes));
+  printLanes(_mm_cvtepu8_epi32(bytes));
+  printLanes(_mm_cvtepi16_epi32(words));
+  printLanes(_mm_cvtepu16_epi32(words));
+  printWords(_mm_cvtepi8_epi16(bytes));
+  printWords(_mm_cvtepu8_epi16(bytes));
+  printHalves(_mm_cvtepi8_epi64(bytes));
+  printHalves(_mm_cvtepu8_epi64(bytes));
+  printHalves(_mm_cvtepi16_epi64(words));
+  printHalves(_mm_cvtepu16_epi64(words));
+  printHalves(_mm_cvtepi32_epi64(lanes));
+  printHalves(_mm_cvtepu32_epi64(lanes));
+  __m128 r = _mm_setr_ps(1.5f, -1.5f, 2.5f, -2.75f);
+  print(_mm_round_ps(r, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+  print(_mm_round_ps(r, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC));
+  print(_mm_round_ps(r, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC));
+  print(_mm_round_ps(r, _MM_FROUND_TRUNC));
+  print(_mm_round_ps(r, _MM_FROUND_CUR_DIRECTION));
+  print(_mm_floor_ps(r));
+  print(_mm_ceil_ps(r));
+  __m128d rd = _mm_setr_pd(2.5, -0.5);
+  print(_mm_round_pd(rd, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+  print(_mm_round_pd(rd, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC));
+  print(_mm_floor_pd(rd));
+  print(_mm_ceil_pd(rd));
+  __m128 a = _mm_setr_ps(1.0f, 2.0f, 3.0f, 4.0f);
+  __m128 b = _mm_setr_ps(5.0f, 6.0f, 7.0f, 8.0f);
+  print(_mm_blend_ps(a, b, 0x5));
+  print(_mm_blend_ps(a, b, 0xA));
+  print(_mm_blend_pd(rd, _mm_setr_pd(7.0, 8.0), 0x2));
+  print(_mm_insert_ps(a, b, (2 << 6) | (1 << 4) | 0x8));
+  print(_mm_insert_ps(a, b, (3 << 6) | (0 << 4)));
+  __m128i set = _mm_setr_epi32(10, 20, 30, 40);
+  __m128i wide = _mm_set_epi64x(-7, 123456789012);
+  std::println(_mm_extract_epi32(set, 2), " ", _mm_extract_epi8(bytes, 2), " ", _mm_extract_epi8(counting, 15), " ", _mm_extract_epi64(wide, 1), " ",
+               _mm_extract_epi64(wide, 0));
+  printLanes(_mm_insert_epi32(set, 99, 3));
+  printBytes(_mm_insert_epi8(counting, -1, 0));
+  printHalves(_mm_insert_epi64(wide, 5, 1));
+  std::println(_mm_extract_ps(b, 1));
+  printWords(_mm_packus_epi32(_mm_setr_epi32(-5, 70000, 65535, 3), _mm_setr_epi32(0, 1, 32768, -1)));
+  return 0;
+}

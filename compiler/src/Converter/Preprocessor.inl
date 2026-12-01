@@ -409,6 +409,9 @@
     // stdlib.h's element count of an array, as its C definition has it (GraphicsInterfaceDX11's
     // `_countof(lvl)` of the feature levels).
     {"_countof", "(sizeof($1) / sizeof(($1)[0]))"},
+    // clang's, GCC's and MSVC's builtin of std::bit_cast, which takes the type as its first argument (Unreal's BitCast):
+    // the library's bitCast. It was undeclared.
+    {"__builtin_bit_cast", "std::bitCast<$1>($2)"},
     // d3d11.h's inline function, which it has only for C++ (the import's C has none).
     {"D3D11CalcSubresource", "((UINT)($1) + (UINT)($2) * (UINT)($3))"}};
 
@@ -670,13 +673,14 @@
     {"alignment_of_v", "std::alignmentOf"},
     {"add_const_t", "std::AddConst"}, {"add_lvalue_reference_t", "std::AddLvalueReference"},
     {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"},
+    {"is_enum", "std::IsEnum"}, {"is_convertible", "std::IsConvertible"}, {"negation", "std::Negation"},
     {"make_unsigned_t", "std::MakeUnsigned"}, {"conditional", "std::Conditional"},
     {"enable_if", "std::EnableIf"}, {"void_t", "std::VoidT"},
     {"bool_constant", "std::BoolConstant"}, {"integral_constant", "std::IntegralConstant"},
     {"enable_shared_from_this", "std::EnableSharedFromThis"}, {"bad_weak_ptr", "std::BadWeakPtr"},
     {"bad_optional_access", "std::BadOptionalAccess"}, {"bad_function_call", "std::BadFunctionCall"},
     // variant helpers
-    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"},
+    {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"}, {"monostate", "std::Monostate"},
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
@@ -687,11 +691,13 @@
     {"forward_iterator_tag", "std::ForwardIteratorTag"},
     {"bidirectional_iterator_tag", "std::BidirectionalIteratorTag"},
     {"random_access_iterator_tag", "std::RandomAccessIteratorTag"},
+    {"output_iterator_tag", "std::OutputIteratorTag"},
     // misc
     {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
     {"mem_fn", "std::memFn"}, {"move_iterator", "std::MoveIterator"},
     {"inserter", "std::inserter"}, {"back_inserter", "std::backInserter"},
+    {"insert_iterator", "std::InsertIterator"}, {"back_insert_iterator", "std::BackInsertIterator"},
     {"make_exception_ptr", "std::makeExceptionPtr"}, {"exception_ptr", "std::ExceptionPtr"}, {"rethrow_exception", "std::rethrowException"},
     {"set_terminate", "std::setTerminate"},
     {"make_unique_for_overwrite", "std::makeUniqueForOverwrite"},
@@ -732,5 +738,11 @@
     // Unreal Engine's Core (2026-11-29: TIsImplicitlyConstructible)
     {"is_aggregate_v", "std::isAggregate"},
     // the standard's names of the traits of Unreal's `__is_pod` (2026-11-30: TIsPODType)
-    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"}};
+    {"is_pod_v", "std::isPod"}, {"is_standard_layout_v", "std::isStandardLayout"}, {"is_trivial_v", "std::isTrivial"},
+    // <bit>, <numeric> and <iterator> functions the library has (OpenTTD, 2026-12-01: `std::byteswap(x)` and
+    // `std::bit_cast<SQFloat>(arg1)` lost their `std::`, "'byteswap' is not declared; did you mean std::byteswap?")
+    {"bit_cast", "std::bitCast"}, {"byteswap", "std::byteswap"}, {"rotl", "std::rotl"}, {"popcount", "std::popcount"},
+    {"countl_zero", "std::countlZero"}, {"countl_one", "std::countlOne"}, {"countr_zero", "std::countrZero"}, {"countr_one", "std::countrOne"},
+    {"bit_width", "std::bitWidth"}, {"bit_ceil", "std::bitCeil"}, {"bit_floor", "std::bitFloor"}, {"has_single_bit", "std::hasSingleBit"},
+    {"iota", "std::iota"}, {"reduce", "std::reduce"}, {"cbegin", "std::cbegin"}, {"cend", "std::cend"}};
 

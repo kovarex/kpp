@@ -776,6 +776,21 @@ auto codegen::Emitter::resetFunctionState() -> void
 
 auto codegen::Emitter::functionText(std::string header) -> std::string
 {
+  if (!targetFeatures.empty())
+  {
+    // Its SSE operations' instructions of an extension (sseExtension): the function compiled for it. LLVM takes a
+    // function's target-features in place of the command line's; kpp gives clang none, so they add to the target's
+    // baseline. Then not always inlined: LLVM inlines an always-inline function into any caller, one compiled for the
+    // baseline too, whose instruction selection has no such instruction ("Cannot select"); an ordinary one only into a
+    // caller with it.
+    size_t body = header.rfind("{\nentry:");
+    if (size_t at = header.rfind(" alwaysinline ", body); at != std::string::npos && at > header.rfind(')', body))
+      header.erase(at + 1, std::string_view("alwaysinline ").size());
+    std::string features;
+    for (const std::string& feature : targetFeatures)
+      features += (features.empty() ? "+" : ",+") + feature;
+    header.insert(header.rfind("{\nentry:"), "\"target-features\"=\"" + features + "\" ");
+  }
   if (usesEH)
     header.insert(header.rfind("{\nentry:"), "personality ptr " + personality() + " ");
   if (size_t line = debugFile ? lineOf(debugAt, debugFile) : 0)

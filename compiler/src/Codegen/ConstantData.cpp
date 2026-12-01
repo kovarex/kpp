@@ -65,7 +65,7 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
     return false;
   t = types.unqualified(t);
   if (v.kind == ConstValue::Kind::Unset)
-    return true; // static storage starts zero
+    return nullMemberPointerBytes(t, out, offset, at); // static storage starts zero, a pointer to a data member -1
   uint64_t size = sizeOf(t, at);
   if (offset + size > out.size())
     return false;
@@ -114,6 +114,12 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
     }
     case TyKind::Pointer:
       return v.kind == ConstValue::Kind::Int && v.i == 0; // a null pointer; an address is no bytes the compiler knows
+    case TyKind::MemberPointer:
+      // The null one (the interpreter's Int 0 of its type): all ones for a data member's, -1, zero for a member
+      // function's; one to a member is no bytes known here.
+      if (v.kind != ConstValue::Kind::Int || v.i != 0)
+        return false;
+      return nullMemberPointerBytes(t, out, offset, at);
     case TyKind::Array:
     {
       if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != t->count)
@@ -167,7 +173,7 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
             return false;
           return constantBytes(part, mt, out, offset, at, depth + 1);
         }
-        return true;
+        return nullMemberPointerBytes(t, out, offset, at); // (its zero: its first member's)
       }
       if (v.parts->size() != info.bases.size() + members.size())
         return false;
@@ -217,10 +223,40 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
   }
 }
 
+auto codegen::Emitter::nullMemberPointerBytes(const Ty* t, std::vector<uint8_t>& out, uint64_t offset, Node* at) -> bool
+{
+  t = types.unqualified(t);
+  if (!holdsDataMemberPointer(t, at))
+    return true;
+  uint64_t size = sizeOf(t, at);
+  if (offset + size > out.size())
+    return false;
+  if (isDataMemberPointer(t))
+  {
+    for (uint64_t b = 0; b < size; ++b)
+      out[offset + b] = 0xFF;
+    return true;
+  }
+  if (t->kind == TyKind::Array)
+  {
+    uint64_t element = sizeOf(t->inner, at);
+    for (uint32_t i = 0; i < t->count; ++i)
+      if (!nullMemberPointerBytes(t->inner, out, offset + i * element, at))
+        return false;
+    return true;
+  }
+  StructInfo& info = structFor(t, at);
+  std::vector<const Ty*> parts = zeroedParts(t, at);
+  for (size_t i = 0; i < parts.size(); ++i)
+    if (parts[i] && !nullMemberPointerBytes(parts[i], out, offset + (info.isUnion ? 0 : fieldStart(info, uint32_t(i), at)), at))
+      return false;
+  return true;
+}
+
 auto codegen::Emitter::unionConstant(const ConstValue& v, const Ty* t, StructInfo& info, Node* at, int depth) -> std::optional<std::string>
 {
-  if (v.kind == ConstValue::Kind::Unset)
-    return std::string("zeroinitializer");
+  if (v.kind == ConstValue::Kind::Unset && !holdsDataMemberPointer(t, at))
+    return std::string("zeroinitializer"); // (one holding a pointer to a data member: -1 in its first member's bytes)
   const Ty* storage = info.fieldTypes.empty() ? nullptr : info.fieldTypes[0];
   if (!storage || storage->kind != TyKind::Array || !storage->inner || storage->inner->kind != TyKind::Int)
     return std::nullopt;
@@ -305,8 +341,8 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       // Values.cpp's convert). One to a member function is built at startup.
       if (t->inner && t->inner->kind == TyKind::Function)
         return std::nullopt;
-      if (unset)
-        return std::string("-1");
+      if (unset || (v.kind == ConstValue::Kind::Int && v.i == 0))
+        return std::string("-1"); // (the interpreter's null member pointer is the Int 0 of its type)
       const Ty* cls = !t->args.empty() && isClass(t->args[0]) ? t->args[0] : v.target ? v.target->owner : nullptr;
       if (v.kind != ConstValue::Kind::MemberPointer || !v.target || !v.target->decl || v.target->decl->kind != NodeKind::VariableDecl || !cls ||
           !v.target->path.empty())
@@ -316,8 +352,19 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
     }
     case TyKind::Array:
     {
-      if (unset)
+      if (unset && !holdsDataMemberPointer(t, at))
         return std::string("zeroinitializer");
+      if (unset)
+      {
+        // Zero elements that hold a pointer to a data member: -1 there (storeZero), each element written out.
+        std::optional<std::string> e = constantText(v, t->inner, at, depth + 1);
+        if (!e)
+          return std::nullopt;
+        std::string element = llType(t->inner, at), out = "[";
+        for (uint32_t i = 0; i < t->count; ++i)
+          out += (i ? ", " : "") + element + " " + *e;
+        return out + "]";
+      }
       if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != t->count)
         return std::nullopt;
       std::string element = llType(t->inner, at), out = "[";
@@ -358,6 +405,13 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
   }
 }
 
+auto codegen::Emitter::zeroImage(const Ty* t, Node* at) -> std::string
+{
+  if (!t || t->isReference() || !holdsDataMemberPointer(t, at))
+    return "zeroinitializer";
+  return constantText(ConstValue::unset(t), t, at).value_or("zeroinitializer");
+}
+
 auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at, int depth) -> std::optional<std::string>
 {
   StructInfo& info = structFor(t, at);
@@ -373,17 +427,27 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
   // FreeControllerNavigation's DEFAULT_NAVIGATOR_CONFIGURATION.)
   if (info.isUnion)
     return unionConstant(v, t, info, at, depth);
-  if (v.kind == ConstValue::Kind::Unset)
+  bool unset = v.kind == ConstValue::Kind::Unset;
+  if (unset && !holdsDataMemberPointer(t, at))
     return std::string("zeroinitializer");
   std::vector<Decl*> members = partMembers(c); // (an anonymous member: one part, its class's object)
-  if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != info.bases.size() + members.size())
+  if (!unset && (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != info.bases.size() + members.size()))
     return std::nullopt;
   std::vector<const Ty*> fieldTypes = info.fieldTypes;
   std::vector<bool> zeroSize = info.zeroSize;
   std::vector<std::string> fields(fieldTypes.size());
   std::vector<uint64_t> units(fieldTypes.size(), 0); // bit fields' storage units
   std::vector<bool> unit(fieldTypes.size(), false);
-  for (size_t k = 0; k < info.bases.size(); ++k)
+  // Zero, holding a pointer to a data member: each field's zero, -1 at such a pointer (storeZero's).
+  for (size_t i = 0; unset && i < fieldTypes.size(); ++i)
+    if (!zeroSize[i] && holdsDataMemberPointer(fieldTypes[i], at))
+    {
+      std::optional<std::string> f = constantText(v, fieldTypes[i], at, depth + 1);
+      if (!f)
+        return std::nullopt;
+      fields[i] = *f;
+    }
+  for (size_t k = 0; !unset && k < info.bases.size(); ++k)
   {
     uint32_t index = info.bases[k].second;
     if (zeroSize[index])
@@ -393,7 +457,7 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
       return std::nullopt;
     fields[index] = *b;
   }
-  for (size_t k = 0; k < members.size(); ++k)
+  for (size_t k = 0; !unset && k < members.size(); ++k)
   {
     const ConstValue& part = (*v.parts)[info.bases.size() + k];
     uint32_t index;
@@ -1134,7 +1198,8 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // (A destructor may write: `const Lock lock;`'s, a const object's as any other's.)
   bool destroyed = !threadLocal && needsDestruction(st, at);
   decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
-           (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " + init + ", comdat" +
+           (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " +
+           (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" +
            alignSuffix(st, variableAlignment(def, def, at), at) + debugGlobal(name, def, t) + "\n";
   if (constructed)
   {

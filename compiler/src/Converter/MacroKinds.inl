@@ -312,6 +312,59 @@
     return false;
   }
 
+  // Whether an object-like macro's body reads a member or an element: `.` and a name after a name or a closing bracket
+  // (not in a number, `1.f`), `->`, or `[` after one (Squirrel's sqvm.cpp `#define arg0 (_i_._arg0)`, `_i_` the
+  // instruction its interpreter loop reads; sqvm.h's `#define TARGET _stack._vals[_stackbase+arg0]`, the VM's
+  // members). Its names are the use's, a local or a member of the function it is used in, which a constant at the
+  // file's scope does not see: it is written out at its uses, as the preprocessor writes it.
+  bool readsMemberOrElement(const std::string& body)
+  {
+    std::string previous; // the last token before i outside literals: a name, a number or one character
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          if (body[i] == '\\')
+            ++i;
+        ++i;
+        previous = "\"";
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && (isIdentChar(body[e]) || (isdigit((unsigned char)c) && body[e] == '.')))
+          ++e;
+        previous = body.substr(i, e - i);
+        i = e;
+      }
+      else if (c == ' ' || c == '\t')
+        ++i;
+      else
+      {
+        bool afterOperand = !previous.empty() && (isalpha((unsigned char)previous[0]) || previous[0] == '_' || previous == ")" || previous == "]");
+        size_t next = body.find_first_not_of(" \t", i + 1);
+        if (c == '-' && i + 1 < body.size() && body[i + 1] == '>' && afterOperand)
+          return true;
+        if (c == '.' && afterOperand && next != std::string::npos && (isalpha((unsigned char)body[next]) || body[next] == '_'))
+          return true;
+        if (c == '[' && afterOperand && !(i + 1 < body.size() && body[i + 1] == '['))
+          return true;
+        previous = std::string(1, c);
+        ++i;
+      }
+    }
+    return false;
+  }
+
   // Whether `#define name body` makes name another name for a function or variable, written out at
   // its uses as the preprocessor does: override_printf.h's `#define sprintf trio_sprintf`, which
   // Lua's C++ build is force-included with so that it formats as trio does (a constant of it would
@@ -370,7 +423,7 @@
           continue;
         }
         auto o = objects.find(word);
-        if (o != objects.end() && depth < 8 && (isSplicedMacroBody(o->second) || isStringLiterals(o->second)))
+        if (o != objects.end() && depth < 8 && (isSplicedMacroBody(o->second) || isStringLiterals(o->second) || readsMemberOrElement(o->second)))
           out += splicedMacroText(o->second, objects, depth + 1);
         else
           out += word;

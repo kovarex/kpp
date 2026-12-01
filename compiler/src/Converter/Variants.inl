@@ -33,6 +33,15 @@
            symbols.name(n.parts[0].symbol) == "std" && symbols.name(n.parts[1].symbol) == "variant" && n.parts[1].hasTemplateArgs;
   }
 
+  // Whether a declaration is `typedef std::variant<...> Name;`, which names its union as an alias does.
+  bool isVariantTypedef(Decl* d, const SymbolTable& symbols)
+  {
+    if (d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
+      return false;
+    auto* v = static_cast<VariableDecl*>(d);
+    return v->name.parts.size() == 1 && v->name.last().symbol != UINT32_MAX && isStdVariant(v->type, symbols);
+  }
+
   // The token ranges [first, last) of the arguments of the first `std::variant<...>` in tokens
   // [from, to), and in variantClose the index of its closing `>`.
   std::vector<std::pair<uint32_t, uint32_t>> variantArgumentTokens(const std::vector<Token>& tk, std::string_view text, uint32_t from, uint32_t to,
@@ -208,7 +217,13 @@
         type = static_cast<UsingAliasDecl*>(d)->type;
         unionName = std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name));
       }
-      else if (d->kind == NodeKind::VariableDecl && isStdVariant(static_cast<VariableDecl*>(d)->type, symbols) &&
+      else if (isVariantTypedef(d, symbols))
+      {
+        // `typedef std::variant<A, B> V;` (OpenTTD's SettingVariant): an alias as `using V = ...;` is.
+        type = static_cast<VariableDecl*>(d)->type;
+        unionName = std::string(symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol));
+      }
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && isStdVariant(static_cast<VariableDecl*>(d)->type, symbols) &&
                static_cast<VariableDecl*>(d)->name.parts.size() == 1 && d->parent && d->parent->kind == NodeKind::ClassDecl)
       {
         type = static_cast<VariableDecl*>(d)->type;

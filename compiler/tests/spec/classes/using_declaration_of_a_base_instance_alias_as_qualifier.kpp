@@ -1,0 +1,61 @@
+// spec: a member alias of a class template's instance that a using-declaration brings into a class (`using Super::AllocatorType;` with `using Super = SetBase<Allocator>;`) qualifies a name as the alias inherited unqualified does, under the arguments of the instance it is named in: the enumerators of an unnamed and a named enum the type declares or inherits (`AllocatorType::RequireRangeCheck`, an if constexpr's condition and a static_assert's), a nested enum class's enumerator, a static member and a member type, in a class template's instances and in a class that is none (`32 -8 57 3`)
+// found converting Unreal Engine's Core: TCompactSet::RangeCheck's `if constexpr (AllocatorType::RequireRangeCheck)`, with `using Super::AllocatorType;` of TCompactSetBase<Allocator::ElementAllocator<sizeof(InElementType)>> and the allocator's `enum { RequireRangeCheck = true };`, was "the condition of an if constexpr is not a constant expression" (2 errors): the using-declaration named no scope, so only a static member was found, by the checker
+template <i32 N>
+struct SizedAllocator
+{
+  enum { RequireRangeCheck = N > 4, Bytes = N * 4 };
+  enum Mode { Fast = 7, Slow = 9 };
+  enum class Kind { Inline = 2, Heap = 5 };
+  static constexpr i32 Limit = N + 1;
+  using SizeType = i32;
+};
+
+class DefaultAllocator : public SizedAllocator<8>
+{
+};
+
+template <typename Allocator>
+struct SetBase
+{
+  using AllocatorType = Allocator;
+};
+
+template <typename T, typename Allocator = DefaultAllocator>
+struct CompactSet : SetBase<Allocator>
+{
+  using Super = SetBase<Allocator>;
+  using Super::AllocatorType;
+
+  i32 check() const
+  {
+    if constexpr (AllocatorType::RequireRangeCheck)
+      return AllocatorType::Bytes;
+    return -AllocatorType::Bytes;
+  }
+
+  i32 mode() const { return i32(AllocatorType::Fast) + i32(AllocatorType::Kind::Heap) * 10; }
+};
+
+struct Plain : SetBase<SizedAllocator<2>>
+{
+  using SetBase<SizedAllocator<2>>::AllocatorType;
+
+  static_assert(!AllocatorType::RequireRangeCheck && AllocatorType::Slow == 9);
+
+  i32 check() const
+  {
+    AllocatorType::SizeType size = AllocatorType::Limit;
+    if constexpr (AllocatorType::RequireRangeCheck)
+      return 0;
+    return size;
+  }
+};
+
+int main()
+{
+  CompactSet<i64> set;
+  CompactSet<i64, SizedAllocator<2>> small;
+  Plain plain;
+  std::println(set.check(), " ", small.check(), " ", set.mode(), " ", plain.check());
+  return 0;
+}

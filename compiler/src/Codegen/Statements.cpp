@@ -97,7 +97,7 @@ auto codegen::Emitter::staticLocalName(const std::string& function, VariableDecl
 auto codegen::Emitter::sharedStaticText(const std::string& name, VariableDecl* v, const Ty* t, uint64_t alignment) -> std::string
 {
   std::string storage = (v->flags & DF_ThreadLocal) ? " = linkonce_odr thread_local global " : " = linkonce_odr global ";
-  std::string value = t->isReference() ? "ptr null, comdat" : llType(t, v) + " zeroinitializer, comdat" + alignSuffix(t, alignment, v);
+  std::string value = t->isReference() ? "ptr null, comdat" : llType(t, v) + " " + zeroImage(t, v) + ", comdat" + alignSuffix(t, alignment, v);
   return "$" + name.substr(1) + " = comdat any\n" + name + storage + value + "\n";
 }
 
@@ -237,7 +237,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (isRef)
     addOwnedEntry(name + storage + "ptr null\n");
   else if (!constantValue)
-    addOwnedEntry(name + storage + llType(t, v) + " zeroinitializer" + alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
+    addOwnedEntry(name + storage + llType(t, v) + " " + zeroImage(t, v) + alignSuffix(t, variableAlignment(v, typingContext(), v), v) + "\n");
   addOwnedEntry(guard + storage + "i8 0\n");
   {
     auto lock = sharedLock();
@@ -426,7 +426,7 @@ auto codegen::Emitter::initializeExtending(const std::string& slot, const Ty* t,
 auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
 {
   std::string name = extendingStatic.substr(0, extendingStatic.size() - 1) + ".temp" + std::to_string(extendingCount++) + "\"";
-  addOwnedEntry(name + (extendingThreadLocal ? " = internal thread_local global " : " = internal global ") + llType(type, at) + " zeroinitializer" +
+  addOwnedEntry(name + (extendingThreadLocal ? " = internal thread_local global " : " = internal global ") + llType(type, at) + " " + zeroImage(type, at) +
                 alignSuffix(type, 0, at) + "\n");
   if (extendingThreadLocal)
     name = threadLocalAddress(name); // (this thread's)

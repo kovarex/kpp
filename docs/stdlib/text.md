@@ -66,7 +66,10 @@ Infinities and NaN are `inf`, `-inf` and `nan` in every floating piece, on every
 - `print(pieces...)`, `println(pieces...)` (a newline after): the text on standard output.
   `print(stream, pieces...)`, `println(stream, pieces...)`: on a C stream (`stderr`, a file `fopen`
   opened), as C++23's `std::print(FILE*, ...)`; the stream is no piece.
-  `toString(pieces...)`: the text as a String. `format(pattern, pieces...)`: each `{}` of the
+  `toString(pieces...)`: the text as a String. `formatTo(out, pieces...)`: the text written through
+  the output iterator out a character at a time, as std::format_to writes a format's
+  (`formatTo(backInserter(log), "id ", id)`), giving the iterator past the last character; out is
+  no piece. `format(pattern, pieces...)`: each `{}` of the
   pattern replaced by the next piece, the pattern checked when compiling (a `{` without its `}`
   is an error), and so is a call whose pieces are not one per `{}` (`format("{} has {}", name)`:
   "FormatString does not take 1 piece: it throws LogicError("format: 2 {} for 1 piece")"); `{{`

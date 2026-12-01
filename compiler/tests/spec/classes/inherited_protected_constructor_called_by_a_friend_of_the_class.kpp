@@ -1,0 +1,44 @@
+// spec: a constructor a class inherits from a base's protected one (`using Base::Base;`, private here) may be called where the base's constructor could be called constructing that class: in the class and in its friends (Maker), as clang and g++ take [namespace.udecl] 19, which ignores the using-declaration's own access. clang and g++ print the same. Before, "Base::Base is protected, named in Maker::make"
+// found converting Unreal Engine's Core (TPromise, a friend of TFuture, calling the constructor TFuture inherits from TFutureBase's protected one by a private `using BaseType::TFutureBase;`)
+template<typename T>
+class Base
+{
+public:
+  T get() const { return this.value; }
+
+protected:
+  Base() = default;
+  Base(T value) : value(value) {}
+
+private:
+  T value{};
+};
+
+template<typename T>
+class Future final : public Base<T>
+{
+  template<typename>
+  friend class Maker;
+
+public:
+  Future() = default;
+
+  static Future made(T value) { return Future(value); }
+
+private:
+  using Base<T>::Base;
+};
+
+template<typename T>
+class Maker
+{
+public:
+  Future<T> make(T value) { return Future<T>(value); }
+};
+
+i32 main()
+{
+  Maker<i32> maker;
+  std::println(maker.make(5).get(), " ", Future<i32>::made(6).get());
+  return 0;
+}

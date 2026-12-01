@@ -1,0 +1,34 @@
+// spec: std::Monostate, the alternative of a variant that holds no value (std::monostate): an empty struct whose values are all equal and none is less than another, an alternative of a typed union as any type is, and the one a union listing it first holds when built with no value
+// factorio: OpenTTD's StringParameterData, NewsReference, ResolverResult and ClickedAtResult, `std::variant<std::monostate, ...>` (60 errors in its conversion before the library had it)
+union enum Parameter
+{
+  { {Empty, std::Monostate}, {Number, u64}, {Text, std::String} }
+};
+
+std::String describe(const Parameter& p)
+{
+  switch (p)
+  {
+    case Parameter::Empty:
+      return "none";
+    case Parameter::Number:
+      return std::toString(p[Number]);
+    case Parameter::Text:
+      return p[Text];
+  }
+}
+
+i32 main()
+{
+  std::Monostate a;
+  std::Monostate b{};
+  std::println(a == b, " ", a != b, " ", a < b, " ", a <= b, " ", a > b, " ", a >= b);
+  Parameter none;
+  Parameter empty = std::Monostate{};
+  Parameter number = u64(5);
+  Parameter text = std::String("five");
+  std::println(describe(none), " ", describe(empty), " ", describe(number), " ", describe(text), " ", none == empty, " ",
+               none == number);
+  number = std::Monostate{};
+  std::println(describe(number), " ", number == Parameter::Empty);
+}

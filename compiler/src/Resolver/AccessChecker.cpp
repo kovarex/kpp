@@ -187,8 +187,10 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
     return a;
   // `public: using A::twice;` in the class the name is looked up in: the name is as accessible as the
   // using-declaration is ([namespace.udecl] 19, [class.access.base] 5); until 2026-11-10 a protected
-  // base member made public so was refused (thread A's battery).
-  uint32_t symbol = member->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(member)->name.empty()
+  // base member made public so was refused (thread A's battery). Not a constructor's: one inherited by
+  // `using Base::Base;` is as accessible as the base's, the using-declaration's own access ignored.
+  uint32_t symbol = (member->flags & DF_Constructor) ? UINT32_MAX
+                    : member->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(member)->name.empty()
                       ? static_cast<FunctionDecl*>(member)->name.last().symbol
                     : member->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(member)->name.empty()
                       ? static_cast<VariableDecl*>(member)->name.last().symbol

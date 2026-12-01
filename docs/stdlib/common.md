@@ -198,8 +198,9 @@ copyable with a trivial default constructor; a class with only other constructor
 default one, design.md 29), isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v,
 deprecated in C++20 but there: trivial and standard layout; Unreal's TIsPODType asks it as `__is_pod(T)`, which the
 converter writes as std::isPod). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
-type with `::value`, for conjunction and disjunction), isAssignable and IsAssignable (std::is_assignable_v and
-std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a requires-expression), InvokeResult
-(std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
+type with `::value`, for conjunction and disjunction), IsEnum, IsConvertible and Negation (std::is_enum,
+std::is_convertible and std::negation: isEnum, isConvertible and `!B::value` so, since 2026-12-01), isAssignable and
+IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a
+requires-expression), InvokeResult (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
 disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ? a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary
 operator&) and launder.

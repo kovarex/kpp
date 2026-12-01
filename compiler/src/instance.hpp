@@ -82,12 +82,12 @@ public:
   // as the nodes copied.
   bool keepClosures = false;
   // The copy keeps what the walk that typed the nodes copied wrote into them (each expression's type and a declaration's,
-  // the calls' template arguments, the operators and range functions chosen, `if constexpr` and `when` decided), so that it
-  // is typed without a walk of its own: a private copy of an instantiation's typed body (GlobalScope::privateInstance). Not
-  // the type of a declaration in a `for constexpr` body, which each element's walk gives it. It cannot where the nodes hold
-  // what that walk made of its own: a local class or enum (the copy's is a type of its own), a tuple-like binding's hidden
-  // variables, a call's arguments arranged by type (DefaultArgumentExpr, PackElementExpr), which only the copy's own walk
-  // makes again (function gives such a copy up).
+  // the calls' template arguments and the instance whose function a call chose, the operators and range functions chosen,
+  // `if constexpr` and `when` decided), so that it is typed without a walk of its own: a private copy of an instantiation's
+  // typed body (GlobalScope::privateInstance). Not the type of a declaration in a `for constexpr` body, which each element's
+  // walk gives it. It cannot where the nodes hold what that walk made of its own: a local class or enum (the copy's is a
+  // type of its own), a tuple-like binding's hidden variables, a call's arguments arranged by type (DefaultArgumentExpr,
+  // PackElementExpr), which only the copy's own walk makes again (function gives such a copy up).
   bool keepTypes = false;
   // Every block the copy allocated, in order (node: a node, else a span's elements; inElementBody: in a `for constexpr`
   // body), for KPP_CHECK_PRIVATE_COPY: two copies of the same nodes allocate theirs in the same order.

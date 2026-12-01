@@ -79,8 +79,13 @@
     {
       if (!in.c)
         for (Decl* d : decls)
+        {
+          size_t formatIndex = 0, least = 0;
           if (isFormatFunction(d))
             convertFormatFunction(static_cast<FunctionDecl*>(d));
+          else if (fmtFormatFunctionShape(d, symbols, formatIndex, least))
+            convertFmtFormatFunction(static_cast<FunctionDecl*>(d), formatIndex);
+        }
       size_t position = 0;
       for (Decl* d : decls)
       {
@@ -129,10 +134,16 @@
         // C++: a source file's names of its own, a `static` at the global namespace's scope and what
         // an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in
         // a named namespace, where private is no kpp, nor in a header, which other files include).
+        // One that a header only this file includes names stays global, its `static` gone (headerSharedNames).
         if (!in.c && namespaceScope && !isHeader() && (d->flags & DF_Static) && prefix.empty() &&
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d, &decls, index);
+        {
+          if (headerSharedNames.count(cDeclName(d)))
+            writeShared(d);
+          else
+            writePrivate(d, &decls, index);
+        }
         // (and a function beside it of the same name that no other file names, which C++ overloads with it, privateOverloads)
         else if (!in.c && namespaceScope && !isHeader() && prefix.empty() && d->kind == NodeKind::FunctionDecl &&
                  static_cast<FunctionDecl*>(d)->body && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
@@ -145,7 +156,16 @@
             (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl ||
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
-          writePrivate(d);
+        {
+          auto* alias = static_cast<UsingAliasDecl*>(d);
+          std::string name = d->kind != NodeKind::UsingAliasDecl ? cDeclName(d)
+                             : alias->name != UINT32_MAX     ? std::string(symbols.name(alias->name))
+                                                             : std::string();
+          if (!name.empty() && headerSharedNames.count(name))
+            writeShared(d);
+          else
+            writePrivate(d);
+        }
         if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && isHeader() &&
             !cGivenHeader)
         {
@@ -844,7 +864,8 @@
       auto it = variants->byDecl.find(d);
       if (it == variants->byDecl.end())
         return;
-      Type* type = member ? static_cast<VariableDecl*>(d)->type : static_cast<UsingAliasDecl*>(d)->type;
+      member = member && !(d->flags & DF_Typedef); // (a typedef is written over as an alias is)
+      Type* type = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d)->type : static_cast<UsingAliasDecl*>(d)->type;
       uint32_t variantStart = 0, variantClose = 0;
       auto args = variantArgumentTokens(toks, text, type->token, d->endToken, variantStart, variantClose);
       if (args.empty())
@@ -872,7 +893,7 @@
       counts.add("std::variant to union enum");
     }
 
-    // A std::variant's construction `V(...)` as the typed union's from a tag (design.md 8.5,
+    // A std::variant's construction `V(...)` or `V{...}` as the typed union's from a tag (design.md 8.5,
     // `U(U::Tag, args...)`): `V(std::in_place_index<I>, args...)` names the I-th alternative,
     // `V(std::in_place_type<T>, args...)` T's; and the C++ converting constructions the union's
     // from-a-value does not make, where std::variant selects an alternative by conversion: a
@@ -886,7 +907,7 @@
       if (args.empty())
         return;
       uint32_t open = typeToken;
-      while (open < toks.size() && !toks[open].is(P::LParen))
+      while (open < toks.size() && !toks[open].is(P::LParen) && !toks[open].is(P::LBrace))
         ++open;
       if (open >= toks.size())
         return;
@@ -946,7 +967,7 @@
         return;
       // In place of the call's `(`: an insert at the argument would be taken by the argument's own
       // rewrite starting there (`std::nullopt`).
-      replace(toks[open].offset, toks[open].length, "(" + info.qualified + "::" + chosen->name + ", ");
+      replace(toks[open].offset, toks[open].length, std::string(spelling(open)) + info.qualified + "::" + chosen->name + ", ");
       counts.add("std::variant converting constructions written U(U::Tag, value)");
     }
 
@@ -1591,6 +1612,117 @@
         i = e;
       }
       return out;
+    }
+
+    // variantConstruction's `std::in_place_type<T>` and `std::in_place_index<I>` in a macro's expansion, where there are
+    // no expressions (OpenTTD's table/settings.h: `#define NSD(type, ...) SettingVariant { std::in_place_type<type##
+    // SettingDesc>, __VA_ARGS__ }`, its 427 uses): by the text, as the first argument of `V(...)` or `V{...}` where V is
+    // one converted variant's union as written (qualified or not) and T one of its alternatives' types as the
+    // variant's declaration spells it. Anything else stays as written, an error ("'std::in_place_type' is not declared").
+    std::string rewriteVariantText(const std::string& t)
+    {
+      if (!variants || variants->all.empty() || t.find("in_place_") == std::string::npos)
+        return t;
+      std::string out;
+      size_t from = 0;
+      for (size_t i = 0; i < t.size(); ++i)
+      {
+        if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
+        {
+          // (a literal is no code: past its end, a raw one's at its delimiter)
+          size_t end = t[i] == '"' ? rawStringEnd(t, i) : std::string::npos;
+          if (end == std::string::npos)
+          {
+            for (end = i + 1; end < t.size() && t[end] != t[i];)
+              end += t[end] == '\\' ? 2 : 1;
+            ++end;
+          }
+          i = std::min(end, t.size()) - 1;
+          continue;
+        }
+        bool index = t.compare(i, 15, "in_place_index<") == 0, type = t.compare(i, 14, "in_place_type<") == 0;
+        if (!index && !type)
+          continue;
+        size_t start = i >= 5 && t.compare(i - 5, 5, "std::") == 0 ? i - 5 : i;
+        if (start > 0 && (isIdentChar(t[start - 1]) || t[start - 1] == ':'))
+          continue;
+        // the template argument, to its `>`
+        size_t argument = i + (index ? 15 : 14), close = argument;
+        bool closed = false;
+        for (int depth = 0; close < t.size() && !closed; ++close)
+          if (t[close] == '<' || t[close] == '(')
+            ++depth;
+          else if (t[close] == '>' || t[close] == ')')
+            closed = depth-- == 0;
+          else if (t[close] == ';' || t[close] == '{' || t[close] == '}' || t[close] == '"')
+            break;
+        if (!closed || t[--close] != '>')
+          continue;
+        // the first argument of `V(...)` or `V{...}`
+        size_t after = t.find_first_not_of(" \t\r\n", close + 1);
+        size_t opener = start == 0 ? std::string::npos : t.find_last_not_of(" \t\r\n", start - 1);
+        if (after == std::string::npos || (t[after] != ',' && t[after] != ')' && t[after] != '}') || opener == std::string::npos ||
+            opener == 0 || (t[opener] != '(' && t[opener] != '{'))
+          continue;
+        size_t nameEnd = t.find_last_not_of(" \t\r\n", opener - 1), nameStart = nameEnd + 1;
+        if (nameEnd == std::string::npos)
+          continue;
+        while (nameStart > 0 && (isIdentChar(t[nameStart - 1]) || t[nameStart - 1] == ':'))
+          --nameStart;
+        std::string name = t.substr(nameStart, nameEnd + 1 - nameStart);
+        if (name.empty() || !isIdentChar(name.back()))
+          continue;
+        if (name.rfind("::", 0) != 0)
+          name = "::" + name;
+        // one union of that name (its qualified name ends in what is written)
+        const VariantInfo* info = nullptr;
+        int matches = 0;
+        for (const VariantInfo& v : variants->all)
+          if (v.qualified.ends_with(name))
+          {
+            info = &v;
+            ++matches;
+          }
+        if (matches != 1)
+          continue;
+        std::string written = normalizedSpelling(t.substr(argument, close - argument));
+        const VariantAlternative* chosen = nullptr;
+        if (index)
+        {
+          if (!written.empty() && written.size() < 6 && written.find_first_not_of("0123456789") == std::string::npos)
+            if (size_t n = size_t(std::stoul(written)); n < info->alternatives.size())
+              chosen = &info->alternatives[n];
+        }
+        else
+        {
+          matches = 0;
+          for (const VariantAlternative& a : info->alternatives)
+            if (a.spelling == written)
+            {
+              chosen = &a;
+              ++matches;
+            }
+          if (matches != 1)
+            chosen = nullptr;
+        }
+        if (!chosen)
+          continue;
+        out += t.substr(from, start - from) + info->qualified + "::" + chosen->name;
+        from = close + 1;
+        i = close;
+        counts.add("std::variant constructions in an alternative written U(U::Tag, ...) in a macro's expansion");
+      }
+      return from == 0 ? t : out + t.substr(from);
+    }
+
+    // Whether a name is a converted std::variant's union, as written (`SettingVariant`, `V` of `ns::V`).
+    bool isVariantUnionName(std::string_view name) const
+    {
+      if (variants)
+        for (const VariantInfo& v : variants->all)
+          if (v.unionName == name)
+            return true;
+      return false;
     }
 
     // The alternative of a variant that a written type names (exactly, or by its last component).

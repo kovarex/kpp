@@ -579,12 +579,15 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
       return substFor(sub); // `E::values` with E = Flag<A>::Enum
     return s;
   }
-  // (A `typedef Vector<Result> ResultList;` as the qualifier too, as a `using` alias.)
+  // (A `typedef Vector<Result> ResultList;` as the qualifier too, as a `using` alias, and a using-declaration of a type,
+  // `using Super::AllocatorType;`, as the type it names: until 2026-12-01 none, so that `AllocatorType::RequireRangeCheck`
+  // of `enum { RequireRangeCheck = N > 4 };` in a class template's instance was no constant.)
+  bool usingName = l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum;
   if (l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::UsingAliasDecl && l.decl->kind != NodeKind::EnumDecl &&
-      !(l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)))
+      !(l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) && !usingName)
     return s;
   const Ty* qualifier = nullptr;
-  if ((prefix.parts.size() > 1 && !typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1)) || l.found == Found::Member) // (`std::Conditional<...>::Type`: the class, not the trait's choice)
+  if ((prefix.parts.size() > 1 && !typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1)) || l.found == Found::Member || usingName) // (`std::Conditional<...>::Type`: the class, not the trait's choice)
   {
     // `PrototypeType::IDType::IndexType`: the qualifier converted as the type it names, so that
     // an alias it ends in has the arguments of the base declaring it (ID<EntityPrototype, uint16>);
@@ -2384,6 +2387,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           TypeContext c2{ctx.scope, ctx.locals, &qs, ctx.tokens, ctx.text};
           c2.elementPacks = ctx.elementPacks; // (its written arguments are a pattern's own nodes still)
           c2.elementIndex = ctx.elementIndex;
+          // (and an expansion's element's: an expansion in them expands the packs whole, `TProperties::mixin<Typedef<TBaseType,
+          // TTag, TProperties...>, TBaseType>...` of OpenTTD's StrongType::Typedef, whose TProperties are class templates)
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
         // `typename Dialog<T>::ResultMapping::value_type` in Dialog's out-of-line member: the
@@ -2407,6 +2413,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
           c2.elementPacks = ctx.elementPacks;
           c2.elementIndex = ctx.elementIndex;
+          c2.wholePacks = ctx.wholePacks;
           return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
         }
       }
@@ -2612,19 +2619,36 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Type* pattern = static_cast<PackType*>(t)->pattern;
       TypeContext whole = ctx;
       whole.elementPacks = nullptr; // (an expansion in an expansion's pattern: its packs whole, `g<Ts...>()`)
+      // Inside a pattern converted for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
+      // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
+      // expansion naming it ([temp.variadic] 5), as the interpreter's expansions do. Until 2026-12-01 they were the
+      // element, so `struct Holder : Mixin<List<Ts...>, Ts>...` derived from Mixin<List<i32>, i32> and Mixin<List<f64>,
+      // f64> where C++'s Holder<i32, f64> derives from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>: a
+      // static member reading `Self::count` through it gave 1 for 2, silently, and OpenTTD's StrongType::Typedef, whose
+      // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
+      // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
+      Subst wholeSubst;
+      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+      {
+        wholeSubst = *ctx.subst;
+        for (Subst::Pair& q : wholeSubst.pairs)
+          if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+            q.type = w;
+        whole.subst = &wholeSubst;
+      }
       std::vector<Decl*> packs;
-      if (ctx.subst && !isBarePack(pattern))
-        packsNamedIn(pattern, *ctx.subst, packs, 0, ctx.locals);
+      if (whole.subst && !isBarePack(pattern))
+        packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals);
       if (packs.empty())
         return convertType(pattern, whole, depth + 1);
-      size_t n = ctx.subst->find(packs[0])->args.size();
+      size_t n = whole.subst->find(packs[0])->args.size();
       for (Decl* pack : packs)
-        if (ctx.subst->find(pack)->args.size() != n)
+        if (whole.subst->find(pack)->args.size() != n)
           return types.unknown(); // packs of different lengths in one expansion
       std::vector<const Ty*> elements;
       for (size_t i = 0; i < n; ++i)
       {
-        Subst element = *ctx.subst;
+        Subst element = *whole.subst;
         for (Subst::Pair& pair : element.pairs)
           if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
             pair.type = pair.type->args[i];
@@ -3743,9 +3767,43 @@ auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*
       }
       return;
     }
+    // An expansion whose pattern is a reference or a pointer to the pack (`Row<Types&...>`, `Row<const Types&...>`,
+    // `Row<K, Types*...>`; the pattern alone is what the written expansion leaves, since nothing else can name the pack
+    // unexpanded): each argument left gives an element, deduced as the pattern deduces it ([temp.deduct.type] 9). Until
+    // 2026-11-30 the first argument bound the pack to one type, so no call resolved (Unreal Engine's Swap of two
+    // TTuple<Types&...>, a zip iterator's elements).
+    if (Decl* pack = i + 1 == patterns.size() ? packUnderReferenceOrPointer(p) : nullptr)
+    {
+      if (out.find(pack))
+        return;
+      std::vector<const Ty*> elements;
+      for (size_t k = i; k < args.size(); ++k)
+      {
+        Subst each;
+        deduceArgument(p, args[k], each, depth + 1);
+        const Ty* element = each.find(pack);
+        if (each.failed || !element)
+        {
+          out.failed = true; // (`Row<Types*...>` given Row<i32>: no element fits the pattern)
+          return;
+        }
+        elements.push_back(element);
+      }
+      out.pairs.push_back({pack, types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())})});
+      return;
+    }
     if (i < args.size())
       deduceArgument(p, args[i], out, depth + 1);
   }
+}
+
+auto GlobalScope::Impl::packUnderReferenceOrPointer(const Ty* t) -> Decl*
+{
+  if (!t || (!t->isReference() && t->kind != TyKind::Pointer))
+    return nullptr; // (a bare pack is the caller's own case; a class's or a function's pack is expanded inside it)
+  for (int i = 0; t && i < 8 && (t->isReference() || t->kind == TyKind::Pointer); ++i)
+    t = t->inner;
+  return isPackParam(t) ? t->decl : nullptr;
 }
 
 auto GlobalScope::Impl::deduceArgument(const Ty* pattern, const Ty* arg, Subst& out, int depth) -> void
@@ -4432,20 +4490,70 @@ auto GlobalScope::Impl::deduceCall(FunctionDecl* f, const Ty* fnTy, const std::v
 
 auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out) -> void
 {
-  size_t i = 0;
+  size_t i = 0; // params[p]'s pattern
+  size_t a = 0; // and its argument: past a pack before other parameters, after the elements it was given
   for (size_t p = 0; p < params.size() && i < patterns.size(); ++p)
   {
     auto* pd = static_cast<ParamDecl*>(params[p]);
     const Ty* pattern = patterns[i];
+    if (pd->isPack && p + 1 < params.size())
+    {
+      // A pack before other parameters is a non-deduced context ([temp.deduct.type] 5.7): it has the elements the explicit
+      // arguments give it, else none ([temp.arg.explicit] 4), and the parameters after it take the arguments after those.
+      // Until 2026-11-30 it took every argument left and those parameters none: `g(1, 2)` of `template<typename... A>
+      // usize g(A... a, i32 x)` called g(i32, i32, i32), whose third argument nobody passed (a silent wrong answer, where
+      // clang and g++ find no g to call).
+      std::vector<Decl*> packs;
+      packParamsIn(pattern, packs);
+      if (packs.empty())
+      {
+        // The enclosing class template's pack, which the function's type has expanded (`pairs(A... a, B... b)` of
+        // `Outer<i32, i32>`): its elements are patterns of their own, as many as the type has more than the declaration.
+        size_t width = patterns.size() + 1 - std::min(params.size(), patterns.size() + 1);
+        for (size_t k = 0; k < width && i < patterns.size(); ++k, ++i, ++a)
+          if (a < argTypes.size())
+            deduce(patterns[i], argTypes[a], out);
+        continue;
+      }
+      size_t elements = 0;
+      Decl* owner = pd->parent; // (the function, or a generic lambda's closure: its own packs are the ones left empty)
+      for (Decl* pack : packs)
+        if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack)
+          elements = std::max(elements, size_t(given->args.size()));
+        else if (!given && (!owner || std::find(owner->templateParams.begin(), owner->templateParams.end(), pack) != owner->templateParams.end()))
+          out.pairs.push_back({pack, types.pack({})});
+      a += elements;
+      ++i;
+      continue;
+    }
     if (pd->isPack)
     {
+      // A pack the explicit arguments gave its first elements takes the call's further arguments as deduced elements after
+      // them ([temp.arg.explicit] 9): `count<i32, i64>(1, 2, 3.5, 'x')` has four. Until 2026-11-30 the explicit elements
+      // alone, the further arguments dropped (2 for 4, a silent wrong answer; Unreal's
+      // `ConstructAndDispatchWhenReady<const FDelegate&>(delegate, statId, thread)`).
+      auto extend = [&](Decl* pack, std::vector<const Ty*>& elems)
+      {
+        const Ty* t = types.pack(Span<const Ty*>{elems.data(), uint32_t(elems.size())});
+        for (Subst::Pair& pair : out.pairs)
+          if (pair.param == pack)
+          {
+            pair.type = t;
+            return;
+          }
+        out.pairs.push_back({pack, t});
+      };
       if (Decl* packDecl = packParamOf(pattern))
       {
-        if (!out.find(packDecl))
+        const Ty* given = out.find(packDecl);
+        size_t explicitCount = given && given->kind == TyKind::Pack ? given->args.size() : 0;
+        if (!given || (given->kind == TyKind::Pack && a + explicitCount < argTypes.size()))
         {
           bool forwarding = pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Param && !pattern->inner->isConst;
           std::vector<const Ty*> elems;
-          for (size_t j = i; j < argTypes.size(); ++j)
+          if (given)
+            elems.assign(given->args.begin(), given->args.end());
+          for (size_t j = a + explicitCount; j < argTypes.size(); ++j)
           {
             const Ty* at = argTypes[j];
             if (at && at->isBraceList())
@@ -4476,7 +4584,7 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
             else
               elems.push_back(types.decay(at));
           }
-          out.pairs.push_back({packDecl, types.pack(Span<const Ty*>{elems.data(), uint32_t(elems.size())})});
+          extend(packDecl, elems);
         }
       }
       else
@@ -4487,15 +4595,15 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
         std::vector<Decl*> packs;
         packParamsIn(pattern, packs);
         std::vector<std::vector<const Ty*>> elems(packs.size());
-        for (size_t j = i; j < argTypes.size() && !packs.empty(); ++j)
+        for (size_t j = a; j < argTypes.size() && !packs.empty(); ++j)
         {
           const Ty* at = argTypes[j];
           if (!at || !at->isKnown() || at->isBraceList())
             return;
           Subst one;
           for (Decl* pack : packs)
-            if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack && j - i < given->args.size())
-              one.pairs.push_back({pack, given->args[j - i]});
+            if (const Ty* given = out.find(pack); given && given->kind == TyKind::Pack && j - a < given->args.size())
+              one.pairs.push_back({pack, given->args[j - a]});
           deduce(pattern, at, one);
           for (size_t k = 0; k < packs.size(); ++k)
           {
@@ -4506,14 +4614,15 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> params, Span<const Ty*> pattern
           }
         }
         for (size_t k = 0; k < packs.size(); ++k)
-          if (!out.find(packs[k]))
-            out.pairs.push_back({packs[k], types.pack(Span<const Ty*>{elems[k].data(), uint32_t(elems[k].size())})});
+          if (const Ty* given = out.find(packs[k]); !given || (given->kind == TyKind::Pack && given->args.size() < elems[k].size()))
+            extend(packs[k], elems[k]);
       }
       return;
     }
-    if (i < argTypes.size())
-      deduce(pattern, argTypes[i], out);
+    if (a < argTypes.size())
+      deduce(pattern, argTypes[a], out);
     ++i;
+    ++a;
   }
 }
 

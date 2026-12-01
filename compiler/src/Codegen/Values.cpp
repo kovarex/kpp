@@ -121,6 +121,14 @@ auto codegen::Emitter::callConversion(FunctionDecl* op, const Ty* objectTy, cons
   return keepReference ? result : callRvalue(result, at); // (keepReference: a reference's address, for a reference to bind)
 }
 
+auto codegen::Emitter::scalarZero(const Ty* t, Node* at) -> Value
+{
+  // (Until 2026-12-01 a pointer to a data member's was 0, one to the first member, silently: `Data()`, `T{}` of one.)
+  if (types.unqualified(t)->kind == TyKind::MemberPointer)
+    return convert(Value{"null", types.nullptrType()}, t, at);
+  return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+}
+
 auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
 {
   if (!currentFile || currentFile->isImported)
@@ -1009,7 +1017,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     if (declaredNames.claim(name))
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
-      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : "zeroinitializer") + ", comdat\n";
+      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
     }
     return name;
   }
@@ -1751,20 +1759,55 @@ auto codegen::Emitter::enclosingInstantiationIn(const Ty* cls, Decl* owner, Node
   return nullptr;
 }
 
-auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c) -> std::optional<QualifiedName>
+auto codegen::Emitter::inheritsAnyConstructors(ClassDecl* c) -> bool
 {
   for (Decl* m : c->members)
+    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
+      return true;
+  return false;
+}
+
+auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit) -> std::optional<QualifiedName>
+{
+  std::vector<UsingNameDecl*> inheriting;
+  for (Decl* m : c->members)
+    if (m->kind == NodeKind::UsingNameDecl && inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
+      inheriting.push_back(static_cast<UsingNameDecl*>(m));
+  if (inheriting.empty())
+    return std::nullopt;
+  // The constructor overload resolution chooses among the class's own and the inherited ones (chooseConstructor) and the
+  // using-declaration that brings it: that base is built from the arguments, its own choice the same constructor, or the one
+  // it inherits in turn. Until 2026-11-30 the first `using X::X;`'s base, whatever was chosen (`D d("x")` of `struct D : A,
+  // B { using A::A; using B::B; }` ran A(bool) through the pointer's conversion), and through an alias (`using
+  // BaseType::TFutureBase;`) none: the class was built as an aggregate, `D(5)` putting 5 into its first base.
+  std::vector<bool> nulls;
+  bool anyNull = false, pack = false;
+  for (Expr* a : args)
   {
-    if (m->kind != NodeKind::UsingNameDecl)
-      continue;
-    const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
-    if (q.parts.size() < 2 || q.parts[q.parts.size() - 1].symbol != q.parts[q.parts.size() - 2].symbol)
-      continue;
-    QualifiedName base = q;
-    base.parts.count -= 1;
-    return base;
+    pack = pack || (a && isPackExpansion(a));
+    nulls.push_back(a && !pack && nullPointerConstant(a));
+    anyNull = anyNull || nulls.back();
   }
-  return std::nullopt;
+  const Ty* cls = canonicalClass(t, at);
+  const Ty* declaring = nullptr;
+  FunctionDecl* chosen = global.chooseConstructor(cls, argTypesOf(args), anyNull && !pack ? &nulls : nullptr, &declaring, copyInit);
+  UsingNameDecl* through = chosen && declaring ? global.inheritingDeclaration(cls, declaring) : nullptr;
+  if (!through && inheriting.size() > 1)
+    unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from one of several bases, none chosen for these arguments");
+  if (!through)
+    through = inheriting[0]; // (no inherited one chosen: the one base's construction from the arguments says why)
+  // Its access, where it is called: named in the class it builds, a protected one callable in that class's friends (TPromise
+  // calling TFuture's, which TFuture inherits from TFutureBase's protected one by a private using-declaration); the base's
+  // construction below is checked as the class's own part.
+  if (chosen && declaring)
+    if (std::string denied = global.checkConstructorAccess(chosen, implicitConstructionOf ? implicitConstructionOf : typingContext(),
+                                                           implicitConstructionOf ? implicitConstructionOf : at,
+                                                           implicitConstructionOf ? implicitConstructionTy : currentClassTy, cls);
+        !denied.empty())
+      error(at, denied);
+  QualifiedName base = through->name;
+  base.parts.count -= 1;
+  return base;
 }
 
 auto codegen::Emitter::threadLocalAddress(const std::string& global) -> std::string

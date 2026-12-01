@@ -1,0 +1,23 @@
+// The standard library's <bit>, <numeric> and <iterator> functions that kpp's library has, by its names: bit_cast is
+// bitCast, countl_zero countlZero and so on, and byteswap, rotl, popcount, iota, reduce, cbegin and cend keep theirs.
+// Unmapped, a name lost its `std::`: OpenTTD's 19 errors "'byteswap' is not declared; did you mean std::byteswap?",
+// 14 "'bit_cast' is not declared", iota 2, reduce, cbegin and rotl one each.
+
+i32 main()
+{
+	f32 one = 1.0f;
+	u32 bits = std::bitCast<u32>(one);
+	u32 swapped = std::byteswap(u32(0x11223344));
+	u32 rotated = std::rotl(u32(0x80000001), 1);
+	i32 counted = std::popcount(u8(0xF0)) + std::countlZero(u16(1)) + std::countrZero(u8(8)) +
+	              std::countlOne(u8(0xC0)) + std::countrOne(u8(7)) + std::bitWidth(u32(5));
+	bool single = std::hasSingleBit(64u) && !std::hasSingleBit(65u);
+	u32 rounded = std::bitCeil(5u) + std::bitFloor(5u);
+	i32 values[5];
+	std::iota(std::begin(values), std::end(values), 1);
+	i32 sum = std::reduce(std::cbegin(values), std::cend(values));
+	return bits == 0x3F800000u && swapped == 0x44332211u && rotated == 3u && counted == 4 + 15 + 3 + 2 + 3 + 3 && single &&
+	               rounded == 8u + 4u && sum == 15
+	           ? 0
+	           : 1;
+}

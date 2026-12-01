@@ -19,7 +19,8 @@ each tag derives from the one before), read through `IteratorTraits<It>` togethe
 of their element type. The library's iterators: Vector, String, StringView, Array and Span use
 pointers; Deque's are random access; Map, Set, MultiMap, MultiSet, List, FastMap and FastSet's
 are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)` and
-`inserter(c, it)` give output iterators.
+`inserter(c, it)` give output iterators (BackInsertIterator and InsertIterator, with std's
+`container_type` and prefix and postfix `++`, both doing nothing, so that `*out++ = x` appends).
 
 `ReverseIterator<It>` (std::reverse_iterator) walks a bidirectional iterator It (a pointer, or a
 class's iterator) backwards. `ReverseIterator(it)` refers to the element before it, so a range's

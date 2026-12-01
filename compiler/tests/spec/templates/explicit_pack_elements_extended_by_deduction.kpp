@@ -1,0 +1,40 @@
+// spec: a function template's pack given its first elements explicitly takes the call's further arguments as deduced elements after them ([temp.arg.explicit] 9): `count<i32, i64>(1, 2, 3.5, 'x')` has four, `sum<i32>(...)` of `const Box<Ts>&...` three, and a forwarding pack, `make<const std::String&>(s, n, 4)`, forwards all three; at run time and at compile time. clang and g++ print the same. Before, the pack was the explicit elements alone and the further arguments were dropped: 2 for 4 and 1 for 6 (silent wrong answers), "a conversion from const std::String to int64" for the forwarding one, and no constant at compile time
+// found converting Unreal Engine's Core (TGraphTask's `ConstructAndDispatchWhenReady<const FDelegate&>(delegate, statId, thread)`)
+template<typename T>
+struct Holder
+{
+  template<typename... A>
+  static T make(A&&... args) { return T(std::forward<A>(args)...); }
+};
+
+struct Task
+{
+  Task(const std::String& s, i32 n, i64 m) : total(i64(s.size()) + n + m) {}
+
+  i64 total = 0;
+};
+
+template<typename T>
+struct Box
+{
+  T value;
+};
+
+template<typename... Ts>
+i64 sum(const Box<Ts>&... boxes) { return (i64(0) + ... + i64(boxes.value)); }
+
+template<typename... Ts>
+usize count(Ts... values) { return sizeof...(values); }
+
+constexpr usize COUNTED = count<i32, i64>(1, 2, 3.5, 'x');
+constexpr i64 SUMMED = sum<i32>(Box<i32>{1}, Box<i16>{2}, Box<i64>{3});
+static_assert(COUNTED == 4 && SUMMED == 6);
+
+i32 main()
+{
+  std::String s = "abc";
+  i32 n = 2;
+  Task t = Holder<Task>::make<const std::String&>(s, n, i64(4));
+  std::println(t.total, " ", sum<i32>(Box<i32>{1}, Box<i16>{2}, Box<i64>{3}), " ", count<i32, i64>(1, 2, 3.5, 'x'), " ", COUNTED, " ", SUMMED);
+  return 0;
+}

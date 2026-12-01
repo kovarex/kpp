@@ -743,10 +743,22 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     return false;
   };
+  // (qualifierOnly) A using-declaration of a type alias a class template declares, `using Super::AllocatorType;` with `using
+  // Super = TCompactSetBase<...>;`: the declaration itself, which differs from instance to instance, so that lookupWritten
+  // takes the alias under the arguments of the instance whose member the name is (until 2026-12-01 none: Unreal's
+  // `AllocatorType::RequireRangeCheck` in TCompactSet::RangeCheck was no name).
+  auto usingOfTemplateAlias = [&](const Decl* d)
+  {
+    if (!d || d->kind != NodeKind::UsingNameDecl || static_cast<const UsingNameDecl*>(d)->isEnum)
+      return false;
+    Lookup target = usingTarget(static_cast<const UsingNameDecl*>(d), depth + 1);
+    return target.found == Found::Member && !target.ambiguousWith && target.decl && target.decl->kind == NodeKind::UsingAliasDecl &&
+           target.decl->templateParams.empty() && target.foundIn && target.foundIn->kind == ScopeKind::Class && !sameEverywhere(target.foundIn);
+  };
   // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
   auto found = [&](Lookup& l)
   {
-    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l))
+    if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l) || usingOfTemplateAlias(l.decl))
       return true;
     if (l.overloads)
       for (const Entry& e : *l.overloads)
@@ -1168,7 +1180,46 @@ auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<
     hiddenFriends(a, symbol, out, depth + 1, visited);
 }
 
-auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict) -> Lookup
+auto GlobalScope::Impl::InstanceArgs::conflicting() const -> bool
+{
+  for (size_t i = 0; i < substs.size(); ++i)
+    for (size_t j = i + 1; j < substs.size(); ++j)
+      for (const Subst::Pair& p : substs[i].pairs)
+        if (const Ty* other = substs[j].find(p.param); other && other != p.type)
+          return true;
+  return false;
+}
+
+auto GlobalScope::Impl::EntrySubsts::build(const InstanceArgs* instances, const Subst* shared) -> EntrySubsts*
+{
+  chosen = nullptr;
+  chosenClass = nullptr;
+  if (!instances || instances->empty())
+    return nullptr;
+  storage.clear();
+  storage.reserve(instances->substs.size()); // (perEntry points into it)
+  for (const Subst& own : instances->substs)
+  {
+    Subst s = own;
+    if (shared)
+      for (const Subst::Pair& p : shared->pairs)
+        if (!s.find(p.param))
+          s.pairs.push_back(p);
+    storage.push_back(std::move(s));
+  }
+  perEntry.clear();
+  classes.clear();
+  for (int32_t k : instances->entry)
+  {
+    bool own = k >= 0 && size_t(k) < storage.size();
+    perEntry.push_back(own ? &storage[k] : nullptr);
+    classes.push_back(own && size_t(k) < instances->classes.size() ? instances->classes[k] : nullptr);
+  }
+  return this;
+}
+
+auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict,
+                                           InstanceArgs* instances) -> Lookup
 {
   Lookup out;
   std::vector<HiddenFriends> sets;
@@ -1176,6 +1227,47 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
     hiddenFriends(a, symbol, sets);
   if (sets.empty())
     return out;
+  if (instances)
+  {
+    // Each set's friends with its class's arguments (InstanceArgs), where two classes bind one parameter to two types: one
+    // set of candidates, made here, the arguments the classes share in subst and the others bound to no type there.
+    InstanceArgs found;
+    for (const HiddenFriends& h : sets)
+    {
+      found.substs.push_back(substFor(h.cls));
+      found.classes.push_back(h.cls);
+    }
+    if (found.conflicting())
+    {
+      found.owned = std::make_shared<std::vector<Entry>>();
+      for (size_t k = 0; k < sets.size(); ++k)
+        for (const Entry& e : *sets[k].entries)
+        {
+          found.owned->push_back(e);
+          found.entry.push_back(int32_t(k));
+        }
+      for (const Subst& s : found.substs)
+        for (const Subst::Pair& p : s.pairs)
+          if (const Ty* had = subst.find(p.param); !had)
+            subst.pairs.push_back(p);
+          else if (had != p.type)
+            for (Subst::Pair& q : subst.pairs)
+              if (q.param == p.param)
+                q.type = types.unknown();
+      out.found = Found::Global;
+      out.decl = found.owned->front().decl;
+      out.overloads = found.owned.get();
+      Scope* own = classScopeOf(sets[0].cls);
+      for (Scope* sc = own ? own->parent : nullptr; sc; sc = sc->parent)
+        if (sc->kind == ScopeKind::Namespace)
+        {
+          out.foundIn = sc;
+          break;
+        }
+      *instances = std::move(found);
+      return out;
+    }
+  }
   for (const HiddenFriends& h : sets)
     for (const Subst::Pair& p : substFor(h.cls).pairs)
       if (const Ty* had = subst.find(p.param); !had)
@@ -2283,6 +2375,47 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
             out = step;
             continue;
           }
+    // `using Super::AllocatorType;` in a class, then `AllocatorType::RequireRangeCheck`: the alias the using-declaration names
+    // as the class its qualifier names has it (`using Super = TCompactSetBase<...>;`, under the arguments of the instance whose
+    // member this is), then the rest of the name inside the type it stands for, as the alias inherited and named unqualified
+    // is followed above (Unreal's TCompactSet::RangeCheck). Until 2026-12-01 no name: the alias was its base template's own
+    // parameter, and the checker found only a static data member of the type beside it ("the condition of an if constexpr is
+    // not a constant expression" for an enumerator).
+    if (!step.scope && step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum &&
+        step.found == Found::Member && step.foundIn && step.foundIn->kind == ScopeKind::Class && step.foundIn->owner)
+    {
+      auto* u = static_cast<UsingNameDecl*>(step.decl);
+      Lookup target = usingTarget(u, depth + 1);
+      if (target.decl && target.decl->kind == NodeKind::UsingAliasDecl && target.decl->templateParams.empty() && target.foundIn &&
+          target.foundIn->kind == ScopeKind::Class)
+      {
+        const Ty* self = currentTy && currentTy->kind == TyKind::Class && classScopeOf(currentTy) == step.foundIn ? currentTy : selfType(step.foundIn->owner);
+        if (self && subst && self != currentTy)
+          self = substitute(self, *subst, depth + 1);
+        const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, step.foundIn, depth + 1) : nullptr;
+        Subst ms = named && !types.isDependent(named) ? memberSubst(named, target.foundIn, depth) : Subst{};
+        const Ty* at = ms.empty() ? nullptr : declaredTypeOf(target.decl, &ms, depth + 1);
+        at = at ? types.unqualified(types.stripRef(at)) : nullptr;
+        if (at && at->decl && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at))
+        {
+          if (at->kind == TyKind::Class)
+            if (Scope* inside = classScopeOf(at))
+            {
+              current = inside;
+              currentTy = at;
+              out = step;
+              continue;
+            }
+          if (at->kind == TyKind::Enum && at->decl->ownScope)
+          {
+            current = at->decl->ownScope;
+            currentTy = nullptr;
+            out = step;
+            continue;
+          }
+        }
+      }
+    }
     if (!step.scope)
     {
       // A variable/function used as a qualifier, or an alias we could not follow.

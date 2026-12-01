@@ -651,9 +651,9 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       if (m->kind != NodeKind::UsingNameDecl)
         continue;
       // `using Vector2::Vector2;`: the base's constructors, but its copy and move ones, are
-      // the class's too, under the base's arguments.
+      // the class's too, under the base's arguments (`using BaseType::TFutureBase;` through an alias too).
       const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
-      if (q.parts.size() < 2 || q.parts[q.parts.size() - 1].symbol != q.parts[q.parts.size() - 2].symbol)
+      if (!inheritsConstructors(static_cast<UsingNameDecl*>(m), def))
         continue;
       QualifiedName baseName = q;
       baseName.parts.count -= 1;

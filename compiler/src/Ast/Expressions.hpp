@@ -20,6 +20,11 @@ struct CallExpr : Expr
   // the type checker; at most 8, which is all code generation supports).
   const Ty* templateArgs[8] = {};
   uint8_t templateArgCount = 0;
+  // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
+  // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
+  // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class
+  // or one derived from it), the friend's class. Null where the object, the qualifier or the arguments give it.
+  const Ty* calleeClass = nullptr;
 };
 struct IndexExpr : Expr { Expr* base; Span<Expr*> args; bool indexFirst = false; }; // indexFirst: written `2[a]`, the walk swapped them: args[0] is evaluated first.
 // dynamicMember: `object.[m]`, the member a reflection descriptor names (design.md 8.3); member is then empty.

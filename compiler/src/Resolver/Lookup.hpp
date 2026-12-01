@@ -131,11 +131,45 @@
   };
   void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, int depth = 0, std::vector<const Ty*>* visited = nullptr);
 
+  // The class arguments an overload set's candidates differ in: the functions two instances of one class template bring
+  // into one set (`using Base<i16>::width; using Base<i64>::width;`, `using Base<Ts>::size...;` over Base<i32> and
+  // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin), each its instance's, as C++ has
+  // them: two functions (chooseAmong's candidateSubsts). The set's shared arguments bind the parameters the instances
+  // bind differently to no type, so that a use that does not take these sees no function of either instance. Until
+  // 2026-12-01 a set had one Subst, its first instance's: `width(i64(1))` was ranked and called as Base<i16>'s,
+  // silently, and two instances' hidden friends were an error.
+  struct InstanceArgs
+  {
+    std::vector<Subst> substs;                 // one per instance
+    // per instance: the class it is, which a call of one of its functions records (CallExpr::calleeClass): the base a
+    // using-declaration names (Base<f64>, whose own base may declare the function), the class declaring a hidden friend
+    std::vector<const Ty*> classes;
+    std::vector<int32_t> entry;                // per entry of the set: an index into substs, or -1 (the set's shared arguments)
+    std::shared_ptr<std::vector<Entry>> owned; // the set, where it was made for these (several instances' hidden friends)
+    bool empty() const { return substs.empty(); }
+    // Whether two of the instances bind one parameter to two types (else one Subst serves them all).
+    bool conflicting() const;
+  };
+  // The class arguments of each entry of a set that instances describes, for pickOverload: its instance's, then shared's
+  // other pairs; null for an entry of the shared arguments. build gives null without instances. pickOverload leaves in
+  // chosen and chosenClass the arguments and the class of the instance whose function it chose (null: the shared ones).
+  struct EntrySubsts
+  {
+    std::vector<Subst> storage;
+    std::vector<const Subst*> perEntry;
+    std::vector<const Ty*> classes; // per entry: its instance's class
+    const Subst* chosen = nullptr;
+    const Ty* chosenClass = nullptr;
+    EntrySubsts* build(const InstanceArgs* instances, const Subst* shared);
+  };
+
   // The hidden friends named symbol the arguments find (hiddenFriends) as one lookup, and in subst
   // their classes' template arguments; the classes of two found sets being instances of one template
   // (`Box<int> == Box<long>` with Box's friend operator==), whose parameters would take two
-  // arguments, is said in conflict and nothing is found.
-  Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr);
+  // arguments, is said in conflict and nothing is found, unless instances is given: then each set's
+  // friends are candidates with their class's arguments there (InstanceArgs), subst the ones they share.
+  Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
+                            InstanceArgs* instances = nullptr);
 
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);
   // `a` alone when either found something other than functions.

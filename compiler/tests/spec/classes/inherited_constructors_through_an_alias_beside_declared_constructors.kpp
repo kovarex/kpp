@@ -1,0 +1,48 @@
+// spec: constructors inherited through an alias of the base (`using BaseType = Base<T>; using BaseType::Base;`) are candidates beside the class's own declared ones (a deleted copy constructor, a defaulted move constructor), and the one chosen builds the base. clang and g++ print the same. Before, the code generator took only `using Base::Base;` for inheriting constructors: "no constructor of Future takes (std::SharedPtr<int32>)"
+// found converting Unreal Engine's Core (TFuture's `using BaseType::TFutureBase;` beside `TFuture(const TFuture&) = delete;`, which TPromise::GetFuture calls with its state)
+template<typename T>
+class Base
+{
+public:
+  using StateType = std::SharedPtr<T>;
+
+  Base() = default;
+  implicit Base(const StateType& state) : state(state) {}
+
+  T get() const { return *this.state; }
+
+private:
+  StateType state;
+};
+
+template<typename T>
+class Future final : public Base<T>
+{
+  using BaseType = Base<T>;
+
+public:
+  Future() = default;
+  Future(Future&&) = default;
+  Future(const Future&) = delete;
+
+  using BaseType::Base;
+};
+
+class Plain : public Base<i32>
+{
+  using Inherited = Base<i32>;
+
+public:
+  Plain(const Plain&) = delete;
+
+  using Inherited::Base;
+};
+
+i32 main()
+{
+  std::SharedPtr<i32> state = std::makeShared<i32>(6);
+  Future<i32> future(state);
+  Plain plain(state);
+  std::println(future.get(), " ", plain.get());
+  return 0;
+}

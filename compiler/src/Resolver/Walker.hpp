@@ -586,6 +586,9 @@
       const std::vector<Entry>* overloads = nullptr;
       std::shared_ptr<std::vector<Entry>> merged; // what overloads points to when built here (a using-declaration's set joined)
       Subst subst;
+      // The class arguments of merged's entries where two instances of one class template bring them (InstanceArgs);
+      // pickOverload takes them as EntrySubsts::build makes them of subst.
+      std::shared_ptr<InstanceArgs> instances;
       Why why = Why::None;
     };
 
@@ -607,14 +610,25 @@
     // `using Vector2::save;` beside the class's own save overloads (l found in a class scope; t the
     // class as the object or `this` has it, cls its scope): both sets as candidates, own first,
     // with the arguments of the base instances the using-declarations reach in baseArgs; null when
-    // l has no such mix.
-    std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs);
+    // l has no such mix. Where two of those instances are of one class template, binding its parameters to other types
+    // (`using Base<i16>::width; using Base<i64>::width;`), each entry's in instances (InstanceArgs), and the
+    // parameters they differ in bound to no type in baseArgs.
+    std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs, InstanceArgs* instances = nullptr);
+
+    // The class instance a using-declaration's qualifier names without any class's arguments (`using Base<i64>::width;`):
+    // null where it names a class that is no template's instance, or depends on a parameter (usingQualifierIn's then).
+    const Ty* instanceQualifierOf(const UsingNameDecl* u);
 
     // The class a using-declaration `using Q::name;` of a class template names Q as in owner, the instance whose class
     // declares it: Q under owner's arguments where they decide it (an alias `using Super = Handler<Mode>;`, a template-id
     // `Handler<Mode>`), an explicit or partial specialization they choose too; null where Q depends on none of them
     // (a lookup without them finds the same class) or is no known class.
     const Ty* usingQualifierIn(const UsingNameDecl* u, const Ty* owner);
+    // `using Base<Ts>::size...;` in owner, an instance with Ts bound: the qualifier once per element of the packs it names
+    // (Base<i32> and Base<f64> for Ts = i32, f64), appended to out; false (out as it was) where u is no such expansion or
+    // an element is no known class. (usingQualifierIn read the qualifier with the pack whole, as one class: Base<i32, f64>,
+    // the first instance's arguments, until 2026-12-01.)
+    bool usingPackQualifiersIn(const UsingNameDecl* u, const Ty* owner, std::vector<const Ty*>& out);
 
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
 
@@ -663,7 +677,9 @@
     const Ty* alignValType();
     bool newExtended(const Ty* t);
 
-    FunctionDecl* pickOverload(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const NamePart* namePart = nullptr, Span<Expr*> callArgs = {}, std::vector<FunctionDecl*>* tied = nullptr);
+    // instances (EntrySubsts::build of the set's InstanceArgs): each entry of overloads with its own class arguments,
+    // chooseAmong's candidateSubsts, and there the arguments and the class of the instance whose function was chosen.
+    FunctionDecl* pickOverload(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const NamePart* namePart = nullptr, Span<Expr*> callArgs = {}, std::vector<FunctionDecl*>* tied = nullptr, EntrySubsts* instances = nullptr);
 
     // Argument types of a call; a pack expansion `args...` contributes one type per element.
     // Lvalues present themselves as lvalue references (argumentType).
@@ -756,7 +772,10 @@
     // associated with the argument types declare (Impl::associatedNamespaces) added, and the
     // friend functions their classes define (Impl::hiddenFriendLookup), whose classes' template
     // arguments go into friendArgs.
-    void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token);
+    // instances: where the friends of two instances of one class template are among them, theirs (InstanceArgs), l's set
+    // made for them.
+    void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
+                                        InstanceArgs* instances = nullptr);
 
     // An error of the code being walked: in an instance, said with the instance; in a template's
     // own walk, left to its instances.

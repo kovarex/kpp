@@ -805,8 +805,22 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         thisArg = thisPointer(c);
         classTy = isClass(currentClassTy) ? currentClassTy : enumInstance(currentClassTy); // (`isNorth()` in another method of S<T>::Dir)
         // `Right::get()`, `Chain<Tail...>::count()` in Chain<Head, Tail...>: this->Right::get().
+        // (`Overloads::width(2.5)` of `using Base<Ts>::width...;`: the instance the walk chose, CallExpr::calleeClass,
+        // Base<f64>, reached through the qualifier's class, not the qualifier's first instance of Base)
+        const Ty* chosen = owner->kind == NodeKind::ClassDecl && classTy ? calleeInstance(c, c) : nullptr;
         if (const Ty* qualifier = owner->kind == NodeKind::ClassDecl && classTy ? implicitThisQualifier(n, c) : nullptr)
-          moveToQualifier(classTy, thisArg, f, qualifier, c);
+        {
+          std::string addr;
+          if (!chosen)
+            moveToQualifier(classTy, thisArg, f, qualifier, c);
+          else if (qualifier != canonicalClass(classTy, c) && baseAddress(classTy, qualifier, thisArg, addr, c))
+          {
+            thisArg = addr;
+            classTy = qualifier;
+          }
+        }
+        if (chosen)
+          moveToQualifier(classTy, thisArg, f, chosen, c);
         if (owner->kind == NodeKind::ClassDecl && classTy && classDef(owner, c) != classDef(classTy->decl, c))
         {
           // Inherited method: find the base subobject of the right class.
@@ -830,6 +844,8 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           // of a base), with that instantiation's arguments.
           if (classDef(owner, c) == classDef(currentClassTy->decl, c))
             classTy = currentClassTy;
+          else if (const Ty* chosen = calleeInstance(c, c))
+            classTy = instantiationIn(chosen, owner, c); // (of several instances' functions, the walk's: CallExpr::calleeClass)
           else if (const Ty* base = baseInstantiation(currentClassTy, owner, c))
             classTy = base;
         }
@@ -866,6 +882,10 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           return true;
         };
         const Ty* declaring = q && isClass(q) ? instantiationIn(q, global.owningClass(f), c) : nullptr;
+        // (`Overloads<i32, f64>::size(2.5)` of `using Base<Ts>::size...;`: Base<f64>'s, the instance the walk chose
+        // (CallExpr::calleeClass), where the qualifier's first instance of Base gave Base<i32>'s, silently)
+        if (const Ty* chosen = calleeInstance(c, c))
+          declaring = instantiationIn(chosen, global.owningClass(f), c);
         if (instance(declaring))
           classTy = declaring;
         else if (instance(q))
@@ -884,7 +904,11 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         return {addr, argTy ? argTy : types.unknown(), false};
       }
       if (!classTy && (f->flags & DF_Friend) && (f->flags & DF_Static))
-        classTy = friendClass(f, argTypesOf(c->args), c); // `unwrap(holder)`: Holder<int>'s friend
+      {
+        classTy = calleeInstance(c, c); // (the friend of one of several instances: the walk's)
+        if (!classTy)
+          classTy = friendClass(f, argTypesOf(c->args), c); // `unwrap(holder)`: Holder<int>'s friend
+      }
       return callFunction(f, calleeArgs(f, classTy, c, c), classTy, thisArg, sret, c->args, c, indirect);
     }
     if (!d)
@@ -936,7 +960,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
         Expr* pattern = static_cast<UnaryExpr*>(c->args[0])->operand;
         size_t count = packElementCount(pattern, c);
         if (count == 0)
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+          return scalarZero(t, c);
         if (count != 1)
           unsupported(c, "a scalar built from a pack of several elements");
         Value v;
@@ -946,7 +970,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (c->args.size() == 1)
         return explicitConvert(rvalue(c->args[0]), t, c); // `uintptr_t(&x)` is the cast `(uintptr_t)&x`
       if (c->args.empty())
-        return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+        return scalarZero(t, c);
       unsupported(c, "this functional cast");
     }
   }
@@ -1088,9 +1112,11 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
           if (owner && classDef(owner, c) != static_cast<ClassDecl*>(objectTy->decl))
           {
             // `r.Hook<Robot, TagB>::getId()`: the instance of the method's class template that
-            // the qualifier is or derives from, not the first instance among the bases.
+            // the qualifier is or derives from, not the first instance among the bases; `o.width(2.5)` of `using
+            // Base<Ts>::width...;`, the instance the walk chose (CallExpr::calleeClass), reached through the qualifier.
             const Ty* qualifier = memberQualifier(m, c);
-            const Ty* base = qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
+            const Ty* chosen = calleeInstance(c, c);
+            const Ty* base = chosen ? instantiationIn(chosen, owner, c) : qualifier ? instantiationIn(qualifier, owner, c) : nullptr;
             if (!base)
               base = baseInstantiation(objectTy, owner, c);
             std::string addr;
@@ -1099,6 +1125,11 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
             {
               thisArg = addr;
               objectTy = qualifier;
+            }
+            if (base && chosen && chosen != objectTy && chosen != base && baseAddress(objectTy, chosen, thisArg, addr, c))
+            {
+              thisArg = addr;
+              objectTy = chosen;
             }
             if (base && baseAddress(objectTy, base, thisArg, addr, c))
             {
@@ -1137,6 +1168,8 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
             // `m.Pair<2, short>::make()` with the bases Pair<2, char> and Pair<2, short>: the instance the qualifier
             // is or derives from, as for a method (the first instance among the bases was called, silently).
             const Ty* qualifier = memberQualifier(m, c);
+            if (const Ty* chosen = calleeInstance(c, c))
+              qualifier = chosen; // (`o.size(2.5)` of `using Base<Ts>::size...;`: CallExpr::calleeClass, a base of the qualifier's)
             if (const Ty* base = qualifier ? instantiationIn(qualifier, owner, c) : nullptr)
               objectTy = base;
             else if (const Ty* base = baseInstantiation(objectTy, owner, c))

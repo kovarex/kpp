@@ -1065,7 +1065,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         Expr* pattern = static_cast<UnaryExpr*>(args[0])->operand;
         size_t count = packElementCount(pattern, e);
         if (count == 0)
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+          return scalarZero(t, e);
         if (count != 1)
           unsupported(e, "a scalar built from a pack of several elements");
         Value v;
@@ -1076,13 +1076,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         Expr* a = c->args[0];
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.empty())
-          return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t}; // `mapped_type{}`: zero
+          return scalarZero(t, e); // `mapped_type{}`: zero
         if (a->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(a)->args.size() == 1)
           return convert(rvalue(static_cast<BraceInitExpr*>(a)->args[0]), t, e, true); // `T{x}`: direct-list-initialisation, no cast
         return explicitConvert(rvalue(a), t, e); // `T(x)` is the cast `(T)x`
       }
       if (c->args.empty())
-        return {t->kind == TyKind::Float ? "0.0" : t->kind == TyKind::Pointer ? "null" : "0", t};
+        return scalarZero(t, e);
       unsupported(e, "this functional cast");
     }
     case NodeKind::RequiresExpr:
@@ -1132,6 +1132,13 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       auto v = evalConst(e);
+      // `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a template's instance: the
+      // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
+      // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
+      // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
+      if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
+        if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
+          return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       if (!v)
         unsupported(e, "this sizeof");
       return {std::to_string(*v), types.sizeType()};
@@ -2132,9 +2139,10 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   bool scalar = !isClass(t) && t->kind != TyKind::Array && !global.enumWithConstructors(t); // (a kpp enum's elements: its default constructor)
   if (scalar && valueInit)
   {
+    // (pointers to a data member: all ones, -1, their null; storeZero's)
     if (declaredNames.claim("@llvm.memset.p0.i64"))
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
-    fn += "  call void @llvm.memset.p0.i64(ptr " + base + ", i8 0, i64 " + bytes + ", i1 false)\n";
+    fn += "  call void @llvm.memset.p0.i64(ptr " + base + ", i8 " + (isDataMemberPointer(t) ? "-1" : "0") + ", i64 " + bytes + ", i1 false)\n";
   }
   for (size_t i = 0; i < runs.size(); ++i)
   {

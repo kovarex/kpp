@@ -866,8 +866,22 @@ Every other name is undefined, as in C, but a file's own `#define` and `#undef` 
 where they stand, and an `#include` of a converted header brings what that header leaves defined
 (HAS_SSE2 from CpuIntrinsincs.hpp, DEBUG_NAVMESH_STATS, DEV_ONLY_DEBUG_TOOL and IMGUI_ENABLED from
 the debug headers, CXXOPTS_HAS_OPTIONAL inside cxxopts.hpp). A header is preprocessed once, on its
-own, so it does not see what its includer defined before including it (no game header depends on
-that). An `#if` on a name that no build flag and no converted file defines, outside the list of
+own, so its `#if` lines do not see what its includer defined before including it (no game header
+depends on that). Its macro uses do where one source file includes it: they expand the function-like
+macros that file defines before the include and those of the headers it includes before it, as the
+C++ build compiles the header's text there (OpenTTD's table headers: table/heightmap_colours.h uses
+smallmap_gui.cpp's MKCOLOUR, the settings table saveload.h's SLE_OBJECT_ADDRESS). A header that several files include,
+or a header includes, gets the function-like macros it calls (and those their text calls) that every source file
+reaching it has read in another file to its end before including it first, where the macro is defined once in the
+program and never `#undef`ined, so that no file can give it another meaning (OpenTTD's Squirrel: sqclosure.h, which
+eight .cpp files include after sqvm.h, calls its `_ss`; sqobject.h, which sqpcheader.h includes after squirrel.h, calls
+its ISREFCOUNTED; OpenTTD's headers call stdafx.h's lengthof; 2026-12-01). An object-like macro whose body reads
+a member or an element (`a.b`, `p->b`, `a[i]`) is no constant: it is written out at its uses, with the object macros its
+text names that hold there, as the preprocessor rescans it (OpenTTD's Squirrel: sqvm.h's `#define TARGET
+_stack._vals[_stackbase+arg0]`, sqvm.cpp's `#define arg0 (_i_._arg0)`, `_i_` its interpreter loop's instruction, which
+`const auto arg0 = (_i_._arg0);` at the file's scope did not see; 2026-12-01). One written out for another reason whose
+text calls a function-like macro that holds at the use is rescanned there the same way (smallmap_gui.cpp's `#define
+MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, whose call was written as it stood; 2026-12-01). An `#if` on a name that no build flag and no converted file defines, outside the list of
 names undefined on purpose (`undefinedOnPurpose`: other platforms, compilers and build types, and
 the debug switches the sources keep commented out), gets a TODO saying it was taken as undefined;
 on this tree there is none. The front end lexes each file with the same branches
@@ -2434,6 +2448,10 @@ of TemplateHelpers), which routes the 9 unions' save and load through the member
 An alternative named like a type hides the type inside the union, so the converter qualifies such
 names in the alternatives' types, now also inside template arguments (`Pair<::EntityWithQualityID,
 ::EntityWithQualityID>`): UndoActionDescription's and TextDrawSection's unions lay out, 23,526.
+For OpenTTD (2026-11-30): `typedef std::variant<...> V;` is an alias as `using V = ...;` is, and a construction in
+place in braces, `V{std::in_place_type<T>, args...}`, is `V{V::T, args...}` as one in parentheses is, also in a
+macro's expansion (table/settings.h's NSD, its 427 settings), by the text: the union by its name as written, T as the
+variant spells it.
 
 static_assert became a real check on master 89058a6 (the headline now includes kpp\Lua: 23,548).
 Until then the game's 470 static_asserts were parsed and never evaluated, so the step adds lines

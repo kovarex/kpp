@@ -454,6 +454,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // without one).
   std::set<std::string> declaredFunctionNames;
   std::set<std::string> variableTemplateNames; // (FileConverter::variableTemplateNames)
+  std::map<std::string, std::pair<size_t, size_t>, std::less<>> fmtFormatFunctions; // (FileConverter::fmtFormatFunctions)
+  std::map<std::string, std::string, std::less<>> fmtFormatFunctionNames;
   auto collectFunctionNames = [&](auto& self, Span<Decl*> decls) -> void
   {
     for (Decl* d : decls)
@@ -466,6 +468,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         auto* f = static_cast<FunctionDecl*>(d);
         if (f->returnType && !f->name.empty() && f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
           declaredFunctionNames.insert(std::string(symbols.name(f->name.last().symbol)));
+        if (size_t formatIndex = 0, least = 0; FileConverter::fmtFormatFunctionShape(f, symbols, formatIndex, least))
+        {
+          // (two declarations of one name that differ: neither's calls are known for one)
+          std::string qualified = global.qualifiedName(f);
+          auto [it, added] = fmtFormatFunctions.insert({qualified, {formatIndex, least}});
+          if (!added && it->second != std::pair<size_t, size_t>(formatIndex, least))
+            it->second.first = SIZE_MAX;
+          auto [named, first] = fmtFormatFunctionNames.insert({std::string(symbols.name(f->name.last().symbol)), qualified});
+          if (!first && named->second != qualified)
+            named->second.clear();
+        }
       }
       else if (d->kind == NodeKind::VariableDecl && d->isTemplate && !(d->flags & DF_Typedef))
       {
@@ -526,6 +539,95 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (const auto& [name, files] : overloaded)
         if (files.size() == 1 && spelledBy[name].size() == 1)
           privateOverloads[files[0]].insert(name);
+    }
+  }
+  // C++: a source file's own names, its `static` functions and variables at the global namespace's scope and what its
+  // anonymous namespaces there declare, that a header only it includes names (FileConverter::headerSharedNames). C++
+  // compiles the header's text in the file; in kpp the header is a file of its own, from which the file's private
+  // names are hidden (design.md 15). So they stay global, as the header's own statics do, where no other input spells
+  // them: no other file's lookup can find them then, or overload them with its own. (OpenTTD's table/settings.h, the
+  // settings table that settings_table.cpp alone includes, declares and names its callbacks, `static void
+  // TownFoundingChanged(int32_t new_value);`; table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
+  // GetInspectWindowNumber.) A name another input spells stays private, and the header's use of it an error.
+  std::map<const ConvertInput*, std::set<std::string>> headerSharedNames;
+  {
+    auto isSource = [&](size_t k)
+    {
+      std::string ext = inputs[k].path.extension().string();
+      return !inputs[k].c && (ext == ".cpp" || ext == ".cc" || ext == ".cxx");
+    };
+    std::vector<std::set<size_t>> includers(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (size_t inc : includedInputs[k])
+        if (inc != k)
+          includers[inc].insert(k);
+    // (Not the file's own header, Foo.h beside Foo.cpp: the two are one file in kpp, which sees its private names.)
+    auto withoutExtension = [&](size_t k) { return std::filesystem::path(inputs[k].path).replace_extension().generic_string(); };
+    std::map<size_t, std::set<size_t>> ownHeaders; // a C++ source file -> the C++ headers that it alone includes
+    for (size_t h = 0; h < inputs.size(); ++h)
+      if (!inputs[h].c && !isSource(h) && includers[h].size() == 1)
+        if (size_t k = *includers[h].begin();
+            isSource(k) && inputs[k].parsed && !inputs[k].parsed->isImported && withoutExtension(h) != withoutExtension(k))
+          ownHeaders[k].insert(h);
+    std::map<std::string, std::vector<size_t>, std::less<>> owners; // a name -> the source files that keep one of it
+    for (const auto& [k, headers] : ownHeaders)
+    {
+      std::set<std::string> own;
+      auto add = [&](uint32_t symbol)
+      {
+        if (symbol != UINT32_MAX)
+          own.insert(std::string(symbols.name(symbol)));
+      };
+      for (Decl* d : inputs[k].parsed->decls)
+      {
+        if ((d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && (d->flags & DF_Static))
+        {
+          const QualifiedName& name =
+            d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+          if (name.parts.size() == 1)
+            add(name.last().symbol);
+        }
+        auto* n = static_cast<NamespaceDecl*>(d);
+        if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
+          continue;
+        for (Decl* inner : n->decls)
+          if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<VariableDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<ClassDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<EnumDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::UsingAliasDecl)
+            add(static_cast<UsingAliasDecl*>(inner)->name);
+      }
+      for (const std::string& name : own)
+        owners[name].push_back(k);
+    }
+    if (!owners.empty())
+    {
+      std::map<std::string, std::set<size_t>, std::less<>> spelledBy;
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].tokens)
+          for (const Token& t : *inputs[k].tokens)
+            if (t.getKind() == TokenKind::Identifier)
+              if (auto o = owners.find(inputs[k].text.substr(t.offset, t.length)); o != owners.end())
+                spelledBy[o->first].insert(k);
+      for (const auto& [name, files] : owners)
+      {
+        if (files.size() != 1)
+          continue;
+        const std::set<size_t>& headers = ownHeaders[files[0]];
+        bool inHeader = false, elsewhere = false;
+        for (size_t k : spelledBy[name])
+          if (headers.count(k))
+            inHeader = true;
+          else if (k != files[0])
+            elsewhere = true;
+        if (inHeader && !elsewhere)
+          headerSharedNames[&inputs[files[0]]].insert(name);
+      }
     }
   }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
@@ -735,6 +837,209 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (auto directory = includedHeaderDirectory.find(name); directory != includedHeaderDirectory.end() && directories.insert(directory->second).second)
           out.push_back(&includedHeaderMacros[directory->second]);
     return out;
+  };
+  // The function-like macros a C++ header's one includer, a source file, defines before including it, from its own
+  // #defines before that line and the headers it includes before it: the header's text is compiled with them, and it
+  // uses them (OpenTTD's table headers: smallmap_gui.cpp's MKCOLOUR in table/heightmap_colours.h, saveload.h's
+  // SLE_OBJECT_ADDRESS in the settings table settings.cpp includes). The header's own macros come first (seedHeaderMacros).
+  std::map<size_t, MacroMap> includerContexts;
+  std::vector<std::vector<size_t>> includersOf; // (by the header, once)
+  // A C++ header that several files include, or a header includes, is compiled in every source file reaching it, with the
+  // function-like macros in force where that file includes it first, and it may call some that it neither defines nor
+  // includes (OpenTTD's Squirrel: sqclosure.h, which eight .cpp files include after sqvm.h, calls sqvm.h's _ss;
+  // sqobject.h, which sqpcheader.h includes after squirrel.h, calls its ISREFCOUNTED). Converted once, the header gets
+  // those that hold in every such file and that no file can give another meaning: a macro the header calls (or the text
+  // of one it gets calls), defined once in the program's configured text and never #undefined, by a file that every
+  // source file reaching the header has read to its end before including the header first. (What a file defines before
+  // its line including the header is not looked at: includerContext reads a source file's own for its one header.)
+  std::vector<std::vector<std::pair<std::string, size_t>>> commonCalled; // (by the header: the macro and its one definer)
+  std::vector<std::vector<char>> commonHeld; // (and whether each source file reaching it had read the definer: empty if none)
+  bool commonRead = false;
+  auto readCommonMacros = [&]
+  {
+    commonRead = true;
+    commonCalled.resize(inputs.size());
+    commonHeld.resize(inputs.size());
+    auto isSource = [&](size_t k)
+    {
+      std::string extension = inputs[k].path.extension().string();
+      return extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c";
+    };
+    auto textOf = [&](size_t k)
+    {
+      const Preprocessed* decided = configuration ? configuration->impl->find(inputs[k].path) : nullptr;
+      return decided ? std::string_view(decided->configured) : std::string_view(inputs[k].text);
+    };
+    // Every #define and #undef in the converted files, by name.
+    std::map<std::string, size_t> definitions, definer;
+    std::set<std::string> undefined, functionLike;
+    for (const auto& [key, k] : inputByPath)
+    {
+      std::string_view t = textOf(k);
+      for (size_t at = t.find('#'); at != std::string_view::npos; at = t.find('#', at + 1))
+      {
+        size_t lineStart = at;
+        while (lineStart > 0 && (t[lineStart - 1] == ' ' || t[lineStart - 1] == '\t'))
+          --lineStart;
+        size_t p = t.find_first_not_of(" \t", at + 1);
+        if ((lineStart > 0 && t[lineStart - 1] != '\n') || p == std::string_view::npos)
+          continue;
+        size_t word = t.compare(p, 6, "define") == 0 ? 6 : t.compare(p, 5, "undef") == 0 ? 5 : 0;
+        if (word == 0 || p + word >= t.size() || (t[p + word] != ' ' && t[p + word] != '\t'))
+          continue;
+        size_t n = t.find_first_not_of(" \t", p + word), e = n;
+        while (e < t.size() && isIdentChar(t[e]))
+          ++e;
+        if (n == std::string_view::npos || e == n)
+          continue;
+        std::string name(t.substr(n, e - n));
+        if (word == 5)
+          undefined.insert(name);
+        else if (++definitions[name] == 1)
+        {
+          definer[name] = k;
+          if (e < t.size() && t[e] == '(')
+            functionLike.insert(name);
+        }
+      }
+    }
+    // (not one of the macros every file is given: the macro headers' and the `included` headers')
+    auto givenEverywhere = [&](const std::string& name)
+    {
+      return headerMacros.count(name) || std::any_of(includedHeaderMacros.begin(), includedHeaderMacros.end(),
+                                                     [&](const auto& d) { return d.second.count(name) != 0; });
+    };
+    std::set<std::string, std::less<>> candidates;
+    for (const std::string& name : functionLike)
+      if (definitions[name] == 1 && !undefined.count(name) && !givenEverywhere(name))
+        candidates.insert(name);
+    auto called = [&](std::string_view t, std::set<std::string>& out)
+    {
+      for (size_t i = 0; i < t.size();)
+      {
+        size_t e = i;
+        while (e < t.size() && isIdentChar(t[e]))
+          ++e;
+        if (e == i)
+        {
+          ++i;
+          continue;
+        }
+        size_t after = t.find_first_not_of(" \t", e);
+        if (!isdigit((unsigned char)t[i]) && after != std::string_view::npos && t[after] == '(')
+          if (auto c = candidates.find(t.substr(i, e - i)); c != candidates.end())
+            out.insert(*c);
+        i = e;
+      }
+    };
+    bool any = false;
+    for (const auto& [key, h] : inputByPath)
+    {
+      if (inputs[h].c || isSource(h))
+        continue;
+      std::set<std::string> names;
+      called(textOf(h), names);
+      for (std::vector<std::string> work(names.begin(), names.end()); !work.empty();)
+      {
+        std::string name = work.back();
+        work.pop_back();
+        const MacroMap& macros = macrosOf(definer[name]);
+        std::set<std::string> inner;
+        if (auto m = macros.find(name); m != macros.end())
+          called(m->second.second, inner);
+        for (const std::string& n : inner)
+          if (names.insert(n).second)
+            work.push_back(n);
+      }
+      for (const std::string& name : names)
+        if (definer[name] != h)
+          commonCalled[h].push_back({name, definer[name]});
+      any = any || !commonCalled[h].empty();
+    }
+    if (!any)
+      return;
+    // Each source file's includes, depth first in their order, each file once (0 not reached, 1 being read, 2 read).
+    std::vector<char> state(inputs.size());
+    std::function<void(size_t)> visit = [&](size_t k)
+    {
+      for (size_t inc : includedInputs[k])
+        if (!state[inc])
+        {
+          state[inc] = 1;
+          if (std::vector<char>& held = commonHeld[inc]; !commonCalled[inc].empty())
+          {
+            if (held.empty())
+              held.assign(commonCalled[inc].size(), 1);
+            for (size_t n = 0; n < held.size(); ++n)
+              if (state[commonCalled[inc][n].second] != 2)
+                held[n] = 0;
+          }
+          visit(inc);
+          state[inc] = 2;
+        }
+    };
+    for (const auto& [key, k] : inputByPath)
+      if (isSource(k))
+      {
+        std::fill(state.begin(), state.end(), 0);
+        state[k] = 1;
+        visit(k);
+      }
+  };
+  auto includerContext = [&](size_t h) -> const MacroMap*
+  {
+    if (auto known = includerContexts.find(h); known != includerContexts.end())
+      return known->second.empty() ? nullptr : &known->second;
+    MacroMap& context = includerContexts[h];
+    std::string extension = inputs[h].path.extension().string();
+    if (inputs[h].c || extension == ".cpp" || extension == ".cc" || extension == ".cxx")
+      return nullptr;
+    if (includersOf.empty())
+    {
+      includersOf.resize(inputs.size());
+      for (size_t k = 0; k < inputs.size(); ++k)
+        for (size_t inc : std::set<size_t>(includedInputs[k].begin(), includedInputs[k].end()))
+          includersOf[inc].push_back(k);
+    }
+    size_t includer = includersOf[h].size() == 1 ? includersOf[h][0] : SIZE_MAX;
+    std::string includerExtension = includer == SIZE_MAX ? std::string() : inputs[includer].path.extension().string();
+    if (includer == SIZE_MAX || inputs[includer].c ||
+        (includerExtension != ".cpp" && includerExtension != ".cc" && includerExtension != ".cxx"))
+    {
+      if (!commonRead)
+        readCommonMacros();
+      for (size_t n = 0; n < commonHeld[h].size(); ++n)
+        if (const auto& [name, file] = commonCalled[h][n]; commonHeld[h][n])
+          if (auto m = macrosOf(file).find(name); m != macrosOf(file).end())
+            context.emplace(name, m->second);
+      return context.empty() ? nullptr : &context;
+    }
+    // its own, then the headers' it includes before the header, depth first, each once (the first to define a name gives it)
+    context = readHeaderMacros({inputs[includer].path}, configuration, nullptr, nullptr, nullptr, &functionMacroNames, nullptr, nullptr, nullptr,
+                               &inputs[h].path);
+    std::set<size_t> seen = {includer, h};
+    std::function<void(size_t)> visit = [&](size_t k)
+    {
+      for (size_t inc : includedInputs[k])
+        if (seen.insert(inc).second)
+        {
+          visit(inc);
+          for (const auto& [name, macro] : macrosOf(inc))
+            context.emplace(name, macro);
+        }
+    };
+    for (size_t inc : includedInputs[includer])
+    {
+      if (inc == h)
+        break;
+      if (seen.insert(inc).second)
+      {
+        visit(inc);
+        for (const auto& [name, macro] : macrosOf(inc))
+          context.emplace(name, macro);
+      }
+    }
+    return context.empty() ? nullptr : &context;
   };
   // Hand-written override files, parsed once: what they define replaces the converted definitions.
   std::map<std::string, std::unique_ptr<OverrideFile>> overrideFiles;
@@ -1177,6 +1482,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.functionMacroNames = &functionMacroNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.variableTemplateNames = &variableTemplateNames;
+    fc.fmtFormatFunctions = &fmtFormatFunctions;
+    fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
     fc.classesByName = &classesByName;
     fc.leftOutTests = &leftOutTests;
     fc.leftOutTestsFound = &leftOutTestsFound;
@@ -1194,6 +1501,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.programNames = &programNames;
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;
+    if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
+      fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;
     fc.bitfieldMacro = &bitfieldMacro;
     fc.braceableClasses = &braceableClasses;
@@ -1210,6 +1519,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto ip = inputByPath.find(pathKey(in.path)); ip != inputByPath.end())
     {
       fc.includedMacros = visibleMacros(ip->second);
+      if (const MacroMap* context = includerContext(ip->second))
+        fc.includedMacros.push_back(context);
       fc.objectMacros = visibleObjectMacros(ip->second);
       if (!in.c)
         fc.valueMacros = visibleValueMacros(ip->second);

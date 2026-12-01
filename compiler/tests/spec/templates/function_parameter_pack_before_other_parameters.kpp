@@ -1,0 +1,25 @@
+// spec: a function parameter pack before other parameters is not deduced ([temp.deduct.type] 5.7): it has the elements written for it, else none ([temp.arg.explicit] 4), and the parameters after it take the arguments after those, or their defaults: `g(5)` of `template<typename... A> usize g(A... a, i32 x)` calls g(i32), `g<i32, char>(1, 'a', 3)` g(i32, char, i32), `d(4)` of `d(A... a, i32 x = 7)` d(i32), `d<i32, i32>(1, 2)` d(i32, i32, i32) with x's default, `t<i32, i32>(1, 2, 4)` of `t(A... a, T last)` deduces T from the 4, `two(1, 2, 3)` of `two(A... a, B... b)` gives B all three, and a generic lambda's `auto... a` before an `i32 x` is the same. clang and g++ print the same. Before, the pack took every argument left and a default went by its parameter's declared place: `d(4)` printed 17 for 4, and `d()` (1 for 7) and `d<i32, i32>(1, 2)` gave x no default (silent wrong answers), and `g(5)`, `t(3)`, `two(1, 2, 3)` and `l(5)` were codegen errors
+// found writing templates/explicit_pack_elements_extended_by_deduction, whose first fix gave such a pack the arguments after its written elements
+template<typename... A>
+usize g(A... a, i32 x) { return sizeof...(a) * 10 + usize(x); }
+
+template<typename... A>
+usize d(A... a, i32 x = 7) { return sizeof...(a) * 10 + usize(x); }
+
+template<typename... A, typename T>
+usize t(A... a, T last) { return sizeof...(a) * 100 + sizeof(T) * 10 + usize(last); }
+
+template<typename... A, typename... B>
+usize two(A... a, B... b) { return sizeof...(a) * 10 + sizeof...(b); }
+
+template<typename... A>
+usize sum(A... a, i32 x, i32 y) { return ((usize(a) + ...) + 0) * 100 + usize(x) * 10 + usize(y); }
+
+i32 main()
+{
+  auto l = [](auto... a, i32 x) { return sizeof...(a) * 10 + usize(x); };
+  std::println(g(5), " ", g<i32>(1, 2), " ", g<i32, char>(1, 'a', 3), " ", d(), " ", d(4));
+  std::println(d<i32>(1), " ", d<i32, i32>(1, 2), " ", t(3), " ", t<i32, i32>(1, 2, 4));
+  std::println(two(1, 2, 3), " ", two<i32>(1, 2.5, 'c'), " ", sum<i32, i32>(1, 2, 3, 4), " ", l(5));
+  return 0;
+}

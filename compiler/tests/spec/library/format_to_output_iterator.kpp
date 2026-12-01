@@ -1,0 +1,18 @@
+// spec: formatTo(out, pieces...) writes the pieces' text through an output iterator, a character at a time, as std::format_to writes a format's, and gives the iterator past the last character: into a String's backInserter after what it holds, a Vector<char>'s, a char array, and an iterator kept, assigned its result and used again (`*out++ = c`, which BackInsertIterator's postfix ++ and container_type, as std's, serve)
+// factorio: OpenTTD's fmt::format_to into a std::back_insert_iterator<std::string>, 64 calls (gamelog's FormatTo, the console's lists, StringBuilder's back_inserter)
+i32 main()
+{
+  std::String log = "start;";
+  std::BackInsertIterator<std::String> out = std::backInserter(log);
+  std::formatTo(out, "id ", 42, " x=", 1.5);
+  out = std::formatTo(out, ";", true);
+  *out++ = '!';
+  std::BackInsertIterator<std::String>::container_type& target = log;
+  std::println(target);
+  std::Vector<char> chars;
+  std::formatTo(std::backInserter(chars), "ab", 3);
+  std::println(chars.size(), " ", chars[0], chars[2]);
+  char buffer[16] = {};
+  char* end = std::formatTo(buffer, "n=", -7);
+  std::println(end - buffer, " ", buffer);
+}

@@ -22,6 +22,15 @@ struct IsSame<T, T> : TrueType {};
 template<typename T, typename... Args>
 struct IsConstructible : BoolConstant<isConstructible<T, Args...>> {};
 
+// std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and !B::value as types of a ::value, for
+// conjunction and disjunction (OpenTTD's `std::conjunction_v<std::is_enum<T>, std::negation<std::is_convertible<T, int>>>`)
+template<typename T>
+struct IsEnum : BoolConstant<isEnum<T>> {};
+template<typename From, typename To>
+struct IsConvertible : BoolConstant<isConvertible<From, To>> {};
+template<typename B>
+struct Negation : BoolConstant<!B::value> {};
+
 // std::is_assignable_v: whether `declval<T>() = declval<U>()` is well-formed (T an rvalue unless a reference: an int is
 // not assignable, an int& is), and std::is_assignable, the same as a type with `::value`.
 template<typename T, typename U>

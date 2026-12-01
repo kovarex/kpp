@@ -133,6 +133,20 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     return Value{r, types.intType(32, true)};
   }
 
+  if (name == "_tpause" && c->args.size() == 2)
+  {
+    // WAITPKG's timed pause until the TSC reaches the deadline (the counter's high and low halves in edx and eax), its
+    // control the C0.1 or C0.2 state: the carry flag, set when the OS's limit ended it first.
+    sseExtension("waitpkg");
+    std::string control = sseScalar(c->args[0], types.intType(32, true), c);
+    std::string counter = sseScalar(c->args[1], types.intType(64, true), c);
+    std::string high = newTemp(), high32 = newTemp(), low = newTemp();
+    fn += "  " + high + " = lshr i64 " + counter + ", 32\n";
+    fn += "  " + high32 + " = trunc i64 " + high + " to i32\n";
+    fn += "  " + low + " = trunc i64 " + counter + " to i32\n";
+    std::string i = sseIntrinsic("llvm.x86.tpause", "i8", "i32, i32, i32");
+    return Value{sseCall(i, "i8", "i32 " + control + ", i32 " + high32 + ", i32 " + low), types.intType(8, true)};
+  }
   if (!name.starts_with("_mm_"))
     return std::nullopt;
 
@@ -281,6 +295,10 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   if (name == "_mm_cmple_pd")  return cmpOp("ole", v2d);
   if (name == "_mm_cmplt_pd")  return cmpOp("olt", v2d);
   if (name == "_mm_cmpneq_pd") return cmpOp("une", v2d);
+  if (name == "_mm_cmpord_ps")   return cmpOp("ord", v4f); // (neither lane a NaN)
+  if (name == "_mm_cmpunord_ps") return cmpOp("uno", v4f); // (either lane a NaN)
+  if (name == "_mm_cmpord_pd")   return cmpOp("ord", v2d);
+  if (name == "_mm_cmpunord_pd") return cmpOp("uno", v2d);
 
   // --- integer comparisons ---
   auto icmpOp = [&](const std::string& pred, const Ty* vt) -> std::optional<Value>
@@ -768,6 +786,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   if (name == "_mm_packus_epi32")
   {
     need(2);
+    sseExtension("sse4.1");
     return asInt(call2("llvm.x86.sse41.packusdw", v8i16, v4i, arg(0, v4i), arg(1, v4i)), v8i16);
   }
 
@@ -936,7 +955,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return sseResult(lowLane(vt, sseScalar(c->args[0], laneScalar(vt), c)), vt, c);
   }
   if (name == "_mm_setr_ps" || name == "_mm_setr_pd" || name == "_mm_setr_epi32" || name == "_mm_setr_epi16" || name == "_mm_setr_epi8" ||
-      name == "_mm_set_epi16" || name == "_mm_set_epi8")
+      name == "_mm_set_epi16" || name == "_mm_set_epi8" || name == "_mm_set_epi64x")
   {
     const Ty* vt = name == "_mm_setr_ps" ? v4f : name == "_mm_setr_pd" ? v2d : lanes;
     need(vt->count);
@@ -1049,6 +1068,220 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     fn += "  call void " + i + "(ptr " + convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text + ", i32 0, i32 " + // (its `const char*`)
           std::to_string(hint & 3) + ", i32 1)\n";
     return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_setcsr")
+  {
+    // The control register from an integer through memory, as _mm_getcsr reads it
+    need(1);
+    std::string slot = "%v" + std::to_string(temp++);
+    allocas += "  " + slot + " = alloca i32\n";
+    fn += "  store i32 " + sseScalar(c->args[0], types.intType(32, true), c) + ", ptr " + slot + "\n";
+    fn += "  call void " + sseIntrinsic("llvm.x86.sse.ldmxcsr", "void", "ptr") + "(ptr " + slot + ")\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_sfence" || name == "_mm_lfence" || name == "_mm_mfence" || name == "_mm_pause")
+  {
+    // The fences and the spin-loop hint, each its instruction (clang's headers and MSVC's declare them for the compiler)
+    std::string intrinsic = name == "_mm_sfence" ? "llvm.x86.sse.sfence" : "llvm.x86.sse2." + name.substr(4);
+    fn += "  call void " + sseIntrinsic(intrinsic, "void", "") + "()\n";
+    return Value{"", types.voidType(), false};
+  }
+
+  // --- moves between halves and lanes ---
+  if (name == "_mm_movehl_ps" || name == "_mm_movelh_ps" || name == "_mm_move_ss" || name == "_mm_move_sd")
+  {
+    // movehl: b's high half, then a's; movelh: a's low half, then b's; move_ss and move_sd: b's lowest lane, then a's
+    need(2);
+    const Ty* vt = name == "_mm_move_sd" ? v2d : v4f;
+    std::string a = arg(0, vt), b = arg(1, vt), r = newTemp();
+    const char* mask = name == "_mm_movehl_ps" ? "<4 x i32> <i32 6, i32 7, i32 2, i32 3>" : name == "_mm_movelh_ps" ? "<4 x i32> <i32 0, i32 1, i32 4, i32 5>"
+                     : name == "_mm_move_ss" ? "<4 x i32> <i32 4, i32 1, i32 2, i32 3>" : "<2 x i32> <i32 2, i32 1>";
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + mask + "\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_movehdup_ps" || name == "_mm_moveldup_ps" || name == "_mm_movedup_pd")
+  {
+    // SSE3's: the odd lanes, the even ones, the low double, each twice
+    need(1);
+    const Ty* vt = name == "_mm_movedup_pd" ? v2d : v4f;
+    std::string a = arg(0, vt), r = newTemp();
+    const char* mask = name == "_mm_movehdup_ps" ? "<4 x i32> <i32 1, i32 1, i32 3, i32 3>" : name == "_mm_moveldup_ps" ? "<4 x i32> <i32 0, i32 0, i32 2, i32 2>"
+                                                                                       : "<2 x i32> zeroinitializer";
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " undef, " + mask + "\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_sqrt_ss" || name == "_mm_sqrt_sd")
+  {
+    // The square root of the lowest lane, the others the first operand's: _mm_sqrt_sd(a, b) takes the root of b's
+    const Ty* vt = name == "_mm_sqrt_ss" ? v4f : v2d;
+    need(vt == v4f ? 1 : 2);
+    std::string a = arg(0, vt), from = vt == v4f ? a : arg(1, vt);
+    std::string x = extract(vt, from, 0), scalar = ll(laneScalar(vt));
+    std::string root = sseCall(sseIntrinsic("llvm.sqrt." + std::string(vt == v4f ? "f32" : "f64"), scalar, scalar), scalar, scalar + " " + x), r = newTemp();
+    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + scalar + " " + root + ", i32 0\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_load1_ps" || name == "_mm_load_ps1" || name == "_mm_load1_pd" || name == "_mm_load_pd1" || name == "_mm_loaddup_pd")
+  {
+    // A float or a double at any address in every lane
+    need(1);
+    const Ty* vt = name.ends_with("ps") || name.ends_with("ps1") ? v4f : v2d;
+    std::string s = newTemp(), one = newTemp(), all = newTemp();
+    fn += "  " + s + " = load " + ll(laneScalar(vt)) + ", ptr " + rvalue(c->args[0]).text + ", align 1\n";
+    fn += "  " + one + " = insertelement " + ll(vt) + " undef, " + ll(laneScalar(vt)) + " " + s + ", i32 0\n";
+    fn += "  " + all + " = shufflevector " + ll(vt) + " " + one + ", " + ll(vt) + " undef, <" + std::to_string(vt->count) + " x i32> zeroinitializer\n";
+    return sseResult(all, vt, c);
+  }
+  if (name == "_mm_stream_ps" || name == "_mm_stream_pd" || name == "_mm_stream_si128")
+  {
+    // A store that bypasses the caches (movntps, movntpd, movntdq: LLVM's nontemporal store), at an address aligned to 16
+    need(2);
+    const Ty* vt = name == "_mm_stream_ps" ? v4f : name == "_mm_stream_pd" ? v2d : v4i;
+    std::string p = rvalue(c->args[0]).text, v = arg(1, vt);
+    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + ", align 16, !nontemporal !{i32 1}\n";
+    return Value{"", types.voidType(), false};
+  }
+
+  // --- SSSE3: absolute values and the byte shuffle ---
+  if (name == "_mm_abs_epi8" || name == "_mm_abs_epi16" || name == "_mm_abs_epi32")
+  {
+    // The lowest value stays itself (the instruction's wrap: llvm.abs with no poison for it)
+    need(1);
+    std::string a = arg(0, lanes);
+    std::string i = sseIntrinsic("llvm.abs." + vecName(lanes), ll(lanes), ll(lanes) + ", i1");
+    return asInt(sseCall(i, ll(lanes), ll(lanes) + " " + a + ", i1 false"), lanes);
+  }
+  if (name == "_mm_shuffle_epi8")
+  {
+    // pshufb: byte i is a's byte at b's byte i's low four bits, or 0 where its top bit is set
+    need(2);
+    sseExtension("ssse3");
+    std::string a = arg(0, v16i8), b = arg(1, v16i8);
+    return asInt(call2("llvm.x86.ssse3.pshuf.b.128", v16i8, v16i8, a, b), v16i8);
+  }
+
+  // --- SSE4.1 ---
+  if (name.starts_with("_mm_cvtepi") || name.starts_with("_mm_cvtepu"))
+  {
+    // The low lanes widened by sign (epi) or by zero (epu): _mm_cvtep[iu]FROM_epiTO
+    size_t under = name.find('_', 9);
+    int from = std::atoi(name.c_str() + 10), to = under != std::string::npos && name.compare(under, 4, "_epi") == 0 ? std::atoi(name.c_str() + under + 4) : 0;
+    if ((from == 8 || from == 16 || from == 32) && (to == 16 || to == 32 || to == 64) && to > from)
+    {
+      need(1);
+      const Ty* in = from == 8 ? v16i8 : from == 16 ? v8i16 : v4i;
+      const Ty* out = to == 16 ? v8i16 : to == 32 ? v4i : v2i64;
+      std::string count = std::to_string(out->count), narrow = "<" + count + " x i" + std::to_string(from) + ">";
+      std::string mask = "<" + count + " x i32> <";
+      for (uint32_t k = 0; k < out->count; ++k)
+        mask += (k ? ", i32 " : "i32 ") + std::to_string(k);
+      std::string a = arg(0, in), low = newTemp(), r = newTemp();
+      fn += "  " + low + " = shufflevector " + ll(in) + " " + a + ", " + ll(in) + " undef, " + mask + ">\n";
+      fn += "  " + r + " = " + (name[9] == 'i' ? "sext " : "zext ") + narrow + " " + low + " to " + ll(out) + "\n";
+      return asInt(r, out);
+    }
+  }
+  if (name == "_mm_round_ps" || name == "_mm_round_pd" || name == "_mm_floor_ps" || name == "_mm_floor_pd" || name == "_mm_ceil_ps" ||
+      name == "_mm_ceil_pd")
+  {
+    // roundps and roundpd by the immediate's mode (_MM_FROUND_*: to nearest, down, up, toward zero, or the control
+    // register's), floor and ceil its modes 1 and 2 with the precision exception
+    const Ty* vt = suffix == "ps" ? v4f : v2d;
+    bool rounded = name.starts_with("_mm_round");
+    need(rounded ? 2 : 1);
+    sseExtension("sse4.1");
+    std::string a = arg(0, vt);
+    int64_t mode = rounded ? constArg(1) : name.starts_with("_mm_floor") ? 1 : 2;
+    std::string i = sseIntrinsic(vt == v4f ? "llvm.x86.sse41.round.ps" : "llvm.x86.sse41.round.pd", ll(vt), ll(vt) + ", i32");
+    return sseResult(sseCall(i, ll(vt), ll(vt) + " " + a + ", i32 " + std::to_string(mode)), vt, c);
+  }
+  if (name == "_mm_blend_ps" || name == "_mm_blend_pd")
+  {
+    // Lane k from b where the immediate's bit k is set, else from a
+    need(3);
+    const Ty* vt = name == "_mm_blend_ps" ? v4f : v2d;
+    std::string a = arg(0, vt), b = arg(1, vt);
+    int64_t bits = constArg(2);
+    std::string mask = "<" + std::to_string(vt->count) + " x i32> <", r = newTemp();
+    for (uint32_t k = 0; k < vt->count; ++k)
+      mask += (k ? ", i32 " : "i32 ") + std::to_string((bits >> k) & 1 ? vt->count + k : k);
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + mask + ">\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_insert_ps")
+  {
+    // b's lane imm[7:6] into a's lane imm[5:4], then the lanes of imm[3:0] zero
+    need(3);
+    std::string a = arg(0, v4f), b = arg(1, v4f);
+    int64_t imm = constArg(2);
+    std::string lane = extract(v4f, b, int((imm >> 6) & 3)), placed = newTemp(), r = newTemp();
+    fn += "  " + placed + " = insertelement " + ll(v4f) + " " + a + ", float " + lane + ", i32 " + std::to_string((imm >> 4) & 3) + "\n";
+    std::string mask = "<4 x i32> <";
+    for (int k = 0; k < 4; ++k)
+      mask += (k ? ", i32 " : "i32 ") + std::to_string((imm >> k) & 1 ? 4 : k); // (4: the zero vector's)
+    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + placed + ", " + ll(v4f) + " zeroinitializer, " + mask + ">\n";
+    return sseResult(r, v4f, c);
+  }
+  if (name == "_mm_extract_epi8" || name == "_mm_extract_epi32" || name == "_mm_extract_epi64" || name == "_mm_extract_ps")
+  {
+    // A lane (the immediate's low bits, as the instruction reads them): a byte zero-extended to an int, a float's bits
+    need(2);
+    const Ty* vt = name == "_mm_extract_ps" ? v4f : lanes;
+    std::string v = extract(vt, arg(0, vt), int(constArg(1) & (vt->count - 1)));
+    if (name == "_mm_extract_epi64" || name == "_mm_extract_epi32")
+      return Value{v, types.intType(name == "_mm_extract_epi64" ? 64 : 32)};
+    std::string r = newTemp();
+    fn += "  " + r + " = " + (name == "_mm_extract_epi8" ? "zext i8 " + v + " to i32\n" : "bitcast float " + v + " to i32\n");
+    return Value{r, types.intType(32)};
+  }
+  if (name == "_mm_insert_epi8" || name == "_mm_insert_epi32" || name == "_mm_insert_epi64")
+  {
+    // The integer, narrowed to the lane, into the lane the immediate's low bits name
+    need(3);
+    std::string a = arg(0, lanes);
+    std::string value = sseScalar(c->args[1], laneScalar(lanes), c), r = newTemp();
+    fn += "  " + r + " = insertelement " + ll(lanes) + " " + a + ", " + ll(laneScalar(lanes)) + " " + value + ", i32 " +
+          std::to_string(constArg(2) & (lanes->count - 1)) + "\n";
+    return asInt(r, lanes);
+  }
+
+  // --- AES-NI and SHA ---
+  if (name == "_mm_aesenc_si128" || name == "_mm_aesenclast_si128" || name == "_mm_aesdec_si128" || name == "_mm_aesdeclast_si128" ||
+      name == "_mm_aesimc_si128" || name == "_mm_aeskeygenassist_si128")
+  {
+    // A round of encryption or decryption, the last one, the inverse mix of a round key, a key's expansion by a round constant
+    std::string operation = name.substr(4, name.size() - 10); // (between _mm_ and _si128)
+    sseExtension("aes");
+    if (operation == "aesimc")
+    {
+      need(1);
+      std::string a = arg(0, v2i64);
+      std::string i = sseIntrinsic("llvm.x86.aesni.aesimc", ll(v2i64), ll(v2i64));
+      return asInt(sseCall(i, ll(v2i64), ll(v2i64) + " " + a), v2i64);
+    }
+    need(2);
+    std::string a = arg(0, v2i64);
+    if (operation == "aeskeygenassist")
+    {
+      std::string i = sseIntrinsic("llvm.x86.aesni.aeskeygenassist", ll(v2i64), ll(v2i64) + ", i8");
+      return asInt(sseCall(i, ll(v2i64), ll(v2i64) + " " + a + ", i8 " + std::to_string(constArg(1) & 0xFF)), v2i64);
+    }
+    std::string key = arg(1, v2i64);
+    return asInt(call2("llvm.x86.aesni." + operation, v2i64, v2i64, a, key), v2i64);
+  }
+  if (name == "_mm_sha1rnds4_epu32" || name == "_mm_sha1nexte_epu32" || name == "_mm_sha1msg1_epu32" || name == "_mm_sha1msg2_epu32")
+  {
+    // Four rounds of SHA-1 by the immediate's function, the next E, the message schedule's two steps
+    std::string operation = name.substr(4, name.size() - 10); // (between _mm_ and _epu32)
+    sseExtension("sha");
+    need(operation == "sha1rnds4" ? 3 : 2);
+    std::string a = arg(0, v4i), b = arg(1, v4i);
+    if (operation == "sha1rnds4")
+    {
+      std::string i = sseIntrinsic("llvm.x86.sha1rnds4", ll(v4i), ll(v4i) + ", " + ll(v4i) + ", i8");
+      return asInt(sseCall(i, ll(v4i), ll(v4i) + " " + a + ", " + ll(v4i) + " " + b + ", i8 " + std::to_string(constArg(2) & 3)), v4i);
+    }
+    return asInt(call2("llvm.x86." + operation, v4i, v4i, a, b), v4i);
   }
   return std::nullopt; // not an SSE operation the code generator has
 }

@@ -88,6 +88,7 @@
   // (decayed: its first element), of t's element type, ignoring const (a cast between unrelated
   // types would read an element as what it is not).
   std::optional<ConstValue> constPointerTo(const ConstValue& v, const Ty* t);
+  std::optional<ConstValue> constMemberPointerTo(const ConstValue& v, const Ty* t);
 
   // A value given the type it was declared with (a variable's, a parameter's, a function's
   // result): converted to an arithmetic or enumeration type; kept for a type the checker leaves

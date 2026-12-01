@@ -844,13 +844,13 @@
             // Another name for a function is one before a call too: luaconf.h's lua_number2str is
             // `sprintf(...)`, which override_printf.h's `#define sprintf trio_sprintf` makes trio's
             // in Lua's C++ build (the C runtime's printed 0/0 as `-nan(ind)`, trio `nan`).
-            if (auto om = objectMacros.find(name); om != objectMacros.end() &&
-                (!(j < result.size() && result[j] == '(') || isAliasMacro(om->first, om->second)) &&
+            if (const std::string* om = objectMacroUseAt(name, useOffset);
+                om && (!(j < result.size() && result[j] == '(') || isAliasMacro(name, *om)) &&
                 !(i > 0 && (result[i - 1] == '.' || (result[i - 1] == '>' && i > 1 && result[i - 2] == '-') ||
                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
-                macroHoldsAt(om->first, useOffset) && !cOwnConstant(om->first))
+                !cOwnConstant(name))
             {
-              next += om->second;
+              next += *om;
               changed = true;
               i = j;
               continue;
@@ -948,6 +948,92 @@
       }
       return out;
     }
+    // Whether a C++ object macro's text calls a function-like macro that holds at a use (OpenTTD's smallmap_gui.cpp:
+    // `#define MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file).
+    bool callsLocalMacro(const std::string& body, uint32_t offset) const
+    {
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          i = std::min(e + 1, body.size());
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        if (e == i)
+        {
+          ++i;
+          continue;
+        }
+        size_t before = i == 0 ? std::string::npos : body.find_last_not_of(" \t", i - 1);
+        bool member = before != std::string::npos &&
+                      (body[before] == '.' || (before > 0 && (body.compare(before - 1, 2, "->") == 0 || body.compare(before - 1, 2, "::") == 0)));
+        size_t after = body.find_first_not_of(" \t", e);
+        if (!isdigit((unsigned char)body[i]) && !member && after != std::string::npos && body[after] == '(' &&
+            localMacroAt(body.substr(i, e - i), offset))
+          return true;
+        i = e;
+      }
+      return false;
+    }
+    // C++: an object macro that reads a member or an element (readsMemberOrElement), or calls a function-like macro
+    // (callsLocalMacro), written out at a use as the preprocessor rescans it there: the object macros its text names
+    // that hold at the use, and a function-like one's call expanded (Squirrel's sqvm.h `#define TARGET
+    // _stack._vals[_stackbase+arg0]`, used in sqvm.cpp below its `#define arg0 (_i_._arg0)`; sqvm.cpp's `#define
+    // COND_LITERAL (arg3!=0?ci->_literals[arg1]:STK(arg1))`; smallmap_gui.cpp's MKCOLOUR_0000).
+    // (expanding: the macros being written out, which the preprocessor does not expand again inside their own text)
+    std::string cppWrittenOutObject(const std::string& body, uint32_t offset, std::vector<std::string> expanding, int depth = 0)
+    {
+      std::string out;
+      for (size_t i = 0; i < body.size();)
+      {
+        char c = body[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        {
+          size_t e = i + 1;
+          while (e < body.size() && body[e] != c)
+            e += body[e] == '\\' ? 2 : 1;
+          e = std::min(e + 1, body.size());
+          out.append(body, i, e - i);
+          i = e;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        i = e;
+        size_t p = out.find_last_not_of(" \t");
+        bool member = p != std::string::npos && (out[p] == '.' || (p > 0 && out[p] == '>' && out[p - 1] == '-') || (p > 0 && out[p] == ':' && out[p - 1] == ':'));
+        bool active = std::find(expanding.begin(), expanding.end(), name) != expanding.end();
+        const std::string* inner = member || active || depth >= 8 ? nullptr : objectMacroUseAt(name, offset);
+        if (inner && !cNamedConstant(name))
+        {
+          expanding.push_back(name);
+          out += cppWrittenOutObject(*inner, offset, expanding, depth + 1);
+          expanding.pop_back();
+        }
+        else
+          out += name;
+      }
+      if (depth > 0)
+        return out;
+      // (a function-like macro's expansion names object macros in turn, once more)
+      std::string rescanned = rescanMacros(out, offset);
+      return renameGameClasses(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
+    }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names
     // its ieee_double_shape_type in its EXTRACT_WORDS macros, whose expansions are such text.
@@ -1021,6 +1107,36 @@
     {
       auto range = ownMacroRanges.find(name);
       return range == ownMacroRanges.end() || (range->second.first <= offset && offset < range->second.second);
+    }
+    // The text a string, name or spliced macro (objectMacros) writes at offset, or null where it is no macro there:
+    // objectMacroAt's in C++, C's as macroHoldsAt has it (C's own objects are cOwnObjects').
+    const std::string* objectMacroUseAt(const std::string& name, uint32_t offset) const
+    {
+      if (!in.c)
+        return objectMacroAt(name, offset);
+      auto macro = objectMacros.find(name);
+      return macro != objectMacros.end() && macroHoldsAt(name, offset) ? &macro->second : nullptr;
+    }
+    // A name this file defines more than once has the body of the definition that holds at offset: objectMacros' text
+    // where it is that one's, else the definition's own where it is a string or a qualified name, the text that needs
+    // nothing more (OpenTTD's engines.h: `#define S LandscapeType::Tropic`, later `#define S EngineClass::Steam`). One
+    // made a constant (`#define S 5`: `const auto S = 5;`) is no macro there: the use names the constant.
+    const std::string* objectMacroAt(const std::string& name, uint32_t offset) const
+    {
+      auto macro = objectMacros.find(name);
+      auto own = ownMacroDefinitions.find(name);
+      if (own == ownMacroDefinitions.end() || own->second.size() < 2)
+        return macro != objectMacros.end() && macroHoldsAt(name, offset) ? &macro->second : nullptr;
+      for (const OwnMacroDefinition& definition : own->second)
+        if (definition.from <= offset && offset < definition.to)
+        {
+          if (definition.functionLike)
+            return nullptr;
+          if (macro != objectMacros.end() && collapsedSpaces(macro->second) == definition.body)
+            return &macro->second;
+          return isStringLiterals(definition.body) || isQualifiedName(definition.body) ? &definition.body : nullptr;
+        }
+      return nullptr; // (before its first definition, or between an #undef and the next, as macroHoldsAt has it)
     }
 
     // The name at token i is a member reached through `.`, or a method called through `->`
@@ -3126,30 +3242,33 @@
         // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`.)
         if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() &&
             !(i > 0 && (((toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow)) && !in.c) || toks[i - 1].is(P::ColonColon))))
-          if (auto macro = objectMacros.find(std::string(spelling(i))); macro != objectMacros.end() && macroHoldsAt(macro->first, t.offset) &&
-              !cNamedConstant(macro->first))
+          if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset); body && !cNamedConstant(std::string(spelling(i))))
           {
-            std::string written = in.c ? rescanMacros(cExpandedObject(macro->second, t.offset), t.offset) : scopedQualified(macro->second);
+            std::string name(spelling(i));
+            bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
+            bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset);
+            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
+                                  : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
+                                                              : scopedQualified(*body);
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
             // literals, `(config::platform == Platform::Windows ? "left-" "windows" : "left-" "super")`.
             // Another name (FileOperations' ftello64, `_ftelli64` on Windows and `ftello` on Linux)
             // is marked alone: a use whose names differ is merged as the statement around it.
-            if (convertMarks && !isStringLiterals(macro->second) &&
-                (in.c || isQualifiedName(macro->second) || isAliasMacro(macro->first, macro->second)))
+            if (convertMarks && !isStringLiterals(*body) && (in.c || isQualifiedName(*body) || isAliasMacro(name, *body)))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
               written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
             }
-            if (convertMarks && !in.c && isStringLiterals(macro->second))
+            if (convertMarks && !in.c && isStringLiterals(*body))
             {
               auto stringMacro = [&](uint32_t k)
               {
                 if (toks[k].getKind() != TokenKind::Identifier || (k > 0 && toks[k - 1].is(P::ColonColon)))
                   return false;
-                auto m = objectMacros.find(std::string(spelling(k)));
-                return m != objectMacros.end() && macroHoldsAt(m->first, toks[k].offset) && !cNamedConstant(m->first) && isStringLiterals(m->second);
+                const std::string* m = objectMacroUseAt(std::string(spelling(k)), toks[k].offset);
+                return m && !cNamedConstant(std::string(spelling(k))) && isStringLiterals(*m);
               };
               auto joined = [&](uint32_t k) { return toks[k].getKind() == TokenKind::String || stringMacro(k); };
               uint32_t first = i, last = i;
@@ -3183,9 +3302,11 @@
               }
             }
             replace(t.offset, t.length, written);
-            counts.add(isStringLiterals(macro->second)                                       ? "string macros written out"
-                       : isQualifiedName(macro->second) || isAliasMacro(macro->first, macro->second) ? "name macros written out"
-                                                                                                      : "spliced macros written out");
+            counts.add(isStringLiterals(*body)                                 ? "string macros written out"
+                       : isQualifiedName(*body) || isAliasMacro(name, *body) ? "name macros written out"
+                       : readsMember                                         ? "macros reading a member or an element written out"
+                       : callsMacro                                          ? "macros calling a function-like macro written out"
+                                                                             : "spliced macros written out");
             continue;
           }
         if (t.getKind() == TokenKind::Identifier && headerAliases && !headerAliases->empty() &&
@@ -3523,11 +3644,14 @@
             i += 14;
             continue;
           }
-          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less) &&
+              !(i > 1 && toks[i - 2].getKind() == TokenKind::Identifier && isVariantUnionName(spelling(i - 2))))
           {
             // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative
             // T (DrawCommandBatch's batches.emplace_back): the alternative's own constructor,
-            // `f(T(a, b))`, which sets the typed union's alternative from the value.
+            // `f(T(a, b))`, which sets the typed union's alternative from the value. (Not in a
+            // construction of the variant itself, `V(std::in_place_type<T>, a)`, which
+            // variantConstruction writes `V(V::T, a)`.)
             uint32_t j = i + 4;
             int depth = 0;
             for (; j < toks.size(); ++j)

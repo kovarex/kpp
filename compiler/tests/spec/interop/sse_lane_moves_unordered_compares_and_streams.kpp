@@ -1,0 +1,79 @@
+// spec: SSE's moves between a register's halves and lanes (_mm_movehl_ps, _mm_movelh_ps, SSE3's _mm_movehdup_ps, _mm_moveldup_ps and _mm_movedup_pd, _mm_move_ss and _mm_move_sd: the lowest lane from the second operand), the square root of the lowest lane (_mm_sqrt_ss; _mm_sqrt_sd takes it from its second operand, the high lane from its first), the unordered and ordered compares (all ones where either lane is a NaN, or where neither is), a float or a double loaded into every lane (_mm_load1_ps, _mm_load_ps1, _mm_load1_pd, _mm_load_pd1, _mm_loaddup_pd), the streaming stores (_mm_stream_ps, _mm_stream_pd, _mm_stream_si128), the fences and the spin-loop hint, _mm_set_epi64x (the low lane last) and _mm_setcsr; the expected output is clang's for the same program in C++ (-msse3)
+// found converting Unreal Engine's Core: UnrealMathSSE.h's VectorRegister4Double(__m128) (_mm_movehl_ps), VectorLoadFloat1 (_mm_load1_ps), VectorStoreAlignedStreamed (_mm_stream_ps), UnrealPlatformMathSSE.h's InvSqrt (_mm_sqrt_ss, _mm_sqrt_sd), FloatToHalf (_mm_cmpunord_ps) and seven more, whose bodies in MinGW's headers call clang's builtins ("a call that did not resolve"; MSVC's intrin.h declares them for its compiler to emit); _mm_pause, _mm_sfence and _mm_setcsr were calls of functions no library has (FPlatformProcess::Yield, FPlatformMisc::MemoryBarrier)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+void print(__m128 v)
+{
+  f32 lanes[4] = {};
+  _mm_storeu_ps(lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+void print(__m128d v)
+{
+  f64 lanes[2] = {};
+  _mm_storeu_pd(lanes, v);
+  std::println(lanes[0], " ", lanes[1]);
+}
+
+void printLanes(__m128i v)
+{
+  i32 lanes[4] = {};
+  _mm_storeu_si128((__m128i*)lanes, v);
+  std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+}
+
+int main()
+{
+  __m128 a = _mm_setr_ps(16.0f, 2.0f, 3.0f, 4.0f);
+  __m128 b = _mm_setr_ps(5.0f, 6.0f, 7.0f, 8.0f);
+  print(_mm_sqrt_ss(a));
+  print(_mm_movehl_ps(a, b));
+  print(_mm_movelh_ps(a, b));
+  print(_mm_movehdup_ps(a));
+  print(_mm_moveldup_ps(a));
+  print(_mm_move_ss(a, b));
+  __m128d c = _mm_setr_pd(2.25, 9.0);
+  __m128d d = _mm_setr_pd(6.25, 1.5);
+  print(_mm_sqrt_sd(c, d));
+  print(_mm_move_sd(c, d));
+  print(_mm_movedup_pd(d));
+  volatile f32 zero = 0.0f;
+  f32 nan = zero / zero;
+  __m128 n = _mm_setr_ps(1.0f, nan, 3.0f, nan);
+  __m128 m = _mm_setr_ps(nan, 2.0f, 3.0f, 4.0f);
+  printLanes(_mm_castps_si128(_mm_cmpunord_ps(n, m)));
+  printLanes(_mm_castps_si128(_mm_cmpord_ps(n, m)));
+  __m128d nd = _mm_setr_pd(1.0, f64(nan));
+  __m128d md = _mm_setr_pd(2.0, 3.0);
+  printLanes(_mm_castpd_si128(_mm_cmpunord_pd(nd, md)));
+  printLanes(_mm_castpd_si128(_mm_cmpord_pd(nd, md)));
+  f32 singles[3] = {2.5f, 9.0f, 0.25f};
+  print(_mm_load1_ps(singles + 1));
+  print(_mm_load_ps1(singles + 2));
+  f64 doubles[3] = {0.75, 3.0, 5.0};
+  print(_mm_load1_pd(doubles));
+  print(_mm_load_pd1(doubles + 1));
+  print(_mm_loaddup_pd(doubles + 2));
+  alignas(16) f32 streamed[4] = {};
+  alignas(16) f64 streamedPair[2] = {};
+  alignas(16) i32 streamedLanes[4] = {};
+  _mm_stream_ps(streamed, b);
+  _mm_stream_pd(streamedPair, d);
+  _mm_stream_si128((__m128i*)streamedLanes, _mm_setr_epi32(1, 2, 3, 4));
+  _mm_sfence();
+  _mm_lfence();
+  _mm_mfence();
+  _mm_pause();
+  std::println(streamed[0], " ", streamed[3], " ", streamedPair[0], " ", streamedPair[1], " ", streamedLanes[0], " ", streamedLanes[3]);
+  i64 halves[2] = {};
+  _mm_storeu_si128((__m128i*)halves, _mm_set_epi64x(-2, i64(0x100000003)));
+  std::println(halves[0], " ", halves[1]);
+  u32 csr = _mm_getcsr();
+  _mm_setcsr((csr & ~0x6000u) | 0x6000u);
+  u32 changed = _mm_getcsr() & 0x6000u;
+  _mm_setcsr(csr);
+  std::println(changed, " ", (_mm_getcsr() ^ csr) & 0x6000u);
+  return 0;
+}

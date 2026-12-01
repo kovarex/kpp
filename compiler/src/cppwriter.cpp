@@ -1171,6 +1171,11 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           {"sse.max.ss", "maxss"}, {"sse.min.ss", "minss"}, {"sse.max.ps", "maxps"}, {"sse.min.ps", "minps"},
           {"sse2.max.sd", "maxsd"}, {"sse2.min.sd", "minsd"}, {"sse2.max.pd", "maxpd"}, {"sse2.min.pd", "minpd"},
           {"sse.rcp.ps", "rcpps"}, {"sse.rsqrt.ps", "rsqrtps"}, {"sse.rcp.ss", "rcpss"}, {"sse.rsqrt.ss", "rsqrtss"},
+          {"sse.sfence", "sfence"}, {"sse2.lfence", "lfence"}, {"sse2.mfence", "mfence"}, {"sse2.pause", "pause"},
+          {"ssse3.pshuf.b.128", "pshufb128"}, {"sse41.round.ps", "roundps"}, {"sse41.round.pd", "roundpd"}, {"aesni.aesenc", "aesenc128"},
+          {"aesni.aesenclast", "aesenclast128"}, {"aesni.aesdec", "aesdec128"}, {"aesni.aesdeclast", "aesdeclast128"}, {"aesni.aesimc", "aesimc128"},
+          {"aesni.aeskeygenassist", "aeskeygenassist128"}, {"sha1rnds4", "sha1rnds4"}, {"sha1nexte", "sha1nexte"}, {"sha1msg1", "sha1msg1"},
+          {"sha1msg2", "sha1msg2"}, {"tpause", "tpause"},
         };
         std::string instruction = intrinsicName.substr(9).str();
         if (instruction == "sse.stmxcsr")
@@ -1518,6 +1523,8 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           fail("an atomic store that is volatile or of an odd width");
         if (s.isAtomic())
           statement("__atomic_store_n((" + ty(t) + "*)" + value(s.getPointerOperand()) + ", " + value(s.getValueOperand()) + ", " + ordering(s.getOrdering()) + ");");
+        else if (s.getMetadata(LLVMContext::MD_nontemporal) && t->isVectorTy() && !s.isVolatile())
+          statement("__builtin_nontemporal_store(" + value(s.getValueOperand()) + ", (" + ty(t) + "*)" + value(s.getPointerOperand()) + ");"); // (_mm_stream_ps)
         else
           statement(store(t, value(s.getPointerOperand()), s.getAlign(), value(s.getValueOperand()), s.isVolatile()));
         return;
@@ -1886,6 +1893,19 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           add("cold");
         if (f->hasFnAttribute(Attribute::NoUnwind))
           add("nothrow");
+        // The instruction sets beyond the target's baseline its SSE operations use ("+sse4.1,+aes": the code generator's
+        // sseExtension), which the compiler's builtins of their instructions require of the function.
+        if (Attribute features = f->getFnAttribute("target-features"); features.isValid() && !features.getValueAsString().empty())
+        {
+          std::string sets;
+          SmallVector<StringRef, 4> each;
+          features.getValueAsString().split(each, ',');
+          for (StringRef feature : each)
+            if (feature.consume_front("+"))
+              sets += (sets.empty() ? "" : ",") + feature.str();
+          if (!sets.empty())
+            add("target(\"" + sets + "\")");
+        }
       }
       return list.empty() ? "" : " __attribute__((" + list + "))";
     }

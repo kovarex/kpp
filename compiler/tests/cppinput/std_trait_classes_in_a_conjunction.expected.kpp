@@ -1,0 +1,26 @@
+// cppinput: std::IsEnum, std::IsConvertible and std::Negation named as classes, conjunction_v's arguments, convert to the
+// library's IsEnum, IsConvertible and Negation, where they lost their std:: and were undeclared (OpenTTD's
+// core/enum_type.hpp, whose is_scoped_enum_v the requires clauses of its WindowNumber and drop-down lists name)
+
+template <class T> constexpr bool is_scoped_enum_v = std::conjunction<std::IsEnum<T>, std::Negation<std::IsConvertible<T, i32>>>;
+
+enum class Colour : u8
+{
+  Red,
+  Green,
+};
+
+struct Wrapped
+{
+  implicit operator i32() const { return 2; }
+};
+
+template <typename T> requires is_scoped_enum_v<T>
+i32 Index(T value) { return static_cast<i32>(value); }
+
+i32 main()
+{
+  static_assert(is_scoped_enum_v<Colour> && !is_scoped_enum_v<i32> && !is_scoped_enum_v<Wrapped>);
+  static_assert(std::isConvertible<Wrapped, i32> && std::Negation<std::IsEnum<i32>>::value);
+  return Index(Colour::Green) == 1 ? 0 : 1;
+}

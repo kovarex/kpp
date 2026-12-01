@@ -331,7 +331,10 @@ public:
   // constructors, codegen does). With access errors on, what it denies, the error codegen reports;
   // else empty (a warning of the report with enableAccessWarnings()). self: the class instance the code is in, whose bases
   // its arguments choose (`class Derived : public P::Extras` calling the base's protected constructor), or null.
-  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self = nullptr);
+  // inheritedBy: the class constructed when ctor is a base's constructor it inherits (`using Base::Base;`), which names
+  // it: callable where constructing that class through the base's constructor would be, so in its friends when protected,
+  // whatever the using-declaration's own access ([namespace.udecl] 19, as clang and g++ have it); else null.
+  std::string checkConstructorAccess(FunctionDecl* ctor, Decl* in, Node* at, const Ty* self = nullptr, const Ty* inheritedBy = nullptr);
   // A use of a private or protected member its code may not name is an error (design.md "struct and
   // class": the default, not for a conversion's C++). Before the resolve.
   void enableAccessErrors();
@@ -835,6 +838,10 @@ public:
   // constructor (under explicit by default: none not marked implicit) makes.
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
                                   const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false);
+  // Class classType's using-declaration that brings it the constructors of declaring (chooseConstructor's inheritedFrom):
+  // one naming that base (`using Base::Base;`, through an alias `using BaseType::TFutureBase;`), or a base inheriting them
+  // from it in turn (`using D::D;` for a constructor D inherits from B); null if none.
+  UsingNameDecl* inheritingDeclaration(const Ty* classType, const Ty* declaring);
   // A kpp enum that declares constructors (kovarex, 2026-11-11: `Direction() { this = None; }`): its definition; null for
   // any other type, and for an enum declaring none. Its values are made by them as a class's objects are: one without an
   // initializer (a local, a member, an element, `E()`, `E{}`) by its default constructor; `E(x)` of one number or

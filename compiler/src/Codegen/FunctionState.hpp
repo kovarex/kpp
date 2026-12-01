@@ -268,6 +268,10 @@
     NameKeyMap<std::string> cleanupPads; // destruction state -> cleanup block
     bool itaniumCleanup = false;                              // off Windows: a cleanup block is being emitted, for its calls
     bool usesEH = false;                                      // the current function has invokes or pads
+    // The instruction sets beyond the target's baseline that the function's SSE operations emit instructions of (SSSE3's
+    // pshufb, SSE4.1's, AES-NI's, SHA's, WAITPKG's: Emitter::sseExtension), as LLVM names them ("sse4.1"): its definition
+    // is compiled for them (functionText's "target-features"), as MSVC compiles an intrinsic anywhere.
+    std::set<std::string> targetFeatures;
     std::string returnLabel; // a destructor's: where a `return` goes, the members and bases destroyed after the body
     NameKeyMap<std::string> inlineSlots;              // (inlining depth, parameter, type) -> its slot in this function
     // --coverage (design.md 28, Emitter::coverBegin): whether this function's code gets probes, how many

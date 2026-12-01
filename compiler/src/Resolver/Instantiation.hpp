@@ -390,8 +390,11 @@
 
   // A class's argument list against an instance's: element by element, a trailing parameter
   // pack taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), as
-  // an applied template template parameter's does below.
+  // an applied template template parameter's does below; a trailing reference or pointer to a pack an
+  // element from each argument left (`TList<Ts&...>` given TList<int&, float&>: Ts = int, float).
   void deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
+  // The pack a reference or pointer type is to (`Ts&`, `const Ts&`, `Ts*`, `Ts**`), or null.
+  Decl* packUnderReferenceOrPointer(const Ty* t);
 
   // Deduction from a template argument (a specialisation's pattern, an argument of a class
   // template's instance): a parameter takes the argument as it is, a reference type included

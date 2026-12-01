@@ -29,15 +29,25 @@
 
     std::optional<std::string> classConstant(const ConstValue& v, const Ty* t, Node* at, int depth);
 
+    // The zero of type t as static storage holds it before any initialization: zeroinitializer, but -1 at each pointer
+    // to a data member it holds (holdsDataMemberPointer), as C++'s zero-initialization makes it null.
+    std::string zeroImage(const Ty* t, Node* at);
+
     // A union's value as its storage, the integers Layout.cpp gives it (`{ [2 x i32] }`): its active
-    // member's bytes (constantBytes), little-endian, the rest zero.
+    // member's bytes (constantBytes), little-endian, the rest zero; none active, its zero (its first member's).
     std::optional<std::string> unionConstant(const ConstValue& v, const Ty* t, StructInfo& info, Node* at, int depth);
 
     // Writes the bytes of value v of type t at offset into out, as codegen lays t out (static
-    // storage: what is not written stays zero): integers, enums, floats, a null pointer, arrays,
-    // classes without a vtable pointer (bit fields in their units), a union's active member. False
-    // where a part's bytes are none the compiler knows: an address, a reference, a vtable pointer.
+    // storage: what is not written stays zero, -1 at a pointer to a data member): integers, enums,
+    // floats, a null pointer or member pointer, arrays, classes without a vtable pointer (bit fields
+    // in their units), a union's active member. False where a part's bytes are none the compiler
+    // knows: an address, a reference, a vtable pointer.
     bool constantBytes(const ConstValue& v, const Ty* t, std::vector<uint8_t>& out, uint64_t offset, Node* at, int depth);
+
+    // The bytes zero-initialization gives the pointers to data members that type t holds at offset (holdsDataMemberPointer):
+    // all ones, -1, their null, where storeZero stores it; the rest is left as it is. Until 2026-12-01 a union holding one
+    // (`union { Data d; i64 n; }`) was built at startup when initialized, and zero, the first member's offset, when not.
+    bool nullMemberPointerBytes(const Ty* t, std::vector<uint8_t>& out, uint64_t offset, Node* at);
 
     // A Pointer value: into an array the evaluation made (a string literal's chars, a brace list's
     // elements), which becomes a constant (one object per contents in the program, as a string

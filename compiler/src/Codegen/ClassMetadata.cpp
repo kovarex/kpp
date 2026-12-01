@@ -1723,7 +1723,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   // (a direct-initialization's an explicit one too, `A x(b);` with `explicit operator A()`, as clang and g++ take it;
   // a list's as well, as clang does, where g++ takes none for `A x = {b};`)
   if (!copyLike && !converts && (!hasUserConstructors(c) || !constructorFor(t, args, at, copyInit)))
-    if (std::optional<QualifiedName> base = inheritedConstructorBase(c))
+    if (std::optional<QualifiedName> base = inheritedConstructorBase(c, t, args, at, copyInit))
     {
       // Inherited constructors: the arguments build that base, everything else is default.
       FunctionDecl::CtorInit init{};
@@ -2326,7 +2326,7 @@ auto codegen::Emitter::initializesWhole(const Ty* et, Expr* value, Node* at) -> 
   if (!isClass(et) || !et->decl || isInitializerListType(et) || typedUnionOf(et, at))
     return true;
   ClassDecl* c = classDef(et->decl, at);
-  if (!c || inheritedConstructorBase(c) || structFor(et, at).polymorphic)
+  if (!c || inheritsAnyConstructors(c) || structFor(et, at).polymorphic)
     return true;
   for (Decl* m : c->members)
     if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Virtual)))

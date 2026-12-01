@@ -502,7 +502,10 @@ Expr* InstanceCopier::expr(const Expr* e)
       c->callee = expr(c->callee);
       c->args = exprs(c->args);
       if (!keepTypes)
+      {
         c->templateArgCount = 0;
+        c->calleeClass = nullptr;
+      }
       out = c;
       break;
     }

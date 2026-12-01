@@ -462,6 +462,17 @@ builds win less unless machine code is cached per function.
     SSE operations are emitted as their instructions, never as CRT calls; clang's implicit ones
     (`__popcnt`, `_rotl8`) are declared by the import of intrin.h. Specs interop/msvc_intrinsics,
     interop/sse_scalar_conversions.
+    An operation whose instruction is in an extension beyond the target's baseline (x86-64's SSE2):
+    SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding and `_mm_packus_epi32`, AES-NI's, SHA's and WAITPKG's
+    `_tpause`, compiles the function that uses it for that extension (its definition's target features),
+    as MSVC compiles an intrinsic in any function and clang one under `__attribute__((target(...)))`;
+    such a function is then not always inlined, since LLVM would inline it into a caller compiled for the
+    baseline, which has no such instruction. Calling it on a processor without the extension is the
+    program's to prevent, as in C++ (a cpuid test). Operations LLVM writes with the baseline's
+    instructions (SSE3's lane moves, SSE4.1's widening, blends and inserts, SSSE3's abs) need none.
+    The C++ back end writes the same features as a `target` attribute. (2026-11-30, for Unreal Engine's
+    Core; specs interop/sse_lane_moves_unordered_compares_and_streams,
+    interop/sse4_lane_conversions_rounding_blends_and_inserts, interop/aes_sha_and_tpause_instructions.)
 
 ### 6. Language changes from the proposal (not yet scheduled)
 Real enum class with methods/str()/iteration, `this` as a reference, required `this.`,
@@ -1705,6 +1716,16 @@ kpp/test_check_char_pointers_is_error.
   the pointer's type is written) has no counterpart: symbols do not depend on order, every class is
   known, so such a pointer has its class's size (the game's CommandWrapper::command, to a member
   function of CommandProcessor, is 8 bytes where the C++ build has 24).
+  Zero-initialization makes a pointer to a data member null, -1, wherever it zeroes one (C++'s
+  [dcl.init] 6.1, the null member pointer value): a value-initialized one (`Data d{};`, `Data()`,
+  `new Data()`, `new Data[n]()`, `T{}` and `T()` in a template), a member without an initializer or a
+  base of a zeroed class, an array's elements after its list, a union's first member, and a global's
+  or static local's image (storeZero's storeNullMemberPointers, constant data's
+  nullMemberPointerBytes). Until 2026-12-01 each was 0, the first member's offset, silently (spec
+  classes/value_initialized_data_member_pointer_is_null). The null member pointer is a constant, the
+  interpreter's Int 0 of its type as a null pointer's is: nullptr given to one and its type's
+  value-initialization (Unreal's Projection tests `TIsMemberPointerToFunction(DecayedInvocable0Type{})`
+  in an if constexpr; spec language/null_member_pointer_is_a_constant).
 - A bit field's value promotes by its width, as C++'s [conv.prom] 5 has it, on every target
   (kovarex 2026-11-05: "follow the standard here"; MSVC keeps the declared type): an operand of
   arithmetic, a comparison or `?:` that designates a bit field of an integer type is an int when
@@ -2612,6 +2633,56 @@ As converted (thread C, 2026-11-02):
   c)`, StringUtil's `sprintf(s, "%.14g", value)` and PerformanceLogger's 2 `snprintf(buffer, N,
   format, ...)` of a run-time format.
 
+As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting {fmt} that day):
+- A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
+  `fmt::print` statement `print(pieces)` (its `FILE*` first where it names one): the format's text
+  between its fields as literals (`{{` and `}}` one brace), each field its argument as the piece that
+  writes it. `{}` and `{N}` read the arguments; an argument read twice is written twice only where its
+  text is a name, a member, a literal or a cast, and a field's `{}` width or precision is the argument
+  after the value, as {fmt}'s. `{:x}` `{:X}` `{:o}` are `hex`, `hexUpper` and `octal`, `{:08X}`
+  `hexUpper(x, 8)`, `{:#x}` `"0x", hex(x)`; `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}`
+  `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}` and a float's `{:.3}` are `scientific` and `significant`,
+  `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and `alignRight` with the fill; with no alignment
+  a number goes right and text left, as in {fmt}.
+- An enumeration's field is its number, `u8(x)` by its underlying type, as OpenTTD's formatter
+  (core/format.hpp) writes it (164 fields). Written as they are, each counted in the conversion
+  report: a value whose type the converter does not know (248 fields: members of classes it does not
+  resolve, calls' results), where an enumeration among them prints its name; `{:x}` of a signed value
+  or one of unknown type, `hex(x)`, whose negative value prints its bits where {fmt} wrote `-ff` (28);
+  a floating `{}`, the library's shortest text, positional to 1e16, where {fmt} chose the shorter
+  form (none in OpenTTD).
+- The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
+  rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
+- Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
+  macro expansions and 206 direct ones written `toString(pieces)`, 53 `print(pieces)`. Left as they
+  are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
+  3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
+  a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
+  `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+- `fmt::format_to(out, format, values...)` into an output iterator is `std::formatTo(out, pieces...)`,
+  the library's (docs/stdlib/text.md), which writes the text through the iterator a character at a
+  time and gives the iterator past it, as std::format_to does; the iterator stays as it is
+  (`std::back_insert_iterator<std::string>` is std::BackInsertIterator<std::String>), so a copy of
+  it still appends to its string, which writing the calls `out << pieces` on a `String&` would not
+  keep (`auto it = builder.back_inserter();` would copy the string). OpenTTD (5bf68af4): 63 calls
+  (gamelog's FormatTo overrides, the console's lists, StringBuilder's back_inserter), one left (a
+  format of a macro and a literal); errors after the fix passes 1,775 to 1,675. cppinput
+  fmt_format_to_output_iterator.
+- The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append: a
+  function template of a namespace whose parameters after a `fmt::format_string` one are only
+  forwarding references to its own template parameters, the last a pack) take `std::Text text` in
+  their place and are no templates. Their body's `fmt::format(format, values...)` is `toString(text)`
+  and `fmt::format_to(std::back_inserter(out), format, values...);` is `out << text;`; anything else
+  that names the format, a value or a template parameter leaves the function as it is, with a todo.
+  Their calls with a literal format are the pieces, in a macro's expansion and in code the converter
+  does not parse too (OpenTTD's DEFINE_POOL_METHOD functions, read by their tokens); a call given
+  fewer values than the function takes is another overload's and stays (IConsolePrint's of a
+  string). A call the pieces do not write has its format written `fmt::runtime(format)`, a compile
+  error, where the function taking a Text would print the format's braces: no silent wrong text (4
+  in OpenTTD: a chrono field, `{:02X}` of a char, a format of a macro and a literal, `{0}` read
+  twice). 3 functions and 158 calls written (OpenTTD 5bf68af4); errors after the fix passes 3,652 to
+  3,507. cppinput fmt_format_functions_take_text.
+
 ### 15. File-local names: `private` at file scope (decided 2026-11-01)
 
 kovarex, 2026-11-01: "lets keep the private for per file private". A top-level declaration marked
@@ -2690,6 +2761,15 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   too where no other file spells the name, so the file's calls see both (Unreal's UnrealNames.cpp:
   the templates GenerateLowerCaseHash and BatchLoadNameWithHash beside their static overloads,
   2026-11-29).
+- A source file's own name, a `static` or an anonymous namespace's, that a header only it includes names stays
+  global, its `static` gone, where no other file spells it (2026-12-01): C++ compiles the header's text in the
+  file, and in kpp the header is a file of its own, from which a private name is hidden. OpenTTD's table/settings.h,
+  the settings table that settings_table.cpp alone includes, declares and names its callbacks (`static void
+  TownFoundingChanged(int32_t new_value);`), and table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
+  GetInspectWindowNumber: 72 errors "'SettingHelpWallclock' is private to settings_table.kpp", 44 names kept global
+  (OpenTTD 5bf68af4). Not for the file's own header (Foo.h beside Foo.cpp: one file in kpp, which sees its private
+  names), nor for a name another file spells, which stays private, its use in the header an error: global, it would
+  meet that file's name, or overload it, where C++ keeps the two apart.
 - Not yet: such a function that another file names (a header declares it), which stays global, so
   its file's calls of it find the private overload alone, an error.
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
@@ -4377,14 +4457,20 @@ template argument, of an enumeration or a class nested in it (C++'s associated c
 class's private and static members and member types). Names and operators alike, unary ones
 included; the candidates join the namespaces' functions of the name in one overload set. A class
 template's friend is its instance's, one function per instance, and so is the friend of a class nested
-in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); a call whose arguments are of two
-instances of one template, both with friends of the name, is an error ("not supported in one
-call"), not one instance's friend chosen. A defaulted friend comparison (`friend bool
-operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member comparison. Specs
-classes/hidden_friend_functions, hidden_friend_lookup, hidden_friend_without_class_argument_is_error,
-hidden_friends_of_two_instances_is_error, defaulted_friend_comparison, hidden_friend_of_nested_enum,
-hidden_friend_in_nested_class_of_template; expressions/free_unary_operator
-(a free unary operator was not emitted before, namespace ones included).
+in one (`RectangleUnionLogic<P>::IntervalPoint`'s operator<); the friends of two instances of one
+template that a call's arguments reach are two functions each, ranked each with its instance's
+arguments, and the call runs the instance chosen, as C++ has it (OpenTTD's StrongType::Typedef, whose
+bases Compatible<i32>::mixin and Compatible<i64>::mixin each declare `operator==(const TType&,
+TCompatibleType)`; until 2026-12-01 such a call was an error, "not supported in one call"). The checker
+records the instance on a call (CallExpr::calleeClass), as it does for the functions using-declarations
+bring from two instances of one template (`using Base<Ts>::size...;`); for an operator, code generation
+ranks the instances declaring its friend again (GlobalScope::hiddenFriendClass). A defaulted friend
+comparison (`friend bool operator==(const C&, const C&) = default;`, `<=>` too) is the defaulted member
+comparison. Specs classes/hidden_friend_functions, hidden_friend_lookup,
+hidden_friend_without_class_argument_is_error, hidden_friends_of_two_instances_is_error,
+hidden_friends_of_two_instances_of_one_template, defaulted_friend_comparison, hidden_friend_of_nested_enum,
+hidden_friend_in_nested_class_of_template; templates/using_declarations_of_two_instances_of_one_template;
+expressions/free_unary_operator (a free unary operator was not emitted before, namespace ones included).
 
 **The question** (kovarex): why are the standard library's types structs (`struct String`), and
 what do two keywords buy when the only difference is that a struct starts public? He uses

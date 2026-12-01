@@ -481,6 +481,17 @@ auto codegen::Emitter::friendClass(FunctionDecl* f, const std::vector<const Ty*>
   return canonicalClass(cls, at);
 }
 
+auto codegen::Emitter::calleeInstance(CallExpr* c, Node* at) -> const Ty*
+{
+  if (!c || !c->calleeClass)
+    return nullptr;
+  const Ty* t = withCurrentArgs(types.unqualified(c->calleeClass));
+  if (!t || !isClass(t) || types.isDependent(t))
+    unsupported(at, "a call of a function of one of several instances of a class template (" + types.toString(c->calleeClass, &symbols) +
+                        "), the instance not known here");
+  return canonicalClass(t, at);
+}
+
 auto codegen::Emitter::calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* call, Node* at) -> TemplateArgs
 {
   TemplateArgs args;
@@ -1223,19 +1234,30 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   for (auto& [t, text] : argList)
     argText += std::string(argText.empty() ? "" : ", ") + text;
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
-  if (provided < f->params.size())
+  // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
+  // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
+  // `template<typename... A> d(A... a, i32 x = 7)` none, `d<i32, i32>(1, 2)` two before x's default). Until 2026-11-30 a
+  // parameter's place was taken to be its declaration's: `d(5)` had x without an argument, and `d<i32, i32>(1, 2)` x
+  // never given its default.
+  size_t packs = 0, single = 0;
+  for (Decl* p : f->params)
+    ++(static_cast<ParamDecl*>(p)->isPack ? packs : single);
+  size_t instanceParams = s.paramTys.size() - slot;
+  size_t width = packs == 1 && !s.variadic && instanceParams >= single ? instanceParams - single : 0; // (the pack's elements)
+  for (size_t i = 0, at = 0; i < f->params.size(); ++i)
   {
-    // Parameters the call left out take their default arguments (defaultArgument).
-    for (size_t i = provided; i < f->params.size(); ++i)
+    bool pack = static_cast<ParamDecl*>(f->params[i])->isPack;
+    if (pack && packs > 1)
+      break; // (after several packs, no parameter is left out)
+    if (!pack && at >= provided)
     {
-      if (static_cast<ParamDecl*>(f->params[i])->isPack)
-        break;
       const Ty* pt = position < s.paramTys.size() ? s.paramTys[position] : nullptr;
       std::string text = defaultArgument(i, pt);
       argText += std::string(argText.empty() ? "" : ", ") + text;
       passed.push_back(text);
       ++position;
     }
+    at += pack ? width : 1;
   }
   handOverArguments(passed);
   std::string sig = (s.variadic || !indirect.empty()) ? signatureText(s) + " " : s.returnType + " ";

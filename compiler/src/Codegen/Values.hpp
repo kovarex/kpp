@@ -76,6 +76,10 @@
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).
     Value convert(Value v, const Ty* to, Node* at, bool explicitCast = false, ConversionContext context = ConversionContext::Unknown);
 
+    // The value a scalar's value-initialization makes (`T()`, `T{}`): 0, 0.0 or null, and for a pointer to a member its
+    // null one (-1 for a data member's: convert's).
+    Value scalarZero(const Ty* t, Node* at);
+
     // Address of the `base` subobject inside the `derived` object at addr (false if not a base).
     // An explicit cast: what convert does, plus the downcast to a derived class (pointer or
     // reference) that an implicit conversion never makes.
@@ -239,9 +243,13 @@
     // Box's static member bare): null if none encloses an instantiation of owner.
     const Ty* enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at);
 
-    // `using EmptyWidget::EmptyWidget;` in a class without constructors of its own: the base whose
-    // constructors are inherited (its name, as a constructor initializer would spell it); null if none.
-    std::optional<QualifiedName> inheritedConstructorBase(ClassDecl* c);
+    // Whether class c inherits constructors (`using EmptyWidget::EmptyWidget;`, `using BaseType::TFutureBase;` through an
+    // alias: inheritsConstructors), which makes it no aggregate.
+    bool inheritsAnyConstructors(ClassDecl* c);
+    // A construction of t (class c) from args by a constructor it inherits: the base the using-declaration bringing the one
+    // chosen names (its name as a constructor initializer would spell it), whose own construction from args runs it, its
+    // access checked here as the class's ([namespace.udecl] 19); null when c inherits none.
+    std::optional<QualifiedName> inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
 
     // The address of the object a global names: the global itself, or, for a reference global,
     // what it was bound to. classTy: the instantiation, for a static member of a class template.

@@ -109,6 +109,7 @@ template<typename Container>
 class BackInsertIterator
 {
 public:
+  using container_type = Container;
   using value_type = void;
   using difference_type = i64;
   using pointer = void;
@@ -131,6 +132,7 @@ public:
 
   BackInsertIterator<Container>& operator*() { return this; }
   BackInsertIterator<Container>& operator++() { return this; }
+  BackInsertIterator<Container> operator++(i32) { return this; }
 
 protected: // as the standard's container
   Container* container;
@@ -144,6 +146,7 @@ template<typename Container>
 class InsertIterator
 {
 public:
+  using container_type = Container;
   using value_type = void;
   using difference_type = i64;
   using pointer = void;
@@ -161,6 +164,7 @@ public:
 
   InsertIterator<Container>& operator*() { return this; }
   InsertIterator<Container>& operator++() { return this; }
+  InsertIterator<Container> operator++(i32) { return this; }
 
 protected: // as the standard's container
   Container* container;

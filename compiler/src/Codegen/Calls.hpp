@@ -83,6 +83,10 @@
     // compiler) is called through: for one of a class template, the instance among the arguments'
     // classes whose function it is (its arguments are the function's); null for any other function.
     const Ty* friendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes, Node* at);
+    // The class instance the walk chose a call's callee in, among the functions of several instances of one class template
+    // (CallExpr::calleeClass: `o.width(2.5)` of `using Base<Ts>::width...;` is Base<f64>'s), as a qualifier the call is
+    // made through; null where it chose none, and the object, the qualifier or the arguments give the instance.
+    const Ty* calleeInstance(CallExpr* c, Node* at);
 
     // Template arguments for calling f on an object of classTy, with the call's deduced arguments.
     TemplateArgs calleeArgs(FunctionDecl* f, const Ty* classTy, CallExpr* call, Node* at);
