@@ -1290,13 +1290,14 @@
             replacement = "(*(" + args[0] + ") == " + u + alternative->name + " ? &(*(" + args[0] + "))[" + u + alternative->name + "] : nullptr)";
           else
           {
-            // std::visit(f, x): f called with the alternative x holds, by a switch over the alternatives.
+            // std::visit(f, x): f called with the alternative x holds, by a switch over the alternatives, in a generic
+            // lambda called with f and x. They are the call's arguments, as std::visit's are, and so live until the end
+            // of the full expression around it (`std::visit(Pick{}, slot)`'s Pick), and the lambda returns what f
+            // returns, a reference too: `std::visit(pick, slot).Add(4)` adds to the alternative pick returns.
             std::string cases;
             for (const VariantAlternative& a : info->alternatives)
               cases += "case " + u + a.name + ": return visitor(value[" + u + a.name + "]); ";
-            // (The visitor is held by value: `auto&&` bound to a lambda does not compile yet, spec
-            // language/forwarding_reference_to_lambda.)
-            replacement = "[&]() { auto visitor = " + args[0] + "; auto&& value = " + args[1] + "; switch (value) { " + cases + "} }()";
+            replacement = "[](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { " + cases + "} }(" + args[0] + ", " + args[1] + ")";
           }
           edits.push_back({use.begin, use.end - use.begin, replacement});
           counts.add("std::" + use.kind + " on a union enum");

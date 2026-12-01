@@ -52,7 +52,7 @@ union enum DescVariant
 
 private const Desc *GetDesc(const DescVariant &desc)
 {
-	return [&]() { auto visitor = [](auto &&arg) -> const Desc * { return &arg; }; auto&& value = desc; switch (value) { case ::DescVariant::IntDesc: return visitor(value[::DescVariant::IntDesc]); case ::DescVariant::BoolDesc: return visitor(value[::DescVariant::BoolDesc]); } }();
+	return [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::DescVariant::IntDesc: return visitor(value[::DescVariant::IntDesc]); case ::DescVariant::BoolDesc: return visitor(value[::DescVariant::BoolDesc]); } }([](auto &&arg) -> const Desc * { return &arg; }, desc);
 }
 
 private const DescVariant _table[] = {

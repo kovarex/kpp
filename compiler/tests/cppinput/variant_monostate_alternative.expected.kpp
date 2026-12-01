@@ -54,7 +54,7 @@ i32 main()
 	ParameterData empty;
 	params.push_back(empty);
 	std::String out;
-	for (const ParameterData &p : params) out << [&]() { auto visitor = Describe{}; auto&& value = p; switch (value) { case ::ParameterData::Monostate: return visitor(value[::ParameterData::Monostate]); case ::ParameterData::Uint64_t: return visitor(value[::ParameterData::Uint64_t]); case ::ParameterData::String: return visitor(value[::ParameterData::String]); } }() + ",";
+	for (const ParameterData &p : params) out << [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::ParameterData::Monostate: return visitor(value[::ParameterData::Monostate]); case ::ParameterData::Uint64_t: return visitor(value[::ParameterData::Uint64_t]); case ::ParameterData::String: return visitor(value[::ParameterData::String]); } }(Describe{}, p) + ",";
 	bool same = std::Monostate{} == std::Monostate{} && !(std::Monostate{} < std::Monostate{});
 	return out == "none,5,five,none," && CountEmpty(params) == 2 && same ? 0 : 1;
 }
