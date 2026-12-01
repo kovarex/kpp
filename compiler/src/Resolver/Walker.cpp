@@ -718,7 +718,10 @@ auto GlobalScope::Impl::Walker::checkTestStatementName(const AssertStmt* a) -> v
 
 auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message) -> void
 {
-  if (!bodyOf || undecidedBranches > 0)
+  // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
+  // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
+  FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
+  if (!owner || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
@@ -726,17 +729,17 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   if (!instance.empty())
     message += " (in " + instance + ")";
   std::lock_guard lock(impl.checkerErrorsMutex);
-  impl.instanceNameErrors[bodyOf].push_back(CheckerError{file, token, message});
+  impl.instanceNameErrors[owner].push_back(CheckerError{file, token, message});
 }
 
 auto GlobalScope::Impl::Walker::reportWarning(uint32_t token, const std::string& message) -> void
 {
   if (undecidedBranches > 0)
     return;
-  if (activeSubst && bodyOf)
+  if (FunctionDecl* owner = bodyOf ? bodyOf : initializedBy; activeSubst && owner)
   {
     std::lock_guard lock(impl.checkerErrorsMutex);
-    impl.instanceWarnings[bodyOf].push_back(CheckerError{file, token, message});
+    impl.instanceWarnings[owner].push_back(CheckerError{file, token, message});
     return;
   }
   impl.reportCheckerWarning(file, token, message);
@@ -2601,6 +2604,103 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
     return;
   }
   checkDemandedMember(def, classTy, record);
+}
+
+// A constructor of a class template's instance that a construction chose: its member initializers and body are checked in that
+// instance, as a member function's body is where it is called (demandMember). Until 2026-12-01 none was: an instance's
+// constructor was typed for code generation alone, and what only the checker finds in it passed silently (`: held(x)` of a
+// `T held` that two constructors take equally well ran the first, `: small{y}` narrowed).
+auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* chosen) -> void
+{
+  if (!chosen || !c || c->kind != TyKind::Class || c->args.empty() || !c->decl || !c->decl->isTemplate)
+    return;
+  Subst subst = impl.substFor(c);
+  demandMember(chosen, &subst);
+}
+
+// The default construction of class t (`Holder<Number> h;`, `Holder<Number>()`, a member or base a constructor leaves to it):
+// its default constructor, where one of a class template's instance is declared with a body (demandConstructor).
+auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
+{
+  if (!t || probing || t->isReference())
+    return;
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array && t->inner)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Class || t->args.empty() || !t->decl || !t->decl->isTemplate || !t->isKnown() || types.isDependent(t) ||
+      Impl::mentionsUnknown(t))
+    return;
+  if (FunctionDecl* chosen = impl.chooseConstructor(t, {}, nullptr, nullptr); chosen && !(chosen->flags & DF_Default))
+    demandConstructor(t, chosen);
+}
+
+// The class a base's initializer names, template arguments and all (`: Holder<T>(x)`, `: Leaf<B>(b)` beside a Leaf<A>,
+// `: Row<T...>(tail...)` in a partial specialization of Row, `: Base(x)` through an alias): the one its name gives here, as
+// code generation finds the base it initializes (Emitter::initializerClass). (Until 2026-12-01 the base's own self type,
+// the template's, dependent: no initializer of a class template's base was checked, `: Holder<Number>(1, 2)` nor an
+// instance's `: Holder<T>(x)`.)
+auto GlobalScope::Impl::Walker::initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token) -> const Ty*
+{
+  // (a name with template arguments by them: a partial specialization's self type names none, `Row/spec` for `Row<T...>`)
+  const Ty* own = named && named->kind == NodeKind::ClassDecl && !init.member.last().hasTemplateArgs ? impl.selfType(named) : nullptr;
+  if (own && !types.isDependent(own))
+    return own;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = token;
+  written.name = init.member;
+  const Ty* t = impl.convertType(&written, ctx(), 0);
+  return t ? types.unqualified(types.stripRef(t)) : own;
+}
+
+// What a constructor leaves to their default constructors: the members its initializers do not name and that have no
+// initializer of their own, and the bases they do not name; nothing when it delegates to another constructor, which
+// constructs them.
+auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const std::vector<Decl*>& namedMembers,
+                                                         const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& namedBases)
+    -> void
+{
+  Decl* cls = impl.owningClassOf(f);
+  if (!cls || cls->kind != NodeKind::ClassDecl || probing || inGenericTemplate())
+    return;
+  const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
+  if (!self || self->kind != TyKind::Class || !self->isKnown() || types.isDependent(self))
+    return;
+  // (two names of one class: a forward declaration's and the definition's, an instance's by either)
+  auto same = [&](const Ty* a, const Ty* b)
+  {
+    if (a == b)
+      return true;
+    if (!a || !b || a->kind != TyKind::Class || b->kind != TyKind::Class || a->args.size() != b->args.size() ||
+        impl.classDefinition(a) != impl.classDefinition(b))
+      return false;
+    for (size_t i = 0; i < a->args.size(); ++i)
+      if (a->args[i] != b->args[i])
+        return false;
+    return true;
+  };
+  const QualifiedName& own = static_cast<ClassDecl*>(cls)->name;
+  std::vector<const Ty*> named;
+  for (auto [init, d] : namedBases)
+  {
+    if (!d || init->isPack)
+      return; // (a name not found, another error; a pack's bases, not told apart here)
+    if (!own.empty() && init->member.parts.size() == 1 && !init->member.last().hasTemplateArgs && init->member.last().symbol == own.last().symbol)
+      return; // `Holder() : Holder(0) {}`
+    const Ty* b = initializedBase(*init, d, f->token);
+    if (!b || !b->isKnown() || types.isDependent(b) || same(b, self))
+      return;
+    named.push_back(b);
+  }
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(cls)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) &&
+        !static_cast<VariableDecl*>(m)->init && std::find(namedMembers.begin(), namedMembers.end(), m) == namedMembers.end())
+      demandDefaultConstruction(impl.declaredTypeOf(m, activeSubst, 0));
+  std::vector<const Ty*> bases;
+  if (impl.directBases(self, static_cast<ClassDecl*>(cls), bases))
+    for (const Ty* b : bases)
+      if (b && std::none_of(named.begin(), named.end(), [&](const Ty* n) { return same(n, types.unqualified(b)); }))
+        demandDefaultConstruction(b);
 }
 
 auto GlobalScope::Impl::Walker::checkDemandedMember(FunctionDecl* def, const Ty* classTy, Impl::InstanceRecord* record) -> void
@@ -6301,6 +6401,8 @@ auto GlobalScope::Impl::Walker::checkDefaultConstruction(const Ty* t, uint32_t t
   std::string why = missingDefaultConstructor(t);
   if (!why.empty())
     reportCheck(token, types.toString(types.unqualified(t), &symbols) + " has no default constructor: " + why);
+  else
+    demandDefaultConstruction(t); // `Holder<Number> h;`, `new Holder<Number>`
 }
 
 auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token) -> void
@@ -6314,6 +6416,8 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || (c->decl && (c->decl->attributes & ATTR_Draft)))
     return;
   ClassDecl* def = impl.classDefinition(c);
+  if (def && args.empty())
+    demandDefaultConstruction(c); // `Holder<Number>()`
   if (!def || args.empty())
     return; // (no arguments: the default constructor, or an aggregate's value-initialization)
   for (Expr* a : args)
@@ -6323,7 +6427,10 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
       return; // (`Token(args)` in a fold over args: one element at a time, not checked here)
   std::vector<const Ty*> argTypes = argTypesOf(args); // (a pack expansion: its elements)
   if (argTypes.empty())
+  {
+    demandDefaultConstruction(c);
     return; // (`T(forward<Args>(args)...)` of no arguments: a default construction, the class's implicit one too, not chosen here)
+  }
   for (const Ty* a : argTypes)
     if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
       return;
@@ -6397,6 +6504,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
   if (chosen && !ambiguous)
   {
+    demandConstructor(c, chosen);
     checkArgumentCopies(c, def, chosen, args, argTypes); // `Holder h(5);` of a Holder(Number)
     return;
   }
@@ -6713,6 +6821,7 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
     for (size_t i = 0; i < elements.size(); ++i)
       if (elements[i]->kind != NodeKind::BraceInitExpr)
         checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
+    demandConstructor(c, f);
     return;
   }
   bool ambiguous = false;
@@ -6723,6 +6832,7 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
                          ") is ambiguous: more than one constructor takes it as well");
     return;
   }
+  demandConstructor(c, chosen);
   checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
 }
 
@@ -6807,9 +6917,25 @@ auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to,
   std::vector<bool> nulls{value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
                           isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)))};
   if (impl.ambiguousCopy(from, to, nulls[0] ? &nulls : nullptr))
+  {
     reportCheck(token, "copy-initialising " + types.toString(types.unqualified(types.stripRef(to)), &symbols) + " from " +
                          types.toString(types.unqualified(types.stripRef(from)), &symbols) +
                          " is ambiguous: more than one of its constructors takes it as well");
+    return;
+  }
+  // The converting constructor of a class template's instance it runs: checked in that instance (`Holder<Number> h = 6;`).
+  const Ty* t = types.unqualified(types.stripRef(to));
+  const Ty* f = types.unqualified(types.stripRef(from));
+  if (probing || t->kind != TyKind::Class || t->args.empty() || !t->decl || !t->decl->isTemplate || f == t || !t->isKnown() ||
+      !f->isKnown() || types.isDependent(t) || types.isDependent(f) || Impl::mentionsUnknown(t) || Impl::mentionsUnknown(f) ||
+      f->isBraceList() || f->kind == TyKind::Pack ||
+      (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || impl.hasConversionOperator(f))) ||
+      impl.conversionRank(from, t, 0) >= NotViable)
+    return;
+  bool ambiguous = false;
+  FunctionDecl* c = impl.chooseConstructor(t, {from}, nulls[0] ? &nulls : nullptr, nullptr, true, &ambiguous);
+  if (c && !ambiguous)
+    demandConstructor(t, c);
 }
 
 auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
@@ -13515,11 +13641,19 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       checkConversionMark(f);
       checkEnumConstructor(f);
       Decl* initialized = f->ctorInits.empty() ? nullptr : impl.owningClassOf(f);
+      FunctionDecl* savedInitializedBy = initializedBy;
+      initializedBy = f; // (an instance's errors in them are its own: reportInInstance)
+      std::vector<Decl*> namedMembers; // (the members and bases its initializers name: demandDefaultConstructed, the rest)
+      std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>> namedBases;
       for (FunctionDecl::CtorInit& init : f->ctorInits)
       {
         if (initialized && initialized->kind == NodeKind::ClassDecl && absentMemberInit(static_cast<ClassDecl*>(initialized), init))
           continue; // a member a false `when` dropped: its initializer is not there either (design.md 19)
         Lookup l = impl.lookupQualified(init.member, scope, &locals, 0);
+        if (l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef))
+          namedMembers.push_back(l.decl);
+        else
+          namedBases.push_back({&init, l.decl});
         if (l.found == Found::No)
         {
           ++stats.namesUnresolved;
@@ -13538,7 +13672,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // `x{d}` with a double d for an int member: a brace initialization that narrows.
         if (init.braced && !init.isPack && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ClassDecl))
         {
-          const Ty* target = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0) : impl.selfType(l.decl);
+          const Ty* target = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0) : initializedBase(init, l.decl, f->token);
           // (`m{.x = 1}`'s one argument is the member's list itself; `m{{3, 4}}`'s list is an element of it, which until
           // 2026-12-01 was taken for the list as well)
           bool packed = init.args.size() == 1 && init.args[0] && init.args[0]->kind == NodeKind::BraceInitExpr &&
@@ -13564,7 +13698,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         if (!init.braced && !init.isPack && l.decl)
         {
           const Ty* initialized = l.decl->kind == NodeKind::VariableDecl ? impl.declaredTypeOf(l.decl, activeSubst, 0)
-                                : l.decl->kind == NodeKind::ClassDecl  ? impl.selfType(l.decl)
+                                : l.decl->kind == NodeKind::ClassDecl  ? initializedBase(init, l.decl, f->token)
                                                                        : nullptr;
           if (initialized && initialized->kind == TyKind::Class && !types.isDependent(initialized))
           {
@@ -13580,6 +13714,9 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
             checkParenthesizedArray(init.args, initialized, f->token); // `values(4, 5)` (C++20)
         }
       }
+      if ((f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
+        demandDefaultConstructed(f, namedMembers, namedBases);
+      initializedBy = savedInitializedBy;
       bool autoReturn = f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn;
       if (autoReturn)
       {

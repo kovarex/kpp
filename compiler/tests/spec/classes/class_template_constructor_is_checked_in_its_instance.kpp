@@ -1,0 +1,76 @@
+// spec: a class template's constructor is checked in each instance a construction chooses it for, its member initializers and its body as a member function's body is where it is called, as C++ instantiates it ([temp.inst] 4, 11): in Holder<Number>, beside implicit Number(i64) and Number(f64), the default constructor's `: held(1)` (`Holder<Number> a;`), a converting one's `: held(x)` (`Holder<Number> b = 6;`), `: held{x}`, `: small{y}` of an i8 member (narrowing an i32) and `: count(twice(x))` of a twice(Number) (`Holder<Number> c(7, 8);`), a body's `T made(x + y + z);` (`Holder<Number> e{9, 10, 11};`), a base's (`: Holder<T>(x, x, x, x)` of Derived<Number>) and a member's default constructor (Box<Number>'s `: held(2)`, which Owner() leaves to it) are errors; a constructor no construction chooses is not checked (`Holder(const char*) : held(0) {}`)
+// found checking casts that two constructors take equally well (2026-12-01): an instance's constructor was typed for code generation alone, so kpp ran Number(i64) for each and truncated y to an i8, silently, where clang and g++ give an error on each line (and C++ one for the constructor that leaves `held` to Number's default constructor, which a kpp class keeps)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:27: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:28: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:29: error: the construction of Number from (int32&) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:29: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:29: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:32: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:35: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_constructor_is_checked_in_its_instance.kpp:47: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: class_template_constructor_is_checked_in_its_instance.kpp:36:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+i32 twice(Number n) { return n.kind * 2; }
+
+template<typename T>
+class Holder
+{
+public:
+  Holder() : held(1) {}
+  implicit Holder(i32 x) : held(x) {}
+  Holder(i32 x, i32 y) : held{x}, small{y}, count(twice(x)) {}
+  Holder(i32 x, i32 y, i32 z)
+  {
+    T made(x + y + z);
+    this.held = made;
+  }
+  Holder(i32 x, i32 y, i32 z, i32 w) : held(x + y + z + w) {}
+  Holder(const char*) : held(0) {}
+
+  T held;
+  i8 small = 0;
+  i32 count = 0;
+};
+
+template<typename T>
+class Box
+{
+public:
+  Box() : held(2) {}
+
+  T held;
+};
+
+template<typename T>
+class Derived : public Holder<T>
+{
+public:
+  Derived(i32 x) : Holder<T>(x, x, x, x) {}
+};
+
+class Owner
+{
+public:
+  Owner() {}
+
+  Box<Number> box;
+};
+
+int main()
+{
+  Holder<Number> a;
+  Holder<Number> b = 6;
+  Holder<Number> c(7, 8);
+  Holder<Number> e{9, 10, 11};
+  Derived<Number> d(12);
+  Owner o;
+  return a.held.kind + b.held.kind + c.held.kind + e.held.kind + d.held.kind + o.box.held.kind;
+}

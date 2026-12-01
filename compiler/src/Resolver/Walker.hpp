@@ -842,6 +842,15 @@
     // its instance's error; not from a class with a conversion operator (which may make the T the copy constructor
     // takes): codegen still reports those.
     void checkConstruction(const Ty* t, Span<Expr*> args, uint32_t token);
+    // The constructor of a class template's instance that a construction chose: checked in that instance (demandMember).
+    void demandConstructor(const Ty* c, FunctionDecl* chosen);
+    // A default construction of class t, and what constructor f leaves to them (the members and bases its initializers do
+    // not name): their default constructors demanded where a class template's instance declares one.
+    void demandDefaultConstruction(const Ty* t);
+    void demandDefaultConstructed(FunctionDecl* f, const std::vector<Decl*>& namedMembers,
+                                  const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& namedBases);
+    // The class a base's initializer names (`: Leaf<B>(b)`), as code generation finds the base it initializes.
+    const Ty* initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token);
     // `static_cast<Number>(1)`, `(Number)2`: a cast to a class is its construction from the operand (checkConstruction); in
     // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
     bool castConstructs(const Ty* t, Expr* operand, uint32_t token);
@@ -1086,6 +1095,7 @@
     // function otherwise. Inside a consteval function's own body it is evaluated with the call of
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
+    FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
     // class layout, which is code generation's to know: not decided here.
