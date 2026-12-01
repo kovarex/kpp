@@ -4524,6 +4524,14 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         Lookup inQualifier;
         if (impl.lookupMember(qs, symbol, inQualifier, 0))
           l = inQualifier;
+        // A member the class reaches only through a base that its template's parameter names (`other.OtherFieldType::
+        // GetValueData()` with OtherFieldType FCbField, a TCbBuffer<FCbFieldView> whose base is its ViewType): the scope's
+        // lookup cannot follow that base, the class's own instance can (memberOf of it, as the qualifier written with
+        // the class's name finds it). Until 2026-12-01 nothing, and codegen's "'GetValueData' of const
+        // FCbFieldIterator::super is no data member" (Unreal's TCbFieldIterator::Equals).
+        else if (const Ty* qc = types.unqualified(q); qc->isKnown() && !types.isDependent(qc))
+          if (const Ty* object = types.unqualified(t); qc == object || impl.derivesFrom(object, qc))
+            return memberOf(qc, symbol, nullptr, token, countMissing);
       }
     }
     else if (l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t))

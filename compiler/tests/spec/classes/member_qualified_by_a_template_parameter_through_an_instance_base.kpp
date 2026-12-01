@@ -1,0 +1,80 @@
+// spec: a member named through an object with a qualifier that a template parameter gives (`field.Q::value`, `other.OtherFieldType::data()`) is the member of the class the parameter is in each instance, looked up through that class's bases as C++ looks it up, also where a base is a class template's instance whose own base is that template's parameter (`class Field : public Buffer<View>` of `template <typename ViewType> class Buffer : public ViewType`): a member function, a data member, a static member function and the instance's own member; `59 59 775 775 true false false true true`
+// found converting Unreal Engine's Core: TCbFieldIterator::Equals's `FieldType::GetValueData() == Other.OtherFieldType::GetValueData()`, its FCbField a TCbBuffer<FCbFieldView>, was code generation's "'GetValueData' of const FCbFieldIterator::super is no data member" (2 errors): the qualifier's own scope was searched, which cannot follow a base its template's parameter names
+class View
+{
+public:
+  i32 data() const { return this.value; }
+  static i32 kind() { return 5; }
+  bool Equals(const View& other) const { return this.value == other.value; }
+
+  i32 value = 3;
+};
+
+template <typename ViewType>
+class Buffer : public ViewType
+{
+public:
+  i32 owned = 40;
+};
+
+class Field : public Buffer<View>
+{
+};
+
+template <typename Q>
+i32 read(const Field& field)
+{
+  return field.Q::data() + field.Q::value + field.Q::kind() + field.Q::owned;
+}
+
+template <typename Q>
+i32 readView(const Field& field)
+{
+  return field.Q::data() * 100 + field.Q::value * 10 + field.Q::kind();
+}
+
+template <typename FieldType>
+class FieldIterator : public FieldType
+{
+public:
+  using FieldType::Equals;
+
+  template <typename OtherFieldType>
+  bool Equals(const FieldIterator<OtherFieldType>& other) const
+  {
+    return FieldType::data() == other.OtherFieldType::data() && this.end == other.end;
+  }
+
+  template <typename OtherFieldType>
+  bool operator==(const FieldIterator<OtherFieldType>& other) const { return this.Equals(other); }
+
+  const void* end = nullptr;
+};
+
+class FieldIt : public FieldIterator<Field>
+{
+};
+
+class ViewIt : public FieldIterator<View>
+{
+};
+
+template <typename T>
+bool notEqual(const T& actual, const T& expected)
+{
+  return !(actual == expected);
+}
+
+int main()
+{
+  Field field;
+  field.value = 7;
+  FieldIt a;
+  FieldIt b;
+  b.end = &b;
+  const FieldIt c = a;
+  ViewIt v;
+  std::print(read<Field>(field), " ", read<Buffer<View>>(field), " ", readView<View>(field), " ", readView<Field>(field), " ");
+  std::println(notEqual(a, b), " ", notEqual(c, a), " ", a.Equals(b), " ", a == c, " ", v == a);
+  return 0;
+}
