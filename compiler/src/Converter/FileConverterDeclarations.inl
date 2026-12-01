@@ -411,7 +411,14 @@
             if (!isDefinition(f) && namespaceScope && !(f->flags & DF_ExternC))
             {
               Decl* def = global.definitionOf(f);
-              if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+              // A function template only declared, which explicit specializations define (`template<ENameCase S>
+              // FNameHash HashName(FNameStringView);` beside `template<> FNameHash HashName<ENameCase::IgnoreCase>(...)
+              // {...}`, Unreal's UnrealNames.cpp): the declaration is the template they specialize, kept (it went, and
+              // `HashName<Sensitivity>(InName)` was a call of no template).
+              bool specializedOnly = def && def != f && !f->templateParams.empty() && (def->flags & DF_Specialization) && def->templateParams.empty();
+              if (specializedOnly)
+                counts.add("function templates only specialized kept");
+              else if (def && def != f && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
               {
                 removeDecl(d);
                 counts.add("forward declarations removed");
