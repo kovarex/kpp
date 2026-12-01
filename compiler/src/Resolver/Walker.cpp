@@ -6396,7 +6396,10 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   bool ambiguous = false;
   FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
   if (chosen && !ambiguous)
+  {
+    checkArgumentCopies(c, def, chosen, args, argTypes); // `Holder h(5);` of a Holder(Number)
     return;
+  }
   // (no constructor it declares takes them: a struct's members do, in order, design.md 30)
   if (!ambiguous && impl.memberwiseTakes(c, def, argTypes))
     return;
@@ -6459,6 +6462,18 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     // elision may begin, is no pointer): a literal 0 for a pointer is no pointer, as below.
     for (Expr* e : elements)
       noteZeroNull(e, c->inner);
+    // `Number numbers[2] = {5, 6};`: each value copy-initialises an element of a class (checkCopyAmbiguity; an aggregate
+    // one, where a brace elision may begin, takes none), and each list constructs one (checkListConstruction).
+    if (types.isDependent(c->inner) || types.unqualified(types.stripRef(c->inner))->kind != TyKind::Class)
+      return;
+    for (Expr* e : elements)
+    {
+      auto* list = e && e->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(e) : nullptr;
+      if (list && list->designators.empty() && !list->text)
+        checkListConstruction(c->inner, list->args, depth + 1, list->token);
+      else if (!list && e && e->ty && e->ty->isKnown() && e->ty->kind != TyKind::Pack)
+        checkCopyAmbiguity(argumentType(e, e->ty, types), c->inner, e->token, e);
+    }
     return;
   }
   if (c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || Impl::mentionsUnknown(c) || impl.isInitializerList(c))
@@ -6674,8 +6689,12 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
     bool converts = true;
     for (const Ty* a : argTypes)
       converts = converts && impl.conversionRank(a, list->args[0], 0) < NotViable;
-    if (converts)
-      return;
+    if (!converts)
+      continue;
+    for (size_t i = 0; i < elements.size(); ++i)
+      if (elements[i]->kind != NodeKind::BraceInitExpr)
+        checkCopyAmbiguity(argTypes[i], list->args[0], elements[i]->token, elements[i]); // each element is copy-initialised
+    return;
   }
   bool ambiguous = false;
   FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
@@ -6685,18 +6704,37 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
                          ") is ambiguous: more than one constructor takes it as well");
     return;
   }
-  if (!chosen || !chosen->templateParams.empty())
-    return;
-  // A list among the elements: the class its parameter takes builds from it in turn (a constructor the class inherits is
-  // left alone: its parameters are its base's).
+  checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
+}
+
+// The arguments the constructor chosen for class c takes (one of its own and no template: an inherited one's parameters
+// are its base's): each copy-initialises its parameter (checkCopyAmbiguity: `Holder h(5);` and `Holder h{5};` of a
+// Holder(Number)), and a list among them is a list's construction of the parameter's class (checkListConstruction:
+// `Wrapper w{{5}};` of a Wrapper(Number)).
+auto GlobalScope::Impl::Walker::checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args,
+                                                    const std::vector<const Ty*>& argTypes, int depth) -> void
+{
+  if (!chosen || !chosen->templateParams.empty() || args.size() != argTypes.size() || depth > 16)
+    return; // (a pack's expansion among them: an instance's elements)
   bool own = false;
   for (Decl* m : membersRead(def))
     own = own || m == chosen;
-  for (size_t i = 0; own && i < elements.size() && i < chosen->params.size(); ++i)
-    if (elements[i]->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(elements[i])->designators.empty() &&
-        !static_cast<BraceInitExpr*>(elements[i])->text)
-      if (const Ty* p = impl.declaredTypeOf(chosen->params[i], s.empty() ? nullptr : &s, 0); p && p->isKnown() && !types.isDependent(p))
-        checkListConstruction(p, static_cast<BraceInitExpr*>(elements[i])->args, depth + 1, elements[i]->token);
+  if (!own)
+    return;
+  Subst s = impl.substFor(c);
+  for (size_t i = 0; i < args.size() && i < chosen->params.size(); ++i)
+  {
+    const Ty* p = args[i] && !static_cast<ParamDecl*>(chosen->params[i])->isPack
+                    ? impl.declaredTypeOf(chosen->params[i], s.empty() ? nullptr : &s, 0)
+                    : nullptr;
+    if (!p || !p->isKnown() || types.isDependent(p))
+      continue;
+    auto* list = args[i]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(args[i]) : nullptr;
+    if (!list)
+      checkCopyAmbiguity(argTypes[i], p, args[i]->token, args[i]);
+    else if (list->designators.empty() && !list->text)
+      checkListConstruction(p, list->args, depth + 1, list->token);
+  }
 }
 
 auto GlobalScope::Impl::Walker::hasConversionOperator(const Ty* k, int level) -> bool
@@ -6741,6 +6779,54 @@ auto GlobalScope::Impl::Walker::listedArguments(Span<Expr*> args, const std::vec
     out += "{" + elements + "}";
   }
   return out;
+}
+
+// A value's copy-initialization of class t by one of its converting constructors ([dcl.init] 17.6.3, [over.match.copy]
+// 1.1): two that take it equally well are an error, as C++ has it ([over.best.ics] 10), wherever a value converts so:
+// `Number n = 5;`, `return 5;`, a call's argument and a default argument (`take(5)`, `void f(Number n = 5)`), an
+// operator's operand (`number == 5`, `n = 5;`), a constructor's argument (`Holder h(5);`, `Holder h{5};` of a
+// Holder(Number)), an aggregate's member (`Pair p{5};`, `Pair p{.number = 5};`), an array's element and an
+// InitializerList's (`Number numbers[2] = {5, 6};`, `std::Vector<Number> v{5};`), and a conditional operator's operand
+// converted to the other's class (`flag ? number : 5`, [expr.cond] 4). Until 2026-12-01 none was checked so, and codegen
+// ran the first of them, silently: Number(i64) beside Number(f64) for each, where clang and g++ say "conversion from
+// 'int' to 'Number' is ambiguous". A value of a class with a conversion operator is left alone, as checkConstruction
+// leaves it: the operator is a candidate as well (1.2).
+auto GlobalScope::Impl::Walker::checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
+{
+  if (probing || !file || !from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to) ||
+      Impl::mentionsUnknown(from) || Impl::mentionsUnknown(to) || (to->kind == TyKind::LRef && !to->inner->isConst))
+    return; // (a non-const lvalue reference binds no converted temporary: another error)
+  const Ty* t = types.unqualified(types.stripRef(to));
+  const Ty* f = types.unqualified(types.stripRef(from));
+  if (t->kind != TyKind::Class || f == t || f->isBraceList() || f->kind == TyKind::Pack || Impl::lambdaOf(t) ||
+      (t->decl && (t->decl->attributes & ATTR_Draft)) || (f->kind == TyKind::Class && (impl.isBaseClass(t, f) || hasConversionOperator(f))))
+    return;
+  ClassDecl* def = impl.classDefinition(t);
+  if (!def || def->isTypedUnion)
+    return; // (a typed union's alternatives are no constructors: two of the value's type are codegen's error)
+  // (one constructor that converts a value alone ties with none: most classes, asked no further)
+  Subst s = impl.substFor(t);
+  int converting = 0;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
+      if (auto* c = static_cast<FunctionDecl*>(m);
+          impl.takesArgumentCount(c, 1) && ((c->explicitCondition && !c->templateParams.empty()) || !impl.isExplicit(c, s.empty() ? nullptr : &s)))
+        ++converting;
+  std::vector<const Ty*> inherited;
+  impl.inheritedConstructorSources(def, t, inherited, 0);
+  if ((converting < 2 && inherited.empty()) || impl.conversionRank(from, t, 0) >= NotViable)
+    return; // (a value that does not convert: another error)
+  // The literal 0 is a null pointer for a constructor taking a pointer, as codegen chooses it.
+  const Expr* value = source;
+  while (value && value->kind == NodeKind::ParenExpr)
+    value = static_cast<const ParenExpr*>(value)->inner;
+  std::vector<bool> nulls{value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
+                          isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)))};
+  bool ambiguous = false;
+  impl.chooseConstructor(t, {from}, nulls[0] ? &nulls : nullptr, nullptr, true, &ambiguous);
+  if (ambiguous)
+    reportCheck(token, "copy-initialising " + types.toString(t, &symbols) + " from " + types.toString(f, &symbols) +
+                         " is ambiguous: more than one of its constructors takes it as well");
 }
 
 auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source) -> void
@@ -6792,7 +6878,10 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
       (to->kind == TyKind::LRef && !to->inner->isConst) || (f->kind == TyKind::Class && impl.isBaseClass(t, f)))
     return; // (a non-const lvalue reference binds no converted temporary: another error)
   if (impl.conversionRank(from, t, 0) < NotViable)
-    return; // an implicit conversion
+  {
+    checkCopyAmbiguity(from, to, token, source); // an implicit conversion: by one constructor
+    return;
+  }
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, {from}, nullptr, nullptr, false, &ambiguous);
   Subst s = impl.substFor(t);
@@ -10584,6 +10673,19 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     operatorChosen = f;
     operatorIsMember = isMember;
     operatorCall = OperatorCall::Function;
+    // An operand its parameter takes by a converting constructor (checkCopyAmbiguity: `number == 5` through a member
+    // operator==(const Number&), beside implicit Number(i64) and Number(f64)).
+    if (f->templateParams.empty())
+    {
+      std::vector<std::pair<const Ty*, const Expr*>> taken; // (each parameter's operand, and the right one's expression)
+      if (!isMember)
+        taken.push_back({lhsOperand ? lhsOperand : lhs, nullptr});
+      if (arity == 2)
+        taken.push_back({rhs, rhsValue});
+      for (size_t i = 0; i < taken.size() && i < f->params.size(); ++i)
+        if (const Ty* p = taken[i].first ? impl.declaredTypeOf(f->params[i], subst.empty() ? nullptr : &subst, 0) : nullptr)
+          checkCopyAmbiguity(taken[i].first, p, token, taken[i].second);
+    }
     // The operands a template deduces from: a member's object is not one of them.
     std::vector<const Ty*> operands;
     if (!isMember)
@@ -12977,6 +13079,9 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p) -> void
     inDefaultArgument = true;
     walkExpr(p->defaultValue);
     inDefaultArgument = outer;
+    // `void f(Number n = 5)`: the value copy-initialises the parameter in each call leaving it out
+    if (Expr* v = p->defaultValue; v && v->kind != NodeKind::BraceInitExpr && v->ty && v->ty->isKnown() && !types.isDependent(v->ty) && p->type)
+      checkCopyAmbiguity(argumentType(v, v->ty, types), typeOf(p->type), v->token, v);
   }
   locals.push(p->name, p);
 }
@@ -15097,6 +15202,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (plain->kind != TyKind::Pointer && plain->kind != TyKind::Array &&
             impl.conversionRank(object, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
           return record(e, plain);
+        // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`)
+        Expr* converted = a->kind == TyKind::Class ? c->else_ : c->then;
+        checkCopyAmbiguity(argumentType(converted, value, types), cls, converted->token, converted);
         return record(e, cls);
       }
       // Two classes: the one the other converts to, as C++ tries each way (`first && second ?
@@ -15120,7 +15228,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         bool toB = impl.conversionRank(then, types.unqualified(b)) < Impl::NotViable;
         bool toA = impl.conversionRank(other, types.unqualified(a)) < Impl::NotViable;
         if (toB != toA)
+        {
+          Expr* converted = toB ? c->then : c->else_;
+          checkCopyAmbiguity(argumentType(converted, toB ? then : other, types), types.unqualified(toB ? b : a), converted->token, converted);
           return record(e, types.unqualified(toB ? b : a));
+        }
       }
       return record(e, then);
     }

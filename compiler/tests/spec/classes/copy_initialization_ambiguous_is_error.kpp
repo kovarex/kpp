@@ -1,0 +1,81 @@
+// spec: a copy-initialization that two converting constructors take equally well is an error, as C++ has it ([dcl.init] 17.6.3, [over.match.copy], [over.best.ics] 10), wherever a value converts so: a member's initializer, a default argument, `return 3;`, a variable's `Number a = 4;`, a call's argument, an aggregate's member by position and by name, an assignment (its operator='s parameter), an InitializerList's elements (`std::Vector<Number> v{9};`, `= {10, 11}`), a constructor's argument in parentheses, in braces and in new (`Wrapper x(12);` of a Wrapper(Number)), an array's elements, an operator's operand (`a == 17` through a member operator==(const Number&)), a conditional operator's operand converted to the other's class ([expr.cond] 4) and a member function's argument (`v.push_back(19)`); a value that one of them takes better is no ambiguity (`Number b = i64(20);`, `Number c = 21.0;`, `take(i64(22))`)
+// found checking constructions in braces (2026-12-01): kpp ran the first constructor, Number(i64), for each, silently, where clang and g++ say "conversion from 'int' to 'Number' is ambiguous" (clang of the assignment "use of overloaded operator '=' is ambiguous", of push_back "call to member function 'push_back' is ambiguous")
+// error: copy_initialization_ambiguous_is_error.kpp:42: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:54: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:55: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:59: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:60: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:61: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:62: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:63: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:64: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:65: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:66: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:67: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:68: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:69: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:70: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:71: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: copy_initialization_ambiguous_is_error.kpp:72: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// no-warning: copy_initialization_ambiguous_is_error.kpp:73:
+// no-warning: copy_initialization_ambiguous_is_error.kpp:74:
+// no-warning: copy_initialization_ambiguous_is_error.kpp:75:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  bool operator==(const Number& other) const { return this.kind == other.kind; }
+
+  i32 kind = 0;
+};
+
+struct Holder
+{
+  Number number;
+};
+
+class Member
+{
+public:
+  Number number = 1;
+};
+
+class Wrapper
+{
+public:
+  Wrapper(Number number) : kind(number.kind) {}
+
+  i32 kind = 0;
+};
+
+i32 take(Number n) { return n.kind; }
+i32 defaulted(Number n = 2) { return n.kind; }
+Number make() { return 3; }
+
+int main(int count, char**)
+{
+  Number a = 4;
+  i32 t = take(5);
+  Holder h{6};
+  Holder g{.number = 7};
+  a = 8;
+  std::Vector<Number> v{9};
+  std::Vector<Number> w = {10, 11};
+  Wrapper x(12);
+  Wrapper y{13};
+  Wrapper* z = new Wrapper(14);
+  Number numbers[2] = {15, 16};
+  bool same = a == 17;
+  Number either = count > 1 ? a : 18;
+  v.push_back(19);
+  Number b = i64(20);
+  Number c = 21.0;
+  i32 u = take(i64(22));
+  Member m;
+  i32 sum = a.kind + t + h.number.kind + g.number.kind + v[0].kind + w[1].kind + x.kind + y.kind + z->kind + numbers[1].kind +
+            i32(same) + either.kind + b.kind + c.kind + u + defaulted() + make().kind + m.number.kind;
+  delete z;
+  return sum;
+}

@@ -854,6 +854,10 @@
     // elements, else the constructor that takes them as its arguments, two taking them equally well an error, as in
     // parentheses (checkConstruction); a list among the elements is checked against the parameter that takes it.
     void checkListConstruction(const Ty* c, Span<Expr*> elements, int depth, uint32_t token);
+    // The arguments of a construction of class c by chosen, one of its own constructors: each copy-initialises its
+    // parameter (checkCopyAmbiguity), a list among them constructs the parameter's class (checkListConstruction).
+    void checkArgumentCopies(const Ty* c, ClassDecl* def, FunctionDecl* chosen, Span<Expr*> args, const std::vector<const Ty*>& argTypes,
+                             int depth = 0);
     // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
     bool hasConversionOperator(const Ty* k, int level = 0);
     // The arguments' types as an error names them, a list's as its elements' in braces (`{int32, .y = float}`).
@@ -916,6 +920,9 @@
     // codegen's error about something else, or for an aggregate its first member's initialization (`Foo f = 7;` was
     // Foo{7}). source: the value's expression where there is one (the literal 0 is a null pointer for a constructor's).
     void checkExplicitCopy(const Ty* from, const Ty* to, uint32_t token, const Expr* source = nullptr);
+    // A value copy-initialising `to`, of a class it converts to: two of its converting constructors taking the value equally
+    // well are an error ([over.match.copy], [over.best.ics] 10); from a class with a conversion operator not checked.
+    void checkCopyAmbiguity(const Ty* from, const Ty* to, uint32_t token, const Expr* source);
     // A class object copied or moved from a volatile one of its class: an error unless a constructor the class
     // declares takes one (the implicit ones take none, [class.copy.ctor] 7).
     void checkCopiedFromVolatile(const Ty* from, const Ty* to, uint32_t token);
