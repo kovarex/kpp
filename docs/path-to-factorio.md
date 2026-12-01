@@ -2989,6 +2989,17 @@ rules come as the libraries need them; ogg needed three:
   and `interop/gcc_target_attribute_is_a_functions_is_error`. Code generation's errors went from 46 to 36, none new.
   The game's kpp check on Linux has 0 errors; its zstd's 8 bmi2 functions, which it calls where the processor has
   BMI2, are built with it now, as in its C build.
+- GCC's overflow builtins (2026-12-01, 2 of SDL3's 36 code generation errors): SDL_stdinc.h's
+  SDL_size_mul_check_overflow_builtin and SDL_size_add_check_overflow_builtin, inline functions that SDL_calloc's
+  callers reach through SDL_size_mul_check_overflow, call `__builtin_mul_overflow` and `__builtin_add_overflow`, which
+  clang declares itself, generic over their operands' integer types and the one the result goes to: "a call that did
+  not resolve yet". The walker types a call to one of them or to `__builtin_sub_overflow` as bool, and the code
+  generator builds it as clang does: whether the result, as if computed with integers of no bounds, does not fit the
+  integer the third argument points to, where it is stored wrapped (design.md, "GCC's overflow builtins"). Tests:
+  spec `interop/gcc_overflow_builtins` (each prints what the same code built by clang 19 prints, at -O0 and -O2,
+  through a C header's inline functions as SDL3's and in kpp code; the previous kpp: "'__builtin_add_overflow' is not
+  declared") and `interop/gcc_overflow_builtin_of_no_integer_is_error`. Code generation's errors went from 36 to 34,
+  none new.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

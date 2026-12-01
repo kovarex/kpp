@@ -2254,3 +2254,78 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
   }
   unsupported(c, "GCC's atomic builtin " + name);
 }
+
+// GCC's overflow builtins (gcc_atomics.hpp's gccOverflow), as clang builds them: the operands, evaluated in order, each
+// extended to an integer that holds every value of the two operands' types and the result's (signed where one of them
+// is, an unsigned one's width a bit more then: clang's width, here the next of 8 to 128 bits, which holds them too),
+// LLVM's operation with overflow on it, then the result truncated to the integer the third argument points to and
+// stored there (the true result's low bits, wrapped where it did not fit), and whether it did not fit: the operation's
+// overflow, or the truncation's, where extending it back gives another value.
+auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  if (!gccOverflow(name))
+    return std::nullopt;
+  if (c->args.size() != 3)
+    fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: it takes two integers and the result's address");
+  auto plain = [&](Expr* e) { return e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr; };
+  auto integer = [&](const Ty* t) { return t && (t->kind == TyKind::Int || t->kind == TyKind::Char) ? t : nullptr; };
+  auto named = [&](const Ty* t) { return t ? types.toString(t, &symbols) : std::string("?"); };
+  const Ty* left = integer(plain(c->args[0]));
+  const Ty* right = integer(plain(c->args[1]));
+  const Ty* place = plain(c->args[2]);
+  const Ty* result = place && place->kind == TyKind::Pointer && place->inner && !place->inner->isConst
+                       ? integer(types.unqualified(place->inner)) : nullptr;
+  for (size_t i = 0; i < 2; ++i)
+    if (!(i ? right : left))
+      fail(c, name + " of " + named(plain(c->args[i])) + ", which is no integer: its operands are integers");
+  if (!result)
+    fail(c, name + " into " + named(place) + ", which is no pointer to an integer that is not const: its result goes there");
+  bool isSigned = !left->isUnsigned || !right->isUnsigned || !result->isUnsigned;
+  unsigned bits = 0;
+  for (const Ty* t : {left, right, result})
+    bits = std::max(bits, unsigned(t->bits) + (isSigned && t->isUnsigned ? 1u : 0u));
+  std::string op = name.substr(std::string_view("__builtin_").size(), 3);
+  // (a product of more than 64 bits: clang multiplies mixed signs otherwise, as LLVM's i128 one may call compiler-rt's
+  // __muloti4, which GCC's runtime has not)
+  if (bits > (op == "mul" ? 64u : 128u))
+    unsupported(c, name + " of " + named(left) + " and " + named(right) + " into " + named(result) + " (a " + op + " of " +
+                       std::to_string(bits) + " bits)");
+  unsigned width = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : bits <= 64 ? 64 : 128;
+  std::string e = "i" + std::to_string(width);
+  auto operand = [&](size_t i, const Ty* t)
+  {
+    std::string v = convert(rvalue(c->args[i]), t, c).text;
+    if (t->bits == width)
+      return v;
+    std::string x = newTemp();
+    fn += "  " + x + " = " + (t->isUnsigned ? "zext " : "sext ") + llType(t, c) + " " + v + " to " + e + "\n";
+    return x;
+  };
+  std::string a = operand(0, left);
+  std::string b = operand(1, right);
+  std::string at = convert(rvalue(c->args[2]), types.pointer(types.voidType()), c, true).text;
+  std::string intrinsic = "@llvm." + std::string(isSigned ? "s" : "u") + op + ".with.overflow." + e;
+  if (declaredNames.claim(intrinsic))
+    decls += "declare {" + e + ", i1} " + intrinsic + "(" + e + ", " + e + ")\n";
+  std::string pair = newTemp(), value = newTemp(), over = newTemp();
+  fn += "  " + pair + " = call {" + e + ", i1} " + intrinsic + "(" + e + " " + a + ", " + e + " " + b + ")\n";
+  fn += "  " + value + " = extractvalue {" + e + ", i1} " + pair + ", 0\n";
+  fn += "  " + over + " = extractvalue {" + e + ", i1} " + pair + ", 1\n";
+  std::string ty = llType(result, c);
+  if (result->bits < width)
+  {
+    std::string cut = newTemp(), back = newTemp(), lost = newTemp(), either = newTemp();
+    fn += "  " + cut + " = trunc " + e + " " + value + " to " + ty + "\n";
+    fn += "  " + back + " = " + (result->isUnsigned ? "zext " : "sext ") + ty + " " + cut + " to " + e + "\n";
+    fn += "  " + lost + " = icmp ne " + e + " " + value + ", " + back + "\n";
+    fn += "  " + either + " = or i1 " + over + ", " + lost + "\n";
+    value = cut;
+    over = either;
+  }
+  fn += std::string("  store ") + (place->inner->isVolatile ? "volatile " : "") + ty + " " + value + ", ptr " + at + ", align " +
+        std::to_string(sizeOf(result, c)) + "\n";
+  return Value{over, types.boolType(), false};
+}

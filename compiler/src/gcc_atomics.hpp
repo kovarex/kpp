@@ -41,3 +41,12 @@ inline GccAtomic gccAtomic(std::string_view name)
     return GccAtomic::Void;
   return GccAtomic::None;
 }
+
+// GCC's overflow builtins, __builtin_add_overflow, __builtin_sub_overflow and __builtin_mul_overflow, which C code calls
+// to check a size (SDL3's SDL_stdinc.h): generic too, over their two operands' integer types and the one the third
+// argument points to, where the result goes. The walker leaves the names undeclared without an error and types a call
+// as bool, whether the result did not fit; the code generator builds it (Codegen/SseBuiltins.cpp's overflowBuiltin).
+inline bool gccOverflow(std::string_view name)
+{
+  return name == "__builtin_add_overflow" || name == "__builtin_sub_overflow" || name == "__builtin_mul_overflow";
+}

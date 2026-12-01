@@ -6286,6 +6286,21 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   arithmetic on a pointer are "codegen does not support ... yet". Specs interop/gcc_atomic_builtins
   (each prints what clang 19 builds of the same code prints, at -O0 and -O2),
   interop/gcc_atomic_order_refused_is_error and interop/gcc_memory_builtins.
+- **GCC's overflow builtins (2026-12-01, SDL3 on Linux):** SDL_stdinc.h's size checks, which
+  SDL_calloc's callers reach, call `__builtin_mul_overflow` and `__builtin_add_overflow`; with
+  `__builtin_sub_overflow` they are generic too, over their two operands' integer types and the one
+  the third argument points to. Each gives whether the result, as if computed with integers of no
+  bounds, does not fit there, and stores it there wrapped, whatever the types: the values decide.
+  The walker types a call as bool (gcc_atomics.hpp's gccOverflow); the code generator builds it as
+  clang does (overflowBuiltin): the operands, evaluated in order, extended to an integer that holds
+  every value of the three types (clang's width rounded up to 8, 16, 32, 64 or 128 bits, which holds
+  them as well), LLVM's operation with overflow on it, the result truncated to the third argument's
+  integer, and the overflow of either. An operand that is no integer, a result through a pointer to
+  const or to bool, are errors, as clang's; a product of more than 64 bits (`u64` times `i64`) is an
+  error until it is built: clang multiplies mixed signs otherwise, where LLVM's 128-bit operation may
+  call compiler-rt's __muloti4, which GCC's runtime has not. The fixed forms (`__builtin_sadd_overflow`
+  and their kin) stay undeclared. Specs interop/gcc_overflow_builtins (each prints what clang 19
+  builds of the same code prints, at -O0 and -O2) and interop/gcc_overflow_builtin_of_no_integer_is_error.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on

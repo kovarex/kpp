@@ -93,3 +93,8 @@
     // integer or a pointer, as clang emits them. Nothing for other names; an error for another __sync_ or __atomic_ one.
     std::optional<Value> atomicBuiltin(NameExpr* n, CallExpr* c);
 
+    // GCC's overflow builtins (gcc_atomics.hpp's gccOverflow), which no declaration names either: __builtin_add_overflow,
+    // __builtin_sub_overflow and __builtin_mul_overflow of two integers into the one the third argument points to, as
+    // clang emits them. Nothing for other names.
+    std::optional<Value> overflowBuiltin(NameExpr* n, CallExpr* c);
+
