@@ -1526,6 +1526,10 @@ void setConvertLibraries(std::vector<std::pair<std::string, std::filesystem::pat
 // The headers each input has written in place (overrides/in-place-includes.txt, applyConvertInPlaceIncludes, which
 // fills it before the conversion), by the input's pathKeyOf: their file names, imgui_draw.cpp's stb_truetype.h.
 static std::map<std::string, std::set<std::string>> convertInPlaceHeaders;
+// The inputs written in place that no input includes any more, by pathKeyOf: their includers' code only, their own text
+// gone (applyConvertInPlaceIncludes), and left out of the conversion where given alone too, as SDL3's Linux build's list
+// of its files gives yuv_rgb_sse_func.h.
+static std::set<std::string> convertInPlaceOnly;
 
 // The line a converted interface header's file starts with.
 static const char* const scopeInterfaceLine =

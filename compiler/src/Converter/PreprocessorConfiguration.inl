@@ -43,8 +43,10 @@
     // object-like whose body is statements, used as one without a `;` after it (cStatementMacroEnds): SDL_gpu.c's
     // `#define CHECK_COMMAND_BUFFER if (...) { ...; return; }` in `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_stretch.c's
     // BILINEAR___START, whose declarations and statements open a function, SDL_triangle.c's TRIANGLE_BEGIN_LOOP and
-    // TRIANGLE_END_LOOP, whose braces open and close the loops around a block. Each definition of the name is such a body
-    // or nothing.
+    // TRIANGLE_END_LOOP, whose braces open and close the loops around a block; a body that ends in uses of function-like
+    // macros whose bodies are statements too (yuv_rgb_sse_func.h's PACK_PIXEL). Each object-like definition of the name is
+    // such a body or nothing (a function-like one, whose uses a `(` follows, may be beside them: yuv_rgb_std_func.h's
+    // PACK_PIXEL(rgb_ptr)).
     std::set<std::string> statement;
   };
 

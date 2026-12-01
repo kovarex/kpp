@@ -1,0 +1,6 @@
+# The files the case's conversion is given (cppinput.ps1: a C case with a .sources file is given them alone), its headers
+# too, as SDL3's Linux build's list of its files gives yuv_rgb_sse_func.h and SDL_x11sym.h.
+libraries/thing/ops.c
+libraries/thing/ops.h
+libraries/thing/op_func.h
+libraries/thing/syms.h

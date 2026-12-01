@@ -1,0 +1,29 @@
+/* A macro whose body is statements that end in uses of function-like macros whose bodies are statements is used as
+   a statement without a `;` after it too: yuv_rgb_sse_func.h's PACK_PIXEL, declarations and then two uses of
+   PACK_RGB565_32, whose body is a block (its RGB24 variant ends in PACK_RGB24_32, uses of PACK_RGB24_32_STEP1 and
+   _STEP2, whose bodies are assignments), before SAVE_LINE1. The parse read PACK_PIXEL and the name after it as a
+   declaration ("expected ';' after declaration"). A function-like macro of the name, whose uses a `(` follows, may be
+   beside it, as yuv_rgb_std_func.h's PACK_PIXEL(rgb_ptr) is. */
+
+private int packed(void)
+{
+  int total = 0;
+  total = 10;
+  return total;
+}
+
+// macro written out at its uses: PACK
+// macro written out at its uses: SAVE
+
+int main(void)
+{
+  int result = 0, saved = 0;
+  for (int i = 0; i < 2; ++i)
+  {
+    int sum = 0; { sum += 3; } { sum += 3; } sum += 1; sum += 1; sum += 1; sum += 1;
+    result = sum; saved = 1;
+    if (result != 10 || !saved)
+      return 1;
+  }
+  return packed() == 10 ? 0 : 1;
+}

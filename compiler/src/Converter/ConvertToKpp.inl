@@ -375,13 +375,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // compiles them, so they are left out. Dead code that kpp, compiling every file, would compile:
   // ShaderProgram.hpp (the OpenGL renderer's) names the namespace VertexLayout as a type,
   // ItemStackChangeWatcher.hpp assigns an ItemWithQualityID to an ItemID. The includes are read
-  // from the text, those in dropped #if branches too, so no header that may be included goes.
+  // from the text, those in dropped #if branches too, so no header that may be included goes. A header written in place
+  // that no input includes any more is not reached where given alone either (convertInPlaceOnly).
   std::vector<bool> reached(inputs.size(), false);
   {
     std::vector<size_t> work;
     auto reach = [&](size_t k)
     {
-      if (!reached[k])
+      if (!reached[k] && !convertInPlaceOnly.count(pathKeyOf(inputs[k].path)))
       {
         reached[k] = true;
         work.push_back(k);

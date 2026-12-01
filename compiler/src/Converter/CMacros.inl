@@ -230,13 +230,88 @@ namespace
             return true;
         return false;
       };
+      // A use of a function-like macro whose body is statements is a statement in another macro's body, a block to
+      // isStatements: yuv_rgb_sse_func.h's PACK_PIXEL, declarations and then two uses of PACK_RGB565_32, whose body is a
+      // block (its RGB24 variant ends in PACK_RGB24_32, five uses of PACK_RGB24_32_STEP1 and _STEP2, whose bodies are
+      // assignments), used as SAVE_LINE1 after it is. Each definition of such a name is statements or nothing; they are
+      // found until no more are, as a macro's body may use one that is found after it.
+      std::set<std::string> functionStatements;
+      auto literalEnd = [](const std::string& body, size_t k) // (k at a quote)
+      {
+        for (char quote = body[k++]; k < body.size() && body[k] != quote; ++k)
+          k += body[k] == '\\';
+        return std::min(k + 1, body.size());
+      };
+      auto withBlocks = [&](const std::string& body)
+      {
+        std::string blocks;
+        for (size_t k = 0; k < body.size();)
+        {
+          if (body[k] == '"' || (body[k] == '\'' && !isDigitSeparator(body, k)))
+          {
+            size_t end = literalEnd(body, k);
+            blocks.append(body, k, end - k);
+            k = end;
+            continue;
+          }
+          if (!isIdentChar(body[k]))
+          {
+            blocks += body[k++];
+            continue;
+          }
+          size_t end = k;
+          while (end < body.size() && isIdentChar(body[end]))
+            ++end;
+          size_t open = body.find_first_not_of(" \t", end), close = std::string::npos;
+          bool use = functionStatements.count(body.substr(k, end - k)) && open != std::string::npos && body[open] == '(';
+          for (size_t at = open, depth = 0; use && at < body.size() && close == std::string::npos; ++at)
+            if (body[at] == '"' || (body[at] == '\'' && !isDigitSeparator(body, at)))
+              at = literalEnd(body, at) - 1;
+            else if (body[at] == '(')
+              ++depth;
+            else if (body[at] == ')' && --depth == 0)
+              close = at;
+          if (close == std::string::npos)
+          {
+            blocks.append(body, k, end - k);
+            k = end;
+            continue;
+          }
+          blocks += "{}";
+          k = close + 1;
+        }
+        return blocks;
+      };
+      for (bool more = true; more;)
+      {
+        more = false;
+        for (const auto& [name, defined] : bodies)
+        {
+          bool statements = false, others = false;
+          for (const std::string& d : defined)
+          {
+            std::string body = d[0] == '(' ? d.substr(d.find(") ") + 2) : std::string();
+            if (d[0] != '(')
+              others = true;
+            else if (isStatements(withBlocks(body)))
+              statements = true;
+            else if (body.find_first_not_of(" \t") != std::string::npos)
+              others = true;
+          }
+          if (statements && !others && functionStatements.insert(name).second)
+            more = true;
+        }
+      }
+      // (A function-like definition of the name is not one of its object-like uses, which cStatementMacroEnds reads: a use
+      // of it is followed by a `(`, which takes no `;` before it. yuv_rgb_std_func.h's PACK_PIXEL(rgb_ptr) is beside
+      // yuv_rgb_sse_func.h's PACK_PIXEL.)
       for (const auto& [name, defined] : bodies)
       {
         bool statements = false, others = false;
         for (const std::string& d : defined)
           if (d[0] != ' ')
-            others = true;
-          else if (isStatements(d.substr(1)))
+            continue;
+          else if (isStatements(withBlocks(d.substr(1))))
             statements = true;
           else if (d.find_first_not_of(" \t") != std::string::npos)
             others = true;

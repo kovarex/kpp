@@ -133,25 +133,29 @@ std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, c
 }
 
 // The list's headers written in place (overrides/in-place-includes.txt): each line `FILE: HEADER`, both as
-// Factorio's repository names them, says that FILE includes HEADER as its own code, which the header's text
-// makes with FILE's macros where FILE includes it: the line of FILE that includes HEADER's file name becomes
-// HEADER's text, between two comment lines that name it, as the preprocessor reads it, before the
-// configuration and the front end read FILE (after its source edits). No file includes HEADER then, so it
-// is converted only as each includer's code, and on its own not at all (a header no file includes is left
-// out). imgui's stb headers: stb_textedit.h, which imgui_internal.h includes in its namespace ImGuiStb (its
-// declarations, with `#define STB_TEXTEDIT_STRING ImGuiTextEditState`) and imgui.cpp again with its
-// implementation and the functions and macros that implementation calls; stb_truetype.h, which imgui_draw.cpp
-// includes with its implementation, static to that file (STBTT_STATIC), allocating through imgui
-// (`#define STBTT_malloc(x,u) ((void)(u), ImGui::MemAlloc(x))`). FILE is the input whose path ends with it
-// (an entry whose FILE is no input of this conversion is skipped, as a source edit's is); HEADER is the
-// input whose path ends with it, its text after its own source edits, else the file at that path below the
-// conversion's base (--convert-base): fontstash's stb_truetype.h, beside no imgui file. (A header that has
-// headers of its own written in place has them in its text where its entries come before those that take it
-// in.) A HEADER found nowhere, a FILE with no line that includes it or with two, is an error.
+// Factorio's repository names them, says that FILE includes HEADER as its own code, which the header's text makes
+// with FILE's macros where FILE includes it: each line of FILE that includes HEADER's file name, outside block
+// comments, becomes HEADER's text, between two comment lines that name it, as the preprocessor reads it, before
+// the configuration and the front end read FILE (after its source edits). No file includes HEADER then, so it is
+// converted only as each includer's code, and on its own not at all (a header no file includes is left out, and
+// so is such a header given alone: convertInPlaceOnly). imgui's stb headers: stb_textedit.h, which
+// imgui_internal.h includes in its namespace ImGuiStb (its declarations, with `#define STB_TEXTEDIT_STRING
+// ImGuiTextEditState`) and imgui.cpp again with its implementation and the functions and macros that
+// implementation calls; stb_truetype.h, which imgui_draw.cpp includes with its implementation, static to that
+// file (STBTT_STATIC), allocating through imgui (`#define STBTT_malloc(x,u) ((void)(u), ImGui::MemAlloc(x))`). A
+// template's header, which its includer includes again with other macros each time, is its text each time, as C
+// reads it: SDL3's yuv_rgb_std.c defines RGB_FORMAT and STD_FUNCTION_NAME and includes yuv_rgb_std_func.h, 19
+// times, and SDL_x11dyn.c and SDL_x11dyn.h define SDL_X11_SYM and include the X macros' SDL_x11sym.h. FILE is the
+// input whose path ends with it (an entry whose FILE is no input of this conversion is skipped, as a source
+// edit's is); HEADER is the input whose path ends with it, its text after its own source edits, else the file at
+// that path below the conversion's base (--convert-base): fontstash's stb_truetype.h, beside no imgui file. (A
+// header that has headers of its own written in place has them in its text where its entries come before those
+// that take it in.) A HEADER found nowhere, or a FILE with no line that includes it, is an error.
 std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
                                         const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
 {
   convertInPlaceHeaders.clear();
+  convertInPlaceOnly.clear();
   std::string list;
   std::filesystem::path listPath = overridesDir / "in-place-includes.txt";
   std::error_code ec;
@@ -177,6 +181,39 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
         return k;
     return SIZE_MAX;
   };
+  // The lines of a text that include a file name (`#include "stb_textedit.h"`, `#  include <stb_truetype.h>`), by
+  // where each starts and ends; not one in a block comment, which C does not read (yuv_rgb_sse.c's functions that SDL
+  // does not build, `/* SDL doesn't use these atm ...`, 18 of its includes of yuv_rgb_sse_func.h).
+  auto includeLines = [](const std::string& text, const std::string& name)
+  {
+    std::vector<std::pair<size_t, size_t>> includes;
+    bool inComment = false; // (whether a block comment is open where the line starts, as preprocessText reads it)
+    for (size_t lineStart = 0; lineStart < text.size();)
+    {
+      size_t lineEnd = logicalLineEnd(text, lineStart, inComment);
+      bool commentAtStart = inComment;
+      inComment = blockCommentOpenAfter(std::string_view(text).substr(lineStart, lineEnd - lineStart), inComment);
+      size_t k = text.find_first_not_of(" \t", lineStart);
+      if (!commentAtStart && k < lineEnd && text[k] == '#')
+      {
+        k = text.find_first_not_of(" \t", k + 1);
+        if (k != std::string::npos && text.compare(k, 7, "include") == 0)
+        {
+          size_t open = text.find_first_not_of(" \t", k + 7);
+          if (open < lineEnd && (text[open] == '"' || text[open] == '<'))
+          {
+            size_t close = text.find(text[open] == '<' ? '>' : '"', open + 1);
+            std::string included = text.substr(open + 1, close - open - 1);
+            if (close < lineEnd && std::filesystem::path(included).filename().generic_string() == name)
+              includes.push_back({lineStart, lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd});
+          }
+        }
+      }
+      lineStart = lineEnd + 1;
+    }
+    return includes;
+  };
+  std::set<size_t> placedInputs; // (the headers written in place that are inputs)
   int lineNumber = 0;
   for (size_t at = 0; at < list.size();)
   {
@@ -202,42 +239,21 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
       continue;
     std::string header;
     if (size_t input = inputEndingWith(headerPath); input != SIZE_MAX)
+    {
       header = *texts[input];
+      placedInputs.insert(input);
+    }
     else if (convertBase.empty() || !readFile(convertBase / headerPath, header))
     {
       error(lineNumber, headerPath + " is no input of this conversion and no file below its base (--convert-base)");
       continue;
     }
     std::string& text = *texts[includer];
-    // The lines of the file that include the header's file name (`#include "stb_textedit.h"`, `#  include
-    // <stb_truetype.h>`), by where each starts and ends.
     std::string name = std::filesystem::path(headerPath).filename().generic_string();
-    std::vector<std::pair<size_t, size_t>> includes;
-    for (size_t lineStart = 0; lineStart < text.size();)
+    std::vector<std::pair<size_t, size_t>> includes = includeLines(text, name);
+    if (includes.empty())
     {
-      size_t lineEnd = text.find('\n', lineStart);
-      if (lineEnd == std::string::npos)
-        lineEnd = text.size();
-      size_t k = text.find_first_not_of(" \t", lineStart);
-      if (k < lineEnd && text[k] == '#')
-      {
-        k = text.find_first_not_of(" \t", k + 1);
-        if (k != std::string::npos && text.compare(k, 7, "include") == 0)
-        {
-          size_t open = text.find_first_not_of(" \t", k + 7);
-          if (open < lineEnd && (text[open] == '"' || text[open] == '<'))
-          {
-            size_t close = text.find(text[open] == '<' ? '>' : '"', open + 1);
-            if (close < lineEnd && std::filesystem::path(text.substr(open + 1, close - open - 1)).filename().generic_string() == name)
-              includes.push_back({lineStart, lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd});
-          }
-        }
-      }
-      lineStart = lineEnd + 1;
-    }
-    if (includes.size() != 1)
-    {
-      error(lineNumber, file + (includes.empty() ? " has no line that includes " : " has more than one line that includes ") + name);
+      error(lineNumber, file + " has no line that includes " + name);
       continue;
     }
     // In the includer's line endings, ending with one.
@@ -253,9 +269,26 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
     if (!body.empty() && body.back() != '\n')
       body += crlf ? "\r\n" : "\n";
     std::string lineEnd = crlf ? "\r\n" : "\n";
-    text.replace(includes[0].first, includes[0].second - includes[0].first,
-                 "// " + name + ", written here as the preprocessor reads it (in-place-includes.txt)" + lineEnd + body + "// (the end of " + name + ")");
+    std::string placed = "// " + name + ", written here as the preprocessor reads it (in-place-includes.txt)" + lineEnd + body +
+                         "// (the end of " + name + ")";
+    for (size_t k = includes.size(); k-- > 0;) // (from the last, so that the lines before keep their places)
+      text.replace(includes[k].first, includes[k].second - includes[k].first, placed);
     convertInPlaceHeaders[pathKeyOf(paths[includer])].insert(name);
+  }
+  // A header written in place that no input includes now is its includers' code only: alone, it has none of the macros
+  // they give it (yuv_rgb_sse_func.h, without RGB_FORMAT, reaches its `#error PACK_PIXEL unimplemented`, and its function
+  // is named SSE_FUNCTION_NAME). Its text goes, so that nothing parses it alone, and the conversion leaves it out, where
+  // it is given alone too (convertInPlaceOnly).
+  for (size_t input : placedInputs)
+  {
+    std::string name = paths[input].filename().generic_string();
+    bool included = false;
+    for (size_t k = 0; k < texts.size() && !included; ++k)
+      included = k != input && !includeLines(*texts[k], name).empty();
+    if (included)
+      continue;
+    texts[input]->clear();
+    convertInPlaceOnly.insert(pathKeyOf(paths[input]));
   }
   return errors;
 }
