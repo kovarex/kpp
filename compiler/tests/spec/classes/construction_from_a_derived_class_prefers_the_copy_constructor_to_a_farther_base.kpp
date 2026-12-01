@@ -1,0 +1,165 @@
+// spec: a construction of a class from an object of a class derived from it, where a constructor of the class takes a base of the class (`View(const Field&)`, Field a base of View, given an Owned derived from View), is the implicit copy constructor's: both take the object by a derived-to-base conversion, and the one to the nearer base, the class itself, is the better ([over.ics.rank] 4.4.2, 4.4.4); in a direct initialization, by braces, by new, as a temporary, by value, from two levels down, in a member's and a base's initializer, in a copy-initialization and an argument by value beside an implicit constructor, at run time and at compile time, and through a private constructor of a protected base, which std::isConstructible and another class's code may then use; a constructor that takes a class between the two is chosen (`Narrow(const Mid&)` given a Low derived from Mid); clang and g++ print the same
+// found converting Unreal Engine's Core: FCbWriter::AddObject's `FCbObjectView(Value)` of an FCbObject, a TCbBuffer<FCbObjectView>, was "FCbObjectView::FCbObjectView is private" (its FCbObjectView(const FCbFieldView&), FCbFieldView a protected base); with a public constructor kpp ran it, silently (`View copied(owned)` 99 where C++ prints 2)
+struct Field
+{
+  i32 a = 1;
+};
+
+class View : public Field
+{
+public:
+  View() = default;
+  View(const Field& field) : Field(field) { this.tag = 99; }
+
+  i32 tag = 2;
+};
+
+class Owned : public View
+{
+};
+
+class Deep : public Owned
+{
+};
+
+class ByValue : public Field
+{
+public:
+  ByValue() = default;
+  ByValue(Field field, i32 extra = 0) : Field(field) { this.tag = 90 + extra; }
+
+  i32 tag = 3;
+};
+
+class OwnedByValue : public ByValue
+{
+};
+
+class Close : public Field
+{
+public:
+  Close() = default;
+  Close(const Field& field) : Field(field) { this.tag = 98; }
+
+  i32 tag = 4;
+};
+
+class Closer : public Close
+{
+public:
+  Closer() = default;
+  Closer(const Close& close) : Close(close) { this.second = 97; }
+
+  i32 second = 5;
+};
+
+class Closest : public Closer
+{
+};
+
+class Narrow
+{
+public:
+  Narrow() = default;
+  Narrow(const Mid& mid) { this.tag = mid.tag + 60; }
+
+  i32 tag = 6;
+};
+
+class Mid : public Narrow
+{
+};
+
+class Low : public Mid
+{
+};
+
+class Wide : public Field
+{
+public:
+  Wide() = default;
+  implicit Wide(const Field& field) : Field(field) { this.tag = 96; }
+
+  i32 tag = 7;
+};
+
+class OwnedWide : public Wide
+{
+};
+
+class Holder
+{
+public:
+  Holder(const Owned& owned) : held(owned) {}
+
+  View held;
+};
+
+class DerivedView : public View
+{
+public:
+  DerivedView(const Deep& deep) : View(deep) {}
+};
+
+class FieldBase
+{
+public:
+  i32 bits = 8;
+};
+
+class ObjectView : protected FieldBase
+{
+public:
+  ObjectView() = default;
+  i32 tag = 1;
+
+private:
+  ObjectView(const FieldBase& field) : FieldBase(field) { this.tag = 95; }
+};
+
+class OwnedObject : public ObjectView
+{
+};
+
+class Writer
+{
+public:
+  i32 add(const OwnedObject& object) const { return ObjectView(object).tag; }
+};
+
+i32 takeWide(Wide wide) { return wide.tag; }
+
+i32 copies()
+{
+  Owned owned;
+  View copied(owned);
+  View listed{owned};
+  Deep deep;
+  View fromDeep(deep);
+  Closest closest;
+  Closer closer(closest);
+  OwnedWide ownedWide;
+  Wide wide = ownedWide;
+  return copied.tag * 10000 + listed.tag * 1000 + fromDeep.tag * 100 + closer.second * 10 + wide.tag;
+}
+
+constexpr i32 COPIES = copies();
+
+int main()
+{
+  Owned owned;
+  View* made = new View(owned);
+  OwnedByValue ownedByValue;
+  ByValue byValue(ownedByValue);
+  Low low;
+  Narrow narrowed(low);
+  Holder holder(owned);
+  Deep deep;
+  DerivedView derived(deep);
+  OwnedWide ownedWide;
+  OwnedObject object;
+  std::println(copies(), " ", COPIES, " ", made->tag, " ", View(owned).tag, " ", byValue.tag, " ", narrowed.tag, " ", holder.held.tag, " ",
+               derived.tag, " ", takeWide(ownedWide), " ", Writer().add(object), " ", std::isConstructible<ObjectView, const OwnedObject&>);
+  delete made;
+  return 0;
+}

@@ -296,29 +296,52 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     ambiguous = false;
   }
   // A value of a class derived from it, the class declaring no copy or move constructor: the implicit one takes the value
-  // by a derived-to-base conversion, a standard conversion, better than the user-defined conversion a declared constructor
-  // takes it by ([over.ics.rank] 2.1), so null, the copy or move, which constructInto makes of the value's base part. Until
-  // 2026-11-29 the declared one: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit
-  // Value(const FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
-  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). The class's own type is constructInto's
-  // copy already.
+  // by a derived-to-base conversion to the class itself ([over.ics.ref] 1), a standard conversion. A declared constructor
+  // that takes it by a user-defined conversion takes it worse ([over.ics.rank] 2.1), and so does one that takes it as a
+  // base of the class, the class being the nearer base of the value's (4.4.2, 4.4.4): null then, the copy or move, which
+  // constructInto makes of the value's base part. One that takes it as another base of the value, neither a base of the
+  // class nor derived from it, takes it as well: ambiguous, as C++ has it. Until 2026-11-29 the declared one in the
+  // first case: `FieldView copied(publicView)` ran FieldView(const Value&) through Value's `implicit Value(const
+  // FieldView&)`, at run time and compile time (107 where C++ prints 7, a silent wrong answer; Unreal's
+  // FCbFieldView(const FCbValue&) and FCbValue's FCbValue(const FCbFieldView&)). Until 2026-12-01 in the others:
+  // `View copied(owned)`, an Owned derived from View, ran View(const Field&) (99 where C++ prints 2, silently; Unreal's
+  // private FCbObjectView(const FCbFieldView&) for FCbWriter::AddObject's `FCbObjectView(Value)` of an FCbObject), and
+  // with D deriving from P and Other `P p(d)` ran P(const Other&). The class's own type is constructInto's copy already.
   if ((chosen || ambiguous) && argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
         a != p && a->kind == TyKind::Class && !types.isDependent(a) && isBaseClass(p, a))
     {
       SpecialMembers declared = specialMembersOf(def, p);
-      auto byUserConversion = [&](FunctionDecl* f)
+      // How f takes the value beside the implicit copy or move: 1 worse, 0 as well, -1 better or not known here.
+      auto besideImplicit = [&](FunctionDecl* f)
       {
         if (!f->templateParams.empty() || f->params.empty())
-          return false;
+          return -1;
         const Ty* param = declaredTypeOf(f->params[0], all.empty() ? nullptr : &all, 0);
-        return param && param->isKnown() && !types.isDependent(param) && conversionRank(argTypes[0], param) >= 4;
+        if (!param || !param->isKnown() || types.isDependent(param))
+          return -1;
+        int rank = conversionRank(argTypes[0], param);
+        if (rank >= NotViable)
+          return -1;
+        if (rank >= 4)
+          return 1; // a user-defined conversion
+        const Ty* to = types.unqualified(types.stripRef(param));
+        if (rank != 3 || to == p || to->kind != TyKind::Class || types.isDependent(to) || !isBaseClass(to, a))
+          return -1;
+        if (isBaseClass(to, p))
+          return 1; // a base of the class, farther from the value's class
+        return isBaseClass(p, to) ? -1 : 0; // between the two classes, nearer; or no relative of the class
       };
-      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor &&
-          (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), byUserConversion) : byUserConversion(chosen)))
+      if (!declared.copyCtor && !declared.copyCtorNonConst && !declared.moveCtor)
       {
-        chosen = nullptr;
-        ambiguous = false;
+        if (ambiguous ? !tied.empty() && std::all_of(tied.begin(), tied.end(), [&](FunctionDecl* f) { return besideImplicit(f) == 1; })
+                      : besideImplicit(chosen) == 1)
+        {
+          chosen = nullptr;
+          ambiguous = false;
+        }
+        else if (!ambiguous && besideImplicit(chosen) == 0)
+          ambiguous = true;
       }
     }
   if (ambiguousOut)

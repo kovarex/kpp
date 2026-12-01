@@ -6347,10 +6347,28 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
   if (argTypes.size() == 1)
   {
     // A copy or move from the class or a class derived from it: its implicit copy or move
-    // constructor takes it where it declares none.
+    // constructor takes it where it declares none, unless a declared one takes a derived class's
+    // value as well (chooseConstructor's ambiguity: as another base of it, `P p(d)` with D deriving
+    // from P and Other beside P(const Other&); until 2026-12-01 P(const Other&), silently).
     const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
-    if (a == c || (a->kind == TyKind::Class && impl.isBaseClass(c, a)))
+    if (a == c)
       return;
+    if (a->kind == TyKind::Class && impl.isBaseClass(c, a))
+    {
+      bool ambiguous = false;
+      impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+      if (!ambiguous)
+        return;
+      SpecialMembers declared = impl.specialMembersOf(def, c);
+      std::string name = types.toString(c, &symbols);
+      reportCheck(token, "the construction of " + name + " from (" + types.toString(argTypes[0], &symbols) +
+                             ") is ambiguous: more than one constructor takes it as well" +
+                             (declared.copyCtor || declared.copyCtorNonConst || declared.moveCtor
+                                ? ""
+                                : " (" + name + "'s implicit copy or move constructor, which takes the " + types.toString(a, &symbols) +
+                                    " as its base " + name + ", and one that takes it as another base, [over.ics.rank] 4.4)"));
+      return;
+    }
     // From a class with a conversion operator, own or a base's (an explicit one too, in a direct
     // initialization): it may make the T that the copy or move constructor takes (`SignalID(connector)`
     // through SignalIDConnector's `operator const SignalID&()`). Not checked here yet: left to codegen.

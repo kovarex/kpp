@@ -1,0 +1,56 @@
+// spec: a construction of a class from an object of a class derived from it and from another class (`P p(d)`, D deriving from P and Other), where a constructor of the class takes that other base (`P(const Other&)`), is ambiguous, an error, as in C++: the implicit copy constructor takes the object as a P, the other as an Other, neither class derived from the other, and neither derived-to-base conversion is the better ([over.ics.rank] 4.4); in a direct initialization, by new, as a temporary and in a member's and a base's initializer
+// found with Unreal Engine's Core's FCbObjectView case: kpp ran P(const Other&) for each, silently, where clang and g++ report the call ambiguous
+// error: construction_from_a_derived_class_tied_with_the_implicit_copy_is_error.kpp:34: error: the construction of P from (const D&) is ambiguous: more than one constructor takes it as well (P's implicit copy or move constructor, which takes the D as its base P, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: construction_from_a_derived_class_tied_with_the_implicit_copy_is_error.kpp:42: error: the construction of P from (const D&) is ambiguous: more than one constructor takes it as well (P's implicit copy or move constructor, which takes the D as its base P, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: construction_from_a_derived_class_tied_with_the_implicit_copy_is_error.kpp:48: error: the construction of P from (D&) is ambiguous: more than one constructor takes it as well (P's implicit copy or move constructor, which takes the D as its base P, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: construction_from_a_derived_class_tied_with_the_implicit_copy_is_error.kpp:49: error: the construction of P from (D&) is ambiguous: more than one constructor takes it as well (P's implicit copy or move constructor, which takes the D as its base P, and one that takes it as another base, [over.ics.rank] 4.4)
+// error: construction_from_a_derived_class_tied_with_the_implicit_copy_is_error.kpp:50: error: the construction of P from (D&) is ambiguous: more than one constructor takes it as well (P's implicit copy or move constructor, which takes the D as its base P, and one that takes it as another base, [over.ics.rank] 4.4)
+struct Field
+{
+  i32 a = 1;
+};
+
+struct Other
+{
+  i32 o = 2;
+};
+
+class P : public Field
+{
+public:
+  P() = default;
+  P(const Other& other) { this.tag = other.o + 7; }
+
+  i32 tag = 1;
+};
+
+class D : public P, public Other
+{
+};
+
+class Holder
+{
+public:
+  Holder(const D& d) : held(d) {}
+
+  P held;
+};
+
+class Derived : public P
+{
+public:
+  Derived(const D& d) : P(d) {}
+};
+
+int main()
+{
+  D d;
+  P p(d);
+  P* made = new P(d);
+  i32 temporary = P(d).tag;
+  Holder holder(d);
+  Derived derived(d);
+  std::println(p.tag, made->tag, temporary, holder.held.tag, derived.tag);
+  delete made;
+  return 0;
+}
