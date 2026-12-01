@@ -1,0 +1,78 @@
+// spec: in a program with allocation functions of its own, new of a closure (`new F(make)` of a lambda's type F, as std::Function keeps a callable it is given) takes its block from the program's operator new, and delete destroys the captures and gives the block back through the program's operator delete, a closure whose captures have destructors too; one aligned to more than 16 bytes through the library's aligned forms, at an address of its alignment, and a closure whose copy throws (a capture's copy constructor) gives its block back to the program's operator delete ([expr.new] 19 and 26, [expr.delete] 10); clang and g++ print the same
+// found reading code generation for Unreal Engine's Core (2026-12-01): a closure whose captures have destructors was given back by free, whatever the program's operator new had given it, silently (here the program's operator delete never ran: `1 0` for `1 1`), and one whose copy threw was not given back
+i32 news = 0;
+i32 deletes = 0;
+
+void* operator new(usize size)
+{
+  ++news;
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p)
+{
+  ++deletes;
+  std::free(p);
+}
+
+struct Noisy
+{
+  i32 v = 0;
+
+  Noisy(i32 v) : v(v) {}
+  Noisy(const Noisy& other) : v(other.v) {}
+  ~Noisy() { std::println("~Noisy ", this.v); }
+};
+
+struct alignas(64) Wide
+{
+  i32 w = 6;
+};
+
+i32 copies = 0;
+
+struct Picky
+{
+  i32 v = 0;
+
+  Picky(i32 v) : v(v) {}
+
+  Picky(const Picky& other) : v(other.v)
+  {
+    if (++copies == 2)
+      throw 5;
+  }
+};
+
+i32 main()
+{
+  Noisy noisy(3);
+  auto byValue = [noisy]() { return noisy.v * 10; };
+  using ByValue = decltype(byValue);
+  ByValue* heap = new ByValue(byValue);
+  std::println((*heap)());
+  delete heap;
+  std::println(news, " ", deletes);
+  Wide wide;
+  auto aligned = [wide, noisy]() { return wide.w + noisy.v; };
+  using Aligned = decltype(aligned);
+  Aligned* far = new Aligned(aligned);
+  std::println((*far)(), " ", u64(far) % 64, " ", alignof(Aligned));
+  delete far;
+  std::println(news, " ", deletes);
+  Picky picky(4);
+  auto copied = [picky]() { return picky.v; };
+  using Copied = decltype(copied);
+  try
+  {
+    Copied* thrown = new Copied(copied);
+    std::println((*thrown)());
+    delete thrown;
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  std::println(news, " ", deletes);
+  return 0;
+}

@@ -1439,12 +1439,14 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // (a kpp enum's constructor makes its value as a class's makes an object: kovarex, 2026-11-11)
       Span<Expr*> enumValues = n->args.size() == 1 && n->args[0]->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(n->args[0])->args : n->args;
       bool enumConstructor = !isClass(t) && enumConstructs(t, enumValues);
-      if ((isClass(t) || enumConstructor) && (n->placement.empty() || n->deallocator))
+      bool closureCopy = isLambda(t) && n->args.size() == 1; // `new F(callable)` with F a lambda type: the closure, copied
+      if ((isClass(t) || enumConstructor || closureCopy) && (n->placement.empty() || n->deallocator))
       {
         // A constructor that throws gives the memory back, as C++'s new does: freed while the
         // constructor runs if an exception leaves it, and only then; by the class's operator
         // delete when the type checker found one for its operator new ([expr.new] 26), and by
-        // none for a placement form without one.
+        // none for a placement form without one. (A closure's copy too: until 2026-12-01 a capture's
+        // copy constructor that threw left the block behind.)
         Object allocation{r, t};
         allocation.unwindOnly = true;
         allocation.freeMemory = true;
@@ -1468,6 +1470,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         size_t at = statementTemps.size() - 1;
         if (enumConstructor)
           constructEnum(r, t, enumValues, e);
+        else if (closureCopy)
+          initializeFrom(r, t, n->args[0], e);
         else
           constructInto(r, t, n->args, e);
         statementTemps.erase(statementTemps.begin() + at);
@@ -1476,8 +1480,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         constructInto(r, t, n->args, e);
       else if (enumConstructor)
         constructEnum(r, t, enumValues, e); // `new (p) Dir(args...)`
-      else if (isLambda(t) && n->args.size() == 1)
-        initializeFrom(r, t, n->args[0], e); // `new F(callable)` with F a lambda type: the closure, copied
+      else if (closureCopy)
+        initializeFrom(r, t, n->args[0], e); // `new (p) F(callable)`
       else if (n->args.size() == 1 && isPackExpansion(n->args[0]))
       {
         // `new (p) T(forward<Args>(args)...)` with a scalar T: the pack's one element.
@@ -1590,7 +1594,10 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         blockTerminated = true;
         startBlock(objectL);
         destroy(p.text, p.ty->inner, e);
-        emitCall("", heapOverAligned(p.ty->inner, e) ? alignedFreeCall(p.text) : "void @free(ptr " + p.text + ")", false);
+        // (as new took the block: in a program with allocation functions of its own the global operator delete's, with
+        // the closure's size and its alignment when it is over-aligned; until 2026-12-01 free's, whatever the program's
+        // operator new had given, silently)
+        emitCall("", globalFreeCall(p.text, std::to_string(sizeOf(p.ty->inner, e)), false, e, heapOverAligned(p.ty->inner, e) ? alignOf(p.ty->inner, e) : 0), false);
         emitBranch(endL);
         startBlock(endL);
         return {"", types.voidType()};
