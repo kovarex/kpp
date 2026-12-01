@@ -2005,9 +2005,13 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
 
 auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl*
 {
+  // (one without an initializer only at namespace scope, a class object default-initialized there, variableTemplateValue's;
+  // a class's static member is defined with its value outside the class)
   auto isPrimary = [](Decl* d) {
-    return d && d->kind == NodeKind::VariableDecl && !d->templateParams.empty() && static_cast<VariableDecl*>(d)->init &&
-           !static_cast<VariableDecl*>(d)->name.empty() && !static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs;
+    auto* v = d && d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+    return v && !v->templateParams.empty() &&
+           (v->init || (v->type && !(v->parent && v->parent->kind == NodeKind::ClassDecl) && !(v->flags & (DF_Extern | DF_ExternC)))) &&
+           !v->name.empty() && !v->name.last().hasTemplateArgs;
   };
   if (isPrimary(l.decl))
     return static_cast<VariableDecl*>(l.decl);
@@ -2093,7 +2097,9 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
 {
   Subst sourceSubst;
   VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst);
-  if (!source || !source->init)
+  // (one without an initializer: a class object default-initialized at namespace scope, below)
+  if (!source || (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) ||
+                                    (source->flags & (DF_Extern | DF_ExternC)))))
     return std::nullopt;
   // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
   // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
@@ -2163,7 +2169,21 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
                    source->file ? source->file->text : std::string_view()};
   vctx.variableTemplate = source;
   const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
-  std::optional<ConstValue> value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  // A class object's: as a variable's initializer makes it, its braces given to the class (`template<i32 N> constexpr
+  // Point diagonal{N, N * 2};`), and without an initializer zero- and default-initialized as a const object of static
+  // storage is (Unreal's `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`). Until
+  // 2026-12-01 neither was a constant: `diagonal<4>.x` in a static assertion was "a condition the compiler cannot evaluate
+  // yet", and code generation refused the object.
+  const Ty* object = declared && !declared->isReference() ? types.unqualified(declared) : nullptr;
+  if (object && object->kind != TyKind::Class)
+    object = nullptr;
+  std::optional<ConstValue> value;
+  if (object && !source->init)
+    value = types.isDependent(object) ? std::nullopt : constEmpty(object, true, 1);
+  else if (object && source->init->kind == NodeKind::BraceInitExpr)
+    value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
+  else if (source->init)
+    value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
   {
     std::lock_guard lock(variableTemplateValuesMutex);

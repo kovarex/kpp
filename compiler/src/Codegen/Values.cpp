@@ -1021,6 +1021,22 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     }
     return name;
   }
+  // A class object (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's `template <uint32 Index> inline
+  // constexpr TGetElementByIndex<Index> GetElementByIndex;`): one constant object for each arguments, its value the
+  // evaluator's, whichever module names it first. Until 2026-12-01 "a variable template whose value is not a constant".
+  if (const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty))); t && isClass(t))
+  {
+    std::optional<ConstValue> c = foldConst(n);
+    std::optional<std::string> text = c && c->isObject() ? constantText(*c, t, at) : std::nullopt;
+    if (!text)
+      unsupported(at, "a variable template whose value is not a constant (" + qualifiedName(v) + ", an object of " + types.toString(t, &symbols) + ")");
+    if (declaredNames.claim(name))
+    {
+      decls += "$" + name.substr(1) + " = comdat any\n";
+      decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
+    }
+    return name;
+  }
   Value value = rvalue(n);
   if (declaredNames.claim(name))
   {

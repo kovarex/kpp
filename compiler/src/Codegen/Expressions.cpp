@@ -648,6 +648,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         {
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
+          // (a class object: its constant object, whose address is its value as a class object's is)
+          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && isClass(object))
+            return {variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object};
           if (getenv("KPP_DEBUG_VT"))
             fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",
                     typingContext() ? nodeKindName(typingContext()->kind) : "null", currentArgs ? int(currentArgs->pairs.size()) : -1,

@@ -1,0 +1,57 @@
+// spec: a variable template of a class type is one constant object for each arguments, its value its initializer's under them: braces given to the class (`template<i32 N> constexpr Point diagonal{N, N * 2};`), a value copied (`constexpr T unit = T{1, 1};`), and without an initializer the class's default-initialization, of a class template's instance too (`template<u32 Index> inline constexpr GetElement<Index> getElement;`, an empty functor, and an alignas(64) holder of a value); it is read in static assertions, called, passed by value and by reference, and its address is the same object's wherever it is named, of its class's alignment; clang and g++ print the same
+// found converting Unreal Engine's Core (2026-12-01): ZipTests' `Algo::SortBy(UE::Zip(Arr1Copy, Arr2Copy), GetElementByIndex<1>)` of Tuple.h's `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;` was "codegen does not support a variable template whose value is not a constant", and `diagonal<4>.x` in a static assertion "a condition the compiler cannot evaluate yet"
+template<u32 Index>
+struct GetElement
+{
+  template<typename Tuple>
+  i32 operator()(const Tuple& tuple) const { return tuple[Index]; }
+};
+
+template<u32 Index>
+inline constexpr GetElement<Index> getElement;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  i32 sum() const { return this.x + this.y; }
+};
+
+template<i32 N>
+constexpr Point diagonal{N, N * 2};
+
+template<typename T>
+constexpr T unit = T{1, 1};
+
+template<i32 N>
+struct alignas(64) Holder
+{
+  i32 value = N * 3;
+};
+
+template<i32 N>
+constexpr Holder<N> held;
+
+template<typename F>
+i32 apply(F f)
+{
+  std::Array<i32, 3> values = {4, 5, 6};
+  return f(values);
+}
+
+i32 byReference(const Point& p) { return p.x * 100 + p.y; }
+
+const Point* firstDiagonal() { return &diagonal<3>; }
+
+i32 main()
+{
+  std::Array<i32, 2> pair = {7, 8};
+  const Point* second = &diagonal<3>;
+  static_assert(diagonal<4>.sum() == 12);
+  static_assert(held<5>.value == 15);
+  std::println(apply(getElement<1>), " ", apply(getElement<2>), " ", getElement<0>(pair));
+  std::println(diagonal<3>.x, " ", diagonal<3>.sum(), " ", byReference(diagonal<5>), " ", firstDiagonal() == second, " ", unit<Point>.y);
+  std::println(held<2>.value, " ", u64(&held<7>) % 64, " ", held<7>.value);
+  return 0;
+}
