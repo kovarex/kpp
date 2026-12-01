@@ -966,11 +966,16 @@
     // The qualified name of the innermost function whose definition holds offset, or null.
     const std::string* functionNameAt(uint32_t offset) const
     {
+      const FunctionRange* best = functionRangeAt(offset);
+      return best ? &best->name : nullptr;
+    }
+    const FunctionRange* functionRangeAt(uint32_t offset) const
+    {
       const FunctionRange* best = nullptr;
       for (const FunctionRange& f : functionRanges)
         if (f.begin <= offset && offset < f.end && (!best || f.begin >= best->begin))
           best = &f;
-      return best ? &best->name : nullptr;
+      return best;
     }
 
     // Whether token is a keyword that a parenthesis after it belongs to, which makes `(NAME)` no
@@ -1187,6 +1192,9 @@
                 }
               if (level == 0)
               {
+                // (a switch of the expansion's with a label nested in another statement: SDL's DUFFS_LOOP4, before its
+                // breaks are read, which are a loop's there)
+                expansion = rewriteNestedCaseLabels(expansion, use.begin);
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';
@@ -1345,6 +1353,17 @@
           edits.push_back({use.begin, use.end - use.begin, replacement});
           counts.add("std::" + use.kind + " on a union enum");
         }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+      // Switches with a label nested in another statement (noteNestedCaseLabels), now that the edits inside them are
+      // known: each becomes one replacement, which cancels them, the innermost first.
+      for (auto [begin, end] : nestedLabelSwitches)
+      {
+        std::string written = applyEdits(edits, begin, end);
+        std::string rewritten = rewriteNestedCaseLabels(written, begin);
+        if (rewritten == written)
+          continue;
+        edits.push_back({begin, end - begin, rewritten});
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
       // (continuation lines keep their alignment where the edits change the length before it: AlignContinuations.inl)
@@ -1903,6 +1922,11 @@
     // The `fallthrough;` walkSwitchBody inserted before a label (its offset) after the statement at an offset: a
     // macro's use there ends its case when its expansion ends with the case's break (see withdrawFallthrough).
     std::map<uint32_t, uint32_t> fallthroughAfterUse;
+    // The switches whose bodies have a label nested in another statement (noteNestedCaseLabels), their text's
+    // [begin, end), innermost first; and per function (its range's begin, UINT32_MAX outside one) how many switches
+    // rewriteNestedCaseLabels gave labels of the function, for their names.
+    std::vector<std::pair<uint32_t, uint32_t>> nestedLabelSwitches;
+    std::map<uint32_t, int> nestedLabelSwitchCount;
     std::vector<ClassDecl*> classStack; // the classes whose members convertDecls is in, outermost first
     // The identifiers of allocator arguments dropped from std container types (convertTokens), by
     // offset: a template parameter used only there goes from its header too (dropAllocatorParameters).

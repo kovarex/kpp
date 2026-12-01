@@ -6930,7 +6930,8 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
      alone too; anywhere else, inside an `if`, in the last group or outside a switch, it is an error. `case A: break;`
      loses its break (rule 5) and is an empty case.
   3. A label nested in another statement (Duff's device) is an error: it means nothing with implicit breaks (J's held item
-     closes as refused).
+     closes as refused). C's converter writes one as a label of the function that a case of the switch jumps to, `case 3:
+     goto switch1Case3;` (2026-12-01, SDL3's DUFFS_LOOP4: docs/path-to-factorio.md).
   4. Each group is a scope of its own: `case 1: Foo f; ...` needs no braces, and two groups may declare one name.
   5. `break;` keeps only its early-exit meaning (inside an `if`, in the middle of a group); a `break;` that is a group's
      last statement is an error naming the fix ("every case ends with a break, remove it").

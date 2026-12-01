@@ -2549,6 +2549,21 @@ rules come as the libraries need them; ogg needed three:
   `__func__` through a function-like macro an object macro calls; the previous converter's conversion does not build).
   SDL3's kpp check went from 3,245 errors to 2,637, none of them these. The 16 C libraries', sdl-mixer's, curl's and
   the C++ libraries' conversions are byte-identical.
+- A case label nested in a loop of its switch's body, Duff's device (2026-12-01, 255 of SDL3's kpp check's 2,637
+  errors): SDL_blit.h's DUFFS_LOOP4 and DUFFS_LOOP8 (`switch (width & 3) { case 0: do { op; case 3: op; case 2: op;
+  case 1: op; } while (--n > 0); }`) and SDL_draw.h's FILLRECT, written out at their uses in the blitters and
+  SDL_blendfillrect.c, and SDL_memset4's in its code. A kpp case label is a statement of its switch's body (design.md
+  "No implicit fallthrough" 3): the converter writes each nested one as a label of the function, `switch1Case3:`, and
+  gives the switch a case after its last group that jumps to it, `case 3: goto switch1Case3;`, C's jump into the loop
+  as a goto makes it (a switch's number counts such switches of its function, whose labels these are). A macro's
+  expansion is rewritten before its breaks are read (dropTrailingBreaksInExpansion): a break in such a loop is the
+  loop's. A switch whose text it cannot read whole (a switch's body without braces, a brace closing what the text did
+  not open) stays as it is, kpp's error. Test: cppinput `c_case_label_nested_in_a_loop.c` (DUFFS_LOOP4 twice in one
+  function, SDL_memset4's form in code, a loop's break in code and in an expansion, and a width of 0, which Duff's
+  device runs four times, as C's does; the previous converter's conversion does not build). SDL3's kpp check went from
+  2,637 errors to 2,382, none of them these: its converted code has 345 such labels in 41 functions, each label once in
+  its function and each with one jump. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
+  byte-identical.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
