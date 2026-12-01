@@ -1,0 +1,2 @@
+/* Reached through api.h: its #if tests internal.h's macro, which every file has here. */
+// macro written out at its uses: BASE_H

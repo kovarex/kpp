@@ -1067,11 +1067,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     if (!configuration || !inputs[k].c)
       return SIZE_MAX;
-    auto ih = configuration->impl->cIncluderHeaders.find(inputs[k].path.filename().string());
-    if (ih == configuration->impl->cIncluderHeaders.end())
+    std::string name = configuration->impl->providerNameOf(inputs[k].path);
+    if (name.empty())
       return SIZE_MAX;
     for (size_t p = 0; p < inputs.size(); ++p)
-      if (p != k && inputs[p].path.filename().string() == ih->second)
+      if (p != k && inputs[p].path.filename().string() == name)
         return p;
     return SIZE_MAX;
   };

@@ -774,17 +774,29 @@ struct SourceConfiguration::Impl
     return SIZE_MAX;
   }
 
+  // (C: the file name of the header whose macros a header's includers give it first, includer-headers.txt: its own
+  // line's, or the `*` line's for any other header of the library but the provider itself; empty for none)
+  std::string providerNameOf(const std::filesystem::path& header) const
+  {
+    std::string name = header.filename().string();
+    if (auto ih = cIncluderHeaders.find(name); ih != cIncluderHeaders.end())
+      return ih->second;
+    if (auto all = cIncluderHeaders.find("*"); all != cIncluderHeaders.end() && header.extension() == ".h" && name != all->second)
+      return all->second;
+    return std::string();
+  }
+
   // (C: the input whose macros a header's includers give it first, includer-headers.txt, or SIZE_MAX)
   size_t providerOf(size_t i) const
   {
     if (!cBuild)
       return SIZE_MAX;
-    auto ih = cIncluderHeaders.find(paths[i].filename().string());
-    if (ih == cIncluderHeaders.end())
+    std::string name = providerNameOf(paths[i]);
+    if (name.empty())
       return SIZE_MAX;
     size_t provider = SIZE_MAX;
     for (size_t k = 0; k < paths.size(); ++k)
-      if (paths[k].filename().string() == ih->second)
+      if (paths[k].filename().string() == name)
         provider = k;
     return provider;
   }
@@ -802,9 +814,13 @@ struct SourceConfiguration::Impl
     // provider that includes the header itself gives the macros it has where it includes it (curl's curl_setup.h,
     // which includes the configuration, defines its own macros and then includes curl_setup_once.h, which tests
     // them; opus's SigProc_FIX.h, which defines its macros before including Inlines.h): the header is preprocessed
-    // there, the provider going on with what the header leaves defined. Any other provider gives what it leaves
-    // defined, preprocessed first.)
-    size_t provider = cBuild && cIncluderHeaders.count(paths[i].filename().string()) ? providerOf(i) : SIZE_MAX;
+    // there, the provider going on with what the header leaves defined. So does one that reaches it through headers
+    // it includes, each preprocessed so where the provider reaches it (runOf): SDL3's SDL_internal.h, which every
+    // file of SDL3's includes first, defines _GNU_SOURCE, includes stdlib.h and float.h and then SDL.h, which
+    // includes SDL_stdinc.h, whose `#ifndef alloca` and `#ifdef FLT_EPSILON` the C build answers by them. Any other
+    // provider gives what it leaves defined, preprocessed first.)
+    std::string providerName = cBuild ? providerNameOf(paths[i]) : std::string();
+    size_t provider = providerName.empty() ? SIZE_MAX : providerOf(i);
     if (provider != SIZE_MAX && provider != i && state[provider] == 0)
     {
       of(provider);
@@ -816,30 +832,35 @@ struct SourceConfiguration::Impl
     std::set<std::string> providerSystem;
     const MacroTable* base = cBuild ? &cDefines : nullptr;
     const std::set<std::string>* baseSystem = nullptr;
-    if (cBuild)
-      if (auto ih = cIncluderHeaders.find(paths[i].filename().string()); ih != cIncluderHeaders.end())
+    if (!providerName.empty())
+    {
+      bool reached = provider != SIZE_MAX && (provider == includer || (includer != SIZE_MAX && runOf[includer] == provider));
+      if (reached && provider != i && includerTable)
       {
-        if (provider != SIZE_MAX && provider == includer && includerTable)
-        {
-          withProvider = *includerTable;
-          base = &withProvider;
-          baseSystem = includerSystem;
-        }
-        else if (const Preprocessed* p = provider == SIZE_MAX || state[provider] != 2 ? nullptr : results[provider].get())
-        {
-          withProvider = cDefines;
-          for (const auto& [name, body] : p->defined)
-            withProvider[name] = body;
-          base = &withProvider;
-          providerSystem = p->systemDefined;
-          baseSystem = &providerSystem;
-        }
-        else if (provider == SIZE_MAX)
-          fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(), ih->second.c_str());
-        else
-          fprintf(stderr, "convert: %s is included, inside its includer header %s (includer-headers.txt), by %s, before %s gives it its macros\n",
-                  paths[i].string().c_str(), ih->second.c_str(), includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), ih->second.c_str());
+        withProvider = *includerTable;
+        base = &withProvider;
+        baseSystem = includerSystem;
+        runOf[i] = provider;
       }
+      else if (const Preprocessed* p = provider == SIZE_MAX || state[provider] != 2 ? nullptr : results[provider].get())
+      {
+        withProvider = cDefines;
+        for (const auto& [name, body] : p->defined)
+          withProvider[name] = body;
+        base = &withProvider;
+        providerSystem = p->systemDefined;
+        baseSystem = &providerSystem;
+      }
+      else if (provider == SIZE_MAX)
+        fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(),
+                providerName.c_str());
+      else
+        fprintf(stderr,
+                "convert: %s is included, inside its includer header %s (includer-headers.txt), by %s, before %s gives it its "
+                "macros\n",
+                paths[i].string().c_str(), providerName.c_str(),
+                includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), providerName.c_str());
+    }
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
@@ -906,6 +927,8 @@ struct SourceConfiguration::Impl
   std::map<std::string, size_t> byPath; // pathKeyOf -> index
   std::vector<std::unique_ptr<Preprocessed>> results;
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done
+  // C: the provider (includer-headers.txt) whose run reached the file, preprocessed where it did, or SIZE_MAX
+  std::vector<size_t> runOf;
   std::set<std::string> defines; // every name a `#define` of some file names, in any branch (C: not one only a fallback defines)
   // The names whose value can differ by where a file is included: those a #define or #undef of some file names, in
   // any branch, fallbacks too, and those a system header's #include or math.h's defines or leaves undefined (any
