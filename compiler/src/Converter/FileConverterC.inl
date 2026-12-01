@@ -1426,7 +1426,8 @@
       EnumDecl* to = cEnumerationOf(target);
       if (!to || cValueOfEnumeration(value, to) || cArithmeticOf(value) != CArithmetic::Integer)
         return false;
-      cWriteCast(value, cSpelling(cWithoutQualifiers(target)), "integers given to an enumeration converted, as C converts them (C)");
+      cWriteCast(value, cEnumerationSpelling(cWithoutQualifiers(target), to, toks[cFirstToken(value)].offset),
+                 "integers given to an enumeration converted, as C converts them (C)");
       return true;
     }
     // Whether a C expression is a value of the enumeration to as kpp types it: one of its enumerators (whose type C
@@ -2601,16 +2602,225 @@
         if (toks[i].getKind() != TokenKind::Identifier ||
             (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           continue;
-        auto qualifier = cStructEnumerators->find(std::string(spelling(i)));
         uint32_t at = toks[i].offset;
-        if (qualifier == cStructEnumerators->end() || declaredCloser(qualifier->first, at) ||
+        std::string qualifier = cStructEnumeratorQualifier(std::string(spelling(i)), at);
+        if (qualifier.empty() ||
             std::any_of(classes.begin(), classes.end(), [&](std::pair<uint32_t, uint32_t> c) { return c.first <= at && at < c.second; }))
           continue;
-        // (a struct each driver defines by this file's driver's name for it: x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)
-        auto driver = cDriverTags ? cDriverTags->find(qualifier->second) : std::map<std::string, CDriverTag>::const_iterator();
-        insert(at, (cDriverTags && driver != cDriverTags->end() ? driver->second.renamed : qualifier->second) + "::");
+        insert(at, qualifier);
         counts.add("C enumerators of a struct's enumeration written qualified by it");
       }
+    }
+    // The qualifier a use at offset at writes before an enumerator of an enumeration defined in a struct
+    // (cStructEnumerators), `connectdata::`, or none: for another name, or where a local or a member of the name is closer.
+    std::string cStructEnumeratorQualifier(const std::string& enumerator, uint32_t at) const
+    {
+      if (!cStructEnumerators)
+        return "";
+      auto qualifier = cStructEnumerators->find(enumerator);
+      if (qualifier == cStructEnumerators->end() || declaredCloser(qualifier->first, at))
+        return "";
+      // (a struct each driver defines by this file's driver's name for it: x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)
+      auto driver = cDriverTags ? cDriverTags->find(qualifier->second) : std::map<std::string, CDriverTag>::const_iterator();
+      return (cDriverTags && driver != cDriverTags->end() ? driver->second.renamed : qualifier->second) + "::";
+    }
+    // C: whether a class's or an enumeration's name is one the code writes, a tag or the name of the typedef an unnamed
+    // one takes (`typedef struct { ... } name;`), not the parser's name of an unnamed one (`struct { ... } *slots;`).
+    static bool cHasTag(const QualifiedName& name, const SymbolTable& symbols)
+    {
+      return !name.empty() && name.last().symbol != UINT32_MAX && symbols.name(name.last().symbol).rfind("__anon", 0) != 0;
+    }
+    // (a class's or an enumeration's name)
+    static const QualifiedName& cTagOf(const Decl* d)
+    {
+      return d->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(d)->name : static_cast<const ClassDecl*>(d)->name;
+    }
+    // C: the definitions in a struct or a union that C declares in the scope around the outermost one, which kpp, as C++,
+    // scopes to the class they are in: a struct's, a union's and an enumeration's with a tag, in the class or in a class
+    // inside it, and an unnamed enumeration's in an unnamed class (one in a class with a name is that class's,
+    // cStructEnumerators). The innermost first. cHoistNestedDefinitions writes them before the outermost one.
+    static void cNestedFileScope(const ClassDecl* c, const SymbolTable& symbols, std::vector<Decl*>& out)
+    {
+      bool named = cHasTag(c->name, symbols);
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->isDefinition)
+        {
+          cNestedFileScope(static_cast<ClassDecl*>(m), symbols, out);
+          if (cHasTag(static_cast<ClassDecl*>(m)->name, symbols))
+            out.push_back(m);
+        }
+        else if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->isDefinition &&
+                 !static_cast<EnumDecl*>(m)->isClass && (!named || cHasTag(cTagOf(m), symbols)))
+          out.push_back(m);
+    }
+    // C: a struct, a union or an enumeration that C declares in the file's scope from inside a struct or a union there
+    // (cNestedFileScope), written before the outermost one's declaration (before the comment lines on it), `private` as
+    // that one, with its name in its place: `struct hwdata_hat { int axis[2]; } *hats;` in SDL3's struct joystick_hwdata
+    // is `struct hwdata_hat *hats;` there, after `struct hwdata_hat { int axis[2]; };`, which its functions name too
+    // (`struct hwdata_hat *the_hat;`), as C lets them, and an unnamed enumeration's member has its first enumerator's
+    // type, `decltype(EVDEV_TOUCH_SLOTDELTA_NONE) delta;`. Once every other edit is known: the innermost first, each one
+    // replacement, which cancels the edits inside it, and then the outermost one's. Not where an edit crosses where one
+    // of them begins or ends: a todo, and the definitions stay where they are.
+    template <typename Order>
+    void cHoistNestedDefinitions(Order byOffset)
+    {
+      auto lineStart = [&](uint32_t at)
+      {
+        while (at > 0 && text[at - 1] != '\n')
+          --at;
+        return at;
+      };
+      // (the spaces before at on its line, when nothing else is)
+      auto indentation = [&](uint32_t at)
+      {
+        uint32_t start = lineStart(at);
+        std::string_view before = text.substr(start, at - start);
+        return before.find_first_not_of(" \t") == std::string_view::npos ? std::string(before) : std::string();
+      };
+      auto crossed = [&](uint32_t at)
+      {
+        return std::any_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset < at && at < e.offset + e.length; });
+      };
+      auto openBrace = [&](Decl* d)
+      {
+        uint32_t open = d->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+          ++open;
+        return open < toks.size() && toks[open].is(P::LBrace) ? open : 0;
+      };
+      for (Decl* d : in.parsed->decls)
+      {
+        if (d->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(d)->isDefinition || d->token >= toks.size())
+          continue;
+        std::vector<Decl*> nested;
+        cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+        uint32_t open = openBrace(d), close = open ? closingBrace(open) : 0;
+        if (nested.empty() || !close)
+          continue;
+        uint32_t begin = declStart(d);
+        // (one the conversion removes, with what it defines)
+        if (std::any_of(edits.begin(), edits.end(), [&](const Edit& e)
+                        { return e.length && e.offset <= toks[d->token].offset && e.offset + e.length >= endOffset(close); }))
+          continue;
+        while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t'))
+          ++begin;
+        uint32_t end = endOffset(close);
+        // (the comment lines right above it are its: the definitions go before them)
+        uint32_t from = begin;
+        for (uint32_t line = lineStart(begin); line > 0 && indentation(from).size() == from - lineStart(from);)
+        {
+          uint32_t previous = lineStart(line - 1);
+          std::string_view words = text.substr(previous, line - 1 - previous);
+          size_t first = words.find_first_not_of(" \t\r");
+          if (first == std::string_view::npos)
+            break;
+          size_t last = words.find_last_not_of(" \t\r");
+          if (words.compare(first, 2, "//") == 0)
+            from = previous + uint32_t(first);
+          else if (last >= 1 && words.compare(last - 1, 2, "*/") == 0)
+          {
+            // (a /* comment */ that begins a line, on this line or above)
+            size_t opening = text.rfind("/*", previous + last - 1);
+            if (opening == std::string_view::npos ||
+                indentation(uint32_t(opening)).size() != opening - lineStart(uint32_t(opening)))
+              break;
+            from = uint32_t(opening);
+          }
+          else
+            break;
+          line = lineStart(from);
+        }
+        std::vector<std::pair<uint32_t, uint32_t>> ranges;
+        std::vector<std::string> stubs;
+        bool fits = !crossed(from) && !crossed(end);
+        for (Decl* n : nested)
+        {
+          uint32_t nOpen = openBrace(n), nClose = nOpen ? closingBrace(nOpen) : 0;
+          std::string stub;
+          if (n->kind == NodeKind::EnumDecl && !cHasTag(cTagOf(n), symbols))
+          {
+            // (an unnamed enumeration's type: its first enumerator's)
+            Span<Decl*> enumerators = static_cast<EnumDecl*>(n)->enumerators;
+            if (uint32_t first = enumerators.empty() ? UINT32_MAX : enumerators[0]->token; first < toks.size())
+              stub = "decltype(" + applyEdits(edits, toks[first].offset, endOffset(first), true) + ")";
+          }
+          else
+          {
+            // (the keyword and the tag, as the conversion writes the tag: cRenameTags' `struct Curl_ssl_struct`)
+            std::string tag(symbols.name(cTagOf(n).last().symbol));
+            for (uint32_t k = n->token + 1; k < nOpen; ++k)
+              if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == tag)
+              {
+                stub = std::string(spelling(n->token)) + " " + applyEdits(edits, toks[k].offset, endOffset(k), true);
+                break;
+              }
+          }
+          // (with GCC's attributes after its closing brace, which are the class's: `} __attribute__((packed)) in;`)
+          uint32_t nEnd = nClose ? endOffset(nClose) : 0;
+          for (uint32_t at = nEnd; nClose;)
+          {
+            while (at < text.size() && isspace((unsigned char)text[at]))
+              ++at;
+            size_t word = text.compare(at, 13, "__attribute__") == 0 ? 13 : text.compare(at, 11, "__attribute") == 0 ? 11 : 0;
+            uint32_t paren = uint32_t(at + word);
+            while (word && paren < text.size() && isspace((unsigned char)text[paren]))
+              ++paren;
+            if (!word || paren >= text.size() || text[paren] != '(')
+              break;
+            int depth = 0;
+            for (at = paren; at < text.size(); ++at)
+              if (text[at] == '(')
+                ++depth;
+              else if (text[at] == ')' && --depth == 0)
+                break;
+            nEnd = at = std::min<uint32_t>(at + 1, uint32_t(text.size()));
+          }
+          if (!nClose || stub.empty() || crossed(toks[n->token].offset) || crossed(nEnd))
+            fits = false;
+          ranges.push_back({toks[n->token].offset, nEnd});
+          stubs.push_back(stub);
+        }
+        if (!fits)
+        {
+          todo(begin, "a struct, a union or an enumeration defined in this struct is not written at file scope, where C "
+                      "declares it");
+          continue;
+        }
+        std::string column = indentation(begin), written;
+        for (size_t k = 0; k < nested.size(); ++k)
+        {
+          auto [nb, ne] = ranges[k];
+          std::string definition = applyEdits(edits, nb, ne);
+          edits.push_back({nb, ne - nb, stubs[k]});
+          std::stable_sort(edits.begin(), edits.end(), byOffset);
+          // (its lines as far in from the outermost one's as from its own first line)
+          std::string own = indentation(nb);
+          size_t shift = own.size() > column.size() ? own.size() - column.size() : 0;
+          for (size_t p = definition.find('\n'); shift && p != std::string::npos; p = definition.find('\n', p + 1))
+          {
+            size_t spaces = 0;
+            while (spaces < shift && p + 1 + spaces < definition.size() &&
+                   (definition[p + 1 + spaces] == ' ' || definition[p + 1 + spaces] == '\t'))
+              ++spaces;
+            definition.erase(p + 1, spaces);
+          }
+          written += (cPrivateAt.count(begin) ? "private " : "") + definition + ";\n\n" + column;
+          counts.add("C structs, unions and enumerations defined in a struct written at file scope");
+        }
+        edits.push_back({from, end - from, written + applyEdits(edits, from, end)});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+    }
+    // An enumeration's type as a cast writes it (cIntegerToEnumeration): an unnamed one's is its first enumerator's
+    // type, `decltype(KIND_X)`, qualified as a use of it is (cStructEnumeratorQualifier: `decltype(holder::KIND_X)`), as
+    // the parser's name of it (`__anon16_...`) is none the program has.
+    std::string cEnumerationSpelling(Type* target, const EnumDecl* to, uint32_t at) const
+    {
+      std::string spelled = cSpelling(target);
+      if (spelled.rfind("__anon", 0) != 0 || to->enumerators.empty() || to->enumerators[0]->kind != NodeKind::EnumeratorDecl)
+        return spelled;
+      std::string first(symbols.name(static_cast<EnumeratorDecl*>(to->enumerators[0])->name));
+      return "decltype(" + cStructEnumeratorQualifier(first, at) + first + (lookupKeyword(first) != UINT32_MAX ? "_" : "") + ")";
     }
     // C: a tag that a variable or a function of the library also names (cRenamedTags), written with its keyword after
     // it wherever the keyword names it: vtls.h's `struct Curl_ssl` is `struct Curl_ssl_struct`, beside its variable

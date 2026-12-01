@@ -861,34 +861,34 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               cStaticRenames[&in][name] = stem + "_" + name;
       }
   }
-  // C: the enumerators of an enumeration defined in a struct or a union at file scope, by that class's name (a
-  // typedef's for an unnamed one): C declares them in the scope around the class, the file's, kpp in the class's, so a
-  // use outside the class is written qualified by it (cQualifyStructEnumerators). curl's urldata.h has `enum {
-  // TRNSPRT_TCP = 3, ... } transport;` in struct connectdata (`connectdata::TRNSPRT_TCP`), its ftplistparser.c
-  // `typedef struct { enum { PL_UNIX_TOTALSIZE_INIT = 0, ... } total_dirsize; ... } pl_unix_substate;`. One in a class
-  // inside another has no such name: it stays as it is, an error where it is used.
+  // C: the enumerators of an unnamed enumeration defined in a struct or a union with a name, at file scope or inside
+  // one there, by that class's name (a typedef's for an unnamed one, which takes it): C declares them in the scope
+  // around the outermost class, the file's, kpp in the class's, so a use outside the class is written qualified by it
+  // (cQualifyStructEnumerators). curl's urldata.h has `enum { TRNSPRT_TCP = 3, ... } transport;` in struct connectdata
+  // (`connectdata::TRNSPRT_TCP`), its ftplistparser.c `typedef struct { enum { PL_UNIX_TOTALSIZE_INIT = 0, ... }
+  // total_dirsize; ... } pl_unix_substate;`. Another enumeration in a class, one with a tag or one in an unnamed class
+  // (SDL3's evdev code has `struct { enum { EVDEV_TOUCH_SLOTDELTA_NONE = 0, ... } delta; ... } *slots;` in one), is
+  // written at file scope (FileConverter's cNestedFileScope), as a class with a tag in one, whose own are its.
   std::map<std::string, std::string> cStructEnumerators;
   for (const ConvertInput& in : inputs)
   {
     if (!in.c || !in.parsed)
       continue;
-    Span<Decl*> decls = in.parsed->decls;
-    for (size_t i = 0; i < decls.size(); ++i)
+    auto collect = [&](auto& self, const ClassDecl* c) -> void
     {
-      if (decls[i]->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(decls[i])->isDefinition)
-        continue;
-      auto* c = static_cast<ClassDecl*>(decls[i]);
-      std::string name = c->name.empty() ? std::string() : nameText(c->name, symbols);
-      if (name.empty() && i + 1 < decls.size() && decls[i + 1]->kind == NodeKind::VariableDecl && (decls[i + 1]->flags & DF_Typedef) &&
-          static_cast<VariableDecl*>(decls[i + 1])->name.parts.size() == 1)
-        name = nameText(static_cast<VariableDecl*>(decls[i + 1])->name, symbols);
-      if (name.empty())
-        continue;
+      bool named = FileConverter::cHasTag(c->name, symbols);
       for (Decl* m : c->members)
-        if (m->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(m)->isClass)
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->isDefinition)
+          self(self, static_cast<ClassDecl*>(m));
+        else if (named && m->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(m)->isClass &&
+                 !FileConverter::cHasTag(FileConverter::cTagOf(m), symbols))
           for (Decl* e : static_cast<EnumDecl*>(m)->enumerators)
-            cStructEnumerators.emplace(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)), name);
-    }
+            cStructEnumerators.emplace(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)),
+                                       nameText(c->name, symbols));
+    };
+    for (Decl* d : in.parsed->decls)
+      if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
+        collect(collect, static_cast<ClassDecl*>(d));
   }
   // C: the values of the library's enumerators that its literals give, written or counted on from the one before
   // (SDL_shaders_gpu.h's `VERT_SHADER_INVALID = -1, VERT_SHADER_LINEPOINT, ...`), by name, for an array designator's
@@ -953,7 +953,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // C: the struct, union and enum tags that a variable or a function of the library also names at file scope (curl's
   // vtls.h, `struct Curl_ssl { ... };` and `extern const struct Curl_ssl *Curl_ssl;`): C keeps tags apart from other
   // names, kpp has one name for both, so the tag is written with its keyword after it, `struct Curl_ssl_struct`
-  // (cRenameTags). (A typedef of the name names the tag's type, as kpp's two names of one type do: no clash.)
+  // (cRenameTags). (A typedef of the name names the tag's type, as kpp's two names of one type do: no clash.) The tags
+  // defined in a struct that C declares at file scope (cNestedFileScope) are file scope ones.
   std::set<std::string> cRenamedTags;
   {
     std::set<std::string> tags, others;
@@ -961,6 +962,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && in.parsed)
         for (Decl* d : in.parsed->decls)
         {
+          if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
+          {
+            std::vector<Decl*> nested;
+            FileConverter::cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+            for (Decl* n : nested)
+              if (FileConverter::cHasTag(FileConverter::cTagOf(n), symbols))
+                tags.insert(nameText(FileConverter::cTagOf(n), symbols));
+          }
           if ((d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty()) ||
               (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->name.empty()))
             tags.insert(nameText(d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name, symbols));
@@ -1114,6 +1123,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           {
             own.insert(FileConverter::cWrittenTag(d, name, &cRenamedTags));
             types.insert(name);
+            // (and the tags defined in it that C declares at file scope, which the conversion writes there, private too)
+            std::vector<Decl*> nested;
+            if (d->kind == NodeKind::ClassDecl)
+              FileConverter::cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+            for (Decl* n : nested)
+              if (FileConverter::cHasTag(FileConverter::cTagOf(n), symbols))
+                types.insert(nameText(FileConverter::cTagOf(n), symbols));
           }
           else if (name.empty() && d->kind == NodeKind::EnumDecl)
             own.insert("");

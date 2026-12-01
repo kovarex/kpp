@@ -2655,6 +2655,27 @@ rules come as the libraries need them; ogg needed three:
   check did not show it: a check lays out its structs in code generation, which it does not run while the front end has
   errors ("no code generated"). The 26 object-like ioctl numbers of SDL3's sources are C's values with the system's
   headers as they are now, and input_event's size and members C's.
+- A struct, a union or an enumeration defined in a struct (2026-12-01, 64 of SDL3's kpp check's 1,497 errors, with its
+  trial config's Steam storage functions written in place). C declares its tag, and an enumeration's enumerators, in the
+  scope around the outermost struct, the file's; kpp, as C++, in the struct's. SDL3's Linux joystick driver has `struct
+  hwdata_hat { int axis[2]; } *hats;`, `struct axis_correct` and `struct hat_axis_correct` in its struct
+  joystick_hwdata, which its functions name (`struct axis_correct *correct = &joystick->hwdata->abs_correct[i];`:
+  "axis_correct is only declared"), and its evdev code an unnamed enumeration in an unnamed struct in
+  SDL_evdevlist_item, `struct { enum { EVDEV_TOUCH_SLOTDELTA_NONE = 0, ... } delta; ... } *slots;`, whose enumerators
+  were declared nowhere kpp looks. The conversion writes such a definition before the outermost struct, and before the
+  comment lines on it, `private` as that one, and its name where it was (cHoistNestedDefinitions); an unnamed
+  enumeration's member gets its first enumerator's type, `decltype(EVDEV_TOUCH_SLOTDELTA_NONE) delta;`, and GCC's
+  attributes after a definition's closing brace, the class's, go with it. An unnamed enumeration in a struct with a
+  name stays that struct's, written qualified where it is used (connectdata::TRNSPRT_TCP), in a struct defined in
+  another too; a cast to its type, C's conversion of an integer given to it, wrote the parser's name of it, which no
+  program has ("'__anon176_251081273' is not declared", 2 in SDL3's X11 code), and writes
+  `decltype(x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)` now. Test: cppinput case `c_struct_defined_in_a_struct.c`
+  (structs, a union and enumerations in a struct and in a struct in one, an unnamed enumeration in an unnamed struct,
+  casts to unnamed enumerations, #pragma pack and GCC's packed attribute; the previous converter's conversion does not
+  build, "hat is only declared"). The 16 C libraries', sdl-mixer's and the C++ libraries' conversions are
+  byte-identical; curl's writes two structs at file scope, http.h's struct back and urldata.h's
+  dynamically_allocated_data, and its kpp check stays clean. SDL3's kpp check went from 1,497 errors to 1,433, none
+  new, and 269 after the unused pass (from 333).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

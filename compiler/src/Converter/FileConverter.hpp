@@ -1377,6 +1377,8 @@
         edits.insert(edits.end(), moves.begin(), moves.end());
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      if (in.c)
+        cHoistNestedDefinitions(byOffset);
       std::string out = applyEdits(edits, 0, uint32_t(text.size()));
       // At most two consecutive blank lines where includes and directives used to be.
       std::string squeezed;
