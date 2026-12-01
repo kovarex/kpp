@@ -1171,6 +1171,12 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           {"sse.max.ss", "maxss"}, {"sse.min.ss", "minss"}, {"sse.max.ps", "maxps"}, {"sse.min.ps", "minps"},
           {"sse2.max.sd", "maxsd"}, {"sse2.min.sd", "minsd"}, {"sse2.max.pd", "maxpd"}, {"sse2.min.pd", "minpd"},
           {"sse.rcp.ps", "rcpps"}, {"sse.rsqrt.ps", "rsqrtps"}, {"sse.rcp.ss", "rcpss"}, {"sse.rsqrt.ss", "rsqrtss"},
+          {"sse2.cvtsd2ss", "cvtsd2ss"}, {"sse.sfence", "sfence"}, {"sse2.lfence", "lfence"}, {"sse2.mfence", "mfence"},
+          {"sse2.pause", "pause"}, {"mmx.emms", "emms"},
+          {"sse3.hadd.ps", "haddps"}, {"sse3.hadd.pd", "haddpd"}, {"sse3.hsub.ps", "hsubps"}, {"sse3.hsub.pd", "hsubpd"},
+          {"ssse3.pshuf.b.128", "pshufb128"}, {"ssse3.pmadd.ub.sw.128", "pmaddubsw128"}, {"avx2.pshuf.b", "pshufb256"},
+          {"avx2.pmulh.w", "pmulhw256"}, {"avx2.pmulhu.w", "pmulhuw256"}, {"avx2.pmadd.ub.sw", "pmaddubsw256"},
+          {"avx2.packuswb", "packuswb256"}, {"avx2.packsswb", "packsswb256"},
         };
         std::string instruction = intrinsicName.substr(9).str();
         if (instruction == "sse.stmxcsr")
@@ -1886,6 +1892,17 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           add("cold");
         if (f->hasFnAttribute(Attribute::NoUnwind))
           add("nothrow");
+        // GCC's target attribute, which the code generator gave the definition as LLVM's features ("+ssse3,-evex512"):
+        // the instruction sets whose builtins the C++ compiler builds in it, and that pass a 256-bit vector as kpp's do
+        if (Attribute features = f->getFnAttribute("target-features"); features.isValid())
+        {
+          SmallVector<StringRef, 4> parts;
+          features.getValueAsString().split(parts, ',');
+          std::string sets;
+          for (StringRef feature : parts)
+            sets += (sets.empty() ? "" : ",") + std::string(feature.starts_with("-") ? "no-" : "") + feature.substr(1).str();
+          add("target(\"" + sets + "\")");
+        }
       }
       return list.empty() ? "" : " __attribute__((" + list + "))";
     }

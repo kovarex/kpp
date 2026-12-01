@@ -1,0 +1,84 @@
+// spec: GCC's target attribute gives a function the instruction sets it names, as GCC and clang have it (LLVM's "target-features" of the function), written before the declaration or after the result's type, on a free function, a static member function and a function template: SSE3's _mm_hadd_ps, _mm_hadd_pd, _mm_hsub_ps and _mm_hsub_pd, SSSE3's _mm_shuffle_epi8 and _mm_maddubs_epi16 and SSE4.1's _mm_packus_epi32 build in a function whose attribute names their instruction set or one that has it (sse4.1 has ssse3, and that sse3), and print what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: its audio converters (SDL_ConvertStereoToMono_SSE3's _mm_hadd_ps, SDL_Convert_Swap16_SSSE3's _mm_shuffle_epi8) and blitters (Blit8888to8888PixelAlphaSwizzleSSE41's _mm_maddubs_epi16) are SDL_TARGETING("sse3"), ("ssse3") and ("sse4.1") functions; kpp skipped the attribute, and LLVM selects no haddps, pshufb or packusdw in a function without their instruction set ("Cannot select")
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" int printf(const char* format, ...);
+void bytes(const char* what, __m128i v)
+{
+  unsigned char b[16];
+  _mm_storeu_si128((__m128i*)b, v);
+  printf("%s", what);
+  for (int i = 0; i < 16; ++i)
+    printf(" %x", b[i]);
+  printf("\n");
+}
+void words(const char* what, __m128i v)
+{
+  short w[8];
+  _mm_storeu_si128((__m128i*)w, v);
+  printf("%s %d %d %d %d %d %d %d %d\n", what, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+}
+void floats(const char* what, __m128 v)
+{
+  float f[4];
+  _mm_storeu_ps(f, v);
+  printf("%s %g %g %g %g\n", what, f[0], f[1], f[2], f[3]);
+}
+void doubles(const char* what, __m128d v)
+{
+  double d[2];
+  _mm_storeu_pd(d, v);
+  printf("%s %g %g\n", what, d[0], d[1]);
+}
+
+__attribute__((target("sse3"))) void horizontal()
+{
+  __m128 a = _mm_setr_ps(1, 2, 3, 4);
+  __m128 b = _mm_setr_ps(10, 20, 30, 45);
+  floats("hadd_ps", _mm_hadd_ps(a, b));
+  floats("hsub_ps", _mm_hsub_ps(a, b));
+  doubles("hadd_pd", _mm_hadd_pd(_mm_setr_pd(1, 2), _mm_setr_pd(10, 25)));
+  doubles("hsub_pd", _mm_hsub_pd(_mm_setr_pd(1, 2), _mm_setr_pd(10, 25)));
+}
+
+void __attribute__((target("ssse3"))) shuffles(__m128i counting)
+{
+  // a byte's low four bits pick the byte, its high bit gives zero
+  __m128i picks = _mm_setr_epi8(15, 14, 1, 0, -1, -128, 19, 127, 8, 8, 8, 8, 0x70, 0x0f, 0x10, 0x23);
+  bytes("shuffle_epi8", _mm_shuffle_epi8(counting, picks));
+  // unsigned bytes of the first times signed bytes of the second, pairs added with saturation
+  words("maddubs_epi16", _mm_maddubs_epi16(_mm_setr_epi8(-1, -1, 1, 2, -56, 100, 3, 4, -128, 0, 7, 7, 0, 0, -1, 0),
+                                           _mm_setr_epi8(127, 127, -128, -128, 2, -3, 5, 6, 127, 0, -1, 1, 9, 9, -128, 0)));
+}
+
+void __attribute__((target("sse4.1"))) packs(__m128i counting)
+{
+  words("packus_epi32", _mm_packus_epi32(_mm_setr_epi32(-1, 0, 65535, 65536), _mm_setr_epi32(70000, 1, 32768, -70000)));
+  bytes("shuffle_epi8 in sse4.1", _mm_shuffle_epi8(counting, _mm_set1_epi8(3)));
+  floats("hadd_ps in sse4.1", _mm_hadd_ps(_mm_setr_ps(1, 2, 3, 4), _mm_setr_ps(5, 6, 7, 8)));
+}
+
+struct Bytes
+{
+  __attribute__((target("ssse3"))) static __m128i reversed(__m128i v)
+  {
+    return _mm_shuffle_epi8(v, _mm_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
+  }
+};
+
+template<class T>
+__attribute__((target("sse3"))) T pairSums(T a, T b)
+{
+  return _mm_hadd_ps(a, b);
+}
+
+int main()
+{
+  __m128i counting = _mm_setr_epi8(100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115);
+  horizontal();
+  shuffles(counting);
+  packs(counting);
+  bytes("static member", Bytes::reversed(counting));
+  floats("template", pairSums(_mm_setr_ps(1, 2, 3, 4), _mm_setr_ps(5, 6, 7, 9)));
+  return 0;
+}

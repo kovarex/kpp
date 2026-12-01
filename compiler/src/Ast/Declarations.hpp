@@ -178,6 +178,10 @@ struct FunctionDecl : Decl
   // The token of the `explicit` or `implicit` written on it (UINT32_MAX: neither), where a message's fix points
   // (design.md 23e). `implicit(cond)` is kept as explicitCondition `!(cond)`, with DF_Implicit and DF_Explicit.
   uint32_t conversionMark = UINT32_MAX;
+  // GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`), the instruction sets the function's code may use:
+  // its text interned, UINT32_MAX for none (in the padding after conversionMark: no larger a FunctionDecl). The code
+  // generator gives them to the function as its LLVM features (Emitter::targetFeatures).
+  uint32_t target = UINT32_MAX;
   Expr* noexceptCondition = nullptr; // noexcept(expr): noexcept only while expr is true (`noexcept(false)`, `noexcept(isNothrowMoveConstructible<T>)`).
   // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
   // the declaration an object constructed from them when they are variables (design.md rule 2).

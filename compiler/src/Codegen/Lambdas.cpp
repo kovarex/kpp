@@ -921,6 +921,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     }
     std::string retType = s.returnType;
     std::string header = "define " + retType + " " + name + "(" + params + ") {\nentry:\n";
+    if (wideVectorIn(retType) || wideVectorIn(params))
+      avxPassing(UINT32_MAX, l, false); // (as in clang, a lambda has not the target attribute of its function)
     pushScope();
     // Captures become locals: by-value captures live in the closure, references point out.
     // The body's own names for them, field by field (captureList of the lambda emitted).

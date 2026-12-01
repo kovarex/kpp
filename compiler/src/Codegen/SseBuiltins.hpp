@@ -49,6 +49,33 @@
     // (_mm_storel_pi and its kin), as LLVM vector operations on the 64 bits; nothing for a name that is none of them.
     std::optional<Value> mmx(const std::string& name, CallExpr* c);
 
+    // AVX's and AVX2's operations on __m256i (_mm256_ names; kpp's __m256i is eight int32 lanes, as __m128i is four), as
+    // clang's headers build them, in a function whose target attribute gives it their instruction set; an error for
+    // another _mm256_ name, whose header body is clang's builtins.
+    std::optional<Value> avx(const std::string& name, CallExpr* c);
+
+    // GCC's target attribute (FunctionDecl::target) as the definition's LLVM attribute, `"target-features"="+ssse3" `
+    // (empty for a function without one): GCC's names of x86's instruction sets are LLVM's features ("sse4.1", "avx2",
+    // clang's headers' "no-evex512"; "sse4" is SSE4.2, "no-sse4" no SSE4.1, as clang has them). An error for a name x86
+    // has not and for arch= and tune=; nothing on arm64, as clang ignores x86's names there.
+    std::string targetFeatures(FunctionDecl* f);
+    // The rung of x86's vector instruction sets that a target attribute (its text interned, UINT32_MAX for none) gives
+    // a function, each rung having those below it: 2 SSE2 (x86-64's own), 3 SSE3, 4 SSSE3, 5 SSE4.1, 6 SSE4.2, 7 AVX,
+    // 8 AVX2, 9 AVX-512.
+    int x86Level(uint32_t target);
+    // An error unless the function being emitted (currentTarget) has the operation's instruction set, the rung `level`,
+    // as clang's ("always_inline function '_mm_shuffle_epi8' requires target feature 'ssse3'"): LLVM selects none of
+    // its instructions in a function without it.
+    void requireX86(int level, const std::string& operation, Node* at);
+    // Whether LLVM IR text names a 256-bit vector type (`<8 x i32>`, `<32 x i8>`, `<4 x double>`): an __m256i, __m256
+    // or __m256d given or returned by value where it is a call's or a definition's. Without AVX a function passes one
+    // in two SSE registers, with AVX in one, so a function that does is one with AVX (avxPassing), as clang asks
+    // ("AVX vector argument of type '__m256i' without 'avx' enabled changes the ABI").
+    static bool wideVectorIn(std::string_view text);
+    // The error for a 256-bit vector given or returned by value in a function without AVX (target): at a call in it
+    // (call) or at its definition.
+    void avxPassing(uint32_t target, Node* at, bool call);
+
     // MSVC's intrin.h (and stdlib.h) functions that are instructions: _BitScanReverse and
     // _BitScanForward (32 and 64 bits), __cpuid and __cpuidex, the byte swaps, the rotations,
     // __popcnt, __debugbreak and _ReturnAddress, as MSVC and clang-cl emit them. Nothing for other names.

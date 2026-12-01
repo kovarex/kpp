@@ -1,0 +1,31 @@
+// spec: an SSE or AVX operation in a function whose target attribute does not give it the operation's instruction set is an error, as clang's "always_inline function '_mm_shuffle_epi8' requires target feature 'ssse3', but would be inlined into function 'plain' that is compiled without support for 'ssse3'": SSSE3's _mm_shuffle_epi8 in a function without the attribute, AVX2's _mm256_add_epi32 in one of target("avx"), and SSE4.1's _mm_packus_epi32 in a lambda written in a function of target("sse4.1"), which has not its function's attribute (as in clang); LLVM selects no pshufb in a function without SSSE3 ("Cannot select")
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: sse_operation_without_its_instruction_set_is_error.kpp:10: error: _mm_shuffle_epi8 is SSSE3's, which this function has not: give it GCC's __attribute__((target("ssse3"))), or an instruction set that has SSSE3, as clang asks
+// error: sse_operation_without_its_instruction_set_is_error.kpp:15: error: _mm256_add_epi32 is AVX2's, which this function has not: give it GCC's __attribute__((target("avx2"))), or an instruction set that has AVX2, as clang asks
+// error: sse_operation_without_its_instruction_set_is_error.kpp:20: error: _mm_packus_epi32 is SSE4.1's, which this function has not: give it GCC's __attribute__((target("sse4.1"))), or an instruction set that has SSE4.1, as clang asks
+extern "C" import "intrin.h";
+
+void plain(__m128i* bytes)
+{
+  *bytes = _mm_shuffle_epi8(*bytes, _mm_setzero_si128());
+}
+
+__attribute__((target("avx"))) void avxOnly(__m256i* lanes)
+{
+  *lanes = _mm256_add_epi32(*lanes, *lanes);
+}
+
+__attribute__((target("sse4.1"))) void packs(__m128i* words)
+{
+  auto pack = [](__m128i* w) { *w = _mm_packus_epi32(*w, *w); };
+  pack(words);
+}
+
+int main()
+{
+  alignas(32) int ints[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  plain((__m128i*)ints);
+  avxOnly((__m256i*)ints);
+  packs((__m128i*)ints);
+  return 0;
+}

@@ -775,8 +775,10 @@ namespace
     // aligned without N GCC's largest (biggestAlignment): pendingAlignment and pendingGnuAlignment. packed sets
     // pendingGnuPacked, mode (a type of another size) pendingGnuMode; what they are written on decides what they align,
     // pack or resize (pendingGnuPacked's comment, pushDecl). noreturn is [[noreturn]] (glibc's `exit (int) __attribute__
-    // ((__noreturn__))`), and vector_size makes pushDecl leave a C typedef out (kpp's is an error). The others say nothing
-    // a declaration's type or layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
+    // ((__noreturn__))`), and vector_size makes pushDecl leave a C typedef out (kpp's is an error). target("...") is the
+    // instruction sets a function's code may use, in pendingGnuTarget (FunctionDecl::target; until 2026-12-01 skipped,
+    // so that LLVM selected none of SDL3's SSSE3 and AVX2 instructions). The others say nothing a declaration's type or
+    // layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
     // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
     // curl's smb.h ones and the game's zstd's unalign16 had C's padding, and mode was skipped.)
     void parseGnuAttributes()
@@ -805,6 +807,31 @@ namespace
             alignment = biggestAlignment(at0);
           pendingAlignment = alignment;
           pendingGnuAlignment = alignment;
+          continue;
+        }
+        if (name == "target" && at(P::LParen))
+        {
+          // its string literals joined (`target("sse4.1")`, clang's headers' `__target__("avx2")`)
+          uint32_t open = pos;
+          advance();
+          std::string text;
+          while (at(TokenKind::String))
+          {
+            std::string_view s = spelling();
+            if (s.size() < 2 || s.front() != '"' || s.back() != '"' || s.find('\\') != std::string_view::npos)
+              break;
+            text += s.substr(1, s.size() - 2);
+            advance();
+          }
+          if (!at(P::RParen) || text.empty())
+          {
+            errorAt(at0, "GCC's target attribute takes string literals without escapes: `target(\"sse4.1,avx2\")`");
+            pos = open;
+            skipBalanced();
+            continue;
+          }
+          advance();
+          pendingGnuTarget = symbols.intern(text);
           continue;
         }
         if (name == "packed")
@@ -1723,6 +1750,10 @@ namespace
           return;
       if constexpr (std::is_same_v<T, VariableDecl>)
       {
+        // GCC's target attribute is a function's (finishFunction takes it); GCC and clang ignore it on anything else,
+        // with a warning, and C's import does.
+        if (std::exchange(pendingGnuTarget, UINT32_MAX) != UINT32_MAX && !isC())
+          errorAt(pos, "GCC's target attribute is a function's: the instruction sets its code may use");
         // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
         // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
         // in d->alignment): the type's size with another alignment, which a typedef, an alias in kpp, cannot have. C's
@@ -2357,6 +2388,7 @@ namespace
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
       // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
@@ -3717,9 +3749,11 @@ namespace
       Restore<bool> restoreGnuPacked(pendingGnuPacked);
       Restore<Expr*> restoreGnuAlignment(pendingGnuAlignment);
       Restore<bool> restoreGnuMode(pendingGnuMode);
+      Restore<uint32_t> restoreGnuTarget(pendingGnuTarget);
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       uint32_t start = pos;
       skipAttributes();
       uint32_t flags = 0;
@@ -3827,6 +3861,7 @@ namespace
       f->attributes = pendingAttributes;
       noteDeprecation(f);
       pendingAttributes = 0;
+      f->target = std::exchange(pendingGnuTarget, UINT32_MAX);
       f->templateParams = templ.params;
       f->isTemplate = templ.present;
       // `void f(const auto& x)`, `int get(lua_State* L, auto PrototypeT::*... members)`: an
@@ -6864,6 +6899,7 @@ namespace
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       // `[[fallthrough]];`: C++'s spelling of `fallthrough;`.
       if (at(P::LBracket) && at(P::LBracket, 1) && atIdent(kwFallthrough, 2) && at(P::RBracket, 3) && at(P::RBracket, 4) && at(P::Semi, 5))
       {
@@ -9521,6 +9557,7 @@ namespace
     bool pendingGnuPacked = false;
     Expr* pendingGnuAlignment = nullptr;
     bool pendingGnuMode = false; // GCC's mode attribute in the declaration (pushDecl)
+    uint32_t pendingGnuTarget = UINT32_MAX; // GCC's target attribute in the declaration, its text interned (finishFunction)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them

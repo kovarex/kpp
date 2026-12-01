@@ -2960,6 +2960,35 @@ rules come as the libraries need them; ogg needed three:
   to 46, none new. SDL3's SSE3, SSSE3 and AVX2 functions (`_mm_hadd_ps`, `_mm_shuffle_epi8`, `_mm_maddubs_epi16`,
   `_mm256_*`) wait for the functions' target attributes: LLVM selects those instructions only in a function whose
   features have them.
+- GCC's target attribute, and SDL3's SSE3, SSSE3 and AVX2 operations (2026-12-01, 10 of SDL3's 46 code generation
+  errors): SDL3's audio converters and blitters build their SSE3, SSSE3, SSE4.1 and AVX2 code in functions that
+  SDL_TARGETING gives the instruction set (`__attribute__((target("ssse3")))`), the rest of the library having
+  x86-64's SSE2. kpp's parser skipped the attribute, LLVM selects no haddps, pshufb or packusdw in a function without
+  its instruction set ("Cannot select"), and the operations the code generator did not build by name were clang's
+  bodies: `_mm_hadd_ps`'s `__builtin_ia32_haddps` ("a call that did not resolve yet"), `_mm256_set_epi32`'s vector
+  literal, `_mm256_loadu_si256`'s `__m256i_u` ("a pointer (__m256i*) does not convert to ?* without a cast"). Now:
+  - a function's target attribute gives its definition LLVM's "target-features" of the names (`sse4` is SSE4.2,
+    `no-avx` takes AVX away), on a free function, a member function and a template alike. A name that is none of
+    x86's, `arch=` and `tune=` are errors, and so is the attribute on a variable; on arm64 it gives nothing, as clang
+    ignores x86's names there (the game's zstd has its bmi2 functions on Linux, whatever the processor).
+  - the code generator builds SSE3's horizontal sums and differences, SSSE3's `_mm_shuffle_epi8` and
+    `_mm_maddubs_epi16`, and the AVX and AVX2 integer operations SDL3 uses with their kin (`_mm256_` sets, loads and
+    stores, bitwise operations, sums and differences, high multiplies, `maddubs`, packs, `shuffle_epi8` and unpacks,
+    each within its 128-bit halves as the instructions are). One of them in a function whose attribute does not give
+    it the instruction set is an error, as clang's "requires target feature", and so is a 256-bit vector given or
+    returned by value in a function without AVX, which passes it in two SSE registers where AVX passes it in one
+    (clang: "changes the ABI"). A lambda has not its function's attribute, as in clang.
+  - kpp's inlining of trivial functions leaves a function with the attribute alone; LLVM inlines it only into a
+    caller that has its instruction sets.
+  - kpp's C++ back end (`--via-cpp`) writes the features as the function's target attribute, and the builtins of the
+    new operations and of the earlier ones it did not write (`_mm_cvtsd_ss`, the fences, `_mm_pause`, `_mm_empty`).
+  Tests: spec `interop/gcc_target_attribute_gives_a_function_sse3_ssse3_and_sse41` and `interop/avx2_integer_operations`
+  (each prints what the same code built by clang 19 prints, at -O0 and -O2; the previous kpp: the errors above), and
+  the errors `interop/sse_operation_without_its_instruction_set_is_error`,
+  `interop/avx_vector_by_value_without_avx_is_error`, `interop/gcc_target_attribute_names_instruction_sets_is_error`
+  and `interop/gcc_target_attribute_is_a_functions_is_error`. Code generation's errors went from 46 to 36, none new.
+  The game's kpp check on Linux has 0 errors; its zstd's 8 bmi2 functions, which it calls where the processor has
+  BMI2, are built with it now, as in its C build.
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists

@@ -165,6 +165,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   }
   resetFunctionState();
   currentFunction = f;
+  currentTarget = f->target;
   retypedLambda = nullptr;
   retypedLambdaTy = nullptr;
   // Its nodes were typed for this function alone (design.md 24): the checker's own copy by its walk,
@@ -317,7 +318,9 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     const char* resultExtension = s.resultExtension; // (signatureOf's, as its declarations have it)
     std::string header = std::string("define ") + (headerInline ? "weak_odr " : "") + (*resultExtension ? resultExtension + 1 + std::string(" ") : "") +
                          returnType + " " + name + "(" + params + ") " +
-                         attributeText(f) + "{\nentry:\n";
+                         attributeText(f) + targetFeatures(f) + "{\nentry:\n";
+    if (wideVectorIn(returnType) || wideVectorIn(params))
+      avxPassing(f->target, f, false);
     pushScope();
     size_t slot = 0;
     if (s.hasThis)

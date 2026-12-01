@@ -147,6 +147,9 @@
 
     std::string fn;      // current function text (after the allocas)
     std::string allocas; // entry-block allocas of the current function
+    // GCC's target attribute of the definition being emitted (FunctionDecl::target): the instruction sets its code may
+    // use (requireX86), UINT32_MAX for none, a lambda's operator's too (as in clang, a lambda has not its function's).
+    uint32_t currentTarget = UINT32_MAX;
     // --debug-info: the declaration (a function or a lambda) whose definition is being emitted and its
     // file, or null for a definition without line information (a global's startup function).
     Node* debugAt = nullptr;

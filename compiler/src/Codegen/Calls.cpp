@@ -724,7 +724,8 @@ auto codegen::Emitter::trivialDefinition(FunctionDecl* f, const TemplateArgs& ar
   auto* chosen = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
   if (written)
     *written = chosen;
-  if (!chosen->body || (chosen->file && chosen->file->isImported))
+  // (nor one whose target attribute gives it instruction sets of its own, which its caller may have not)
+  if (!chosen->body || (chosen->file && chosen->file->isImported) || chosen->target != UINT32_MAX)
     return nullptr;
   FunctionDecl* def = args.empty() ? chosen : global.instanceBody(chosen, definitionArguments(f, chosen, args), classTy);
   if (!def || !def->body || def->body->kind != NodeKind::BlockStmt || inlining.count(def) || retypedPerElement(def))
@@ -773,7 +774,7 @@ auto codegen::Emitter::trivialConstructor(FunctionDecl* f, const TemplateArgs& a
   auto* chosen = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
   if (written)
     *written = chosen;
-  if (!chosen->body || (chosen->file && chosen->file->isImported))
+  if (!chosen->body || (chosen->file && chosen->file->isImported) || chosen->target != UINT32_MAX)
     return nullptr;
   FunctionDecl* def = args.empty() ? chosen : global.instanceBody(chosen, definitionArguments(f, chosen, args), classTy);
   if (!def || !def->body || def->body->kind != NodeKind::BlockStmt || !static_cast<BlockStmt*>(def->body)->stmts.empty() || inlining.count(def) ||

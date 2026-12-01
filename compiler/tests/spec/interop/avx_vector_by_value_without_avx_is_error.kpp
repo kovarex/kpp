@@ -1,0 +1,35 @@
+// spec: a 256-bit vector given or returned by value in a function without AVX is an error, as clang's "AVX vector argument of type '__m256i' without 'avx' enabled changes the ABI": without AVX a function passes it in two SSE registers, with AVX in one, so a function of each kind would read it where the other did not put it; a function without a target attribute that takes one, a call that passes one from a function without AVX to one with it, and a lambda that returns one in a function of target("avx2"), as a lambda has not its function's attribute (clang's)
+// arch: x86_64 (x86's AVX: intrin.h, which another processor's C headers refuse)
+// error: avx_vector_by_value_without_avx_is_error.kpp:8: error: a function without AVX that takes or returns a 256-bit vector by value (an __m256i), which passes it in two SSE registers where AVX passes it in one: give the function GCC's __attribute__((target("avx"))), or an instruction set that has AVX, as clang asks
+// error: avx_vector_by_value_without_avx_is_error.kpp:20: error: a call that passes or returns a 256-bit vector by value (an __m256i) in a function without AVX
+// error: avx_vector_by_value_without_avx_is_error.kpp:25: error: a function without AVX that takes or returns a 256-bit vector by value (an __m256i), which passes it
+extern "C" import "intrin.h";
+
+void plain(__m256i*, __m256i)
+{
+}
+
+__attribute__((target("avx2"))) void wide(__m256i* out, __m256i v)
+{
+  *out = v;
+  plain(out, v);
+}
+
+void caller(__m256i* p)
+{
+  wide(p, *p);
+}
+
+__attribute__((target("avx2"))) void lambdas(__m256i* p)
+{
+  auto load = [p]() { return *p; };
+  *p = _mm256_add_epi32(load(), *p);
+}
+
+int main()
+{
+  alignas(32) int ints[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  caller((__m256i*)ints);
+  lambdas((__m256i*)ints);
+  return 0;
+}

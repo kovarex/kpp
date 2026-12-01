@@ -95,6 +95,138 @@ auto codegen::Emitter::sseImmediate(Expr* e) -> std::optional<int64_t>
   return evalConst(e, 0);
 }
 
+namespace
+{
+// GCC's names of x86's instruction sets that clang's target attribute takes, each LLVM's feature of that name, with
+// the rung of the vector ladder (Emitter::x86Level) it gives: 1 SSE ... 9 AVX-512, 0 none of it. The ladder's own rungs
+// (`ladder`) are what a `no-` takes away with those above them; another's `no-` takes nothing of the ladder (no-aes
+// leaves SSE2), but FMA's and F16C's AVX-512's, which has them.
+struct X86Feature
+{
+  std::string_view name;
+  int rung = 0;
+  bool ladder = false;
+};
+constexpr X86Feature x86Features[] = {
+  {"sse", 1, true}, {"sse2", 2, true}, {"sse3", 3, true}, {"ssse3", 4, true}, {"sse4.1", 5, true}, {"sse4.2", 6, true},
+  {"avx", 7, true}, {"avx2", 8, true}, {"avx512f", 9, true},
+  // (what each has of the ladder: FMA, F16C, VAES and VPCLMULQDQ have AVX, the AVX-VNNI kin AVX2, SSE4A SSE3)
+  {"fma", 7}, {"f16c", 7}, {"vaes", 7}, {"vpclmulqdq", 7}, {"fma4", 7}, {"xop", 7}, {"sm3", 7}, {"sse4a", 3},
+  {"avxvnni", 8}, {"avxifma", 8}, {"avxneconvert", 8}, {"avxvnniint8", 8}, {"avxvnniint16", 8}, {"sha512", 8}, {"sm4", 8},
+  {"aes", 2}, {"pclmul", 2}, {"sha", 2}, {"gfni", 2}, {"kl", 2}, {"widekl", 2},
+  {"avx512bw", 9}, {"avx512cd", 9}, {"avx512dq", 9}, {"avx512vl", 9}, {"avx512ifma", 9}, {"avx512vbmi", 9}, {"avx512vbmi2", 9},
+  {"avx512vnni", 9}, {"avx512bitalg", 9}, {"avx512vpopcntdq", 9}, {"avx512bf16", 9}, {"avx512fp16", 9}, {"avx512vp2intersect", 9},
+  {"mmx"}, {"evex512"}, {"adx"}, {"bmi"}, {"bmi2"}, {"lzcnt"}, {"popcnt"}, {"movbe"}, {"crc32"}, {"cx16"}, {"fxsr"}, {"xsave"},
+  {"xsavec"}, {"xsaveopt"}, {"xsaves"}, {"rdrnd"}, {"rdseed"}, {"fsgsbase"}, {"clflushopt"}, {"clwb"}, {"clzero"}, {"prfchw"},
+  {"rtm"}, {"tbm"}, {"lwp"}, {"mwaitx"}, {"sahf"}, {"pku"}, {"rdpid"}, {"shstk"}, {"waitpkg"}, {"movdiri"}, {"movdir64b"},
+  {"serialize"}, {"tsxldtrk"}, {"uintr"}, {"hreset"}, {"cldemote"}, {"enqcmd"}, {"invpcid"}, {"pconfig"}, {"ptwrite"},
+  {"rdpru"}, {"sgx"}, {"wbnoinvd"}, {"amx-tile"}, {"amx-int8"}, {"amx-bf16"}, {"amx-fp16"}, {"amx-complex"}, {"prefetchi"},
+  {"raoint"}, {"usermsr"}, {"cmpccxadd"},
+};
+
+// A target attribute's text read: its LLVM features ("+sse4.2,-evex512") and the rung of the ladder they give, from
+// x86-64's SSE2; or why it is none.
+struct X86Target
+{
+  std::string features;
+  int level = 2;
+  std::string error;
+};
+
+X86Target readX86Target(std::string_view text)
+{
+  X86Target t;
+  for (size_t from = 0; from <= text.size();)
+  {
+    size_t end = std::min(text.find(',', from), text.size());
+    std::string_view item = text.substr(from, end - from);
+    from = end + 1;
+    if (item.starts_with("arch=") || item.starts_with("tune=") || item.starts_with("fpmath=") || item == "default")
+    {
+      t.error = "GCC's target attribute's \"" + std::string(item) + "\" is not supported: kpp takes the instruction sets by name "
+                "(\"avx2,fma\")";
+      return t;
+    }
+    bool off = item.starts_with("no-");
+    std::string_view name = off ? item.substr(3) : item;
+    if (name == "sse4") // (clang's: SSE4.2, and no-sse4 takes SSE4.1 away)
+      name = off ? "sse4.1" : "sse4.2";
+    const X86Feature* found = nullptr;
+    for (const X86Feature& f : x86Features)
+      if (f.name == name)
+        found = &f;
+    if (!found)
+    {
+      t.error = "GCC's target attribute names \"" + std::string(item) + "\", which is none of x86's instruction sets kpp knows";
+      return t;
+    }
+    t.features += (t.features.empty() ? std::string() : std::string(",")) + (off ? "-" : "+") + std::string(name);
+    if (!off)
+      t.level = std::max(t.level, found->rung);
+    else if (found->ladder)
+      t.level = std::min(t.level, found->rung - 1);
+    else if (name == "fma" || name == "f16c")
+      t.level = std::min(t.level, 8);
+  }
+  return t;
+}
+
+constexpr const char* x86Rungs[][2] = {{"", ""},          {"SSE", "sse"},         {"SSE2", "sse2"}, {"SSE3", "sse3"},
+                                       {"SSSE3", "ssse3"}, {"SSE4.1", "sse4.1"},   {"SSE4.2", "sse4.2"}, {"AVX", "avx"},
+                                       {"AVX2", "avx2"},   {"AVX-512", "avx512f"}};
+}
+
+auto codegen::Emitter::targetFeatures(FunctionDecl* f) -> std::string
+{
+  // (on arm64 none: clang ignores x86's names there with a warning, and a function's code has no x86 instruction there;
+  // the game's zstd has its bmi2 functions on Linux, whatever the processor)
+  if (f->target == UINT32_MAX || sh.target.arm64())
+    return {};
+  X86Target t = readX86Target(sym(f->target));
+  if (!t.error.empty())
+    fail(f, t.error);
+  return "\"target-features\"=\"" + t.features + "\" ";
+}
+
+auto codegen::Emitter::x86Level(uint32_t target) -> int
+{
+  return target == UINT32_MAX ? 2 : readX86Target(sym(target)).level;
+}
+
+auto codegen::Emitter::requireX86(int level, const std::string& operation, Node* at) -> void
+{
+  if (x86Level(currentTarget) >= level || sh.target.arm64()) // (on arm64 sseBuiltin's error: no x86 operation there)
+    return;
+  fail(at, operation + " is " + x86Rungs[level][0] + "'s, which this function has not: give it GCC's __attribute__((target(\"" +
+               x86Rungs[level][1] + "\"))), or an instruction set that has " + x86Rungs[level][0] + ", as clang asks");
+}
+
+auto codegen::Emitter::wideVectorIn(std::string_view text) -> bool
+{
+  for (size_t at = text.find(" x "); at != std::string_view::npos; at = text.find(" x ", at + 3))
+  {
+    size_t open = text.rfind('<', at);
+    if (open == std::string_view::npos || at - open > 3)
+      continue; // (an array's `[32 x i8]`)
+    std::string_view count = text.substr(open + 1, at - open - 1), lane = text.substr(at + 3);
+    if ((count == "8" && (lane.starts_with("float>") || lane.starts_with("i32>"))) ||
+        (count == "4" && (lane.starts_with("double>") || lane.starts_with("i64>"))) ||
+        (count == "16" && lane.starts_with("i16>")) || (count == "32" && lane.starts_with("i8>")))
+      return true;
+  }
+  return false;
+}
+
+auto codegen::Emitter::avxPassing(uint32_t target, Node* at, bool call) -> void
+{
+  if (x86Level(target) >= 7 || sh.target.arm64())
+    return;
+  std::string what = call ? "a call that passes or returns a 256-bit vector by value (an __m256i) in a function without AVX"
+                          : "a function without AVX that takes or returns a 256-bit vector by value (an __m256i)";
+  fail(at, what + ", which passes it in two SSE registers where AVX passes it in one: give the function GCC's "
+                  "__attribute__((target(\"avx\"))), or an instruction set that has AVX, as clang asks");
+}
+
 auto codegen::Emitter::sseBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
 {
   std::optional<Value> v = sseX86(n, c);
@@ -134,6 +266,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     return Value{r, types.intType(32, true)};
   }
 
+  if (name.starts_with("_mm256_"))
+    return avx(name, c);
   if (!name.starts_with("_mm_"))
     return std::nullopt;
   if (std::optional<Value> v = mmx(name, c))
@@ -771,7 +905,28 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   if (name == "_mm_packus_epi32")
   {
     need(2);
+    requireX86(5, name, c);
     return asInt(call2("llvm.x86.sse41.packusdw", v8i16, v4i, arg(0, v4i), arg(1, v4i)), v8i16);
+  }
+
+  // --- SSE3's sums and differences of neighbouring lanes, the first operand's pairs then the second's; SSSE3's byte
+  //     shuffle and its products of unsigned and signed bytes, pairs summed with saturation: their instructions' ---
+  if (name == "_mm_hadd_ps" || name == "_mm_hsub_ps" || name == "_mm_hadd_pd" || name == "_mm_hsub_pd")
+  {
+    need(2);
+    requireX86(3, name, c);
+    const Ty* vt = suffix == "ps" ? v4f : v2d;
+    std::string a = arg(0, vt), b = arg(1, vt);
+    return sseResult(call2("llvm.x86.sse3." + name.substr(4, 4) + "." + suffix, vt, vt, a, b), vt, c);
+  }
+  if (name == "_mm_shuffle_epi8" || name == "_mm_maddubs_epi16")
+  {
+    need(2);
+    requireX86(4, name, c);
+    std::string a = arg(0, v16i8), b = arg(1, v16i8);
+    if (name == "_mm_shuffle_epi8")
+      return asInt(call2("llvm.x86.ssse3.pshuf.b.128", v16i8, v16i8, a, b), v16i8);
+    return asInt(call2("llvm.x86.ssse3.pmadd.ub.sw.128", v8i16, v16i8, a, b), v8i16);
   }
 
   // --- lane compares: all ones where true (epi32 ones are sseBuiltin's) ---
@@ -1388,6 +1543,153 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     return sseResult(r, v4f, c);
   }
   return std::nullopt;
+}
+
+auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optional<Value>
+{
+  const Ty* v8i32 = types.vectorType(types.intType(32), 8); // kpp's __m256i (GlobalScopeImpl's builtin)
+  const Ty* v4i64 = types.vectorType(types.intType(64), 4);
+  const Ty* v16i16 = types.vectorType(types.intType(16), 16);
+  const Ty* v32i8 = types.vectorType(types.intType(8), 32);
+  std::string suffix = name.substr(name.rfind('_') + 1);
+  const Ty* lanes = suffix == "epi8" || suffix == "epu8" ? v32i8 : suffix == "epi16" || suffix == "epu16" ? v16i16
+                  : suffix == "epi32" ? v8i32 : suffix == "epi64" || suffix == "epi64x" ? v4i64 : nullptr;
+  auto ll = [&](const Ty* t) { return llType(t, c); };
+  auto need = [&](size_t n)
+  {
+    if (c->args.size() < n)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // Argument i, an __m256i, as the lanes vt (a vector of another size, an __m128i's, is clang's error too)
+  auto arg = [&](size_t i, const Ty* vt)
+  {
+    const Ty* given = c->args[i]->ty ? types.unqualified(types.stripRef(c->args[i]->ty)) : nullptr;
+    if (given && given->kind == TyKind::Vector && given->inner && given->count * given->inner->bits != 256)
+      unsupported(c, name + " given " + types.toString(given, &symbols) + ", which is no __m256i");
+    return sseArg(c->args[i], vt, c);
+  };
+  auto result = [&](const std::string& r, const Ty* vt) // an __m256i: the lanes vt bitcast back
+  {
+    if (vt == v8i32)
+      return sseResult(r, v8i32, c);
+    std::string b = newTemp();
+    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(v8i32) + "\n";
+    return sseResult(b, v8i32, c);
+  };
+  auto call2 = [&](const std::string& intrinsic, const Ty* ret, const Ty* in)
+  {
+    std::string a = arg(0, in), b = arg(1, in);
+    std::string i = sseIntrinsic(intrinsic, ll(ret), ll(in) + ", " + ll(in));
+    return result(sseCall(i, ll(ret), ll(in) + " " + a + ", " + ll(in) + " " + b), ret);
+  };
+
+  // --- AVX's: the set forms (_mm256_set_ the highest lane first), the loads and stores ---
+  if (name == "_mm256_setzero_si256")
+  {
+    requireX86(7, name, c);
+    return sseResult("zeroinitializer", v8i32, c);
+  }
+  if ((name.starts_with("_mm256_set1_ep") || name.starts_with("_mm256_set_ep") || name.starts_with("_mm256_setr_ep")) && lanes &&
+      suffix != "epu8" && suffix != "epu16" && (suffix == "epi64x") == (lanes == v4i64))
+  {
+    bool one = name.starts_with("_mm256_set1_"), reversed = name.starts_with("_mm256_set_");
+    need(one ? 1 : lanes->count);
+    requireX86(7, name, c);
+    std::string v = "undef";
+    for (uint32_t i = 0; i < (one ? 1 : lanes->count); ++i)
+    {
+      std::string s = sseScalar(c->args[reversed ? lanes->count - 1 - i : i], lanes->inner, c), next = newTemp();
+      fn += "  " + next + " = insertelement " + ll(lanes) + " " + v + ", " + ll(lanes->inner) + " " + s + ", i32 " +
+            std::to_string(i) + "\n";
+      v = next;
+    }
+    if (one)
+    {
+      std::string all = newTemp();
+      fn += "  " + all + " = shufflevector " + ll(lanes) + " " + v + ", " + ll(lanes) + " undef, <" +
+            std::to_string(lanes->count) + " x i32> zeroinitializer\n";
+      v = all;
+    }
+    return result(v, lanes);
+  }
+  if (name == "_mm256_load_si256" || name == "_mm256_loadu_si256")
+  {
+    need(1);
+    requireX86(7, name, c);
+    std::string p = rvalue(c->args[0]).text, r = newTemp();
+    fn += "  " + r + " = load " + ll(v8i32) + ", ptr " + p + (name == "_mm256_load_si256" ? ", align 32\n" : ", align 1\n");
+    return sseResult(r, v8i32, c);
+  }
+  if (name == "_mm256_store_si256" || name == "_mm256_storeu_si256")
+  {
+    need(2);
+    requireX86(7, name, c);
+    std::string p = rvalue(c->args[0]).text, v = arg(1, v8i32);
+    fn += "  store " + ll(v8i32) + " " + v + ", ptr " + p + (name == "_mm256_store_si256" ? ", align 32\n" : ", align 1\n");
+    return Value{"", types.voidType(), false};
+  }
+
+  // --- AVX2's: the bitwise ones, sums and differences of lanes, products, packs, the byte shuffle and the unpacks, each
+  //     within its 128-bit halves as the instructions are ---
+  if (name == "_mm256_and_si256" || name == "_mm256_or_si256" || name == "_mm256_xor_si256" || name == "_mm256_andnot_si256")
+  {
+    need(2);
+    requireX86(8, name, c);
+    std::string a = arg(0, v8i32), b = arg(1, v8i32);
+    if (name == "_mm256_andnot_si256")
+      a = sseBinOp("xor", ll(v8i32), a, "<i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1>");
+    std::string op = name == "_mm256_or_si256" ? "or" : name == "_mm256_xor_si256" ? "xor" : "and";
+    return sseResult(sseBinOp(op, ll(v8i32), a, b), v8i32, c);
+  }
+  if ((name.starts_with("_mm256_add_epi") || name.starts_with("_mm256_sub_epi")) && lanes && suffix != "epi64x")
+  {
+    need(2);
+    requireX86(8, name, c);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return result(sseBinOp(name.starts_with("_mm256_add") ? "add" : "sub", ll(lanes), a, b), lanes);
+  }
+  if (name == "_mm256_mulhi_epi16" || name == "_mm256_mulhi_epu16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2(name == "_mm256_mulhi_epi16" ? "llvm.x86.avx2.pmulh.w" : "llvm.x86.avx2.pmulhu.w", v16i16, v16i16);
+  }
+  if (name == "_mm256_maddubs_epi16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2("llvm.x86.avx2.pmadd.ub.sw", v16i16, v32i8);
+  }
+  if (name == "_mm256_packus_epi16" || name == "_mm256_packs_epi16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2(name == "_mm256_packs_epi16" ? "llvm.x86.avx2.packsswb" : "llvm.x86.avx2.packuswb", v32i8, v16i16);
+  }
+  if (name == "_mm256_shuffle_epi8")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2("llvm.x86.avx2.pshuf.b", v32i8, v32i8);
+  }
+  if ((name == "_mm256_unpacklo_epi8" || name == "_mm256_unpackhi_epi8" || name == "_mm256_unpacklo_epi16" ||
+       name == "_mm256_unpackhi_epi16"))
+  {
+    need(2);
+    requireX86(8, name, c);
+    // the low (or high) lanes of each 128-bit half of the two operands interleaved, as clang's shuffle
+    uint32_t n = lanes->count, half = n / 2, from = name.starts_with("_mm256_unpackhi") ? half / 2 : 0;
+    std::string mask;
+    for (uint32_t h = 0; h < 2; ++h)
+      for (uint32_t i = 0; i < half / 2; ++i)
+        mask += (mask.empty() ? "i32 " : ", i32 ") + std::to_string(h * half + from + i) + ", i32 " +
+                std::to_string(n + h * half + from + i);
+    std::string a = arg(0, lanes), b = arg(1, lanes), r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", <" + std::to_string(n) +
+          " x i32> <" + mask + ">\n";
+    return result(r, lanes);
+  }
+  unsupported(c, "the AVX operation " + name);
 }
 
 auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>

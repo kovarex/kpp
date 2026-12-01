@@ -1908,6 +1908,22 @@ register, as clang 20 builds them: no MMX register is used, `_mm_empty` is emms,
 clang 19's mmintrin.h gives (interop/mmx_operations). A vector converts to a vector of its size alone,
 as in clang (interop/mmx_vector_of_another_size_is_error: an `__m64` given to an `__m128i` was an
 invalid bitcast that clang refused in the IR).
+GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`, before a function's declaration or after its
+result's type) gives the function the instruction sets it names, as GCC and clang do (2026-12-01, SDL3's
+SDL_TARGETING functions; until then the parser skipped it): GCC's names are LLVM's features, the definition's
+"target-features" (`sse4` is SSE4.2, `no-X` takes X away); a name x86 has not, `arch=` and `tune=` are errors, and
+so is the attribute on a variable; on arm64 it gives nothing, as clang ignores x86's names there (the game's zstd
+has its bmi2 functions on Linux, whatever the processor). An operation beyond SSE2 in a function without its
+instruction set is an error, as clang's "requires target feature" (SSE3's `_mm_hadd_ps`, SSSE3's `_mm_shuffle_epi8`,
+SSE4.1's `_mm_packus_epi32`, AVX's and AVX2's `_mm256_` ones), where LLVM could select none of its instructions; a
+lambda has not its function's attribute, as in clang (interop/sse_operation_without_its_instruction_set_is_error).
+kpp's inliner leaves a function with the attribute alone (LLVM's inlines it where the caller has its sets).
+`__m256i` is eight int32 lanes, as `__m128i` is four; a 256-bit vector given or returned by value in a function
+without AVX, at its definition or a call, is an error, as clang's "changes the ABI": AVX passes it in one register
+and SSE in two, so two such functions would look for it in different places
+(interop/avx_vector_by_value_without_avx_is_error). The operations built print what clang 19's print
+(interop/gcc_target_attribute_gives_a_function_sse3_ssse3_and_sse41, interop/avx2_integer_operations); another
+`_mm256_` one is an error until it is built.
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
