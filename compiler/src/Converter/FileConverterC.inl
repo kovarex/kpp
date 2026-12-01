@@ -2251,6 +2251,7 @@
           auto* cast = static_cast<CastExpr*>(e);
           cWalkExpr(cast->operand);
           cParenthesizedCastOperand(cast->operand);
+          cCompoundLiteralOfMacro(cast);
           break;
         }
         case NodeKind::SizeofExpr: cWalkExpr(static_cast<SizeofExpr*>(e)->operand); break;
@@ -2292,6 +2293,55 @@
       remove(toks[close].offset, toks[brace].offset - toks[close].offset);
       cBracedInitializer(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
       counts.add("compound literals written T{...} (C)");
+    }
+    // C: a compound literal whose braces a macro holds, `(VkComponentMapping)IDENTITY_SWIZZLE` (SDL_gpu_vulkan.c's
+    // `#define IDENTITY_SWIZZLE { VK_COMPONENT_SWIZZLE_IDENTITY, ... }`), which the parse reads as a cast of a name: the
+    // macro is written out at its use, and the parentheses go as a compound literal's do (cCompoundLiteral),
+    // `VkComponentMapping{ ... }`; they stayed, `(VkComponentMapping){ ... }`, a parenthesised name before braces.
+    void cCompoundLiteralOfMacro(CastExpr* cast)
+    {
+      if (cast->operand->kind != NodeKind::NameExpr || cast->type->kind != NodeKind::NamedType)
+        return;
+      auto* name = static_cast<NameExpr*>(cast->operand);
+      if (name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX || name->token >= toks.size())
+        return;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      std::optional<std::string> body = cNamedConstant(spelled) ? std::nullopt : cMacroTextAt(spelled, toks[name->token].offset);
+      if (!body || !cOneBraceList(trimmed(*body)))
+        return;
+      uint32_t open = cast->token, type = cast->type->token, close = name->token;
+      while (close > type && (close == name->token || toks[close].getKind() == TokenKind::Directive))
+        --close;
+      if (close <= type || !toks[open].is(P::LParen) || !toks[close].is(P::RParen))
+        return;
+      remove(toks[open].offset, toks[type].offset - toks[open].offset);
+      if (toks[type].is(Kw::struct_) || toks[type].is(Kw::union_) || toks[type].is(Kw::enum_))
+        remove(toks[type].offset, toks[type + 1].offset - toks[type].offset);
+      remove(toks[close].offset, toks[name->token].offset - toks[close].offset);
+      counts.add("compound literals whose braces a macro holds written T{...} (C)");
+    }
+    // Whether text is one brace list, `{ ... }`, its first brace closed by its last character (not `{ 1 }, { 2 }`).
+    static bool cOneBraceList(const std::string& text)
+    {
+      if (text.size() < 2 || text.front() != '{' || text.back() != '}')
+        return false;
+      int depth = 0;
+      for (size_t i = 0; i < text.size(); ++i)
+      {
+        char c = text[i];
+        if (c == '"' || c == '\'')
+        {
+          for (++i; i < text.size() && text[i] != c; ++i)
+            if (text[i] == '\\')
+              ++i;
+          continue;
+        }
+        if (c == '{')
+          ++depth;
+        else if (c == '}' && --depth == 0)
+          return i + 1 == text.size();
+      }
+      return false;
     }
     // C: an array's elements designated, `[N] = value` (SDL_shaders_gpu.c's shader tables, `[VERT_SHADER_LINEPOINT] = {`):
     // kpp's braces give an array its elements in order, so a designator goes where N is the element's place, the one

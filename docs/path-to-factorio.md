@@ -2762,6 +2762,12 @@ rules come as the libraries need them; ogg needed three:
   `c_aligned_attribute_after_array_bounds`. The library conversions are byte-identical; SDL3's kpp check, with Vulkan's
   Xlib and xcb surfaces in the trial configuration's import defines on Linux and FreeBSD (12 errors fewer, 1,197), went
   to 1,191 errors, none new, and 27 after the unused pass (from 33).
+- A compound literal whose braces a macro holds (2026-12-01, 2 of SDL3's kpp check's errors): SDL_gpu_vulkan.c's
+  `return (VkComponentMapping)IDENTITY_SWIZZLE;`, the macro a brace list, which the converter's parse reads as a cast of
+  a name, kept its parentheses when the macro was written out at its use, `(VkComponentMapping){ ... }`, "expected ';'
+  after return". They go as a compound literal's do, `VkComponentMapping{ ... }` (cCompoundLiteralOfMacro). Cppinput
+  case `c_compound_literal_of_a_macro`. The library conversions are byte-identical; SDL3's kpp check went from 1,191
+  errors to 1,189, none new, and 25 after the unused pass (from 27).
 
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
