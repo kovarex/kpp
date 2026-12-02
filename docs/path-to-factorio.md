@@ -3268,6 +3268,15 @@ rules come as the libraries need them; ogg needed three:
   written. Test: cppinput case `c_if_line_macros_written_out_first.c` (the X macro's list of operators, an operator
   after a number, a macro that names itself, a macro's use in another's arguments, a name that `##` makes), which the
   previous converter does not convert ("cannot evaluate" at each).
+- Enumerators and cases that an object-like macro writes (2026-12-02, libpng): pngstruct.h's
+  `typedef enum { PNG_KNOWN_CHUNKS PNG_INDEX_unknown } png_index;`, whose PNG_CHUNK writes `PNG_INDEX_IHDR = (0),` and
+  so on, and pngrutil.c's png_chunk_index_from_name, a switch in which PNG_KNOWN_CHUNKS writes
+  `case png_IHDR: return PNG_INDEX_IHDR;` and so on before its default. The parse read a function-like macro's use as
+  enumerators or as a statement, but an object-like one's as an expression, which these are not ("expected ';' after
+  declaration", "expected ';' after expression"). In C and C++, a name in capitals before another enumerator is now a
+  macro's enumerators (MacroDecl), and one before a case's label, a default or its block's end a macro's statements
+  (MacroStmt), which the conversion writes out. Test: cppinput case `c_object_like_macro_enumerators_and_cases.c`,
+  which the previous converter does not convert (those errors).
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
