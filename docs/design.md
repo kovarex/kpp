@@ -434,7 +434,12 @@ builds win less unless machine code is cached per function.
     aligned attribute gives its type's own alignment (OpenCL's `typedef int32_t cl_int __attribute__((aligned(4)));`
     in its headers for GCC, linux/types.h's `__aligned_u64`) is left out too: the parser does not know types' sizes,
     and telling the two apart takes the target's (open: asking clang for each such typedef's alignment, as the
-    import asks it to expand macro calls);
+    import asks it to expand macro calls). A mode is told apart where it and its type are 8 bytes on every target
+    kpp builds for (2026-12-02): word, unwind_word, pointer and DI on long long, int64_t, uint64_t, intptr_t or
+    uintptr_t keep the typedef, as its type's (clang's unwind.h `typedef uintptr_t _Unwind_Word
+    __attribute__((__mode__(__unwind_word__)));`, what _Unwind_GetIPInfo returns, which libbacktrace's unwind
+    callbacks call: until then left out, and they did not compile; spec
+    interop/c_typedef_with_mode_of_its_own_size_is_imported);
   - `vector_size` in kpp code (kpp's SIMD types are the compiler's own); a class aligned both before its keyword and
     after its closing brace, and a variable both by its declaration and by an attribute after its name.
   Until then kpp skipped packed (glibc's `struct epoll_event` was 16 bytes and 8-aligned where C has 12 and 1, and

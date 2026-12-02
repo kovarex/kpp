@@ -837,7 +837,15 @@ namespace
         if (name == "packed")
           pendingGnuPacked = true;
         else if (name == "mode")
+        {
           pendingGnuMode = true;
+          // (the mode by its name, with or without its underscores: word, unwind_word, pointer and DI are 8 bytes on every
+          // target kpp builds for, x86-64's and arm64's)
+          std::string_view mode = at(P::LParen) && atIdent(1) ? spelling(1) : std::string_view();
+          if (mode.size() > 4 && mode.starts_with("__") && mode.ends_with("__"))
+            mode = mode.substr(2, mode.size() - 4);
+          pendingGnuModeEightBytes = mode == "word" || mode == "unwind_word" || mode == "pointer" || mode == "DI";
+        }
         else if (name == "noreturn")
           pendingAttributes |= ATTR_NoReturn;
         else if (name == "vector_size" && isC())
@@ -1765,8 +1773,13 @@ namespace
         }
         // GCC's mode attribute makes a type of another size (glibc's `typedef int register_t __attribute__ ((__mode__
         // (__word__)));` is 8 bytes, not int's 4): a typedef of it is left out of C's import as an aligned one, anything
-        // else is an error (in a C struct its layout's, ClassDecl::importError). Until 2026-11-30 it was skipped.
-        if (pendingGnuMode)
+        // else is an error (in a C struct its layout's, ClassDecl::importError). Until 2026-11-30 it was skipped. A mode of
+        // 8 bytes on an integer type of 8 bytes on every target is its own size, and the typedef its type's: clang's
+        // unwind.h `typedef uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));`, the unwinder's word, the
+        // type of what _Unwind_GetIPInfo returns, which libbacktrace's unwind callbacks call (until 2026-12-02 left out:
+        // their `pc = _Unwind_GetIPInfo (context, &ip_before_insn);` was "codegen does not support an operator with a
+        // class on the right that no function defines yet").
+        if (pendingGnuMode && !(isC() && (d->flags & DF_Typedef) && pendingGnuModeEightBytes && eightBytesOnEveryTarget(d->type)))
         {
           if (d->flags & DF_Typedef)
           {
@@ -1798,6 +1811,18 @@ namespace
         if constexpr (std::is_same_v<T, VariableDecl>)
           if ((d->flags & DF_Typedef) && d->name.parts.size() == 1)
             cTypedefNames.insert(d->name.parts[0].symbol);
+    }
+
+    // An integer type of 8 bytes on every target kpp builds for: long long, and the C library's typedefs of 64 bits and of a
+    // pointer's size (not long, 4 bytes on Windows).
+    bool eightBytesOnEveryTarget(const Type* type) const
+    {
+      if (type && type->kind == NodeKind::BuiltinType)
+        return static_cast<const BuiltinType*>(type)->longCount == 2;
+      if (!type || type->kind != NodeKind::NamedType || static_cast<const NamedType*>(type)->name.parts.size() != 1)
+        return false;
+      std::string_view name = symbols.name(static_cast<const NamedType*>(type)->name.parts[0].symbol);
+      return name == "intptr_t" || name == "uintptr_t" || name == "int64_t" || name == "uint64_t";
     }
 
     // A typedef to which GCC's aligned attribute gives an alignment of its own (pushDecl): C's import leaves it out, kpp
@@ -9701,6 +9726,7 @@ namespace
     bool pendingGnuPacked = false;
     Expr* pendingGnuAlignment = nullptr;
     bool pendingGnuMode = false; // GCC's mode attribute in the declaration (pushDecl)
+    bool pendingGnuModeEightBytes = false; // and whether its mode is 8 bytes on every target
     uint32_t pendingGnuTarget = UINT32_MAX; // GCC's target attribute in the declaration, its text interned (finishFunction)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.

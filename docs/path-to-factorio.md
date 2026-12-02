@@ -3341,6 +3341,18 @@ rules come as the libraries need them; ogg needed three:
   nothing names), and the import's cache is written again (its key's version 21). Test: spec
   `interop/c_macro_casts_to_void_pointers`, which the previous compiler does not compile ("'SPEC_FAILED' is not
   declared").
+- A C typedef whose GCC mode is its type's own size (2026-12-02, libbacktrace): clang's unwind.h has `typedef
+  uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));`, and _Unwind_Sword of intptr_t the same way;
+  _Unwind_GetIPInfo returns an _Unwind_Word. The parse leaves out a C typedef with a mode attribute, as a mode makes a
+  type of another size, which kpp's types cannot say (c_typedef_with_aligned_or_mode_attribute_is_not_imported), so
+  backtrace.c's and simple.c's unwind callbacks, which assign _Unwind_GetIPInfo's value to a uintptr_t, did not
+  compile ("codegen does not support an operator with a class on the right that no function defines yet"). A mode of
+  8 bytes on every target kpp builds for (word, unwind_word, pointer and DI, with or without their underscores: x86-64's
+  and arm64's) on a type of 8 bytes on every target (long long, intptr_t, uintptr_t, int64_t and uint64_t; not long, 4
+  bytes on Windows) is the type's own size, and such a typedef is kept, its type's (pendingGnuModeEightBytes,
+  eightBytesOnEveryTarget); glibc's register_t, an int of the word's mode, stays out. Test: spec
+  `interop/c_typedef_with_mode_of_its_own_size_is_imported`, which the previous compiler does not compile
+  ("'spec_unwind_sword' is not declared").
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
