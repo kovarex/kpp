@@ -1350,9 +1350,10 @@ jobs:
 
       # A version names one commit (docs/build.md, "Versions"): a push or hand-started run whose tag
       # v<version> names another commit already publishes nothing, and no tag is moved. On 2026-12-02
-      # dc7a7e44's run moved v0.2.2064 from 01d1f25c and replaced that release's files: master's
-      # first-parent count, the version then, had gone back from 2079. The same commit's release is
-      # updated in place (a run started again); the nightly tag, the day's release, is replaced by design.
+      # dc7a7e44's run moved v0.2.2064 from 01d1f25c and replaced that release's files: a merge of
+      # master into a pull request's branch, which master then moved to, had made master's first-parent
+      # count go back from 2079 (master is a straight line of commits since). The same commit's release
+      # is updated in place (a run started again); the nightly tag, the day's release, is replaced by design.
       - name: The version is this commit's alone
         if: startsWith(env.KPP_TAG, 'v')
         shell: powershell

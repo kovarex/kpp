@@ -72,7 +72,11 @@ Decided by kovarex; every thread follows them.
   `cmd /c rd /s /q`, never PowerShell `Remove-Item -Recurse`, which can follow a junction into
   C:\Factorio. Rebase onto origin/master; push fast-forward when `compiler\tests\gate.cmd` passes
   (run_tests' quick run beside the spec, about 3 minutes; kovarex 2026-11-04: speed over zero risk)
-  and push again without re-gating when the rebase is clean. CI runs everything (run_tests --full,
+  and push again without re-gating when the rebase is clean. Master is a straight line of commits, as if pull
+  requests did not exist (kovarex, 2026-12-02): a change lands rebased onto master or squashed, never with a
+  merge commit, a merge of master into its branch included (one made kpp's version go back, docs/build.md
+  "Versions"); a session that cannot update its pull request's branch pushes the rebased commits to master and
+  closes the pull request, naming them. CI runs everything (run_tests --full,
   every spec configuration, FreeBSD) on every push, and thread H runs `convert.cmd` and the game's
   tests on master in batches and bisects a red one; whoever broke master fixes it first. A risky
   codegen or converter change also needs `convert.cmd` before its push: headline 0, tests errors 0
