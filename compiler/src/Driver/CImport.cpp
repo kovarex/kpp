@@ -543,7 +543,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     std::string number =
       body.size() > 3 && body.front() == '(' && body.back() == ')' && body[1] == '-' ? body.substr(2, body.size() - 3) : body;
     bool plainNumber = number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(number);
-    if (name.empty() || body.empty() || (internal && !alias && !plainNumber))
+    // (not NULL, stddef.h's `((void *)0)` too: kpp writes nullptr, and a program that names NULL is an error; until
+    // 2026-12-02 an import of libpng's png.h had it, and SDL_thread.h's two macros of it: voidPointerCast's comment)
+    if (name.empty() || body.empty() || (internal && !alias && !plainNumber) || name == "NULL")
       continue;
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
     bool tagNext = false; // `struct` or `union` read in a sizeof's parentheses: its tag is the next name
@@ -608,8 +610,27 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         while (k > 0 && body[k - 1] == ' ')
           --k;
         tagNext = (word == "struct" || word == "union") && k > 0 && body[k - 1] == '(' && sizeofBefore(k - 1);
-        bool known =
-          tagNext || prefix || typeWords.count(word) || typedefs.count(word) || candidates.count(word) || values.count(word);
+        // (`void` as the type of a cast to its pointer, `(void *)`: glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`,
+        // which mmap returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT; until 2026-12-02 none was a constant,
+        // "'MAP_FAILED' is not declared" in libbacktrace's mmap.c, but where valueNames took `void` for a function's name,
+        // as it does in libpng's `extern void ( png_set_sig_bytes) (...)`, which the game imports. Not `(void)`, a cast
+        // that makes no value.)
+        auto voidPointerCast = [&]()
+        {
+          size_t before = i, after = j;
+          while (before > 0 && body[before - 1] == ' ')
+            --before;
+          while (after < body.size() && body[after] == ' ')
+            ++after;
+          if (word != "void" || before == 0 || body[before - 1] != '(' || after >= body.size() || body[after] != '*')
+            return false;
+          ++after;
+          while (after < body.size() && body[after] == ' ')
+            ++after;
+          return after < body.size() && body[after] == ')';
+        };
+        bool known = tagNext || prefix || typeWords.count(word) || typedefs.count(word) || candidates.count(word) ||
+                     values.count(word) || voidPointerCast();
         if (tag ? !tags.count(word) : !known)
           namesKnown = false;
       }
@@ -1401,7 +1422,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 20\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 21\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

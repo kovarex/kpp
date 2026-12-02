@@ -3329,6 +3329,18 @@ rules come as the libraries need them; ogg needed three:
   kpp's `fallthrough;`. Test: cppinput case `c_libbacktrace_fallthrough_attribute_test.c`, which the previous converter
   does not convert (that error). The other libraries' conversions are unchanged, curl's, sdl-mixer's, SDL3's and
   png's too.
+- C macros that cast an integer to void* (2026-12-02, libbacktrace): glibc's sys/mman.h has `#define MAP_FAILED
+  ((void *) -1)`, which mmap returns on an error and with which mmap.c and mmapio.c compare its result, and dlfcn.h
+  has RTLD_DEFAULT and RTLD_NEXT the same way. kpp's C import makes a constant of a macro whose body is numbers, casts
+  to the C types it knows and their operators (macroConstants), and `void` was none of those, so the converted files
+  did not compile ("'MAP_FAILED' is not declared"); only an import whose scan of its declarations took `void` for a
+  function's name (valueNames, of libpng's `extern void ( png_set_sig_bytes) (...)`: the game's) had such constants.
+  `(void *)` is a cast's type there now, and such a macro a void* constant of the value C's cast makes (all ones for
+  -1); stddef.h's NULL, `((void *)0)`, stays out (kpp writes nullptr, and a program that names NULL is an error: the
+  game's import loses NULL and SDL_thread.h's SDL_BeginThreadFunction and SDL_EndThreadFunction, NULL on Linux, which
+  nothing names), and the import's cache is written again (its key's version 21). Test: spec
+  `interop/c_macro_casts_to_void_pointers`, which the previous compiler does not compile ("'SPEC_FAILED' is not
+  declared").
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

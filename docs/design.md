@@ -385,6 +385,12 @@ builds win less unless machine code is cached per function.
   A system header's macro that is a call (glibc's `#define SIGRTMIN (__libc_current_sigrtmin ())`, whose value C
   takes at each use) or a member's path (linux/input.h's `#define input_event_sec time.tv_sec`) is no constant: a
   converted C library has it written out where its code names it (path-to-factorio.md, "Converting the C libraries").
+- A header's macro that casts an integer to void* (glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`, which mmap
+  returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT) is a void* constant of the value C's cast makes (all
+  ones for -1); stddef.h's NULL, `((void *)0)`, is none (kpp writes nullptr). Until 2026-12-02 such a macro was a
+  constant only in an import that took `void` for a function's name, as libpng's `extern void ( png_set_sig_bytes)
+  (...)` made the game's, NULL among them, and libbacktrace's mmap.c was "'MAP_FAILED' is not declared" (spec
+  interop/c_macro_casts_to_void_pointers).
 - MS C's anonymous member of a named struct type (`MONITORINFO;` inside winuser.h's
   MONITORINFOEXW, whose C++ version derives from it): as a struct's first data member it becomes a
   base at offset 0, as C++ has it, so the layout is C's and its members are the struct's; anywhere
