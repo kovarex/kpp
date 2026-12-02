@@ -19,6 +19,19 @@ class GlobalScope;
 // long check (tests\lsp\queue: changes taken ahead of a check, caret requests, cancellations).
 int runLanguageServer(int argc, char** argv, CompileFunction compile);
 
+// Code queries (docs/ide.md, "Code queries"): `kpp query [CELL] TOOL [ARGUMENTS]`, what an agent asks of a program by
+// name (a declaration, a class's members, a function's uses, callers and body ...), answered as compact text by the
+// compile server of the project's cell (server.hpp, queryThroughServer), which keeps the program checked for the next.
+int runQuery(int argc, char** argv, CompileFunction compile);
+
+// A query's answer from the program as its files are now, in this process (a compile server's, or a client's that
+// reached none): the cell's options (`--target T`, `--configuration C`, `--set NAME=VALUE`) in the current directory,
+// the project's folder, checked first (from the program kept for the last query where it can be); arguments: the
+// tool's, a JSON object. self: the kpp the client ran (its standard library is the one checked). The exit code: 0 an
+// answer, 1 none (nothing of that name, a file the program does not have), 2 a request it does not take.
+int answerQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
+                const std::string& arguments, std::string& answer);
+
 // The program the last build kept (main.cpp), for queries: f runs with it locked, so no build
 // changes it meanwhile. False when no build was kept.
 struct KeptProgram

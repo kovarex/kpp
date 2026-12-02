@@ -1,0 +1,35 @@
+using ShapeList = std::Vector<geometry::Shape*>;
+
+i32 totalArea(const ShapeList& shapes)
+{
+  i32 total = 0;
+  for (geometry::Shape* s : shapes)
+    total += s->area();
+  return total;
+}
+
+// What no code calls: no instance of it is made.
+template<class T>
+void growAll(std::Vector<T>& boxes)
+{
+  for (T& b : boxes)
+    b.grow();
+}
+
+i32 main()
+{
+  geometry::Square square(2);
+  geometry::Circle circle(1);
+  ShapeList shapes;
+  shapes.push_back(&square);
+  shapes.push_back(&circle);
+  square.grow(1);
+  Box box;
+  box.grow();
+  if constexpr (!config::debug)
+    box.grow(2);
+  Color color = Color::Red;
+  if (color.isWarm())
+    box.stacked = 1;
+  return totalArea(shapes) + box.volume() - 30;
+}

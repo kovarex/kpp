@@ -882,12 +882,17 @@ set (they are in its key, or hashed and checked per build).
   194 ms, with the console 116 to 128 ms; a new process 146 to 157 ms.) A second server for a key fails to create the pipe
   (FILE_FLAG_FIRST_PIPE_INSTANCE) and exits, so racing clients share one. A client that reaches no
   server, or loses it before the answer, says so on stderr and builds in its own process.
-- **Request:** `KPS1`, a u32 kind (1 build, 2 stop); for a build the kpp path the client ran
+- **Request:** `KPS1`, a u32 kind (1 build, 2 stop, 3 query); for a build the kpp path the client ran
   (argv[0]: the stdlib is found next to it, not next to the copy), the working directory, the
   arguments (u32 count, then each) and the environment block (UTF-16, as
   GetEnvironmentStringsW returns it). A string is a u32 byte count and the bytes. The server sets
   the directory and replaces its environment with the client's (TMP holds the C import cache, LIB
-  and INCLUDE are clang's link's, KPP_CLANG...).
+  and INCLUDE are clang's link's, KPP_CLANG...). A query (`kpp query`, [ide.md](ide.md), "Code queries",
+  2026-12-02) is a build's request whose directory is the project's folder and whose arguments are the
+  cell's options (`--configuration C`, then `--target T` and `--set NAME=VALUE` as given), followed by the
+  tool's name and its arguments (a JSON object). The server answers it from the program it checks for
+  queries, kept between them (buildInThisProcess, as `kpp --lsp` checks): the answer's text in stdout
+  frames, then its exit code. Its log has a line for each (`query N: TOOL ARGUMENTS`, `query N done`).
 - **Answer:** frames of a u8 type (1 stdout, 2 stderr, 3 exit code, 4 the server's process id,
   sent first), a u32 count and the bytes, ending with the exit code's frame. The build's stdout and stderr (the CRT streams, descriptors
   1 and 2, and the standard handles clang inherits through system()) are pipes that two threads

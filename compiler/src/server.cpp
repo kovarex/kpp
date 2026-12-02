@@ -1,4 +1,5 @@
 #include "server.hpp"
+#include "lsp.hpp"
 #include "source.hpp"
 
 #include "host.hpp"
@@ -107,16 +108,17 @@ namespace
 #include <vector>
 
 // The protocol (docs/compile-speed.md, "The compile server: protocol"). One named pipe per key,
-// one client at a time. A request: "KPS1", a u32 kind (1 build, 2 stop), then for a build the
+// one client at a time. A request: "KPS1", a u32 kind (1 build, 2 stop, 3 query), then for a build the
 // kpp path the client ran, its working directory, its arguments (a u32 count, then each) and its
-// environment (UTF-16, as GetEnvironmentStringsW gives it); a string is a u32 byte count and the
+// environment (UTF-16, as GetEnvironmentStringsW gives it); a query's as a build's, its arguments the
+// cell's, then the tool's name and its arguments (JSON); a string is a u32 byte count and the
 // bytes. The answer: frames of a u8 type (1 stdout, 2 stderr, 3 exit code, 4 the server's process
 // id, sent first), a u32 byte count and the bytes, ending with the exit code's frame. The server
 // logs what it does to %TEMP%\kpp-server\KEY.log: a client that loses its server says why.
 
 namespace
 {
-  const uint32_t buildRequest = 1, stopRequest = 2;
+  const uint32_t buildRequest = 1, stopRequest = 2, queryRequest = 3;
   const uint8_t stdoutFrame = 1, stderrFrame = 2, exitFrame = 3, processFrame = 4;
   const int64_t idleSeconds = 3600;
 
@@ -908,7 +910,7 @@ namespace
     std::function<std::vector<std::string>()> left; // the files the build leaves (replayBuild's)
   };
   Session* session = nullptr;
-  size_t builds = 0;
+  size_t builds = 0, queries = 0;
   std::atomic<bool> busy{false};
   std::atomic<int64_t> lastActivity{0};
   std::atomic<size_t> arrivals{0}; // the clients that reached the server, counted before it takes each (runServer)
@@ -1498,12 +1500,16 @@ namespace
         return true;
       args.push_back(std::move(a));
     }
-    if (!readString(client, environment))
+    std::string tool, toolArguments; // (a query's)
+    if (!readString(client, environment) || (kind == queryRequest && (!readString(client, tool) || !readString(client, toolArguments))))
     {
       logLine("a client's request was cut short");
       return true;
     }
-    logLine("build %zu: %u arguments, in %s, the last %s", ++builds, argc, cwd.c_str(), args.back().c_str());
+    if (kind == queryRequest)
+      logLine("query %zu: %s %.300s, in %s", ++queries, tool.c_str(), toolArguments.c_str(), cwd.c_str());
+    else
+      logLine("build %zu: %u arguments, in %s, the last %s", ++builds, argc, cwd.c_str(), args.back().c_str());
     applyEnvironment(environment);
     if (const char* crash = getenv("KPP_SERVER_CRASH_TEST"); crash && strcmp(crash, "1") == 0)
     {
@@ -1523,6 +1529,20 @@ namespace
       return true;
     }
 #endif
+    // A query (docs/ide.md, "Code queries"): its check is a build of this process's own (buildInThisProcess, its
+    // output kept for the answer), and the answer is sent as the client's stdout.
+    if (kind == queryRequest)
+    {
+      auto started = std::chrono::steady_clock::now();
+      std::string self = args[0], answer;
+      args.erase(args.begin());
+      int code = answerQuery(compile, self, args, tool, toolArguments, answer);
+      for (size_t at = 0; at < answer.size(); at += 1 << 20) // (in frames of up to a MB)
+        sendFrame(s, stdoutFrame, answer.data() + at, uint32_t(std::min<size_t>(answer.size() - at, 1 << 20)));
+      sendFrame(s, exitFrame, &code, 4);
+      logLine("query %zu done, exit %d, %s", queries, code, secondsSince(started).c_str());
+      return true;
+    }
     if (!redirectOutput(s))
     {
       const char* message = "kpp server: cannot redirect the build's output\n";
@@ -1559,7 +1579,8 @@ namespace
 
 bool servingBuild() { return session != nullptr; }
 
-int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err, std::vector<std::string>* notes)
+int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err, std::vector<std::string>* notes,
+                       bool* replayed)
 {
   Session s;
   s.local = true;
@@ -1581,8 +1602,12 @@ int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, s
     std::lock_guard lock(s.writeLock);
     *notes = s.notes;
   }
+  if (replayed)
+    *replayed = s.replayed;
   return result;
 }
+
+void logServerLine(const std::string& line) { logLine("%s", line.c_str()); }
 
 bool replayDisabled() { return replayOff; }
 
@@ -1693,17 +1718,18 @@ void buildDone(int exitCode)
   _exit(exitCode);
 }
 
-int runClient(int argc, char** argv, CompileFunction compile)
+namespace
 {
-  std::string exe = modulePath(), cwd = currentDirectory();
-  std::vector<std::string> args = argumentsOf(argc, argv);
-  std::string key = serverKey(exe, cwd, args), name = pipeName(key);
-  std::string noServer; // why no server could be reached
-  Channel pipe = connectPipe(name, 0, &noServer);
-  bool startedOne = pipe == noChannel;
-  std::chrono::steady_clock::time_point startedAt; // (when this client began to start one)
-  if (pipe == noChannel)
+  // The server of key (exe's, for args in cwd), reached, or started first when none runs (runClient's, a query's):
+  // noChannel, with noServer saying why (startSteps the steps), when none could be.
+  Channel reachServer(const std::string& exe, const std::string& cwd, const std::vector<std::string>& args, const std::string& key,
+                      std::string& noServer)
   {
+    std::string name = pipeName(key);
+    Channel pipe = connectPipe(name, 0, &noServer);
+    if (pipe != noChannel)
+      return pipe;
+    std::chrono::steady_clock::time_point startedAt; // (when this client began to start one)
     startSteps.push_back("connect, before starting one: " + noServer);
     noServer.clear();
     // KEY.args before the server starts: a stop of its project that comes meanwhile finds it (and
@@ -1741,7 +1767,29 @@ int runClient(int argc, char** argv, CompileFunction compile)
     if (starting >= 0)
       close(starting);
 #endif
+    // A server this client started: the steps go into its log, not to the build's output (whose stderr
+    // a build with a server and one without must print alike).
+    // (in the log's own form: a time and the client's process id)
+    if (pipe != noChannel)
+    {
+      startSteps.push_back("connect: reached, " + secondsSince(startedAt) + " after starting the server");
+      std::string own = serverLog;
+      serverLog = logPath(key);
+      for (const std::string& step : startSteps)
+        logLine("client: %s", step.c_str());
+      serverLog = own;
+    }
+    return pipe;
   }
+}
+
+int runClient(int argc, char** argv, CompileFunction compile)
+{
+  std::string exe = modulePath(), cwd = currentDirectory();
+  std::vector<std::string> args = argumentsOf(argc, argv);
+  std::string key = serverKey(exe, cwd, args);
+  std::string noServer; // why no server could be reached
+  Channel pipe = reachServer(exe, cwd, args, key, noServer);
   // The steps, when no server was reached.
   auto printSteps = [&]
   {
@@ -1758,18 +1806,6 @@ int runClient(int argc, char** argv, CompileFunction compile)
     fprintf(stderr, "kpp: no compile server could be reached (%s; its log, if it wrote one: %s); building in this process\n", noServer.empty() ? "no reason known" : noServer.c_str(), logPath(key).c_str());
     printSteps();
     return compile(argc, argv);
-  }
-  // A server this client started: the steps go into its log, not to the build's output (whose stderr
-  // a build with a server and one without must print alike).
-  // (in the log's own form: a time and the client's process id)
-  if (startedOne)
-  {
-    startSteps.push_back("connect: reached, " + secondsSince(startedAt) + " after starting the server");
-    std::string own = serverLog;
-    serverLog = logPath(key);
-    for (const std::string& step : startSteps)
-      logLine("client: %s", step.c_str());
-    serverLog = own;
   }
   std::string request = requestHeader(buildRequest);
   putString(request, exe);
@@ -1858,6 +1894,57 @@ int runClient(int argc, char** argv, CompileFunction compile)
   fprintf(stderr, "kpp: the compile server ended without finishing the build (read error %lu; its log, %s, ends: %s); building in this process\n",
           readError, logPath(key).c_str(), why.empty() ? "(nothing)" : why.c_str());
   return compile(argc, argv);
+}
+
+bool queryThroughServer(const std::string& cwd, const std::vector<std::string>& args, const std::string& tool, const std::string& arguments,
+                        std::string& answer, int& exitCode, std::string& why)
+{
+  std::string exe = modulePath();
+  std::string key = serverKey(exe, cwd, args);
+  Channel pipe = reachServer(exe, cwd, args, key, why);
+  if (pipe == noChannel)
+  {
+    why = (why.empty() ? std::string("no reason known") : why) + "; its log, if it wrote one: " + logPath(key);
+    return false;
+  }
+  std::string request = requestHeader(queryRequest);
+  putString(request, exe);
+  putString(request, cwd);
+  putU32(request, uint32_t(args.size()));
+  for (const std::string& a : args)
+    putString(request, a);
+  putString(request, clientEnvironment());
+  putString(request, tool);
+  putString(request, arguments);
+  answer.clear();
+  if (writeAll(pipe, request.data(), request.size()))
+  {
+    std::string data;
+    for (;;)
+    {
+      char head[5];
+      uint32_t size = 0;
+      if (!readAll(pipe, head, 5))
+        break;
+      memcpy(&size, head + 1, 4);
+      data.resize(size);
+      if (size && !readAll(pipe, data.data(), size))
+        break;
+      if (head[0] == exitFrame && size == 4)
+      {
+        memcpy(&exitCode, data.data(), 4);
+        closeChannel(pipe);
+        return true;
+      }
+      if (head[0] == stdoutFrame)
+        answer += data;
+    }
+  }
+  closeChannel(pipe);
+  answer.clear();
+  std::string last = lastLogLine(logPath(key));
+  why = "the compile server ended without answering (its log, " + logPath(key) + ", ends: " + (last.empty() ? "(nothing)" : last) + ")";
+  return false;
 }
 
 namespace

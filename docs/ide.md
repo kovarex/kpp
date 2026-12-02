@@ -628,3 +628,64 @@ path, the sources are read only when their stamp changed, and nothing is lexed a
 in full both times, until codegen kept its session across errors (006315e6): with both, master
 d336a43e, every check of the session is 0.17 to 0.44 s (an error typed 0.35 to 0.37 s, fixed 0.37 s,
 `this->` 0.17 s, the line taken out 0.35 to 0.42 s).
+
+## Code queries (2026-12-02)
+
+An agent (Claude Code, a script) reads a program with grep and whole files: a name's uses are every line
+that spells it, a class's members are its file read top to bottom, and a comment is found by reading
+around a line. kovarex asked (2026-12-02) for the compiler to answer instead: where a function or class is
+used, a class's data members and methods, a method's comment, its code. `kpp query` answers from what the
+compiler resolved, as the language server does, by name rather than by a place in a file.
+
+**Command:** `kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
+[--PARAMETER VALUE]...` in a project's folder or below it (build.kpp found upward; without one, the folder
+is the program). The cell is a language server's (debug and every target by default; `--tests` added when
+the program has test code). The words after the tool are its name or text (`test Stacking::Empty` is one
+name); `kpp query --help` lists the tools:
+
+| Tool | Answers |
+|---|---|
+| `find TEXT [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order; one line each, kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
+| `declaration NAME` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
+| `members NAME [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once |
+| `references NAME [--line N] [--limit N]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); then the places that write the name where nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses |
+| `callers NAME [--line N] [--limit N]` | the functions with a use, each once, with the place of its first use and the number of uses |
+| `body NAME [--line N] [--limit N]` | the whole text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a class, a variable's declaration, a test |
+| `implementations NAME [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
+| `outline FILE` | a file's declarations nested as they are, each with its line, kind and declaration |
+| `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
+
+A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
+`geometry::Shape::grow`); `--line` picks one of several declarations (overloads) by the line `find` or
+`declaration` gave. Tests, fixtures' tests, generators and suites are named as written (`test BoxGrows`,
+`test Stacking::StartsWithBoxes`, `suite Stacking`), not by the functions the parser writes for them, which
+no answer shows (nor a test's registration, a fixture's class or the test runner's sources); a `--tests`
+build's renamed main is `main`. Places are `path:line`, the path from the project's folder (the standard
+library's absolute). The exit code is 0 for an answer, 1 for none (no such name, file or line: the message
+lists the names most like it, or the declarations to pick from) and 2 for a request the tool does not take.
+While the program has errors an answer ends with a note: a use in code an error leaves unresolved is not in
+it (`check` lists them).
+
+**Answered by the compile server** (server.cpp, queryThroughServer; lsp.cpp, answerQuery and
+Lsp/Queries.hpp): a query is a request of kind 3 to the server of the project's folder and the cell's
+options ([compile-speed.md](compile-speed.md), "The compile server: protocol"), started first when none
+runs. The server checks the program as the language server does (buildInThisProcess, kept between
+queries): when no input changed since the last query the check replays and the kept program and its
+indexes are used as they are, else it is checked again incrementally. So every answer is of the files as
+they are now, with no editor and no saving to wait for, and the next answer costs the query alone. The
+server exits after an idle hour as a build's does (`kpp --stop-all-servers` ends it at once). With
+`--no-server`, or when no server can be reached (the client says why), the query checks the program in its
+own process.
+
+Measured in the cloud (Linux, 4 cores, compiler/tests/query/project, eight files with the standard
+library): the first query 0.32 s (the server started and the program checked), each next one 8 to 20 ms
+(`references` the slowest: the uses of every name indexed once per check), a query after an edit 16 to
+24 ms; with `--no-server`, 0.19 to 0.24 s each.
+
+**Tests:** compiler/tests/query: `queries.txt` is a session of 51 queries on `project/` (every tool, names
+of each kind, a test, a fixture's test, two overloads, code the debug configuration does not compile, a
+template no instance uses, an edit that adds an error and one that fixes it, another directory, the
+release configuration, the requests the command line refuses), each answer as `queries.expected` has it;
+`run_query.py` runs it through the compile servers and again with `--no-server` (each query in a copy of
+its own), and both must answer alike (run_tests' `query`; Linux CI's "code queries" step). `--update`
+writes `queries.expected` from a run.

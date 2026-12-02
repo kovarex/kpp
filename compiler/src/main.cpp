@@ -153,6 +153,10 @@ static int compilerMain(int argc, char** argv)
   // The formatter (format.hpp): `kpp format [--check] PATH...`.
   if (argc >= 2 && std::string(argv[1]) == "format")
     return runFormat(argc, argv);
+  // Code queries (lsp.hpp, docs/ide.md "Code queries"): `kpp query [CELL] TOOL [ARGUMENTS]`, an agent's questions of a
+  // project's program by name, answered by its cell's compile server.
+  if (argc >= 2 && std::string(argv[1]) == "query")
+    return runQuery(argc, argv, compile);
   // A project's build.kpp (project.hpp): `kpp` with no sources in its directory, `kpp new`.
   if (int code = runProject(argc, argv, compile); code != notAProject)
     return code;

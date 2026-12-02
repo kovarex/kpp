@@ -1,0 +1,12 @@
+namespace geometry
+{
+  class Circle : public Shape
+  {
+  public:
+    Circle(i32 radius) : radius(radius) {}
+
+    virtual i32 area() const override { return 3 * this.radius * this.radius; }
+
+    i32 radius = 1;
+  };
+}

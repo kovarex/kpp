@@ -1,0 +1,62 @@
+# The session run_query.py runs on a copy of project/ (its first lines say how): the arguments of `kpp query`.
+# The program: shapes in a namespace (a virtual function overridden, one defined outside its class), a struct with
+# overloads and comments of each kind, an enum class with a member function, a test, a suite with a fixture's test, a
+# template no code uses and a use in code the debug configuration does not compile.
+check
+find Box::
+find geometry::
+find geometry::sqr
+find boxgr
+find test Stacking::
+find nothingNamedSo
+declaration Box::grow
+declaration geometry::Shape::grown
+declaration ShapeList
+declaration main
+declaration Nothing
+declaration Box::volum
+members Box
+members Box --what methods --filter grow
+members geometry::Square --inherited
+members Circle
+members Color
+members Box --what everything
+references Box::grow
+references Box::grow --line 14
+references Box::grow --line 99
+references geometry::Shape::grow
+references Color::Red
+references Shelf
+callers Box::grow
+callers geometry::Shape::area
+body geometry::Square::grow
+body Box::grow --line 11
+body Box::stacked
+body Color::Green
+body BoxGrows
+body Stacking::StartsWithBoxes
+body main --limit 4
+implementations geometry::Shape
+implementations Shape::grow
+implementations Box::grow
+outline src/BoxTests.kpp
+outline src/Color.kpp
+outline src/missing.kpp
+cd src/geometry
+outline Square.kpp
+members Square
+cd .
+# An edit: the next query checks again (incrementally, in a compile server).
+edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
+check
+members Box --what fields
+edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
+check
+references Box::weight
+# Another cell: the release configuration compiles the use under `if constexpr (!config::debug)`.
+--configuration release check
+--configuration release references Box::grow --line 15
+# What the command line refuses.
+frob x
+body
+members Box --frob

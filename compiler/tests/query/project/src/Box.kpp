@@ -1,0 +1,19 @@
+// The size of a box,
+// in tiles.
+struct Box
+{
+  i32 width = 1, height = 2; // in tiles
+  i32 depth = 3;
+  /** How many boxes are stacked. */
+  i32 stacked = 0;
+
+  i32 volume() const { return this.width * this.height * this.depth; }
+  void grow() { this.grow(1); }
+
+  // Grows each side by `by`.
+  void grow(i32 by)
+  {
+    this.width += by;
+    this.height += by;
+  }
+};

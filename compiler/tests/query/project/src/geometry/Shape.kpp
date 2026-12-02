@@ -1,0 +1,14 @@
+namespace geometry
+{
+  // A shape on the map: its area, and how it grows.
+  class Shape
+  {
+  public:
+    virtual i32 area() const { return 0; }
+    /** Grows the shape by the given number of tiles each way. */
+    virtual void grow(i32 by) { this.grown += by; }
+
+  protected:
+    i32 grown = 0; // tiles grown since it was made
+  };
+}

@@ -1,0 +1,22 @@
+namespace geometry
+{
+  /// A square, of a side.
+  class Square : public Shape
+  {
+  public:
+    Square(i32 side) : side(side) {}
+
+    virtual i32 area() const override { return this.side * this.side; }
+    virtual void grow(i32 by) override;
+    i32 sideLength() const { return this.side; } // the side, in tiles
+
+  private:
+    i32 side = 1;
+  };
+
+  void Square::grow(i32 by)
+  {
+    super::grow(by);
+    this.side += 2 * by;
+  }
+}

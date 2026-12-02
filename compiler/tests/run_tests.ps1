@@ -118,6 +118,9 @@ Add 'format ours' @('python', '-I', 'tests\format\run_format.py', '--corpus', 'o
 # with its README.md's first paragraph and the names each file declares.
 Add 'packages' (PsCheck 'tests\packages.ps1') -seconds 1
 Add 'lsp' (PsCheck 'tests\lsp.ps1') -seconds 9
+# Code queries (docs/ide.md, "Code queries"): tests\query\queries.txt, kpp query's session on tests\query\project, through
+# the compile servers and in its own processes, each answer as tests\query\queries.expected has it (run_query.py).
+Add 'query' @('python', '-I', 'tests\query\run_query.py', '--kpp', $kpp) -seconds 15 -note 'FAIL query: python tests\query\run_query.py shows it (--update rewrites queries.expected, for review in the diff)'
 Add 'interactive' (PsCheck 'tests\interactive.ps1') -seconds 6
 # kpp format (docs/format.md): files in the style stay as they are, tests\format\fix\ files format to
 # their .expected, and formatting the result again changes nothing.

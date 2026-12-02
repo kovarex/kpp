@@ -45,8 +45,19 @@ bool servingBuild();
 // lsp.hpp): kept for the next, which is incremental from it where it can be, and what it printed
 // captured into out and err instead of reaching this process's streams (they point at NUL after
 // it); notes: what a server would log about it (why it was not incremental). One at a time.
+// replayed: whether it was the previous build's output sent again (replayBuild), the kept program left as it was.
 int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err,
-                       std::vector<std::string>* notes = nullptr);
+                       std::vector<std::string>* notes = nullptr, bool* replayed = nullptr);
+
+// A code query (`kpp query`, `kpp --mcp`; docs/ide.md, "Code queries"), answered by the compile server of the cell's
+// arguments (args: the cell's options, cwd: the project's folder), started first if none runs: it checks the program as
+// its files are now and answers from it (lsp.hpp, answerQuery), keeping it for the next query. answer: the answer's
+// text; exitCode: answerQuery's. False, with why, when no server could be reached or it ended without an answer.
+bool queryThroughServer(const std::string& cwd, const std::vector<std::string>& args, const std::string& tool, const std::string& arguments,
+                        std::string& answer, int& exitCode, std::string& why);
+
+// A line in the compile server's log, from what it runs between its builds (a query's checks; nothing outside a server).
+void logServerLine(const std::string& line);
 
 // Step 3a: a server's build whose inputs are as the previous build's. fingerprint hashes every
 // input (the sources, the configuration, the environment); outputs are the files the build

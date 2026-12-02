@@ -1,0 +1,23 @@
+test BoxGrows
+{
+  Box box;
+  box.grow(2);
+  check(box.width == 3);
+}
+
+// A shelf of boxes, which the stacking tests start from.
+class Shelf
+{
+public:
+  Shelf(i32 boxes) : boxes(boxes) {}
+
+  i32 boxes = 0;
+};
+
+suite Stacking
+{
+  test StartsWithBoxes : Shelf(3)
+  {
+    require(this.boxes == 3);
+  }
+}

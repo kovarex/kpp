@@ -29,6 +29,7 @@
 #include <type_traits>
 #include <vector>
 #include "host.hpp"
+#include "tests.hpp"
 
 // The Language Server Protocol 3.17 (https://microsoft.github.io/language-server-protocol/): a
 // message is a `Content-Length: N` header, an empty line and N bytes of JSON-RPC 2.0. Positions are
@@ -134,6 +135,7 @@ namespace
   host::Stream input = host::noStream, output = host::noStream, logHandle = host::noStream;
   host::Stream logFile = host::noStream; // --lsp-log FILE
   std::mutex outputMutex;
+  bool transportOff = false; // code queries (answerQuery): a server that answers no editor, whose messages go nowhere
 
   void writeHandle(host::Stream h, const std::string& bytes) { host::writeStream(h, bytes.data(), bytes.size()); }
 
@@ -147,13 +149,18 @@ namespace
     vsnprintf(text, sizeof text, format, args);
     va_end(args);
     std::lock_guard lock(outputMutex);
-    writeHandle(logHandle, std::string("kpp --lsp: ") + text + "\n");
+    if (logHandle == host::noStream)
+      logServerLine(text); // (a compile server's queries: its log)
+    else
+      writeHandle(logHandle, std::string("kpp --lsp: ") + text + "\n");
     if (logFile != host::noStream)
       writeHandle(logFile, std::string(text) + "\n");
   }
 
   void send(const Json& message)
   {
+    if (transportOff)
+      return;
     std::string body;
     write(message, body);
     std::lock_guard lock(outputMutex);
@@ -1276,18 +1283,26 @@ namespace
     void check()
     {
       dirty = false;
-      cache = Cache(); // what it pointed into changes
       if (!activeCell.empty() && announcedCell != activeCell)
       {
         notify("kpp/activeCell", cellJson(project));
         announcedCell = activeCell;
       }
       if (checkArguments.empty())
+      {
+        cache = Cache();
+        checkedDiagnostics.clear();
         return;
+      }
       auto start = Clock::now();
       std::string out, err;
       std::vector<std::string> notes;
-      int code = buildInThisProcess(compile, checkArguments, out, err, &notes);
+      bool replayed = false;
+      int code = buildInThisProcess(compile, checkArguments, out, err, &notes, &replayed);
+      // What the cache points into changes with the program, which a build changes in place; a replayed one (no input
+      // changed: replayBuild) left it as it was.
+      if (!replayed)
+        cache = Cache();
       double seconds = std::chrono::duration<double>(Clock::now() - start).count();
       ++checks;
       if (!checkingAgain && testsChanged())
@@ -1299,7 +1314,7 @@ namespace
         checkingAgain = false;
         return;
       }
-      auto found = diagnosticsOf(err + out);
+      auto found = diagnosticsOf(renderDiagnostics(err + out, false)); // (a compile server's are marked: source.hpp)
       size_t count = 0;
       std::map<std::string, Published> now;
       for (auto& [key, entry] : found)
@@ -1336,6 +1351,7 @@ namespace
           notify("textDocument/publishDiagnostics", p.value());
         }
       published = std::move(now);
+      checkedDiagnostics = std::move(found);
       // A check that fails without a diagnostic (an argument it does not take, a library it cannot
       // find) would leave the editor showing a clean program: it is told, once per failure.
       std::string failure;
@@ -2627,6 +2643,111 @@ namespace
       return out;
     }
 
+    // The places that name d (a canonical declaration), as references lists them: its own uses and, with
+    // withDeclarations, its declarations; a virtual function's family's; a class's creators' calls; a constructor's
+    // constructions, an operator function's operators, a conversion operator's conversions.
+    std::vector<std::pair<const ParsedFile*, uint32_t>> usesOf(const KeptProgram& program, Decl* d, bool withDeclarations)
+    {
+      std::vector<std::pair<const ParsedFile*, uint32_t>> result;
+      knowReferences(program);
+      // (by place: the parser copies a written token into what it writes itself, an anonymous struct alternative's
+      // member types into its creator's parameters, at the same place)
+      std::set<std::pair<const ParsedFile*, uint32_t>> listed;
+      // A virtual function's are also those of what it overrides and of what overrides it (overrideFamily).
+      std::vector<Decl*> family = overrideFamily(program, d);
+      std::vector<std::pair<const ParsedFile*, uint32_t>> named;
+      auto add = [&](Decl* member, bool declarations)
+      {
+        if (auto found = cache.references.find(member); found != cache.references.end())
+          for (const auto& [f, token] : found->second)
+          {
+            const std::vector<Occurrence>& list = cache.occurrences[f];
+            auto it = std::lower_bound(list.begin(), list.end(), token, [](const Occurrence& x, uint32_t t) { return x.token < t; });
+            if (!declarations && it != list.end() && it->token == token && it->declaration)
+              continue;
+            if (listed.insert({f, (*f->tokens)[token].offset}).second)
+              named.push_back({f, token});
+          }
+      };
+      for (Decl* member : family)
+        add(member, withDeclarations);
+      // A class or enum a union enum class's alternative holds is also used where that alternative's creator is
+      // called (`Action::Move(1, 2)` builds a Pos, as `Pos(1, 2)` would): the creator's calls.
+      bool creators = false;
+      if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+        for (Decl* creator : creatorsOf(program, d))
+        {
+          add(creator, false);
+          creators = true;
+        }
+      if (family.size() > 1 || creators)
+        std::sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
+      result.insert(result.end(), named.begin(), named.end());
+      // A constructor's uses are the constructions overload resolution gives it (knowConstructions),
+      // written with the class's name or none (a conversion, a library's `new T(...)` for an emplace).
+      if (d->kind == NodeKind::FunctionDecl && (d->flags & DF_Constructor))
+      {
+        GlobalScope& global = *program.global;
+        TypeTable& types = global.types();
+        Decl* cls = global.owningClass(d);
+        if (cls)
+          cls = canonical(global, cls);
+        knowConstructions(program);
+        std::vector<std::pair<const ParsedFile*, uint32_t>> constructions;
+        for (const Cache::Construction& c : cache.constructions)
+        {
+          if (!cls || !c.cls->decl || canonical(global, c.cls->decl) != cls)
+            continue;
+          FunctionDecl* chosen = global.chooseConstructor(c.cls, c.args, nullptr, nullptr, c.copyInit);
+          if (!chosen || canonical(global, chosen) != d)
+            continue;
+          // A copy or move (an object of the class itself) is the class's copy or move, which the
+          // compiler makes itself when the class declares none: never another constructor's use
+          // through a conversion operator (`operator i32()` and `T(i32)`).
+          auto classDecl = [&](const Ty* t) -> Decl*
+          {
+            t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+            return t && t->kind == TyKind::Class && t->decl ? canonical(global, t->decl) : nullptr;
+          };
+          if (c.args.size() == 1 && classDecl(c.args[0]) == cls)
+          {
+            const Ty* ft = global.typeOfDecl(chosen);
+            if (!ft || ft->kind != TyKind::Function || ft->args.size() != 1 || classDecl(ft->args[0]) != cls)
+              continue;
+          }
+          if (listed.insert({c.file, c.token}).second)
+            constructions.push_back({c.file, c.token});
+        }
+        // (by file and place: the instances' come in their tables' order)
+        std::sort(constructions.begin(), constructions.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
+        result.insert(result.end(), constructions.begin(), constructions.end());
+      }
+      // An operator function's uses are the operators that call it (`a + b`), a conversion
+      // operator's the conversions it makes (`T x = object`, `f(object)`, `if (object)`).
+      const QualifiedName* name = d->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(d)->name : nullptr;
+      uint8_t special = name && !name->empty() ? name->last().special : 0;
+      if (special == 2 || special == 3)
+      {
+        GlobalScope& global = *program.global;
+        knowConstructions(program);
+        std::vector<std::pair<const ParsedFile*, uint32_t>> uses;
+        if (special == 2)
+          for (const Cache::OperatorUse& u : cache.operatorUses)
+            if (canonical(global, const_cast<Decl*>(u.callee)) == d && listed.insert({u.file, u.token}).second)
+              uses.push_back({u.file, u.token});
+        if (special == 3)
+          for (const Cache::Conversion& c : cache.conversions)
+          {
+            FunctionDecl* chosen = global.chooseConversion(c.from, c.to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, c.contextualBool);
+            if (chosen && canonical(global, chosen) == d && listed.insert({c.file, c.token}).second)
+              uses.push_back({c.file, c.token});
+          }
+        std::sort(uses.begin(), uses.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
+        result.insert(result.end(), uses.begin(), uses.end());
+      }
+      return result;
+    }
+
     Json references(const Json& params)
     {
       Json result = Json::array();
@@ -2635,107 +2756,8 @@ namespace
         const Occurrence* o = occurrenceAt(program, params);
         if (!o)
           return;
-        Decl* d = canonical(*program.global, o->decl);
-        knowReferences(program);
-        bool withDeclarations = params["context"]["includeDeclaration"].boolean;
-        // (by place: the parser copies a written token into what it writes itself, an anonymous struct alternative's
-        // member types into its creator's parameters, at the same place)
-        std::set<std::pair<const ParsedFile*, uint32_t>> listed;
-        // A virtual function's are also those of what it overrides and of what overrides it (overrideFamily).
-        std::vector<Decl*> family = overrideFamily(program, d);
-        std::vector<std::pair<const ParsedFile*, uint32_t>> named;
-        auto add = [&](Decl* member, bool declarations)
-        {
-          if (auto found = cache.references.find(member); found != cache.references.end())
-            for (const auto& [f, token] : found->second)
-            {
-              const std::vector<Occurrence>& list = cache.occurrences[f];
-              auto it = std::lower_bound(list.begin(), list.end(), token, [](const Occurrence& x, uint32_t t) { return x.token < t; });
-              if (!declarations && it != list.end() && it->token == token && it->declaration)
-                continue;
-              if (listed.insert({f, (*f->tokens)[token].offset}).second)
-                named.push_back({f, token});
-            }
-        };
-        for (Decl* member : family)
-          add(member, withDeclarations);
-        // A class or enum a union enum class's alternative holds is also used where that alternative's creator is
-        // called (`Action::Move(1, 2)` builds a Pos, as `Pos(1, 2)` would): the creator's calls.
-        bool creators = false;
-        if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
-          for (Decl* creator : creatorsOf(program, d))
-          {
-            add(creator, false);
-            creators = true;
-          }
-        if (family.size() > 1 || creators)
-          std::sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
-        for (const auto& [f, token] : named)
+        for (const auto& [f, token] : usesOf(program, canonical(*program.global, o->decl), params["context"]["includeDeclaration"].boolean))
           result.push(Json::object().set("uri", uriOf(overlayKey(f->path), f->path)).set("range", tokenRange(f, token)));
-        // A constructor's uses are the constructions overload resolution gives it (knowConstructions),
-        // written with the class's name or none (a conversion, a library's `new T(...)` for an emplace).
-        if (d->kind == NodeKind::FunctionDecl && (d->flags & DF_Constructor))
-        {
-          GlobalScope& global = *program.global;
-          TypeTable& types = global.types();
-          Decl* cls = global.owningClass(d);
-          if (cls)
-            cls = canonical(global, cls);
-          knowConstructions(program);
-          std::vector<std::pair<const ParsedFile*, uint32_t>> constructions;
-          for (const Cache::Construction& c : cache.constructions)
-          {
-            if (!cls || !c.cls->decl || canonical(global, c.cls->decl) != cls)
-              continue;
-            FunctionDecl* chosen = global.chooseConstructor(c.cls, c.args, nullptr, nullptr, c.copyInit);
-            if (!chosen || canonical(global, chosen) != d)
-              continue;
-            // A copy or move (an object of the class itself) is the class's copy or move, which the
-            // compiler makes itself when the class declares none: never another constructor's use
-            // through a conversion operator (`operator i32()` and `T(i32)`).
-            auto classDecl = [&](const Ty* t) -> Decl*
-            {
-              t = t ? types.unqualified(types.stripRef(t)) : nullptr;
-              return t && t->kind == TyKind::Class && t->decl ? canonical(global, t->decl) : nullptr;
-            };
-            if (c.args.size() == 1 && classDecl(c.args[0]) == cls)
-            {
-              const Ty* ft = global.typeOfDecl(chosen);
-              if (!ft || ft->kind != TyKind::Function || ft->args.size() != 1 || classDecl(ft->args[0]) != cls)
-                continue;
-            }
-            if (listed.insert({c.file, c.token}).second)
-              constructions.push_back({c.file, c.token});
-          }
-          // (by file and place: the instances' come in their tables' order)
-          std::sort(constructions.begin(), constructions.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
-          for (const auto& [file, token] : constructions)
-            result.push(Json::object().set("uri", uriOf(overlayKey(file->path), file->path)).set("range", tokenRange(file, token)));
-        }
-        // An operator function's uses are the operators that call it (`a + b`), a conversion
-        // operator's the conversions it makes (`T x = object`, `f(object)`, `if (object)`).
-        const QualifiedName* name = d->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(d)->name : nullptr;
-        uint8_t special = name && !name->empty() ? name->last().special : 0;
-        if (special == 2 || special == 3)
-        {
-          GlobalScope& global = *program.global;
-          knowConstructions(program);
-          std::vector<std::pair<const ParsedFile*, uint32_t>> uses;
-          if (special == 2)
-            for (const Cache::OperatorUse& u : cache.operatorUses)
-              if (canonical(global, const_cast<Decl*>(u.callee)) == d && listed.insert({u.file, u.token}).second)
-                uses.push_back({u.file, u.token});
-          if (special == 3)
-            for (const Cache::Conversion& c : cache.conversions)
-            {
-              FunctionDecl* chosen = global.chooseConversion(c.from, c.to, GlobalScope::ConversionKind::ToType, false, nullptr, nullptr, c.contextualBool);
-              if (chosen && canonical(global, chosen) == d && listed.insert({c.file, c.token}).second)
-                uses.push_back({c.file, c.token});
-            }
-          std::sort(uses.begin(), uses.end(), [](const auto& a, const auto& b) { return a.first->path != b.first->path ? a.first->path < b.first->path : a.second < b.second; });
-          for (const auto& [file, token] : uses)
-            result.push(Json::object().set("uri", uriOf(overlayKey(file->path), file->path)).set("range", tokenRange(file, token)));
-        }
       });
       return result;
     }
@@ -5018,10 +5040,13 @@ namespace
       std::string body; // the message's JSON
     };
     std::map<std::string, Published> published; // what was last published per file (overlayKey), its diagnostics not empty
+    std::map<std::string, std::pair<fs::path, std::vector<Diagnostic>>> checkedDiagnostics; // the last check's, by file (overlayKey)
     Cache cache;
     GlobalScope* currentGlobal = nullptr; // the kept program's, while a query runs on it
     const KeptProgram* currentProgram = nullptr;
   };
+
+#include "Lsp/Queries.hpp"
 }
 
 int runLanguageServer(int argc, char** argv, CompileFunction compile)
@@ -5116,4 +5141,391 @@ int runLanguageServer(int argc, char** argv, CompileFunction compile)
   int code = server.shutdownRequested ? 0 : 1;
   log("exit %d after %zu checks", code, server.checks);
   std::_Exit(code); // the kept program is not freed (seconds on a large program)
+}
+
+// ---------------- code queries (docs/ide.md, "Code queries") ----------------
+
+namespace
+{
+  // A query's cell (`--target T`, `--configuration C`, `--set NAME=VALUE`) into the cell wanted; false, with error, for
+  // anything else.
+  bool readCell(const std::vector<std::string>& cell, ProjectCheck& wanted, std::string& error)
+  {
+    for (size_t i = 0; i < cell.size(); ++i)
+    {
+      const std::string& option = cell[i];
+      if ((option != "--target" && option != "--configuration" && option != "--set") || i + 1 >= cell.size())
+      {
+        error = "a query's cell is --target T, --configuration C and --set NAME=VALUE, not " + option;
+        return false;
+      }
+      const std::string& value = cell[++i];
+      if (option == "--target")
+        wanted.target = value;
+      else if (option == "--configuration")
+        wanted.configuration = value;
+      else if (size_t equals = value.find('='); equals != std::string::npos)
+        wanted.settings.push_back({value.substr(0, equals), value.substr(equals + 1)});
+      else
+      {
+        error = "--set needs NAME=VALUE, not " + value;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The folder of the build.kpp at or above directory, else directory.
+  fs::path projectFolderOf(const fs::path& directory)
+  {
+    std::error_code ec;
+    for (fs::path at = fs::absolute(directory, ec); !at.empty(); at = at.parent_path())
+    {
+      if (fs::is_regular_file(at / "build.kpp", ec))
+        return at;
+      if (at == at.parent_path())
+        break;
+    }
+    return fs::absolute(directory, ec);
+  }
+
+  // A file's size and time of writing, "" when it is missing: build.kpp's, whose change describes the project again.
+  std::string stampOfFile(const fs::path& path)
+  {
+    std::error_code ec, ec2;
+    uintmax_t size = fs::file_size(path, ec);
+    auto time = fs::last_write_time(path, ec2).time_since_epoch().count();
+    return ec || ec2 ? std::string() : std::to_string(size) + " " + std::to_string(time);
+  }
+
+  // The language server that answers this process's queries: the cell's kept build and the queries' cache, kept between
+  // queries (a compile server answers each query of its cell).
+  struct QueryState
+  {
+    Server server;
+    std::vector<std::string> cell;
+    std::string buildStamp; // build.kpp's when the cell was chosen (chooseArguments)
+    bool chosen = false;
+  };
+  QueryState* queryState = nullptr;
+
+  const QueryTool* queryToolNamed(const std::string& name)
+  {
+    for (const QueryTool& t : queryTools())
+      if (name == t.name)
+        return &t;
+    return nullptr;
+  }
+
+  std::string queryToolNames()
+  {
+    std::string out;
+    for (const QueryTool& t : queryTools())
+      out += (out.empty() ? "" : ", ") + std::string(t.name);
+    return out;
+  }
+
+  // A parameter's values as prose: `all, fields, methods or types`.
+  std::string valuesText(const char* values, const char* last)
+  {
+    std::string list = values, out;
+    size_t from = 0;
+    while (from <= list.size())
+    {
+      size_t comma = list.find(',', from);
+      std::string value = list.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+      out += (out.empty() ? "" : comma == std::string::npos ? std::string(" ") + last + " " : ", ") + value;
+      if (comma == std::string::npos)
+        break;
+      from = comma + 1;
+    }
+    return out;
+  }
+
+  // A request's arguments checked against its tool's parameters: none it does not have, each of its type, each one
+  // required there. Empty when they are, else what is wrong.
+  std::string checkArguments(const QueryTool& tool, const Json& arguments)
+  {
+    if (arguments.kind != Json::Object)
+      return "the arguments are no JSON object";
+    for (const auto& [name, value] : arguments.members)
+    {
+      const QueryParameter* p = nullptr;
+      for (const QueryParameter& q : tool.parameters)
+        if (name == q.name)
+          p = &q;
+      if (!p)
+      {
+        std::string names;
+        for (const QueryParameter& q : tool.parameters)
+          names += (names.empty() ? "" : ", ") + std::string(q.name);
+        return std::string(tool.name) + " takes " + (names.empty() ? std::string("no arguments") : names) + ", not " + name;
+      }
+      std::string type = p->type;
+      bool fits = type == "string" ? value.kind == Json::String : type == "boolean" ? value.kind == Json::Bool
+                                                                 : value.kind == Json::Number && value.number == double(value.integer());
+      if (!fits)
+        return std::string(tool.name) + ": " + name + " is " + (type == "integer" ? "an integer" : "a " + type);
+      if (p->values && type == "string")
+      {
+        std::string allowed = std::string(",") + p->values + ",";
+        if (allowed.find("," + value.text + ",") == std::string::npos)
+          return std::string(tool.name) + ": " + name + " is " + valuesText(p->values, "or") + ", not " + value.text;
+      }
+    }
+    for (const QueryParameter& q : tool.parameters)
+      if (q.required && !arguments.has(q.name))
+        return std::string(tool.name) + " needs its " + q.name;
+    return std::string();
+  }
+}
+
+int answerQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
+                const std::string& arguments, std::string& answer)
+{
+  transportOff = true; // (no editor here: what the server would tell one goes nowhere)
+  answer.clear();
+  const QueryTool* known = queryToolNamed(tool);
+  if (!known)
+  {
+    answer = "no query tool is named " + tool + " (the tools: " + queryToolNames() + ")";
+    return 2;
+  }
+  JsonParser parser{arguments.empty() ? std::string_view("{}") : std::string_view(arguments)};
+  Json args = parser.value();
+  if (!parser.ok)
+    args = Json();
+  if (std::string wrong = checkArguments(*known, args); !wrong.empty())
+  {
+    answer = wrong;
+    return 2;
+  }
+  std::error_code ec;
+  fs::path folder = fs::current_path(ec);
+  if (!queryState || queryState->cell != cell)
+  {
+    delete queryState;
+    queryState = new QueryState;
+    queryState->cell = cell;
+    queryState->server.compile = compile;
+    queryState->server.initialized = true;
+    queryState->server.workspace = folder;
+  }
+  Server& server = queryState->server;
+  // The cell, chosen again when build.kpp changed (its description may change what the cell compiles).
+  std::string stamp = stampOfFile(projectFolderOf(folder) / "build.kpp");
+  if (!queryState->chosen || stamp != queryState->buildStamp)
+  {
+    ProjectCheck wanted;
+    std::string error;
+    if (!readCell(cell, wanted, error) || !server.chooseArguments(self.c_str(), wanted, error))
+    {
+      answer = error;
+      return 2;
+    }
+    queryState->chosen = true;
+    queryState->buildStamp = stamp;
+  }
+  // The program as its files are now: the kept one when no file changed (the check replays), else checked again
+  // (incrementally where it can be).
+  server.check();
+  auto text = [&](const char* key) { return args[key].kind == Json::String ? args[key].text : std::string(); };
+  auto number = [&](const char* key, int64_t otherwise) { return args[key].kind == Json::Number ? args[key].integer() : otherwise; };
+  if (tool == "check")
+  {
+    KeptProgram none;
+    answer = Queries{server, none, folder}.check();
+    return 0;
+  }
+  std::string error;
+  bool answered = false;
+  server.onProgram([&](const KeptProgram& program)
+  {
+    answered = true;
+    Queries q{server, program, folder};
+    size_t limit = size_t(std::max<int64_t>(1, number("limit", tool == "find" ? 50 : tool == "body" ? 400 : 200)));
+    if (tool == "find")
+      answer = q.find(text("query"), limit, error);
+    else if (tool == "declaration")
+      answer = q.declaration(text("name"), error);
+    else if (tool == "members")
+      answer = q.members(text("name"), args.has("what") ? text("what") : std::string("all"), args["inherited"].boolean, text("filter"), error);
+    else if (tool == "references")
+      answer = q.references(text("name"), number("line", 0), limit, error);
+    else if (tool == "callers")
+      answer = q.callers(text("name"), number("line", 0), limit, error);
+    else if (tool == "body")
+      answer = q.body(text("name"), number("line", 0), limit, error);
+    else if (tool == "implementations")
+      answer = q.implementations(text("name"), number("line", 0), error);
+    else if (tool == "outline")
+      answer = q.outline(text("path"), error);
+  });
+  if (!answered)
+  {
+    answer = "the program could not be checked, so there is nothing to answer from:\n" + Queries{server, KeptProgram{}, folder}.check();
+    return 1;
+  }
+  if (!error.empty())
+  {
+    answer = error;
+    return 1;
+  }
+  return 0;
+}
+
+int runQuery(int argc, char** argv, CompileFunction compile)
+{
+  // kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORD] [--PARAMETER [VALUE]]...
+  std::vector<std::string> cell;
+  std::string configuration = "debug";
+  const QueryTool* tool = nullptr;
+  Json arguments = Json::object();
+  // (a parameter given again, or a positional word after another: its value replaced)
+  auto put = [&](const std::string& name, Json value)
+  {
+    for (auto& [key, existing] : arguments.members)
+      if (key == name)
+      {
+        existing = std::move(value);
+        return;
+      }
+    arguments.set(name, std::move(value));
+  };
+  bool server = true;
+  auto usage = [&](const std::string& problem)
+  {
+    if (!problem.empty())
+      fprintf(stderr, "kpp query: %s\n", problem.c_str());
+    fprintf(stderr, "usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...\n"
+                    "  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this\n"
+                    "  process); the tools (docs/ide.md, \"Code queries\"):\n");
+    for (const QueryTool& t : queryTools())
+    {
+      std::string line = std::string("  ") + t.name;
+      for (const QueryParameter& p : t.parameters)
+      {
+        std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
+        std::replace(value.begin(), value.end(), ',', '|');
+        line += p.positional ? " " + std::string(p.name == std::string("path") ? "FILE" : p.name == std::string("query") ? "TEXT" : "NAME")
+                             : std::string(" [--") + p.name + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
+      }
+      fprintf(stderr, "%s\n", line.c_str());
+    }
+    return 2;
+  };
+  for (int i = 2; i < argc; ++i)
+  {
+    std::string a = argv[i];
+    if (a == "--target" || a == "--configuration" || a == "--set")
+    {
+      if (i + 1 >= argc)
+        return usage(a + " needs a value");
+      if (a == "--configuration")
+        configuration = argv[++i];
+      else
+      {
+        cell.push_back(a);
+        cell.push_back(argv[++i]);
+      }
+      continue;
+    }
+    if (a == "--no-server")
+    {
+      server = false;
+      continue;
+    }
+    if (a == "--help")
+      return usage(""), 0;
+    if (!tool)
+    {
+      if (!(tool = queryToolNamed(a)))
+        return usage("no tool is named " + a);
+      continue;
+    }
+    if (a.size() > 2 && a.compare(0, 2, "--") == 0)
+    {
+      const QueryParameter* p = nullptr;
+      for (const QueryParameter& q : tool->parameters)
+        if (a.substr(2) == q.name)
+          p = &q;
+      if (!p)
+        return usage(std::string(tool->name) + " has no parameter " + a.substr(2));
+      std::string type = p->type;
+      if (type == "boolean")
+      {
+        put(p->name, true);
+        continue;
+      }
+      if (i + 1 >= argc)
+        return usage(a + " needs a value");
+      std::string value = argv[++i];
+      if (type == "integer")
+      {
+        char* end = nullptr;
+        long long n = strtoll(value.c_str(), &end, 10);
+        if (value.empty() || *end)
+          return usage(a + " needs a number, not " + value);
+        put(p->name, Json(n));
+      }
+      else
+        put(p->name, value);
+      continue;
+    }
+    const QueryParameter* positional = nullptr;
+    for (const QueryParameter& q : tool->parameters)
+      if (q.positional)
+        positional = &q;
+    if (!positional)
+      return usage(std::string(tool->name) + " takes no more words: " + a);
+    std::string value = a;
+    // (a file from the current directory, which need not be the project's folder)
+    if (std::string(positional->name) == "path")
+    {
+      if (arguments.has(positional->name))
+        return usage(std::string(tool->name) + " takes one file, not also " + a);
+      std::error_code ec;
+      value = fs::absolute(fs::path(a), ec).lexically_normal().string();
+    }
+    // (a name or a text of several words: `test Stacking::Empty`, `operator ==`)
+    else if (arguments.has(positional->name))
+      value = arguments[positional->name].text + " " + a;
+    put(positional->name, value);
+  }
+  if (!tool)
+    return usage(argc > 2 ? "" : "which tool?");
+  // The cell's options in one order whatever the command line's (the compile server's key is made of them).
+  cell.insert(cell.begin(), {"--configuration", configuration});
+  for (size_t i = 0; i + 1 < cell.size(); i += 2)
+    if (cell[i] == "--target" && i != 2)
+    {
+      std::string target = cell[i + 1];
+      cell.erase(cell.begin() + i, cell.begin() + i + 2);
+      cell.insert(cell.begin() + 2, {"--target", target});
+    }
+  std::error_code ec;
+  fs::path folder = projectFolderOf(fs::current_path(ec));
+  std::string request;
+  write(arguments, request);
+  std::string answer, why;
+  int code = 0;
+  if (server && queryThroughServer(folder.string(), cell, tool->name, request, answer, code, why))
+  {
+    if (!answer.empty() && answer.back() != '\n')
+      answer += '\n';
+    fwrite(answer.data(), 1, answer.size(), code == 0 ? stdout : stderr);
+    return code;
+  }
+  if (server)
+    fprintf(stderr, "kpp query: no compile server answered (%s); answering in this process\n", why.c_str());
+  // (the check's prints are captured, and the standard streams point at the null device after it: the answer goes to
+  // the streams this process was given)
+  host::Stream in = host::noStream, out = host::noStream, err = host::noStream;
+  host::takeStandardStreams(in, out, err);
+  fs::current_path(folder, ec);
+  code = answerQuery(compile, compilerPath().string(), cell, tool->name, request, answer);
+  if (!answer.empty() && answer.back() != '\n')
+    answer += '\n';
+  host::writeStream(code == 0 ? out : err, answer.data(), answer.size());
+  std::_Exit(code); // (the program checked here is not freed: seconds on a large one)
 }

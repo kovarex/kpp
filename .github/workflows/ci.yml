@@ -958,6 +958,11 @@ jobs:
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 
+      # Code queries on Linux (tests/query/run_query.py): kpp query's session through the compile servers (a Unix
+      # socket each) and in its own processes, each answer as tests/query/queries.expected has it.
+      - name: code queries
+        run: python3 compiler/tests/query/run_query.py
+
       - name: a project with C libraries
         run: |
           cp -r compiler/tests/targets/clibrary /tmp/clibrary

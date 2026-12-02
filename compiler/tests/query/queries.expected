@@ -1,0 +1,353 @@
+> check
+checked every target, debug, with its tests: no errors
+
+> find Box::
+member function Box::grow  src/Box.kpp:11
+member function Box::grow  src/Box.kpp:14
+data member Box::depth  src/Box.kpp:6
+data member Box::width  src/Box.kpp:5
+data member Box::height  src/Box.kpp:5
+member function Box::volume  src/Box.kpp:10
+data member Box::stacked  src/Box.kpp:8
+
+> find geometry::
+class geometry::Shape  src/geometry/Shape.kpp:4
+class geometry::Circle  src/geometry/Circle.kpp:3
+class geometry::Square  src/geometry/Square.kpp:4
+
+> find geometry::sqr
+class geometry::Square  src/geometry/Square.kpp:4
+
+> find boxgr
+test BoxGrows  src/BoxTests.kpp:1
+
+> find test Stacking::
+test Stacking::StartsWithBoxes  src/BoxTests.kpp:19
+
+> find nothingNamedSo
+no name matches nothingNamedSo
+[exit 1]
+
+> declaration Box::grow
+member function Box::grow  src/Box.kpp:11
+  void grow()
+member function Box::grow  src/Box.kpp:14
+  void grow(i32 by)
+  // Grows each side by `by`.
+
+> declaration geometry::Shape::grown
+data member geometry::Shape::grown  src/geometry/Shape.kpp:12
+  i32 grown = 0
+  // tiles grown since it was made
+
+> declaration ShapeList
+type alias ShapeList  src/main.kpp:1
+  using ShapeList = std::Vector<geometry::Shape*>
+
+> declaration main
+function main  src/main.kpp:19
+  i32 main()
+
+> declaration Nothing
+nothing is named Nothing
+[exit 1]
+
+> declaration Box::volum
+nothing is named Box::volum; names like it:
+  member function Box::volume  src/Box.kpp:10
+[exit 1]
+
+> members Box
+struct Box  src/Box.kpp:3
+fields:
+  5 i32 width = 1  // in tiles
+  5 i32 height = 2  // in tiles
+  6 i32 depth = 3
+  8 i32 stacked = 0  // How many boxes are stacked.
+methods:
+  10 i32 volume() const
+  11 void grow()
+  14 void grow(i32 by)  // Grows each side by `by`.
+
+> members Box --what methods --filter grow
+struct Box  src/Box.kpp:3
+methods:
+  11 void grow()
+  14 void grow(i32 by)  // Grows each side by `by`.
+
+> members geometry::Square --inherited
+class geometry::Square : public Shape  src/geometry/Square.kpp:4
+fields:
+  14 private i32 side = 1
+methods:
+  7 public Square(i32 side) : side(side)
+  9 public virtual i32 area() const override
+  10 public virtual void grow(i32 by) override
+  11 public i32 sideLength() const  // the side, in tiles
+from geometry::Shape (src/geometry/Shape.kpp:4):
+fields:
+  12 protected i32 grown = 0  // tiles grown since it was made
+
+> members Circle
+class geometry::Circle : public Shape  src/geometry/Circle.kpp:3
+fields:
+  10 public i32 radius = 1
+methods:
+  6 public Circle(i32 radius) : radius(radius)
+  8 public virtual i32 area() const override
+bases (inherited shows their members): geometry::Shape
+
+> members Color
+enum Color  src/Color.kpp:1
+enumerators:
+  3 Red
+  3 Green
+  3 Blue
+methods:
+  5 bool isWarm() const  // red alone
+built in: checkValid() UnderlyingType count values str() enumeratorName() fromStr() isValid()
+
+> members Box --what everything
+members: what is all, fields, methods or types, not everything
+[exit 2]
+
+> references Box::grow
+1 use of Box::grow (void grow(), src/Box.kpp:11) in 1 file
+src/main.kpp
+  28 main: box.grow();
+2 uses of Box::grow (void grow(i32 by), src/Box.kpp:14) in 2 files
+src/Box.kpp
+  11 Box::grow: void grow() { this.grow(1); }
+src/BoxTests.kpp
+  4 test BoxGrows: box.grow(2);
+where grow is written and the compiler resolved nothing (2):
+  src/main.kpp:16: b.grow();
+  src/main.kpp:30 (not compiled in this cell): box.grow(2);
+
+> references Box::grow --line 14
+2 uses of Box::grow in 2 files
+src/Box.kpp
+  11 Box::grow: void grow() { this.grow(1); }
+src/BoxTests.kpp
+  4 test BoxGrows: box.grow(2);
+where grow is written and the compiler resolved nothing (2):
+  src/main.kpp:16: b.grow();
+  src/main.kpp:30 (not compiled in this cell): box.grow(2);
+
+> references Box::grow --line 99
+no declaration of Box::grow is on line 99; its declarations:
+  member function Box::grow  src/Box.kpp:11
+  member function Box::grow  src/Box.kpp:14
+[exit 1]
+
+> references geometry::Shape::grow
+2 uses of geometry::Shape::grow in 2 files
+src/geometry/Square.kpp
+  19 geometry::Square::grow: super::grow(by);
+src/main.kpp
+  26 main: square.grow(1);
+where grow is written and the compiler resolved nothing (2):
+  src/main.kpp:16: b.grow();
+  src/main.kpp:30 (not compiled in this cell): box.grow(2);
+
+> references Color::Red
+2 uses of Color::Red in 2 files
+src/Color.kpp
+  5 Color::isWarm: bool isWarm() const { return this == Red; } // red alone
+src/main.kpp
+  31 main: Color color = Color::Red;
+
+> references Shelf
+1 use of Shelf in 1 file
+src/BoxTests.kpp
+  19 test Stacking::StartsWithBoxes: test StartsWithBoxes : Shelf(3)
+
+> callers Box::grow
+3 functions use Box::grow
+Box::grow  src/Box.kpp:11
+test BoxGrows  src/BoxTests.kpp:4
+main  src/main.kpp:28
+note: 2 places write grow where the compiler resolved nothing (references lists them)
+
+> callers geometry::Shape::area
+1 function uses geometry::Shape::area
+totalArea  src/main.kpp:7
+
+> body geometry::Square::grow
+member function geometry::Square::grow  src/geometry/Square.kpp:17-21
+17   void Square::grow(i32 by)
+18   {
+19     super::grow(by);
+20     this.side += 2 * by;
+21   }
+
+> body Box::grow --line 11
+member function Box::grow  src/Box.kpp:11
+11   void grow() { this.grow(1); }
+
+> body Box::stacked
+data member Box::stacked  src/Box.kpp:8
+7   /** How many boxes are stacked. */
+8   i32 stacked = 0;
+
+> body Color::Green
+enumerator Color::Green  src/Color.kpp:3
+3   { Red, Green, Blue }
+
+> body BoxGrows
+test BoxGrows  src/BoxTests.kpp:1-6
+1 test BoxGrows
+2 {
+3   Box box;
+4   box.grow(2);
+5   check(box.width == 3);
+6 }
+
+> body Stacking::StartsWithBoxes
+test Stacking::StartsWithBoxes  src/BoxTests.kpp:19-22
+19   test StartsWithBoxes : Shelf(3)
+20   {
+21     require(this.boxes == 3);
+22   }
+
+> body main --limit 4
+function main  src/main.kpp:19-35
+19 i32 main()
+20 {
+21   geometry::Square square(2);
+22   geometry::Circle circle(1);
+... 13 more lines (limit shows more)
+
+> implementations geometry::Shape
+2 classes derive from geometry::Shape, at every depth:
+class geometry::Circle : public Shape  src/geometry/Circle.kpp:3
+class geometry::Square : public Shape  src/geometry/Square.kpp:4
+
+> implementations Shape::grow
+1 override of geometry::Shape::grow:
+geometry::Square::grow  src/geometry/Square.kpp:17
+
+> implementations Box::grow
+0 overrides of Box::grow (void grow(), src/Box.kpp:11): not virtual (a function of its name in a derived class hides it)
+0 overrides of Box::grow (void grow(i32 by), src/Box.kpp:14): not virtual (a function of its name in a derived class hides it)
+
+> outline src/BoxTests.kpp
+src/BoxTests.kpp: 6 declarations
+1 test BoxGrows
+9 class Shelf
+  12 constructor Shelf(i32 boxes) : boxes(boxes)
+  14 data member i32 boxes = 0
+17 suite Stacking
+  19 test Stacking::StartsWithBoxes
+
+> outline src/Color.kpp
+src/Color.kpp: 5 declarations
+1 enum class Color : u8
+  3 enumerator Red
+  3 enumerator Green
+  3 enumerator Blue
+  5 function bool isWarm() const
+
+> outline src/missing.kpp
+src/missing.kpp is not a file of the program (there is no such file)
+[exit 1]
+
+cd src/geometry
+
+> outline Square.kpp
+src/geometry/Square.kpp: 8 declarations
+1 namespace geometry
+  4 class Square : public Shape
+    7 constructor Square(i32 side) : side(side)
+    9 member function virtual i32 area() const override
+    10 member function virtual void grow(i32 by) override
+    11 member function i32 sideLength() const
+    14 data member i32 side = 1
+  17 member function void Square::grow(i32 by)
+
+> members Square
+class geometry::Square : public Shape  src/geometry/Square.kpp:4
+fields:
+  14 private i32 side = 1
+methods:
+  7 public Square(i32 side) : side(side)
+  9 public virtual i32 area() const override
+  10 public virtual void grow(i32 by) override
+  11 public i32 sideLength() const  // the side, in tiles
+bases (inherited shows their members): geometry::Shape
+
+cd .
+
+edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
+
+> check
+checked every target, debug, with its tests: 1 error, 0 warnings
+src/Box.kpp:7:16: error: 'nope' is not declared
+
+> members Box --what fields
+struct Box  src/Box.kpp:3
+fields:
+  5 i32 width = 1  // in tiles
+  5 i32 height = 2  // in tiles
+  6 i32 depth = 3
+  7 i32 weight = nope  // in kilograms
+  9 i32 stacked = 0  // How many boxes are stacked.
+note: the program has 1 error now (check lists them): a use in code an error leaves unresolved is not above
+
+edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
+
+> check
+checked every target, debug, with its tests: no errors
+
+> references Box::weight
+0 uses of Box::weight in 0 files
+
+> --configuration release check
+checked every target, release, with its tests: no errors
+
+> --configuration release references Box::grow --line 15
+3 uses of Box::grow in 3 files
+src/Box.kpp
+  12 Box::grow: void grow() { this.grow(1); }
+src/BoxTests.kpp
+  4 test BoxGrows: box.grow(2);
+src/main.kpp
+  30 main: box.grow(2);
+where grow is written and the compiler resolved nothing (1):
+  src/main.kpp:16: b.grow();
+
+> frob x
+kpp query: no tool is named frob
+usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
+  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
+  process); the tools (docs/ide.md, "Code queries"):
+  find TEXT [--limit N]
+  declaration NAME
+  members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
+  references NAME [--line N] [--limit N]
+  callers NAME [--line N] [--limit N]
+  body NAME [--line N] [--limit N]
+  implementations NAME [--line N]
+  outline FILE
+  check
+[exit 2]
+
+> body
+body needs its name
+[exit 2]
+
+> members Box --frob
+kpp query: members has no parameter frob
+usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
+  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
+  process); the tools (docs/ide.md, "Code queries"):
+  find TEXT [--limit N]
+  declaration NAME
+  members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
+  references NAME [--line N] [--limit N]
+  callers NAME [--line N] [--limit N]
+  body NAME [--line N] [--limit N]
+  implementations NAME [--line N]
+  outline FILE
+  check
+[exit 2]
