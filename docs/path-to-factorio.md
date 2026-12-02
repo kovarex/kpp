@@ -4831,6 +4831,118 @@ Still to run on PRACOVNA:
 - the swap (libraries/SDL3 converted, an unscoped library of the game's build, its cLibrary and its link gone),
   convert.cmd, and the unit tests and the 45 menu maps in debug and release.
 
+**png converts, checked on Linux** (2026-12-02; its FreeBSD conversion and its gates are still to run). It is libpng
+1.6.59, the game's PNG reader on Linux and FreeBSD: SpriteLoaders' loadCrossPlatformPNG gives each sprite sheet to
+PngLoad's preloadPng, which reads it as RGBA8 (png_set_strip_16, expand, gray_to_rgb and add_alpha, png_read_image
+and no png_read_end), and whose error function throws RuntimeError through libpng's frames; Windows reads PNGs
+through GDI+ and builds no libpng. It is C, an unscoped library: the game calls its functions by their names
+(`extern "C" import "png/png.h"`). It uses zlib, a scoped library, whose names the conversion writes qualified
+(`zlib::inflate`). Its directory is `c-libraries\png`:
+- sources.txt: libpng's 15 .c files and arm\'s 3, which build.kpp's png compiles on Linux and FreeBSD (arm\'s are
+  nothing on x86-64, where __ARM_NEON is undefined), and the 7 headers they include. It has no defines.txt:
+  build.kpp's png defines NDEBUG, which no line of libpng tests;
+- includes.txt: zlib's directory, and libraries\, through which `png/png.h` reaches libpng's headers, so that a
+  program's import of it is given png_jmpbuf and libpng's other function-like macros;
+- c-headers.txt: libpng's interface (png.h, pngconf.h and pnglibconf.h) and zlib's, imported, not written;
+  inputs.txt: zlib's interface, parsed with libpng; uses.txt: zlib;
+- includer-headers.txt: pngconf.h, which tests the features that pnglibconf.h chooses and png.h includes first, and
+  pngstruct.h, pnginfo.h and pngdebug.h, which test pngpriv.h's macros and which only it includes;
+- undefined.txt: 121 names, each undefined in the C build too where the conversion takes it so (clang's -E -dD of
+  each source file, followed to each #if line that names one), but six that the C build reads after libpng's own
+  headers or a system header defined them, to the same code: png.h's PNGLCONF_H, pngconf.h's PNG_IMPEXP,
+  PNG_DEPRECATED and PNG_PRIVATE, and zconf.h's ZLIB_CONST and SEEK_SET (the file says why of each);
+- system-macros-linux.txt, here from the cloud's glibc 2.39; the committed one is to come from the game's Debian 11
+  sysroot, and FreeBSD's from PRACOVNA, so it is converted for Linux alone so far;
+- links.txt: the C zlib, which both of the harness's builds link, the kpp build replacing it with the converted one.
+
+It needed the entries from "setjmp's second return" to "Declarations through C macros, and casts that a C macro
+writes as its argument" above: the previous converter's conversion of libpng had 19 errors, and kpp's code generation
+had no returns_twice, which libpng's errors need. Its Linux conversion is 23 files with no error; the unused pass
+keeps nothing, and the nullptr pass writes 7 literal 0s of libpng's nullptr (`create_struct.longjmp_fn = 0;`).
+
+Its harness (`harness/png.c`) is C. It runs libpng's integer helpers and cHRM's end points as XYZ; the writer, into
+memory, over every color type and bit depth, interlaced and not, at each filter, zlib level, strategy, window and
+memory level, with a row callback and flushes, each image read back and compared with what was written; the
+sequential reader with each transform (expand, strip and scale 16 to 8, gray to RGB, RGB to gray, BGR, swapped and
+inverted alpha, inverted gray, packing, byte swap, filler, shift, 16-bit expansion, gamma, background, alpha modes,
+quantize, a user transform) over each written image, row by row and whole; the write transforms through
+png_write_png; the progressive reader, fed in pieces of 1, 7, 64 and 1000 bytes and whole, paused and skipping; the
+simplified API, reading into every format, with a background and colormaps, and writing each back; every ancillary
+chunk written and read back at the ends of its range, with what libpng mends or refuses (keywords, ICC profiles, a
+tRNS gray level and a palette index out of range, a palette too long for its depth, a pCAL of 256 parameters);
+libpng's errors through longjmp (a bad signature, CRC errors under each CRC action, a truncated stream, a bad IHDR, an
+empty PLTE, an interlaced image whose last IDAT is broken read as PngLoad reads, the user limits, a broken zlib
+stream, MNG's features, warnings and benign errors); libpng's memory through counting malloc and free functions,
+every allocation given back; and then each PNG of a list, read as PngLoad reads it and through the simplified API,
+each image hashed.
+
+On Linux (clang 19, the game's flags for libpng: NDEBUG and zlib's directory), the C build at -O0 and at -O2 and the
+converted one in debug and in release print the same 9,297 lines for 12 of the game's PNGs, 12,705 for 225 (every
+40th of data\'s 8,971, sorted: RGBA, gray with alpha, palette, RGB and gray, one interlaced) and 17,461 for the 523
+of data\core\graphics (harness\png.inputs; 1-, 2- and 4-bit palettes and 1-bit gray among them, and an empty file),
+with nothing on stderr, through harness.cmd's path for an unscoped library that uses scoped ones (emulated on
+Linux, with the unused and nullptr passes), and so do 32 runs of the four on the 12, four at once. Valgrind finds no
+error in the C -O0 build nor in the kpp debug one, apart from zlib's reads in slide_hash (below), and nothing lost;
+MemorySanitizer finds none in the C build. The C build runs 73.7% of the lines of libpng's 15 .c files (12,623 of
+17,118) and 431 of their 529 functions: 85.0% of pngwutil.c, 97.3% of pngwtran.c, 84.2% of pngpread.c, 80.9% of
+pngread.c, 79.5% of pngrutil.c, 70.8% of pngrtran.c, 68.8% of pngwrite.c, 63.4% of pngset.c, 60.8% of png.c and
+55.5% of pngget.c.
+
+The harness keeps away from what no two builds could print the same:
+- the bits after a row's last pixel in its last byte, at a depth below 8, are what the row buffer held as libpng
+  allocated it (png_combine_row writes the pixels' bits alone): each row is hashed without them;
+- with no background, the simplified API composes an image with alpha onto what the caller's buffer holds (png.h):
+  the harness fills it with the same bytes in every build;
+- png_sig_cmp returns memcmp's result, whose size C leaves to the implementation: glibc's memcmp gives -66 for a
+  GIF's signature, and so does the C build, while kpp's release build, which inlines png_sig_cmp into the harness
+  across files, has LLVM compare the 8 bytes it knows in place and give -1, as clang's -flto would: it prints the
+  sign.
+Two kinds of valgrind's reports are no bug of libpng's. zlib's deflate reads entries of its prev[] that it never
+wrote, as its slide_hash says ("If n is not on any hash chain, prev[n] is garbage but its value will never be used"):
+a suppression of slide_hash leaves them out, in the C build by its name and in kpp's by `deflate.kpp`, the name that
+each private function of the converted deflate.c has in the executable's symbol table. lld reads the `@` of kpp's
+private symbols (`deflate.kpp@<tag>::slide_hash`) as ELF's version separator and keeps what is before it, so a tool
+that names functions by the symbol table shows the file's name for each private function of a kpp program on Linux.
+And at -O2, and in kpp's release build, LLVM writes png_combine_row's masked merges as xors, whose definedness
+memcheck does not follow: valgrind runs on the -O0 and debug builds.
+
+A kpp exception thrown in libpng's error function passes through the converted libpng's frames, as PngLoad's
+RuntimeError does through the C library's: a test that throws one through an `extern "C"` kpp function catches it,
+in debug and in release.
+
+80 bugs were planted in the converted libpng, in two batches of 40, one at a time, each an operator changed on a line
+the C build runs (as curl's, chosen at random among 1,117 such places in libpng's 15 files, and among 1,148 once the
+first batch's cases ran more), and the harness built in debug and run on the 12 PNGs, with valgrind. 45 changed its
+output or its exit, or hung, at first (19 and 26), and 23 more once the harness had cases for them, 2 of which only
+valgrind sees (the BGR and inverted gray write transforms made to step past a row's end): gray and linear colormaps,
+an ICC profile's tag outside it, the 31st of December, a 16-bit background composed onto an expanded 8-bit image, a
+warning longer than libpng's messages, an sBIT of every bit, keywords of spaces and of characters a keyword may not
+hold, an interlaced image narrower than 5 pixels read progressively, RGB to gray by a cHRM's primaries, a background
+whose green differs, each rendering intent, a bKGD gray level out of range, an interlaced image whose last IDAT's CRC
+is wrong read as PngLoad reads, a palette index past the palette written, a keyword of one character, a pCAL of 256
+parameters, color type 1, a palette too long for its depth, an empty PLTE, a white point the primaries cannot make
+and a bad signature past its third byte. Two picks fell inside a comment (pngrtran.c's `/* color_type == PALETTE &&
+!PNG_BACKGROUND transformation */`). The other 10 cannot change any output:
+- png.c's png_icc_tag_char `byte <= 126` made `<`: a tag's name is printed only after is_ICC_signature, which takes
+  letters, digits and spaces, never 126;
+- pngset.c's `num_chunks + old_num_chunks > UINT_MAX/5` made `>=`: 858,993,459 chunks, 4 GB of names;
+- png_check_fp_number's `while (i < size)` made `<=`: each caller's string has a NUL at size, which ends the number
+  as the loop's end does;
+- pngset.c's `max_text < INT_MAX-8` made `<=`: 2,147,483,639 texts;
+- pngset.c's `old_num_chunks > 0` made `>=`: with no chunks the list is null, an emptied one freed;
+- pngwutil.c's `pass < 6` made `<=`: its only caller writes passes 0 to 5;
+- pngpread.c's `length != 0 && current_buffer_size != 0` made `||`: where either is 0 it copies 0 bytes;
+- png_XYZ_from_xy's `whitex > fpLimit` made `>=`: at whitex == fpLimit the next line rejects it, as whitey
+  must be at least 5 and at most 0;
+- image_memory_write's `size > 0` made `>=`: a write of 0 bytes changes nothing;
+- png_warning_parameter_signed's `value < 0` made `<=`: its only caller passes a bad character, never 0.
+
+Still to run on PRACOVNA:
+- system-macros.py for png on Linux from the Debian 11 sysroot, and on FreeBSD, then its FreeBSD conversion and the
+  platforms' merge (harness.cmd does not apply: Windows builds no libpng);
+- the swap (libraries/png converted, an unscoped library of the game's Linux and FreeBSD builds, its cLibrary gone),
+  convert.cmd, and the game's Linux unit tests and the 45 menu maps in debug and release.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);
