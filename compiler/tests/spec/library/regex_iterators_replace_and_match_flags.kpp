@@ -1,0 +1,64 @@
+// spec: SRegexIterator (std::sregex_iterator) gives each match in turn, after an empty match first a non-empty one at the same place, each prefix from the last match's end; SRegexTokenIterator (std::sregex_token_iterator) the groups listed of each match, -1 the text between matches and after the last; regexReplace (std::regex_replace) with $& $n $nn $` $' $$, format_sed's & and \n, format_no_copy and format_first_only, and into an output iterator; MatchResults::format; the match flags match_not_bol, match_not_eol, match_not_bow, match_not_eow, match_continuous, match_not_null and match_prev_avail (docs/stdlib/regex.md); libstdc++'s std::regex prints the same
+std::String matches(const char* pattern, const std::String& text)
+{
+  std::Regex re(pattern);
+  std::String out;
+  for (std::SRegexIterator it(text.cbegin(), text.cend(), re), end; it != end; ++it)
+    out << " " << it->position(0) << "'" << it->str(0) << "'(prefix '" << it->prefix() << "')";
+  return out;
+}
+
+std::String tokens(const char* pattern, const std::String& text, std::InitializerList<i32> groups)
+{
+  std::Regex re(pattern);
+  std::String out;
+  for (std::SRegexTokenIterator it(text.cbegin(), text.cend(), re, groups), end; it != end; ++it)
+    out << " '" << *it << "'";
+  return out;
+}
+
+void flag(const char* pattern, const std::String& text, std::regexConstants::MatchFlagType flags, const char* name)
+{
+  std::SMatch m;
+  bool found = std::regexSearch(text, m, std::Regex(pattern), flags);
+  std::println(name, " ", pattern, ": ", found ? std::toString(m.position(0), "'", m.str(0), "'") : std::String("no match"));
+}
+
+i32 main()
+{
+  std::String text = "baaab";
+  std::println("a*:", matches("a*", text));
+  std::println("\\b:", matches("\\b", "ab cd"));
+  std::println("a|:", matches("a|", "bab"));
+  std::println("split:", tokens(",\\s*", "a, b,,c,", {-1}), " |", tokens(",", "", {-1}), " |", tokens(",", "abc", {-1}));
+  std::println("groups:", tokens("(\\w)=(\\d)", "a=1 b=2!", {1, 2}), " |", tokens("(\\w)=(\\d)", "a=1 b=2!", {-1, 0}));
+  std::Regex date("(\\d+)-(\\d+)");
+  std::String dates = "from 1-2 to 30-40.";
+  const char* formats[] = {"<$&>", "$2/$1", "$02$01", "$0", "$12", "$9", "[$`]", "[$']", "$$1", "$x", "a$"};
+  for (const char* format : formats)
+    std::println(format, ": ", std::regexReplace(dates, date, format));
+  std::println("sed: ", std::regexReplace(dates, date, "&=\\2\\1\\&\\\\", std::regexConstants::format_sed));
+  std::println("no copy: ", std::regexReplace(dates, date, "$1;", std::regexConstants::format_no_copy));
+  std::println("first only: ", std::regexReplace(dates, date, "?", std::regexConstants::format_first_only));
+  std::println("no match: ", std::regexReplace("none", date, "?"), " ", std::regexReplace("none", date, "?", std::regexConstants::format_no_copy), ".");
+  std::String out;
+  std::regexReplace(std::backInserter(out), dates.cbegin(), dates.cend(), date, "$2");
+  std::SMatch m;
+  std::regexSearch(dates, m, date);
+  std::println("inserter: ", out, ", format: ", m.format("$2-$1 after '$`'"));
+  std::String lines = "ab\ncd";
+  flag("^a", lines, std::regexConstants::match_not_bol, "not_bol");
+  flag("d$", lines, std::regexConstants::match_not_eol, "not_eol");
+  flag("\\ba", lines, std::regexConstants::match_not_bow, "not_bow");
+  flag("\\Ba", lines, std::regexConstants::match_not_bow, "not_bow");
+  flag("d\\b", lines, std::regexConstants::match_not_eow, "not_eow");
+  flag("b", lines, std::regexConstants::match_continuous, "continuous");
+  flag("a", lines, std::regexConstants::match_continuous, "continuous");
+  flag("x*", lines, std::regexConstants::match_not_null, "not_null");
+  flag("c*", lines, std::regexConstants::match_not_null, "not_null");
+  flag("^a", lines, std::regexConstants::match_prev_avail, "prev_avail");
+  std::Regex b("\\bb");
+  std::println("from b: ", std::regexSearch(lines.cbegin() + 1, lines.cend(), m, b), " ",
+               std::regexSearch(lines.cbegin() + 1, lines.cend(), m, b, std::regexConstants::match_prev_avail));
+  return 0;
+}

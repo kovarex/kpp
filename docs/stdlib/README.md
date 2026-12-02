@@ -46,6 +46,8 @@ Files:
   kebabName, fromSnakeName, fromKebabName, snakeCase, kebabCase).
 - [Text](text.md): numbers as text (std::to_string) and the formatting pieces (hex, fixed,
   significant, alignRight, zeroPadded, address, ...; design.md 14).
+- [Regex](regex.md): regular expressions in ECMAScript's grammar over bytes (std::regex, std::regex_search,
+  std::smatch, std::sregex_iterator, std::regex_replace).
 
 Not specified yet: the rest of text output (print, Text, `<<`), streams, futures and async, and the C library wrappers
 beyond one rule (2026-10-30): every C function the library declares has the type its C header gives

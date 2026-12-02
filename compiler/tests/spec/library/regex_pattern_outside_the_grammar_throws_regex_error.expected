@@ -1,0 +1,44 @@
+(a: error_paren
+a): error_paren
+(?<n>a): error_paren
+(?i)a: error_paren
+[a: error_brack
+[[:alpha]: error_brack
+a{2: error_brace
+a{2,: error_brace
+a{: error_brace
+a{x}: error_badbrace
+a{,2}: error_badbrace
+a{2,1}: error_badbrace
+a{2147483648}: error_badbrace
+*a: error_badrepeat
+a|*: error_badrepeat
+(*): error_badrepeat
+^*: error_badrepeat
+\b+: error_badrepeat
+(?=a)?: error_badrepeat
+a**: error_badrepeat
+a*+: error_badrepeat
+a{2}{3}: error_badrepeat
+a\: error_escape
+\c1: error_escape
+\x4: error_escape
+\u004: error_escape
+\u0141: error_escape
+\01: error_escape
+[\1]: error_escape
+(a)\2: error_backref
+\1: error_backref
+[b-a]: error_range
+[\d-z]: error_range
+[[:alpha:]-z]: error_range
+[[:foo:]]: error_ctype
+[[.ab.]]: error_collate
+[[=ab=]]: error_collate
+]}: groups 0
+a{2147483647}: groups 0
+[[:ALPHA:][.-.][=x=]]: groups 0
+(a)(?:b)((c)|d)\3: groups 3
+(deep): groups 250
+(deep): error_space
+a RuntimeError: true, still a+: true

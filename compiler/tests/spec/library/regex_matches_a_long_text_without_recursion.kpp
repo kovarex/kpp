@@ -1,0 +1,35 @@
+// spec: Regex matches on a stack of its own in the heap (docs/stdlib/regex.md): a quantified group over a text of 200,000 bytes matches, where libstdc++'s std::regex recurses for each iteration and overflows an 8 MB stack from about 100,000; and iterating 50,000 matches of a long text
+void show(const char* pattern, const std::String& text)
+{
+  std::SMatch m;
+  bool found = std::regexSearch(text, m, std::Regex(pattern));
+  std::String out = std::toString(pattern, ": ", found);
+  for (usize i = 0; i < m.size(); ++i)
+    out << " " << m.position(i) << "+" << m.length(i);
+  std::println(out);
+}
+
+i32 main()
+{
+  std::String text(200000, 'a');
+  text << "c";
+  show("(a|b)*c", text);
+  show("(?:a|b)*?c", text);
+  show("((a)(?=a|c))*c", text);
+  show("(a+)+c", text);
+  show("^(?:a(?!b))*c$", text);
+  show(".*c", text);
+  std::String words;
+  for (i32 i = 0; i < 50000; ++i)
+    words << "ab ";
+  std::Regex word("\\w+");
+  i64 count = 0;
+  i64 bytes = 0;
+  for (std::SRegexIterator it(words.cbegin(), words.cend(), word), end; it != end; ++it)
+  {
+    ++count;
+    bytes += it->length(0);
+  }
+  std::println(count, " words, ", bytes, " bytes");
+  return 0;
+}

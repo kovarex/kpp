@@ -1,0 +1,11 @@
+// spec: Regex has one grammar, ECMAScript's (docs/stdlib/regex.md): basic, extended, awk, grep and egrep are not declared, so a program that names one does not compile, where a pattern read in another grammar would match otherwise
+// error: regex_grammar_other_than_ecmascript_is_error.kpp:7: error: 'std::regexConstants::basic' is not declared
+// error: regex_grammar_other_than_ecmascript_is_error.kpp:8: error: std::Regex has no member 'extended'
+// error: regex_grammar_other_than_ecmascript_is_error.kpp:9: error: 'std::regexConstants::grep' is not declared
+i32 main()
+{
+  std::Regex basic("a\\{1,2\\}", std::regexConstants::basic);
+  std::Regex extended("a{1,2}", std::Regex::extended);
+  std::Regex grep("a*", std::regexConstants::grep | std::regexConstants::icase);
+  return std::regexMatch("aa", basic) && std::regexMatch("aa", extended) && std::regexMatch("AA", grep) ? 0 : 1;
+}

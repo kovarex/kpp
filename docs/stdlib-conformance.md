@@ -198,9 +198,13 @@ No owning_view (C++20's, P2415; views.md, 2026-12-02): a view of a temporary con
 the view. Until 2026-12-02 the view held a pointer to the temporary, and to a temporary Span or StringView too, which a
 view now holds by value as C++'s does.
 
-Not in the library by decision: `<regex>`. Its one user is cxxopts, whose five fixed patterns are
-hand-written matchers in the conversion's overrides (docs/path-to-factorio.md, "cxxopts"); a
-library Regex comes with a second user.
+`<regex>` is Regex (regex.md, 2026-12-02), which came with a second user, OpenTTD; cxxopts' five fixed patterns stay
+hand-written matchers in the game's conversion overrides (docs/path-to-factorio.md, "cxxopts"). It has ECMAScript's
+grammar alone: basic, extended, awk, grep and egrep are not declared. It is not a template: its iterators are
+`const char*` (a String's, a StringView's and a C string's), and there is no wregex, regex_traits or locale (imbue).
+`[.name.]` and `[=name=]` take a single byte, not a POSIX name for one (libstdc++'s `[.hyphen.]`). A SubMatch compares
+with a SubMatch, a String and a C string, not a single char, and is no Pair (its first, second and matched are its own
+members). Groups and lookaheads nest at most 250 deep (error_space), where C++ sets no limit.
 
 ## Stronger than C++, by decision
 
