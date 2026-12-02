@@ -1348,6 +1348,23 @@ jobs:
             "$f $((Get-Item $f).Length) bytes"
           }
 
+      # A version names one commit (docs/build.md, "Versions"): a push or hand-started run whose tag
+      # v<version> names another commit already publishes nothing, and no tag is moved. On 2026-12-02
+      # dc7a7e44's run moved v0.2.2064 from 01d1f25c and replaced that release's files: master's
+      # first-parent count, the version then, had gone back from 2079. The same commit's release is
+      # updated in place (a run started again); the nightly tag, the day's release, is replaced by design.
+      - name: The version is this commit's alone
+        if: startsWith(env.KPP_TAG, 'v')
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $refs = @(git ls-remote origin "refs/tags/$env:KPP_TAG" "refs/tags/$env:KPP_TAG^{}")
+          if ($LASTEXITCODE -ne 0) { throw "git ls-remote origin ended with $LASTEXITCODE" }
+          if ($refs.Count -eq 0) { "$env:KPP_TAG is new"; exit 0 }
+          $at = ($refs[-1] -split '\s+')[0] # (an annotated tag's commit is its last line, TAG^{})
+          if ($at -ne '${{ github.sha }}') { throw "$env:KPP_TAG is already the release of $at, not of ${{ github.sha }}: a version names one commit (docs/build.md, Versions)" }
+          "$env:KPP_TAG is already this commit's release"
+
       # The package, through tools/release/publish.ps1: the forge's full release $KPP_TAG, made at this
       # commit through the forge's API (GitHub's, or Forgejo's when github.api_url ends in /api/v1),
       # and kpp.net's kpp/releases/<version>/ with kpp/latest.json, which installers read (only with

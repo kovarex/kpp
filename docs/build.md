@@ -1577,18 +1577,28 @@ on a Windows with no Visual Studio, Build Tools or Windows SDK.
 
 design.md 18 (decided 2026-11-02): MAJOR.MINOR.PATCH.
 - **MAJOR.MINOR** is the file `VERSION` at the root. It changes only by kovarex's decision.
-- **PATCH** counts the commits since VERSION last changed:
-  `git rev-list --count --first-parent <base>..HEAD`, where the base is
+- **PATCH** counts the commits since VERSION last changed, every one in HEAD's history:
+  `git rev-list --count <base>..HEAD`, where the base is
   `git log -1 --first-parent --format=%H -- VERSION`. The commit that changes VERSION is X.Y.0, and
-  every later commit adds 1 with nothing edited.
+  every later commit adds 1 with nothing edited; a merge adds itself and the commits it brings.
+  Master only moves forward, so its next head holds its last one and at least one commit more, and
+  counts more: no two of master's commits share a number.
+  - Until 2026-12-02 it counted first-parent commits only (`--first-parent`), and the number went
+    back whenever master moved to a merge of master into a branch, as threads land their pull
+    requests: that merge's first parent is the branch's last commit, so master's first-parent
+    history became the branch's, which held fewer commits. dc7a7e44 was 0.2.2064 after c39666a4's
+    0.2.2079, and 11 of the 98 master pushes from 2026-11-27 to 12-02 came out at or below an
+    earlier number. Such a number was another commit's already: dc7a7e44's run moved the tag
+    v0.2.2064 from 01d1f25c and replaced that release's files (CI now refuses that, "Publishing"
+    below).
 - **The build:** `compiler/version.cmake` runs at every build of kpp (CMake's target
   `kpp_version`). It rewrites `compiler\build\generated\version.hpp` only when something changed,
   so only version.cpp is compiled again.
   - "+dirty" marks a build in which a tracked file differs from HEAD, or VERSION is not committed
     yet.
   - Outside a git checkout (a source zip, or no git) the version is "unknown".
-  - A shallow clone that lacks VERSION's last change is an error: `git fetch --unshallow`, or
-    `fetch-depth: 0` in CI.
+  - A shallow clone that lacks VERSION's last change, or any commit counted, is an error: `git
+    fetch --unshallow`, or `fetch-depth: 0` in CI.
 - **`kpp --version`** prints `kpp 0.2.5, commit <hash>`, then the compiler, the toolchain and the
   standard library.
 - **The objects** of a `--debug-info` build name their compiler `kpp 0.2.5` (CodeView's S_COMPILE3,
@@ -1751,6 +1761,11 @@ Triggers (kovarex, 2026-10-31, chosen from the costs below):
     the lost answer may have made (2026-11-05: two runs in a row lost their release to one 500 and
     one failed upload). run_tests' publish check runs it against a fake GitHub that fails a call
     of each kind once (`tools/release/publish-test.ps1`).
+  - A version names one commit: before anything is published, a push or hand-started run whose tag
+    `v<version>` names another commit already fails (the step "The version is this commit's
+    alone"), and nothing is moved or replaced. The same commit's release is updated in place (a run
+    started again), and the nightly tag, the day's release, is replaced by design. Until
+    2026-12-02 the tag was moved ("Versions" above: v0.2.2064, 01d1f25c's, became dc7a7e44's).
 
   `tools/release/settle.ps1` then makes the release of the highest version GitHub's "Latest",
   which https://github.com/kovarex/kpp/releases/latest and the repository's sidebar show, and

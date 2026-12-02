@@ -3249,10 +3249,14 @@ nothing else installed: no Visual Studio, no Build Tools, no Windows SDK.
 
 kovarex: "every commit should add to the smallest version". kpp's version is MAJOR.MINOR.PATCH:
 - **MAJOR.MINOR** is the file VERSION at the repository's root. It changes only by kovarex's decision.
-- **PATCH** is the number of commits on master's first-parent history since the commit that last
-  changed VERSION. The commit that changes VERSION is X.Y.0 and every later commit adds 1, so no
-  file is edited per commit and parallel threads never conflict over it. kovarex's example: after
-  0.0.158 comes 0.1.0, not 0.1.159.
+- **PATCH** is the number of commits in master's history since the commit that last changed
+  VERSION, every one, a merged branch's too. The commit that changes VERSION is X.Y.0 and every
+  later commit adds 1, so no file is edited per commit and parallel threads never conflict over it.
+  kovarex's example: after 0.0.158 comes 0.1.0, not 0.1.159. Until 2026-12-02 it counted master's
+  first-parent commits only, and that number went back whenever master moved to a merge of master
+  into a branch (the merge's first parent the branch's), as threads land their pull requests: 0.2.2064
+  after 0.2.2079, a number another commit's release had already (build.md, "Versions"). Counted
+  over every commit, master's next head always counts more than its last.
 - The build works it out (compiler/version.cmake) and puts it in kpp, with the commit. A build
   with uncommitted changes adds "+dirty". A build outside git (a source zip) says "unknown" rather
   than guessing. A shallow clone that lacks VERSION's last change is an error, so CI fetches the
