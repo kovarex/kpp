@@ -684,7 +684,7 @@ if (Run 'sanitize')
 if (Run 'matrix')
 {
   $matrix = Join-Path $work 'matrix'
-  New-Item -ItemType Directory -Force "$matrix\src", "$matrix\tests" | Out-Null
+  New-Item -ItemType Directory -Force "$matrix\src", "$matrix\tests", "$matrix\notes" | Out-Null
   Push-Location $matrix
   try
   {
@@ -695,6 +695,7 @@ void build(Project& project)
 {
   project.config("level", 1);
   project.config("steam", false);
+  project.solutionFile("notes/changelog.txt");
   Configuration& release = project.configuration("release");
   release.config("level", 2);
   Configuration& fast = project.configuration("fastdebug", "debug");
@@ -727,6 +728,7 @@ void configure(Cell& cell)
 }
 '@
     Set-Content 'build.kpp' $matrixBuild
+    Set-Content 'notes\changelog.txt' 'Version: 0.1.0'
     foreach ($case in @(
         @(@('main'), 'main true 1 false'),
         @(@('main', 'release'), 'main false 2 true'),
@@ -747,6 +749,14 @@ void configure(Cell& cell)
     $project = Get-Content 'build\visual-studio\main.vcxproj' -Raw
     if ($code -ne 0 -or $solution -notmatch 'Fastdebug\|x64 = Fastdebug\|x64' -or $project -notmatch 'main fastdebug --msvc-diagnostics') { Fail "the solution's configurations`n$($output -join "`n")" }
     if ((Get-Content 'build\visual-studio\checks.vcxproj' -Raw) -match 'checks fastdebug') { Fail 'checks.vcxproj has a fastdebug configuration, which build.kpp says does not exist' }
+    # build.kpp's solutionFile(): the solution's folder Solution Items lists it by its absolute path; one
+    # that is not there is an error.
+    $changelog = [regex]::Escape((Join-Path (Resolve-Path $matrix).Path 'notes\changelog.txt'))
+    if ($solution -notmatch "(?s)= `"Solution Items`", `"Solution Items`".*?ProjectSection\(SolutionItems\) = preProject\s*$changelog = $changelog\s*EndProjectSection") { Fail "the solution has no Solution Items with notes\changelog.txt`n$solution" }
+    Set-Content 'build.kpp' ($matrixBuild -replace 'notes/changelog\.txt', 'notes/missing.txt')
+    $output = (Kpp @('--no-server', '--generate-visual-studio-files')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch 'error: build\.kpp''s solutionFile\("notes/missing\.txt"\): .*missing\.txt is no file') { Fail "a solutionFile() that is not there: exit $code`n$output" }
+    Set-Content 'build.kpp' $matrixBuild
     # Each configuration's debugger starts its own copy: configure(Cell&)'s name, debug()'s {configuration}.
     foreach ($copy in 'bin\Debugx64\main.exe', 'bin\Releasex64\main.exe', 'bin\FastDebugx64\main.exe', 'copies\release\checks.exe')
     {

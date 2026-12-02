@@ -160,6 +160,7 @@ namespace projects
     std::vector<CLibrary> cLibraries;
     std::vector<KppLibrary> libraries;
     Measurement measurement;
+    std::vector<std::string> solutionFiles; // Project::solutionFile's, relative to the project
     std::vector<std::string> errors;
   };
 

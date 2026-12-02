@@ -79,8 +79,20 @@ namespace projects
       }
       targets.push_back(target);
     }
+    // Project::solutionFile's: a file that is not there is an error, not an item Visual Studio shows as missing.
+    std::vector<fs::path> solutionFiles;
+    for (const std::string& file : d.solutionFiles)
+    {
+      fs::path path = fs::absolute(rooted(root, file)).lexically_normal();
+      if (!fs::is_regular_file(path))
+      {
+        fprintf(stderr, "error: build.kpp's solutionFile(\"%s\"): %s is no file\n", file.c_str(), path.string().c_str());
+        return 1;
+      }
+      solutionFiles.push_back(path);
+    }
     fs::path stdlib = defaultStdlib(self);
     return writeIdeFiles(request.visualStudio, request.vsCode, root.filename().string(), root, targets, stdlib,
-                         {".cpp", ".hpp", ".h", ".kpp"}) ? 0 : 1;
+                         {".cpp", ".hpp", ".h", ".kpp"}, solutionFiles) ? 0 : 1;
   }
 }

@@ -620,6 +620,11 @@ void build(Project& project)
   .natvis files and the libraries named by path (`linkFile`), in `<exe>.link.inputs`, and links when
   one differs. Before, a build through the compile server, which replays an unchanged build, kept the
   old rules in the PDB (project.ps1's linkinputs part).
+- **Files to open from Visual Studio** (kovarex, 2026-12-02: the game's changelog):
+  `project.solutionFile("data/changelog.txt")`, a file relative to the project, is listed in the
+  generated solution's folder *Solution Items* (a solution folder: it builds nothing, and Go To File
+  finds it). A file that is not there makes `--generate-visual-studio-files` an error. VS Code's
+  files need nothing: it shows the whole directory. Tested by `tests/project.ps1` (matrix).
 - **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "Native
   tests") of the executables and libraries named, all when none is: each one's roots, a
   library's test roots too, through `kpp --test` with its build's options. `kpp --test -- --filter
@@ -1163,7 +1168,7 @@ kpp --generate-visual-studio-files --generate-vs-code-files <build options> --ex
   source file is listed, in folders by source root and directory, the standard library as
   *Standard Library*, each used kpp library as *Libraries\NAME* (its roots' names below that when it
   has several; 2026-11-05: by its root's name alone, gorating's src and every library's src were one
-  folder). Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
+  folder), and build.kpp's `solutionFile()`s in the solution folder *Solution Items*. Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
   --msvc-diagnostics`, the same with `--rebuild`, and with `--clean`; a build of sources (no build.kpp)
   has Clean stop its compile server (`kpp --stop-server` with the build's arguments) and delete the
   files `--clean` deletes, and Rebuild do that, then build. Project files written before 2026-11-08
