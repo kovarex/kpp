@@ -7257,6 +7257,14 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
 
+- **SDL3's dynamic API in its kpp conversion** (2026-12-02; path-to-factorio.md, "SDL3 converts, checked on
+  Linux"): SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each public function calls
+  through a table that the SDL3_DYNAMIC_API environment variable can fill from another SDL library. The
+  conversion turns it off (c-libraries\SDL3\source-edits.txt, as SDL_dynapi.h says a build may), so SDL's
+  calls go direct and that variable swaps in nothing. Keeping it on needs the converter to learn a file's own
+  view of the headers it includes first: SDL_dynapi.c sees SDL as a program does, not as SDL's own files do.
+  Off until kovarex answers.
+
 ## Roadmap
 
 **Stages (kovarex, 2026-11-06).** These are the project's two stages, not the target work's numbered

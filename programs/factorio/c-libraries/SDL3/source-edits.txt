@@ -1,0 +1,59 @@
+# Hand edits of the C the converter reads for SDL3 (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format).
+
+@ libraries/SDL3/include/SDL3/SDL_assert.h: SDL's debug level, whose SDL_assert is kpp's assert, on in debug only
+- #elif defined(_DEBUG) || defined(DEBUG) || \
+-       (defined(__GNUC__) && !defined(__OPTIMIZE__))
+- #define SDL_ASSERT_LEVEL 2
+- #else
+- #define SDL_ASSERT_LEVEL 1
+- #endif
++ #else
++ #define SDL_ASSERT_LEVEL 2
++ #endif
+
+@ libraries/SDL3/include/SDL3/SDL_assert.h: SDL_assert is kpp's assert, as a converted library's C assert is
+- #   define SDL_assert(condition) SDL_enabled_assert(condition)
+- #   define SDL_assert_release(condition) SDL_enabled_assert(condition)
+- #   define SDL_assert_paranoid(condition) SDL_disabled_assert(condition)
++ #   define SDL_assert(condition) assert(condition)
++ #   define SDL_assert_release(condition) SDL_enabled_assert(condition)
++ #   define SDL_assert_paranoid(condition) SDL_disabled_assert(condition)
+
+@ libraries/SDL3/src/core/linux/SDL_progressbar.c: SDL_internal.h first, as every other file of SDL3's includes it (C reads it first here too: SDL_progressbar.h's first include, SDL_sysvideo.h, includes it first; clang's -E of the two is the same text)
+- #include "SDL_progressbar.h"
+- #include "SDL_internal.h"
++ #include "SDL_internal.h"
++ #include "SDL_progressbar.h"
+
+@ libraries/SDL3/src/dynapi/SDL_dynapi.h: the dynamic API off, as this header says to turn it off (SDL3_DYNAMIC_API cannot swap in another SDL)
+- #define SDL_DYNAMIC_API 1
++ #define SDL_DYNAMIC_API 0
+
+@ libraries/SDL3/src/dynapi/SDL_dynapi.c: the dynamic API's stub includes SDL_internal.h, as every other file of SDL3's does
+- #else // SDL_DYNAMIC_API
+-
+- #include <SDL3/SDL.h>
++ #else // SDL_DYNAMIC_API
++
++ #include "SDL_internal.h"
+
+@ libraries/SDL3/src/video/x11/SDL_x11window.h: SDL's own copy of the Khronos EGL headers, as SDL_egl.c and every other file of SDL3's read them (SDL_USE_BUILTIN_OPENGL_DEFINITIONS; the system's is the same text, its types eglplatform.h's __unix__ ones), for one view of SDL_egl.h
+- #include <EGL/egl.h>
++ #include <SDL3/SDL_egl.h>
+
+@ libraries/SDL3/src/video/kmsdrm/SDL_kmsdrmvideo.h: SDL's own copy of the Khronos EGL headers, before gbm.h, as SDL_egl.c and SDL_kmsdrmvideo.c read them (its comment: "Include this first, as some system headers may pull in EGL headers that define EGL types as native types for other enabled platforms"): the files that read gbm.h first had gbm.h's types as EGLNativeDisplayType and EGLNativeWindowType where SDL_egl.c, which defines SDL_EGL_LoadLibrary and SDL_EGL_CreateSurface, has void* and an integer
+- #include <gbm.h>
+- #include <EGL/egl.h>
+- #include <EGL/eglext.h>
++ #include <SDL3/SDL_egl.h>
++ #include <gbm.h>
+
+@ libraries/SDL3/src/video/SDL_vulkan_internal.h: Vulkan's beta extensions, as SDL_gpu_vulkan.c includes vulkan.h with them, for one view of vulkan_core.h (their enumerators, each of a value of its own, and vulkan_beta.h's declarations)
+- #define VK_NO_PROTOTYPES
++ #define VK_ENABLE_BETA_EXTENSIONS
++ #define VK_NO_PROTOTYPES
+
+@ libraries/SDL3/src/stdlib/SDL_qsort.c: its assert a function-like macro, as each of its uses is a call: with SDL_assert written `assert(condition)` (SDL_assert.h's edit above), C's rescan of `#define assert SDL_assert` stops at SDL_assert, a function nothing declares (C11 6.10.3.4p2: neither name is replaced again), and of this one at assert, kpp's assert; with SDL_assert.h's own SDL_assert both are SDL_assert's call
+- #define assert SDL_assert
++ #define assert(condition) SDL_assert(condition)

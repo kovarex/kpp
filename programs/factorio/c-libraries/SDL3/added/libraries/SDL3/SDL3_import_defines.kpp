@@ -1,0 +1,13 @@
+// The program's import of SDL3's headers reads them as SDL3's own build reads them where its converted code depends on it:
+// SDL_main.h's main redefinition off (SDL_MAIN_HANDLED, as SDL's own files define it), SDL_opengl.h's and SDL_egl.h's own
+// definitions (SDL_USE_BUILTIN_OPENGL_DEFINITIONS), no dlopen notes, and the Vulkan headers without prototypes but with
+// their beta extensions (SDL_vulkan_internal.h's VK_NO_PROTOTYPES and VK_ENABLE_BETA_EXTENSIONS).
+extern "C" define SDL_MAIN_HANDLED;
+extern "C" define SDL_USE_BUILTIN_OPENGL_DEFINITIONS;
+extern "C" define SDL_DISABLE_DLOPEN_NOTES;
+extern "C" define VK_NO_PROTOTYPES;
+extern "C" define VK_ENABLE_BETA_EXTENSIONS;
+// And SDL_surface.h's and SDL_render.h's SDL_Surface and SDL_Texture as SDL's own files declare them, without their
+// public fields (SDL_INTERNAL, which SDL_internal.h defines): the converted SDL_surface_c.h and SDL_sysrender.h define
+// them, with those fields first.
+extern "C" define SDL_INTERNAL;

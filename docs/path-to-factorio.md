@@ -4585,6 +4585,157 @@ Still to run on PRACOVNA:
 - the swap (libraries/curl converted, an unscoped library of the game's build, its cLibrary and its link gone),
   convert.cmd, and the unit tests and the 45 menu maps in debug and release.
 
+**SDL3 converts, checked on Linux** (2026-12-02; its Windows and FreeBSD conversions and its Windows gates are still
+to run). It is SDL 3.4.18, the game's window and OpenGL context, its keyboard, text, mouse and gamepad input, its
+sound output, clipboard and message boxes (SDLWindow, SDLInputUtil, GameControllerUtil, SoundInterfaceSDL,
+MessageDialog, imgui's SDL backend), and what sdl-mixer is built on. It is C, an unscoped library: the game calls its
+functions by their names. Its Linux build reaches the system's X11, xcb, EGL, OpenGL, D-Bus, ALSA, PulseAudio, udev,
+evdev, xkbcommon, DRM and GBM headers, which stay C imports. Its directory is `c-libraries\SDL3`:
+- sources.txt: the 296 .c files of the game's Linux build (build.kpp's sdl) and the 314 headers they include;
+  directory.txt: SDL3;
+- defines.txt: build.kpp's sdl.define (SDL_MAIN_HANDLED, SDL_USE_BUILTIN_OPENGL_DEFINITIONS, SDL_SENSOR_DISABLED, and
+  Linux's and FreeBSD's _THREAD_SAFE and USING_GENERATED_CONFIG_H), and one the C build has not:
+  SDL_DISABLE_DLOPEN_NOTES, SDL's own switch for the ELF notes that name the libraries it loads, for distributions'
+  packaging tools, which nothing of the game reads. undefined.txt has 407 names;
+- includes.txt and inputs.txt: kpp-native's sdl-linux configuration first (Factorio's build_config_linux without
+  Wayland, PipeWire and XInput2's gestures), as build.kpp's Linux include directories have it; includes.txt's lines
+  have no platforms, so the conversion is Linux's;
+- c-headers.txt: SDL's 86 public headers and the 15 Khronos Vulkan headers it carries, imported, not written
+  (`include\SDL3\SDL_dialog.h` by its path, beside the dialog drivers' src/dialog/SDL_dialog.h, which is converted);
+- includer-headers.txt: `* SDL_internal.h`, which every file of SDL3's includes first (its configuration, its
+  dynamic API's renames, stdlib.h and float.h, then SDL.h), SDL_opengl.h for SDL_opengl_glext.h, and
+  SDL_vulkan_internal.h for vulkan.h and vulkan_core.h;
+- in-place-includes.txt: the 15 headers that a file includes with macros of its own each time, written in place at
+  each #include: yuv2rgb's two template headers, SDL_rect_impl.h (SDL_Rect's functions, then SDL_FRect's), the lists
+  of the functions SDL loads of the X11 and KMSDRM drivers, the Vulkan GPU driver, the OpenGL renderers and Steam's
+  storage, SDL_stb.c's stb_image.h and miniz.h, and hidapi's Linux backend;
+- private-names.txt: the Steam controller's HID keyboard keys (KEY_A ...), which Linux's input-event-codes.h has as
+  macros, named after their file;
+- source-edits.txt: SDL_assert is kpp's assert, at SDL's debug level in every build, as a converted library's C
+  assert is; SDL_progressbar.c includes SDL_internal.h first, as every other file does; the dynamic API is off
+  (below); the X11 and KMSDRM drivers read SDL's own copy of Khronos's EGL headers, as SDL_egl.c does;
+  SDL_vulkan_internal.h defines Vulkan's beta extensions, as SDL_gpu_vulkan.c includes vulkan.h; SDL_qsort.c's
+  assert is a function-like macro, as each of its uses is a call;
+- added\libraries\SDL3\SDL3_import_defines.kpp and SDL3_import_defines_x11.kpp: the program's import of SDL's headers
+  reads them as SDL's own build does (SDL_MAIN_HANDLED, SDL's own OpenGL and EGL definitions, no dlopen notes, Vulkan
+  without prototypes, with its beta extensions and, on Linux and FreeBSD, its Xlib and XCB platforms), and with
+  SDL_INTERNAL, so that SDL_Surface and SDL_Texture are the converted SDL_surface_c.h's and SDL_sysrender.h's, which
+  begin with the public fields;
+- system-macros-linux.txt, here from the cloud's headers (glibc 2.39), written by a copy of system-macros.py that
+  writes it despite 17 differences between those headers and kpp's C import of them that the game's Debian 11
+  sysroot has not (X11's extension and GL headers, which the import does not read alone, and glibc 2.39's __isoc23_
+  functions); the committed one is to come from that sysroot, and Windows' and FreeBSD's from PRACOVNA;
+- for harness.cmd: clib.txt (build.kpp's sdl) and system-libraries.txt (the game's Windows libraries, as sdl-mixer's).
+
+SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each of its public functions calls through a
+table that the SDL3_DYNAMIC_API environment variable can fill from another SDL library. The conversion turns it off,
+as SDL_dynapi.h says a build may, so SDL's calls go direct and that variable swaps in nothing; keeping it on needs the
+converter to learn a file's own view of the headers it includes first (SDL_dynapi.c sees SDL as a program does, not
+as SDL's own files do). It is an open question in design.md.
+
+It needed the converter's changes of f810dc0da and 1adf9a583 to 19898929b: the entries from "What SDL3's files
+needed first" to "A C header's code given its includers' object macros where C reads them" above, and, before them,
+a `//` or `/*` inside a directive's string literal, names in capitals side by side as pieces of one string, macros
+of nothing through other macros, a macro of statements used without a `;`, macros of attributes that lay nothing
+out, a macro's use at file scope that defines functions, a type as a macro's argument, C's compound literals and
+array designators, the else after a macro that is an if statement, roots named by as many of their directories'
+names as tell them apart (52 of SDL3's files were written into another directory of the same name), headers written
+in place at each #include, a header's provider reached through the headers it includes, and the groups C skips at a
+header's second #include. Its Linux conversion is 475 files with no error; the unused pass keeps 1,164 parameters
+with [[maybe_unused]], callbacks' and drivers' that SDL does not read, and the nullptr pass writes 2 literal 0s
+nullptr, the first members of two Vulkan structs (`= { 0 }`).
+
+Converting it found six silent wrong answers, each fixed with its case:
+- 3fce83414 and 9a11cebfb: the converter replaced a macro that names itself in its replacement again in each pass of
+  its rescan, to the 16th, where C replaces it once: `#define grow(n) grow((n) + 1)` made grow(1) add sixteen 1s
+  more, and inside another macro's expansion too;
+- 798668dbe: kpp took `struct Missing*` in a function's body for an empty class, whose size was 1 with no error;
+- d9e0601fd: the converter wrote the argument that a macro stringizes or pastes without its system macros expanded
+  (SDL_assert_release's message read "viewport != NULL", where C writes NULL's expansion), and a function-defining
+  macro's argument as written (`STRING_OF(LIMIT)` returned "LIMIT", where C returns "12");
+- 19898929b: the converter converted a header once, with the macros its first includer defines last, not those in
+  force at each #include: SDL_rect.c includes SDL_rect_impl.h for SDL_Rect and again for SDL_FRect, and the
+  conversion had SDL_FRect's functions alone (a link error there), and a header that one file includes with FACTOR 2
+  and another with 3 multiplied by 2 in both.
+
+Its harness (`harness/SDL3.c`) is C, and runs SDL headless, as a test does with no screen, sound card or gamepad: the
+dummy video and audio drivers, the software renderer and virtual joysticks, beside SDL's own code that needs none of
+them. It runs SDL_snprintf and SDL_sscanf of each conversion, the integer and float parsers and printers, the string,
+UTF-8 and wide string functions, iconv, qsort and bsearch, the random numbers, checksums, math functions and
+environments; hints with their priorities and callbacks, properties of each type, I/O streams of each kind and their
+endian readers and writers; rectangles of ints and of floats; every pixel format's masks and names, colors mapped
+both ways, surfaces converted between the formats, filled, blitted in each blend mode with color and alpha mods,
+color keys and RLE, scaled, tiled, stretched, flipped, rotated, premultiplied, written to BMP and PNG and read back,
+and YUV converted both ways; samples converted between formats, channels and rates, audio streams with gains, ratios
+and channel maps, SDL_MixAudio, WAV files of each encoding, and the dummy driver's devices; each event type's
+description, the event queue with its filters, watches and registered types, the keyboard's names and keymap, and
+virtual joysticks as joysticks and as gamepads (axes, buttons, hats, balls, touchpads, sensors, rumble, LED,
+mappings); displays and their modes, windows (sizes, positions, flags, the events they send, popups, modal windows,
+the window surface), keyboard, text and mouse input as a video driver sends it, cursors, the clipboard and the
+primary selection, and the software renderer into a window and into a surface (points, lines, rectangles, geometry,
+textures of each blend and scale mode, nine-grid and tiled, debug text, viewports, clips, scales, logical
+presentations, targets), each read back; threads, mutexes, conditions, semaphores, read-write and spin locks,
+thread-local storage and atomics, of which it prints only what no interleaving changes; the log; dates and times;
+and files and storage below its current directory. Each of its 38 tests prints what it gets back, hashed where it is
+large; `DRV_ONLY=testName` runs one.
+
+On Linux (clang 19, the game's flags for SDL), the C build at -O0 and at -O2 and the converted one in debug and in
+release print the same 2,376 lines, with nothing on stderr, through harness.cmd's path for an unscoped library
+(emulated on Linux, with the unused and nullptr passes), and so do 32 runs of the four, four at once. Valgrind finds
+no error in the C -O0 build nor in the kpp debug one, each test run alone, and nothing lost. The C build runs 27.2%
+of the lines of the 220 .c files of SDL3's Linux build that hold code (35,046 of 128,683) and 1,990 of their 5,313
+functions. The 85 files it never enters, 42,994 lines, need a display, a sound server or a device: the X11 and KMSDRM
+video drivers, EGL, the Vulkan GPU driver and the GPU API, the Vulkan, OpenGL, OpenGL ES 2 and GPU renderers, evdev,
+the ALSA, PulseAudio and disk audio drivers, haptics, sensors, cameras, processes, Steam's storage and the offscreen
+driver; of the other 134 it runs 40.9% (35,046 of 85,689): 65.6% of SDL_surface.c, 78.3% of SDL_pixels.c, 87.7% of
+SDL_blit_slow.c, 81.5% of SDL_blit_N.c, 75.5% of SDL_audiocvt.c, 69.2% of SDL_events.c, 60.2% of SDL_render.c,
+40.1% of SDL_video.c, 58.0% of SDL_gamepad.c and 90.6% of SDL_string.c.
+
+The harness keeps away from four bugs of SDL 3.4.18, which read past the memory they are given or through a null
+pointer, or free memory twice, and from a leak:
+- SDL_CopyProperties copies the string that a number, float or boolean property keeps once it is read as a string,
+  and both property sets free it (CopyOneProperty);
+- the blitters of fewer bits than a byte (BlitBto1 to BlitBto4) read past each row where they start past its first
+  pixel, past the surface in its last row;
+- SDL_StretchSurfaceUncheckedLinear reads a null pointer where SDL_BlitSurfaceTiledWithScale tiles into a place
+  smaller than a tile, from RGB565 and RGB24;
+- SDL_Blit_Slow_Float's ReadFloatPixel reads a pixel of fewer bits than a byte as a byte at its x, past its row and,
+  in the last rows, past the surface, and makes it black whatever its color; SDL takes it where either format has
+  more than 4 bytes a pixel or their colorspaces differ (a 10-bit format's is HDR10): the harness converts no such
+  surface into the 16-bit, float and 10-bit formats and blits none into RGBA64_FLOAT and XRGB2101010;
+- SDL_DestroyAudioStream frees no channel map: SDL frees a stream's where it is set again or its side's channels
+  change, so the harness sets them to none first.
+
+60 bugs were planted in the converted SDL3, one at a time, each an operator changed on a line the C build runs (as
+curl's, chosen at random among 2,003 such places in 220 files), and the harness built in debug. 31 changed its output
+or its exit, 3 only valgrind saw, and 15 more changed its output once the harness had cases for them: MISC3's button, a
+trigger rumble's end, half floats' infinities, a texture's address mode on one axis, relative mouse mode outside the
+window, an empty primary selection, the triggers at rest, a surface's properties at its destroy, the d-pad's down,
+UTF-8's 0xEF lead byte, a window moved along one axis, a gamepad's sensors where SDL has none, a 96000 Hz spec, a leap
+second and the gain of a float stream. 2 of the 3 change its output or exit now, and valgrind finds the third
+(SDL_CopyClipboardMimeTypes made to write past its allocation). The other 11 cannot change any output:
+- SDL_video.c's Vulkan unload with `||` for `&&`: the dummy driver loads no Vulkan and has no unload function;
+- SDL_audiocvt.c's `work_buffer_allocation >= newlen` made `>`: a work buffer of the size needed is allocated again,
+  of the same size;
+- SDL_render.c's line length test `numpixels > MAX_PIXELS` made `>=`: a line clipped to its viewport has far fewer
+  pixels than the limit, four times the viewport's larger side;
+- SDL_render.c's `want_aspect > real_aspect` made `>=`: equal aspects give the same integer scale either way;
+- SDL_blit_copy.c's overlap test made `<=`: memmove for memcpy where two regions meet, the same bytes;
+- Linux's joystick code's `inotify_fd >= 0` made `>`: descriptor 0 is stdin, never inotify's;
+- SDL.c's `subsystem_index >= 0` made `>`: no subsystem of SDL3's has index 0;
+- SDL_audioqueue.c's `track->head >= len` made `>`: the other path copies the same bytes into the caller's buffer;
+- SDL_hidapi.c's sandbox test made `==`: it decides only how HID devices are found, and the harness has none;
+- SDL_audiocvt.c's `freq_ratio > max_freq_ratio` made `>=`: the ratio is clamped to the same value;
+- SDL_bmp.c's `SDL_SeekIO(...) < 0` made `<=`: the seek returns the position, 2 or more.
+
+Still to run on PRACOVNA:
+- system-macros.py for SDL3 on Linux from the Debian 11 sysroot, and on Windows and FreeBSD, includes.txt's lines for
+  each platform, then its Windows and FreeBSD conversions and the platforms' merge;
+- harness.cmd SDL3, whose path for an unscoped library runs no passes yet, which SDL3's conversion needs (the unused
+  and nullptr passes above);
+- the swap (libraries/SDL3 converted, an unscoped library of the game's build, its cLibrary and its link gone),
+  convert.cmd, and the unit tests and the 45 menu maps in debug and release.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);
