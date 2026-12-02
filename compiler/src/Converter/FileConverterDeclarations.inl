@@ -258,11 +258,18 @@
         // a named namespace, where private is no kpp, nor in a header, which other files include).
         // One that a header only this file includes names stays global, its `static` gone (headerSharedNames).
         // (a `static` that a macro writes too: stb_truetype's STBTT_DEF, staticByMacro)
+        // An operator function too, which has no name of its own: a candidate for its file's operators only, as C++
+        // has it in its translation unit only (until 2026-12-02 its `static` stayed, which kpp's top level does not
+        // take, so it was global: OpenTTD's script_priorityqueue.cpp's `static bool operator==(const
+        // ScriptPriorityQueue::PriorityItem &lhs, const HSQOBJECT &rhs)` was a candidate for window.cpp's `WindowNumber
+        // == WindowNumber`, through WindowNumber's conversion template, and made it ambiguous).
+        bool operatorFunction = d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
+                                static_cast<FunctionDecl*>(d)->name.last().special == 2;
         if (!in.c && namespaceScope && !isHeader() && ((d->flags & DF_Static) || staticByMacro(d)) && prefix.empty() &&
-            (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && cDeclName(d).size() &&
+            (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && (cDeclName(d).size() || operatorFunction) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
         {
-          if (headerSharedNames.count(cDeclName(d)))
+          if (!operatorFunction && headerSharedNames.count(cDeclName(d)))
             writeShared(d);
           else
             writePrivate(d, &decls, index);

@@ -3092,9 +3092,10 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
   [temp.dep.candidate]): the instance is one for the program, made from its template's file
   (kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file, pending). OpenTTD's
   newgrf_badge_gui.cpp sorts with its static operator<=> this way and script_priorityqueue.cpp's std::find
-  compares with its static operator==, both static and so global as converted until the converter writes a
-  .cpp's static operators private. Open question for kovarex: an instance of its own for a file with
-  private operators that makes it, or this kept as a difference from C++.
+  compares with its static operator==: 4 errors since the converter writes a .cpp's static operators private
+  (2026-12-02; until then they stayed static, and so global, and window.cpp's `WindowNumber == WindowNumber`
+  was ambiguous with script_priorityqueue.cpp's, 8 errors). Open question for kovarex: an instance of its own
+  for a file with private operators that makes it, or this kept as a difference from C++.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's
   tag>::helper`), so two files' private functions, globals, classes, vtables and template
   instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of
@@ -3146,7 +3147,11 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   beside a private one of the same name, which C++ overloads with it in one scope, is private
   too where no other file spells the name, so the file's calls see both (Unreal's UnrealNames.cpp:
   the templates GenerateLowerCaseHash and BatchLoadNameWithHash beside their static overloads,
-  2026-11-29).
+  2026-11-29). A static operator function too (2026-12-02; it has no name of its own, and its `static` stayed,
+  so it was global, a candidate for every file's operators: OpenTTD's script_priorityqueue.cpp's
+  `operator==(const ScriptPriorityQueue::PriorityItem&, const HSQOBJECT&)` made window.cpp's `WindowNumber ==
+  WindowNumber` ambiguous through WindowNumber's conversion template; Unreal Core's UnrealNames.cpp has one,
+  `operator==(FNameEntryHeader, FNameEntryHeader)`, which its own code calls).
 - A source file's own name, a `static` or an anonymous namespace's, that a header only it includes names stays
   global, its `static` gone, where no other file spells it (2026-12-01): C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. OpenTTD's table/settings.h,
@@ -8053,9 +8058,11 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   unit (newgrf_badge_gui.cpp's `std::sort` of a header's class by the file's static operator<=>,
   script_priorityqueue.cpp's `std::find` comparing by its static operator==). A kpp instance is one for the
   program, made from its template's file, and sees the private operators of that file and of its arguments'
-  private classes only. Options: an instance of its own where a file with private operators makes it (its
-  symbols tagged with the file, as a private template's instances are), or the difference kept and the
-  converter leaving such operators global. Pending
+  private classes only. Options (asked 2026-12-02): an instance of its own where it would call a private
+  operator of the file that makes it, as C++ calls it there (its symbols tagged with the file, as a private
+  template's instances are); the difference kept (OpenTTD's two calls stay errors, 4, changed in the fork); or
+  the converter leaving a .cpp's static operators global, as it did until 2026-12-02 (any file's code then
+  takes them as candidates where C++ does not see them: window.cpp's 8 ambiguity errors). Pending
   kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file.
 
 ## Roadmap
