@@ -590,6 +590,280 @@
       return !unread && p >= s.size();
     }
 
+    // An #if line with its macros written out as C's preprocessor writes them before it evaluates the line (C11
+    // 6.10.1p4, 6.10.3), for a line the evaluator does not read macro by macro, a macro whose body is no expression
+    // of its own (libpng's png.c: `#if 0 PNG_KNOWN_CHUNKS < 0`, an X macro's list of `PNG_CHUNK(IHDR, 0)` uses where
+    // PNG_CHUNK is `!= (index) || ((index)+1)`; preprocessText reads it again so). A use of a macro of `table` is its
+    // body, a function-like one's with its parameters replaced by their arguments, each written out first unless `#`
+    // or `##` takes it as written, `##` joining the words it stands between; the result is read again with what
+    // follows, where neither the macro nor those it was written out of are written out again (C's 6.10.3.4: the names
+    // each word was made by), a name so left being 0. Left as written: `defined`'s operand, clang's feature tests and
+    // __has_include with their arguments, a name whose entry is empty (a -D define without a value, which the
+    // evaluator takes as true) and clang's __LINE__ and the like. The macros written out go into `looked`. False
+    // where a use's arguments do not close or the line grows past 100,000 words.
+    static bool writeOutMacros(const std::string& text, const MacroTable& table, std::string& out, std::set<std::string>* looked)
+    {
+      struct Word
+      {
+        std::string text; // " " for any whitespace
+        bool name = false;
+        std::set<std::string> madeBy;
+      };
+      auto split = [](const std::string& t)
+      {
+        std::vector<Word> words;
+        for (size_t i = 0; i < t.size();)
+        {
+          char ch = t[i];
+          size_t j = i + 1;
+          if (isspace((unsigned char)ch))
+          {
+            while (j < t.size() && isspace((unsigned char)t[j]))
+              ++j;
+            words.push_back({" "});
+            i = j;
+            continue;
+          }
+          if (isIdentChar(ch) && !isdigit((unsigned char)ch))
+          {
+            while (j < t.size() && isIdentChar(t[j]))
+              ++j;
+            words.push_back({t.substr(i, j - i), true});
+          }
+          else if (isdigit((unsigned char)ch) || (ch == '.' && j < t.size() && isdigit((unsigned char)t[j])))
+          {
+            // (a pp-number: 0x1fU, 1e+5)
+            auto exponentSign = [&](size_t k) { return (t[k] == '+' || t[k] == '-') && strchr("eEpP", t[k - 1]); };
+            while (j < t.size() && (isIdentChar(t[j]) || t[j] == '.' || exponentSign(j)))
+              ++j;
+            words.push_back({t.substr(i, j - i)});
+          }
+          else if (ch == '\'' || ch == '"')
+          {
+            while (j < t.size() && t[j] != ch)
+              j += t[j] == '\\' ? 2 : 1;
+            j = std::min(j + 1, t.size());
+            words.push_back({t.substr(i, j - i)});
+          }
+          else
+          {
+            static const char* const pairs[] = {"##", "&&", "||", "<<", ">>", "<=", ">=", "==", "!="};
+            for (const char* pair : pairs)
+              if (t.compare(i, 2, pair) == 0)
+                j = i + 2;
+            words.push_back({t.substr(i, j - i)});
+          }
+          i = j;
+        }
+        return words;
+      };
+      auto nonSpace = [](const std::vector<Word>& words, size_t k)
+      {
+        while (k < words.size() && words[k].text == " ")
+          ++k;
+        return k;
+      };
+      // (`##` in a replacement: the words before and after it joined, one word where their text is one)
+      auto paste = [&](std::vector<Word>& words)
+      {
+        for (size_t k = 0; k < words.size(); ++k)
+        {
+          if (words[k].text != "##")
+            continue;
+          size_t a = k;
+          while (a > 0 && words[a - 1].text == " ")
+            --a;
+          size_t b = nonSpace(words, k + 1);
+          if (a == 0 || b >= words.size())
+            continue;
+          std::vector<Word> joined = split(words[a - 1].text + words[b].text);
+          for (Word& w : joined)
+            w.madeBy = words[a - 1].madeBy;
+          words.erase(words.begin() + (a - 1), words.begin() + (b + 1));
+          words.insert(words.begin() + (a - 1), joined.begin(), joined.end());
+          k = a - 1;
+        }
+      };
+      static const std::set<std::string> kept = {"__has_attribute", "__has_builtin", "__has_warning", "__has_feature",
+                                                  "__has_extension", "__has_cpp_attribute", "__has_c_attribute",
+                                                  "__has_declspec_attribute", "__has_include", "__has_include_next"};
+      size_t grown = 0;
+      std::function<bool(std::vector<Word>&)> expand = [&](std::vector<Word>& words)
+      {
+        for (size_t i = 0; i < words.size();)
+        {
+          const Word& w = words[i];
+          if (!w.name)
+          {
+            ++i;
+            continue;
+          }
+          if (w.text == "defined")
+          {
+            size_t k = nonSpace(words, i + 1);
+            if (k < words.size() && words[k].text == "(")
+              k = nonSpace(words, nonSpace(words, k + 1) + 1);
+            i = k + 1;
+            continue;
+          }
+          if (kept.count(w.text))
+          {
+            size_t k = nonSpace(words, i + 1);
+            if (k < words.size() && words[k].text == "(")
+            {
+              for (int nesting = 0; k < words.size(); ++k)
+                if (words[k].text == "(")
+                  ++nesting;
+                else if (words[k].text == ")" && --nesting == 0)
+                  break;
+            }
+            i = k < words.size() && words[k].text == ")" ? k + 1 : i + 1;
+            continue;
+          }
+          auto found = table.find(w.text);
+          if (found == table.end() || found->second.empty() || w.madeBy.count(w.text) || clangValueMacros.count(w.text))
+          {
+            ++i;
+            continue;
+          }
+          const std::string& entry = found->second;
+          std::set<std::string> madeBy = w.madeBy;
+          std::vector<Word> replacement;
+          size_t last = i;
+          if (!isFunctionMacroEntry(entry))
+            replacement = split(entry);
+          else
+          {
+            size_t open = nonSpace(words, i + 1);
+            if (open >= words.size() || words[open].text != "(")
+            {
+              ++i; // (no use: a name)
+              continue;
+            }
+            std::vector<std::vector<Word>> arguments(1);
+            size_t close = open + 1;
+            for (int nesting = 0; close < words.size(); ++close)
+            {
+              const std::string& t = words[close].text;
+              if (t == ")" && nesting-- == 0)
+                break;
+              if (t == "(")
+                ++nesting;
+              if (t == "," && nesting == 0)
+                arguments.emplace_back();
+              else
+                arguments.back().push_back(words[close]);
+            }
+            if (close >= words.size())
+              return false;
+            last = close;
+            // (C's painted names: what both the name and the `)` were made by, and the macro)
+            std::set<std::string> both;
+            for (const std::string& m : madeBy)
+              if (words[close].madeBy.count(m))
+                both.insert(m);
+            madeBy = both;
+            size_t mark = entry.find(functionMacroMark, 1);
+            std::string list = entry.substr(1, mark - 1);
+            // (the parameters between their commas; `...` last is __VA_ARGS__, GNU's `args...` args)
+            std::vector<std::string> parameters;
+            bool variadic = false;
+            if (list.find_first_not_of(" \t\n") != std::string::npos)
+              for (size_t at = 0;;)
+              {
+                size_t comma = list.find(',', at);
+                std::string parameter = list.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                size_t a = parameter.find_first_not_of(" \t\n"), b = parameter.find_last_not_of(" \t\n");
+                parameter = a == std::string::npos ? std::string() : parameter.substr(a, b - a + 1);
+                if (parameter.size() >= 3 && parameter.compare(parameter.size() - 3, 3, "...") == 0)
+                {
+                  variadic = true;
+                  parameter = parameter.size() == 3 ? "__VA_ARGS__" : parameter.substr(0, parameter.size() - 3);
+                }
+                parameters.push_back(parameter);
+                if (comma == std::string::npos)
+                  break;
+                at = comma + 1;
+              }
+            auto trim = [&](std::vector<Word> words)
+            {
+              while (!words.empty() && words.back().text == " ")
+                words.pop_back();
+              size_t a = nonSpace(words, 0);
+              words.erase(words.begin(), words.begin() + std::min(a, words.size()));
+              return words;
+            };
+            std::vector<Word> body = split(entry.substr(mark + 1));
+            for (size_t b = 0; b < body.size(); ++b)
+            {
+              size_t k = body[b].name ? size_t(std::find(parameters.begin(), parameters.end(), body[b].text) - parameters.begin())
+                                      : parameters.size();
+              if (k == parameters.size())
+              {
+                replacement.push_back(body[b]);
+                continue;
+              }
+              std::vector<Word> argument;
+              if (variadic && k == parameters.size() - 1)
+                for (size_t a = k; a < arguments.size(); ++a)
+                {
+                  if (a > k)
+                    argument.push_back({","});
+                  argument.insert(argument.end(), arguments[a].begin(), arguments[a].end());
+                }
+              else if (k < arguments.size())
+                argument = arguments[k];
+              argument = trim(argument);
+              size_t before = replacement.size();
+              while (before > 0 && replacement[before - 1].text == " ")
+                --before;
+              bool pasted = (before > 0 && replacement[before - 1].text == "##") ||
+                            (nonSpace(body, b + 1) < body.size() && body[nonSpace(body, b + 1)].text == "##");
+              if (before > 0 && replacement[before - 1].text == "#")
+              {
+                std::string written;
+                for (const Word& a : argument)
+                  written += a.text;
+                replacement.resize(before - 1);
+                replacement.push_back({"\"" + written + "\""});
+                continue;
+              }
+              if (!pasted && !expand(argument))
+                return false;
+              if (!pasted)
+                replacement.push_back({" "});
+              replacement.insert(replacement.end(), argument.begin(), argument.end());
+              if (!pasted)
+                replacement.push_back({" "});
+            }
+          }
+          paste(replacement);
+          // (spaces around it: its first and last words are no part of the words beside it)
+          replacement.insert(replacement.begin(), Word{" "});
+          replacement.push_back({" "});
+          madeBy.insert(w.text);
+          for (Word& r : replacement)
+            r.madeBy.insert(madeBy.begin(), madeBy.end());
+          if (looked)
+            looked->insert(w.text);
+          grown += replacement.size();
+          if (grown > 100000)
+            return false;
+          words.erase(words.begin() + i, words.begin() + (last + 1));
+          words.insert(words.begin() + i, replacement.begin(), replacement.end());
+        }
+        return true;
+      };
+      std::vector<Word> words = split(text);
+      if (!expand(words))
+        return false;
+      // (a name left unwritten because it is the macro it was made by is 0, as any name C leaves after the expansion)
+      out.clear();
+      for (const Word& w : words)
+        out += w.name && w.madeBy.count(w.text) ? "0" : w.text;
+      return true;
+    }
+
     std::string s;
     const MacroTable& table;
     std::set<std::string>* undefined = nullptr;

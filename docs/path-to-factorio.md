@@ -3255,6 +3255,19 @@ rules come as the libraries need them; ogg needed three:
   x86_64-linux-gnu, aarch64-linux-gnu, x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, and the C
   mode's defines have offsetof on every platform (a body that no #if reads). Test: cppinput case
   `c_offsetof_and_libpng_attribute_tests.c`, which the previous converter does not convert (those errors).
+- An #if line whose macros are no expressions of their own (2026-12-02, libpng): png.c checks its list of known
+  chunks, the X macro PNG_KNOWN_CHUNKS, with a PNG_CHUNK of operators: `#if 0 PNG_KNOWN_CHUNKS < 0` where it is
+  `!= (index) || ((index)+1)` (the indexes count up from 0), and `#if PNG_KNOWN_CHUNKS 0` where it is
+  `!PNG_CHUNK_NAME_VALID(png_ ## cHNK) ||` (each chunk's name macro is valid). The converter's evaluator reads a
+  macro's body as an expression of its own and could not read them ("the converter cannot evaluate `#if 0
+  PNG_KNOWN_CHUNKS < 0` as the compilers do ..."). A line it does not read so is read again with its macros written
+  out first, as C's preprocessor writes them before it evaluates the line (C11 6.10.1p4; IfEval::writeOutMacros): a
+  function-like macro's parameters replaced by its arguments, each written out first unless `#` or `##` takes it as
+  written, `##` joining the words beside it, the result read again with what follows and without the macros it was
+  made by (6.10.3.4), a name so left being 0; `defined`'s operand, clang's feature tests and __has_include are left as
+  written. Test: cppinput case `c_if_line_macros_written_out_first.c` (the X macro's list of operators, an operator
+  after a number, a macro that names itself, a macro's use in another's arguments, a name that `##` makes), which the
+  previous converter does not convert ("cannot evaluate" at each).
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

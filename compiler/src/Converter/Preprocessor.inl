@@ -1051,13 +1051,33 @@
       e.system = system;
       e.looked = &looked;
       bool value = e.expression().v != 0;
+      bool readToEnd = e.readToEnd();
+      // (a line not read macro by macro, read again with its macros written out first, as C reads it:
+      // IfEval::writeOutMacros)
+      std::string written;
+      std::set<std::string> writtenUndefined, writtenLooked;
+      if (!readToEnd && IfEval::writeOutMacros(expr, table, written, &writtenLooked))
+      {
+        IfEval w{written, table, &writtenUndefined, known};
+        w.c = c;
+        w.system = system;
+        w.looked = &writtenLooked;
+        bool writtenValue = w.expression().v != 0;
+        if (w.readToEnd())
+        {
+          value = writtenValue;
+          readToEnd = true;
+          undefined = std::move(writtenUndefined);
+          looked = std::move(writtenLooked);
+        }
+      }
       for (const std::string& name : looked)
       {
         if (read)
           (*read)[name] = valueOf(name);
         addRead(name, false, {});
       }
-      if (!e.readToEnd() && !forcedOpen)
+      if (!readToEnd && !forcedOpen)
         out.unread.push_back({at, line});
       if (!undefined.empty())
       {
