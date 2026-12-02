@@ -1518,6 +1518,125 @@
       insert(endOffset(last), ")");
       counts.add("C casts of postfix expressions parenthesized");
     }
+    // C's `*(png_const_bytep) & le` (libpng's byte order test): a cast of a unary expression, `&le`, whose operator is a
+    // binary one's too (`&`, `*`, `+`, `-`), which a parse without the names' kinds reads as the binary operator after a
+    // parenthesized name, and kpp too ("the type ... used as a value"). Where the name is a type, the unary expression
+    // gets parentheses of its own, as C reads it: `*(png_const_bytep)(& le)`. Its extent is C's cast-expression (C11
+    // 6.5.3, 6.5.4), cCastExpressionEnd's; one it cannot read is left to kpp's error.
+    void cCastOfUnary(BinaryExpr* b)
+    {
+      if (b->isKeyword || !cAmbiguousUnary(P(b->op)))
+        return;
+      // (the parenthesized name ends the left side, under its unary operators and casts: `(byte_t) * (bytes_t) & le`,
+      // whose `(byte_t) * (bytes_t)` the resolver made a cast, castFromBinary)
+      Expr* left = b->lhs;
+      while (left &&
+             ((left->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(left)->postfix) || left->kind == NodeKind::CastExpr))
+        left = left->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(left)->operand : static_cast<CastExpr*>(left)->operand;
+      if (!left || left->kind != NodeKind::ParenExpr)
+        return;
+      Expr* inner = static_cast<ParenExpr*>(left)->inner;
+      if (!inner || inner->kind != NodeKind::NameExpr)
+        return;
+      Decl* d = static_cast<NameExpr*>(inner)->resolved;
+      if (!d || !(d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                  (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+        return;
+      uint32_t op = inner->token + 2; // (after the name and its `)`)
+      if (inner->token == 0 || op + 1 >= toks.size() || !toks[inner->token - 1].is(P::LParen) ||
+          !toks[inner->token + 1].is(P::RParen) || toks[op].getKind() != TokenKind::Punctuator || P(toks[op].id) != P(b->op))
+        return;
+      std::vector<std::pair<uint32_t, uint32_t>> casts{{op, 0}};
+      uint32_t last = cCastExpressionEnd(op, casts);
+      if (last == UINT32_MAX)
+        return;
+      casts[0].second = last;
+      for (const auto& [first, end] : casts)
+      {
+        cInsertBefore(toks[first].offset, "(");
+        insert(endOffset(end), ")");
+        counts.add("C casts of unary expressions parenthesized");
+      }
+    }
+    // A unary operator that is a binary one's too, which reads `(T) op x` as a binary expression where T is not known as a type.
+    static bool cAmbiguousUnary(P op) { return op == P::Amp || op == P::Star || op == P::Plus || op == P::Minus; }
+    // The last token of C's cast-expression that starts at token k (C11 6.5.4: unary operators, casts, then a postfix
+    // expression: a name, a literal or a parenthesized expression, then `.`, `->`, `[]`, `()`, `++`, `--`), or UINT32_MAX
+    // where it is not one this reads (sizeof, a compound literal, a parenthesized name that is not a type before an
+    // operand). Each cast in it whose operand starts with an ambiguous unary operator (cAmbiguousUnary) is added to casts,
+    // its operand's first and last tokens.
+    uint32_t cCastExpressionEnd(uint32_t k, std::vector<std::pair<uint32_t, uint32_t>>& casts)
+    {
+      auto prefix = [&](uint32_t t)
+      {
+        return toks[t].is(P::Amp) || toks[t].is(P::Star) || toks[t].is(P::Plus) || toks[t].is(P::Minus) || toks[t].is(P::Bang) ||
+               toks[t].is(P::Tilde) || toks[t].is(P::PlusPlus) || toks[t].is(P::MinusMinus);
+      };
+      auto operandStart = [&](uint32_t t)
+      {
+        TokenKind kind = toks[t].getKind();
+        return kind == TokenKind::Identifier || kind == TokenKind::Number || kind == TokenKind::String ||
+               kind == TokenKind::Char || toks[t].is(P::LParen) || prefix(t);
+      };
+      while (k < toks.size() && prefix(k))
+        ++k;
+      if (k >= toks.size())
+        return UINT32_MAX;
+      uint32_t last = k;
+      if (toks[k].is(P::LParen))
+      {
+        last = closingParenToken(k);
+        if (last == UINT32_MAX)
+          return UINT32_MAX;
+        std::string name = last == k + 2 && toks[k + 1].getKind() == TokenKind::Identifier ? std::string(spelling(k + 1)) : "";
+        if (!name.empty() && last + 1 < toks.size() && operandStart(last + 1) &&
+            !(programNames && programNames->valueNames.count(name) && !programNames->typeNames.count(name)))
+        {
+          // `(name)` before an operand: a cast where the name is a type (and its operand a cast-expression, with no postfix
+          // part of the cast's own), a parenthesized value where it is a value's only, else not read here
+          if (!isTypeName(name))
+            return UINT32_MAX;
+          uint32_t operand = last + 1;
+          size_t at = casts.size();
+          if (cAmbiguousUnary(P(toks[operand].id)) && toks[operand].getKind() == TokenKind::Punctuator)
+            casts.push_back({operand, 0});
+          uint32_t end = cCastExpressionEnd(operand, casts);
+          if (end == UINT32_MAX)
+            return UINT32_MAX;
+          if (at < casts.size() && casts[at].first == operand)
+            casts[at].second = end;
+          return end;
+        }
+      }
+      else if (toks[k].getKind() != TokenKind::Identifier && toks[k].getKind() != TokenKind::Number &&
+               toks[k].getKind() != TokenKind::String && toks[k].getKind() != TokenKind::Char)
+        return UINT32_MAX;
+      for (;;)
+      {
+        uint32_t next = last + 1;
+        if (next >= toks.size())
+          return last;
+        if ((toks[next].is(P::Dot) || toks[next].is(P::Arrow)) && next + 1 < toks.size() &&
+            toks[next + 1].getKind() == TokenKind::Identifier)
+          last = next + 1;
+        else if (toks[next].is(P::LBracket) || toks[next].is(P::LParen))
+        {
+          uint32_t close = next;
+          for (int depth = 0; close < toks.size(); ++close)
+            if (toks[close].is(P::LBracket) || toks[close].is(P::LParen))
+              ++depth;
+            else if ((toks[close].is(P::RBracket) || toks[close].is(P::RParen)) && --depth == 0)
+              break;
+          if (close >= toks.size())
+            return UINT32_MAX;
+          last = close;
+        }
+        else if (toks[next].is(P::PlusPlus) || toks[next].is(P::MinusMinus))
+          last = next;
+        else
+          return last;
+      }
+    }
     // Whether offset is directly inside a struct's or union's body (a member's declaration).
     bool inClassBody(uint32_t offset) const
     {
@@ -2800,6 +2919,7 @@
         case NodeKind::BinaryExpr:
         {
           auto* b = static_cast<BinaryExpr*>(e);
+          cCastOfUnary(b);
           cWalkExpr(b->lhs);
           cWalkExpr(b->rhs);
           if (!b->isKeyword && b->op == uint32_t(P::Assign))

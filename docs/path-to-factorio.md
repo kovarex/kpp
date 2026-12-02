@@ -3286,6 +3286,15 @@ rules come as the libraries need them; ogg needed three:
   arguments, through `->` and `.`, the argument in parentheses or not, has the member's type now (cMacroMemberType),
   and its void* gets the cast any other does. Test: cppinput case `c_void_pointer_member_through_a_macro.c`, whose
   conversion by the previous converter has no casts, which kpp refuses with that error.
+- A cast of a unary expression whose operator is a binary one's too (2026-12-02, libpng): the simplified API tests the
+  byte order with `*(png_const_bytep) & le` (pngread.c, pngwrite.c), which a parse that does not know png_const_bytep
+  for a type reads as `&` of `(png_const_bytep)` and le, and kpp too ("codegen does not support the type
+  png_const_bytep used as a value yet"). Where the parenthesized name is a type, the C walk gives the unary expression
+  parentheses of its own, `*(png_const_bytep) (& le)`, to the end of C's cast-expression (C11 6.5.3 and 6.5.4: unary
+  operators and casts, then a postfix expression with its `.`, `->`, `[]`, `()`, `++` and `--`), each cast of a chain
+  its own (`(byte_t) * (bytes_t) & le`); a parenthesized value before the operator stays a binary expression (`(x) -
+  1`) (cCastOfUnary, cCastExpressionEnd). Test: cppinput case `c_casts_of_unary_expressions.c`, whose conversion by the
+  previous converter kpp refuses with that error.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
