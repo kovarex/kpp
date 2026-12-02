@@ -20,6 +20,11 @@
   // `Heap<V, Tag>` for its member template IteratorBase<Value>; 0 for any class that is not a
   // template declared in a class template.
   static size_t enclosingParamCount(Decl* cls);
+  // How many of the arguments of a class's instance are the enclosing template's: enclosingParamCount of the class whose
+  // parameters effectiveParams gives (`Outer<Ts...>::Inner<Us...>::Leaf` has Inner's). An instance has an argument for
+  // each of those, a pack's one (a Pack), then its own as a class template's instance has them (a pack's spliced), so
+  // that Outer<i8, i16>::Inner<i32, i64> is Inner<[i8, i16], i32, i64> however it is named.
+  static size_t enclosingArgCount(Decl* cls);
 
   // The type of an enum declaration. One declared in a class template is a type of each instance
   // (`Flag<A>::Enum` is not `Flag<B>::Enum`), so it carries the enclosing template's arguments as

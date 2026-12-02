@@ -1,0 +1,47 @@
+// spec: an instance of a class template nested in one with a parameter pack is one type however it is named: in the code of Outer<i8, i16>::Inner<i32>, its name, an expansion naming it (Inner<Us..., f32>), a class and an enumeration nested in it are the types Outer<i8, i16>::Inner<i32> names, so the overload taking it beats a template; an expansion in Outer's code (Inner<Ts..., i64>) and an argument deduced from it have its arguments; clang and g++ print the same
+// found by thread UE fixing templates/class_template_with_a_pack_nested_in_one_with_a_pack (2026-12-02): the instance named with arguments had the enclosing pack as one argument and its own after it, the one its own code named both packs as one argument each: two types, `std::isSame<Inner, Outer<i8, i16>::Inner<i32>>` false and the template overload chosen, silently
+template <typename... Ts>
+struct Outer
+{
+  template <typename... Us>
+  struct Inner
+  {
+    enum class Kind
+    {
+      A,
+      B
+    };
+
+    struct Leaf
+    {
+      static bool same() { return std::isSame<Leaf, Outer<i8, i16>::Inner<i32>::Leaf>; }
+    };
+
+    static bool same() { return std::isSame<Inner, Outer<i8, i16>::Inner<i32>>; }
+    static bool sameKind() { return std::isSame<Kind, Outer<i8, i16>::Inner<i32>::Kind>; }
+    static bool sameGrown() { return std::isSame<Inner<Us..., f32>, Outer<i8, i16>::Inner<i32, f32>>; }
+    static i32 count() { return i32(sizeof...(Us)) * 10 + i32(sizeof...(Ts)); }
+    static i32 grown() { return Inner<Us..., f32>::count(); }
+    i32 pick() const { return describe(this); }
+
+    template <typename... Vs>
+    static i32 countOf(const Inner<Vs...>&) { return i32(sizeof...(Vs)) * 10 + i32(sizeof...(Ts)); }
+  };
+
+  static i32 expanded() { return Inner<Ts..., i64>::count(); }
+  static i32 deduced() { return Inner<Ts...>::countOf(Inner<Ts...>()); }
+};
+
+i32 describe(const Outer<i8, i16>::Inner<i32>&) { return 1; }
+
+template <typename T>
+i32 describe(const T&) { return 2; }
+
+i32 main()
+{
+  using Named = Outer<i8, i16>::Inner<i32>;
+  Named named;
+  std::println(Named::same(), " ", Named::sameKind(), " ", Named::Leaf::same(), " ", Named::sameGrown());
+  std::println(named.pick(), " ", describe(named), " ", Named::grown(), " ", Outer<i8, i16>::expanded(), " ", Outer<i8, i16>::deduced(), " ", Outer<i8>::Inner<>::count());
+  return 0;
+}

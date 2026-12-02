@@ -57,19 +57,34 @@ auto GlobalScope::Impl::enclosingParamCount(Decl* cls) -> size_t
   return static_cast<ClassDecl*>(cls)->instanceParams.size() - cls->templateParams.size();
 }
 
+auto GlobalScope::Impl::enclosingArgCount(Decl* cls) -> size_t
+{
+  for (Decl* d = cls; d; d = d->parent)
+  {
+    if (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)
+      break;
+    if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
+      return enclosingParamCount(d);
+    if (!d->templateParams.empty())
+      return 0;
+  }
+  return 0;
+}
+
 auto GlobalScope::Impl::enumTypeIn(Decl* e, const Subst* subst) -> const Ty*
 {
   Span<Decl*> params = effectiveParams(e);
   if (params.empty())
     return types.enumType(e);
   std::vector<const Ty*> args;
-  for (Decl* p : params)
+  size_t first = enclosingArgCount(e); // (a pack of the class template around a member class template: one argument)
+  for (size_t i = 0; i < params.size(); ++i)
   {
-    const Ty* a = subst ? subst->find(p) : nullptr;
-    if (a && a->kind == TyKind::Pack)
+    const Ty* a = subst ? subst->find(params[i]) : nullptr;
+    if (a && a->kind == TyKind::Pack && i >= first)
       args.insert(args.end(), a->args.begin(), a->args.end()); // a pack's elements, as a class's arguments
     else
-      args.push_back(a ? a : types.param(p));
+      args.push_back(a ? a : types.param(params[i]));
   }
   return types.enumType(e, Span<const Ty*>{args.data(), uint32_t(args.size())});
 }
@@ -103,7 +118,13 @@ auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
   if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && !(classTy->kind == TyKind::Enum && !classTy->args.empty())))
     return s;
   Span<Decl*> params = effectiveParams(classTy->decl);
-  for (size_t i = 0; i < params.size() && i < classTy->args.size(); ++i)
+  // The arguments of the class template around a member class template's instance: one for each of its parameters, a
+  // pack's a Pack (enclosingArgCount). Until 2026-12-02 its pack took the instance's own arguments too where the
+  // instance had more than one (Outer<i8, i16>::Inner<i32, i64>, `sizeof...(Us)` codegen's "not a parameter pack").
+  size_t first = std::min({enclosingArgCount(classTy->decl), params.size(), classTy->args.size()});
+  for (size_t i = 0; i < first; ++i)
+    s.pairs.push_back({params[i], classTy->args[i]});
+  for (size_t i = first; i < params.size() && i < classTy->args.size(); ++i)
   {
     if (params[i]->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(params[i])->isPack)
     {
@@ -2059,12 +2080,14 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // reached a storage whose sizes were no constants.
         args.clear();
         bool packPerArgument = false;
-        for (size_t i = 0; i + 1 < params.size(); ++i)
+        size_t first = std::min(enclosingArgCount(def), params.size()); // (the enclosing template's: an argument per parameter)
+        for (size_t i = first; i + 1 < params.size(); ++i)
           packPerArgument = packPerArgument || static_cast<TemplateParamDecl*>(params[i])->isPack;
-        for (Decl* p : params)
+        for (size_t i = 0; i < params.size(); ++i)
         {
+          Decl* p = params[i];
           const Ty* a = own && own->find(p) ? own->find(p) : types.param(p);
-          if (!packPerArgument && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
+          if (i >= first && !packPerArgument && a && a->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p)->isPack)
             args.insert(args.end(), a->args.begin(), a->args.end());
           else
             args.push_back(a);
@@ -5292,10 +5315,16 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       // made it: spliced, the instance had a second form (0, int32 for Pack(0), Pack(int32)) whose substFor bound the
       // first pack to every argument, and deduction through its bases failed.
       bool packPerArgument = false;
+      // (A member class template's instance: the enclosing template's arguments an argument per parameter, as substFor
+      // reads them, before its own, which follow the rules below as a class template's do. Until 2026-12-02 an enclosing
+      // pack made its own pack one argument too, Inner<[i8, i16], [i32]> where Outer<i8, i16>::Inner<i32> named it
+      // Inner<[i8, i16], i32>: two types, `std::isSame<Inner, Outer<i8, i16>::Inner<i32>>` false in its own code, silently.)
+      size_t first = 0;
       if (t->kind == TyKind::Class && t->decl)
       {
         Span<Decl*> params = effectiveParams(t->decl);
-        for (size_t i = 0; i + 1 < params.size() && !packPerArgument; ++i)
+        first = std::min(enclosingArgCount(t->decl), params.size());
+        for (size_t i = first; i + 1 < params.size() && !packPerArgument; ++i)
           packPerArgument = params[i]->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(params[i])->isPack;
         // (and a partial specialization's own type, an argument per parameter as its match makes its instances:
         // `Callable` in `template<class R, class... Ps> class Callable<R(Ps...)>` is Callable<int, [char]>, the instance
@@ -5305,10 +5334,10 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         packPerArgument = packPerArgument && t->args.size() == params.size();
       }
       std::vector<const Ty*> args;
-      for (const Ty* a : t->args)
+      for (size_t i = 0; i < t->args.size(); ++i)
       {
-        const Ty* sub = substitute(a, s, depth);
-        if (t->kind != TyKind::Pack && !packPerArgument && spliceIfPack(sub, args))
+        const Ty* sub = substitute(t->args[i], s, depth);
+        if (t->kind != TyKind::Pack && i >= first && !packPerArgument && spliceIfPack(sub, args))
           continue;
         args.push_back(sub);
       }

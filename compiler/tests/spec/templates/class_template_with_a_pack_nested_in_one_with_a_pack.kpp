@@ -1,5 +1,5 @@
 // spec: a class template with a parameter pack, nested in a class template with one, has both packs: Outer<i8, i16, i32>::Inner<i32, i64> counts two of its own and three of Outer's, at run time and in a constant; clang and g++ print the same
-// pending: an instance of Inner has Outer's arguments and its own in one list (Inner<int8, int16, int32, int32, int64>), from which two packs are not read back: "codegen does not support sizeof... of something that is not a parameter pack yet", and for the constant "a use of the global Outer::Inner::count, whose definition failed". Found by thread UE writing templates/expansion_beside_a_pack_of_the_same_name (2026-12-02)
+// found by thread UE writing templates/expansion_beside_a_pack_of_the_same_name (2026-12-02): an instance of Inner had Outer's arguments and its own in one list (Inner<int8, int16, int32, int32, int64>), and Outer's pack took them all: "codegen does not support sizeof... of something that is not a parameter pack", and for the constant "a use of the global Outer::Inner::count, whose definition failed"
 template <typename... Ts>
 struct Outer
 {

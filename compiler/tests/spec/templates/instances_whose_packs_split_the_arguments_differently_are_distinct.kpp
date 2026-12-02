@@ -1,4 +1,4 @@
-// spec: instances of a template whose arguments two packs split differently are different instances, each with its own functions: Join<List<i8>, List<i16, i32>> and Join<List<i8, i16>, List<i32>> of a partial specialization with two packs; clang and g++ print the same
+// spec: instances of a template whose arguments two packs split differently are different instances, each with its own functions: Join<List<i8>, List<i16, i32>> and Join<List<i8, i16>, List<i32>> of a partial specialization with two packs, Outer<i8, i16>::Inner<i32> and Outer<i8>::Inner<i16, i32> of a class template with a pack nested in one with a pack, each with its own size; clang and g++ print the same
 // found by thread UE fixing templates/class_template_with_a_pack_nested_in_one_with_a_pack (2026-12-02): the names of their functions in the IR wrote the packs' elements out one after another, one name for both instances, and the program had one of the two functions for both, silently (12 for 21)
 template <typename... Ts>
 struct List
@@ -17,9 +17,25 @@ struct Join<List<As...>, List<Bs...>>
   static i32 get() { return i32(sizeof...(As)) * 10 + i32(sizeof...(Bs)); }
 };
 
+template <typename... Ts>
+struct Outer
+{
+  template <typename... Us>
+  struct Inner
+  {
+    static i32 count() { return i32(sizeof...(Ts)) * 10 + i32(sizeof...(Us)); }
+    static i32 size() { return i32(sizeof(Inner)); }
+
+    std::Array<char, sizeof...(Ts) * 4 + sizeof...(Us)> bytes;
+  };
+};
+
 i32 main()
 {
   std::println(Join<List<i8>, List<i16, i32>>::get(), " ", Join<List<i8, i16>, List<i32>>::get(), " ", Join<List<>, List<i8, i16, i32>>::get(), " ",
                Join<List<i8, i16, i32>, List<>>::get());
+  std::println(Outer<i8, i16>::Inner<i32>::count(), " ", Outer<i8>::Inner<i16, i32>::count(), " ", Outer<>::Inner<i8, i16, i32>::count(), " ",
+               Outer<i8, i16, i32>::Inner<>::count());
+  std::println(Outer<i8, i16>::Inner<i32>::size(), " ", Outer<i8>::Inner<i16, i32>::size());
   return 0;
 }
