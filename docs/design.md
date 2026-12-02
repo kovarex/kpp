@@ -3258,8 +3258,9 @@ kovarex: "every commit should add to the smallest version". kpp's version is MAJ
   just merge"): a pull request lands rebased onto master or squashed, never as a merge commit. A
   merge of master into a branch that master then moved to made the branch's history master's
   first-parent history, and the number went back: 0.2.2064 after 0.2.2079, a number another
-  commit's release had already (build.md, "Versions"). A release's tag never moves to another
-  commit: CI's publish refuses it.
+  commit's release had already (build.md, "Versions"). GitHub's ruleset "linear master" refuses a
+  push to master with a merge commit. A release's tag never moves to another commit: CI's publish
+  refuses it.
 - The build works it out (compiler/version.cmake) and puts it in kpp, with the commit. A build
   with uncommitted changes adds "+dirty". A build outside git (a source zip) says "unknown" rather
   than guessing. A shallow clone that lacks VERSION's last change is an error, so CI fetches the

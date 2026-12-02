@@ -1585,7 +1585,9 @@ design.md 18 (decided 2026-11-02): MAJOR.MINOR.PATCH.
   always a straight line of commits, as if PRs didn't exist, so either we squash or rebase, but not
   just merge"). A pull request lands as its commits rebased onto master, or squashed into one, and
   master is fast-forwarded to them: never as a merge commit, and never as a merge of master into the
-  branch that master then moves to. So every commit on master adds 1 to the number.
+  branch that master then moves to. So every commit on master adds 1 to the number. GitHub holds
+  master to it: the repository's ruleset "linear master" (kovarex, 2026-12-02) refuses a push to
+  master that holds a merge commit, a force-push and master's deletion, and no one may bypass it.
   - Until then the cloud threads landed a branch that master had moved past by merging master into
     it and moving master to that merge, whose first parent is the branch's last commit: master's
     first-parent history became the branch's, which held fewer commits, and the number went back.
