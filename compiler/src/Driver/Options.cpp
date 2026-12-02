@@ -32,6 +32,8 @@ void usage(FILE* out)
           "       kpp query [--target T] [--configuration C] TOOL [ARGUMENTS] in a project's directory: what an agent\n"
           "       asks of the program by name (find, declaration, members, references, callers, body, implementations,\n"
           "       outline, check), answered by the cell's compile server (docs/ide.md, \"Code queries\"; kpp query --help)\n"
+          "       kpp --mcp [--target T] [--configuration C] in a project's directory: the same tools for an agent, as a\n"
+          "       Model Context Protocol server on stdin and stdout (started by the agent: .mcp.json)\n"
           "  --version     the version and commit, the compiler, the toolchain a build takes, the standard library\n"
           "  --help        this list\n"
           "  -j N          worker threads (default: hardware threads)\n"

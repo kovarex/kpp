@@ -682,10 +682,40 @@ library): the first query 0.32 s (the server started and the program checked), e
 (`references` the slowest: the uses of every name indexed once per check), a query after an edit 16 to
 24 ms; with `--no-server`, 0.19 to 0.24 s each.
 
+**For an agent: `kpp --mcp`** (lsp.cpp, runMcpServer): the same tools as a Model Context Protocol server,
+which an agent starts in a project's folder and asks on stdin and stdout, one JSON-RPC 2.0 message a line
+(the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone, answering text, which each of them
+has). `kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` serves one cell.
+`initialize` tells the agent what the tools are for and when to prefer them to grep (its instructions),
+`tools/list` gives each tool with its parameters as a JSON Schema (kpp query's option names: `query`,
+`name`, `path`, `line`, `limit`, `what`, `inherited`, `filter`), marked read-only, and each `tools/call` is
+a query of the cell, answered as `kpp query` answers it: through the compile server, which keeps the
+program for the next call and for the next session's, or with `--no-server` in this process, which keeps
+it between calls. The answer is the text `kpp query` prints, with `isError` where it exits with 1 or 2 (no
+such name; an argument the tool does not take, of another type or not among its values, said so that the
+agent can correct it). An unknown tool is error -32602, a method other than `initialize`, `ping`,
+`tools/list` and `tools/call` -32601, a line that is no JSON -32700, one that is no request object (a batch)
+-32600; notifications are not answered. Claude Code starts it from a project's `.mcp.json` (`claude mcp
+add --scope project kpp -- kpp --mcp` writes it):
+
+```json
+{"mcpServers": {"kpp": {"command": "kpp", "args": ["--mcp"]}}}
+```
+
+(`command` is the kpp to ask: one on the PATH, or its full path.) Tried with the protocol's Python SDK (mcp
+2.3.0, its stdio client) on compiler/tests/query/project: the versions agreed on 2025-11-25, the tools
+listed and called as the SDK expects; the first call 0.33 s (the server started and the program checked),
+the next ones 1 to 16 ms (with `--no-server` 0.19 s, then 0 to 13 ms).
+
 **Tests:** compiler/tests/query: `queries.txt` is a session of 51 queries on `project/` (every tool, names
 of each kind, a test, a fixture's test, two overloads, code the debug configuration does not compile, a
 template no instance uses, an edit that adds an error and one that fixes it, another directory, the
 release configuration, the requests the command line refuses), each answer as `queries.expected` has it;
 `run_query.py` runs it through the compile servers and again with `--no-server` (each query in a copy of
-its own), and both must answer alike (run_tests' `query`; Linux CI's "code queries" step). `--update`
-writes `queries.expected` from a run.
+its own), and both must answer alike (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is
+a session of 22 messages to `kpp --mcp` (initialize, tools/list, calls of seven of the tools, a cancelled
+request's notification, arguments the tools refuse, an unknown tool and method, a newer protocol version,
+a line that is no JSON, a message with no method, an answer to no request, a batch), sent one at a time,
+each followed by a ping whose answer ends what the server wrote back to it; `mcp.expected` has each line
+and those messages, and the session runs through the compile servers and with `--no-server` alike.
+`--update` writes `queries.expected` and `mcp.expected` from a run.

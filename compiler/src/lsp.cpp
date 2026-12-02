@@ -136,6 +136,7 @@ namespace
   host::Stream logFile = host::noStream; // --lsp-log FILE
   std::mutex outputMutex;
   bool transportOff = false; // code queries (answerQuery): a server that answers no editor, whose messages go nowhere
+  const char* logPrefix = "kpp --lsp: "; // (kpp --mcp's log lines say so)
 
   void writeHandle(host::Stream h, const std::string& bytes) { host::writeStream(h, bytes.data(), bytes.size()); }
 
@@ -152,7 +153,7 @@ namespace
     if (logHandle == host::noStream)
       logServerLine(text); // (a compile server's queries: its log)
     else
-      writeHandle(logHandle, std::string("kpp --lsp: ") + text + "\n");
+      writeHandle(logHandle, std::string(logPrefix) + text + "\n");
     if (logFile != host::noStream)
       writeHandle(logFile, std::string(text) + "\n");
   }
@@ -5242,6 +5243,21 @@ namespace
     return out;
   }
 
+  // A cell's options as the compile server's key has them, in one order whatever the command line's: --configuration C,
+  // then --target T, then each --set as given.
+  std::vector<std::string> cellOptions(const std::string& configuration, std::vector<std::string> cell)
+  {
+    cell.insert(cell.begin(), {"--configuration", configuration});
+    for (size_t i = 0; i + 1 < cell.size(); i += 2)
+      if (cell[i] == "--target" && i != 2)
+      {
+        std::string target = cell[i + 1];
+        cell.erase(cell.begin() + i, cell.begin() + i + 2);
+        cell.insert(cell.begin() + 2, {"--target", target});
+      }
+    return cell;
+  }
+
   // A request's arguments checked against its tool's parameters: none it does not have, each of its type, each one
   // required there. Empty when they are, else what is wrong.
   std::string checkArguments(const QueryTool& tool, const Json& arguments)
@@ -5265,7 +5281,11 @@ namespace
       bool fits = type == "string" ? value.kind == Json::String : type == "boolean" ? value.kind == Json::Bool
                                                                  : value.kind == Json::Number && value.number == double(value.integer());
       if (!fits)
-        return std::string(tool.name) + ": " + name + " is " + (type == "integer" ? "an integer" : "a " + type);
+      {
+        std::string given;
+        write(value, given);
+        return std::string(tool.name) + ": " + name + " is " + (type == "integer" ? "an integer" : "a " + type) + ", not " + given;
+      }
       if (p->values && type == "string")
       {
         std::string allowed = std::string(",") + p->values + ",";
@@ -5494,15 +5514,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
   }
   if (!tool)
     return usage(argc > 2 ? "" : "which tool?");
-  // The cell's options in one order whatever the command line's (the compile server's key is made of them).
-  cell.insert(cell.begin(), {"--configuration", configuration});
-  for (size_t i = 0; i + 1 < cell.size(); i += 2)
-    if (cell[i] == "--target" && i != 2)
-    {
-      std::string target = cell[i + 1];
-      cell.erase(cell.begin() + i, cell.begin() + i + 2);
-      cell.insert(cell.begin() + 2, {"--target", target});
-    }
+  cell = cellOptions(configuration, cell);
   std::error_code ec;
   fs::path folder = projectFolderOf(fs::current_path(ec));
   std::string request;
@@ -5528,4 +5540,206 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     answer += '\n';
   host::writeStream(code == 0 ? out : err, answer.data(), answer.size());
   std::_Exit(code); // (the program checked here is not freed: seconds on a large one)
+}
+
+// ---------------- kpp --mcp ----------------
+
+namespace
+{
+  // The protocol versions this server speaks, the newest last: tools alone, of text, which none of them changed.
+  const char* const mcpVersions[] = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"};
+
+  // A message of MCP's stdio transport: one JSON-RPC message on a line (write escapes the line breaks of its text).
+  void sendMcp(const Json& message)
+  {
+    std::string body;
+    write(message, body);
+    body += '\n';
+    std::lock_guard lock(outputMutex);
+    writeHandle(output, body);
+  }
+
+  void answerMcp(const Json& id, Json result) { sendMcp(Json::object().set("jsonrpc", "2.0").set("id", id).set("result", std::move(result))); }
+
+  void refuseMcp(const Json& id, int code, const std::string& message)
+  {
+    sendMcp(Json::object().set("jsonrpc", "2.0").set("id", id).set("error", Json::object().set("code", code).set("message", message)));
+  }
+
+  // A tool as tools/list gives it: its parameters as a JSON Schema object.
+  Json mcpToolOf(const QueryTool& tool)
+  {
+    Json properties = Json::object(), required = Json::array();
+    for (const QueryParameter& p : tool.parameters)
+    {
+      Json property = Json::object().set("type", p.type).set("description", p.description);
+      if (p.values)
+      {
+        Json values = Json::array();
+        std::string list = p.values;
+        for (size_t from = 0; from <= list.size();)
+        {
+          size_t comma = list.find(',', from);
+          values.push(list.substr(from, comma == std::string::npos ? std::string::npos : comma - from));
+          if (comma == std::string::npos)
+            break;
+          from = comma + 1;
+        }
+        property.set("enum", std::move(values));
+      }
+      properties.set(p.name, std::move(property));
+      if (p.required)
+        required.push(p.name);
+    }
+    Json schema = Json::object().set("type", "object").set("properties", std::move(properties));
+    if (!required.items.empty())
+      schema.set("required", std::move(required));
+    schema.set("additionalProperties", false);
+    return Json::object()
+      .set("name", tool.name)
+      .set("description", tool.description)
+      .set("inputSchema", std::move(schema))
+      .set("annotations", Json::object().set("readOnlyHint", true).set("openWorldHint", false));
+  }
+
+  // What an agent is told when it connects (initialize's instructions).
+  const char* mcpInstructions =
+    "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them "
+    "to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds "
+    "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
+    "comments, body gives one function's or class's text with its line numbers. Names are written as code writes them "
+    "(Inserter, Inserter::update, the tail of a qualified name is enough; a test as `test Name`). Places are path:line, "
+    "from the project's folder. Every answer is of the files as they are now: the first query checks the program (as "
+    "long as a check of it takes), the next ones only what changed.";
+}
+
+int runMcpServer(int argc, char** argv, CompileFunction compile)
+{
+  std::vector<std::string> cell;
+  std::string configuration = "debug";
+  bool server = true;
+  for (int i = 2; i < argc; ++i)
+  {
+    std::string a = argv[i];
+    if ((a == "--target" || a == "--configuration" || a == "--set") && i + 1 < argc)
+    {
+      if (a == "--configuration")
+        configuration = argv[++i];
+      else
+      {
+        cell.push_back(a);
+        cell.push_back(argv[++i]);
+      }
+    }
+    else if (a == "--no-server")
+      server = false;
+    else
+    {
+      fprintf(stderr, "kpp --mcp: %s is not an option of it\nusage: kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server], in a "
+                      "project's folder (docs/ide.md, \"Code queries\")\n", a.c_str());
+      return 2;
+    }
+  }
+  cell = cellOptions(configuration, cell);
+  std::error_code ec;
+  fs::path folder = projectFolderOf(fs::current_path(ec));
+  fs::current_path(folder, ec);
+  // The protocol has stdin and stdout to itself: what a check prints in this process goes to NUL (buildInThisProcess
+  // captures it), this server's log to the stderr it was started with.
+  host::takeStandardStreams(input, output, logHandle);
+  logPrefix = "kpp --mcp: ";
+  std::string line, pending;
+  char buffer[65536];
+  for (;;)
+  {
+    size_t end = pending.find('\n');
+    if (end == std::string::npos)
+    {
+      size_t n = host::readStream(input, buffer, sizeof buffer);
+      if (n == 0)
+        break;
+      pending.append(buffer, n);
+      continue;
+    }
+    line = pending.substr(0, end);
+    pending.erase(0, end + 1);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.find_first_not_of(" \t") == std::string::npos)
+      continue;
+    JsonParser parser{line};
+    Json m = parser.value();
+    if (!parser.ok)
+    {
+      refuseMcp(Json(), -32700, "a line that is no JSON");
+      continue;
+    }
+    if (m.kind != Json::Object)
+    {
+      refuseMcp(Json(), -32600, "a message that is no JSON object (one request a line, no batches)");
+      continue;
+    }
+    const Json& id = m["id"];
+    if (m["method"].kind != Json::String)
+    {
+      bool answer = false; // (an answer to a request of this server's, which asks none)
+      for (const auto& member : m.members)
+        answer = answer || member.first == "result" || member.first == "error";
+      if (!answer)
+        refuseMcp(id, -32600, "a message with no method");
+      continue;
+    }
+    const std::string& method = m["method"].text;
+    if (id.kind == Json::Null)
+      continue; // a notification (notifications/initialized, notifications/cancelled): nothing to answer
+    const Json& params = m["params"];
+    if (method == "initialize")
+    {
+      std::string version = mcpVersions[std::size(mcpVersions) - 1];
+      for (const char* known : mcpVersions)
+        if (params["protocolVersion"].text == known)
+          version = known;
+      answerMcp(id, Json::object()
+                      .set("protocolVersion", version)
+                      .set("capabilities", Json::object().set("tools", Json::object().set("listChanged", false)))
+                      .set("serverInfo", Json::object().set("name", "kpp").set("version", kppVersion()))
+                      .set("instructions", mcpInstructions));
+    }
+    else if (method == "ping")
+      answerMcp(id, Json::object());
+    else if (method == "tools/list")
+    {
+      Json tools = Json::array();
+      for (const QueryTool& t : queryTools())
+        tools.push(mcpToolOf(t));
+      answerMcp(id, Json::object().set("tools", std::move(tools)));
+    }
+    else if (method == "tools/call")
+    {
+      std::string tool = params["name"].text;
+      if (!queryToolNamed(tool))
+      {
+        refuseMcp(id, -32602, "no tool is named " + tool + " (the tools: " + queryToolNames() + ")");
+        continue;
+      }
+      std::string request;
+      write(params["arguments"].kind == Json::Null ? Json::object() : params["arguments"], request);
+      std::string answer, why;
+      int code = 0;
+      if (!server || !queryThroughServer(folder.string(), cell, tool, request, answer, code, why))
+      {
+        if (server)
+          log("no compile server answered (%s); answering in this process", why.c_str());
+        code = answerQuery(compile, compilerPath().string(), cell, tool, request, answer);
+      }
+      while (!answer.empty() && answer.back() == '\n')
+        answer.pop_back();
+      answerMcp(id, Json::object()
+                      .set("content", Json::array().push(Json::object().set("type", "text").set("text", answer)))
+                      .set("isError", code != 0));
+    }
+    else
+      refuseMcp(id, -32601, "no method " + method + " here: kpp --mcp has tools alone");
+  }
+  std::_Exit(0); // (a program checked in this process is not freed: seconds on a large one)
 }

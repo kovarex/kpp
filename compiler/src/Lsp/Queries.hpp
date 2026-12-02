@@ -29,8 +29,9 @@ const std::vector<QueryTool>& queryTools()
   static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)";
   static const std::vector<QueryTool> tools = {
     {"find",
-     "Declarations whose names match a text: exact names first, then names starting with it, holding it, and holding its letters in "
-     "order. One line each: kind, qualified name, path:line. A text with :: (Box::ar) looks in the scopes so named.",
+     "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
+     "letters in order only when none holds it). One line each: kind, qualified name, path:line. A text with :: looks in the scopes "
+     "so named (Box::ar), and Box:: lists Box's names.",
      {{"query", "string", "The text a name matches", true, true}, {"limit", "integer", "At most this many lines (default 50)"}}},
     {"declaration",
      "Each declaration of a name as written (a function's signature, a type alias's type, a variable's type and initializer), with its "

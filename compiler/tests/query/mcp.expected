@@ -1,0 +1,115 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"run_query","version":"1"}}}
+< {"protocolVersion": "2025-06-18", "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "kpp", "version": "<version>"}, "instructions": "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds comments, strings and other declarations of the name), members lists a class's fields and methods with their comments, body gives one function's or class's text with its line numbers. Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; a test as `test Name`). Places are path:line, from the project's folder. Every answer is of the files as they are now: the first query checks the program (as long as a check of it takes), the next ones only what changed."}
+
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+
+> {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+< tool {"name": "find", "description": "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its letters in order only when none holds it). One line each: kind, qualified name, path:line. A text with :: looks in the scopes so named (Box::ar), and Box:: lists Box's names.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "The text a name matches"}, "limit": {"type": "integer", "description": "At most this many lines (default 50)"}}, "required": ["query"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "declaration", "description": "Each declaration of a name as written (a function's signature, a type alias's type, a variable's type and initializer), with its kind, qualified name, place and comment, and a function's definition's place when that is elsewhere.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "members", "description": "A class's, struct's or enum's members: its types, its data members with their initializers and its member functions, each with its line, its access (in a class), its declaration and the first line of its comment. inherited: its bases' public and protected members too, base by base, an overridden one listed once.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}, "what": {"type": "string", "description": "fields, methods or types alone (default all)", "enum": ["all", "fields", "methods", "types"]}, "inherited": {"type": "boolean", "description": "The bases' members too"}, "filter": {"type": "string", "description": "Only the members whose names hold this text (any case)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "references", "description": "Every use of a declaration as the compiler resolved it, not a text search: by file, each use with its line, the function it is in and the line's text. A virtual function's include the calls through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places that write the name where the compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no instance uses) are listed after them, apart.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}, "line": {"type": "integer", "description": "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)"}, "limit": {"type": "integer", "description": "At most this many uses (default 200)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "callers", "description": "The functions that use a declaration, each once, with its number of uses and the place of its first: references by function.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}, "line": {"type": "integer", "description": "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)"}, "limit": {"type": "integer", "description": "At most this many functions (default 200)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "body", "description": "A declaration's whole text with its line numbers, its comment above it: a function's definition, a class's or an enum's, a variable's with its initializer.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}, "line": {"type": "integer", "description": "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)"}, "limit": {"type": "integer", "description": "At most this many lines of each (default 400)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "implementations", "description": "A class's derived classes at every depth, or a virtual member function's overrides in them, each with its place.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name is enough)"}, "line": {"type": "integer", "description": "Of several declarations so named, the one whose name is on this line (as find or declaration gives it)"}}, "required": ["name"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "outline", "description": "A file's declarations, nested as they are: each with its line, kind and declaration.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The file's path: from the project's folder, or absolute"}}, "required": ["path"], "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+< tool {"name": "check", "description": "The program's errors and warnings as its files are now (path:line:column: severity: message), and what was checked: the target, the configuration, whether with its tests.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}, "annotations": {"readOnlyHint": true, "openWorldHint": false}}
+
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find","arguments":{"query":"geometry::"}}}
+< isError false
+  class geometry::Shape  src/geometry/Shape.kpp:4
+  class geometry::Circle  src/geometry/Circle.kpp:3
+  class geometry::Square  src/geometry/Square.kpp:4
+
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"members","arguments":{"name":"geometry::Square","inherited":true}}}
+< isError false
+  class geometry::Square : public Shape  src/geometry/Square.kpp:4
+  fields:
+    14 private i32 side = 1
+  methods:
+    7 public Square(i32 side) : side(side)
+    9 public virtual i32 area() const override
+    10 public virtual void grow(i32 by) override
+    11 public i32 sideLength() const  // the side, in tiles
+  from geometry::Shape (src/geometry/Shape.kpp:4):
+  fields:
+    12 protected i32 grown = 0  // tiles grown since it was made
+
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"references","arguments":{"name":"Box::grow","line":14}}}
+< isError false
+  2 uses of Box::grow in 2 files
+  src/Box.kpp
+    11 Box::grow: void grow() { this.grow(1); }
+  src/BoxTests.kpp
+    4 test BoxGrows: box.grow(2);
+  where grow is written and the compiler resolved nothing (2):
+    src/main.kpp:16: b.grow();
+    src/main.kpp:30 (not compiled in this cell): box.grow(2);
+
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"body","arguments":{"name":"test BoxGrows"}}}
+< isError false
+  test BoxGrows  src/BoxTests.kpp:1-6
+  1 test BoxGrows
+  2 {
+  3   Box box;
+  4   box.grow(2);
+  5   check(box.width == 3);
+  6 }
+
+> {"jsonrpc":"2.0","id":"seven","method":"tools/call","params":{"name":"outline","arguments":{"path":"src/geometry/Square.kpp"},"_meta":{"progressToken":7}}}
+< isError false
+  src/geometry/Square.kpp: 8 declarations
+  1 namespace geometry
+    4 class Square : public Shape
+      7 constructor Square(i32 side) : side(side)
+      9 member function virtual i32 area() const override
+      10 member function virtual void grow(i32 by) override
+      11 member function i32 sideLength() const
+      14 data member i32 side = 1
+    17 member function void Square::grow(i32 by)
+
+> {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"seven"}}
+
+> {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"check"}}
+< isError false
+  checked every target, debug, with its tests: no errors
+
+> {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Nothing"}}}
+< isError true
+  nothing is named Nothing
+
+> {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"members","arguments":{"name":"Box","what":"everything"}}}
+< isError true
+  members: what is all, fields, methods or types, not everything
+
+> {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"members","arguments":{"name":3}}}
+< isError true
+  members: name is a string, not 3
+
+> {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"body","arguments":{"name":"Box::grow","colour":"red"}}}
+< isError true
+  body takes name, line, limit, not colour
+
+> {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"frob","arguments":{}}}
+< error -32602: no tool is named frob (the tools: find, declaration, members, references, callers, body, implementations, outline, check)
+
+> {"jsonrpc":"2.0","id":14,"method":"ping"}
+< {}
+
+> {"jsonrpc":"2.0","id":15,"method":"resources/list"}
+< error -32601: no method resources/list here: kpp --mcp has tools alone
+
+> {"jsonrpc":"2.0","id":16,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{}}}
+< {"protocolVersion": "2025-11-25", "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "kpp", "version": "<version>"}, "instructions": "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds comments, strings and other declarations of the name), members lists a class's fields and methods with their comments, body gives one function's or class's text with its line numbers. Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; a test as `test Name`). Places are path:line, from the project's folder. Every answer is of the files as they are now: the first query checks the program (as long as a check of it takes), the next ones only what changed."}
+
+> this line is no JSON
+< error -32700: a line that is no JSON
+
+> {"jsonrpc":"2.0","id":17,"result":{}}
+
+> {"jsonrpc":"2.0","id":18}
+< error -32600: a message with no method
+
+> [{"jsonrpc":"2.0","id":19,"method":"ping"}]
+< error -32600: a message that is no JSON object (one request a line, no batches)
+
+[exit 0]

@@ -157,6 +157,9 @@ static int compilerMain(int argc, char** argv)
   // project's program by name, answered by its cell's compile server.
   if (argc >= 2 && std::string(argv[1]) == "query")
     return runQuery(argc, argv, compile);
+  // The same tools for an agent that speaks the Model Context Protocol (lsp.hpp): `kpp --mcp [CELL]`, on stdin and stdout.
+  if (argc >= 2 && std::string(argv[1]) == "--mcp")
+    return runMcpServer(argc, argv, compile);
   // A project's build.kpp (project.hpp): `kpp` with no sources in its directory, `kpp new`.
   if (int code = runProject(argc, argv, compile); code != notAProject)
     return code;

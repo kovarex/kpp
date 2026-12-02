@@ -4,15 +4,21 @@ query starts one and checks the program, the next answer from what it kept, chec
 with --no-server, each query checking the program in its own process: both must answer alike. At the end the servers
 are stopped; they run in a temporary folder of their own (TMP, TEMP, TMPDIR), so no other server is touched.
 
+mcp.jsonl is a session of `kpp --mcp` (the same tools for an agent that speaks the Model Context Protocol): its lines
+are sent one at a time as they are, each followed by a ping whose answer ends what the server wrote back to it, and
+each line the server writes must be one JSON-RPC message. mcp.expected has each line sent (`>`) and those messages
+(`<`, with their id when it is not the line's: a tool's text as its lines, tools/list's one tool a line, the server's
+version as <version>). It runs through the compile servers and with --no-server too, both alike.
+
 A line of queries.txt is the arguments after `kpp query`, or:
   edit FILE: OLD => NEW   replaces the one OLD in the copy's FILE (\\n in NEW is a line break)
   cd DIR                  the next queries run in the copy's DIR (`cd .` its folder again)
   # ...                   a comment
 The standard library's folder is written <std> in the answers.
     python compiler/tests/query/run_query.py [--kpp path/to/kpp] [--update]
---update writes queries.expected from this run (read the difference before committing).
+--update writes queries.expected and mcp.expected from this run (read the difference before committing).
 """
-import argparse, concurrent.futures, difflib, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, difflib, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -97,10 +103,83 @@ def run_session(kpp, lines, work, env, no_server, std):
     return "\n".join(out).rstrip("\n")
 
 
+def run_mcp(kpp, work, env, no_server, std):
+    """The transcript of mcp.jsonl's session with `kpp --mcp` in a new copy of project/: each line sent, then what the
+    server wrote back to it (a ping sent after each line marks where its answers end, as the server answers in order)."""
+    std_pattern = re.compile(re.escape(std.replace("\\", "/")) + "/", re.IGNORECASE if os.name == "nt" else 0)
+    project = os.path.join(work, "mcp-alone" if no_server else "mcp-served")
+    copy_project(project, [])
+    with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
+        requests = [l.rstrip("\r\n") for l in f if l.strip()]
+    process = subprocess.Popen([kpp, "--mcp"] + (["--no-server"] if no_server else []), cwd=project, env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    watchdog = threading.Timer(600, process.kill)
+    watchdog.start()
+    log = []
+    reader = threading.Thread(target=lambda: log.extend(process.stderr.read().decode("utf-8", "replace").splitlines()))
+    reader.start()
+
+    def shown(message, id):
+        """A message's lines in the transcript (its id when it is not the request's)."""
+        if not isinstance(message, dict):
+            return ["! no JSON object: " + json.dumps(message)]
+        head = "< " if message.get("id") == id else f"< (id {json.dumps(message.get('id'))}) "
+        if "error" in message:
+            return [f"{head}error {message['error'].get('code')}: {message['error'].get('message')}"]
+        result = message.get("result", {})
+        if "content" in result:
+            lines = [f"{head}isError {json.dumps(result.get('isError'))}"]
+            for item in result["content"]:
+                lines += ["  " + l for l in std_pattern.sub("<std>/", item.get("text", "")).split("\n")]
+            return lines
+        if "tools" in result:
+            return [head + "tool " + json.dumps(tool) for tool in result["tools"]]
+        if "serverInfo" in result:
+            result = dict(result, serverInfo=dict(result["serverInfo"], version="<version>"))
+        return [head + json.dumps(result)]
+
+    out = []
+    for n, request in enumerate(requests):
+        out.append("> " + request)
+        try:
+            sent = json.loads(request)
+        except ValueError:
+            sent = None
+        id = sent.get("id") if isinstance(sent, dict) else None
+        fence = f"after line {n + 1}"
+        process.stdin.write((request + "\n" + json.dumps({"jsonrpc": "2.0", "id": fence, "method": "ping"}) + "\n").encode("utf-8"))
+        process.stdin.flush()
+        while True:
+            line = process.stdout.readline().decode("utf-8", "replace")
+            if not line:
+                out.append("! the server ended")
+                break
+            try:
+                message = json.loads(line)
+            except ValueError:
+                out.append("! a line that is no JSON: " + line.rstrip("\r\n")[:200])
+                continue
+            if isinstance(message, dict) and message.get("id") == fence:
+                break
+            out.extend(shown(message, id))
+        out.append("")
+        if not line:
+            break
+    process.stdin.close()
+    left = process.stdout.read().decode("utf-8", "replace")
+    if left.strip():
+        out.append("! after the last line: " + left.strip()[:200])
+    code = process.wait()
+    watchdog.cancel()
+    reader.join()
+    out.append(f"[exit {code}]")
+    return "\n".join(out).rstrip("\n"), log
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kpp", default=os.path.join(ROOT, "compiler", "build", "kpp.exe" if os.name == "nt" else "kpp"))
-    ap.add_argument("--update", action="store_true", help="write queries.expected from this run")
+    ap.add_argument("--update", action="store_true", help="write queries.expected and mcp.expected from this run")
     options = ap.parse_args()
     kpp = os.path.abspath(options.kpp)
     with open(os.path.join(HERE, "queries.txt"), encoding="utf-8") as f:
@@ -114,32 +193,42 @@ def main():
     started = time.monotonic()
     try:
         served = run_session(kpp, lines, work, env, False, std)
+        served_seconds = time.monotonic() - started
+        mcp_served, mcp_served_log = run_mcp(kpp, work, env, False, std)
     finally:
         subprocess.run([kpp, "--stop-all-servers"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    served_seconds = time.monotonic() - started
     started = time.monotonic()
     alone = run_session(kpp, lines, work, env, True, std)
     alone_seconds = time.monotonic() - started
+    mcp_alone, mcp_alone_log = run_mcp(kpp, work, env, True, std)
     shutil.rmtree(temp, ignore_errors=True)
-    expected_path = os.path.join(HERE, "queries.expected")
-    if options.update:
-        with open(expected_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(served + "\n")
-        print(f"run_query: wrote {expected_path}")
-    with open(expected_path, encoding="utf-8") as f:
-        expected = f.read().rstrip("\n")
     failed = False
-    for name, got in (("through the compile server", served), ("with --no-server", alone)):
-        if got != expected:
-            failed = True
-            print(f"FAIL code queries {name}: the answers differ from queries.expected")
-            for diff in difflib.unified_diff(expected.split("\n"), got.split("\n"), "queries.expected", name, lineterm="", n=2):
-                print(diff)
+    for file, runs in (("queries.expected", (("through the compile server", served, []), ("with --no-server", alone, []))),
+                       ("mcp.expected", (("kpp --mcp through the compile server", mcp_served, mcp_served_log),
+                                         ("kpp --mcp --no-server", mcp_alone, mcp_alone_log)))):
+        expected_path = os.path.join(HERE, file)
+        if options.update:
+            with open(expected_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(runs[0][1] + "\n")
+            print(f"run_query: wrote {expected_path}")
+        with open(expected_path, encoding="utf-8") as f:
+            expected = f.read().rstrip("\n")
+        for name, got, log in runs:
+            if got != expected:
+                failed = True
+                print(f"FAIL code queries {name}: the answers differ from {file}")
+                for diff in difflib.unified_diff(expected.split("\n"), got.split("\n"), file, name, lineterm="", n=2):
+                    print(diff)
+                for line in log:
+                    print(f"  (its stderr) {line}")
     if failed:
-        print("run_query: python compiler/tests/query/run_query.py --update writes queries.expected from this run")
+        print("run_query: python compiler/tests/query/run_query.py --update writes queries.expected and mcp.expected from this run")
         return 1
+    with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
+        messages = sum(1 for l in f if l.strip())
     print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ')))} queries answered alike through the compile servers "
-          f"({served_seconds:.1f} s) and in their own processes ({alone_seconds:.1f} s), as queries.expected has them: ALL PASSED")
+          f"({served_seconds:.1f} s) and in their own processes ({alone_seconds:.1f} s), and {messages} messages to kpp --mcp, with and "
+          f"without them, as queries.expected and mcp.expected have them: ALL PASSED")
     return 0
 
 
