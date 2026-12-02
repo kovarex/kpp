@@ -620,6 +620,11 @@ void build(Project& project)
   .natvis files and the libraries named by path (`linkFile`), in `<exe>.link.inputs`, and links when
   one differs. Before, a build through the compile server, which replays an unchanged build, kept the
   old rules in the PDB (project.ps1's linkinputs part).
+- **Files to open from Visual Studio** (kovarex, 2026-12-02: the game's changelog):
+  `project.solutionFile("data/changelog.txt")`, a file relative to the project, is listed in the
+  generated solution's folder *Solution Items* (a solution folder: it builds nothing, and Go To File
+  finds it). A file that is not there makes `--generate-visual-studio-files` an error. VS Code's
+  files need nothing: it shows the whole directory. Tested by `tests/project.ps1` (matrix).
 - **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "Native
   tests") of the executables and libraries named, all when none is: each one's roots, a
   library's test roots too, through `kpp --test` with its build's options. `kpp --test -- --filter
@@ -1163,7 +1168,7 @@ kpp --generate-visual-studio-files --generate-vs-code-files <build options> --ex
   source file is listed, in folders by source root and directory, the standard library as
   *Standard Library*, each used kpp library as *Libraries\NAME* (its roots' names below that when it
   has several; 2026-11-05: by its root's name alone, gorating's src and every library's src were one
-  folder). Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
+  folder), and build.kpp's `solutionFile()`s in the solution folder *Solution Items*. Each configuration's Build, Rebuild and Clean: a project's `kpp NAME CONFIGURATION
   --msvc-diagnostics`, the same with `--rebuild`, and with `--clean`; a build of sources (no build.kpp)
   has Clean stop its compile server (`kpp --stop-server` with the build's arguments) and delete the
   files `--clean` deletes, and Rebuild do that, then build. Project files written before 2026-11-08
@@ -1570,7 +1575,13 @@ or on the runner named by the repository variable `KPP_CI_RUNNER`, as parallel j
   headers as a table: a pull request that adds a snippet, renames one or edits a header and does not
   commit the file as `python compiler\tests\spec\run_spec.py --doc` writes it (nothing is built)
   fails there, with the rows that differ and that command (since 2026-11-25: the file was a whole
-  local run's before, and went stale once the suite ran here alone).
+  local run's before, and went stale once the suite ran here alone). A snippet's program has its build
+  directory's tmp as TEMP, on the runner's D:, which is NTFS on some windows-2022 runners and ReFS on
+  others (seen 2026-12-01). ReFS has no POSIX deletes: a file or directory deleted while a handle to it
+  is open keeps its name until the handle closes, and its directory cannot be removed until then ("The
+  directory is not empty"). So a snippet closes its streams and ends its iterators before it removes
+  what they hold: library/filesystem_times_links_and_recursion removed its root while a
+  recursive_directory_iterator still listed a directory in it, and was red on the ReFS runners alone.
 - **linux_build, linux_spec, linux_host:** kpp on a Linux host (ubuntu-24.04, 4 CPUs). linux_build
   builds kpp with clang 19 and hands it on as the artifact `kpp-linux-compiler`; after it, at once,
   linux_spec runs the spec in debug (2 shards) and in `--release` (4 shards) and linux_host its smoke tests (hello

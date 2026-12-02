@@ -64,6 +64,8 @@ namespace projects
       {"kpp-library", Anywhere, [](Reading& r, const std::string& v) { r.d.libraries.push_back({v}), r.section = InLibrary; }},
       {"measure", Anywhere, [](Reading& r, const std::string&) { r.section = InMeasure; }},
       {"end", Anywhere, [](Reading& r, const std::string&) { r.section = None; }},
+      // The project's, before every section.
+      {"solution-file", None, [](Reading& r, const std::string& v) { r.d.solutionFiles.push_back(v); }},
       // A configuration's and a cell's.
       {"optimize", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).optimize = v == "1"; }},
       {"debug-info", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).debugInfo = v == "1"; }},

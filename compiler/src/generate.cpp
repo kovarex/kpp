@@ -247,7 +247,7 @@ namespace
   }
 
   bool writeVisualStudio(const std::string& solutionName, const fs::path& base, const std::vector<IdeTarget>& targets,
-                         const std::vector<std::vector<Source>>& files)
+                         const std::vector<std::vector<Source>>& files, const std::vector<fs::path>& solutionFiles)
   {
     fs::path directory = (base / "build" / "visual-studio").lexically_normal();
     std::string solution = "\xEF\xBB\xBF\n"
@@ -270,6 +270,15 @@ namespace
         platforms += "\t\t{" + guid + "}." + c.visualStudioName + "|x64.ActiveCfg = " + c.visualStudioName + "|x64\n"
                      "\t\t{" + guid + "}." + c.visualStudioName + "|x64.Build.0 = " + c.visualStudioName + "|x64\n";
       count += files[i].size();
+    }
+    // build.kpp's solutionFile()s: a solution folder (Visual Studio's project type of one), which builds nothing.
+    if (!solutionFiles.empty())
+    {
+      solution += "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"Solution Items\", \"Solution Items\", \"{" +
+                  guidOf("solution items") + "}\"\n\tProjectSection(SolutionItems) = preProject\n";
+      for (const fs::path& file : solutionFiles)
+        solution += "\t\t" + file.string() + " = " + file.string() + "\n";
+      solution += "\tEndProjectSection\nEndProject\n";
     }
     solution += "Global\n"
                 "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n";
@@ -377,7 +386,8 @@ std::string quoteArg(const std::string& arg)
 }
 
 bool writeIdeFiles(bool visualStudio, bool vsCode, const std::string& solution, const fs::path& base,
-                   const std::vector<IdeTarget>& targets, const fs::path& stdlib, const std::vector<std::string>& extensions)
+                   const std::vector<IdeTarget>& targets, const fs::path& stdlib, const std::vector<std::string>& extensions,
+                   const std::vector<fs::path>& solutionFiles)
 {
   std::vector<std::vector<Source>> files;
   for (const IdeTarget& target : targets)
@@ -389,7 +399,7 @@ bool writeIdeFiles(bool visualStudio, bool vsCode, const std::string& solution, 
       std::error_code ec;
       fs::create_directories(c.exe.parent_path(), ec);
     }
-  return (!visualStudio || writeVisualStudio(solution, base, targets, files)) && (!vsCode || writeVsCode(base, targets));
+  return (!visualStudio || writeVisualStudio(solution, base, targets, files, solutionFiles)) && (!vsCode || writeVsCode(base, targets));
 }
 
 bool isGenerateOption(const char* arg)
