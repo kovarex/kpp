@@ -1108,9 +1108,16 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       s += declName(t->decl);
       if (!t->args.empty())
       {
+        // A pack that is one argument before another (a member class template's enclosing pack, Inner<[int8, int16],
+        // int32>; a partial specialization's first of two packs) in brackets: its elements, written out, would make
+        // instances of other arguments one name, which the IR's names are (until 2026-12-02 Outer<i8, i16>::Inner<i32>
+        // and Outer<i8>::Inner<i16, i32> had one function `Outer::Inner<int8, int16, int32>::count()`, silently).
         s += "<";
         for (size_t i = 0; i < t->args.size(); ++i)
-          s += (i ? ", " : "") + toString(t->args[i], symbols, qualified);
+        {
+          bool bracket = t->args[i] && t->args[i]->kind == TyKind::Pack && i + 1 < t->args.size();
+          s += (i ? ", " : "") + std::string(bracket ? "[" : "") + toString(t->args[i], symbols, qualified) + (bracket ? "]" : "");
+        }
         s += ">";
       }
       if (t->decl && (t->decl->flags & DF_Specialization))
