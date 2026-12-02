@@ -4995,6 +4995,138 @@ Still to run on PRACOVNA:
 - the swap (libraries/png converted, an unscoped library of the game's Linux and FreeBSD builds, its cLibrary gone),
   convert.cmd, and the game's Linux unit tests and the 45 menu maps in debug and release.
 
+**libbacktrace converts, checked on Linux** (2026-12-02; its FreeBSD conversion and its gates are still to run). It is
+the game's copy of libbacktrace (GCC's, Ian Lance Taylor's, with its linux\config.h), the game's stack trace reader on
+Linux and FreeBSD: StacktraceToStream creates a state for its own executable (backtrace_create_state with no file
+name, which libbacktrace takes from /proc/self/exe), walks the stack with backtrace_full and names a frame that has no
+DWARF by its symbol (backtrace_syminfo); Windows walks its stacks with StackWalker and builds no libbacktrace. It is
+C, an unscoped library: the game imports backtrace.h (`extern "C" import "backtrace.h";`) and calls its functions by
+their names. Its directory is `c-libraries\libbacktrace`:
+- sources.txt: the 12 .c files that build.kpp's backtrace compiles on Linux and FreeBSD (not macho.c, Mach-O's), and
+  the 5 headers they include, linux\config.h among them. It has no defines.txt: build.kpp's backtrace defines NDEBUG,
+  which no line of libbacktrace tests;
+- includes.txt: linux\, for config.h, and the library's directory; c-headers.txt: backtrace.h, imported, not written;
+- includer-headers.txt: internal.h, which tests config.h's macros (HAVE_ATOMIC_FUNCTIONS, HAVE_SYNC_FUNCTIONS, ...)
+  that each of its includers includes first;
+- undefined.txt: 18 names, each undefined in the C build too where the conversion takes it so: the other systems' and
+  compilers' (__CYGWIN__, __i386__, ...), config.h's #undef lines, the switches of the programs that print the
+  decompressors' tables, and internal.h's and filenames.h's fallbacks of GCC_VERSION, ATTRIBUTE_UNUSED and
+  ATTRIBUTE_MALLOC (the file says why of each);
+- system-macros-linux.txt, here from the cloud's glibc 2.39; the committed one is to come from the game's Debian 11
+  sysroot, and FreeBSD's from PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd's names: clib.txt (build.kpp's backtrace) and directory.txt (libbacktrace).
+
+It needed the entries from "clang's answer to the fallthrough attribute by its plain name" to "GCC's noinline
+attribute" above: the previous converter stops at internal.h's test of the fallthrough attribute, and kpp's import and
+code generation needed MAP_FAILED, unwind.h's _Unwind_Word and the cast a void* conditional's assignment makes. Its
+Linux conversion is 17 files with no error; the unused pass keeps 17 parameters with [[maybe_unused]], those
+libbacktrace marks ATTRIBUTE_UNUSED (callbacks' arguments, and the state and error callback that its mmap allocator
+and file views do not read), and the nullptr pass writes none.
+
+Its harness (`harness/libbacktrace.c`) is C. It runs each line of a list file: an ELF file read through a state of its
+own, with each of the state's flags (threaded, more data), backtrace_pcinfo and backtrace_syminfo at every byte (or
+every few) of its loaded segments, each answer printed where it changes (the frames, inlined ones first, with their
+functions, files, lines, discriminators and declaration lines; the symbol with its address and size; the errors); the
+decompressors of compressed debug sections and of MiniDebugInfo through libbacktrace's entry points for them (zlib in
+.zdebug's form, zstd, xz), each result hashed; backtrace_print of its own stack with a state for a file; and its own
+stack, 1 to 101 calls deep, read as StacktraceToStream reads it (backtrace_full with each skip from 0 to 3, a frame
+with no DWARF named by backtrace_syminfo), through backtrace_simple and through backtrace_print. Its inputs, 721
+lines, made on Linux (the cloud check's inputs.py):
+- 43 executables, shared libraries and object files of a small C program, a C++ one and a kpp one, from clang 19, gcc
+  13 and kpp (--debug-info, debug and release), in each form of debug information libbacktrace reads: DWARF 2, 3, 4
+  and 5, 64-bit DWARF, line tables alone, split DWARF's skeletons, type units, .zdebug's zlib and SHF_COMPRESSED's
+  zlib and zstd sections, a .gnu_debuglink file beside the executable and in .debug\, one whose CRC is another file's,
+  MiniDebugInfo's xz, a stripped file, a PIE, a shared library, an object file, a 32-bit one, three units linked so
+  that the first's line table names one file; DWARF that no compiler writes, from clang's assembly changed
+  (abbreviation codes that are not their places + 1, functions with a low_pc alone, a DW_AT_stmt_list where only a
+  unit's is read, a unit whose range encloses another's, one whose range begins where another's does, one whose range
+  ends inside the next one's); a section named .opd, PowerPC64's, in an x86-64 file; and three files that are no ELF;
+- 405 inputs of the decompressors: zlib at each level, strategy and window, zstd at each level, with and without its
+  checksum and size, with long matches and in two frames, xz at each preset, check and literal setting, with x86's BCJ
+  filter, in several blocks and with an LZMA2 chunk that resets its state alone; and each with bytes changed or cut
+  short;
+- 255 ELF files with bytes of their debug sections and symbol tables changed, with a field of their units' headers set
+  outside its range (the version, the address size, the unit's type and length, the abbreviations' offset, the line
+  table's header length, minimum instruction length and first standard opcode), with line tables that name no file or
+  one, and with one whose file names a directory past the last;
+- the big ones this machine has: the game's Linux debug test build (factorio-test, 304 MB, kpp's DWARF), kpp, glibc's
+  libc, libm and ld.so with their build-id debug files, libstdc++, and png's kpp harness.
+
+On Linux (clang 19, the game's flags for libbacktrace: NDEBUG, linux\ and the library's directory), the C build at -O0
+and at -O2 and the converted one in debug and in release print the same 164,553 lines for the 721 lines of input,
+through harness.cmd's path for an unscoped library (emulated on Linux, with the unused and nullptr passes), and so do
+three rounds of the four, one after another; and so do they with the system's build-id debug files hidden (a private
+mount namespace), as on a player's machine, where no module but the game has DWARF and libbacktrace names the others'
+frames by their symbols (elf_nodebug). Valgrind finds no error in the C -O0 build nor in the kpp debug one (on the
+small, self, z and corrupt lists; its mmap fails a huge size with EINVAL where the kernel gives ENOMEM, which the
+harness prints for one z input and one corrupt one, the only difference in their output); libbacktrace never frees a
+state, so nothing is said of leaks. Every input was run first by the C build with AddressSanitizer and
+UndefinedBehaviorSanitizer: the harness keeps away from what they find. The C build runs 84.1% of the lines of
+libbacktrace's 11 .c files with code (6,803 of 8,091; atomic.c's functions are for a compiler without atomic builtins)
+and 136 of their 139 functions (not dwarf.c's read_uint24, of DWARF 5's three-byte forms, which neither compiler
+writes for these programs, elf_nosyms, for a file with no symbol table, nor backtrace_syminfo_to_full_error_callback):
+dwarf.c 87.0% (the forms that read_attribute reads and no compiler wrote here), elf.c 82.3% (the decompressors' errors
+and the zstd and xz features no input has), sort.c 100%, mmap.c, print.c and simple.c 96 to 99%, and backtrace.c,
+fileline.c, mmapio.c, posix.c and state.c 66 to 78%, their errors (a failed open, close, mmap or allocation) and the
+other systems' ways to find the executable.
+
+The harness keeps away from three bugs of libbacktrace, which no file the game reads reaches:
+- a file shorter than an ELF header is a bus error: elf_add maps its first 64 bytes without asking its size;
+- a line table whose line_range is 0 divides by 0 (read_line_program's special opcodes and DW_LNS_const_add_pc), 6 of
+  the inputs with changed headers;
+- backtrace_print with a state of more data (BACKTRACE_MOREDATA's flag) reads past its own data: print.c's callbacks
+  take their data for print.c's struct print_data, and with more data libbacktrace gives them its struct
+  backtrace_moredata, a segmentation fault in the C build too. And one place where C's behaviour is undefined and no
+  build's differs: backtrace_vector_release frees past an empty vector's end, `(char *) NULL + 0` (mmap.c), where a
+  section's reading fails before anything is added, undefined in C17 and defined in C++, in kpp and in C2y (N3322):
+  the sanitized build recovers from its pointer-overflow check and a suppression leaves that one place's report out.
+
+80 bugs were planted in the converted libbacktrace, in two batches of 40, one at a time, each an operator changed on a
+line the C build runs (as png's, chosen at random among 560 such places in libbacktrace's 11 files, and among 574 once
+the first batch's cases ran more), and the harness built in debug and run on all its inputs. 51 changed its output or
+its exit at first (25 and 26), and 11 more once the harness had cases for them: abbreviation codes that are not their
+places + 1, a unit's version outside DWARF's 2 to 5, a line table that names one file, a function with a low_pc alone,
+a DW_AT_stmt_list where only a unit's is read, an LZMA2 chunk that resets its state alone, a unit whose range encloses
+another's, one whose range begins where another's does, one whose range ends inside the next one's, a line table whose
+file names a directory past the last, and a section named .opd in an x86-64 file. The other 18 cannot change any
+output:
+- elf.c's elf_zstd_read_literals `bits > 11` made `>=`: with 11 bits left, the literal decoded there, whose code is at
+  most 11 bits long, is the one the outer loop decodes after fetching more;
+- elf_zstd_read_fse's `count >= (int32_t) threshold` made `>`: a count equal to the threshold takes that branch only
+  where max, which it subtracts, is 0;
+- elf_zlib_inflate's `dist >= len` made `>`: where they are equal, the other branch copies the same bytes in one
+  memcpy; and its `copy = len < dist ? len : dist` made `<=`: where they are equal, either is the copy's size;
+- elf_zlib_inflate_table's `m < j - k` made `<=`: the round more, with bit 0, adds 0 to code and stops, as the loop's
+  end does; and its `k < j` made `<=`: a length's count of codes, at most 288, has no bit 9 to 15 set;
+- elf_uncompress_lzma_block's matched literal, `uncompressed_offset >= dist[0] + 1` made `>` and its `+ 1` made `+ 2`
+  (two bugs): a matched literal follows a match, a repeated one or a short one, after which the offset is at least the
+  distance + 2; and its `lstate <= 3` made `<`: at 3, `lstate -= 3` makes the same 0;
+- elf_add's `ret >= 0 && descriptor >= 0` after MiniDebugInfo's elf_add made `||`: that elf_add, of a file that is not
+  the executable, returns 0 or 1, never -1; its `++using_debug_view` made `--`: the count never comes back to 0, so
+  the view of the debug sections stays mapped where every section in it was compressed, and nothing reads it; and its
+  `zsections[i].offset < min_offset` made `<=`: where they are equal, it sets min_offset to its own value;
+- elf_initialize_syminfo's `sym->st_value >= opd->addr` made `>`: opd, PowerPC64 ELFv1's, is null on any other
+  machine;
+- dwarf.c's lookup_abbrev `code - 1 < abbrevs->num_abbrevs` made `<=`: for the code one past the last, it reads the
+  entry after the array, in memory of libbacktrace's own allocator, which held the code sought with no input;
+- mmap.c's backtrace_free_locked `size >= sizeof (struct backtrace_freelist_struct)` made `>`: a block of the free
+  list entry's 16 bytes is leaked, not listed; and backtrace_vector_grow's `alc < pagesize` made `<=`: a vector that
+  needs a page exactly gets one where it got two, and grows again sooner, with the same bytes;
+- sort.c's backtrace_qsort `mid > 0` made `>=`: at 0 it swaps the first element with itself;
+- state.c's backtrace_create_state `(flags & 1) != 0` made `==`: in a program of one thread, a threaded state answers
+  as one that is not (its locks are always free, its atomic loads and stores read and write what plain ones do).
+
+Two things the game's Linux traces show that are kpp's, not libbacktrace's: kpp writes no DWARF on Linux without
+--debug-info, so a release build's frames are named by their symbols alone, file and line `???:0`; and lld reads the
+`@` of a private function's symbol (`backtrace.kpp@<tag>::unwind`) as ELF's version separator, so such a frame is
+named by its file (`backtrace.kpp`), as png's valgrind reports showed.
+
+Still to run on PRACOVNA:
+- system-macros.py for libbacktrace on Linux from the Debian 11 sysroot, and on FreeBSD, then its FreeBSD conversion
+  and the platforms' merge (harness.cmd does not apply: Windows builds no libbacktrace);
+- the swap (libraries/libbacktrace converted, an unscoped library of the game's Linux and FreeBSD builds, its cLibrary
+  gone), convert.cmd, and the game's Linux unit tests and the 45 menu maps in debug and release.
+
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
 - MSVC intrinsics, `_BitScan*`, `_byteswap_*`, `__cpuid`, `_mm_prefetch` (D);

@@ -1,0 +1,4 @@
+# Headers that use the macros of a header they do not include, which each of their includers includes before them:
+# HEADER PROVIDER, by file name (kpp --convert). Every file of libbacktrace includes config.h (linux\config.h, the
+# build's configuration: HAVE_ATOMIC_FUNCTIONS, HAVE_SYNC_FUNCTIONS, ...) first, and internal.h tests its macros.
+internal.h config.h
