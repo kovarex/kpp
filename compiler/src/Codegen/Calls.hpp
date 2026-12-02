@@ -68,6 +68,8 @@
     TemplateArgs definitionArguments(FunctionDecl* f, FunctionDecl* def, const TemplateArgs& args);
 
     std::string useFunctionOnce(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
+    // Whether the C function of this LLVM name returns twice (setjmp and its kind): its declaration and calls say so.
+    static bool returnsTwice(const std::string& name);
 
     static size_t enumeratorCount(Decl* e);
 

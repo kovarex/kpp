@@ -3225,6 +3225,18 @@ rules come as the libraries need them; ogg needed three:
   none: its only changes are SDL_rect.kpp, which has both sets of functions now, and SDL_rect_impl.kpp, which is no
   more, and its code generation's errors stay 0. The other libraries' conversions are byte for byte unchanged.
 
+- setjmp's second return (2026-12-02, a silent miscompile found converting libpng): libpng's errors longjmp to the
+  setjmp of png_create_png_struct, png_free_jmpbuf and png_safe_execute (the simplified API's), or to a program's own
+  `setjmp(png_jmpbuf(png_ptr))`. clang marks each declaration and call of setjmp, _setjmp, sigsetjmp, __sigsetjmp,
+  _setjmpex, savectx, getcontext and vfork returns_twice, which tells LLVM that the call may return a second time,
+  after a longjmp, where what was live across it is read again; kpp marked none, and in a release build LLVM kept
+  values that were set before setjmp and read after its second return in stack slots that it gave values of the path
+  to longjmp too, as though setjmp returned once. A C function of those names is marked so now, its declaration and
+  each call (codegen::Emitter::returnsTwice). Test: spec `interop/c_setjmp_returns_twice` (twelve values set before
+  setjmp and read after its second return, twelve more live across a call on the path to longjmp), whose release
+  build by the previous compiler prints "kept 11438" where C prints 2028; its debug build is right. The game's kpp
+  calls no setjmp yet (Lua's errors are C++ exceptions, and UnitTest++ imports setjmp.h and calls none of it):
+  libpng's swap brings the first.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

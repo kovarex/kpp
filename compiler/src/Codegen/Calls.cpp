@@ -361,8 +361,21 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   }
   // (a narrow result extended by the callee, a C function's as the target's C says and every kpp
   // definition's: narrowExtension; the declaration as the definition has it)
-  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")\n";
+  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")" +
+           (isCFunction(f) && returnsTwice(name) ? " returns_twice" : "") + "\n";
   return name;
+}
+
+// C's functions that return twice, the names clang gives that attribute (setjmp, _setjmp, sigsetjmp, __sigsetjmp,
+// _setjmpex, savectx, getcontext, vfork; glibc's setjmp is the macro of _setjmp, and the converted C calls that): their
+// declaration and every call of them are marked returns_twice, as clang marks them, so that the optimizer keeps nothing
+// across one as though it returned once, a tail call or two locals in one stack slot (spec interop/c_setjmp_returns_twice;
+// libpng's png_safe_execute). Until 2026-12-02 none was.
+auto codegen::Emitter::returnsTwice(const std::string& name) -> bool
+{
+  static const std::set<std::string> names = {"@setjmp", "@_setjmp", "@sigsetjmp", "@__sigsetjmp", "@_setjmpex", "@savectx",
+                                              "@getcontext", "@vfork"};
+  return names.count(name) != 0;
 }
 
 auto codegen::Emitter::enumeratorCount(Decl* e) -> size_t
@@ -1279,7 +1292,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     return {"", types.voidType(), false};
   }
   std::string r = newTemp();
-  emitCall(r + " = ", sig + name + "(" + argText + ")", mayThrow);
+  emitCall(r + " = ", sig + name + "(" + argText + ")" + (cFunction && returnsTwice(name) ? " returns_twice" : ""), mayThrow);
   return {r, ret, false};
 }
 
