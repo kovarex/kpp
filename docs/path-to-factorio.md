@@ -3245,6 +3245,16 @@ rules come as the libraries need them; ogg needed three:
   it (macroConstants; the imports' cache is at version 20). Test: spec `interop/c_float_negative_limits`
   (DBL_MIN_10_EXP, DBL_MIN_EXP, FLT_MIN_10_EXP and FLT_MIN_EXP printed), where the previous compiler stops with that
   error.
+- stddef.h's offsetof and clang's attribute tests in a C library's #if (2026-12-02, libpng's first conversion
+  errors): pngconf.h asks clang for the warn_unused_result, noreturn, malloc and deprecated attributes
+  (`__has_attribute(__noreturn__)`) and for the unavailable attribute's message (`__has_extension(...)`) before it
+  defines PNG_USE_RESULT, PNG_NORETURN, PNG_ALLOCATED, PNG_DEPRECATED and PNG_PRIVATE, and pngpriv.h aligns its
+  buffers by offsetof where `#ifdef offsetof` holds, after pngconf.h's `#include <stddef.h>`. The C mode had an
+  answer for neither ("an #if tests __has_attribute(__noreturn__), which nothing the conversion reads defines and the
+  library's undefined.txt does not list"). clangFeatures answers the five tests 1, as clang 19's -E of them does for
+  x86_64-linux-gnu, aarch64-linux-gnu, x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, and the C
+  mode's defines have offsetof on every platform (a body that no #if reads). Test: cppinput case
+  `c_offsetof_and_libpng_attribute_tests.c`, which the previous converter does not convert (those errors).
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

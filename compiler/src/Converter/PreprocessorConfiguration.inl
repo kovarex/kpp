@@ -402,6 +402,9 @@
              {"DBL_MAX_10_EXP", "308"}, {"LDBL_MAX_10_EXP", "4932"},
              {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
              {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
+             // stddef.h's offsetof, for `#ifdef offsetof` (libpng's pngpriv.h, its alignment by offsetof after pngconf.h's
+             // `#include <stddef.h>`); its body is no #if value
+             {"offsetof", ""},
              // the C runtime's that a library's fallback tests (trio.c's `#if !defined(MB_LEN_MAX)` after its
              // `#include <limits.h>`, which decides its multibyte format scan, and `!defined(DECIMAL_DIG)` after
              // float.h's): glibc's limits.h and float.h (DECIMAL_DIG is clang's __DECIMAL_DIG__, x87's 21)
@@ -467,6 +470,8 @@
            // defined(fpclassify)` takes C99's fpclassify and signbit); their bodies are no #if values
            {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
            {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
+           // and stddef.h's offsetof, as on Linux
+           {"offsetof", ""},
            {"_MSC_EXTENSIONS", "1"}, {"_MSC_FULL_VER", "195136260"}, {"_MT", "1"}, {"_INTEGRAL_MAX_BITS", "64"}, {"__STDC_NO_THREADS__", "1"},
            // the C runtime's that a library's fallback tests (zlib's and trio's `#ifndef NULL`, trio.c's
            // `#if !defined(MB_LEN_MAX)` and `!defined(DECIMAL_DIG)`): vcruntime.h's C NULL, MSVC's limits.h,
@@ -553,13 +558,17 @@
   // (SDL3's headers ask about the overflow builtins, the traps, the atomic fences, GNU C's fallthrough
   // attribute and the analyzer's noreturn: each 1 for x86_64-linux-gnu, aarch64-linux-gnu,
   // x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, clang 19's `-E` of the #if. Its
-  // `__has_builtin(_m_prefetch)` is 0 on each.)
+  // `__has_builtin(_m_prefetch)` is 0 on each. libpng's pngconf.h asks about the warn_unused_result, noreturn, malloc
+  // and deprecated attributes and the unavailable attribute's message: each 1 on the four too.)
   const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
                                                "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)",
                                                "__has_builtin(__builtin_mul_overflow)", "__has_builtin(__builtin_add_overflow)",
                                                "__has_builtin(__builtin_debugtrap)", "__has_builtin(__builtin_trap)",
                                                "__has_builtin(__atomic_signal_fence)", "__has_builtin(__atomic_thread_fence)",
-                                               "__has_attribute(__fallthrough__)", "__has_feature(attribute_analyzer_noreturn)"};
+                                               "__has_attribute(__fallthrough__)", "__has_feature(attribute_analyzer_noreturn)",
+                                               "__has_attribute(__warn_unused_result__)", "__has_attribute(__noreturn__)",
+                                               "__has_attribute(__malloc__)", "__has_attribute(__deprecated__)",
+                                               "__has_extension(attribute_unavailable_with_message)"};
 
   // Macros by name: an object-like one's body (empty for `#define NAME`), a function-like one's
   // functionMacroEntry (the configurations' own function-like names, `__has_attribute` and the math
