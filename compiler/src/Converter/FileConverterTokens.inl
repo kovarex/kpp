@@ -3991,6 +3991,21 @@
             i += 4;
             continue;
           }
+          if (name == "regex_constants" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon))
+          {
+            // std::regex_constants' types, in the library's names (Regex.kpp, docs/stdlib/regex.md); its constants keep
+            // theirs, in std::regexConstants (stdNames).
+            static const std::map<std::string_view, std::string_view> regexTypes = {
+              {"syntax_option_type", "SyntaxOptionType"}, {"match_flag_type", "MatchFlagType"}, {"error_type", "ErrorType"}};
+            auto r = regexTypes.find(spelling(i + 4));
+            if (r != regexTypes.end())
+            {
+              replace(t.offset, endOffset(i + 4) - t.offset, "std::regexConstants::" + std::string(r->second));
+              counts.add("std::regex_constants types renamed");
+              i += 4;
+              continue;
+            }
+          }
           if (name == "chrono" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
           {
             auto c = chronoNames().find(spelling(i + 4));
