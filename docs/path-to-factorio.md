@@ -3353,6 +3353,16 @@ rules come as the libraries need them; ogg needed three:
   eightBytesOnEveryTarget); glibc's register_t, an int of the word's mode, stays out. Test: spec
   `interop/c_typedef_with_mode_of_its_own_size_is_imported`, which the previous compiler does not compile
   ("'spec_unwind_sword' is not declared").
+- A C conditional of a null pointer constant and a pointer (2026-12-02, libbacktrace): dwarf.c's dwarf_lookup_pc
+  assigns `ddata->addrs_count == 0 || pc + 1 == 0 ? NULL : bsearch (...)` to its `struct unit_addrs *entry`. The
+  conditional has the pointer's type, void* (C11 6.5.15), which C assigns to an object pointer without a cast, but
+  the C walk typed a conditional as its second operand, NULL, which the game's Linux build defines as 0L, so the
+  conversion wrote no cast, which kpp refuses. A conditional whose second operand is a null pointer constant (an
+  integer 0, NULL, or a macro whose body is an integer 0 or C's cast of 0 to void*, in parentheses or not:
+  cNullPointerConstant) has its third operand's type where that is a pointer (cTypeOf), and the assignment or the
+  initialization gets the cast any other void* gets. Test: cppinput case `c_null_or_pointer_conditional_assigned.c`,
+  whose conversion by the previous converter kpp refuses ("a pointer (void*) does not convert to range* without a
+  cast"). The other libraries' conversions are unchanged by it.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

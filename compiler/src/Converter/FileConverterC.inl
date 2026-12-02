@@ -676,11 +676,50 @@
         }
         case NodeKind::ConditionalExpr:
         {
+          // (a null pointer constant beside a pointer has the pointer's type, C11 6.5.15: libbacktrace's dwarf_lookup_pc
+          // assigns `cond ? NULL : bsearch (...)`, a void*, to its `struct unit_addrs *entry`, NULL the game's 0L)
           auto* c = static_cast<ConditionalExpr*>(e);
+          if (c->then && cNullPointerConstant(c->then))
+          {
+            Type* other = cTypeOf(c->else_);
+            Type* bare = cWithoutQualifiers(cUnaliased(other));
+            if (bare && bare->kind == NodeKind::PointerType)
+              return other;
+          }
           return cTypeOf(c->then ? c->then : c->cond);
         }
         default: return nullptr;
       }
+    }
+    // Whether a C expression is a null pointer constant (C11 6.3.2.3): an integer 0, in parentheses or not, NULL (C11
+    // 7.19: one by definition; the game's C libraries' build defines it as 0L), or a macro's name whose body is an
+    // integer 0 or C's cast of 0 to void*.
+    bool cNullPointerConstant(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || e->token >= toks.size())
+        return false;
+      if (e->kind == NodeKind::LiteralExpr)
+        return static_cast<LiteralExpr*>(e)->literalKind == TokenKind::Number && isZeroLiteral(spelling(e->token));
+      if (e->kind != NodeKind::NameExpr)
+        return false;
+      auto* name = static_cast<NameExpr*>(e);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX)
+        return false;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      if (spelled == "NULL")
+        return true;
+      if (!preprocessed)
+        return false;
+      auto macro = preprocessed->defined.find(spelled);
+      if (macro == preprocessed->defined.end())
+        return false;
+      std::string body; // (0, 0L, (0): zeros and a suffix, in parentheses or not)
+      for (char c : macro->second)
+        if (c != ' ' && c != '\t' && c != '(' && c != ')')
+          body += c;
+      return isZeroLiteral(body) || cNullPointerCast(macro->second);
     }
     // The type of a call of a function-like macro whose body is a member of one of its arguments, through `->` and `.`
     // (libpng's `#define png_control_jmp_buf(pc) ((pc)->error_buf)`, its C build's): C types the use by its expansion,
