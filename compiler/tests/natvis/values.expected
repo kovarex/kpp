@@ -48,3 +48,5 @@ Station
 Team
 Tree
 Usage
+std::regexConstants::MatchFlagType
+std::regexConstants::SyntaxOptionType
