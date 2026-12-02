@@ -775,9 +775,11 @@ namespace
     // aligned without N GCC's largest (biggestAlignment): pendingAlignment and pendingGnuAlignment. packed sets
     // pendingGnuPacked, mode (a type of another size) pendingGnuMode; what they are written on decides what they align,
     // pack or resize (pendingGnuPacked's comment, pushDecl). noreturn is [[noreturn]] (glibc's `exit (int) __attribute__
-    // ((__noreturn__))`), and vector_size makes pushDecl leave a C typedef out (kpp's is an error). target("...") is the
-    // instruction sets a function's code may use, in pendingGnuTarget (FunctionDecl::target; until 2026-12-01 skipped,
-    // so that LLVM selected none of SDL3's SSSE3 and AVX2 instructions). The others say nothing a declaration's type or
+    // ((__noreturn__))`), noinline [[noinline]] (libbacktrace's backtrace_full, which skips its own frame; until
+    // 2026-12-02 skipped, so that a release build could inline it), and vector_size makes pushDecl leave a C typedef
+    // out (kpp's is an error). target("...") is the instruction sets a function's code may use, in pendingGnuTarget
+    // (FunctionDecl::target; until 2026-12-01 skipped, so that LLVM selected none of SDL3's SSSE3 and AVX2
+    // instructions). The others say nothing a declaration's type or
     // layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
     // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
     // curl's smb.h ones and the game's zstd's unalign16 had C's padding, and mode was skipped.)
@@ -848,6 +850,8 @@ namespace
         }
         else if (name == "noreturn")
           pendingAttributes |= ATTR_NoReturn;
+        else if (name == "noinline")
+          pendingAttributes |= ATTR_NoInline;
         else if (name == "vector_size" && isC())
           sawVectorSize = true;
         else if (name == "vector_size" && isKpp())

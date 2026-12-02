@@ -1,0 +1,27 @@
+// spec: GCC's noinline attribute on a function (`int __attribute__((noinline)) f()`, a converted C library's spelling) is kpp's [[noinline]]: the function stays a frame of its own in a release build, as libbacktrace's backtrace_full, backtrace_simple and backtrace_print need, which skip their own frame before those their caller asks to skip (`2`: depth's frames, which _Unwind_Backtrace counts, called through `through` and called directly, doubled)
+// found converting libbacktrace (2026-12-02): the attribute was skipped, so that a release build inlined the harness's function that calls backtrace_full into its caller, and backtrace_full with skip 1 skipped a frame more than the C build's (`0` here)
+// target: linux (unwind.h's _Unwind_Backtrace)
+// kpp: --release
+extern "C" import "unwind.h";
+
+private _Unwind_Reason_Code countFrame(_Unwind_Context* context, void* data)
+{
+  (void)context;
+  ++*(i32*)data;
+  return _URC_NO_REASON;
+}
+
+i32 __attribute__((noinline)) depth()
+{
+  i32 frames = 0;
+  _Unwind_Backtrace(countFrame, &frames);
+  return frames;
+}
+
+i32 __attribute__((noinline)) through() { return depth() * 2; }
+
+int main()
+{
+  std::println(through() - depth() * 2);
+  return 0;
+}

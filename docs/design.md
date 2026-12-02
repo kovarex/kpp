@@ -578,7 +578,10 @@ replacements, in the order of how much code they remove:
    lives to the end of the scope. Done 2026-10-24.
 8. Attributes for the real compiler modifiers: `[[noinline]]`, `[[forceinline]]`,
    `[[vectorcall]]`, `[[optimize]]`, `[[no_sanitize]]`. Done 2026-10-24 for `noinline` and
-   `forceinline`; the others are accepted and ignored for now. C++'s `[[nodiscard]]` and
+   `forceinline`; the others are accepted and ignored for now. GCC's `__attribute__((noinline))`,
+   which a converted C library keeps, is `[[noinline]]` (2026-12-02: it was skipped, so that kpp's
+   release build inlined the function of libbacktrace's harness that calls backtrace_full, and its
+   traces lost a frame; spec interop/c_gnu_noinline_is_a_frame_of_its_own). C++'s `[[nodiscard]]` and
    `[[deprecated("why")]]` warn as C++ compilers do (2026-11-06, thread E's battery): an expression
    statement that discards a call's result where the function, or the class or enumeration it
    returns, is `[[nodiscard]]` (a cast to void says it is meant), and a call of a `[[deprecated]]`

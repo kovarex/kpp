@@ -3363,6 +3363,15 @@ rules come as the libraries need them; ogg needed three:
   initialization gets the cast any other void* gets. Test: cppinput case `c_null_or_pointer_conditional_assigned.c`,
   whose conversion by the previous converter kpp refuses ("a pointer (void*) does not convert to range* without a
   cast"). The other libraries' conversions are unchanged by it.
+- GCC's noinline attribute (2026-12-02, a silent wrong answer found by libbacktrace's harness): backtrace_full,
+  backtrace_simple and backtrace_print are `__attribute__((noinline))`, as each skips its own frame (skip + 1) before
+  the frames its caller asks to skip, and so is the harness's function that calls them. The parse skipped the
+  attribute, so kpp's release build inlined that function into its caller, and each trace with a skip of 1 to 3 had a
+  frame fewer than the C build's; and backtrace_full inlined into its caller (the game's walkStackAndPrintToStream)
+  would skip that caller's frame in place of its own. It is kpp's [[noinline]] now (ATTR_NoInline). Of the other
+  conversions only SDL3's SDL_stretch.c writes it (get_scaler_datas, on Linux). Test: spec
+  `interop/c_gnu_noinline_is_a_frame_of_its_own` (Linux, release: _Unwind_Backtrace counts the frames), which prints 0
+  with the previous compiler, where C's is 2.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
