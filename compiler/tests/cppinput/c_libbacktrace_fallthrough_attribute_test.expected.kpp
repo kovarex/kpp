@@ -1,0 +1,25 @@
+/* clang's answer to libbacktrace's internal.h test of the fallthrough attribute by its plain name, which the C mode did
+   not have: an error ("an #if tests __has_attribute(fallthrough), which nothing the conversion reads defines and the
+   library's undefined.txt does not list"). libbacktrace's decompressors end the cases of their switches that run on
+   into the next with ATTRIBUTE_FALLTHROUGH. */
+// macro written out at its uses: ATTRIBUTE_FALLTHROUGH
+
+private int sum(int n)
+{
+  int total = 0;
+  switch (n)
+  {
+    case 3:
+      total += 3;
+      fallthrough;
+    case 2:
+      total += 2;
+      fallthrough;
+    case 1:
+      total += 1;
+    default:
+  }
+  return total;
+}
+
+int main(void) { return sum(3) == 6 && sum(2) == 3 && sum(1) == 1 && sum(0) == 0 ? 0 : 1; }

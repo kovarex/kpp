@@ -3320,6 +3320,15 @@ rules come as the libraries need them; ogg needed three:
   declares nothing"). The other libraries' conversions are unchanged, curl's, sdl-mixer's and SDL3's too, apart from
   the marks of such macros' uses in the platforms' conversions (vorbis's MULT_NORM in mdct.c, one file of opus's, of
   curl's and of sdl-mixer's, 8 of SDL3's), which the merges write as before.
+- clang's answer to the fallthrough attribute by its plain name (2026-12-02, libbacktrace's first conversion error):
+  internal.h defines ATTRIBUTE_FALLTHROUGH, which the decompressors of elf.c write where a case runs on into the next,
+  as `__attribute__ ((fallthrough))` where `__has_attribute (fallthrough)`. The C mode had clang's answer for the
+  attribute's name with its underscores (`__fallthrough__`) alone, and the #if was an error ("an #if tests
+  __has_attribute(fallthrough), which nothing the conversion reads defines and the library's undefined.txt does not
+  list"). It is 1, clang 19's answer on each of the four targets, as the other spelling is, and the cases end with
+  kpp's `fallthrough;`. Test: cppinput case `c_libbacktrace_fallthrough_attribute_test.c`, which the previous converter
+  does not convert (that error). The other libraries' conversions are unchanged, curl's, sdl-mixer's, SDL3's and
+  png's too.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

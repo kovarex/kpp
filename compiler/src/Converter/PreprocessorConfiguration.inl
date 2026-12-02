@@ -579,13 +579,15 @@
   // attribute and the analyzer's noreturn: each 1 for x86_64-linux-gnu, aarch64-linux-gnu,
   // x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, clang 19's `-E` of the #if. Its
   // `__has_builtin(_m_prefetch)` is 0 on each. libpng's pngconf.h asks about the warn_unused_result, noreturn, malloc
-  // and deprecated attributes and the unavailable attribute's message: each 1 on the four too.)
+  // and deprecated attributes and the unavailable attribute's message, libbacktrace's internal.h about the fallthrough
+  // attribute by its plain name: each 1 on the four too.)
   const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
                                                "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)",
                                                "__has_builtin(__builtin_mul_overflow)", "__has_builtin(__builtin_add_overflow)",
                                                "__has_builtin(__builtin_debugtrap)", "__has_builtin(__builtin_trap)",
                                                "__has_builtin(__atomic_signal_fence)", "__has_builtin(__atomic_thread_fence)",
-                                               "__has_attribute(__fallthrough__)", "__has_feature(attribute_analyzer_noreturn)",
+                                               "__has_attribute(__fallthrough__)", "__has_attribute(fallthrough)",
+                                               "__has_feature(attribute_analyzer_noreturn)",
                                                "__has_attribute(__warn_unused_result__)", "__has_attribute(__noreturn__)",
                                                "__has_attribute(__malloc__)", "__has_attribute(__deprecated__)",
                                                "__has_extension(attribute_unavailable_with_message)"};
