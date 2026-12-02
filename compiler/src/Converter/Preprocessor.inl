@@ -240,6 +240,16 @@
     };
     std::map<std::string, Differing> differing;
     std::vector<Blank> blanked;
+    // C: a use of a macro whose expansion declares (blankForParse's CMacros::declaration), which the conversion writes as
+    // one replacement of [begin, end) once the edits inside the arguments it keeps are known: pieces[k] before the kth
+    // argument's text [args[k].first, args[k].second) and pieces.back() after the last (local macros are written so too).
+    struct DeclarationUse
+    {
+      uint32_t begin, end;
+      std::vector<std::string> pieces;
+      std::vector<std::pair<uint32_t, uint32_t>> args;
+    };
+    std::vector<DeclarationUse> declarationUses;
   };
 
   // A macro's entry (a MacroTable's) with only the spaces that keep two tokens apart, one each: entries of

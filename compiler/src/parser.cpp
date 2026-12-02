@@ -3356,10 +3356,18 @@ namespace
       // C headers parenthesise function names to suppress macro expansion:
       //   int (lua_gettop) (lua_State *L);
       // Strip the wrapping parens so the name is parsed normally.
-      // (and `int (x) = 3;`, and a typedef's function type: `typedef void (WriteFunc)(Writer& w);`, Unreal's MemoryLayout.h)
-      if ((isC() || at(P::Assign, 3) || (typedefDeclarators && at(P::LParen, 3))) && at(P::LParen) && atIdent(1) && at(P::RParen, 2))
+      // (and `int (x) = 3;`, and a typedef's function type: `typedef void (WriteFunc)(Writer& w);`, Unreal's
+      // MemoryLayout.h; and C the converter reads, whose `T (name)(...)` declares a function as a header's does, never a
+      // variable C++ would initialize, also with a macro in capitals before the name, which is nothing there as it is
+      // outside parentheses below: libpng's `png_uint_32 (PNGAPI png_get_uint_32)(png_const_bytep buf)` beside its
+      // `png_uint_32 PNGAPI png_get_uint_31(...)`)
+      int macro = out.cSource && at(P::LParen) && atMacroName(1) && atIdent(2) ? 1 : 0;
+      if ((isC() || at(P::Assign, 3) || (typedefDeclarators && at(P::LParen, 3)) || (out.cSource && at(P::LParen, 3 + macro))) &&
+          at(P::LParen) && atIdent(1 + macro) && at(P::RParen, 2 + macro))
       {
         advance();           // skip '('
+        if (macro)
+          advance();
         parseQualifiedName(d.name, true); // consume the function name
         advance();           // skip ')'
         skipAttributes();

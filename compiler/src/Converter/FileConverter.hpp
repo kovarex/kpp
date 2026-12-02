@@ -399,11 +399,12 @@
     {
       return declaredCloser(name, offset) || (scopeNames && directiveFinding(name, offset));
     }
-    // The function definitions of the file: where each starts and ends, and its qualified name.
+    // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name.
     struct FunctionRange
     {
       uint32_t begin, end;
       std::string name;
+      uint32_t body = 0;
     };
     void collectLocals(Span<Decl*> decls, const std::string& prefix = "")
     {
@@ -423,7 +424,8 @@
         {
           auto* f = static_cast<FunctionDecl*>(d);
           uint32_t end = endOffset(d->endToken - 1);
-          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols)});
+          uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
+          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
           for (Decl* p : f->params)
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
               localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
@@ -973,6 +975,12 @@
       const FunctionRange* best = functionRangeAt(offset);
       return best ? &best->name : nullptr;
     }
+    // Whether offset is in a function's body (not in its declarator, before the body).
+    bool inFunctionBody(uint32_t offset) const
+    {
+      const FunctionRange* around = functionRangeAt(offset);
+      return around && offset >= around->body;
+    }
     const FunctionRange* functionRangeAt(uint32_t offset) const
     {
       const FunctionRange* best = nullptr;
@@ -1193,6 +1201,8 @@
               std::string expansion = rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings));
               if (in.c)
                 expansion = cRenameTagsIn(expansion);
+              if (in.c && level == 0 && !inFunctionBody(use.begin))
+                expansion = cUnwrapDeclaratorNamesIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
@@ -1255,6 +1265,22 @@
             }
           std::stable_sort(edits.begin(), edits.end(), byOffset);
         }
+      }
+      // C: the uses of macros whose expansion declares (Preprocessed::declarationUses), now that the edits inside the
+      // arguments they keep are known (a local macro's use there too): each becomes one replacement, which cancels the
+      // edits inside it, and keeps what is inserted at an argument's end (`GUARD_OF(struct guard, inner)`'s tag renamed,
+      // cRenameTags) or at the use's start, which a separator's replacement starting there would cancel.
+      if (preprocessed && !preprocessed->declarationUses.empty())
+      {
+        for (const Preprocessed::DeclarationUse& use : preprocessed->declarationUses)
+        {
+          std::string written = applyEdits(edits, use.begin, use.begin, true);
+          for (size_t k = 0; k < use.args.size(); ++k)
+            written += use.pieces[k] + applyEdits(edits, use.args[k].first, use.args[k].second, true);
+          edits.push_back({use.begin, use.end - use.begin, written + use.pieces.back()});
+          counts.add("C declarations through a macro written as its expansion");
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
       // Argument macros, now that their arguments' rewrites (this->, renames) are known: each use
       // becomes one replacement, which cancels the edits inside it.

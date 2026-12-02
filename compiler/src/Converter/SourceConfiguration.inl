@@ -495,6 +495,128 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
     }
     return std::string::npos;
   };
+  // C: a use of a macro whose expansion declares (CMacros::declaration), written as the preprocessor writes it, for the
+  // parse and the conversion: libpng's `PNG_FUNCTION(void, PNGAPI png_error, (args), PNG_NORETURN)` is `void PNGAPI
+  // png_error (args)`, `PNG_INTERNAL_FUNCTION(png_voidp, png_malloc_base, (args), PNG_ALLOCATED)` `extern png_voidp
+  // png_malloc_base (args)` and `PNG_CALLBACK(void, *png_error_ptr, (args))` `void (*png_error_ptr) (args)`: the
+  // arguments it keeps stay where they are, the separators between them become the expansion's parentheses, and the
+  // name the storage words (which fit where they stand). Not where an argument the expansion puts before the others is
+  // more than attributes (CMacros::attributeOnly), whose loss is all the parse's reading takes, or the words do not fit.
+  // The conversion writes the use once the edits inside its arguments are known (Preprocessed::declarationUses), so that
+  // what it inserts at an argument's end (a tag renamed, cRenameTags) is the argument's, not cancelled by the separator.
+  auto declarationSeen = [&](size_t i, size_t open, const CMacros::Declaration& d)
+  {
+    size_t close = closing(open);
+    if (close == std::string::npos)
+      return false;
+    std::vector<std::pair<size_t, size_t>> args;
+    size_t from = open + 1;
+    int depth = 0;
+    for (size_t k = open + 1; k <= close; ++k)
+    {
+      char ch = t[k];
+      if (ch == '"' || ch == '\'')
+      {
+        for (++k; k < close && t[k] != ch; ++k)
+          k += t[k] == '\\';
+        continue;
+      }
+      if (ch == '/' && k + 1 < close && t[k + 1] == '*')
+      {
+        size_t e = t.find("*/", k + 2);
+        k = e == std::string::npos ? close : e + 1;
+        continue;
+      }
+      if (ch == '(')
+        ++depth;
+      else if (ch == ')' && depth > 0)
+        --depth;
+      else if ((ch == ',' && depth == 0) || k == close)
+      {
+        args.push_back({from, k});
+        from = k + 1;
+      }
+    }
+    for (size_t a : d.attributes)
+    {
+      if (a >= args.size())
+        return false;
+      // (its words, outside comments: attribute macros, or `__attribute__((...))` and `__declspec(...)` themselves)
+      for (size_t k = args[a].first; k < args[a].second;)
+      {
+        if (t.compare(k, 2, "/*") == 0)
+        {
+          size_t e = t.find("*/", k + 2);
+          k = e == std::string::npos || e + 2 > args[a].second ? args[a].second : e + 2;
+          continue;
+        }
+        if (!isIdentChar(t[k]))
+        {
+          if (!isspace((unsigned char)t[k]))
+            return false;
+          ++k;
+          continue;
+        }
+        size_t e = k;
+        while (e < args[a].second && isIdentChar(t[e]))
+          ++e;
+        std::string word = t.substr(k, e - k);
+        if ((word == "__attribute__" || word == "__declspec") && t.find_first_not_of(" \t", e) < args[a].second &&
+            t[t.find_first_not_of(" \t", e)] == '(')
+        {
+          size_t c = closing(t.find_first_not_of(" \t", e));
+          if (c == std::string::npos || c >= args[a].second || !attributesOnly(t.substr(k, c + 1 - k)))
+            return false; // (one that lays something out is kept, not dropped with the rest: CMacros::attributeOnly)
+          k = c + 1;
+          continue;
+        }
+        if (!cMacros->attributeOnly.count(word))
+          return false;
+        k = e;
+      }
+    }
+    for (const auto& [a, parenthesized] : d.kept)
+      if (a >= args.size())
+        return false;
+    // the separators: before the first argument kept (with the storage words), between two, after the last; in the
+    // parse's text a parenthesis that closes at a separator's start and one that opens at its end
+    std::vector<std::pair<size_t, size_t>> gaps;
+    std::vector<std::string> written, parse;
+    for (size_t k = 0; k <= d.kept.size(); ++k)
+    {
+      size_t gapFrom = k == 0 ? i : args[d.kept[k - 1].first].second;
+      size_t gapTo = k == d.kept.size() ? close + 1 : args[d.kept[k].first].first;
+      // (and the spaces around a separator, the arguments' own)
+      while (k > 0 && gapFrom > args[d.kept[k - 1].first].first && (t[gapFrom - 1] == ' ' || t[gapFrom - 1] == '\t'))
+        --gapFrom;
+      while (k < d.kept.size() && gapTo < args[d.kept[k].first].second && (t[gapTo] == ' ' || t[gapTo] == '\t'))
+        ++gapTo;
+      bool closes = k > 0 && d.kept[k - 1].second, opens = k < d.kept.size() && d.kept[k].second;
+      std::string words = k == 0 ? d.storage : "";
+      if (gapTo < gapFrom || words.size() + closes + opens > gapTo - gapFrom || (k > 0 && k < d.kept.size() && gapTo == gapFrom))
+        return false;
+      std::string text(gapTo - gapFrom, ' ');
+      text.replace(closes ? 1 : 0, words.size(), words);
+      if (closes)
+        text[0] = ')';
+      if (opens)
+        text.back() = '(';
+      gaps.push_back({gapFrom, gapTo});
+      written.push_back((closes ? ")" : "") + words + (k > 0 && k < d.kept.size() ? " " : "") + (opens ? "(" : ""));
+      parse.push_back(text);
+    }
+    Preprocessed::DeclarationUse use{uint32_t(i), uint32_t(close + 1), written, {}};
+    for (size_t k = 0; k < gaps.size(); ++k)
+    {
+      for (size_t c = 0; c < parse[k].size(); ++c)
+        if (t[gaps[k].first + c] != '\n' && t[gaps[k].first + c] != '\r')
+          t[gaps[k].first + c] = parse[k][c];
+      if (k + 1 < gaps.size())
+        use.args.push_back({uint32_t(gaps[k].second), uint32_t(gaps[k + 1].first)});
+    }
+    p.declarationUses.push_back(std::move(use));
+    return true;
+  };
   // Whether the token before offset at, on its line, is an integer literal, and whether the one after offset end is one
   // that ends an expression (`,` `)` `]` `}` `;` `:`): a signed number's macro there is a subtraction or an addition
   // (CMacros::signedNumber), as nothing else could be; elsewhere it stays the constant it is.
@@ -742,6 +864,59 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
           blank(args[keep->second].second, close + 1, "");
           end = close + 1;
         }
+      }
+    }
+    else if (auto declaration = cMacros ? cMacros->declaration.find(name) : decltype(cMacros->declaration.end()){};
+             cMacros && declaration != cMacros->declaration.end() && call && declarationSeen(i, open, declaration->second))
+      end = open + 1;
+    else if (auto kept = cMacros ? cMacros->keepParenthesizedArgument.find(name)
+                                 : decltype(cMacros->keepParenthesizedArgument.end()){};
+             cMacros && kept != cMacros->keepParenthesizedArgument.end() && call)
+    {
+      // C: `png_voidcast(png_structrp, png_malloc_warn(...))` is `(png_malloc_warn(...))` and `png_aligncast(png_uint_32p,
+      // dp)` `(void*)(dp)`, for the parse and the conversion, which types the value and writes the cast C's assignment
+      // makes of a void* (cConvertPointer): the argument in the use's parentheses, the body's cast where the name was (no
+      // postfix operator of C applies to the void* a cast gives, which the body's parentheses around it would group)
+      size_t close = closing(open);
+      const auto& [index, cast] = kept->second;
+      std::vector<std::pair<size_t, size_t>> args;
+      if (close != std::string::npos && cast.size() <= open - i)
+      {
+        size_t from = open + 1;
+        int depth = 0;
+        for (size_t k = open + 1; k <= close; ++k)
+        {
+          char ch = t[k];
+          if (ch == '"' || ch == '\'')
+          {
+            for (++k; k < close && t[k] != ch; ++k)
+              k += t[k] == '\\';
+            continue;
+          }
+          if (ch == '(')
+            ++depth;
+          else if (ch == ')' && depth > 0)
+            --depth;
+          else if ((ch == ',' && depth == 0) || k == close)
+          {
+            args.push_back({from, k});
+            from = k + 1;
+          }
+        }
+      }
+      if (index < args.size())
+      {
+        // (the argument without the blanks around it, as the preprocessor writes it: vorbis's `MULT_NORM( r0 * cPI1_8 )`)
+        size_t first = args[index].first, last = args[index].second;
+        while (first < last && (t[first] == ' ' || t[first] == '\t'))
+          ++first;
+        while (last > first && (t[last - 1] == ' ' || t[last - 1] == '\t'))
+          --last;
+        blank(i, open, cast);
+        t.replace(i, cast.size(), cast);
+        blank(open + 1, first, "");
+        blank(last, close, "");
+        end = open + 1;
       }
     }
     else if (cMacros && cMacros->dropFirst.count(name) && call)

@@ -3857,6 +3857,80 @@
           counts.add("C tags another name of the library has too written with their keyword");
         }
     }
+    // A parenthesized declarator name in a function-like macro's expansion outside function bodies (libpng's
+    // `PNG_FUNCTION(void, (PNGCBAPI png_safe_error), (...), PNG_NORETURN)` and its PNG_INTERNAL_CALLBACK declarations,
+    // `void (png_safe_error) (...)` once the calling convention is written out as nothing): the name alone, as
+    // convertTokens writes one outside a macro. After a name, a type's word or `*`, as there, and before a parameter list.
+    std::string cUnwrapDeclaratorNamesIn(const std::string& expansion)
+    {
+      static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "signed",
+                                                           "unsigned", "const", "volatile", "_Bool"};
+      std::string out;
+      bool declaratorBefore = false; // (the last token was a name, a type's word or `*`)
+      auto skipSpace = [&](size_t k)
+      {
+        while (k < expansion.size() && isspace((unsigned char)expansion[k]))
+          ++k;
+        return k;
+      };
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          declaratorBefore = false;
+          continue;
+        }
+        if (ch == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          size_t end = expansion[i + 1] == '*' ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          end = end == std::string::npos ? expansion.size() : end + (expansion[i + 1] == '*' ? 2 : 0);
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        if (isalpha((unsigned char)ch) || ch == '_')
+        {
+          size_t end = i;
+          while (end < expansion.size() && isIdentChar(expansion[end]))
+            ++end;
+          std::string_view word(expansion.data() + i, end - i);
+          declaratorBefore = typeWords.count(word) || lookupKeyword(word) == UINT32_MAX;
+          out.append(word);
+          i = end;
+          continue;
+        }
+        if (ch == '(' && declaratorBefore)
+        {
+          size_t name = skipSpace(i + 1), nameEnd = name;
+          while (nameEnd < expansion.size() && isIdentChar(expansion[nameEnd]))
+            ++nameEnd;
+          size_t close = skipSpace(nameEnd);
+          if (nameEnd > name && !isdigit((unsigned char)expansion[name]) && close < expansion.size() && expansion[close] == ')')
+            if (size_t open = skipSpace(close + 1); open < expansion.size() && expansion[open] == '(')
+            {
+              if (!out.empty() && isIdentChar(out.back()))
+                out += ' ';
+              out.append(expansion, name, nameEnd - name);
+              counts.add("parenthesized declarator names unwrapped");
+              i = close + 1;
+              declaratorBefore = false;
+              continue;
+            }
+        }
+        if (!isspace((unsigned char)ch))
+          declaratorBefore = ch == '*';
+        out += ch;
+        ++i;
+      }
+      return out;
+    }
     // The same in a macro's body written out at a use (curl's sigpipe.h: `#define SIGPIPE_VARIABLE(x) struct
     // sigpipe_ignore x`, beside its function sigpipe_ignore), whose words are the #define's, not the use's tokens that
     // cRenameTags goes through. An argument's tag, renamed there already, has a name no tag has.

@@ -303,6 +303,7 @@ void runParse(Build& build)
         if (root.scoped)
           parsed[i]->libraryScope = symbols.intern(root.name);
       }
+      parsed[i]->cSource = options.cSources && isCSource(files[i].path);
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
     });
     double t = seconds(Clock::now() - start);

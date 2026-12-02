@@ -75,6 +75,218 @@ namespace
     return out;
   }
 
+  // CMacros::declaration and attributeOnly, from the macros' expansions as the preprocessor writes them out: a use's
+  // words, its macros (those of one definition) replaced by their bodies, a function-like one's parameters by its
+  // arguments, written out first, and the result read again without the macros it was written out of. A body with `#`
+  // or `##` is none of them.
+  void cDeclarationMacros(const std::map<std::string, std::set<std::string>>& bodies, CMacros& out)
+  {
+    auto words = [](const std::string& text)
+    {
+      std::vector<std::string> w;
+      for (size_t k = 0; k < text.size();)
+        if (isspace((unsigned char)text[k]))
+          ++k;
+        else if (isIdentChar(text[k]))
+        {
+          size_t e = k;
+          while (e < text.size() && isIdentChar(text[e]))
+            ++e;
+          w.push_back(text.substr(k, e - k));
+          k = e;
+        }
+        else if (text[k] == '"' || text[k] == '\'')
+        {
+          size_t e = k + 1;
+          while (e < text.size() && text[e] != text[k])
+            e += text[e] == '\\' ? 2 : 1;
+          e = std::min(e + 1, text.size());
+          w.push_back(text.substr(k, e - k));
+          k = e;
+        }
+        else
+          w.push_back(std::string(1, text[k++]));
+      return w;
+    };
+    size_t budget = 0; // (words written, all expansions together: a bound on a macro that writes itself out at length)
+    std::function<std::optional<std::vector<std::string>>(const std::vector<std::string>&, const std::set<std::string>&)> expand =
+      [&](const std::vector<std::string>& in, const std::set<std::string>& painted) -> std::optional<std::vector<std::string>>
+    {
+      std::vector<std::string> result;
+      for (size_t k = 0; k < in.size(); ++k)
+      {
+        auto macro = bodies.find(in[k]);
+        if (macro == bodies.end() || macro->second.size() != 1 || painted.count(in[k]))
+        {
+          result.push_back(in[k]);
+          continue;
+        }
+        const std::string& d = *macro->second.begin();
+        std::set<std::string> inner = painted;
+        inner.insert(in[k]);
+        if (d[0] == ' ')
+        {
+          std::vector<std::string> body = words(d.substr(1));
+          if (std::count(body.begin(), body.end(), "#"))
+            return std::nullopt;
+          std::optional<std::vector<std::string>> e = expand(body, inner);
+          if (!e)
+            return std::nullopt;
+          result.insert(result.end(), e->begin(), e->end());
+          continue;
+        }
+        if (k + 1 >= in.size() || in[k + 1] != "(")
+        {
+          result.push_back(in[k]);
+          continue;
+        }
+        std::vector<std::vector<std::string>> args(1);
+        size_t j = k + 2;
+        for (int depth = 0; j < in.size(); ++j)
+        {
+          if (in[j] == ")" && depth == 0)
+            break;
+          depth += in[j] == "(" ? 1 : in[j] == ")" ? -1 : 0;
+          if (in[j] == "," && depth == 0)
+            args.emplace_back();
+          else
+            args.back().push_back(in[j]);
+        }
+        size_t close = d.find(") ");
+        std::vector<std::string> params;
+        for (const std::string& w : words(d.substr(1, close - 1)))
+          if (w != ",")
+            params.push_back(w);
+        std::vector<std::string> body = words(d.substr(close + 2));
+        if (j >= in.size() || std::count(body.begin(), body.end(), "#") ||
+            (args.size() != params.size() && !(params.empty() && args.size() == 1 && args[0].empty())))
+          return std::nullopt;
+        std::vector<std::string> substituted;
+        for (const std::string& w : body)
+          if (auto p = std::find(params.begin(), params.end(), w); p != params.end())
+          {
+            std::optional<std::vector<std::string>> arg = expand(args[size_t(p - params.begin())], painted);
+            if (!arg)
+              return std::nullopt;
+            substituted.insert(substituted.end(), arg->begin(), arg->end());
+          }
+          else
+            substituted.push_back(w);
+        budget += substituted.size();
+        if (budget > 1000000)
+          return std::nullopt;
+        std::optional<std::vector<std::string>> e = expand(substituted, inner);
+        if (!e)
+          return std::nullopt;
+        result.insert(result.end(), e->begin(), e->end());
+        k = j;
+      }
+      return result;
+    };
+    // (the words from k that GCC's or MSVC's attribute takes, `__attribute__((...))` or `__declspec(...)`, or 0; 0 too for
+    // one that lays something out, packed, aligned, ..., which the conversion keeps, attributesOnly)
+    auto attribute = [](const std::vector<std::string>& w, size_t k) -> size_t
+    {
+      if ((w[k] != "__attribute__" && w[k] != "__declspec") || k + 1 >= w.size() || w[k + 1] != "(")
+        return 0;
+      for (size_t j = k + 1, depth = 0; j < w.size(); ++j)
+        if (w[j] == "(")
+          ++depth;
+        else if (w[j] == ")" && --depth == 0)
+        {
+          std::string text;
+          for (size_t a = k; a <= j; ++a)
+            text += w[a] + " ";
+          return attributesOnly(text) ? j + 1 - k : 0;
+        }
+      return 0;
+    };
+    // (an object-like macro each of whose definitions is attributes that lay nothing out, or nothing: libpng's
+    // PNG_DEPRECATED, `__attribute__((__deprecated__))` in pngconf.h and nothing in pngpriv.h, which the library's
+    // files include first)
+    for (const auto& [name, defined] : bodies)
+    {
+      bool attributes = true;
+      for (const std::string& d : defined)
+      {
+        std::optional<std::vector<std::string>> e = d[0] == ' ' ? expand(words(d.substr(1)), {name}) : std::nullopt;
+        attributes = attributes && e.has_value();
+        for (size_t k = 0; attributes && k < e->size();)
+        {
+          size_t n = attribute(*e, k);
+          attributes = n > 0;
+          k += n;
+        }
+      }
+      if (attributes)
+        out.attributeOnly.insert(name);
+    }
+    static const std::set<std::string> storageWords = {"extern", "static", "inline"};
+    for (const auto& [name, defined] : bodies)
+    {
+      if (defined.size() != 1 || (*defined.begin())[0] != '(')
+        continue;
+      const std::string& d = *defined.begin();
+      size_t params = 0;
+      for (const std::string& w : words(d.substr(1, d.find(") ") - 1)))
+        params += w != "," && w != "...";
+      if (params < 2 || d.find("...") < d.find(") "))
+        continue;
+      std::vector<std::string> use = {name, "("};
+      for (size_t p = 0; p < params; ++p)
+      {
+        if (p)
+          use.push_back(",");
+        use.push_back("__kppArgument" + std::to_string(p));
+      }
+      use.push_back(")");
+      std::optional<std::vector<std::string>> e = expand(use, {});
+      if (!e)
+        continue;
+      auto argument = [&](size_t k) -> std::optional<size_t>
+      {
+        if ((*e)[k].rfind("__kppArgument", 0) != 0)
+          return std::nullopt;
+        return size_t(std::stoul((*e)[k].substr(13)));
+      };
+      CMacros::Declaration declaration;
+      std::vector<std::pair<size_t, bool>> order;
+      bool declares = true;
+      for (size_t k = 0; declares && k < e->size();)
+        if (order.empty() && storageWords.count((*e)[k]))
+          declaration.storage += (*e)[k++] + " ";
+        else if (size_t n = attribute(*e, k))
+          k += n;
+        else if (std::optional<size_t> a = argument(k))
+        {
+          order.push_back({*a, false});
+          ++k;
+        }
+        else if ((*e)[k] == "(" && k + 2 < e->size() && argument(k + 1) && (*e)[k + 2] == ")")
+        {
+          order.push_back({*argument(k + 1), true});
+          k += 3;
+        }
+        else
+          declares = false;
+      // (the arguments in their order after those that come first out of it, which are attributes at a use)
+      size_t first = order.size();
+      while (first > 0 && (first == order.size() || order[first - 1].first < order[first].first))
+        --first;
+      std::set<size_t> seen;
+      for (const auto& [a, parenthesized] : order)
+        declares = declares && seen.insert(a).second;
+      for (size_t k = 0; declares && k < first; ++k)
+        declares = !order[k].second;
+      if (!declares || order.size() - first < 2)
+        continue;
+      for (size_t k = 0; k < first; ++k)
+        declaration.attributes.push_back(order[k].first);
+      declaration.kept.assign(order.begin() + long(first), order.end());
+      out.declaration[name] = std::move(declaration);
+    }
+  }
+
   // emptyDefines: the library's defines that are empty (defines.txt's `TRIO_PUBLIC=`), which hold
   // over its own definitions of them, so that another name for one is empty too (triostr.h's
   // `#define TRIO_PUBLIC_STRING TRIO_PUBLIC`).
@@ -409,7 +621,31 @@ namespace
           out.statement.insert(name);
       }
     }
-    // body: one parameter, or an identity macro of one
+    // body: one parameter, or an identity macro of one; or one parameter in parentheses, after a cast to a type or not
+    // (CMacros::keepParenthesizedArgument)
+    auto trimmed = [](const std::string& s)
+    {
+      size_t x = s.find_first_not_of(" \t"), y = s.find_last_not_of(" \t");
+      return x == std::string::npos ? std::string() : s.substr(x, y - x + 1);
+    };
+    // s without the parentheses around all of it, or nothing
+    auto unparenthesized = [&](const std::string& text) -> std::optional<std::string>
+    {
+      std::string s = trimmed(text);
+      if (s.size() < 2 || s.front() != '(' || s.back() != ')')
+        return std::nullopt;
+      int depth = 0;
+      for (size_t k = 0; k < s.size(); ++k)
+        if (s[k] == '(')
+          ++depth;
+        else if (s[k] == ')' && --depth == 0 && k + 1 < s.size())
+          return std::nullopt;
+      return trimmed(s.substr(1, s.size() - 2));
+    };
+    auto isName = [](const std::string& s)
+    {
+      return !s.empty() && !isdigit((unsigned char)s[0]) && std::all_of(s.begin(), s.end(), isIdentChar);
+    };
     for (const auto& [name, defined] : bodies)
     {
       if (defined.size() != 1 || (*defined.begin())[0] != '(' || out.identity.count(name))
@@ -417,6 +653,47 @@ namespace
       const std::string& d = *defined.begin();
       size_t close = d.find(") ");
       std::string params = d.substr(1, close - 1), body = d.substr(close + 2);
+      std::vector<std::string> parameters;
+      for (size_t a = 0; a <= params.size();)
+      {
+        size_t comma = std::min(params.find(',', a), params.size());
+        parameters.push_back(trimmed(params.substr(a, comma - a)));
+        a = comma + 1;
+      }
+      if (std::optional<std::string> inner = unparenthesized(body))
+      {
+        // (the cast only to a void*, a qualified one too, to which no postfix operator of C applies: `(T*)(x)[0]` is no
+        // `((T*)(x))[0]`)
+        std::string cast, argument = *inner;
+        size_t typeEnd = inner->find(')');
+        if (!inner->empty() && inner->front() == '(' && typeEnd != std::string::npos)
+        {
+          std::string type, word;
+          int voids = 0, stars = 0;
+          bool qualifiers = true;
+          for (char ch : inner->substr(1, typeEnd - 1) + " ")
+            if (isIdentChar(ch))
+              word += ch;
+            else
+            {
+              voids += word == "void";
+              qualifiers = qualifiers && (word.empty() || word == "void" || word == "const" || word == "volatile") &&
+                           (ch == ' ' || ch == '\t' || ch == '*') && (stars == 0 || (word.empty() && ch != '*'));
+              stars += ch == '*';
+              type += word + (ch == '*' ? "*" : !word.empty() ? " " : "");
+              word.clear();
+            }
+          std::optional<std::string> value = unparenthesized(inner->substr(typeEnd + 1));
+          argument = qualifiers && voids == 1 && stars == 1 && value ? *value : std::string();
+          cast = "(" + trimmed(type) + ")";
+        }
+        auto parameter = std::find(parameters.begin(), parameters.end(), argument);
+        if (isName(argument) && parameter != parameters.end())
+        {
+          out.keepParenthesizedArgument[name] = {size_t(parameter - parameters.begin()), cast};
+          continue;
+        }
+      }
       std::string compact;
       for (char ch : body)
         if (ch != ' ' && ch != '\t')
@@ -730,6 +1007,7 @@ namespace
     for (const auto& [name, defined] : bodies)
       if (defined.size() == 1 && (*defined.begin())[0] == ' ' && out.dropFirst.count(defined.begin()->substr(1)))
         out.dropFirst.insert(name);
+    cDeclarationMacros(bodies, out);
     return out;
   }
 }

@@ -18,6 +18,26 @@
     // function-like whose body is one of its arguments, by index, also through an identity macro:
     // trio.h's `#define TRIO_PROTO_SCANF(x,a) TRIO_PROTO(x)` keeps argument 0
     std::map<std::string, size_t> keepArgument;
+    // function-like whose body is one of its arguments in parentheses, after a cast to a type or not: libpng's C
+    // definitions of its static_casts, `#define png_voidcast(type, value) (value)`, `#define png_aligncast(type, value)
+    // ((void*)(value))`; the argument's index and the cast, `(void*)` (or nothing)
+    std::map<std::string, std::pair<size_t, std::string>> keepParenthesizedArgument;
+    // function-like whose expansion declares: storage words, then its arguments in their order, any of them in
+    // parentheses, with its other arguments left out or attributes before them (libpng's `#define PNG_FUNCTION(type,
+    // name, args, attributes) attributes type name args`, PNG_INTERNAL_FUNCTION's `extern` before it, PNG_EXPORT's
+    // `extern type (name) args`, PNG_CALLBACK's `type (PNGCBAPI name) args`): the storage words, the arguments kept in
+    // their order (each whether in parentheses) and those a use must give attributes or nothing for (attributeOnly), as
+    // the preprocessor writes out the expansion with other macros (cDeclarationMacros)
+    struct Declaration
+    {
+      std::string storage;
+      std::vector<std::pair<size_t, bool>> kept;
+      std::vector<size_t> attributes;
+    };
+    std::map<std::string, Declaration> declaration;
+    // object-like each of whose definitions expands to GCC's or MSVC's attributes that lay nothing out (attributesOnly), or
+    // to nothing (libpng's PNG_NORETURN, PNG_ALLOCATED, PNG_EMPTY, PNG_DEPRECATED)
+    std::set<std::string> attributeOnly;
     // object-like whose body is a `*` among empty macros and calling conventions: glad.h's
     // `#define APIENTRYP APIENTRY *` in `typedef void (APIENTRYP PFNGLCLEARPROC)(GLbitfield mask);`
     std::set<std::string> pointer;

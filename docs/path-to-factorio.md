@@ -3295,6 +3295,31 @@ rules come as the libraries need them; ogg needed three:
   its own (`(byte_t) * (bytes_t) & le`); a parenthesized value before the operator stays a binary expression (`(x) -
   1`) (cCastOfUnary, cCastExpressionEnd). Test: cppinput case `c_casts_of_unary_expressions.c`, whose conversion by the
   previous converter kpp refuses with that error.
+- Declarations through C macros, and casts that a C macro writes as its argument (2026-12-02, libpng's other
+  conversion errors): pngconf.h and pngpriv.h declare libpng's functions through macros. PNG_FUNCTION(type, name,
+  args, attributes) writes `attributes type name args`, PNG_INTERNAL_FUNCTION writes `extern` before it, PNG_EXPORTA
+  `extern type (PNGAPI name) args` and PNG_CALLBACK `type (PNGCBAPI name) args`, a pointer to a function's type, and
+  their attribute macros have a definition for each compiler (PNG_NORETURN, PNG_ALLOCATED; PNG_DEPRECATED is
+  `__attribute__((__deprecated__))` in pngconf.h and nothing in pngpriv.h, which the library's own files include
+  first). The parse read each use as a macro's call, which declares nothing ("the declaration declares nothing",
+  "expected ';' after declaration"). A function-like macro whose expansion is storage words and then its arguments in
+  their order, any of them in parentheses, its other arguments left out or put first as attributes that lay nothing
+  out (CMacros::declaration and attributeOnly, found in each macro's expansion with the other macros written out as
+  the preprocessor writes them: cDeclarationMacros), is read as that expansion where a use gives those arguments
+  attributes or nothing (blankForParse's declarationSeen), and written so once the edits inside the arguments it
+  keeps are known (Preprocessed::declarationUses, as a local macro's use is): 154 uses in libpng. A calling
+  convention's macro before a name in parentheses, PNG_CALLBACK's and pngrutil.c's own definition `png_uint_32 (PNGAPI
+  png_get_uint_32)(png_const_bytep buf)`, which the parse read as a variable's initialization, goes with the
+  parentheses in C (parseDeclaratorParts for --c-sources, convertTokens, and cUnwrapDeclaratorNamesIn in an
+  expansion outside function bodies): 8 in libpng. And libpng's C definitions of its casts, `#define png_voidcast(type,
+  value) (value)` and `#define png_aligncast(type, value) ((void*)(value))`, are read as the argument in parentheses,
+  after the body's (void*) where it has one (CMacros::keepParenthesizedArgument), so that the conversion types the
+  value and writes the cast C's assignment makes of a void*. Such a use has no marks, as an identity macro's has none:
+  a platform whose definition differs fails the merge ("the platforms differ outside an #if group"), not the code.
+  Test: cppinput case `c_libpng_declaration_macros.c`, which the previous converter does not convert ("the declaration
+  declares nothing"). The other libraries' conversions are unchanged, curl's, sdl-mixer's and SDL3's too, apart from
+  the marks of such macros' uses in the platforms' conversions (vorbis's MULT_NORM in mdct.c, one file of opus's, of
+  curl's and of sdl-mixer's, 8 of SDL3's), which the merges write as before.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
