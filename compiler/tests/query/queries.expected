@@ -14,6 +14,7 @@ data member Box::stacked  src/Box.kpp:8
 class geometry::Shape  src/geometry/Shape.kpp:4
 class geometry::Circle  src/geometry/Circle.kpp:3
 class geometry::Square  src/geometry/Square.kpp:4
+class geometry::Labelled  src/geometry/Labelled.kpp:4
 
 > find geometry::sqr
 class geometry::Square  src/geometry/Square.kpp:4
@@ -57,6 +58,11 @@ nothing is named Box::volum; names like it:
   member function Box::volume  src/Box.kpp:10
 [exit 1]
 
+> declaration geometry::Circle::grow
+member function geometry::Shape::grow  src/geometry/Shape.kpp:9
+  virtual void grow(i32 by)
+  // Grows the shape by the given number of tiles each way.
+
 > members Box
 struct Box  src/Box.kpp:3
 fields:
@@ -80,7 +86,7 @@ class geometry::Square : public Shape  src/geometry/Square.kpp:4
 fields:
   14 private i32 side = 1
 methods:
-  7 public Square(i32 side) : side(side)
+  7 public Square(i32 side)
   9 public virtual i32 area() const override
   10 public virtual void grow(i32 by) override
   11 public i32 sideLength() const  // the side, in tiles
@@ -89,13 +95,29 @@ fields:
   12 protected i32 grown = 0  // tiles grown since it was made
 
 > members Circle
-class geometry::Circle : public Shape  src/geometry/Circle.kpp:3
+class geometry::Circle final : public Shape, public Labelled  src/geometry/Circle.kpp:3
 fields:
-  10 public i32 radius = 1
+  12 public i32 radius = 1
 methods:
-  6 public Circle(i32 radius) : radius(radius)
-  8 public virtual i32 area() const override
-bases (inherited shows their members): geometry::Shape
+  8 public Circle(i32 radius)
+  10 public virtual i32 area() const override
+bases (inherited shows their members): geometry::Shape, geometry::Labelled
+
+> members Circle --inherited
+class geometry::Circle final : public Shape, public Labelled  src/geometry/Circle.kpp:3
+fields:
+  12 public i32 radius = 1
+methods:
+  8 public Circle(i32 radius)
+  10 public virtual i32 area() const override
+from geometry::Shape (src/geometry/Shape.kpp:4):
+fields:
+  12 protected i32 grown = 0  // tiles grown since it was made
+methods:
+  9 public virtual void grow(i32 by)  // Grows the shape by the given number of tiles each way.
+from geometry::Labelled (src/geometry/Labelled.kpp:4):
+fields:
+  7 public i32 label = 0  // 0: none
 
 > members Color
 enum Color  src/Color.kpp:1
@@ -162,6 +184,14 @@ src/main.kpp
 src/BoxTests.kpp
   19 test Stacking::StartsWithBoxes: test StartsWithBoxes : Shelf(3)
 
+> references Square::grown
+1 use of geometry::Shape::grown in 1 file
+src/geometry/Shape.kpp
+  9 geometry::Shape::grow: virtual void grow(i32 by) { this.grown += by; }
+
+> references Circle::label
+0 uses of geometry::Labelled::label in 0 files
+
 > callers Box::grow
 3 functions use Box::grow
 Box::grow  src/Box.kpp:11
@@ -220,7 +250,7 @@ function main  src/main.kpp:19-35
 
 > implementations geometry::Shape
 2 classes derive from geometry::Shape, at every depth:
-class geometry::Circle : public Shape  src/geometry/Circle.kpp:3
+class geometry::Circle final : public Shape, public Labelled  src/geometry/Circle.kpp:3
 class geometry::Square : public Shape  src/geometry/Square.kpp:4
 
 > implementations Shape::grow
@@ -235,7 +265,7 @@ geometry::Square::grow  src/geometry/Square.kpp:17
 src/BoxTests.kpp: 6 declarations
 1 test BoxGrows
 9 class Shelf
-  12 constructor Shelf(i32 boxes) : boxes(boxes)
+  12 constructor Shelf(i32 boxes)
   14 data member i32 boxes = 0
 17 suite Stacking
   19 test Stacking::StartsWithBoxes
@@ -258,7 +288,7 @@ cd src/geometry
 src/geometry/Square.kpp: 8 declarations
 1 namespace geometry
   4 class Square : public Shape
-    7 constructor Square(i32 side) : side(side)
+    7 constructor Square(i32 side)
     9 member function virtual i32 area() const override
     10 member function virtual void grow(i32 by) override
     11 member function i32 sideLength() const
@@ -270,7 +300,7 @@ class geometry::Square : public Shape  src/geometry/Square.kpp:4
 fields:
   14 private i32 side = 1
 methods:
-  7 public Square(i32 side) : side(side)
+  7 public Square(i32 side)
   9 public virtual i32 area() const override
   10 public virtual void grow(i32 by) override
   11 public i32 sideLength() const  // the side, in tiles

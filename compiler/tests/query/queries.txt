@@ -1,7 +1,8 @@
 # The session run_query.py runs on a copy of project/ (its first lines say how): the arguments of `kpp query`.
-# The program: shapes in a namespace (a virtual function overridden, one defined outside its class), a struct with
-# overloads and comments of each kind, an enum class with a member function, a test, a suite with a fixture's test, a
-# template no code uses and a use in code the debug configuration does not compile.
+# The program: shapes in a namespace (a virtual function overridden, one defined outside its class, a final class whose
+# two bases are on lines of their own), a struct with overloads and comments of each kind, an enum class with a member
+# function, a test, a suite with a fixture's test, a template no code uses and a use in code the debug configuration
+# does not compile.
 check
 find Box::
 find geometry::
@@ -15,10 +16,13 @@ declaration ShapeList
 declaration main
 declaration Nothing
 declaration Box::volum
+# A member a base declares: Shape's grow, through Circle (which has none).
+declaration geometry::Circle::grow
 members Box
 members Box --what methods --filter grow
 members geometry::Square --inherited
 members Circle
+members Circle --inherited
 members Color
 members Box --what everything
 references Box::grow
@@ -27,6 +31,8 @@ references Box::grow --line 99
 references geometry::Shape::grow
 references Color::Red
 references Shelf
+references Square::grown
+references Circle::label
 callers Box::grow
 callers geometry::Shape::area
 body geometry::Square::grow

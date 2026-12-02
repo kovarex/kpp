@@ -1,0 +1,9 @@
+namespace geometry
+{
+  // A shape with a number on the map's legend.
+  class Labelled
+  {
+  public:
+    i32 label = 0; // 0: none
+  };
+}

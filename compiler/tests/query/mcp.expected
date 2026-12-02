@@ -19,6 +19,7 @@
   class geometry::Shape  src/geometry/Shape.kpp:4
   class geometry::Circle  src/geometry/Circle.kpp:3
   class geometry::Square  src/geometry/Square.kpp:4
+  class geometry::Labelled  src/geometry/Labelled.kpp:4
 
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"members","arguments":{"name":"geometry::Square","inherited":true}}}
 < isError false
@@ -26,7 +27,7 @@
   fields:
     14 private i32 side = 1
   methods:
-    7 public Square(i32 side) : side(side)
+    7 public Square(i32 side)
     9 public virtual i32 area() const override
     10 public virtual void grow(i32 by) override
     11 public i32 sideLength() const  // the side, in tiles
@@ -60,7 +61,7 @@
   src/geometry/Square.kpp: 8 declarations
   1 namespace geometry
     4 class Square : public Shape
-      7 constructor Square(i32 side) : side(side)
+      7 constructor Square(i32 side)
       9 member function virtual i32 area() const override
       10 member function virtual void grow(i32 by) override
       11 member function i32 sideLength() const

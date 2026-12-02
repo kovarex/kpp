@@ -1947,7 +1947,8 @@ namespace
       const std::vector<Token>& tokens = *d->file->tokens;
       std::string_view text = d->file->text;
       std::string out;
-      // The text from a to b, its spaces and line breaks one space.
+      // The text from a to b, its spaces and line breaks one space, none before , ; ) ] or after ( [ (a class head's
+      // bases on lines of their own, `final\n  : public A\n  , public B`, read `final : public A, public B`).
       auto spell = [&](size_t a, size_t b)
       {
         bool space = false;
@@ -1958,7 +1959,7 @@ namespace
             space = !out.empty();
           else
           {
-            if (space)
+            if (space && c != ',' && c != ';' && c != ')' && c != ']' && out.back() != '(' && out.back() != '[')
               out += ' ';
             space = false;
             out += c;
@@ -1982,6 +1983,9 @@ namespace
         from = own;
       }
       int depth = 0;
+      // (a constructor's member initializers are its definition's, not its declaration: it ends at its parameters' `)`)
+      bool initializers = d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->ctorInits.empty();
+      bool parameters = false; // (its parameter list closed)
       for (uint32_t k = from; k < end; ++k)
       {
         const Token& t = tokens[k];
@@ -1991,7 +1995,15 @@ namespace
         if (p == P::LParen || p == P::LBracket || p == P::Less)
           ++depth;
         else if (p == P::RParen || p == P::RBracket || p == P::Greater)
+        {
           --depth;
+          parameters = parameters || (p == P::RParen && depth == 0);
+        }
+        if (initializers && parameters && depth == 0 && p == P::Colon)
+        {
+          end = k;
+          break;
+        }
         // A class's or enum's body, an initializer, the next declarator, the end.
         // (an explicit type's whole `using X = explicit u16`, design.md 33, and an alias's `using Count = u32`, not the
         // built-in `super`'s, written at its class's first base)

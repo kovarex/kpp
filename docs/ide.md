@@ -656,8 +656,9 @@ name); `kpp query --help` lists the tools:
 | `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
-`geometry::Shape::grow`); `--line` picks one of several declarations (overloads) by the line `find` or
-`declaration` gave. Tests, fixtures' tests, generators and suites are named as written (`test BoxGrows`,
+`geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it
+(`Inserter::isActive` is UpdatableEntity's); `--line` picks one of several declarations (overloads) by the
+line `find` or `declaration` gave. Tests, fixtures' tests, generators and suites are named as written (`test BoxGrows`,
 `test Stacking::StartsWithBoxes`, `suite Stacking`), not by the functions the parser writes for them, which
 no answer shows (nor a test's registration, a fixture's class or the test runner's sources); a `--tests`
 build's renamed main is `main`. Places are `path:line`, the path from the project's folder (the standard
@@ -681,6 +682,16 @@ Measured in the cloud (Linux, 4 cores, compiler/tests/query/project, eight files
 library): the first query 0.32 s (the server started and the program checked), each next one 8 to 20 ms
 (`references` the slowest: the uses of every name indexed once per check), a query after an edit 16 to
 24 ms; with `--no-server`, 0.19 to 0.24 s each.
+
+On the game (wube/kpp-factorio 201f5fe8 in the same container, `kpp query --set buildNumber=87995`: every
+target, debug, with its tests): the first query 36 s, after which the server holds 7.5 GB; each next one
+0.1 to 0.2 s, 85 ms of it the server's check that no file changed (it reads every source); the first
+`references` or `callers` after a check 1.3 s (the uses indexed), a constructor's first 0.55 s (its
+constructions). After an edit inside a function body a query takes 0.8 to 1.8 s (those bodies checked
+again), after a new data member 25 s (the program checked again whole). The 13 tasks of the study that
+led here (the doc "kpp code queries for AI agents") took 35,886 tokens in 18 calls through `kpp --mcp`
+(each call's input and output in Claude's tokenizer, plus 25 a call), against 38,234 with the prototype,
+92,338 with an expert's grep and 475,207 with grep and whole files read.
 
 **For an agent: `kpp --mcp`** (lsp.cpp, runMcpServer): the same tools as a Model Context Protocol server,
 which an agent starts in a project's folder and asks on stdin and stdout, one JSON-RPC 2.0 message a line

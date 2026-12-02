@@ -1,6 +1,8 @@
 namespace geometry
 {
-  class Circle : public Shape
+  class Circle final
+    : public Shape
+    , public Labelled
   {
   public:
     Circle(i32 radius) : radius(radius) {}

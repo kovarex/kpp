@@ -271,14 +271,17 @@ struct Queries
   // The `super` a class gets (Parser::implicitSuper): its first base, which no code declares.
   static bool isImplicitSuper(const Decl* d) { return d->kind == NodeKind::UsingAliasDecl && (d->flags & DF_Implicit); }
 
-  // A class's bases as its declaration writes them (` : public Shape`), else nothing.
+  // What a class's head says after its name: ` final`, its bases as written (` : public Shape, public Labelled`), else
+  // nothing.
   std::string basesOf(const Decl* d)
   {
     if (d->kind != NodeKind::ClassDecl)
       return std::string();
     std::string written = this->text(d, false);
     size_t colon = written.find(" : ");
-    return colon == std::string::npos ? std::string() : written.substr(colon);
+    std::string head = written.substr(0, colon);
+    bool isFinal = head.size() > 6 && head.compare(head.size() - 6, 6, " final") == 0;
+    return (isFinal ? " final" : "") + (colon == std::string::npos ? std::string() : written.substr(colon));
   }
 
   // The function a token of f is in (a test's, as written), else the class whose member's initializer it is in, else
@@ -352,10 +355,27 @@ struct Queries
     return parts;
   }
 
+  // A qualified name without its template arguments (`StaticWakeable<3>`: StaticWakeable), as a template's members' scope
+  // is written.
+  static std::string withoutArguments(const std::string& name)
+  {
+    std::string out;
+    int depth = 0;
+    for (char c : name)
+      if (c == '<')
+        ++depth;
+      else if (c == '>')
+        depth = std::max(0, depth - 1);
+      else if (depth == 0)
+        out += c;
+    return out;
+  }
+
   // The declarations a written name means (lookup's), one per declaration with its others (canonical), in the
   // source's order: the program's names whose last part is the name's and whose scopes end with the rest. An
   // unqualified name that names a type means the type, not its constructors. An enum's member functions too (the
-  // symbols' list has its enumerators). None: error says so, with the names most like it.
+  // symbols' list has its enumerators), and a class's member that only a base declares, the nearest base's. None:
+  // error says so, with the names most like it.
   std::vector<Decl*> lookup(const std::string& name, std::string& error)
   {
     std::vector<std::string> parts = nameParts(withoutWord(name));
@@ -387,6 +407,37 @@ struct Queries
           for (Decl* m : static_cast<EnumDecl*>(owner)->members)
             if (declarationName(m, *this->program.symbols) == last)
               add(m);
+    }
+    if (found.empty() && !scope.empty())
+    {
+      // A class's member that a base of it declares, as C++ finds Inserter::isActive in UpdatableEntity: the nearest
+      // base's.
+      std::string inner;
+      for (Decl* owner : this->lookup(scope, inner))
+      {
+        if (owner->kind != NodeKind::ClassDecl || !found.empty())
+          continue;
+        std::vector<ClassDecl*> chain;
+        this->server.classesOf(this->global(), owner, chain);
+        std::vector<std::string> bases;
+        for (size_t i = 1; i < chain.size(); ++i)
+          bases.push_back(withoutArguments(this->qualified(chain[i])));
+        size_t nearest = bases.size();
+        std::vector<std::pair<size_t, Decl*>> inherited;
+        this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string&, const std::string& container)
+        {
+          if (own == last)
+            for (size_t i = 0; i < bases.size(); ++i)
+              if (container == bases[i])
+              {
+                inherited.push_back({i, s.decl});
+                nearest = std::min(nearest, i);
+              }
+        });
+        for (const auto& [i, d] : inherited)
+          if (i == nearest)
+            add(d);
+      }
     }
     if (found.empty())
     {
@@ -807,7 +858,7 @@ struct Queries
     {
       out += "\nbases (inherited shows their members):";
       for (size_t i = 1; i < chain.size(); ++i)
-        out += " " + this->qualified(chain[i]);
+        out += (i == 1 ? " " : ", ") + this->qualified(chain[i]);
     }
     return out + this->errorsNote();
   }
