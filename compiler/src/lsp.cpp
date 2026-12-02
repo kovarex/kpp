@@ -5194,7 +5194,7 @@ namespace
   {
     std::error_code ec, ec2;
     uintmax_t size = fs::file_size(path, ec);
-    auto time = fs::last_write_time(path, ec2).time_since_epoch().count();
+    long long time = static_cast<long long>(fs::last_write_time(path, ec2).time_since_epoch().count()); // (libc++: __int128)
     return ec || ec2 ? std::string() : std::to_string(size) + " " + std::to_string(time);
   }
 
