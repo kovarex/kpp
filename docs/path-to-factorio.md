@@ -3277,6 +3277,15 @@ rules come as the libraries need them; ogg needed three:
   macro's enumerators (MacroDecl), and one before a case's label, a default or its block's end a macro's statements
   (MacroStmt), which the conversion writes out. Test: cppinput case `c_object_like_macro_enumerators_and_cases.c`,
   which the previous converter does not convert (those errors).
+- A void* member that a function-like macro reads (2026-12-02, libpng): pngerror.c's png_safe_error returns to the
+  simplified API's setjmp with `longjmp(png_control_jmp_buf(image->opaque), 1)`, where png_control_jmp_buf is, in
+  libpng's C build, `#define png_control_jmp_buf(pc) ((pc)->error_buf)`, a void* member, which C converts to
+  longjmp's jmp_buf. The conversion writes the macro out at its uses, and its C walk read the use as a call of a
+  function it did not know, which it typed nothing, so the argument got no cast ("a pointer (void*) does not convert
+  to __jmp_buf_tag* without a cast"). A call of a local function-like macro whose body is a member of one of its
+  arguments, through `->` and `.`, the argument in parentheses or not, has the member's type now (cMacroMemberType),
+  and its void* gets the cast any other does. Test: cppinput case `c_void_pointer_member_through_a_macro.c`, whose
+  conversion by the previous converter has no casts, which kpp refuses with that error.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

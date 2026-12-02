@@ -222,6 +222,14 @@
       };
       return find(static_cast<ClassDecl*>(d));
     }
+    // The member of t spelled member (cMemberOf's, by a name that a macro's body spells), or null.
+    Decl* cMemberSpelled(Type* t, std::string_view member, bool arrow) const
+    {
+      for (uint32_t id = 0; id < symbols.size(); ++id)
+        if (symbols.name(id) == member)
+          return cMemberOf(t, id, arrow);
+      return nullptr;
+    }
     // C: the struct of cDriverTags (a struct each driver of the library completes in its own files) that a type names, or
     // null.
     const CDriverTag* cDriverTagNamed(const NamedType* n) const
@@ -614,6 +622,9 @@
             uint32_t offset = toks[callee->token].offset;
             if (Type* result = cCalleeResult(written, offset))
               return result;
+            if (const LocalMacro* macro = localMacroAt(written, offset))
+              if (Type* member = cMacroMemberType(*macro, static_cast<CallExpr*>(e)))
+                return member;
             if (headerAliases)
               if (auto alias = headerAliases->find(called); alias != headerAliases->end())
                 called = alias->second;
@@ -670,6 +681,62 @@
         }
         default: return nullptr;
       }
+    }
+    // The type of a call of a function-like macro whose body is a member of one of its arguments, through `->` and `.`
+    // (libpng's `#define png_control_jmp_buf(pc) ((pc)->error_buf)`, its C build's): C types the use by its expansion,
+    // which the parse does not read (it reads a call of a function it does not know), and converts the void* member
+    // where longjmp takes a jmp_buf, kpp with a cast. Null where the body is no such path.
+    Type* cMacroMemberType(const LocalMacro& macro, CallExpr* call)
+    {
+      // the body's tokens, roughly: names and numbers, `->`, the other characters one each
+      std::vector<std::string> t;
+      const std::string& b = macro.body;
+      for (size_t i = 0; i < b.size();)
+      {
+        if (isspace((unsigned char)b[i]))
+        {
+          ++i;
+          continue;
+        }
+        size_t end = i + 1;
+        if (isIdentChar(b[i]))
+          while (end < b.size() && isIdentChar(b[end]))
+            ++end;
+        else if (b.compare(i, 2, "->") == 0)
+          end = i + 2;
+        t.push_back(b.substr(i, end - i));
+        i = end;
+      }
+      size_t begin = 0, end = t.size();
+      auto closing = [&](size_t open)
+      {
+        int depth = 0;
+        for (size_t k = open; k < end; ++k)
+          if ((depth += t[k] == "(" ? 1 : t[k] == ")" ? -1 : 0) == 0)
+            return k;
+        return std::string::npos;
+      };
+      while (end - begin >= 2 && t[begin] == "(" && closing(begin) == end - 1)
+        ++begin, --end;
+      // the argument, a parameter's name in parentheses or not, then `->` or `.` and a member's name, as often as written
+      size_t at = begin;
+      std::string param;
+      if (at + 2 < end && t[at] == "(" && t[at + 2] == ")")
+        param = t[at + 1], at += 3;
+      else if (at < end)
+        param = t[at++];
+      auto p = std::find(macro.params.begin(), macro.params.end(), param);
+      if (p == macro.params.end() || macro.params.size() != call->args.size() || at == end)
+        return nullptr;
+      Type* type = cTypeOf(call->args[size_t(p - macro.params.begin())]);
+      for (; type && at < end; at += 2)
+      {
+        if (at + 1 >= end || (t[at] != "->" && t[at] != ".") || !isIdentChar(t[at + 1][0]) ||
+            isdigit((unsigned char)t[at + 1][0]))
+          return nullptr;
+        type = cDeclType(cMemberSpelled(type, t[at + 1], t[at] == "->"));
+      }
+      return type;
     }
     // Where an expression ends, from its first token: at the `;`, `,` or closing bracket that ends
     // the initializer, assignment, argument or return value it is.
