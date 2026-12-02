@@ -3237,6 +3237,14 @@ rules come as the libraries need them; ogg needed three:
   build by the previous compiler prints "kept 11438" where C prints 2028; its debug build is right. The game's kpp
   calls no setjmp yet (Lua's errors are C++ exceptions, and UnitTest++ imports setjmp.h and calls none of it):
   libpng's swap brings the first.
+- float.h's negative limits (2026-12-02, libpng's png_pow10): `if (power < DBL_MIN_10_EXP)` names float.h's
+  DBL_MIN_10_EXP, which is clang's predefined `__DBL_MIN_10_EXP__`, `(-307)`. The C import keeps a predefined macro
+  of two underscores only where it is a number, and took none in parentheses with its sign for one, so DBL_MIN_10_EXP
+  named a macro the program did not have, and code generation stopped at png_pow10 ("codegen does not support an
+  unresolved name (__DBL_MIN_10_EXP__) yet"). A negative number in parentheses is a number now, as integerTypes reads
+  it (macroConstants; the imports' cache is at version 20). Test: spec `interop/c_float_negative_limits`
+  (DBL_MIN_10_EXP, DBL_MIN_EXP, FLT_MIN_10_EXP and FLT_MIN_EXP printed), where the previous compiler stops with that
+  error.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's

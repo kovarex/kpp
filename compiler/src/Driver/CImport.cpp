@@ -537,7 +537,12 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     // one where the macro it names is
     bool internal = name.rfind("__", 0) == 0;
     bool alias = identifier(body) && body != name && candidates.count(body);
-    bool plainNumber = body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(body);
+    // (a negative one in parentheses too, as integerTypes reads it: clang's `#define __DBL_MIN_10_EXP__ (-307)`, which
+    // float.h's DBL_MIN_10_EXP names; until 2026-12-02 none, "an unresolved name (__DBL_MIN_10_EXP__)" in libpng's
+    // png_pow10)
+    std::string number =
+      body.size() > 3 && body.front() == '(' && body.back() == ')' && body[1] == '-' ? body.substr(2, body.size() - 3) : body;
+    bool plainNumber = number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(number);
     if (name.empty() || body.empty() || (internal && !alias && !plainNumber))
       continue;
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
@@ -1396,7 +1401,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 19\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 20\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
