@@ -1745,7 +1745,6 @@ namespace
       }
     }
 
-    // A declaration as written, from its first token to its body (or initializer), on one line.
     // A kpp enum's built-in member (parser.cpp, addEnumBuiltins) or a typed union's Tag and tag(), as
     // it would be written: the parser makes them at the enum's (the union's) first token, with no text
     // of their own. Empty for any other declaration.
@@ -1753,6 +1752,13 @@ namespace
     {
       if (std::string creator = creatorText(program, d); !creator.empty())
         return creator;
+      // An explicit type's str() (parser.cpp: its tokens written at the declaration's `;` or `}`, all at that one place).
+      if (d->kind == NodeKind::FunctionDecl && d->parent && d->parent->kind == NodeKind::EnumDecl &&
+          static_cast<const EnumDecl*>(d->parent)->isExplicitType && d->file && d->file->tokens && d->endToken > d->token &&
+          d->endToken <= d->file->tokens->size() && !static_cast<const FunctionDecl*>(d)->name.empty() &&
+          (*d->file->tokens)[d->token].offset == (*d->file->tokens)[d->endToken - 1].offset &&
+          program.symbols->name(static_cast<const FunctionDecl*>(d)->name.last().symbol) == "str")
+        return "std::String str() const";
       // An enum's generated checkValid (its tokens the parser wrote, located at the enum's own).
       if (d->kind == NodeKind::FunctionDecl && d->parent && d->parent->kind == NodeKind::EnumDecl && d->file && d->file->tokens &&
           d->token < d->file->tokens->size() && d->parent->token < d->file->tokens->size() &&
@@ -1856,6 +1862,65 @@ namespace
       return type;
     }
 
+    // A later declarator of its declaration (`height` in `i32 width = 1, height = 2;`, `second` in `i32* first, * second;`):
+    // the first token of its own declarator, after its `,`, and in baseEnd the end of the base type the declarators share,
+    // the declaration's text before the first declarator's name and the pointers and references written there (parser.cpp,
+    // stripSuffixes). UINT32_MAX for a first declarator and any other declaration.
+    uint32_t laterDeclarator(const std::vector<Token>& tokens, const Decl* d, uint32_t& baseEnd)
+    {
+      uint32_t name = d->kind == NodeKind::VariableDecl ? declarationNameToken(d) : UINT32_MAX;
+      if (name == UINT32_MAX || name <= d->token || name >= tokens.size())
+        return UINT32_MAX;
+      auto suffix = [](const Token& t) { return t.is(P::Star) || t.is(P::Amp) || t.is(P::AndAnd); };
+      auto cv = [](const Token& t) { return t.is(Kw::const_) || t.is(Kw::volatile_); };
+      uint32_t own = name;
+      while (own > d->token && (suffix(tokens[own - 1]) || cv(tokens[own - 1])))
+        --own;
+      if (own <= d->token || !tokens[own - 1].is(P::Comma))
+        return UINT32_MAX;
+      // The first declarator's name: the first name outside brackets that a declarator's end follows.
+      int depth = 0;
+      uint32_t first = UINT32_MAX;
+      for (uint32_t k = d->token; k + 1 < own && first == UINT32_MAX; ++k)
+      {
+        const Token& t = tokens[k];
+        if (t.getKind() == TokenKind::Punctuator)
+        {
+          P p = P(t.id);
+          if (p == P::LParen || p == P::LBracket || p == P::LBrace || p == P::Less)
+            ++depth;
+          else if (p == P::RParen || p == P::RBracket || p == P::RBrace || p == P::Greater)
+            --depth;
+          continue;
+        }
+        const Token& next = tokens[k + 1];
+        if (depth == 0 && t.getKind() == TokenKind::Identifier &&
+            (next.is(P::Assign) || next.is(P::Comma) || next.is(P::LBrace) || next.is(P::LBracket) || next.is(P::LParen) || next.is(P::Colon)))
+          first = k;
+      }
+      if (first == UINT32_MAX)
+        return UINT32_MAX;
+      baseEnd = first;
+      while (baseEnd > d->token + 1)
+      {
+        if (suffix(tokens[baseEnd - 1]))
+        {
+          --baseEnd;
+          continue;
+        }
+        // (a pointer's own `* const`; `i32 const*`'s const is the base type's)
+        uint32_t k = baseEnd;
+        while (k > d->token + 1 && cv(tokens[k - 1]))
+          --k;
+        if (k == baseEnd || !tokens[k - 1].is(P::Star))
+          break;
+        baseEnd = k;
+      }
+      return own;
+    }
+
+    // A declaration as written, from its first token to its body or initializer, on one line: a type alias's type
+    // is its declaration's, and a later declarator's text its declaration's base type and its own declarator.
     std::string declarationText(const KeptProgram& program, const Decl* d)
     {
       if (std::string builtin = builtinText(program, d); !builtin.empty())
@@ -1863,10 +1928,42 @@ namespace
       if (!d->file || !d->file->tokens || d->file->tokens->empty())
         return declarationName(d, *program.symbols);
       const std::vector<Token>& tokens = *d->file->tokens;
+      std::string_view text = d->file->text;
+      std::string out;
+      // The text from a to b, its spaces and line breaks one space.
+      auto spell = [&](size_t a, size_t b)
+      {
+        bool space = false;
+        for (size_t i = a; i < b && i < text.size() && out.size() < 400; ++i)
+        {
+          char c = text[i];
+          if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+            space = !out.empty();
+          else
+          {
+            if (space)
+              out += ' ';
+            space = false;
+            out += c;
+          }
+        }
+      };
       uint32_t from = std::min<uint32_t>(d->token, uint32_t(tokens.size() - 1));
       uint32_t end = d->endToken > from ? std::min<uint32_t>(d->endToken, uint32_t(tokens.size())) : from + 1;
       if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
         end = std::min(end, static_cast<const FunctionDecl*>(d)->body->token);
+      // (a parameter or template parameter, which has no end of its own: to its name)
+      if (d->endToken <= from && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::TemplateParamDecl))
+        if (uint32_t name = declarationNameToken(d); name != UINT32_MAX && name > from && name < tokens.size())
+          end = name + 1;
+      uint32_t baseEnd = 0;
+      if (uint32_t own = laterDeclarator(tokens, d, baseEnd); own != UINT32_MAX && own < end)
+      {
+        spell(tokens[from].offset, size_t(tokens[baseEnd - 1].offset) + tokens[baseEnd - 1].length);
+        if (!tokens[own].is(P::Star) && !tokens[own].is(P::Amp) && !tokens[own].is(P::AndAnd))
+          out += ' ';
+        from = own;
+      }
       int depth = 0;
       for (uint32_t k = from; k < end; ++k)
       {
@@ -1879,9 +1976,11 @@ namespace
         else if (p == P::RParen || p == P::RBracket || p == P::Greater)
           --depth;
         // A class's or enum's body, an initializer, the next declarator, the end.
-        // (an explicit type's whole `using X = explicit u16`, design.md 33)
-        bool strong = d->kind == NodeKind::EnumDecl && static_cast<const EnumDecl*>(d)->isExplicitType;
-        if (depth <= 0 && (p == P::LBrace || p == P::Semi || ((p == P::Assign || p == P::Comma) && d->kind != NodeKind::FunctionDecl && d->kind != NodeKind::ClassDecl && !strong)))
+        // (an explicit type's whole `using X = explicit u16`, design.md 33, and an alias's `using Count = u32`, not the
+        // built-in `super`'s, written at its class's first base)
+        bool whole = (d->kind == NodeKind::EnumDecl && static_cast<const EnumDecl*>(d)->isExplicitType) ||
+                     (d->kind == NodeKind::UsingAliasDecl && tokens[d->token].is(Kw::using_));
+        if (depth <= 0 && (p == P::LBrace || p == P::Semi || ((p == P::Assign || p == P::Comma) && d->kind != NodeKind::FunctionDecl && d->kind != NodeKind::ClassDecl && !whole)))
         {
           end = k;
           break;
@@ -1889,23 +1988,7 @@ namespace
       }
       if (end <= from)
         end = from + 1;
-      std::string out;
-      std::string_view text = d->file->text;
-      size_t a = tokens[from].offset, b = size_t(tokens[end - 1].offset) + tokens[end - 1].length;
-      bool space = false;
-      for (size_t i = a; i < b && i < text.size() && out.size() < 400; ++i)
-      {
-        char c = text[i];
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
-          space = !out.empty();
-        else
-        {
-          if (space)
-            out += ' ';
-          space = false;
-          out += c;
-        }
-      }
+      spell(tokens[from].offset, size_t(tokens[end - 1].offset) + tokens[end - 1].length);
       // A variable's or parameter's declared type when it was deduced.
       if ((d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl) && out.find("auto") != std::string::npos)
         if (const Ty* ty = d->cachedType.load())
@@ -1913,36 +1996,211 @@ namespace
       return out;
     }
 
-    // The `//` lines right above a declaration.
-    std::string commentAbove(const Decl* d)
+    // The first token of a declaration with what is written before its own first token (Decl::token): its template
+    // headers (`template<class T>`, `template<class T> requires Small<T>`, a member template's two), its attributes
+    // (`[[nodiscard]]`, `alignas(16)`, `__attribute__((...))`), `extern "C"`, `private` and `when (...)`.
+    uint32_t prefixedStart(const KeptProgram& program, const std::vector<Token>& tokens, const Decl* d)
     {
-      if (!d->file || !d->file->tokens || d->token >= d->file->tokens->size())
-        return {};
-      std::string_view text = d->file->text;
-      size_t at = (*d->file->tokens)[d->token].offset;
-      size_t lineStart = text.rfind('\n', at == 0 ? 0 : at - 1);
-      std::vector<std::string> lines;
-      while (lineStart != std::string_view::npos && lineStart > 0)
+      // (the bracket that opens the one closing at close, UINT32_MAX for none)
+      auto opening = [&](uint32_t close, P open, P shut)
       {
-        size_t previous = text.rfind('\n', lineStart - 1);
-        size_t from = previous == std::string_view::npos ? 0 : previous + 1;
-        std::string_view line = text.substr(from, lineStart - from);
-        size_t first = line.find_first_not_of(" \t");
-        if (first == std::string_view::npos || line.substr(first, 2) != "//")
+        int depth = 0;
+        for (uint32_t k = close + 1; k-- > 0;)
+          if (tokens[k].is(shut))
+            ++depth;
+          else if (tokens[k].is(open) && --depth == 0)
+            return k;
+        return UINT32_MAX;
+      };
+      uint32_t start = std::min<uint32_t>(d->token, uint32_t(tokens.size()));
+      while (start > 0)
+      {
+        const Token& before = tokens[start - 1];
+        if (before.is(Kw::private_))
+        {
+          --start;
+          continue;
+        }
+        if (before.getKind() == TokenKind::String && start >= 2 && tokens[start - 2].is(Kw::extern_))
+        {
+          start -= 2;
+          continue;
+        }
+        if (before.is(P::RBracket) && start >= 2 && tokens[start - 2].is(P::RBracket))
+          if (uint32_t k = opening(start - 1, P::LBracket, P::RBracket); k != UINT32_MAX)
+          {
+            start = k;
+            continue;
+          }
+        if (before.is(P::RParen))
+          if (uint32_t k = opening(start - 1, P::LParen, P::RParen); k != UINT32_MAX && k > 0 &&
+              (tokens[k - 1].is(Kw::when_) || tokens[k - 1].is(Kw::alignas_) ||
+               (tokens[k - 1].getKind() == TokenKind::Identifier && program.symbols->name(tokens[k - 1].id).substr(0, 2) == "__")))
+          {
+            start = k - 1;
+            continue;
+          }
+        if (!d->isTemplate)
           break;
-        std::string content(line.substr(first + 2));
-        while (!content.empty() && (content.back() == '\r' || content.back() == ' '))
-          content.pop_back();
-        if (!content.empty() && content[0] == ' ')
-          content.erase(0, 1);
-        lines.push_back(content);
-        if (previous == std::string_view::npos)
+        // (a requires clause after the header: back to its `requires`, through no `;` and no brace)
+        uint32_t k = start;
+        while (k > 0 && start - k < 256 && !tokens[k - 1].is(Kw::requires_) && !tokens[k - 1].is(P::Semi) &&
+               !tokens[k - 1].is(P::LBrace) && !tokens[k - 1].is(P::RBrace))
+          --k;
+        uint32_t header = k > 0 && tokens[k - 1].is(Kw::requires_) ? k - 1 : start;
+        if (header == 0 || !tokens[header - 1].is(P::Greater))
           break;
-        lineStart = previous;
+        uint32_t open = opening(header - 1, P::Less, P::Greater);
+        if (open == UINT32_MAX || open == 0 || !tokens[open - 1].is(Kw::template_))
+          break;
+        start = open - 1;
+      }
+      return start;
+    }
+
+    // A comment's text without its marks (`//`, `///`, `//!`, `/* */`, `/** */`, `/*!`, and the `<` after them that marks a
+    // comment after its declaration), a block's later lines without their leading `*` and the indentation they share;
+    // empty first and last lines dropped.
+    static std::string commentText(std::string_view comment)
+    {
+      bool block = comment.substr(0, 2) == "/*";
+      comment.remove_prefix(std::min<size_t>(2, comment.size()));
+      if (block && comment.size() >= 2 && comment.substr(comment.size() - 2) == "*/")
+        comment.remove_suffix(2);
+      while (!comment.empty() && (comment[0] == (block ? '*' : '/') || comment[0] == '!'))
+        comment.remove_prefix(1);
+      if (!comment.empty() && comment[0] == '<')
+        comment.remove_prefix(1);
+      while (block && !comment.empty() && comment.back() == '*')
+        comment.remove_suffix(1);
+      std::vector<std::string_view> lines;
+      size_t shared = std::string_view::npos;
+      for (size_t from = 0;;)
+      {
+        size_t eol = comment.find('\n', from);
+        std::string_view line = comment.substr(from, eol == std::string_view::npos ? std::string_view::npos : eol - from);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+          line.remove_suffix(1);
+        if (from == 0 && !line.empty() && line[0] == ' ')
+          line.remove_prefix(1);
+        if (from > 0)
+        {
+          if (size_t star = line.find_first_not_of(" \t"); star != std::string_view::npos && line[star] == '*')
+            line.remove_prefix(star + 1);
+          if (size_t indent = line.find_first_not_of(" \t"); indent != std::string_view::npos)
+            shared = std::min(shared, indent);
+        }
+        lines.push_back(line);
+        if (eol == std::string_view::npos)
+          break;
+        from = eol + 1;
+      }
+      for (size_t i = 1; i < lines.size(); ++i)
+        lines[i].remove_prefix(std::min(shared, lines[i].size()));
+      while (!lines.empty() && lines.back().empty())
+        lines.pop_back();
+      size_t first = 0;
+      while (first < lines.size() && lines[first].empty())
+        ++first;
+      std::string out;
+      for (size_t i = first; i < lines.size(); ++i)
+        (out += i > first ? "\n" : "") += lines[i];
+      return out;
+    }
+
+    // A declaration's comment: the comments right above it (`//` lines, `/* */` and `/** */` blocks), with no empty line
+    // between them or before it and none on the line of the code before them, then the comment after it on the line where
+    // it ends (after its `,` or `;`; a variable's after its declaration's `;`, its later declarators on that line too), when
+    // the declaration is written on that one line or the comment says it is the one before's (`/**<`, `///<`). Empty
+    // for a declaration the compiler writes.
+    std::string docComment(const KeptProgram& program, const Decl* d)
+    {
+      if (!d->file || !d->file->tokens || d->token >= d->file->tokens->size() || !builtinText(program, d).empty())
+        return {};
+      const std::vector<Token>& tokens = *d->file->tokens;
+      std::string_view text = d->file->text;
+      uint32_t first = prefixedStart(program, tokens, d);
+      size_t at = tokens[first].offset;
+      if (at > text.size())
+        return {};
+      auto lineBreaks = [&](size_t a, size_t b) { return b > a ? std::count(text.begin() + a, text.begin() + b, '\n') : 0; };
+      auto ofTheOneBefore = [](std::string_view c) { return c.size() > 3 && (c[2] == '<' || ((c[2] == '*' || c[2] == '/' || c[2] == '!') && c[3] == '<')); };
+      // The end of the code before it (the parser's own tokens carry a place before theirs: the last end before it).
+      size_t codeEnd = 0;
+      bool code = false;
+      for (uint32_t k = first, n = 0; k-- > 0 && n < 512; ++n)
+        if (size_t end = size_t(tokens[k].offset) + tokens[k].length; end <= at && end >= codeEnd)
+        {
+          codeEnd = end;
+          code = true;
+        }
+      std::vector<std::pair<size_t, size_t>> comments;
+      for (size_t i = codeEnd; i < at;)
+      {
+        if (text[i] == '/' && i + 1 < at && (text[i + 1] == '/' || text[i + 1] == '*'))
+        {
+          size_t close = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+          size_t end = std::min(close == std::string_view::npos ? text.size() : text[i + 1] == '/' ? close : close + 2, at);
+          comments.emplace_back(i, end);
+          i = end;
+          continue;
+        }
+        if (!std::isspace((unsigned char)text[i]))
+          comments.clear(); // (text no token shows)
+        ++i;
+      }
+      size_t attached = comments.size(), limit = at;
+      while (attached > 0)
+      {
+        auto [a, b] = comments[attached - 1];
+        if (lineBreaks(b, limit) > 1 || (code && lineBreaks(codeEnd, a) == 0) || ofTheOneBefore(text.substr(a, b - a)))
+          break;
+        limit = a;
+        --attached;
       }
       std::string out;
-      for (auto it = lines.rbegin(); it != lines.rend(); ++it)
-        out += (out.empty() ? "" : "\n") + *it;
+      for (size_t i = attached; i < comments.size(); ++i)
+        (out += i > attached ? "\n" : "") += commentText(text.substr(comments[i].first, comments[i].second - comments[i].first));
+      uint32_t name = declarationNameToken(d), last = d->token;
+      if (d->endToken > d->token)
+        last = std::min<uint32_t>(d->endToken, uint32_t(tokens.size())) - 1;
+      else if (name != UINT32_MAX && name > d->token && name < tokens.size())
+        last = name; // (a parameter's, which has no end of its own)
+      if (d->kind == NodeKind::VariableDecl)
+      {
+        int depth = 0;
+        for (uint32_t k = last + 1; k < tokens.size() && tokens[k].offset >= tokens[last].offset && lineBreaks(tokens[last].offset, tokens[k].offset) == 0; ++k)
+        {
+          const Token& t = tokens[k];
+          if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+            ++depth;
+          else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+            --depth;
+          else if (depth == 0 && t.is(P::Semi))
+          {
+            last = k;
+            break;
+          }
+          if (depth < 0)
+            break;
+        }
+      }
+      size_t p = size_t(tokens[last].offset) + tokens[last].length;
+      while (p < text.size() && (text[p] == ' ' || text[p] == '\t' || text[p] == ',' || text[p] == ';'))
+        ++p;
+      if (p + 1 < text.size() && text[p] == '/' && (text[p + 1] == '/' || text[p + 1] == '*'))
+      {
+        size_t close = text[p + 1] == '/' ? text.find('\n', p) : text.find("*/", p + 2);
+        size_t end = close == std::string_view::npos ? text.size() : text[p + 1] == '/' ? close : close + 2;
+        std::string_view comment = text.substr(p, end - p);
+        size_t start = tokens[name < tokens.size() ? name : d->token].offset;
+        if (ofTheOneBefore(comment) || lineBreaks(start, p) == 0)
+          (out += "\n") += commentText(comment);
+      }
+      // (an empty `//` line between paragraphs stays, none before or after them)
+      out.erase(0, std::min(out.find_first_not_of('\n'), out.size()));
+      while (!out.empty() && out.back() == '\n')
+        out.pop_back();
       return out;
     }
 
@@ -2109,6 +2367,17 @@ namespace
         .set("range", tokenRange(f, t));
     }
 
+    // A declaration's qualified name as GlobalScope::qualifiedName gives it, with the own name of a type alias, which it
+    // gives as `?`.
+    std::string qualifiedNameShown(const KeptProgram& program, Decl* d)
+    {
+      std::string name = program.global->qualifiedName(d);
+      if (!name.empty() && name.back() == '?' && (name.size() == 1 || name[name.size() - 2] == ':'))
+        if (uint32_t symbol = symbolOf(d); symbol != UINT32_MAX)
+          name.replace(name.size() - 1, 1, program.symbols->name(symbol));
+      return name;
+    }
+
     Json hover(const Json& params)
     {
       Json result;
@@ -2135,8 +2404,9 @@ namespace
         }
         std::string value = markdownHover ? "```kpp\n" + declarationText(program, d) + "\n```\n" : declarationText(program, d) + "\n";
         std::string where = kindWord(d);
-        std::string qualified = program.global->qualifiedName(d);
-        if (!qualified.empty() && d->kind != NodeKind::ParamDecl && !(d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl))
+        std::string qualified = qualifiedNameShown(program, d);
+        if (!qualified.empty() && d->kind != NodeKind::ParamDecl && d->kind != NodeKind::TemplateParamDecl &&
+            !(d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl))
           where += " " + code(qualified);
         // An expression's type where the name is one (a function's name typed as its call's result is not
         // shown, nor a qualifier's: `Entity` in `Entity::count` is the class, the type is count's).
@@ -2151,7 +2421,11 @@ namespace
         if (qualified.rfind("config::", 0) == 0 && !activeCell.empty())
           value += "\n\n" + configNote(qualified.substr(8));
         value += super;
-        if (std::string comment = commentAbove(d); !comment.empty())
+        // (none on this declaration: its canonical one's, a member's in-class declaration or a class's definition)
+        std::string comment = docComment(program, d);
+        if (Decl* one = canonical(*program.global, d); comment.empty() && one != d)
+          comment = docComment(program, one);
+        if (!comment.empty())
           value += "\n\n" + comment;
         result = Json::object()
                    .set("contents", Json::object().set("kind", markdownHover ? "markdown" : "plaintext").set("value", value))

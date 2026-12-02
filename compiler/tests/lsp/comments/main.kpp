@@ -1,0 +1,59 @@
+// The language server's comments test (tests/lsp.ps1, comments.jsonl): a declaration's comments in hover, and a
+// later declarator's and a type alias's own text.
+
+namespace shapes
+{
+  using Count = u32; ///< a count of boxes
+
+  // The size of a box,
+  // in tiles.
+  struct Box
+  { // the class's opening line: not width's
+    i32 width = 1, height = 2; // in tiles
+    i32* first = nullptr, * second = nullptr;
+
+    // An empty line below: not depth's.
+
+    i32 depth = 3;
+    /**
+     * How many boxes are stacked:
+     *   - none at first
+     *   - one more each time
+     */
+    i32 stacked = 0;
+
+    i32 area() const { return this.width * this.height; } // the tiles it covers
+
+    // Both faces' area.
+    [[nodiscard]] i32 faces() const { return 2 * this.area(); }
+
+    i32 volume(i32 scale) const
+    {
+      return this.area() * this.depth * scale;
+    } /**< the volume, scaled */
+
+    /** Grows the box by one tile each way. */
+    void grow();
+  };
+
+  void Box::grow()
+  {
+    this.width += 1;
+    this.height += 1;
+  }
+
+  /** The larger of two values. */
+  template<class T>
+  T larger(T a, T b) { return a > b ? a : b; }
+}
+
+using BoxID = explicit u16;
+
+i32 main()
+{
+  shapes::Box box;
+  box.grow();
+  shapes::Count count = 2;
+  BoxID id(3);
+  return shapes::larger(box.volume(1), i32(count)) + i32(u16(id)) + box.stacked - 21;
+}

@@ -3,7 +3,7 @@
 {"jsonrpc":"2.0","id":3,"result":{"uri":"$ROOT/writer.kpp","range":{"start":{"line":2,"character":6},"end":{"line":2,"character":12}}}}
 {"jsonrpc":"2.0","id":4,"result":[{"uri":"$ROOT/writer.kpp","range":{"start":{"line":6,"character":14},"end":{"line":6,"character":18}}},{"uri":"$ROOT/writer.kpp","range":{"start":{"line":8,"character":14},"end":{"line":8,"character":18}}}]}
 {"jsonrpc":"2.0","id":5,"result":{"contents":{"kind":"plaintext","value":"void save(S& s, const T& v)\nmember function Helper::save\n\none of 2 overloads the template's instances call (go to definition lists them)"},"range":{"start":{"line":17,"character":20},"end":{"line":17,"character":24}}}}
-{"jsonrpc":"2.0","id":6,"result":{"contents":{"kind":"plaintext","value":"class Helper\nclass Helper"},"range":{"start":{"line":17,"character":4},"end":{"line":17,"character":10}}}}
+{"jsonrpc":"2.0","id":6,"result":{"contents":{"kind":"plaintext","value":"class Helper\nclass Helper\n\nNames in a template's own body, which only its instances resolve (tests\\lsp\\templates.jsonl)."},"range":{"start":{"line":17,"character":4},"end":{"line":17,"character":10}}}}
 {"jsonrpc":"2.0","id":7,"result":[{"uri":"$ROOT/writer.kpp","range":{"start":{"line":6,"character":14},"end":{"line":6,"character":18}}},{"uri":"$ROOT/writer.kpp","range":{"start":{"line":17,"character":20},"end":{"line":17,"character":24}}}]}
 {"jsonrpc":"2.0","id":8,"result":null}
 {"jsonrpc":"2.0","id":9,"result":{"uri":"$ROOT/writer.kpp","range":{"start":{"line":2,"character":6},"end":{"line":2,"character":12}}}}

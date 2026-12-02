@@ -1,0 +1,42 @@
+// A scripted editor session for tests\lsp.ps1 on tests\lsp\comments: a declaration's comments in hover (`//` lines
+// and `/** */` blocks above it, its template header or its attributes, the comment after it on its line, `/**<` and
+// `///<`), a later declarator's own text (`i32 height` in `i32 width = 1, height = 2;`), a type alias's type and name,
+// a parameter's and a template parameter's name; the outline's text of each (an explicit type's str() too).
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"$ROOT","capabilities":{}}}
+{"jsonrpc":"2.0","method":"initialized","params":{}}
+// width: the comment after the declaration on its line, not the one on the class's opening line.
+{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":11,"character":8}}}
+// height: a later declarator's own text, `i32 height`, and the comment of its declaration's line.
+{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":11,"character":19}}}
+// first: no comment (the line above's is width's and height's).
+{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":12,"character":9}}}
+// second: `i32* second`, its own pointer on the declaration's base type.
+{"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":12,"character":28}}}
+// depth: the comment above it is cut off by an empty line.
+{"jsonrpc":"2.0","id":6,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":16,"character":8}}}
+// stacked: a `/** */` block, without its marks, its list's indentation kept.
+{"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":22,"character":8}}}
+// area: the comment after a function written on one line.
+{"jsonrpc":"2.0","id":8,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":24,"character":8}}}
+// faces: the comment above its attribute.
+{"jsonrpc":"2.0","id":9,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":27,"character":22}}}
+// volume: a `/**<` comment after a function written on several lines.
+{"jsonrpc":"2.0","id":10,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":29,"character":8}}}
+// grow, where it is defined out of its class: its declaration's comment.
+{"jsonrpc":"2.0","id":11,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":38,"character":12}}}
+// Box, used: the `//` lines above it.
+{"jsonrpc":"2.0","id":12,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":53,"character":10}}}
+// Count, used: a type alias's type, its qualified name and its `///<` comment.
+{"jsonrpc":"2.0","id":13,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":55,"character":10}}}
+// larger, used: the comment above its template header.
+{"jsonrpc":"2.0","id":14,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":57,"character":17}}}
+// T: a template parameter's text, `class T`.
+{"jsonrpc":"2.0","id":15,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":46,"character":2}}}
+// a: a parameter's text, `T a`.
+{"jsonrpc":"2.0","id":16,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":46,"character":13}}}
+// BoxID: an explicit type's whole declaration.
+{"jsonrpc":"2.0","id":17,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":49,"character":6}}}
+// The outline: each declaration's text (height's and second's their own, Count's its type, BoxID's str()).
+{"jsonrpc":"2.0","id":18,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"$ROOT/main.kpp"}}}
+{"jsonrpc":"2.0","id":19,"method":"shutdown"}
+{"jsonrpc":"2.0","method":"exit"}

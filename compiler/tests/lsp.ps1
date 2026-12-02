@@ -33,6 +33,9 @@
 # file:///C:/dir), then cleared from that URI when the file is opened by another one.
 # scopes: tests\lsp\scopes, completion after a class's and its nested enum class's `::` in a line being typed (an unclosed
 # call), and go to definition of a constructor, in the checked file and in the line being typed.
+# comments: tests\lsp\comments, a declaration's comments in hover (`//` lines and `/** */` blocks above it, the comment after
+# it on its line, `/**<` and `///<`), a later declarator's own text, a type alias's type and name, a parameter's and a
+# template parameter's name, and the outline's text of each.
 # -Only NAME runs one session. -Update writes the expected files from this run (read them before committing). run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe", [switch]$Update, [string]$Only)
 $ErrorActionPreference = 'Stop'
@@ -59,6 +62,7 @@ foreach ($session in @(@{ Name = 'session'; Program = 'program'; Args = '--stdio
                       @{ Name = 'incomplete'; Program = 'incomplete'; Args = '--stdio' },
                       @{ Name = 'constants'; Program = 'constants'; Args = '--stdio' },
                       @{ Name = 'reopened'; Program = 'reopened'; Args = '--stdio' },
+                      @{ Name = 'comments'; Program = 'comments'; Args = '--stdio' },
                       @{ Name = 'queue'; Program = 'program'; Args = '--stdio --read-input-first'; Queued = $true }))
 {
   $name = $session.Name
