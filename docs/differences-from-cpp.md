@@ -1376,7 +1376,11 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   Span, String, StringView or Deque, `front()`, `back()` and the pops of an empty one, and `*` of an empty
   Optional are assertion failures where C++ leaves them undefined; a release build checks none of it
   (`library/container_index_out_of_range_asserts_in_debug`).
-- **Not in the library:** `<regex>`, and `<chrono>`'s calendars and time zones (`std::CivilTime` is the
+- **Regex has one grammar, ECMAScript's** (2026-12-02): basic, extended, awk, grep and egrep are not declared, so a
+  program that names one does not compile. A pattern and a text are bytes in the C locale, its iterators are
+  `const char*`, and there is no wregex, regex_traits or locale (`library/regex_grammar_other_than_ecmascript_is_error`,
+  [stdlib/regex.md](stdlib/regex.md)).
+- **Not in the library:** `<chrono>`'s calendars and time zones (`std::CivilTime` is the
   calendar). A duration is `std::Milliseconds(10)`, with no literals. No owning_view: a view of a temporary
   container is an error (`library/view_of_a_temporary_container_is_error`).
 - **See:** [stdlib-conformance.md](stdlib-conformance.md); [stdlib/common.md](stdlib/common.md).

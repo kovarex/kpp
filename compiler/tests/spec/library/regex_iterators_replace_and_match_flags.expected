@@ -1,0 +1,32 @@
+a*: 0''(prefix '') 1'aaa'(prefix 'b') 4''(prefix '') 5''(prefix 'b')
+\b: 0''(prefix '') 2''(prefix 'ab') 3''(prefix ' ') 5''(prefix 'cd')
+a|: 0''(prefix '') 1'a'(prefix 'b') 2''(prefix '') 3''(prefix 'b')
+split: 'a' 'b' '' 'c' | '' | 'abc'
+groups: 'a' '1' 'b' '2' | '' 'a=1' ' ' 'b=2' '!'
+<$&>: from <1-2> to <30-40>.
+$2/$1: from 2/1 to 40/30.
+$02$01: from 21 to 4030.
+$0: from 1-2 to 30-40.
+$12: from  to .
+$9: from  to .
+[$`]: from [from ] to [ to ].
+[$']: from [ to 30-40.] to [.].
+$$1: from $1 to $1.
+$x: from $x to $x.
+a$: from a$ to a$.
+sed: from 1-2=21&\ to 30-40=4030&\.
+no copy: 1;30;
+first only: from ? to 30-40.
+no match: none .
+inserter: from 2 to 40., format: 2-1 after 'from '
+not_bol ^a: no match
+not_eol d$: no match
+not_bow \ba: no match
+not_bow \Ba: 0'a'
+not_eow d\b: no match
+continuous b: no match
+continuous a: 0'a'
+not_null x*: no match
+not_null c*: 3'c'
+prev_avail ^a: no match
+from b: true false

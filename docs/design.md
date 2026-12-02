@@ -383,6 +383,12 @@ builds win less unless machine code is cached per function.
   9,501/9,501 with 0 mismatches against C++ Release. The u32 width and its
   `kpp --config sizeBits` switch were removed (the option is now an error). String is 32 bytes,
   Vector 24.
+- `<regex>` is the library's Regex (2026-12-02; docs/stdlib/regex.md): ECMAScript's grammar alone, over bytes in the C
+  locale, matched as ECMAScript's backtracking is, on a stack of its own in the heap. It was left out until a second
+  program needed it (cxxopts' five fixed patterns stay hand-written matchers in the game's conversion), and OpenTTD is
+  that program (its intro game's sign commands, a text file's Markdown links). The other grammars (basic, extended,
+  awk, grep, egrep) are not declared, so a program that names one does not compile; groups and lookaheads nest at most
+  250 deep (error_space), which keeps the parser's recursion within a 1 MB stack. Specs library/regex_*.
 
 ### 5. Interop: C only
 - Import C headers / C ABI (OS APIs, SDL, Lua, zlib, openssl, curl...).

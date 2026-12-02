@@ -1,0 +1,57 @@
+// spec: std::Regex (std::regex) compiles a pattern of ECMAScript's grammar (docs/stdlib/regex.md); regexSearch finds its leftmost match in a text and regexMatch matches all of it, the groups in an SMatch: [n] (matched, str(), length; past the last group one not matched), position from the text's start, prefix and suffix, size one more than the groups and 0 after no match; icase; mark_count; SRegexIterator gives each match in turn; libstdc++'s std::regex prints the same
+// found by the OpenTTD thread (2026-12-02): intro_gui.cpp's `std::regex re(sign_language, std::regex_constants::icase)` and `std::regex_search(sign->name, match, re)`, textfile_gui.cpp's `std::sregex_iterator` over a line's Markdown links ("'regex' is not declared", 10 errors)
+void show(const std::SMatch& m)
+{
+  std::String out = std::toString("size ", m.size());
+  for (usize i = 0; i < m.size(); ++i)
+  {
+    if (m[i].matched)
+      out << " [" << i << "] '" << m[i] << "' at " << m.position(i);
+    else
+      out << " [" << i << "] none";
+  }
+  if (!m.empty())
+    out << ", prefix '" << m.prefix() << "' " << m.prefix().matched << ", suffix '" << m.suffix() << "' " << m.suffix().matched;
+  std::println(out);
+}
+
+i32 main()
+{
+  std::String language = "^T\\s*([0-9]+)\\s*([-+A-Z0-9]+)\\s*([0-9]+)";
+  std::Regex re(language, std::regexConstants::icase);
+  const char* signs[] = {"T1 +F 5000", "t 12  -ab3 300", "T x 1 2", " T1 F 2"};
+  for (const char* sign : signs)
+  {
+    std::String name = sign;
+    std::SMatch match;
+    if (!std::regexSearch(name, match, re))
+    {
+      std::println("'", name, "': no match, size ", match.size(), ", ready ", match.ready());
+      continue;
+    }
+    std::println("'", name, "': ", match[1].str(), " ", match[2].str(), " ", match[3].str(), ", size ", match.size(), ", length ", match.length(0));
+  }
+  std::Regex link("\\[(.+?)\\]\\((.+?)\\)", std::regexConstants::ECMAScript | std::regexConstants::optimize);
+  std::String line = "See [the readme](README.md), [](x) and [docs](https://www.openttd.org).";
+  const char* lastEnd = line.cbegin();
+  for (std::SRegexIterator it(line.cbegin(), line.cend(), link); it != std::SRegexIterator(); ++it)
+  {
+    std::SMatch match = *it;
+    std::println(match[1].str(), " -> ", match[2].str(), " at ", match.position(0), ", after '", std::StringView(lastEnd, match[0].first), "'");
+    lastEnd = match[0].second;
+  }
+  std::println("rest '", std::String(lastEnd, line.cend()), "', groups ", link.mark_count());
+  std::Regex date("(\\d{4})-(\\d\\d)(?:-(\\d\\d))?");
+  std::SMatch m;
+  std::String text = "on 2026-12-02, or 2027-01";
+  std::println(std::regexSearch(text, m, date), " ", std::regexMatch(text, m, date), " ", std::regexMatch("2027-01", date));
+  std::regexSearch(text, m, date);
+  show(m);
+  std::regexSearch(m[0].second, text.cend(), m, date);
+  show(m);
+  std::println("'", m[7].str(), "' ", m[7].matched, " ", m[7].length(), " ", m[1] == "2027", " ", m[2] < m[1], " ", std::String(m[1]));
+  std::String whole = "1999-09";
+  std::regexMatch(whole, m, date);
+  show(m);
+  return 0;
+}

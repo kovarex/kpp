@@ -1,0 +1,12 @@
+'T1 +F 5000': 1 +F 5000, size 4, length 10
+'t 12  -ab3 300': 12 -ab3 300, size 4, length 14
+'T x 1 2': no match, size 0, ready true
+' T1 F 2': no match, size 0, ready true
+the readme -> README.md at 4, after 'See '
+](x) and [docs -> https://www.openttd.org at 29, after ', '
+rest '.', groups 2
+true false true
+size 4 [0] '2026-12-02' at 3 [1] '2026' at 3 [2] '12' at 8 [3] '02' at 11, prefix 'on ' true, suffix ', or 2027-01' true
+size 4 [0] '2027-01' at 5 [1] '2027' at 5 [2] '01' at 10 [3] none, prefix ', or ' true, suffix '' false
+'' false 0 true true 2027
+size 4 [0] '1999-09' at 0 [1] '1999' at 0 [2] '09' at 5 [3] none, prefix '' false, suffix '' false

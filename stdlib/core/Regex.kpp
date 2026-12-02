@@ -1,0 +1,2138 @@
+// kpp standard library: Regex (std::regex), regular expressions in ECMAScript's grammar over bytes, and the algorithms
+// and iterators that match them (std::regex_match, regex_search, regex_replace, sregex_iterator,
+// sregex_token_iterator). Specified in docs/stdlib/regex.md.
+//
+// A pattern is parsed to a tree (RegexParser), compiled to a program (RegexProgram) and run by RegexMatcher, which
+// backtracks in ECMAScript's order of preference on a stack of its own: no text is too long for the thread's stack.
+
+namespace regexConstants
+{
+  // How a pattern is read (std::regex_constants::syntax_option_type). ECMAScript's is the one grammar, which no grammar
+  // flag also means: basic, extended, awk, grep and egrep are not declared.
+  flags SyntaxOptionType : u32 { icase, nosubs, optimize, collate, ECMAScript, multiline };
+
+  constexpr SyntaxOptionType icase = SyntaxOptionType::icase;
+  constexpr SyntaxOptionType nosubs = SyntaxOptionType::nosubs;
+  constexpr SyntaxOptionType optimize = SyntaxOptionType::optimize;
+  constexpr SyntaxOptionType collate = SyntaxOptionType::collate;
+  constexpr SyntaxOptionType ECMAScript = SyntaxOptionType::ECMAScript;
+  constexpr SyntaxOptionType multiline = SyntaxOptionType::multiline;
+
+  // How a text is matched, and a replacement written (std::regex_constants::match_flag_type).
+  flags MatchFlagType : u32
+  {
+    match_not_bol,
+    match_not_eol,
+    match_not_bow,
+    match_not_eow,
+    match_any,
+    match_not_null,
+    match_continuous,
+    match_prev_avail,
+    format_sed,
+    format_no_copy,
+    format_first_only,
+  };
+
+  constexpr MatchFlagType match_default = MatchFlagType();
+  constexpr MatchFlagType match_not_bol = MatchFlagType::match_not_bol;
+  constexpr MatchFlagType match_not_eol = MatchFlagType::match_not_eol;
+  constexpr MatchFlagType match_not_bow = MatchFlagType::match_not_bow;
+  constexpr MatchFlagType match_not_eow = MatchFlagType::match_not_eow;
+  constexpr MatchFlagType match_any = MatchFlagType::match_any;
+  constexpr MatchFlagType match_not_null = MatchFlagType::match_not_null;
+  constexpr MatchFlagType match_continuous = MatchFlagType::match_continuous;
+  constexpr MatchFlagType match_prev_avail = MatchFlagType::match_prev_avail;
+  constexpr MatchFlagType format_default = MatchFlagType();
+  constexpr MatchFlagType format_sed = MatchFlagType::format_sed;
+  constexpr MatchFlagType format_no_copy = MatchFlagType::format_no_copy;
+  constexpr MatchFlagType format_first_only = MatchFlagType::format_first_only;
+
+  // What is wrong with a pattern a RegexError reports (std::regex_constants::error_type).
+  enum class ErrorType
+  {
+    error_collate,
+    error_ctype,
+    error_escape,
+    error_backref,
+    error_brack,
+    error_paren,
+    error_brace,
+    error_badbrace,
+    error_range,
+    error_space,
+    error_badrepeat,
+    error_complexity,
+    error_stack,
+  };
+
+  constexpr ErrorType error_collate = ErrorType::error_collate;
+  constexpr ErrorType error_ctype = ErrorType::error_ctype;
+  constexpr ErrorType error_escape = ErrorType::error_escape;
+  constexpr ErrorType error_backref = ErrorType::error_backref;
+  constexpr ErrorType error_brack = ErrorType::error_brack;
+  constexpr ErrorType error_paren = ErrorType::error_paren;
+  constexpr ErrorType error_brace = ErrorType::error_brace;
+  constexpr ErrorType error_badbrace = ErrorType::error_badbrace;
+  constexpr ErrorType error_range = ErrorType::error_range;
+  constexpr ErrorType error_space = ErrorType::error_space;
+  constexpr ErrorType error_badrepeat = ErrorType::error_badrepeat;
+  constexpr ErrorType error_complexity = ErrorType::error_complexity;
+  constexpr ErrorType error_stack = ErrorType::error_stack;
+}
+
+// What error_type says, as what() of the RegexError that reports it.
+const char* regexErrorText(regexConstants::ErrorType code)
+{
+  switch (code)
+  {
+    case regexConstants::ErrorType::error_collate:
+      return "regex: a collating element name that is not one byte";
+    case regexConstants::ErrorType::error_ctype:
+      return "regex: an unknown character class name";
+    case regexConstants::ErrorType::error_escape:
+      return "regex: an invalid escape, or a \\ at the end";
+    case regexConstants::ErrorType::error_backref:
+      return "regex: a back reference to a group the pattern does not have";
+    case regexConstants::ErrorType::error_brack:
+      return "regex: a [ without its ]";
+    case regexConstants::ErrorType::error_paren:
+      return "regex: mismatched ( and ), or a (? that is not (?: (?= or (?!";
+    case regexConstants::ErrorType::error_brace:
+      return "regex: a { without its }";
+    case regexConstants::ErrorType::error_badbrace:
+      return "regex: an invalid count in {}";
+    case regexConstants::ErrorType::error_range:
+      return "regex: an invalid range in [], such as [b-a] or [\\d-z]";
+    case regexConstants::ErrorType::error_space:
+      return "regex: a pattern nested too deep";
+    case regexConstants::ErrorType::error_badrepeat:
+      return "regex: one of *+?{ with nothing to repeat";
+    case regexConstants::ErrorType::error_complexity:
+      return "regex: the match is too complex";
+    case regexConstants::ErrorType::error_stack:
+      return "regex: not enough memory for the match";
+  }
+}
+
+// What a pattern outside the grammar throws (std::regex_error): code() says what is wrong with it.
+class RegexError : public RuntimeError
+{
+public:
+  RegexError(regexConstants::ErrorType code) : RuntimeError(String(regexErrorText(code))), errorCode(code) {}
+
+  regexConstants::ErrorType code() const { return this.errorCode; }
+
+private:
+  regexConstants::ErrorType errorCode = regexConstants::ErrorType::error_collate;
+};
+
+// --- The bytes a class matches ---
+
+// One bit for each byte: what a class, a class escape, `.` or a byte under icase matches.
+struct RegexByteSet
+{
+  bool has(u8 byte) const { return ((this.words[byte >> 6] >> (byte & 63)) & 1) != 0; }
+  void add(u8 byte) { this.words[byte >> 6] |= u64(1) << (byte & 63); }
+
+  void addRange(u8 first, u8 last)
+  {
+    for (u32 byte = first; byte <= last; ++byte)
+      this.add(u8(byte));
+  }
+
+  void addSet(const RegexByteSet& other)
+  {
+    for (i32 i = 0; i < 4; ++i)
+      this.words[i] |= other.words[i];
+  }
+
+  void invert()
+  {
+    for (i32 i = 0; i < 4; ++i)
+      this.words[i] = ~this.words[i];
+  }
+
+  // With each ASCII letter's other case (icase).
+  void addOtherCases()
+  {
+    for (u32 byte = 'A'; byte <= 'Z'; ++byte)
+    {
+      if (this.has(u8(byte)) || this.has(u8(byte + 32)))
+      {
+        this.add(u8(byte));
+        this.add(u8(byte + 32));
+      }
+    }
+  }
+
+  u64 words[4] = {0, 0, 0, 0};
+};
+
+bool regexIsDigit(char c) { return c >= '0' && c <= '9'; }
+bool regexIsWordByte(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+bool regexIsLineTerminator(char c) { return c == '\n' || c == '\r'; }
+u8 regexLower(u8 byte) { return byte >= 'A' && byte <= 'Z' ? u8(byte + 32) : byte; }
+
+i32 regexHexValue(char c)
+{
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F')
+    return c - 'A' + 10;
+  return -1;
+}
+
+// The bytes of a class of the C locale, by its name in `[[:name:]]` (case not minded), or of d, s and w (\d, \s, \w);
+// false for a name that is none. No byte from 0x80 is in any class. Under icase lower and upper are alpha.
+bool regexNamedClass(StringView name, bool icase, RegexByteSet& set)
+{
+  String lower;
+  for (char c : name)
+    lower << char(regexLower(u8(c)));
+  if (lower == "d" || lower == "digit")
+    set.addRange('0', '9');
+  else if (lower == "w")
+  {
+    set.addRange('a', 'z');
+    set.addRange('A', 'Z');
+    set.addRange('0', '9');
+    set.add('_');
+  }
+  else if (lower == "s" || lower == "space")
+  {
+    set.add(' ');
+    set.addRange('\t', '\r'); // \t \n \v \f \r
+  }
+  else if (lower == "alnum")
+  {
+    set.addRange('a', 'z');
+    set.addRange('A', 'Z');
+    set.addRange('0', '9');
+  }
+  else if (lower == "alpha" || (icase && (lower == "lower" || lower == "upper")))
+  {
+    set.addRange('a', 'z');
+    set.addRange('A', 'Z');
+  }
+  else if (lower == "lower")
+    set.addRange('a', 'z');
+  else if (lower == "upper")
+    set.addRange('A', 'Z');
+  else if (lower == "blank")
+  {
+    set.add(' ');
+    set.add('\t');
+  }
+  else if (lower == "cntrl")
+  {
+    set.addRange(0, 31);
+    set.add(127);
+  }
+  else if (lower == "graph")
+    set.addRange(33, 126);
+  else if (lower == "print")
+    set.addRange(32, 126);
+  else if (lower == "punct")
+  {
+    set.addRange(33, 47);
+    set.addRange(58, 64);
+    set.addRange(91, 96);
+    set.addRange(123, 126);
+  }
+  else if (lower == "xdigit")
+  {
+    set.addRange('0', '9');
+    set.addRange('a', 'f');
+    set.addRange('A', 'F');
+  }
+  else
+    return false;
+  return true;
+}
+
+// --- The pattern's tree ---
+
+const u32 regexNone = ~u32(0);      // no node
+const u32 regexUnbounded = ~u32(0); // a repeat's maximum when it has none
+
+enum class RegexNodeKind : u8
+{
+  Empty,
+  Byte,
+  Set,
+  Sequence,
+  Alternation,
+  Group,
+  Repeat,
+  LineStart,
+  LineEnd,
+  WordBoundary,
+  NotWordBoundary,
+  BackReference,
+  LookAhead,
+  NegativeLookAhead,
+};
+
+struct RegexNode
+{
+  RegexNodeKind kind = RegexNodeKind::Empty;
+  bool greedy = true;
+  u32 value = 0;            // Byte: the byte; Set: its index; Group: its number (0: not capturing); BackReference: the group
+  u32 min = 0;              // Repeat: the fewest times, and the most (regexUnbounded)
+  u32 max = 0;
+  u32 child = regexNone;    // the first item of a Sequence or Alternation; the body of a Group, Repeat or lookahead
+  u32 next = regexNone;     // the next item of the Sequence or Alternation the node is in
+  u32 firstGroup = 0;       // Repeat: the groups in its body are firstGroup + 1 to firstGroup + groupCount
+  u32 groupCount = 0;
+};
+
+// One item of a class: a byte, or a set (a class escape, [:name:] or [=c=]), which no range may end at.
+struct RegexClassAtom
+{
+  bool isSet = false;
+  u8 byte = 0;
+  RegexByteSet set;
+};
+
+// Parses a pattern of ECMAScript's grammar (docs/stdlib/regex.md, "Grammar") to a tree of nodes; a RegexError for
+// one outside it.
+class RegexParser
+{
+public:
+  static const u32 maxDepth = 250; // groups and lookaheads nested deeper: error_space (the parser and the compiler recurse)
+
+  RegexParser(const char* pattern, const char* patternEnd, regexConstants::SyntaxOptionType options)
+    : at(pattern), end(patternEnd), icase(options.has(regexConstants::icase)), nosubs(options.has(regexConstants::nosubs))
+  {
+  }
+
+  // The whole pattern: its root node.
+  u32 parse()
+  {
+    u32 root = this.parseDisjunction();
+    if (this.at != this.end)
+      throw RegexError(regexConstants::error_paren); // (a `)` with no `(`: only one stops the top level)
+    if (this.highestBackReference > this.groupCount)
+      throw RegexError(regexConstants::error_backref);
+    return root;
+  }
+
+  Vector<RegexNode> nodes;
+  Vector<RegexByteSet> sets;
+  u32 groupCount = 0;
+
+private:
+  u32 addNode(RegexNodeKind kind)
+  {
+    RegexNode node;
+    node.kind = kind;
+    this.nodes.push_back(node);
+    return u32(this.nodes.size() - 1);
+  }
+
+  u32 setNode(const RegexByteSet& set)
+  {
+    this.sets.push_back(set);
+    u32 node = this.addNode(RegexNodeKind::Set);
+    this.nodes[node].value = u32(this.sets.size() - 1);
+    return node;
+  }
+
+  // A byte; under icase a letter is a set of its two cases.
+  u32 byteNode(u8 byte)
+  {
+    if (this.icase && regexLower(byte) >= 'a' && regexLower(byte) <= 'z')
+    {
+      RegexByteSet set;
+      set.add(byte);
+      set.addOtherCases();
+      return this.setNode(set);
+    }
+    u32 node = this.addNode(RegexNodeKind::Byte);
+    this.nodes[node].value = byte;
+    return node;
+  }
+
+  bool atQuantifier() const
+  {
+    return this.at != this.end && (*this.at == '*' || *this.at == '+' || *this.at == '?' || *this.at == '{');
+  }
+
+  // Disjunction :: Alternative ( | Alternative )*
+  u32 parseDisjunction()
+  {
+    u32 first = this.parseAlternative();
+    if (this.at == this.end || *this.at != '|')
+      return first;
+    u32 alternation = this.addNode(RegexNodeKind::Alternation);
+    this.nodes[alternation].child = first;
+    u32 last = first;
+    while (this.at != this.end && *this.at == '|')
+    {
+      ++this.at;
+      u32 next = this.parseAlternative();
+      this.nodes[last].next = next;
+      last = next;
+    }
+    return alternation;
+  }
+
+  // The body of a group or a lookahead, after its `(`, `(?:`, `(?=` or `(?!`, and its `)`.
+  u32 parseGroupBody()
+  {
+    if (++this.depth > This::maxDepth)
+      throw RegexError(regexConstants::error_space);
+    u32 body = this.parseDisjunction();
+    if (this.at == this.end || *this.at != ')')
+      throw RegexError(regexConstants::error_paren);
+    ++this.at;
+    --this.depth;
+    return body;
+  }
+
+  // Alternative :: Term*, up to a `|`, a `)` or the end.
+  u32 parseAlternative()
+  {
+    u32 sequence = this.addNode(RegexNodeKind::Sequence);
+    u32 last = regexNone;
+    while (this.at != this.end && *this.at != '|' && *this.at != ')')
+    {
+      u32 term = this.parseTerm();
+      if (last == regexNone)
+        this.nodes[sequence].child = term;
+      else
+        this.nodes[last].next = term;
+      last = term;
+    }
+    return sequence;
+  }
+
+  // An assertion, which takes no quantifier.
+  u32 assertion(u32 node)
+  {
+    if (this.atQuantifier())
+      throw RegexError(regexConstants::error_badrepeat);
+    return node;
+  }
+
+  // Term :: Assertion | Atom Quantifier?
+  u32 parseTerm()
+  {
+    char c = *this.at;
+    if (c == '^' || c == '$')
+    {
+      ++this.at;
+      return this.assertion(this.addNode(c == '^' ? RegexNodeKind::LineStart : RegexNodeKind::LineEnd));
+    }
+    if (c == '\\' && this.end - this.at >= 2 && (this.at[1] == 'b' || this.at[1] == 'B'))
+    {
+      this.at += 2;
+      return this.assertion(this.addNode(this.at[-1] == 'b' ? RegexNodeKind::WordBoundary : RegexNodeKind::NotWordBoundary));
+    }
+    if (c == '(' && this.end - this.at >= 3 && this.at[1] == '?' && (this.at[2] == '=' || this.at[2] == '!'))
+    {
+      bool negative = this.at[2] == '!';
+      this.at += 3;
+      u32 body = this.parseGroupBody();
+      u32 look = this.addNode(negative ? RegexNodeKind::NegativeLookAhead : RegexNodeKind::LookAhead);
+      this.nodes[look].child = body;
+      return this.assertion(look);
+    }
+    if (this.atQuantifier())
+      throw RegexError(regexConstants::error_badrepeat); // nothing to repeat
+    u32 groupsBefore = this.groupCount;
+    u32 atom = this.parseAtom();
+    return this.parseQuantifier(atom, groupsBefore);
+  }
+
+  // Quantifier :: (* | + | ? | {n} | {n,} | {n,m}) ?? after an atom; one quantifier only.
+  u32 parseQuantifier(u32 atom, u32 groupsBefore)
+  {
+    if (!this.atQuantifier())
+      return atom;
+    u32 min = 0;
+    u32 max = regexUnbounded;
+    char c = *this.at++;
+    if (c == '+')
+      min = 1;
+    else if (c == '?')
+      max = 1;
+    else if (c == '{')
+    {
+      min = this.parseCount();
+      max = min;
+      if (this.at != this.end && *this.at == ',')
+      {
+        ++this.at;
+        if (this.at != this.end && *this.at == '}')
+          max = regexUnbounded;
+        else
+          max = this.parseCount();
+      }
+      if (this.at == this.end)
+        throw RegexError(regexConstants::error_brace);
+      if (*this.at != '}' || max < min)
+        throw RegexError(regexConstants::error_badbrace);
+      ++this.at;
+    }
+    bool greedy = true;
+    if (this.at != this.end && *this.at == '?')
+    {
+      greedy = false;
+      ++this.at;
+    }
+    if (this.atQuantifier())
+      throw RegexError(regexConstants::error_badrepeat); // a quantifier of a quantifier
+    u32 repeat = this.addNode(RegexNodeKind::Repeat);
+    RegexNode& node = this.nodes[repeat];
+    node.child = atom;
+    node.min = min;
+    node.max = max;
+    node.greedy = greedy;
+    node.firstGroup = groupsBefore;
+    node.groupCount = this.groupCount - groupsBefore;
+    return repeat;
+  }
+
+  // The decimal count of a {}, below 2^31: error_brace at the end of the pattern, error_badbrace without a digit.
+  u32 parseCount()
+  {
+    if (this.at == this.end)
+      throw RegexError(regexConstants::error_brace);
+    if (!regexIsDigit(*this.at))
+      throw RegexError(regexConstants::error_badbrace);
+    u64 value = 0;
+    while (this.at != this.end && regexIsDigit(*this.at))
+    {
+      value = value * 10 + u64(*this.at - '0');
+      if (value > 0x7FFFFFFF)
+        throw RegexError(regexConstants::error_badbrace);
+      ++this.at;
+    }
+    return u32(value);
+  }
+
+  // Atom :: PatternCharacter | . | \ AtomEscape | CharacterClass | ( Disjunction ) | (?: Disjunction )
+  u32 parseAtom()
+  {
+    char c = *this.at++;
+    switch (c)
+    {
+      case '.':
+      {
+        RegexByteSet set;
+        set.add('\n');
+        set.add('\r');
+        set.invert();
+        return this.setNode(set);
+      }
+      case '(':
+        return this.parseGroup();
+      case '[':
+        return this.parseClass();
+      case '\\':
+        return this.parseAtomEscape();
+      default:
+        return this.byteNode(u8(c)); // `]` and `}` too
+    }
+  }
+
+  // A group, after its `(`: (?: is no capture, and neither is any under nosubs.
+  u32 parseGroup()
+  {
+    u32 group = 0;
+    if (this.at != this.end && *this.at == '?')
+    {
+      if (this.end - this.at < 2 || this.at[1] != ':')
+        throw RegexError(regexConstants::error_paren); // a (? other than (?: (?= and (?!
+      this.at += 2;
+    }
+    else if (!this.nosubs)
+      group = ++this.groupCount;
+    u32 body = this.parseGroupBody();
+    u32 node = this.addNode(RegexNodeKind::Group);
+    this.nodes[node].value = group;
+    this.nodes[node].child = body;
+    return node;
+  }
+
+  // AtomEscape, after its `\`: a back reference (\1 to \9 and the digits after them), or what parseEscape reads.
+  u32 parseAtomEscape()
+  {
+    if (this.at == this.end)
+      throw RegexError(regexConstants::error_escape);
+    char c = *this.at;
+    if (c >= '1' && c <= '9')
+    {
+      u64 group = 0;
+      while (this.at != this.end && regexIsDigit(*this.at))
+      {
+        group = group * 10 + u64(*this.at - '0');
+        if (group > 0xFFFFFFF)
+          throw RegexError(regexConstants::error_backref);
+        ++this.at;
+      }
+      if (u32(group) > this.highestBackReference)
+        this.highestBackReference = u32(group);
+      u32 node = this.addNode(RegexNodeKind::BackReference);
+      this.nodes[node].value = u32(group);
+      return node;
+    }
+    RegexClassAtom escape = this.parseEscape();
+    if (escape.isSet)
+      return this.setNode(escape.set);
+    return this.byteNode(escape.byte);
+  }
+
+  // The escape at `at`, after its `\`: \d \D \s \S \w \W, \f \n \r \t \v, \cX, \xHH, \uHHHH (at most 0xFF), \0, in a
+  // class \b (a backspace), and any other byte but c for itself. \1 to \9 reach here only in a class, where they
+  // are an error_escape.
+  RegexClassAtom parseEscape()
+  {
+    RegexClassAtom result;
+    char c = *this.at++;
+    switch (c)
+    {
+      case 'd', 'D', 's', 'S', 'w', 'W':
+      {
+        char name = char(regexLower(u8(c)));
+        regexNamedClass(StringView(&name, 1), false, result.set);
+        if (c == 'D' || c == 'S' || c == 'W')
+          result.set.invert();
+        result.isSet = true;
+      }
+      case 'f':
+        result.byte = 0x0C;
+      case 'n':
+        result.byte = 0x0A;
+      case 'r':
+        result.byte = 0x0D;
+      case 't':
+        result.byte = 0x09;
+      case 'v':
+        result.byte = 0x0B;
+      case 'b':
+        result.byte = 0x08; // (outside a class \b is an assertion, which parseTerm takes)
+      case 'c':
+      {
+        if (this.at == this.end || regexLower(u8(*this.at)) < 'a' || regexLower(u8(*this.at)) > 'z')
+          throw RegexError(regexConstants::error_escape);
+        result.byte = u8(u8(*this.at++) % 32);
+      }
+      case 'x', 'u':
+      {
+        i32 digits = c == 'x' ? 2 : 4;
+        u32 value = 0;
+        for (i32 i = 0; i < digits; ++i)
+        {
+          if (this.at == this.end || regexHexValue(*this.at) < 0)
+            throw RegexError(regexConstants::error_escape);
+          value = value * 16 + u32(regexHexValue(*this.at++));
+        }
+        if (value > 0xFF)
+          throw RegexError(regexConstants::error_escape); // no byte: a code unit past 0xFF is not cut to one
+        result.byte = u8(value);
+      }
+      case '0':
+      {
+        if (this.at != this.end && regexIsDigit(*this.at))
+          throw RegexError(regexConstants::error_escape);
+        result.byte = 0;
+      }
+      case '1', '2', '3', '4', '5', '6', '7', '8', '9':
+        throw RegexError(regexConstants::error_escape); // (a back reference, in a class)
+      default:
+        result.byte = u8(c);
+    }
+    return result;
+  }
+
+  // CharacterClass, after its `[`: [] matches nothing and [^] any byte, as in ECMAScript.
+  u32 parseClass()
+  {
+    bool negated = false;
+    if (this.at != this.end && *this.at == '^')
+    {
+      negated = true;
+      ++this.at;
+    }
+    RegexByteSet set;
+    while (true)
+    {
+      if (this.at == this.end)
+        throw RegexError(regexConstants::error_brack);
+      if (*this.at == ']')
+      {
+        ++this.at;
+        break;
+      }
+      RegexClassAtom first = this.parseClassAtom();
+      if (this.end - this.at >= 2 && *this.at == '-' && this.at[1] != ']')
+      {
+        ++this.at;
+        RegexClassAtom last = this.parseClassAtom();
+        if (first.isSet || last.isSet || first.byte > last.byte)
+          throw RegexError(regexConstants::error_range);
+        set.addRange(first.byte, last.byte);
+      }
+      else if (first.isSet)
+        set.addSet(first.set);
+      else
+        set.add(first.byte);
+    }
+    if (this.icase)
+      set.addOtherCases();
+    if (negated)
+      set.invert();
+    return this.setNode(set);
+  }
+
+  // ClassAtom: a byte, an escape, [:name:], [.c.] (the byte c) or [=c=] (the set of c's equivalents: c alone).
+  RegexClassAtom parseClassAtom()
+  {
+    char c = *this.at;
+    if (c == '\\')
+    {
+      ++this.at;
+      if (this.at == this.end)
+        throw RegexError(regexConstants::error_escape);
+      return this.parseEscape();
+    }
+    if (c == '[' && this.end - this.at >= 2 && (this.at[1] == ':' || this.at[1] == '.' || this.at[1] == '='))
+      return this.parseBracketName();
+    ++this.at;
+    RegexClassAtom result;
+    result.byte = u8(c);
+    return result;
+  }
+
+  RegexClassAtom parseBracketName()
+  {
+    char kind = this.at[1];
+    const char* nameStart = this.at + 2;
+    const char* p = nameStart;
+    while (this.end - p >= 2 && !(p[0] == kind && p[1] == ']'))
+      ++p;
+    if (this.end - p < 2)
+      throw RegexError(regexConstants::error_brack);
+    StringView name(nameStart, p);
+    this.at = p + 2;
+    RegexClassAtom result;
+    if (kind == ':')
+    {
+      if (!regexNamedClass(name, this.icase, result.set))
+        throw RegexError(regexConstants::error_ctype);
+      result.isSet = true;
+      return result;
+    }
+    if (name.size() != 1)
+      throw RegexError(regexConstants::error_collate);
+    if (kind == '.')
+    {
+      result.byte = u8(name[0]);
+      return result;
+    }
+    result.set.add(u8(name[0]));
+    result.isSet = true;
+    return result;
+  }
+
+  const char* at = nullptr;
+  const char* end = nullptr;
+  bool icase = false;
+  bool nosubs = false;
+  u32 depth = 0;
+  u32 highestBackReference = 0;
+};
+
+// --- The program ---
+
+enum class RegexOp : u8
+{
+  Byte,            // a: the byte
+  Set,             // a: the set
+  Split,           // go on, and on failure to a
+  Jump,            // to a
+  Save,            // a: the slot (2 * group, + 1 for its end)
+  LineStart,       // ^
+  LineEnd,         // $
+  WordBoundary,    // \b
+  NotWordBoundary, // \B
+  BackReference,   // a: the group
+  LookStart,       // a: the instruction after the lookahead (negative: (?!)
+  LookEnd,         // the lookahead's body matched
+  RepeatStart,     // a: the loop, its count set to 0
+  Repeat,          // a: the loop, b: the instruction after it; min, max, greedy; the groups its body resets
+  RepeatEnd,       // a: the loop, b: its Repeat
+  RepeatByte,      // a: the byte, matched min to max times (greedy or not)
+  RepeatSet,       // a: the set, matched min to max times
+  Match,
+};
+
+struct RegexInstruction
+{
+  RegexOp op = RegexOp::Match;
+  bool greedy = true;
+  bool negative = false;
+  u32 a = 0;
+  u32 b = 0;
+  u32 min = 0;
+  u32 max = 0;
+  u32 firstGroup = 0;
+  u32 groupCount = 0;
+};
+
+// A compiled pattern, which Regex's copies share.
+class RegexProgram
+{
+public:
+  Vector<RegexInstruction> code;
+  Vector<RegexByteSet> sets;
+  RegexByteSet firstBytes;  // the bytes a match can begin with, when it cannot be empty
+  u32 groupCount = 0;
+  u32 loopCount = 0;
+  bool icase = false;
+  bool multiline = false;
+  bool canBeEmpty = true;   // a match can be empty: every position of the text is tried
+  bool anchored = false;    // a ^ starts every match and the pattern is not multiline: only the text's start is tried
+};
+
+// Compiles a parser's tree to a program.
+class RegexCompiler
+{
+public:
+  RegexCompiler(const RegexParser& parser, RegexProgram& program) : parser(parser), program(program) {}
+
+  void compile(u32 index)
+  {
+    const RegexNode& node = this.parser.nodes[index];
+    switch (node.kind)
+    {
+      case RegexNodeKind::Empty:
+        return;
+      case RegexNodeKind::Byte:
+        this.emit(RegexOp::Byte, node.value);
+      case RegexNodeKind::Set:
+        this.emit(RegexOp::Set, node.value);
+      case RegexNodeKind::Sequence:
+      {
+        for (u32 child = node.child; child != regexNone; child = this.parser.nodes[child].next)
+          this.compile(child);
+      }
+      case RegexNodeKind::Alternation:
+      {
+        // Split to the next alternative, this one, a Jump past the rest; the last alternative alone.
+        Vector<u32> jumps;
+        u32 child = node.child;
+        while (this.parser.nodes[child].next != regexNone)
+        {
+          u32 split = this.emit(RegexOp::Split, 0);
+          this.compile(child);
+          jumps.push_back(this.emit(RegexOp::Jump, 0));
+          this.program.code[split].a = this.here();
+          child = this.parser.nodes[child].next;
+        }
+        this.compile(child);
+        for (u32 jump : jumps)
+          this.program.code[jump].a = this.here();
+      }
+      case RegexNodeKind::Group:
+      {
+        if (node.value == 0)
+        {
+          this.compile(node.child);
+          return;
+        }
+        this.emit(RegexOp::Save, 2 * node.value);
+        this.compile(node.child);
+        this.emit(RegexOp::Save, 2 * node.value + 1);
+      }
+      case RegexNodeKind::Repeat:
+        this.compileRepeat(node);
+      case RegexNodeKind::LineStart:
+        this.emit(RegexOp::LineStart, 0);
+      case RegexNodeKind::LineEnd:
+        this.emit(RegexOp::LineEnd, 0);
+      case RegexNodeKind::WordBoundary:
+        this.emit(RegexOp::WordBoundary, 0);
+      case RegexNodeKind::NotWordBoundary:
+        this.emit(RegexOp::NotWordBoundary, 0);
+      case RegexNodeKind::BackReference:
+        this.emit(RegexOp::BackReference, node.value);
+      case RegexNodeKind::LookAhead, RegexNodeKind::NegativeLookAhead:
+      {
+        u32 start = this.emit(RegexOp::LookStart, 0);
+        this.program.code[start].negative = node.kind == RegexNodeKind::NegativeLookAhead;
+        this.compile(node.child);
+        this.emit(RegexOp::LookEnd, 0);
+        this.program.code[start].a = this.here();
+      }
+    }
+  }
+
+  // The bytes a match of the node can begin with, added to bytes; whether it can match empty, so that what follows
+  // it can begin the match too. Assertions add nothing: what follows them begins the match.
+  bool addFirstBytes(u32 index, RegexByteSet& bytes)
+  {
+    const RegexNode& node = this.parser.nodes[index];
+    switch (node.kind)
+    {
+      case RegexNodeKind::Empty, RegexNodeKind::LineStart, RegexNodeKind::LineEnd, RegexNodeKind::WordBoundary,
+        RegexNodeKind::NotWordBoundary, RegexNodeKind::LookAhead, RegexNodeKind::NegativeLookAhead:
+        return true;
+      case RegexNodeKind::Byte:
+      {
+        bytes.add(u8(node.value));
+        return false;
+      }
+      case RegexNodeKind::Set:
+      {
+        bytes.addSet(this.parser.sets[node.value]);
+        return false;
+      }
+      case RegexNodeKind::Sequence:
+      {
+        for (u32 child = node.child; child != regexNone; child = this.parser.nodes[child].next)
+        {
+          if (!this.addFirstBytes(child, bytes))
+            return false;
+        }
+        return true;
+      }
+      case RegexNodeKind::Alternation:
+      {
+        bool empty = false;
+        for (u32 child = node.child; child != regexNone; child = this.parser.nodes[child].next)
+        {
+          if (this.addFirstBytes(child, bytes))
+            empty = true;
+        }
+        return empty;
+      }
+      case RegexNodeKind::Group:
+        return this.addFirstBytes(node.child, bytes);
+      case RegexNodeKind::Repeat:
+      {
+        if (node.max == 0)
+          return true;
+        return this.addFirstBytes(node.child, bytes) || node.min == 0;
+      }
+      case RegexNodeKind::BackReference:
+      {
+        RegexByteSet any; // (what a back reference matches is not known before the match)
+        any.invert();
+        bytes.addSet(any);
+        return true;
+      }
+    }
+  }
+
+  // Whether every match of the node begins with ^.
+  bool startsWithLineStart(u32 index) const
+  {
+    const RegexNode& node = this.parser.nodes[index];
+    switch (node.kind)
+    {
+      case RegexNodeKind::LineStart:
+        return true;
+      case RegexNodeKind::Sequence:
+        return node.child != regexNone && this.startsWithLineStart(node.child);
+      case RegexNodeKind::Group:
+        return this.startsWithLineStart(node.child);
+      case RegexNodeKind::Alternation:
+      {
+        for (u32 child = node.child; child != regexNone; child = this.parser.nodes[child].next)
+        {
+          if (!this.startsWithLineStart(child))
+            return false;
+        }
+        return true;
+      }
+      case RegexNodeKind::Empty, RegexNodeKind::Byte, RegexNodeKind::Set, RegexNodeKind::Repeat, RegexNodeKind::LineEnd,
+        RegexNodeKind::WordBoundary, RegexNodeKind::NotWordBoundary, RegexNodeKind::BackReference, RegexNodeKind::LookAhead,
+        RegexNodeKind::NegativeLookAhead:
+        return false;
+    }
+  }
+
+private:
+  u32 here() const { return u32(this.program.code.size()); }
+
+  u32 emit(RegexOp op, u32 a)
+  {
+    RegexInstruction instruction;
+    instruction.op = op;
+    instruction.a = a;
+    this.program.code.push_back(instruction);
+    return this.here() - 1;
+  }
+
+  // ECMAScript's RepeatMatcher: a byte or a set repeated is one instruction; anything else a loop that counts its
+  // iterations, resets the groups in its body as each begins, and fails an iteration that matches empty once the
+  // minimum is met.
+  void compileRepeat(const RegexNode& node)
+  {
+    if (node.max == 0)
+      return; // never matched: its groups stay undefined
+    if (node.min == 1 && node.max == 1)
+    {
+      this.compile(node.child);
+      return;
+    }
+    const RegexNode& body = this.parser.nodes[node.child];
+    if (body.kind == RegexNodeKind::Byte || body.kind == RegexNodeKind::Set)
+    {
+      u32 repeat = this.emit(body.kind == RegexNodeKind::Byte ? RegexOp::RepeatByte : RegexOp::RepeatSet, body.value);
+      RegexInstruction& instruction = this.program.code[repeat];
+      instruction.min = node.min;
+      instruction.max = node.max;
+      instruction.greedy = node.greedy;
+      return;
+    }
+    u32 loop = this.program.loopCount++;
+    this.emit(RegexOp::RepeatStart, loop);
+    u32 test = this.emit(RegexOp::Repeat, loop);
+    RegexInstruction& instruction = this.program.code[test];
+    instruction.min = node.min;
+    instruction.max = node.max;
+    instruction.greedy = node.greedy;
+    instruction.firstGroup = node.firstGroup;
+    instruction.groupCount = node.groupCount;
+    this.compile(node.child);
+    u32 end = this.emit(RegexOp::RepeatEnd, loop);
+    this.program.code[end].b = test;
+    this.program.code[test].b = this.here();
+  }
+
+  const RegexParser& parser;
+  RegexProgram& program;
+};
+
+// The program of a pattern, or a RegexError.
+SharedPtr<RegexProgram> compileRegex(const char* pattern, const char* patternEnd, regexConstants::SyntaxOptionType options)
+{
+  RegexParser parser(pattern, patternEnd, options);
+  u32 root = parser.parse();
+  SharedPtr<RegexProgram> program = makeShared<RegexProgram>();
+  program->groupCount = parser.groupCount;
+  program->icase = options.has(regexConstants::icase);
+  program->multiline = options.has(regexConstants::multiline);
+  RegexCompiler compiler(parser, *program);
+  compiler.compile(root);
+  RegexInstruction match;
+  match.op = RegexOp::Match;
+  program->code.push_back(match);
+  program->sets = parser.sets;
+  program->canBeEmpty = compiler.addFirstBytes(root, program->firstBytes);
+  program->anchored = !program->multiline && compiler.startsWithLineStart(root);
+  return program;
+}
+
+// --- Matching ---
+
+enum class RegexBacktrackKind : u8
+{
+  Choice,     // resume at the instruction index with the position
+  EnterLoop,  // the lazy loop's Repeat at index: enter its body at the position
+  Capture,    // undo: the slot index was the position
+  Loop,       // undo: loop index's count was the position and its start extra
+  ByteGreedy, // the RepeatByte or RepeatSet at index took extra bytes from the position: one fewer
+  ByteLazy,   // the lazy RepeatByte or RepeatSet at index took extra bytes from the position, and the next matches: one more
+  Look,       // the LookStart at index, begun at the position
+};
+
+struct RegexBacktrack
+{
+  RegexBacktrackKind kind = RegexBacktrackKind::Choice;
+  u32 index = 0;
+  i64 position = 0;
+  i64 extra = 0;
+};
+
+struct RegexLoop
+{
+  i64 count = 0;
+  i64 start = -1; // where its iteration began
+};
+
+// Runs a program over a text, [text, text + length), with what the flags say of its ends: backtracking in
+// ECMAScript's order of preference, on its own stack of choices and of what to undo.
+class RegexMatcher
+{
+public:
+  RegexMatcher(const RegexProgram& program, const char* text, i64 length, regexConstants::MatchFlagType flags)
+    : program(program), text(text), length(length)
+  {
+    this.prevAvailable = flags.has(regexConstants::match_prev_avail);
+    this.notBol = flags.has(regexConstants::match_not_bol) && !this.prevAvailable;
+    this.notBow = flags.has(regexConstants::match_not_bow) && !this.prevAvailable;
+    this.notEol = flags.has(regexConstants::match_not_eol);
+    this.notEow = flags.has(regexConstants::match_not_eow);
+    this.notNull = flags.has(regexConstants::match_not_null);
+    this.continuous = flags.has(regexConstants::match_continuous);
+    this.captures.resize(2 * (ContainerSize(program.groupCount) + 1), -1);
+    this.loops.resize(program.loopCount);
+  }
+
+  // A search of [first, last) (regex_search) or a match of all of it (regex_match): whether one was found, and
+  // the groups in m.
+  static bool find(const char* first, const char* last, MatchResults<const char*>* m, const Regex& e,
+                   regexConstants::MatchFlagType flags, bool whole)
+  {
+    if (e.program.get() == nullptr)
+    {
+      if (m != nullptr)
+        RegexMatcher::fillNotFound(*m, first, last);
+      return false; // (a Regex made empty matches nothing)
+    }
+    RegexMatcher matcher(*e.program, first, last - first, flags);
+    bool found = whole ? matcher.run(0, true) : matcher.search();
+    if (m == nullptr)
+      return found;
+    if (!found)
+    {
+      RegexMatcher::fillNotFound(*m, first, last);
+      return false;
+    }
+    m->subs.clear();
+    m->start = first;
+    m->isReady = true;
+    m->unmatched = SubMatch<const char*>(last, last, false);
+    for (u32 group = 0; group <= matcher.program.groupCount; ++group)
+    {
+      i64 begin = matcher.captures[2 * group];
+      i64 end = matcher.captures[2 * group + 1];
+      if (begin >= 0 && end >= 0)
+        m->subs.push_back(SubMatch<const char*>(first + begin, first + end, true));
+      else
+        m->subs.push_back(m->unmatched);
+    }
+    const SubMatch<const char*>& whole0 = m->subs[0];
+    m->prefixMatch = SubMatch<const char*>(first, whole0.first, whole0.first != first);
+    m->suffixMatch = SubMatch<const char*>(whole0.second, last, whole0.second != last);
+    return true;
+  }
+
+private:
+  static void fillNotFound(MatchResults<const char*>& m, const char* first, const char* last)
+  {
+    m.subs.clear();
+    m.start = first;
+    m.isReady = true;
+    m.unmatched = SubMatch<const char*>(last, last, false);
+    m.prefixMatch = m.unmatched;
+    m.suffixMatch = m.unmatched;
+  }
+
+  // regex_search's: the first position a match starts at (none before it, ECMAScript's leftmost), and its groups.
+  bool search()
+  {
+    if (this.program.anchored)
+      return this.run(0, false);
+    for (i64 start = 0;; ++start)
+    {
+      if (!this.program.canBeEmpty)
+      {
+        // A match takes a byte: skip the positions whose byte no match begins with.
+        if (this.continuous)
+        {
+          if (this.length == 0 || !this.program.firstBytes.has(u8(this.text[0])))
+            return false;
+        }
+        else
+        {
+          while (start < this.length && !this.program.firstBytes.has(u8(this.text[start])))
+            ++start;
+          if (start == this.length)
+            return false;
+        }
+      }
+      if (this.run(start, false))
+        return true;
+      if (this.continuous || start >= this.length)
+        return false;
+    }
+  }
+
+  // Whether a match starts at start (and ends at the text's end, when whole): captures holds its groups.
+  bool run(i64 start, bool whole)
+  {
+    this.top = 0;
+    this.looks.clear();
+    for (i64& slot : this.captures)
+      slot = -1;
+    const RegexInstruction* code = this.program.code.data();
+    u32 pc = 0;
+    i64 position = start;
+    while (true)
+    {
+      const RegexInstruction& instruction = code[pc];
+      bool matched = true;
+      switch (instruction.op)
+      {
+        case RegexOp::Byte:
+        {
+          matched = position < this.length && u8(this.text[position]) == instruction.a;
+          ++position;
+          ++pc;
+        }
+        case RegexOp::Set:
+        {
+          matched = position < this.length && this.program.sets[instruction.a].has(u8(this.text[position]));
+          ++position;
+          ++pc;
+        }
+        case RegexOp::Split:
+        {
+          this.push(RegexBacktrackKind::Choice, instruction.a, position, 0);
+          ++pc;
+        }
+        case RegexOp::Jump:
+          pc = instruction.a;
+        case RegexOp::Save:
+        {
+          this.push(RegexBacktrackKind::Capture, instruction.a, this.captures[instruction.a], 0);
+          this.captures[instruction.a] = position;
+          ++pc;
+        }
+        case RegexOp::LineStart:
+        {
+          matched = this.atLineStart(position);
+          ++pc;
+        }
+        case RegexOp::LineEnd:
+        {
+          matched = this.atLineEnd(position);
+          ++pc;
+        }
+        case RegexOp::WordBoundary:
+        {
+          matched = this.atWordBoundary(position);
+          ++pc;
+        }
+        case RegexOp::NotWordBoundary:
+        {
+          matched = !this.atWordBoundary(position);
+          ++pc;
+        }
+        case RegexOp::BackReference:
+        {
+          matched = this.matchBackReference(instruction.a, position);
+          ++pc;
+        }
+        case RegexOp::LookStart:
+        {
+          this.looks.push_back(this.top);
+          this.push(RegexBacktrackKind::Look, pc, position, 0);
+          ++pc;
+        }
+        case RegexOp::LookEnd:
+        {
+          // The body matched. A lookahead keeps what it captured and none of its choices (it is atomic); a
+          // negative one fails, undoing what its body did.
+          ContainerSize barrier = this.looks.back();
+          this.looks.pop_back();
+          RegexBacktrack look = this.stack[barrier];
+          const RegexInstruction& lookStart = code[look.index];
+          if (lookStart.negative)
+          {
+            this.undoTo(barrier);
+            matched = false;
+          }
+          else
+          {
+            ContainerSize kept = barrier;
+            for (ContainerSize i = barrier + 1; i < this.top; ++i)
+            {
+              RegexBacktrackKind kind = this.stack[i].kind;
+              if (kind == RegexBacktrackKind::Capture || kind == RegexBacktrackKind::Loop)
+                this.stack[kept++] = this.stack[i];
+            }
+            this.top = kept;
+            position = look.position;
+            pc = lookStart.a;
+          }
+        }
+        case RegexOp::RepeatStart:
+        {
+          RegexLoop& loop = this.loops[instruction.a];
+          this.push(RegexBacktrackKind::Loop, instruction.a, loop.count, loop.start);
+          loop.count = 0;
+          loop.start = -1;
+          ++pc;
+        }
+        case RegexOp::Repeat:
+        {
+          i64 count = this.loops[instruction.a].count;
+          if (count < i64(instruction.min))
+          {
+            this.enterLoop(instruction, position);
+            ++pc;
+          }
+          else if (instruction.max != regexUnbounded && count >= i64(instruction.max))
+            pc = instruction.b;
+          else if (instruction.greedy)
+          {
+            this.push(RegexBacktrackKind::Choice, instruction.b, position, 0);
+            this.enterLoop(instruction, position);
+            ++pc;
+          }
+          else
+          {
+            this.push(RegexBacktrackKind::EnterLoop, pc, position, 0);
+            pc = instruction.b;
+          }
+        }
+        case RegexOp::RepeatEnd:
+        {
+          RegexLoop& loop = this.loops[instruction.a];
+          if (loop.count >= i64(code[instruction.b].min) && position == loop.start)
+            matched = false; // an iteration that matched empty once the minimum is met
+          else
+          {
+            this.push(RegexBacktrackKind::Loop, instruction.a, loop.count, loop.start);
+            ++loop.count;
+            pc = instruction.b;
+          }
+        }
+        case RegexOp::RepeatByte, RegexOp::RepeatSet:
+        {
+          i64 available = this.length - position;
+          i64 most = instruction.max == regexUnbounded || i64(instruction.max) > available ? available : i64(instruction.max);
+          i64 least = i64(instruction.min);
+          i64 count = 0;
+          if (instruction.greedy)
+          {
+            while (count < most && this.repeatMatches(instruction, this.text[position + count]))
+              ++count;
+            if (count < least)
+              matched = false;
+            else if (count > least)
+              this.push(RegexBacktrackKind::ByteGreedy, pc, position, count);
+          }
+          else
+          {
+            while (count < least && count < most && this.repeatMatches(instruction, this.text[position + count]))
+              ++count;
+            if (count < least)
+              matched = false;
+            else if (count < most && this.repeatMatches(instruction, this.text[position + count]))
+              this.push(RegexBacktrackKind::ByteLazy, pc, position, count);
+          }
+          position += count;
+          ++pc;
+        }
+        case RegexOp::Match:
+        {
+          if ((whole && position != this.length) || (this.notNull && position == start))
+            matched = false;
+          else
+          {
+            this.captures[0] = start;
+            this.captures[1] = position;
+            return true;
+          }
+        }
+      }
+      if (!matched && !this.backtrack(pc, position))
+        return false;
+    }
+  }
+
+  // Undoes to the last choice and takes it: false when no choice is left.
+  bool backtrack(u32& pc, i64& position)
+  {
+    while (this.top > 0)
+    {
+      RegexBacktrack entry = this.stack[--this.top];
+      switch (entry.kind)
+      {
+        case RegexBacktrackKind::Capture:
+          this.captures[entry.index] = entry.position;
+        case RegexBacktrackKind::Loop:
+        {
+          RegexLoop& loop = this.loops[entry.index];
+          loop.count = entry.position;
+          loop.start = entry.extra;
+        }
+        case RegexBacktrackKind::Choice:
+        {
+          pc = entry.index;
+          position = entry.position;
+          return true;
+        }
+        case RegexBacktrackKind::EnterLoop:
+        {
+          position = entry.position;
+          this.enterLoop(this.program.code[entry.index], position);
+          pc = entry.index + 1;
+          return true;
+        }
+        case RegexBacktrackKind::ByteGreedy:
+        {
+          const RegexInstruction& instruction = this.program.code[entry.index];
+          i64 count = entry.extra - 1;
+          if (count > i64(instruction.min))
+            this.push(RegexBacktrackKind::ByteGreedy, entry.index, entry.position, count);
+          position = entry.position + count;
+          pc = entry.index + 1;
+          return true;
+        }
+        case RegexBacktrackKind::ByteLazy:
+        {
+          const RegexInstruction& instruction = this.program.code[entry.index];
+          i64 count = entry.extra + 1;
+          position = entry.position + count;
+          if ((instruction.max == regexUnbounded || count < i64(instruction.max)) && position < this.length &&
+              this.repeatMatches(instruction, this.text[position]))
+            this.push(RegexBacktrackKind::ByteLazy, entry.index, entry.position, count);
+          pc = entry.index + 1;
+          return true;
+        }
+        case RegexBacktrackKind::Look:
+        {
+          // The lookahead's body cannot match: a negative one holds, a positive one fails.
+          this.looks.pop_back();
+          const RegexInstruction& lookStart = this.program.code[entry.index];
+          if (lookStart.negative)
+          {
+            position = entry.position;
+            pc = lookStart.a;
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // Undoes what the stack records above size, and drops it.
+  void undoTo(ContainerSize size)
+  {
+    while (this.top > size)
+    {
+      const RegexBacktrack& entry = this.stack[this.top - 1];
+      if (entry.kind == RegexBacktrackKind::Capture)
+        this.captures[entry.index] = entry.position;
+      else if (entry.kind == RegexBacktrackKind::Loop)
+      {
+        this.loops[entry.index].count = entry.position;
+        this.loops[entry.index].start = entry.extra;
+      }
+      --this.top;
+    }
+  }
+
+  // (in place, and growing out of the way: Vector::push_back's growth kept it from being inlined into run, and pushes
+  // took two thirds of a backtracking search's time)
+  void push(RegexBacktrackKind kind, u32 index, i64 position, i64 extra)
+  {
+    if (this.top == this.stack.size())
+      this.growStack();
+    RegexBacktrack& entry = this.stack[this.top++];
+    entry.kind = kind;
+    entry.index = index;
+    entry.position = position;
+    entry.extra = extra;
+  }
+
+  void growStack() { this.stack.resize(this.top < 64 ? 64 : 2 * this.top); }
+
+  // An iteration of a loop begins at position: the groups in its body are undefined again.
+  void enterLoop(const RegexInstruction& repeat, i64 position)
+  {
+    RegexLoop& loop = this.loops[repeat.a];
+    this.push(RegexBacktrackKind::Loop, repeat.a, loop.count, loop.start);
+    loop.start = position;
+    u32 end = 2 * (repeat.firstGroup + repeat.groupCount + 1);
+    for (u32 slot = 2 * (repeat.firstGroup + 1); slot < end; ++slot)
+    {
+      if (this.captures[slot] != -1)
+      {
+        this.push(RegexBacktrackKind::Capture, slot, this.captures[slot], 0);
+        this.captures[slot] = -1;
+      }
+    }
+  }
+
+  bool repeatMatches(const RegexInstruction& repeat, char c) const
+  {
+    if (repeat.op == RegexOp::RepeatByte)
+      return u8(c) == repeat.a;
+    return this.program.sets[repeat.a].has(u8(c));
+  }
+
+  // ^: the text's start (unless match_not_bol, or match_prev_avail), or under multiline a position after \n or \r.
+  bool atLineStart(i64 position) const
+  {
+    if (position == 0 && !this.prevAvailable)
+      return !this.notBol;
+    return this.program.multiline && regexIsLineTerminator(this.text[position - 1]);
+  }
+
+  // $: the text's end (unless match_not_eol), or under multiline a position before \n or \r.
+  bool atLineEnd(i64 position) const
+  {
+    if (position == this.length)
+      return !this.notEol;
+    return this.program.multiline && regexIsLineTerminator(this.text[position]);
+  }
+
+  // \b: a word byte on one side and none on the other (the text's ends have none, but for match_prev_avail's byte
+  // before it); never at the start under match_not_bow, nor at the end under match_not_eow.
+  bool atWordBoundary(i64 position) const
+  {
+    if ((position == 0 && this.notBow) || (position == this.length && this.notEow))
+      return false;
+    bool before = (position > 0 || this.prevAvailable) && regexIsWordByte(this.text[position - 1]);
+    bool after = position < this.length && regexIsWordByte(this.text[position]);
+    return before != after;
+  }
+
+  // \n: the bytes group n matched (under icase their letters in either case), or nothing when it is undefined.
+  bool matchBackReference(u32 group, i64& position) const
+  {
+    i64 begin = this.captures[2 * group];
+    i64 end = this.captures[2 * group + 1];
+    if (begin < 0 || end < 0)
+      return true;
+    i64 count = end - begin;
+    if (count > this.length - position)
+      return false;
+    for (i64 i = 0; i < count; ++i)
+    {
+      u8 expected = u8(this.text[begin + i]);
+      u8 actual = u8(this.text[position + i]);
+      if (expected != actual && (!this.program.icase || regexLower(expected) != regexLower(actual)))
+        return false;
+    }
+    position += count;
+    return true;
+  }
+
+  const RegexProgram& program;
+  const char* text = nullptr;
+  i64 length = 0;
+  bool prevAvailable = false;
+  bool notBol = false;
+  bool notBow = false;
+  bool notEol = false;
+  bool notEow = false;
+  bool notNull = false;
+  bool continuous = false;
+  Vector<i64> captures;           // 2 slots for each group, its start and its end: -1 for undefined
+  Vector<RegexLoop> loops;
+  Vector<RegexBacktrack> stack;   // [0, top): the choices, and what to undo when backtracking past them
+  ContainerSize top = 0;
+  Vector<ContainerSize> looks;    // the stack's Look entries of the lookaheads being matched
+};
+
+// --- The public classes ---
+
+// A compiled pattern (std::regex): ECMAScript's grammar over bytes (docs/stdlib/regex.md). A copy shares the
+// compiled program; a Regex made empty matches nothing.
+class Regex
+{
+public:
+  using value_type = char;
+  using flag_type = regexConstants::SyntaxOptionType;
+
+  static constexpr regexConstants::SyntaxOptionType icase = regexConstants::icase;
+  static constexpr regexConstants::SyntaxOptionType nosubs = regexConstants::nosubs;
+  static constexpr regexConstants::SyntaxOptionType optimize = regexConstants::optimize;
+  static constexpr regexConstants::SyntaxOptionType collate = regexConstants::collate;
+  static constexpr regexConstants::SyntaxOptionType ECMAScript = regexConstants::ECMAScript;
+  static constexpr regexConstants::SyntaxOptionType multiline = regexConstants::multiline;
+
+  Regex(StringView pattern, regexConstants::SyntaxOptionType options = regexConstants::ECMAScript)
+  {
+    this.assign(pattern, options);
+  }
+
+  Regex(const char* pattern, ContainerSize count, regexConstants::SyntaxOptionType options = regexConstants::ECMAScript)
+  {
+    this.assign(StringView(pattern, count), options);
+  }
+
+  Regex(const char* first, const char* last, regexConstants::SyntaxOptionType options = regexConstants::ECMAScript)
+  {
+    this.assign(StringView(first, last), options);
+  }
+
+  Regex& operator=(StringView pattern) { return this.assign(pattern); }
+
+  Regex& assign(StringView pattern, regexConstants::SyntaxOptionType options = regexConstants::ECMAScript)
+  {
+    this.program = compileRegex(pattern.data(), pattern.data() + pattern.size(), options);
+    this.options = options;
+    return this;
+  }
+
+  Regex& assign(const Regex& other)
+  {
+    this = other;
+    return this;
+  }
+
+  // The groups that capture (std::regex::mark_count): none under nosubs.
+  u32 mark_count() const { return this.program.get() == nullptr ? 0 : this.program->groupCount; }
+  regexConstants::SyntaxOptionType flags() const { return this.options; }
+
+  void swap(Regex& other)
+  {
+    Regex old = this;
+    this = other;
+    other = old;
+  }
+
+private:
+  friend class RegexMatcher;
+
+  SharedPtr<RegexProgram> program;
+  regexConstants::SyntaxOptionType options;
+};
+
+void swap(Regex& a, Regex& b) { a.swap(b); }
+
+// What one group of a match matched (std::sub_match): [first, second), when matched.
+template<typename It>
+struct SubMatch
+{
+  using iterator = It;
+  using value_type = char;
+  using difference_type = i64;
+  using string_type = String;
+
+  difference_type length() const { return this.matched ? this.second - this.first : 0; }
+  String str() const { return this.matched ? String(this.first, this.second) : String(); }
+  implicit operator String() const { return this.str(); }
+
+  i32 compare(const SubMatch<It>& other) const { return this.text().compare(other.text()); }
+  i32 compare(const String& other) const { return this.text().compare(StringView(other)); }
+  i32 compare(const char* other) const { return this.text().compare(StringView(other)); }
+
+  bool operator==(const SubMatch<It>& other) const { return this.compare(other) == 0; }
+  bool operator==(const String& other) const { return this.compare(other) == 0; }
+  bool operator==(const char* other) const { return this.compare(other) == 0; }
+  strong_ordering operator<=>(const SubMatch<It>& other) const { return strong_ordering(String::signOf(this.compare(other))); }
+  strong_ordering operator<=>(const String& other) const { return strong_ordering(String::signOf(this.compare(other))); }
+  strong_ordering operator<=>(const char* other) const { return strong_ordering(String::signOf(this.compare(other))); }
+
+  void appendTo(String& out) const { out << this.text(); }
+
+  // The bytes matched: none when not matched.
+  StringView text() const { return this.matched ? StringView(this.first, this.second) : StringView(); }
+
+  It first = It();
+  It second = It();
+  bool matched = false;
+};
+
+using CSubMatch = SubMatch<const char*>;
+using SSubMatch = SubMatch<const char*>;
+
+// The result of a match or a search (std::match_results): the whole match ([0]) and each group's, what came before
+// it (prefix) and after it (suffix). Not ready until a match or search has filled it; empty when it found nothing.
+template<typename It>
+class MatchResults
+{
+public:
+  using value_type = SubMatch<It>;
+  using const_reference = const SubMatch<It>&;
+  using reference = const SubMatch<It>&;
+  using const_iterator = const SubMatch<It>*;
+  using iterator = const SubMatch<It>*;
+  using difference_type = i64;
+  using size_type = ContainerSize;
+  using char_type = char;
+  using string_type = String;
+
+  bool ready() const { return this.isReady; }
+  // One more than the pattern's groups after a match was found; 0 when none was.
+  ContainerSize size() const { return this.subs.size(); }
+  ContainerSize max_size() const { return maxContainerSize; }
+  bool empty() const { return this.subs.empty(); }
+
+  i64 length(ContainerSize n = 0) const { return this.group(n).length(); }
+  // From the start of the text searched (of a RegexIterator's whole text) to where group n begins.
+  i64 position(ContainerSize n = 0) const { return this.group(n).first - this.start; }
+  String str(ContainerSize n = 0) const { return this.group(n).str(); }
+  // Group n's; past the last group, one that did not match.
+  const SubMatch<It>& operator[](ContainerSize n) const { return this.group(n); }
+  const SubMatch<It>& prefix() const { return this.prefixMatch; }
+  const SubMatch<It>& suffix() const { return this.suffixMatch; }
+
+  const SubMatch<It>* begin() const { return this.subs.data(); }
+  const SubMatch<It>* end() const { return this.subs.data() + this.subs.size(); }
+  const SubMatch<It>* cbegin() const { return this.begin(); }
+  const SubMatch<It>* cend() const { return this.end(); }
+
+  // fmt with the match's parts put in (docs/stdlib/regex.md, "Replacements"): $& $1 $12 $` $' $$, or under
+  // format_sed & \1 and \ before another byte.
+  String format(StringView fmt, regexConstants::MatchFlagType flags = regexConstants::format_default) const
+  {
+    String out;
+    this.appendFormat(out, fmt, flags);
+    return out;
+  }
+
+  template<typename Out>
+  Out format(Out out, const char* fmtFirst, const char* fmtLast,
+             regexConstants::MatchFlagType flags = regexConstants::format_default) const
+  {
+    String text = this.format(StringView(fmtFirst, fmtLast), flags);
+    for (char c : text)
+    {
+      *out = c;
+      ++out;
+    }
+    return out;
+  }
+
+  void appendFormat(String& out, StringView fmt, regexConstants::MatchFlagType flags) const
+  {
+    ContainerSize count = fmt.size();
+    if (flags.has(regexConstants::format_sed))
+    {
+      for (ContainerSize i = 0; i < count; ++i)
+      {
+        char c = fmt[i];
+        if (c == '&')
+          out << this.group(0);
+        else if (c != '\\')
+          out << c;
+        else if (i + 1 == count)
+          out << '\\';
+        else
+        {
+          char next = fmt[++i];
+          if (regexIsDigit(next))
+            out << this.group(ContainerSize(next - '0'));
+          else
+            out << next;
+        }
+      }
+      return;
+    }
+    for (ContainerSize i = 0; i < count;)
+    {
+      char c = fmt[i++];
+      if (c != '$' || i == count)
+      {
+        out << c;
+        continue;
+      }
+      char next = fmt[i];
+      if (next == '$')
+        out << '$';
+      else if (next == '&')
+        out << this.group(0);
+      else if (next == '`')
+        out << this.prefixMatch;
+      else if (next == '\'')
+        out << this.suffixMatch;
+      else if (regexIsDigit(next))
+      {
+        ContainerSize n = ContainerSize(next - '0');
+        if (i + 1 < count && regexIsDigit(fmt[i + 1]))
+          n = n * 10 + ContainerSize(fmt[++i] - '0');
+        if (n < this.subs.size())
+          out << this.group(n);
+      }
+      else
+      {
+        out << '$'; // a $ before anything else is itself, and the byte after it is read again
+        continue;
+      }
+      ++i;
+    }
+  }
+
+  void swap(MatchResults<It>& other)
+  {
+    MatchResults<It> old = this;
+    this = other;
+    other = old;
+  }
+
+  // Both not ready, or both ready with the same groups, prefix and suffix (compared as text), or both empty.
+  bool operator==(const MatchResults<It>& other) const
+  {
+    if (!this.isReady || !other.isReady)
+      return this.isReady == other.isReady;
+    if (this.subs.empty() || other.subs.empty())
+      return this.subs.empty() == other.subs.empty();
+    if (this.subs.size() != other.subs.size() || this.prefixMatch != other.prefixMatch || this.suffixMatch != other.suffixMatch)
+      return false;
+    for (ContainerSize i = 0; i < this.subs.size(); ++i)
+    {
+      if (this.subs[i] != other.subs[i])
+        return false;
+    }
+    return true;
+  }
+
+private:
+  friend class RegexMatcher;
+  template<typename U> friend class RegexIterator;
+
+  const SubMatch<It>& group(ContainerSize n) const { return n < this.subs.size() ? this.subs[n] : this.unmatched; }
+
+  Vector<SubMatch<It>> subs;
+  SubMatch<It> prefixMatch;
+  SubMatch<It> suffixMatch;
+  SubMatch<It> unmatched;
+  It start = It();
+  bool isReady = false;
+};
+
+using CMatch = MatchResults<const char*>;
+using SMatch = MatchResults<const char*>;
+
+template<typename It>
+void swap(MatchResults<It>& a, MatchResults<It>& b) { a.swap(b); }
+
+// --- The algorithms ---
+
+// Whether all of [first, last) matches e (std::regex_match), with its groups in m.
+bool regexMatch(const char* first, const char* last, MatchResults<const char*>& m, const Regex& e,
+                regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(first, last, &m, e, flags, true);
+}
+
+bool regexMatch(const char* first, const char* last, const Regex& e,
+                regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(first, last, nullptr, e, flags, true);
+}
+
+bool regexMatch(const char* text, MatchResults<const char*>& m, const Regex& e,
+                regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text, text + strlen(text), &m, e, flags, true);
+}
+
+bool regexMatch(const String& text, MatchResults<const char*>& m, const Regex& e,
+                regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text.data(), text.data() + text.size(), &m, e, flags, true);
+}
+
+// (m would point into the temporary)
+bool regexMatch(String&& text, MatchResults<const char*>& m, const Regex& e,
+                regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+
+bool regexMatch(StringView text, const Regex& e, regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text.data(), text.data() + text.size(), nullptr, e, flags, true);
+}
+
+// Whether a part of [first, last) matches e (std::regex_search): the leftmost match, with its groups in m.
+bool regexSearch(const char* first, const char* last, MatchResults<const char*>& m, const Regex& e,
+                 regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(first, last, &m, e, flags, false);
+}
+
+bool regexSearch(const char* first, const char* last, const Regex& e,
+                 regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(first, last, nullptr, e, flags, false);
+}
+
+bool regexSearch(const char* text, MatchResults<const char*>& m, const Regex& e,
+                 regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text, text + strlen(text), &m, e, flags, false);
+}
+
+bool regexSearch(const String& text, MatchResults<const char*>& m, const Regex& e,
+                 regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text.data(), text.data() + text.size(), &m, e, flags, false);
+}
+
+// (m would point into the temporary)
+bool regexSearch(String&& text, MatchResults<const char*>& m, const Regex& e,
+                 regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+
+bool regexSearch(StringView text, const Regex& e, regexConstants::MatchFlagType flags = regexConstants::match_default)
+{
+  return RegexMatcher::find(text.data(), text.data() + text.size(), nullptr, e, flags, false);
+}
+
+// text with each match of e (only the first under format_first_only) replaced by fmt with the match's parts put in
+// (std::regex_replace; MatchResults::format), and without the text between them under format_no_copy.
+String regexReplace(StringView text, const Regex& e, StringView fmt,
+                    regexConstants::MatchFlagType flags = regexConstants::format_default)
+{
+  String out;
+  const char* first = text.data();
+  const char* last = first + text.size();
+  RegexIterator<const char*> i(first, last, e, flags);
+  RegexIterator<const char*> end;
+  bool copy = !flags.has(regexConstants::format_no_copy);
+  if (i == end)
+  {
+    if (copy)
+      out << text;
+    return out;
+  }
+  StringView rest;
+  for (; i != end; ++i)
+  {
+    if (copy)
+      out << i->prefix();
+    i->appendFormat(out, fmt, flags);
+    rest = i->suffix().text();
+    if (flags.has(regexConstants::format_first_only))
+      break;
+  }
+  if (copy)
+    out << rest;
+  return out;
+}
+
+template<typename Out>
+Out regexReplace(Out out, const char* first, const char* last, const Regex& e, StringView fmt,
+                 regexConstants::MatchFlagType flags = regexConstants::format_default)
+{
+  String text = regexReplace(StringView(first, last), e, fmt, flags);
+  for (char c : text)
+  {
+    *out = c;
+    ++out;
+  }
+  return out;
+}
+
+// --- The iterators ---
+
+// Each match of a pattern in a text in turn (std::regex_iterator), the next one searched from the end of the last,
+// and after an empty match first for a non-empty one there. A default one is the end.
+template<typename It>
+class RegexIterator
+{
+public:
+  using value_type = MatchResults<It>;
+  using difference_type = i64;
+  using pointer = const MatchResults<It>*;
+  using reference = const MatchResults<It>&;
+  using iterator_category = ForwardIteratorTag;
+
+  RegexIterator(It first, It last, const Regex& re, regexConstants::MatchFlagType flags = regexConstants::match_default)
+    : first(first), last(last), regex(&re), flags(flags)
+  {
+    if (!regexSearch(first, last, this.match, re, flags))
+      this.regex = nullptr;
+  }
+
+  // (the iterator would point to the temporary Regex)
+  RegexIterator(It first, It last, const Regex&& re,
+                regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+
+  bool operator==(const RegexIterator<It>& other) const
+  {
+    if (this.regex == nullptr || other.regex == nullptr)
+      return this.regex == other.regex;
+    return this.first == other.first && this.last == other.last && this.regex == other.regex && this.flags == other.flags &&
+           this.match[0] == other.match[0];
+  }
+
+  const MatchResults<It>& operator*() const { return this.match; }
+  const MatchResults<It>* operator->() const { return &this.match; }
+
+  RegexIterator<It>& operator++()
+  {
+    It start = this.match[0].second;
+    It prefixStart = start;
+    if (this.match[0].first == this.match[0].second)
+    {
+      if (start == this.last)
+      {
+        this.regex = nullptr;
+        return this;
+      }
+      if (regexSearch(start, this.last, this.match, *this.regex,
+                      this.flags | regexConstants::match_not_null | regexConstants::match_continuous))
+      {
+        this.found(prefixStart);
+        return this;
+      }
+      ++start;
+    }
+    this.flags |= regexConstants::match_prev_avail;
+    if (regexSearch(start, this.last, this.match, *this.regex, this.flags))
+      this.found(prefixStart);
+    else
+      this.regex = nullptr;
+    return this;
+  }
+
+  RegexIterator<It> operator++(i32)
+  {
+    RegexIterator<It> old = this;
+    ++this;
+    return old;
+  }
+
+private:
+  // After a search from the last match's end: the prefix begins there, and positions count from the text's start.
+  void found(It prefixStart)
+  {
+    this.match.prefixMatch.first = prefixStart;
+    this.match.prefixMatch.matched = this.match.prefixMatch.first != this.match.prefixMatch.second;
+    this.match.start = this.first;
+  }
+
+  It first = It();
+  It last = It();
+  const Regex* regex = nullptr;
+  regexConstants::MatchFlagType flags;
+  MatchResults<It> match;
+};
+
+using CRegexIterator = RegexIterator<const char*>;
+using SRegexIterator = RegexIterator<const char*>;
+
+// The groups of each match of a pattern in a text in turn, and with -1 among them the text between the matches
+// (std::regex_token_iterator): -1 is the text before each match, and after the last one when it is not empty.
+template<typename It>
+class RegexTokenIterator
+{
+public:
+  using value_type = SubMatch<It>;
+  using difference_type = i64;
+  using pointer = const SubMatch<It>*;
+  using reference = const SubMatch<It>&;
+  using iterator_category = ForwardIteratorTag;
+
+  RegexTokenIterator(It first, It last, const Regex& re, i32 submatch = 0,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default)
+    : position(first, last, re, flags)
+  {
+    this.subs.push_back(submatch);
+    this.begin(first, last);
+  }
+
+  RegexTokenIterator(It first, It last, const Regex& re, const Vector<i32>& submatches,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default)
+    : position(first, last, re, flags), subs(submatches)
+  {
+    this.begin(first, last);
+  }
+
+  RegexTokenIterator(It first, It last, const Regex& re, InitializerList<i32> submatches,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default)
+    : position(first, last, re, flags)
+  {
+    for (i32 submatch : submatches)
+      this.subs.push_back(submatch);
+    this.begin(first, last);
+  }
+
+  // (the iterator would point to the temporary Regex)
+  RegexTokenIterator(It first, It last, const Regex&& re, i32 submatch = 0,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+  RegexTokenIterator(It first, It last, const Regex&& re, const Vector<i32>& submatches,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+  RegexTokenIterator(It first, It last, const Regex&& re, InitializerList<i32> submatches,
+                     regexConstants::MatchFlagType flags = regexConstants::match_default) = delete;
+
+  bool operator==(const RegexTokenIterator<It>& other) const
+  {
+    if (this.state != other.state)
+      return false;
+    if (this.state == RegexTokenState::End)
+      return true;
+    if (this.state == RegexTokenState::Suffix)
+      return this.suffix == other.suffix;
+    return this.position == other.position && this.n == other.n && this.subs == other.subs;
+  }
+
+  const SubMatch<It>& operator*() const { return this.state == RegexTokenState::Suffix ? this.suffix : this.current(); }
+  const SubMatch<It>* operator->() const { return &*this; }
+
+  RegexTokenIterator<It>& operator++()
+  {
+    if (this.state == RegexTokenState::Suffix)
+    {
+      this.state = RegexTokenState::End;
+      return this;
+    }
+    if (this.n + 1 < this.subs.size())
+    {
+      ++this.n;
+      return this;
+    }
+    this.n = 0;
+    RegexIterator<It> previous = this.position;
+    ++this.position;
+    if (this.position != RegexIterator<It>())
+      return this;
+    if (this.hasMinusOne() && previous->suffix().length() != 0)
+    {
+      this.suffix = previous->suffix();
+      this.suffix.matched = true;
+      this.state = RegexTokenState::Suffix;
+    }
+    else
+      this.state = RegexTokenState::End;
+    return this;
+  }
+
+  RegexTokenIterator<It> operator++(i32)
+  {
+    RegexTokenIterator<It> old = this;
+    ++this;
+    return old;
+  }
+
+private:
+  void begin(It first, It last)
+  {
+    if (this.position != RegexIterator<It>())
+      this.state = RegexTokenState::Match;
+    else if (this.hasMinusOne())
+    {
+      this.suffix = SubMatch<It>(first, last, true);
+      this.state = RegexTokenState::Suffix;
+    }
+  }
+
+  bool hasMinusOne() const
+  {
+    for (i32 submatch : this.subs)
+    {
+      if (submatch == -1)
+        return true;
+    }
+    return false;
+  }
+
+  const SubMatch<It>& current() const
+  {
+    i32 submatch = this.subs[this.n];
+    return submatch == -1 ? this.position->prefix() : (*this.position)[ContainerSize(submatch)];
+  }
+
+  RegexIterator<It> position;
+  Vector<i32> subs;
+  ContainerSize n = 0;
+  SubMatch<It> suffix;
+  RegexTokenState state = RegexTokenState::End;
+};
+
+enum class RegexTokenState : u8
+{
+  End,
+  Match,
+  Suffix,
+};
+
+using CRegexTokenIterator = RegexTokenIterator<const char*>;
+using SRegexTokenIterator = RegexTokenIterator<const char*>;

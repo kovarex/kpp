@@ -1,0 +1,41 @@
+// spec: regexSearch and regexMatch of a temporary String with a match to fill, and a RegexIterator or RegexTokenIterator of a temporary Regex, are compile errors (deleted, as in C++ [re.alg.match], [re.alg.search], [re.regiter.cnstr] and [re.tokiter.cnstr]): the match would refer to the text, and the iterator to the Regex, after the statement
+// error: regex_over_a_temporary_is_error.kpp:11: error: codegen does not support a call to the deleted function std::regexSearch yet (in found())
+// error: regex_over_a_temporary_is_error.kpp:17: error: codegen does not support a call to the deleted function std::regexMatch yet (in matched())
+// error: regex_over_a_temporary_is_error.kpp:24: error: codegen does not support constructing std::RegexIterator<const char*> with a deleted constructor (copying a move-only object?) yet (in counted())
+// error: regex_over_a_temporary_is_error.kpp:33: error: codegen does not support constructing std::RegexTokenIterator<const char*> with a deleted constructor (copying a move-only object?) yet (in tokens())
+std::String line() { return std::String("a1b22"); }
+
+bool found()
+{
+  std::SMatch m;
+  return std::regexSearch(line(), m, std::Regex("\\d+"));
+}
+
+bool matched()
+{
+  std::SMatch m;
+  return std::regexMatch(line(), m, std::Regex("\\w+"));
+}
+
+i32 counted()
+{
+  std::String text = line();
+  i32 count = 0;
+  for (std::SRegexIterator it(text.cbegin(), text.cend(), std::Regex("\\d+")), end; it != end; ++it)
+    ++count;
+  return count;
+}
+
+i32 tokens()
+{
+  std::String text = line();
+  i32 count = 0;
+  for (std::SRegexTokenIterator it(text.cbegin(), text.cend(), std::Regex("\\d+"), -1), end; it != end; ++it)
+    ++count;
+  return count;
+}
+
+i32 main()
+{
+  return (found() ? 1 : 0) + (matched() ? 1 : 0) + counted() + tokens();
+}

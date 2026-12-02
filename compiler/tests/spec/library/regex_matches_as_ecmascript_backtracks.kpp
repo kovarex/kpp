@@ -1,0 +1,54 @@
+// spec: Regex matches as ECMAScript's backtracking does (docs/stdlib/regex.md, "Matching"): alternatives left to right, greedy and lazy quantifiers, the leftmost match; each iteration of a quantified atom begins with its groups undefined; once the minimum is met an iteration that matches empty fails; a back reference to a group undefined there matches empty; lookaheads keep their captures and are not backtracked into, negative ones capture nothing; ^ $ under multiline, \b \B, classes and back references under icase; node's RegExp gives the same groups (libstdc++ does not: it keeps an earlier iteration's groups, fails a back reference to an undefined group and rejects one to an open group)
+void show(const char* pattern, const char* text, std::regexConstants::SyntaxOptionType options = std::regexConstants::ECMAScript)
+{
+  std::Regex re(pattern, options);
+  std::CMatch m;
+  std::String out = std::toString(pattern, " on '", text, "':");
+  if (!std::regexSearch(text, m, re))
+    out << " no match";
+  for (usize i = 0; i < m.size(); ++i)
+  {
+    if (m[i].matched)
+      out << " " << m.position(i) << "'" << m[i] << "'";
+    else
+      out << " -";
+  }
+  std::println(out);
+}
+
+i32 main()
+{
+  show("(a|ab)(c|bcd)(d*)", "abcd");
+  show("a[a-z]{2,4}", "abcdefghi");
+  show("a[a-z]{2,4}?", "abcdefghi");
+  show("(aa|aabaac|ba|b|c)*", "aabaac");
+  show("(z)((a+)?(b+)?(c))*", "zaacbbbcac");
+  show("(a|(b))+", "ba");
+  show("(a*)*", "b");
+  show("(a*)+", "b");
+  show("(a*?)*", "aab");
+  show("(?:a|b)*?c", "abac");
+  show("(a)|\\1b", "b");
+  show("\\1(a)", "aa");
+  show("(a\\1)", "aa");
+  show("(a){0}\\1", "a");
+  show("(?=(a+))a*b\\1", "baaabac");
+  show("(?=(a+))", "baaabac");
+  show("(.*?)a(?!(a+)b\\2c)\\2(.*)", "baaabaac");
+  show("(?!(a))b\\1", "bc");
+  show("^b|c$", "a\nb\nc\n");
+  show("^b|c$", "a\nb\nc\n", std::regexConstants::multiline);
+  show("\\bo\\w*", "foo or bar");
+  show("\\Bo+", "foo or bar");
+  show("[^a-c]+", "abcABC123", std::regexConstants::icase);
+  show("(ab)\\1", "abAB", std::regexConstants::icase);
+  show("[[:upper:]]+", "abcDEF", std::regexConstants::icase);
+  show("x*", "abc");
+  show("", "abc");
+  show("a.c", "a\nc abc");
+  show("[^]+", "a\nc");
+  show("[]", "abc");
+  show("\\cJ\\x41\\u0062\\0?\\.", "\nAb.");
+  show("[\\b\\d-]+", "\b1-2x");
+  return 0;
+}

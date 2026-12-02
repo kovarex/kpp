@@ -1,0 +1,50 @@
+// spec: a pattern outside ECMAScript's grammar throws RegexError (std::regex_error, a RuntimeError) with code() its regexConstants::ErrorType (docs/stdlib/regex.md, "Grammar"): error_paren, error_brack, error_brace, error_badbrace, error_badrepeat for a quantifier with nothing before it or after another quantifier, error_escape, error_backref for a group the pattern does not have, error_range, error_ctype, error_collate, error_space for groups and lookaheads nested more than 250 deep; `]` and `}` alone are bytes, and a Regex that throws on assign keeps its pattern; libstdc++'s std::regex gives the same for 23 of these 43 patterns, and docs/stdlib/regex.md ("Where libstdc++ differs") says what it does with the other 20
+std::String pattern(const char* text, i32 repeat = 1)
+{
+  std::String out;
+  for (i32 i = 0; i < repeat; ++i)
+    out << text;
+  return out;
+}
+
+void check(std::StringView text)
+{
+  try
+  {
+    std::Regex re(text);
+    std::println(text.size() > 40 ? std::StringView("(deep)") : text, ": groups ", re.mark_count());
+  }
+  catch (const std::RegexError& e)
+  {
+    std::StringView name = e.code() == std::regexConstants::error_paren ? "error_paren" : e.code() == std::regexConstants::error_brack ? "error_brack" :
+      e.code() == std::regexConstants::error_brace ? "error_brace" : e.code() == std::regexConstants::error_badbrace ? "error_badbrace" :
+      e.code() == std::regexConstants::error_badrepeat ? "error_badrepeat" : e.code() == std::regexConstants::error_escape ? "error_escape" :
+      e.code() == std::regexConstants::error_backref ? "error_backref" : e.code() == std::regexConstants::error_range ? "error_range" :
+      e.code() == std::regexConstants::error_ctype ? "error_ctype" : e.code() == std::regexConstants::error_collate ? "error_collate" :
+      e.code() == std::regexConstants::error_space ? "error_space" : "another";
+    std::println(text.size() > 40 ? std::StringView("(deep)") : text, ": ", name);
+  }
+}
+
+i32 main()
+{
+  const char* patterns[] = {"(a", "a)", "(?<n>a)", "(?i)a", "[a", "[[:alpha]", "a{2", "a{2,", "a{", "a{x}", "a{,2}", "a{2,1}",
+                            "a{2147483648}", "*a", "a|*", "(*)", "^*", "\\b+", "(?=a)?", "a**", "a*+", "a{2}{3}", "a\\",
+                            "\\c1", "\\x4", "\\u004", "\\u0141", "\\01", "[\\1]", "(a)\\2", "\\1", "[b-a]", "[\\d-z]",
+                            "[[:alpha:]-z]", "[[:foo:]]", "[[.ab.]]", "[[=ab=]]", "]}", "a{2147483647}", "[[:ALPHA:][.-.][=x=]]",
+                            "(a)(?:b)((c)|d)\\3"};
+  for (const char* p : patterns)
+    check(p);
+  check(pattern("(", 250) + pattern(")", 250));
+  check(pattern("(?:", 251) + pattern(")", 251));
+  std::Regex kept("a+");
+  try
+  {
+    kept.assign("a(");
+  }
+  catch (const std::RuntimeError& e)
+  {
+    std::println("a RuntimeError: ", e.what() != nullptr, ", still a+: ", std::regexMatch("aaa", kept));
+  }
+  return 0;
+}
