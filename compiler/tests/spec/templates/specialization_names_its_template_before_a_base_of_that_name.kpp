@@ -1,0 +1,84 @@
+// spec: in the code of a class template's specialization, the template's name is found before a base's of the same name ([temp.local] 1): with arguments it names the template's instance (Box<i8>, Vec<f64, 3>), bare the specialization, as a type and as a qualifier (`Box::id()`), in a partial specialization's code too, and in a class derived from the specialization; clang and g++ print the same
+// found by thread UE converting Unreal's ChaosCore (2026-12-02): `TVector<FRealSingle, 3>` in Chaos's `template<> class TVector<FRealSingle, 3> : public UE::Math::TVector<FRealSingle>` was UE::Math::TVector ("takes 1 template argument, 2 given"); where the arguments fit both templates, `Box<i8>::id()` called the base's template's, silently, and a bare `Box::id()` in any specialization's code called the primary's, silently
+namespace A
+{
+  template <typename T>
+  struct Box
+  {
+    static i32 id() { return 1; }
+  };
+
+  template <typename T, i32 N>
+  struct Vec
+  {
+    static i32 id() { return 10; }
+  };
+}
+
+namespace B
+{
+  template <typename T>
+  struct Box
+  {
+    static i32 id() { return 3; }
+  };
+
+  template <>
+  struct Box<i32> : A::Box<i32>
+  {
+    static i32 id() { return 2; }
+    static i32 named() { return Box<i32>::id(); }
+    static i32 other() { return Box<i8>::id(); }
+    static i32 bare() { return Box::id(); }
+    static bool same() { return std::isSame<Box, B::Box<i32>>; }
+  };
+
+  template <typename T>
+  struct Box<T*> : A::Box<T>
+  {
+    static i32 id() { return 4; }
+    static i32 named() { return Box<T*>::id(); }
+    static i32 other() { return Box<T>::id(); }
+    static i32 bare() { return Box::id(); }
+  };
+
+  template <typename T, i32 N>
+  struct Vec
+  {
+    static i32 id() { return 30; }
+  };
+
+  template <>
+  struct Vec<f32, 3> : A::Vec<f32, 3>
+  {
+    static i32 id() { return 20; }
+    static i32 other() { return Vec<f64, 3>::id(); }
+    static i32 bare() { return Vec::id(); }
+  };
+
+  struct Derived : Box<i32>
+  {
+    static i32 other() { return Box<i8>::id(); }
+  };
+}
+
+template <typename T>
+struct Plain
+{
+  static i32 id() { return 5; }
+};
+
+template <>
+struct Plain<i32>
+{
+  static i32 id() { return 6; }
+  static i32 bare() { return Plain::id(); }
+};
+
+i32 main()
+{
+  std::println(B::Box<i32>::named(), " ", B::Box<i32>::other(), " ", B::Box<i32>::bare(), " ", B::Box<i32>::same(), " ", B::Derived::other());
+  std::println(B::Box<i16*>::named(), " ", B::Box<i16*>::other(), " ", B::Box<i16*>::bare());
+  std::println(B::Vec<f32, 3>::other(), " ", B::Vec<f32, 3>::bare(), " ", Plain<i32>::bare());
+  return 0;
+}

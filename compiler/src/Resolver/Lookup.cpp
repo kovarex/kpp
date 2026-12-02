@@ -536,6 +536,19 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         out.foundIn = s;
         return true;
       }
+    // A specialization's own name, before any base's ([temp.local] 1): the template it specializes, as found where the
+    // specialization is declared (with arguments, that template's instance; bare, in its own code, the specialization,
+    // which typeOfTypeDecl gives). Until 2026-12-02 its scope had no name of its own, and a base's of the same name was
+    // found first: `Box<i8>::id()` in `template<> struct Box<i32> : A::Box<i32>` called A::Box<i8>'s, silently, and
+    // Unreal's `TVector<FRealSingle, 3>` in Chaos's `template<> class TVector<FRealSingle, 3> : public
+    // UE::Math::TVector<FRealSingle>` was UE::Math::TVector's ("takes 1 template argument, 2 given").
+    if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) && !s->baseTypes.empty())
+      if (const QualifiedName& cn = static_cast<ClassDecl*>(s->owner)->name; !cn.empty() && cn.last().symbol == symbol)
+        if (Lookup home; lookupAt(lexicalScopeOf(s->owner), symbol, home, depth + 1, false) && home.decl && home.decl->kind == NodeKind::ClassDecl)
+        {
+          out = home;
+          return true;
+        }
     if (!s->usingEnums.empty())
     {
       ensureUsingEnums(s, depth);
@@ -2349,6 +2362,24 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     }
     if (last)
       return step;
+    // A specialization's own name, bare, as a qualifier in its code (`Box::id()` in `template<> struct Box<i32>`): the
+    // specialization ([temp.local] 1), where the lookup found the template it specializes, as typeOfTypeDecl takes the bare
+    // name as a type. Until 2026-12-02 the rest of the name was looked up in the primary's scope: `Box::id()` there called
+    // the primary's id, silently, in a partial specialization's code too.
+    if (!part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::ClassDecl && !(step.decl->flags & DF_Specialization) &&
+        !step.decl->templateParams.empty())
+      for (Scope* s = context; s; s = s->parent)
+        if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) &&
+            !static_cast<ClassDecl*>(s->owner)->name.empty() && static_cast<ClassDecl*>(s->owner)->name.last().symbol == part.symbol &&
+            lexicalScopeOf(s->owner) == lexicalScopeOf(step.decl) && s->owner->ownScope)
+        {
+          step.decl = s->owner;
+          step.scope = s->owner->ownScope;
+          step.overloads = nullptr;
+          step.found = Found::Member;
+          step.foundIn = s;
+          break;
+        }
     const Ty* stepTy = nullptr; // the class step names, when its arguments are known
     const Ty* memberAliasTy = nullptr; // the type a member alias of currentTy stands for, under currentTy's arguments
     if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::ClassDecl)
