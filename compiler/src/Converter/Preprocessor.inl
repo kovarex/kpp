@@ -666,6 +666,12 @@
     {"from_chars", "std::fromChars"}, {"from_chars_result", "std::FromCharsResult"},
     {"to_chars", "std::toChars"}, {"to_chars_result", "std::ToCharsResult"},
     {"allocator", "std::Allocator"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
+    {"regex", "std::Regex"}, {"regex_error", "std::RegexError"}, {"regex_constants", "std::regexConstants"}, {"regex_match", "std::regexMatch"},
+    {"regex_search", "std::regexSearch"}, {"regex_replace", "std::regexReplace"}, {"match_results", "std::MatchResults"}, {"smatch", "std::SMatch"},
+    {"cmatch", "std::CMatch"}, {"sub_match", "std::SubMatch"}, {"ssub_match", "std::SSubMatch"}, {"csub_match", "std::CSubMatch"},
+    {"regex_iterator", "std::RegexIterator"}, {"sregex_iterator", "std::SRegexIterator"}, {"cregex_iterator", "std::CRegexIterator"},
+    {"regex_token_iterator", "std::RegexTokenIterator"}, {"sregex_token_iterator", "std::SRegexTokenIterator"},
+    {"cregex_token_iterator", "std::CRegexTokenIterator"},
     {"iterator_traits", "std::IteratorTraits"}, {"make_move_iterator", "std::makeMoveIterator"},
     {"to_wstring", "std::toWString"}, {"getline", "std::getline"},
     // algorithms → global (camelCase)
