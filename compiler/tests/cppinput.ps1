@@ -104,28 +104,31 @@ foreach ($case in $cases)
     $baseOption = @('--convert-base', (Join-Path $work $name))
     $sourceFiles = @(Get-Content $sources | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { Join-Path $in $_ })
   }
-  $ErrorActionPreference = 'Continue' # (kpp writes its errors to stderr)
+  # (kpp writes its errors to stderr; each line is taken as its text, "$_": Windows PowerShell makes a native command's
+  # stderr line an error record, which Out-String writes with the command's place and wrapped at the console's width,
+  # so NAME.expected-errors.txt's lines were not found in it)
+  $ErrorActionPreference = 'Continue'
   if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
   {
     # (each platform's conversion, then the merges, each step only after the one before it succeeded)
     $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-predefines.txt'))
-    $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h @options $in 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h @options $in 2>&1 | Out-String }
+    $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
     # (Linux arm64's too, made one with Linux x86-64's by config::arch: the Linux side of the platforms' merge)
     $linuxOut = "$out-linux"
     if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.arm64")))
     {
       $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-arm64-predefines.txt'))
-      $log += & $KppExe --no-std --quiet --c-sources --convert-marks @arm64 @overridesOption @usesOption --convert "$out-linux-arm64" --ext .c,.h @options $in 2>&1 | Out-String
-      if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | Out-String }
+      $log += & $KppExe --no-std --quiet --c-sources --convert-marks @arm64 @overridesOption @usesOption --convert "$out-linux-arm64" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
+      if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-linux-both"
     }
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows Linux 2>&1 | Out-String }
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | Out-String }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows Linux 2>&1 | ForEach-Object { "$_" } | Out-String }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | ForEach-Object { "$_" } | Out-String }
   }
-  elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @options @sourceFiles 2>&1 | Out-String }
-  elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h @options $in 2>&1 | Out-String }
-  else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption @baseOption --convert $out --ext $extensions @options $in @sourceFiles 2>&1 | Out-String }
+  elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @options @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }
+  elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
+  else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption @baseOption --convert $out --ext $extensions @options $in @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }
   $ErrorActionPreference = 'Stop'
   $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
   if (Test-Path $expectedErrors)
