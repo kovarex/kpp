@@ -2056,6 +2056,85 @@ the two compilers take turns (the description's key names the compiler): by kpp'
 leaves that out, a build is 9.8 s where it was 11.85 s. Between the two are master's 31 commits of
 those two days: sections 8 to 10's changes, and other threads' work.
 
+## 11. kpp's reader of its IR (2026-12-03)
+
+kovarex asked on 2026-11-29 for faster debug builds by not handing LLVM text. The back end inside kpp
+(src/backend.cpp) had LLVM's parser (`llvm::parseIR`) make a module of each module's text, and that was the
+largest part of the back end besides code generation. Measured then on the game's Linux debug IR (kpp
+60d38ab29, kpp-factorio 3539aec7c: 32 modules, 1,323.6 MB; one thread, the best of 3 rounds):
+
+| | seconds |
+|---|---:|
+| LLVM's parser | 21.73 |
+| the same modules made through LLVM's API from a recording of what the parser made, value names discarded | 3.44 |
+| a bare scan of the text: tokens, names looked up, numbers converted (the floor of any reader of it) | 3.77 |
+| the modules as bitcode, read | 10.89 |
+
+So the text is not what costs: the parser's tokens (a std::string per name), its maps of names and numbers
+and its checks are. The modules made from the recording printed as the parsed ones (32 of 32) and compiled to
+the same objects in 31: in module 3 the always-inliner visits a function's calls in the order of its list of
+uses, which the recording made in the text's order, and the parser's forward references reverse (a
+placeholder's uses move to the definition each to the front of its list). The order of uses is part of the
+module the back end sees.
+
+Calls of LLVM's API from kpp's code generator instead of text were set aside: the text is what the hash of a
+module keeps its object by, what the compile server keeps per function, what the clang path compiles
+(`KPP_BACKEND=clang`, for comparing) and what `--via-cpp` translates, and the API would tie codegen's threads
+to an LLVMContext each, the order of their calls deciding the objects. kovarex decided on 2026-12-02 that kpp
+reads its own text (design.md, section 2): "I guess we can just make the change, as we are sure the changes will
+be positive, and wait for nightly measures".
+
+**What it is.** `readIR` (compiler/src/irreader.cpp): the module LLVM 19.1.7's parser makes of the text, made
+with the same calls of LLVM's API in the same order with the same arguments. A forward reference is the same
+placeholder, made and replaced at the same points, so every value's list of uses is the parser's, the
+reversals included; a function gets its personality, prefix and prologue set as the parser sets them (each
+call moves a use of `ptr null`); debug metadata is made in the text's order, a node used before its definition
+a temporary that the node replaces, as the parser does it; the module ends as the parser ends it (attribute
+groups, a declaration for each overload of an intrinsic called and not declared, in the order of their names,
+metadata cycles resolved, LLVM's upgrades). Its own are the lexing (no token stream, no string per name) and
+its tables (open addressing with NameHash; numbered metadata in a vector). It reads what kpp writes; anything
+else is an error that names it, "... kpp's IR reader does not read it (KPP_IR_READER=llvm reads this module
+with LLVM's parser)", never another module. A module the parser rejects it rejected wherever that was tried
+(the specification's 8 below, with the parser's message at the same line and column), and LLVM's verifier
+checks every module it makes, as it checks the parser's.
+
+**How it is checked.** `KPP_IR_READER=check` makes each module both ways, each in an LLVMContext of its own,
+prints both with the order of their uses (`Module::print` preserving use-list order: a `uselistorder` line for
+each value whose uses are not in the order the text gives them) and fails the module where the two differ.
+CI's spec configuration debug-info runs with it, so the reader is checked on Windows (MSVC's target, CodeView)
+on every run. In a cloud container (Linux, LLVM 19.1.1's parser):
+
+- the specification's snippets built for windows-gnu with --debug-info (funclets, CodeView's metadata): the
+  2,240 modules the parser reads are identical both ways, and the 8 it rejects (IR bugs of that kpp's) the
+  reader rejects with the same message at the same place; compiled by `compileModule` both ways, 2,240
+  identical objects;
+- the game's 32 Linux debug modules (as above): identical both ways, and compiled by `compileModule` both ways,
+  32 identical objects, module 3's among them.
+
+Its first run found the three things kpp writes that it did not read yet: a numbered value (`%0`, in the
+Windows runtime's assert helper), an `i128` written `u0x...` (a 16-byte aligned union's constant) and a call of
+`null` (a template's null function pointer).
+
+**Measured** (2026-12-03, the game's 32 modules as above, one thread, the best of 3 rounds):
+
+| | seconds |
+|---|---:|
+| LLVM's parser | 19.73 |
+| kpp's reader | 9.20 (46.6%) |
+| freeing the parser's modules | 4.39 |
+| freeing the reader's | 3.88 |
+| the whole back end with LLVM's parser (`compileModule`: the module made, verified, compiled at -O0, freed; the rounds alternating which goes first) | 78.44 |
+| the whole back end with kpp's reader | 65.13 (83.0%) |
+
+So each module's back end takes 11 to 22% less, 13.3 s of the 32 modules' 78.4 s, a little more than the making
+and the freeing save (11.0 s), and the objects are the same. The reader is 2.1 times as fast as the parser, not
+the recording's 6: its floor is the scan's 3.8 s and the API's calls, which set every name (LLVM's parser needs
+a context that keeps them, and the two modules are compared printed), so the recording's 3.4 s without names is
+below it. On Windows the nightly runs measure the build.
+
+**An LLVM upgrade** checks the reader against the new parser before it lands: what changed in LLParser.cpp
+read for the calls it makes, and `KPP_IR_READER=check` over the specification (CI) and the game.
+
 ## Reproduce
 
 All in `C:\kpp-sandbox\scratch\templates\cg` (thread D's scratch, not committed):
@@ -2076,6 +2155,13 @@ All in `C:\kpp-sandbox\scratch\templates\cg` (thread D's scratch, not committed)
 | `game.cmd`, `bench-menu.py` | a build of the game run from a scratch game directory (data by junction); the 45 menu maps |
 | `prof-codegen.txt(.stacks)` | the codegen profile |
 | `tp1.err` | `-time-passes` over all modules |
+
+Section 11's checks and timings are small programs that link compiler/src's backend.cpp and irreader.cpp with
+LLVM 19, kept in the project's files (debug-ir-text/reader/, with how to build them), not committed:
+`irreadcheck` (each module read both ways, printed with use-list order and compared; `--time` the first table),
+`objcheck` (`compileModule` both ways, the objects compared) and `objtime` (`compileModule` timed both ways, the
+rounds alternating which goes first). The 2026-11-29 study's irreplay and irscan are compiler/bench/irtext in
+commit 5f426612, kept off master.
 
 ## Sources
 

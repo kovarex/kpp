@@ -267,8 +267,13 @@ jobs:
           $root = & tools\sysroot\llvm-mingw.ps1 | Select-Object -Last 1
           "KPP_CLANG=$root\bin\clang.exe" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
 
+      # (debug-info: each module the back end in kpp compiles is read both by kpp's reader of its IR and by
+      # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/codegen-speed.md
+      # section 11)
       - name: spec
         shell: cmd
+        env:
+          KPP_IR_READER: ${{ matrix.config == 'debug-info' && 'check' || '' }}
         run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || matrix.config != 'debug' && format('--{0}', matrix.config) || '' }}
 
   # The differential tests (compiler/tests/differential/README.md; kovarex, 2026-11-16): the threads'

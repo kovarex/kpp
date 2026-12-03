@@ -98,6 +98,17 @@ that differ from C++, for a reader who knows it, are in
   emits no fast-math flags and no `contract`, and the back end (clang, or LLVM's in kpp) compiles
   the modules with `-ffp-contract=off` for the baseline x86-64 target (no FMA), so no multiply-add is fused and
   every operation rounds as written.
+- **The modules stay IR text, and kpp reads it itself** (decided 2026-12-02): the back end in kpp's process (a
+  Windows debug build, [build.md](build.md)) has each module's text read by kpp's own reader of its IR
+  (compiler/src/irreader.cpp), not by LLVM's parser: the parser's module, every value's list of uses in the same
+  order, in under half the parser's time (the game's 32 debug modules: 9.2 s against 19.7 s, one thread). The reader
+  makes the parser's calls of LLVM's API in the parser's order. What kpp does not write is an error that names it,
+  and `KPP_IR_READER=llvm` reads that module with LLVM's parser; `KPP_IR_READER=check` reads each module both ways
+  and fails where the two differ (CI's spec configuration debug-info runs so). Building the modules through LLVM's
+  API instead of text was set aside: the text is what a module's object is kept by (its hash), what the compile
+  server keeps per function, and what `KPP_BACKEND=clang` and `--via-cpp` take. kovarex: "I guess we can just make
+  the change, as we are sure the changes will be positive, and wait for nightly measures". An LLVM upgrade checks
+  the reader against the new parser before it lands. [codegen-speed.md](codegen-speed.md), section 11.
 
 Expected limit: once headers and duplicate instantiations are gone, LLVM optimization
 dominates release builds. The big wins are debug builds and incremental rebuilds; release

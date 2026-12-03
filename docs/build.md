@@ -17,7 +17,10 @@ crash, a compile server that died) leaves no object under another text's hash (u
 next build of the earlier text linked the cut build's object, silently; CI's linux_host "an
 interrupted build"). A debug build for Windows (windows or windows-gnu) compiles its modules in
 kpp, with LLVM's back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built
-with it; every other build runs the bundled clang per module on its `.N.ll` file. Either way
+with it; every other build runs the bundled clang per module on its `.N.ll` file. In kpp, a module's
+text is read by kpp's own reader of its IR (src/irreader.cpp), which makes the module LLVM's parser makes
+in under half its time (design.md, section 2); `KPP_IR_READER=llvm` has LLVM's parser read it instead,
+and `KPP_IR_READER=check` reads it both ways and fails the module where the two differ. Either way
 LLVM's verifier checks every module first (clang with
 `-fverify-intermediate-code`, which a release clang leaves off: it compiled an IR bug of kpp's at
 -O0 and hung on it at -O2; tests\verifier.ps1), at no measurable cost (the game's release modules

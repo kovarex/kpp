@@ -12,6 +12,7 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 
 #else
 
+#include "irreader.hpp"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -37,7 +38,9 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -286,6 +289,81 @@ namespace
 
     llvm::legacy::PassManager& passes;
   };
+
+  // The module LLVM's parser makes of `ir` (llvm::parseIR); null with error set where it rejects the text.
+  std::unique_ptr<llvm::Module> parseWithLLVM(std::string_view ir, const std::string& sourceName, llvm::LLVMContext& context,
+                                              std::string& error)
+  {
+    llvm::SMDiagnostic diagnostic;
+    std::unique_ptr<llvm::Module> module =
+      llvm::parseIR(llvm::MemoryBufferRef(llvm::StringRef(ir.data(), ir.size()), sourceName), diagnostic, context);
+    if (!module)
+    {
+      std::string text;
+      llvm::raw_string_ostream out(text);
+      diagnostic.print("kpp", out);
+      error = out.str();
+    }
+    return module;
+  }
+
+  // A module as LLVM prints it, with the order of each value's uses (what KPP_IR_READER=check compares).
+  std::string printed(const llvm::Module& module)
+  {
+    std::string text;
+    llvm::raw_string_ostream out(text);
+    module.print(out, nullptr, /*ShouldPreserveUseListOrder*/ true);
+    return out.str();
+  }
+
+  // The line of `text` that starts at `at`.
+  std::string_view lineAt(std::string_view text, size_t at)
+  {
+    size_t end = text.find('\n', at);
+    return text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
+  }
+
+  // The module of module text `ir` (docs/codegen-speed.md, "kpp's reader of its IR"): made by kpp's reader of its IR
+  // (irreader.cpp), which makes the module LLVM's parser makes, use lists and all, in under half its time. KPP_IR_READER
+  // chooses otherwise: "llvm", LLVM's parser (for a module the reader says it does not read); "check", both, each in a
+  // context of its own, the module failing where the two print differently (the reader's is compiled).
+  std::unique_ptr<llvm::Module> readModule(std::string_view ir, const std::string& sourceName, llvm::LLVMContext& context,
+                                           std::string& error)
+  {
+    const char* choice = std::getenv("KPP_IR_READER");
+    std::string_view reader = choice ? choice : "";
+    if (reader == "llvm")
+      return parseWithLLVM(ir, sourceName, context, error);
+    if (!reader.empty() && reader != "check")
+    {
+      error = "KPP_IR_READER is \"" + std::string(reader) + "\": it is \"llvm\" (LLVM's parser), \"check\" (kpp's reader and " +
+              "LLVM's parser, compared) or not set (kpp's reader)";
+      return nullptr;
+    }
+    std::unique_ptr<llvm::Module> module = readIR(ir, sourceName, context, error);
+    if (!module || reader.empty())
+      return module;
+    llvm::LLVMContext parsedContext;
+    std::unique_ptr<llvm::Module> parsed = parseWithLLVM(ir, sourceName, parsedContext, error);
+    if (!parsed)
+    {
+      error = "KPP_IR_READER=check: kpp's reader read a module LLVM's parser rejects: " + error;
+      return nullptr;
+    }
+    std::string read = printed(*module), expected = printed(*parsed);
+    if (read == expected)
+      return module;
+    size_t at = 0;
+    while (at < read.size() && at < expected.size() && read[at] == expected[at])
+      at++;
+    size_t line = 1 + size_t(std::count(read.begin(), read.begin() + ptrdiff_t(at), '\n'));
+    size_t start = read.rfind('\n', at == 0 ? 0 : at - 1);
+    start = start == std::string::npos || at == 0 ? 0 : start + 1;
+    error = "KPP_IR_READER=check: kpp's reader made another module than LLVM's parser; printed, they differ first at line " +
+            std::to_string(line) + ":\n  LLVM's parser: " + std::string(lineAt(expected, start).substr(0, 400)) +
+            "\n  kpp's reader:  " + std::string(lineAt(read, start).substr(0, 400));
+    return nullptr;
+  }
 }
 
 bool compileModule(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
@@ -300,18 +378,10 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
   llvm::LLVMContext context;
   Diagnostics diagnostics{&options, {}};
   context.setDiagnosticHandlerCallBack(&Diagnostics::handle, &diagnostics);
-  llvm::SMDiagnostic diagnostic;
   std::string sourceName = std::filesystem::path(options.path).filename().string(); // (the `.file` symbol clang writes)
-  std::unique_ptr<llvm::Module> module =
-    llvm::parseIR(llvm::MemoryBufferRef(llvm::StringRef(ir.data(), ir.size()), sourceName), diagnostic, context);
+  std::unique_ptr<llvm::Module> module = readModule(ir, sourceName, context, error);
   if (!module)
-  {
-    std::string text;
-    llvm::raw_string_ostream out(text);
-    diagnostic.print("kpp", out);
-    error = out.str();
     return false;
-  }
   // The IR checked before the back end sees it: an IR bug of kpp's is the verifier's message here,
   // never a crash in the back end or an object built from broken IR.
   {

@@ -18,8 +18,9 @@ struct BackendOptions
 // Whether this kpp was built with LLVM's back end in it.
 bool inProcessBackend();
 
-// The object file for module text ir (textual LLVM IR), in object; false with error set when LLVM
-// rejects the IR (the parser or the verifier), the target, or what the back end makes of it (its
-// diagnostics' errors; its warnings go to stderr). A fatal error of LLVM's ends the process after
+// The object file for module text ir (textual LLVM IR, followed by a 0 byte as a std::string's text
+// is: kpp's reader of its IR reads up to it), in object; false with error set when the IR is rejected
+// (by kpp's reader, LLVM's parser or the verifier), the target is, or what the back end makes of it
+// (its diagnostics' errors; its warnings go to stderr). A fatal error of LLVM's ends the process after
 // naming the module. Thread-safe: each call has an LLVMContext and a TargetMachine of its own.
 bool compileModule(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error);

@@ -97,6 +97,7 @@ add_executable(kpp
   src/Ast/AstWalk.cpp
   src/version.cpp
   src/backend.cpp
+  src/irreader.cpp
 )
 target_include_directories(kpp PRIVATE src)
 
@@ -157,6 +158,6 @@ if (KPP_LLVM_DIR)
   target_link_libraries(kpp PRIVATE ${kpp_llvm_libs} psapi shell32 ole32 uuid advapi32 ws2_32 ntdll)
   if (MSVC)
     # (LLVM's headers are not warning-free at /W4.)
-    set_source_files_properties(src/backend.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "/W0;/WX-")
+    set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp PROPERTIES COMPILE_OPTIONS "/W0;/WX-")
   endif()
 endif()
