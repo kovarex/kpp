@@ -165,8 +165,11 @@ std::string programPath(const std::string& path);
 // The running compiler's executable, and the standard library a compiler at `compiler` uses
 // unless --std names one: stdlib\ next to it in an installation (docs/build.md, "Installing"),
 // ..\..\stdlib from compiler\build\ in this repository. A compile server runs from a copy of kpp
-// elsewhere, so it is given its client's path (main makes argv[0] that).
+// elsewhere, so it is given its client's path (main makes argv[0] that), and a query's answer makes
+// it compilerPath too (setCompilerPath): describing the project and checking it read kpp's own files.
 std::filesystem::path compilerPath();
+// What compilerPath gives from now on: path, or the running executable when path is empty.
+void setCompilerPath(const std::filesystem::path& path);
 std::filesystem::path defaultStdlib(const std::filesystem::path& compiler);
 // A target's sysroot (its C headers and libraries) that comes with kpp: sysroots\NAME next to it,
 // NAME freebsd-x86_64 or linux-x86_64 (a release brings FreeBSD's; tools\sysroot\freebsd.ps1 and

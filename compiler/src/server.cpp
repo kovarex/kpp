@@ -1536,6 +1536,11 @@ namespace
       auto started = std::chrono::steady_clock::now();
       std::string self = args[0], answer;
       args.erase(args.begin());
+      // kpp's own files (stdlib, projectlib: the project's description and its check read them) are beside the kpp
+      // the client ran, not beside this server's copy of it (Windows: startServer). Set once, before any of its
+      // queries' checks runs: every client of a server runs the one kpp its key names.
+      if (compilerPath() != std::filesystem::path(self))
+        setCompilerPath(self);
       int code = answerQuery(compile, self, args, tool, toolArguments, answer);
       for (size_t at = 0; at < answer.size(); at += 1 << 20) // (in frames of up to a MB)
         sendFrame(s, stdoutFrame, answer.data() + at, uint32_t(std::min<size_t>(answer.size() - at, 1 << 20)));

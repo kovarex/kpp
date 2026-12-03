@@ -569,10 +569,14 @@ std::string programPath(const std::string& path)
   return path;
 }
 
+static std::filesystem::path givenCompilerPath; // (setCompilerPath's)
+
 std::filesystem::path compilerPath()
 {
-  return host::executablePath();
+  return givenCompilerPath.empty() ? host::executablePath() : givenCompilerPath;
 }
+
+void setCompilerPath(const std::filesystem::path& path) { givenCompilerPath = path; }
 
 std::filesystem::path defaultStdlib(const std::filesystem::path& compiler)
 {
