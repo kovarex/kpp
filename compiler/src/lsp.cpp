@@ -311,6 +311,7 @@ namespace
     Node* node;          // the name's node (NameExpr, MemberExpr, NamedType) or the declaration
     bool declaration;    // the declaration's own name
     bool overloaded = false; // in a template's own body, where its instances call different overloads: decl is the first (overloadsAt)
+    bool write = false;  // a variable's, data member's or parameter's use that can change it (WriteFinder)
   };
 
   bool sameIdentifier(const Token& t, uint32_t symbol) { return t.getKind() == TokenKind::Identifier && t.id == symbol; }
@@ -633,6 +634,7 @@ namespace
         if (sameIdentifier(tokens[k], symbol) && k + 1 < end && (tokens[k + 1].is(P::LParen) || tokens[k + 1].is(P::LBrace) || tokens[k + 1].is(P::Less)))
         {
           out.push_back({k, named, f, false});
+          out.back().write = named->kind == NodeKind::VariableDecl; // (a member initialized; a base's name is a type)
           break;
         }
     }
@@ -711,6 +713,312 @@ namespace
     return true;
   }
 
+  // ---------------- reads and writes ----------------
+  //
+  // A use of a variable, a data member or a parameter is a write when it can change the value (references' and callers' access,
+  // documentHighlight's kinds): the left side of an assignment (`=`, `+=` ...), the operand of `++` or `--`, the object of a
+  // non-const member function or operator with no const one of its name and parameter count beside it (push_back, a String's
+  // `<<`; not operator[], begin or find, which a non-const object calls to read too), an argument bound to a non-const lvalue
+  // reference (a const argument of a template's `T&` is no write), the operand of `&` unless it is const, compared or bound to a
+  // pointer to const (a parameter, a local), and std::move's argument. A write to a member of a value writes the value too
+  // (`a.b.c = 1` writes c, b and a; `p->c = 1` reads p), as does one to an element (`a[i] = 1`, not through a pointer's `p[i]`)
+  // or through a member function's non-const reference (`a.back() = 1`); a write through a local non-const reference
+  // (`auto& r = this.x; r = 1;`, a range for's `auto& e`) writes what it refers to. Every other use is a read, a constructor's
+  // argument too, and so is a use whose iterator or pointer is written through later (sort).
+
+  bool isConstType(const Type* t) { return t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isConst; }
+
+  // A non-const lvalue reference as written (`T&`, `auto&`; not `const T&`).
+  bool isMutableReference(const Type* t)
+  {
+    return t && t->kind == NodeKind::LRefType && !isConstType(static_cast<const LRefType*>(t)->referenced);
+  }
+
+  Expr* unparenthesized(Expr* e)
+  {
+    while (e && e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    return e;
+  }
+
+  // Whether an expression's type is const (an argument a template's `T&` takes as `const X&`).
+  bool isConstValue(const Expr* e)
+  {
+    const Ty* t = e ? e->ty : nullptr;
+    if (t && t->isReference())
+      t = t->inner;
+    return t && t->isConst;
+  }
+
+  struct WriteFinder
+  {
+    const SymbolTable* symbols;
+    std::unordered_set<const Node*> written;
+    std::vector<UnaryExpr*> addresses;                   // `&x`
+    std::unordered_set<const Node*> readAddresses;       // `&x` bound to a pointer to const
+    std::vector<std::pair<const Decl*, Expr*>> aliases;  // a local non-const reference and what it refers to
+    std::unordered_map<const Decl*, std::vector<const Node*>> aliasUses;
+
+    // Whether f's class has a const member function of f's name and parameter count beside it: a non-const object calls
+    // the non-const one to read too (operator[], begin, find).
+    bool hasConstTwin(const FunctionDecl* f)
+    {
+      const Decl* owner = f->parent;
+      if (!owner || owner->kind != NodeKind::ClassDecl)
+        return false;
+      for (const Decl* m : static_cast<const ClassDecl*>(owner)->members)
+        if (m != f && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Const) && symbolOf(m) == symbolOf(f) &&
+            static_cast<const FunctionDecl*>(m)->params.size() == f->params.size())
+          return true;
+      return false;
+    }
+
+    // A member function a non-const object's call writes it by.
+    bool writesObject(const FunctionDecl* f)
+    {
+      return f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Const | DF_Static)) && !hasConstTwin(f);
+    }
+
+    bool isStd(const FunctionDecl* f, const char* name)
+    {
+      const Decl* scope = f->parent;
+      if (!symbols || !scope || scope->kind != NodeKind::NamespaceDecl)
+        return false;
+      if (symbolOf(f) == UINT32_MAX || symbolOf(scope) == UINT32_MAX)
+        return false;
+      return symbols->name(symbolOf(f)) == name && symbols->name(symbolOf(scope)) == "std";
+    }
+
+    // What a write to e writes: the name it is, and the value that holds it.
+    void markWritten(Expr* e)
+    {
+      for (int depth = 0; e && depth < 64; ++depth)
+        switch (e->kind)
+        {
+          case NodeKind::NameExpr:
+            this->written.insert(e);
+            return;
+          case NodeKind::MemberExpr:
+          {
+            auto* m = static_cast<MemberExpr*>(e);
+            this->written.insert(m);
+            if (m->op != P::Dot)
+              return; // (`p->c`, `p?->c`: the pointer is read)
+            e = m->base;
+            break;
+          }
+          case NodeKind::IndexExpr:
+          {
+            auto* x = static_cast<IndexExpr*>(e);
+            const Ty* t = x->base ? x->base->ty : nullptr;
+            if (t && t->isReference())
+              t = t->inner;
+            if (t && t->kind == TyKind::Pointer)
+              return; // (`p[i]`: the pointer is read)
+            e = x->base;
+            break;
+          }
+          case NodeKind::ParenExpr:
+            e = static_cast<ParenExpr*>(e)->inner;
+            break;
+          case NodeKind::CastExpr:
+            e = static_cast<CastExpr*>(e)->operand;
+            break;
+          case NodeKind::NamedCastExpr:
+            e = static_cast<NamedCastExpr*>(e)->operand;
+            break;
+          case NodeKind::ConditionalExpr:
+          {
+            auto* c = static_cast<ConditionalExpr*>(e);
+            if (c->then)
+              this->markWritten(c->then);
+            e = c->else_;
+            break;
+          }
+          case NodeKind::CallExpr:
+          {
+            // (a member function's non-const reference: `a.back() = 1` writes a)
+            auto* c = static_cast<CallExpr*>(e);
+            Expr* callee = unparenthesized(c->callee);
+            auto* m = callee && callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee) : nullptr;
+            auto* f = m && m->resolved && m->resolved->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m->resolved)
+                                                                                      : nullptr;
+            if (!f || !isMutableReference(f->returnType) || m->op != P::Dot)
+              return;
+            e = m->base;
+            break;
+          }
+          default:
+            return;
+        }
+    }
+
+    // An argument bound to parameter p: written when p is a non-const lvalue reference.
+    void argument(const Decl* p, Expr* arg)
+    {
+      if (!p || p->kind != NodeKind::ParamDecl || !arg)
+        return;
+      const Type* t = static_cast<const ParamDecl*>(p)->type;
+      if (isMutableReference(t) && !isConstValue(arg))
+        this->markWritten(arg);
+      else
+        this->boundAddress(t, arg);
+    }
+
+    // e, when it is `&x`, a read.
+    void readAddress(Expr* e)
+    {
+      if (Expr* a = unparenthesized(e); a && a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword &&
+                                        P(static_cast<UnaryExpr*>(a)->op) == P::Amp)
+        this->readAddresses.insert(a);
+    }
+
+    // `&x` bound to a pointer to const (a parameter, a local) is a read.
+    void boundAddress(const Type* t, Expr* e)
+    {
+      if (t && t->kind == NodeKind::PointerType && isConstType(static_cast<const PointerType*>(t)->pointee))
+        this->readAddress(e);
+    }
+
+    // An operator function's call: a member's object (first) and parameter, or a free one's two parameters.
+    void operatorCall(const FunctionDecl* f, bool member, Expr* first, Expr* second)
+    {
+      if (member)
+      {
+        if (this->writesObject(f))
+          this->markWritten(first);
+        if (second && !f->params.empty())
+          this->argument(f->params[0], second);
+        return;
+      }
+      if (!f->params.empty())
+        this->argument(f->params[0], first);
+      if (second && f->params.size() > 1)
+        this->argument(f->params[1], second);
+    }
+
+    void call(CallExpr* c)
+    {
+      Expr* callee = unparenthesized(c->callee);
+      Decl* d = callee ? resolvedOf(callee) : nullptr;
+      if (!d || d->kind != NodeKind::FunctionDecl)
+        return;
+      auto* f = static_cast<FunctionDecl*>(d);
+      if (callee->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(callee)->op == P::Dot && this->writesObject(f))
+        this->markWritten(static_cast<MemberExpr*>(callee)->base);
+      if (this->isStd(f, "move"))
+      {
+        if (c->args.size() == 1)
+          this->markWritten(c->args[0]); // (moved from)
+        return;
+      }
+      if (this->isStd(f, "forward"))
+        return;
+      for (size_t i = 0; i < c->args.size(); ++i)
+      {
+        const Decl* p = i < f->params.size() ? f->params[i] : nullptr;
+        if (!p && !f->params.empty() && static_cast<const ParamDecl*>(f->params[f->params.size() - 1])->isPack)
+          p = f->params[f->params.size() - 1];
+        this->argument(p, c->args[i]);
+      }
+    }
+
+    void visit(Node* n)
+    {
+      switch (n->kind)
+      {
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(n);
+          if (b->isKeyword)
+            break;
+          P op = P(b->op);
+          if (op == P::Assign || op == P::PlusAssign || op == P::MinusAssign || op == P::StarAssign || op == P::SlashAssign ||
+              op == P::PercentAssign || op == P::AmpAssign || op == P::PipeAssign || op == P::CaretAssign || op == P::ShlAssign ||
+              op == P::ShrAssign)
+            this->markWritten(b->lhs);
+          else if (b->call == OperatorCall::Function && b->callee)
+            this->operatorCall(b->callee, b->calleeMember, b->lhs, b->rhs);
+          else if (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq ||
+                   op == P::GreaterEq || op == P::Spaceship)
+          {
+            this->readAddress(b->lhs); // (`&stack == &this.held`)
+            this->readAddress(b->rhs);
+          }
+          break;
+        }
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(n);
+          if (u->isKeyword || u->implicitThis)
+            break;
+          P op = P(u->op);
+          if (op == P::PlusPlus || op == P::MinusMinus)
+            this->markWritten(u->operand);
+          else if (u->call == OperatorCall::Function && u->callee)
+            this->operatorCall(u->callee, u->calleeMember, u->operand, nullptr);
+          else if (op == P::Amp)
+            this->addresses.push_back(u);
+          break;
+        }
+        case NodeKind::CallExpr:
+          this->call(static_cast<CallExpr*>(n));
+          break;
+        case NodeKind::VariableDecl:
+        {
+          auto* v = static_cast<VariableDecl*>(n);
+          if (v->init && isMutableReference(v->type))
+            this->aliases.push_back({v, v->init});
+          else if (v->init)
+            this->boundAddress(v->type, v->init);
+          break;
+        }
+        case NodeKind::RangeForStmt:
+        {
+          auto* r = static_cast<RangeForStmt*>(n);
+          if (r->var && r->var->kind == NodeKind::VariableDecl && isMutableReference(static_cast<VariableDecl*>(r->var)->type))
+            this->aliases.push_back({r->var, r->range});
+          break;
+        }
+        case NodeKind::NameExpr:
+        {
+          Decl* d = static_cast<NameExpr*>(n)->resolved;
+          if (d && d->kind == NodeKind::VariableDecl && isMutableReference(static_cast<VariableDecl*>(d)->type))
+            this->aliasUses[d].push_back(n);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    // What the walk left for the end: the addresses taken (of what is not const, unless bound to a pointer to const),
+    // the writes through local references (a reference's reference in turn).
+    void finish()
+    {
+      for (UnaryExpr* u : this->addresses)
+        if (!this->readAddresses.count(u) && !isConstValue(u->operand))
+          this->markWritten(u->operand);
+      std::unordered_set<const Decl*> done;
+      for (bool more = true; more;)
+      {
+        more = false;
+        for (const auto& [alias, target] : this->aliases)
+        {
+          auto uses = this->aliasUses.find(alias);
+          if (done.count(alias) || uses == this->aliasUses.end())
+            continue;
+          if (std::any_of(uses->second.begin(), uses->second.end(), [&](const Node* u) { return this->written.count(u) != 0; }))
+          {
+            done.insert(alias);
+            this->markWritten(target);
+            more = true;
+          }
+        }
+      }
+    }
+  };
+
   // Every name in a file the compiler resolved, and every declaration's own name, by token.
   // copies: the instances' copies of the file's nodes (GlobalScope::forEachInstanceCopy), for the names a
   // template's own body leaves unresolved.
@@ -721,8 +1029,10 @@ namespace
     if (!file.tokens)
       return out;
     const std::vector<Token>& tokens = *file.tokens;
+    WriteFinder writes{symbols};
     forEachNode(file.decls, [&](Node* n)
     {
+      writes.visit(n);
       if (isDeclarationNode(n))
       {
         Decl* d = static_cast<Decl*>(n);
@@ -744,9 +1054,18 @@ namespace
     // resolves it to, where they agree; where they call different overloads of one function, the first of them,
     // marked overloaded (go to definition lists them all); a name meaning one thing in one instance and another
     // in another means none.
+    if (copies)
+      for (Node* copy : *copies)
+        forEachNode(copy, [&](Node* n) { writes.visit(n); });
+    writes.finish();
+    for (Occurrence& o : out)
+      o.write = o.write || (!o.declaration && (o.decl->kind == NodeKind::VariableDecl || o.decl->kind == NodeKind::ParamDecl) &&
+                            writes.written.count(o.node));
     if (copies && !copies->empty())
     {
       std::vector<Occurrence> copied = copiedUses(file, global, scopes, *copies);
+      for (Occurrence& o : copied)
+        o.write = (o.decl->kind == NodeKind::VariableDecl || o.decl->kind == NodeKind::ParamDecl) && writes.written.count(o.node);
       std::vector<bool> known(tokens.size());
       for (const Occurrence& o : out)
         known[o.token] = true;
@@ -761,6 +1080,8 @@ namespace
           Occurrence o = copied[i];
           o.decl = meanings[0];
           o.overloaded = meanings.size() > 1;
+          for (size_t k = i; k < j; ++k)
+            o.write = o.write || copied[k].write; // (written in some instance)
           if (meanings.size() == 1 || oneOverloadSet(meanings))
             out.push_back(o);
         }
@@ -777,6 +1098,11 @@ namespace
         return token.getKind() == TokenKind::Identifier && file.text.substr(token.offset, token.length) != symbols->name(token.id);
       }), out.end());
     std::sort(out.begin(), out.end(), [](const Occurrence& a, const Occurrence& b) { return a.token != b.token ? a.token < b.token : a.declaration > b.declaration; });
+    for (size_t first = 0, i = 1; i < out.size(); ++i)
+      if (out[i].token != out[first].token)
+        first = i;
+      else if (out[i].write && out[i].decl == out[first].decl)
+        out[first].write = true; // (the one kept of a token's: written if any is)
     out.erase(std::unique(out.begin(), out.end(), [](const Occurrence& a, const Occurrence& b) { return a.token == b.token; }), out.end());
     return out;
   }
@@ -2656,6 +2982,14 @@ namespace
       return out;
     }
 
+    // Whether the use at a token of f can change what it names (Occurrence::write).
+    bool isWrite(const ParsedFile* f, uint32_t token)
+    {
+      const std::vector<Occurrence>& list = occurrencesOf(f);
+      auto it = std::lower_bound(list.begin(), list.end(), token, [](const Occurrence& x, uint32_t t) { return x.token < t; });
+      return it != list.end() && it->token == token && it->write;
+    }
+
     // The places that name d (a canonical declaration), as references lists them: its own uses and, with
     // withDeclarations, its declarations; a virtual function's family's; a class's creators' calls; a constructor's
     // constructions, an operator function's operators, a conversion operator's conversions.
@@ -3344,7 +3678,8 @@ namespace
       return result;
     }
 
-    // documentHighlight: the name's occurrences in its file (its declarations as writes).
+    // documentHighlight: the name's occurrences in its file, its declarations and the uses that can change it (a
+    // variable's, a data member's, a parameter's: WriteFinder) as writes, the others as reads.
     Json documentHighlight(const Json& params)
     {
       Json result = Json::array();
@@ -3357,7 +3692,7 @@ namespace
         Decl* d = canonical(*program.global, o->decl);
         for (const Occurrence& x : occurrencesOf(f))
           if (x.decl == o->decl || canonical(*program.global, x.decl) == d)
-            result.push(Json::object().set("range", tokenRange(f, x.token)).set("kind", x.declaration ? 3 : 2));
+            result.push(Json::object().set("range", tokenRange(f, x.token)).set("kind", x.declaration || x.write ? 3 : 2));
       });
       return result;
     }
@@ -5383,9 +5718,9 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
     else if (tool == "members")
       answer = q.members(text("name"), args.has("what") ? text("what") : std::string("all"), args["inherited"].boolean, text("filter"), error);
     else if (tool == "references")
-      answer = q.references(text("name"), number("line", 0), limit, error);
+      answer = q.references(text("name"), number("line", 0), limit, text("access"), error);
     else if (tool == "callers")
-      answer = q.callers(text("name"), number("line", 0), limit, error);
+      answer = q.callers(text("name"), number("line", 0), limit, text("access"), error);
     else if (tool == "body")
       answer = q.body(text("name"), number("line", 0), limit, error);
     else if (tool == "implementations")

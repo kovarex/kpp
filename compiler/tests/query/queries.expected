@@ -142,7 +142,7 @@ src/Box.kpp
   11 Box::grow: void grow() { this.grow(1); }
 src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
-where grow is written and the compiler resolved nothing (2):
+where grow appears and the compiler resolved nothing (2):
   src/main.kpp:16: b.grow();
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
 
@@ -152,7 +152,7 @@ src/Box.kpp
   11 Box::grow: void grow() { this.grow(1); }
 src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
-where grow is written and the compiler resolved nothing (2):
+where grow appears and the compiler resolved nothing (2):
   src/main.kpp:16: b.grow();
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
 
@@ -168,14 +168,16 @@ src/geometry/Square.kpp
   19 geometry::Square::grow: super::grow(by);
 src/main.kpp
   26 main: square.grow(1);
-where grow is written and the compiler resolved nothing (2):
+where grow appears and the compiler resolved nothing (2):
   src/main.kpp:16: b.grow();
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
 
 > references Color::Red
-2 uses of Color::Red in 2 files
+3 uses of Color::Red in 3 files
 src/Color.kpp
   5 Color::isWarm: bool isWarm() const { return this == Red; } // red alone
+src/Stock.kpp
+  29 Stock::largest: const i32* best = &this.counts[Color::Red];
 src/main.kpp
   31 main: Color color = Color::Red;
 
@@ -185,23 +187,70 @@ src/BoxTests.kpp
   19 test Stacking::StartsWithBoxes: test StartsWithBoxes : Shelf(3)
 
 > references Square::grown
-1 use of geometry::Shape::grown in 1 file
+1 use of geometry::Shape::grown in 1 file (1 write)
 src/geometry/Shape.kpp
-  9 geometry::Shape::grow: virtual void grow(i32 by) { this.grown += by; }
+  9 write geometry::Shape::grow: virtual void grow(i32 by) { this.grown += by; }
 
 > references Circle::label
 0 uses of geometry::Labelled::label in 0 files
+
+> references Stock::counts
+5 uses of Stock::counts in 1 file (2 writes)
+src/Stock.kpp
+  9 write Stock::add: this.counts[color] += count;
+  15 read Stock::countOf: i32 countOf(Color color) const { return this.counts[color]; }
+  29 read Stock::largest: const i32* best = &this.counts[Color::Red];
+  30 read Stock::largest: for (const i32& count : this.counts)
+  38 write Stock::reset: for (i32& count : this.counts)
+
+> references Stock::boxes --access write
+4 writes of Stock::boxes in 1 file
+src/Stock.kpp
+  10 Stock::add: this.boxes = this.boxes + count;
+  17 Stock::copyTo: void copyTo(Stock* other) const { other->boxes = this.boxes; }
+  40 Stock::reset: i32& sum = this.boxes;
+  43 Stock::reset: zero(&this.boxes);
+
+> references Stock::history --access read
+3 reads of Stock::history in 1 file
+src/Stock.kpp
+  16 Stock::changes: usize changes() const { return this.history.size(); }
+  21 Stock::mergeInto: if (&other.history == &this.history)
+  23 Stock::mergeInto: for (i32 count : this.history)
+
+> references stockChecks
+2 uses of stockChecks in 1 file (1 write)
+src/Stock.kpp
+  11 write Stock::add: ++stockChecks;
+  45 read Stock::reset: std::println("checked ", stockChecks);
+
+> references Stock::add --access write
+references: access is for a variable, a data member or a parameter, not member function Stock::add  src/Stock.kpp:7
+[exit 1]
 
 > callers Box::grow
 3 functions use Box::grow
 Box::grow  src/Box.kpp:11
 test BoxGrows  src/BoxTests.kpp:4
 main  src/main.kpp:28
-note: 2 places write grow where the compiler resolved nothing (references lists them)
+note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > callers geometry::Shape::area
 1 function uses geometry::Shape::area
 totalArea  src/main.kpp:7
+
+> callers Stock::boxes
+3 functions use Stock::boxes
+Stock::add  src/Stock.kpp:10  (2 uses, writes)
+Stock::copyTo  src/Stock.kpp:17  (2 uses, writes)
+Stock::reset  src/Stock.kpp:40  (3 uses, writes)
+
+> callers Stock::history --access write
+4 functions write Stock::history
+Stock::add  src/Stock.kpp:12
+Stock::mergeInto  src/Stock.kpp:24
+Stock::reset  src/Stock.kpp:42
+Stock::take  src/Stock.kpp:48
 
 > body geometry::Square::grow
 member function geometry::Square::grow  src/geometry/Square.kpp:17-21
@@ -343,7 +392,7 @@ src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
 src/main.kpp
   30 main: box.grow(2);
-where grow is written and the compiler resolved nothing (1):
+where grow appears and the compiler resolved nothing (1):
   src/main.kpp:16: b.grow();
 
 > frob x
@@ -354,8 +403,8 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   find TEXT [--limit N]
   declaration NAME
   members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME [--line N] [--limit N]
-  callers NAME [--line N] [--limit N]
+  references NAME [--line N] [--limit N] [--access read|write]
+  callers NAME [--line N] [--limit N] [--access read|write]
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
   outline FILE
@@ -374,8 +423,8 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   find TEXT [--limit N]
   declaration NAME
   members NAME [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME [--line N] [--limit N]
-  callers NAME [--line N] [--limit N]
+  references NAME [--line N] [--limit N] [--access read|write]
+  callers NAME [--line N] [--limit N] [--access read|write]
   body NAME [--line N] [--limit N]
   implementations NAME [--line N]
   outline FILE

@@ -47,13 +47,22 @@ const std::vector<QueryTool>& queryTools()
       {"filter", "string", "Only the members whose names hold this text (any case)"}}},
     {"references",
      "Every use of a declaration as the compiler resolved it, not a text search: by file, each use with its line, the function it is in "
-     "and the line's text. A virtual function's include the calls through what it overrides and its overrides' uses; a constructor's, "
-     "the objects it builds. Places that write the name where the compiler resolved nothing (code this cell does not compile: an `if "
-     "constexpr` branch, a `when`; a template no instance uses) are listed after them, apart.",
-     {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many uses (default 200)"}}},
+     "and the line's text; a variable's, data member's or parameter's each marked read or write (write: it can change the value: "
+     "assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's include the calls "
+     "through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name appears and the "
+     "compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no instance uses) are "
+     "listed after them, apart.",
+     {{"name", "string", name, true, true},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many uses (default 200)"},
+      {"access", "string", "A variable's, data member's or parameter's reads alone, or writes alone", false, false, "read,write"}}},
     {"callers",
-     "The functions that use a declaration, each once, with its number of uses and the place of its first: references by function.",
-     {{"name", "string", name, true, true}, {"line", "integer", line}, {"limit", "integer", "At most this many functions (default 200)"}}},
+     "The functions that use a declaration, each once, with its number of uses and the place of its first: references by function "
+     "(of a variable or data member, those that write it say so).",
+     {{"name", "string", name, true, true},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many functions (default 200)"},
+      {"access", "string", "The functions that read a variable, data member or parameter, or those that write it", false, false, "read,write"}}},
     {"body",
      "A declaration's whole text with its line numbers, its comment above it: a function's definition, a class's or an enum's, a "
      "variable's with its initializer.",
@@ -922,10 +931,27 @@ struct Queries
     return out;
   }
 
-  std::string references(const std::string& name, int64_t line, size_t limit, std::string& error)
+  // Whether a declaration's uses are reads and writes: a variable's, a data member's, a parameter's.
+  static bool isVariable(const Decl* d) { return d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl; }
+
+  // The declarations found, when access asks for reads or writes and each is a variable; else none, and why.
+  bool accessFits(const std::vector<Decl*>& found, const std::string& tool, const std::string& access, std::string& error)
+  {
+    if (access.empty())
+      return true;
+    for (Decl* d : found)
+      if (!isVariable(d))
+      {
+        error = tool + ": access is for a variable, a data member or a parameter, not " + this->title(d) + "  " + this->place(d);
+        return false;
+      }
+    return true;
+  }
+
+  std::string references(const std::string& name, int64_t line, size_t limit, const std::string& access, std::string& error)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
-    if (found.empty())
+    if (found.empty() || !this->accessFits(found, "references", access, error))
       return std::string();
     if (found.size() > 8)
     {
@@ -940,19 +966,43 @@ struct Queries
     for (Decl* d : found)
     {
       std::vector<std::pair<const ParsedFile*, uint32_t>> uses = this->server.usesOf(this->program, d, false);
-      // By file (as shown) and line: each line once.
-      std::map<std::string, std::map<size_t, std::pair<const ParsedFile*, uint32_t>>> byFile;
-      size_t count = 0;
+      // By file (as shown) and line: each line once, a write if any use on it writes, a read if any reads.
+      struct Line
+      {
+        const ParsedFile* file;
+        uint32_t token;
+        bool reads = false, writes = false;
+      };
+      std::map<std::string, std::map<size_t, Line>> byFile;
       for (const auto& [f, token] : uses)
         if (f->tokens && !f->path.empty() && f->path[0] != '<')
-          if (byFile[this->pathOf(f)].emplace(this->lineOf(f, token), std::make_pair(f, token)).second)
+        {
+          Line& l = byFile[this->pathOf(f)].emplace(this->lineOf(f, token), Line{f, token}).first->second;
+          (isVariable(d) && this->server.isWrite(f, token) ? l.writes : l.reads) = true;
+        }
+      size_t count = 0, writes = 0;
+      for (auto& [path, lines] : byFile)
+      {
+        for (auto l = lines.begin(); l != lines.end();)
+          if ((access == "write" && !l->second.writes) || (access == "read" && !l->second.reads))
+            l = lines.erase(l);
+          else
+          {
             ++count;
+            writes += l->second.writes;
+            ++l;
+          }
+      }
+      std::erase_if(byFile, [](const auto& file) { return file.second.empty(); });
       if (!out.empty())
         out += "\n";
-      out += std::to_string(count) + (count == 1 ? " use of " : " uses of ") + this->qualified(d);
+      std::string what = access.empty() ? "use" : access;
+      out += std::to_string(count) + " " + what + (count == 1 ? " of " : "s of ") + this->qualified(d);
       if (found.size() > 1)
         out += " (" + this->text(d, false) + ", " + this->place(d) + ")";
       out += " in " + std::to_string(byFile.size()) + (byFile.size() == 1 ? " file" : " files");
+      if (access.empty() && isVariable(d) && count)
+        out += " (" + std::to_string(writes) + (writes == 1 ? " write)" : " writes)");
       size_t left = 0;
       for (const auto& [path, lines] : byFile)
       {
@@ -969,7 +1019,8 @@ struct Queries
             ++left;
             continue;
           }
-          out += "\n  " + std::to_string(at) + " " + this->enclosing(use.first, use.second) + ": " + this->lineText(use.first, at);
+          std::string kind = access.empty() && isVariable(d) ? (use.writes ? "write " : "read ") : "";
+          out += "\n  " + std::to_string(at) + " " + kind + this->enclosing(use.file, use.token) + ": " + this->lineText(use.file, at);
         }
       }
       if (left)
@@ -979,7 +1030,7 @@ struct Queries
     std::vector<Unresolved> unresolved = this->unresolvedNames(found);
     if (!unresolved.empty())
     {
-      out += "\nwhere " + nameParts(withoutWord(name)).back() + " is written and the compiler resolved nothing (" + std::to_string(unresolved.size()) + "):";
+      out += "\nwhere " + nameParts(withoutWord(name)).back() + " appears and the compiler resolved nothing (" + std::to_string(unresolved.size()) + "):";
       size_t k = 0;
       for (const Unresolved& u : unresolved)
       {
@@ -996,50 +1047,63 @@ struct Queries
     return out + this->errorsNote();
   }
 
-  std::string callers(const std::string& name, int64_t line, size_t limit, std::string& error)
+  std::string callers(const std::string& name, int64_t line, size_t limit, const std::string& access, std::string& error)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
-    if (found.empty())
+    if (found.empty() || !this->accessFits(found, "callers", access, error))
       return std::string();
     this->server.knowReferences(this->program);
-    // By function: its uses' count and its first use's place, in the order of those places.
+    // By function: its uses' count and its first use's place, in the order of those places; whether it writes.
     struct Caller
     {
       std::string path;
       size_t line;
       size_t uses;
+      bool writes = false;
     };
     std::map<std::string, Caller> callers;
     std::set<std::pair<const ParsedFile*, uint32_t>> seen;
+    bool variables = true;
     for (Decl* d : found)
+    {
+      variables = variables && isVariable(d);
       for (const auto& [f, token] : this->server.usesOf(this->program, d, false))
       {
         if (!f->tokens || f->path.empty() || f->path[0] == '<' || !seen.insert({f, token}).second)
+          continue;
+        bool writes = isVariable(d) && this->server.isWrite(f, token);
+        if ((access == "write" && !writes) || (access == "read" && writes))
           continue;
         std::string function = this->enclosing(f, token);
         std::string path = this->pathOf(f);
         size_t at = this->lineOf(f, token);
         auto [it, fresh] = callers.emplace(function + "\n" + path, Caller{path, at, 0});
         ++it->second.uses;
+        it->second.writes = it->second.writes || writes;
         if (!fresh && std::make_pair(path, at) < std::make_pair(it->second.path, it->second.line))
           it->second.path = path, it->second.line = at;
       }
+    }
     std::vector<std::pair<std::string, const Caller*>> rows;
     for (const auto& [key, c] : callers)
       rows.push_back({key.substr(0, key.find('\n')), &c});
     std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b)
               { return std::tie(a.second->path, a.second->line, a.first) < std::tie(b.second->path, b.second->line, b.first); });
-    std::string out = std::to_string(rows.size()) + (rows.size() == 1 ? " function uses " : " functions use ") + name;
+    std::string verb = access.empty() ? "use" : access;
+    std::string out = std::to_string(rows.size()) + (rows.size() == 1 ? " function " + verb + "s " : " functions " + verb + " ") + name;
     size_t shown = std::min(rows.size(), limit);
     for (size_t k = 0; k < shown; ++k)
     {
       const Caller& c = *rows[k].second;
-      out += "\n" + rows[k].first + "  " + c.path + ":" + std::to_string(c.line) + (c.uses > 1 ? "  (" + std::to_string(c.uses) + " uses)" : "");
+      std::string notes = c.uses > 1 ? std::to_string(c.uses) + " uses" : "";
+      if (access.empty() && variables && c.writes)
+        notes += notes.empty() ? "writes" : ", writes";
+      out += "\n" + rows[k].first + "  " + c.path + ":" + std::to_string(c.line) + (notes.empty() ? "" : "  (" + notes + ")");
     }
     if (rows.size() > shown)
       out += "\n... " + std::to_string(rows.size() - shown) + " more (limit shows more)";
     if (size_t n = this->unresolvedNames(found).size())
-      out += "\nnote: " + std::to_string(n) + (n == 1 ? " place writes " : " places write ") + nameParts(withoutWord(name)).back() +
+      out += "\nnote: " + nameParts(withoutWord(name)).back() + " appears in " + std::to_string(n) + (n == 1 ? " place" : " places") +
              " where the compiler resolved nothing (references lists " + (n == 1 ? "it)" : "them)");
     return out + this->errorsNote();
   }

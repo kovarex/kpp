@@ -1,0 +1,57 @@
+// Boxes by color: what reads and what writes its fields.
+i32 stockChecks = 0; // how often a stock was checked
+
+class Stock
+{
+public:
+  void add(Color color, i32 count)
+  {
+    this.counts[color] += count;
+    this.boxes = this.boxes + count;
+    ++stockChecks;
+    this.history.push_back(count);
+  }
+
+  i32 countOf(Color color) const { return this.counts[color]; }
+  usize changes() const { return this.history.size(); }
+  void copyTo(Stock* other) const { other->boxes = this.boxes; }
+
+  void mergeInto(Stock& other)
+  {
+    if (&other.history == &this.history)
+      return;
+    for (i32 count : this.history)
+      other.history.push_back(count);
+  }
+
+  i32 largest()
+  {
+    const i32* best = &this.counts[Color::Red];
+    for (const i32& count : this.counts)
+      if (count > *best)
+        best = &count;
+    return *best;
+  }
+
+  void reset()
+  {
+    for (i32& count : this.counts)
+      count = 0;
+    i32& sum = this.boxes;
+    sum = 0;
+    clear(this.history);
+    zero(&this.boxes);
+    show(&this.boxes);
+    std::println("checked ", stockChecks);
+  }
+
+  std::Vector<i32> take() { return std::move(this.history); }
+
+  std::Array<i32, Color::count> counts;
+  i32 boxes = 0;
+  std::Vector<i32> history;
+};
+
+void clear(std::Vector<i32>& values) { values.clear(); }
+void zero(i32* value) { *value = 0; }
+void show(const i32* value) { std::println(*value); }

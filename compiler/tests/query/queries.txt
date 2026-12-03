@@ -2,7 +2,7 @@
 # The program: shapes in a namespace (a virtual function overridden, one defined outside its class, a final class whose
 # two bases are on lines of their own), a struct with overloads and comments of each kind, an enum class with a member
 # function, a test, a suite with a fixture's test, a template no code uses and a use in code the debug configuration
-# does not compile.
+# does not compile; a class whose fields are read and written, and a global.
 check
 find Box::
 find geometry::
@@ -33,8 +33,16 @@ references Color::Red
 references Shelf
 references Square::grown
 references Circle::label
+# Reads and writes (Stock.kpp): each use of a field or a global marked, one kind alone, a function's refused.
+references Stock::counts
+references Stock::boxes --access write
+references Stock::history --access read
+references stockChecks
+references Stock::add --access write
 callers Box::grow
 callers geometry::Shape::area
+callers Stock::boxes
+callers Stock::history --access write
 body geometry::Square::grow
 body Box::grow --line 11
 body Box::stacked
