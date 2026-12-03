@@ -188,3 +188,27 @@ suite Counting                  // its helper functions are seen by its tests on
   `ID` in capitals (`getItemID`). A default value goes at the member (`i32 x = 0;`), not in each constructor.
 - A getter and setter that only read and write a member are not written: the member is public.
 - kpp is written in lower case.
+
+## 9. Reading kpp code: ask the compiler
+
+In a kpp project's folder, `kpp query` answers questions about the program by name, from what the compiler
+resolved: the uses of a common name are its own, not every line that spells it, and a class's members come without
+reading its files. Ask it before grep and before reading whole files (`kpp query --help`; the same tools through
+`kpp --mcp`, where a session has them):
+
+| To know | Ask |
+|---|---|
+| what a name is: its declaration, comment and place | `kpp query declaration Inserter::handHeight` |
+| the names that match a word | `kpp query find hand` |
+| a class's members | `kpp query members Inserter [--what fields\|methods\|types] [--inherited] [--filter hand]` |
+| a function's or a class's code | `kpp query body Inserter::moveHandTo` |
+| where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
+| the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
+| a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
+| a file's declarations | `kpp query outline src/Entity/Inserter.kpp` |
+| the program's errors now, without a build | `kpp query check` |
+
+A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`. The first query
+starts the project's compile server, which checks the program (the game: up to a minute); the next ones check only
+what changed, so they follow your edits. grep stays the tool for text: strings, comments, file names, and code that
+is not kpp.
