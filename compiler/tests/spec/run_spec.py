@@ -126,7 +126,7 @@ which tools\\sysroot\\freebsd.ps1 makes), into build\\spec-freebsd, writing no s
 runs FreeBSD here: a snippet that links is "built", and build\\spec-freebsd is a bundle that runs on
 FreeBSD (run.sh there compares each program's output with its expected output, which is
 <name>.freebsd.expected, else <name>.linux.expected (LP64, a C library that is not the UCRT), else
-<name>.expected). Skipped as for Linux.
+<name>.expected, and its exit code with its `// exit:` line's). Skipped as for Linux.
 
 --target macos and --target macos-x64 build every snippet for macOS arm64 and x86-64 (design.md,
 "Targets and hosts", stage 8) against a macOS SDK (KPP_SDK_MACOS, else the stand-in SDK beside
@@ -203,8 +203,9 @@ MACOS_STAND_IN = "KPP_SDK_MACOS" not in os.environ
 MACHO_MAGIC = b"\xcf\xfa\xed\xfe"
 # run.sh, written into the FreeBSD bundle: on FreeBSD, `sh run.sh` runs every built snippet (60 s and
 # 4 GB of address space each), compares its output, normalised as normalise() does, with its .expected, and ends with one
-# summary line; its exit code says the same. A program's exit code above 1 fails, as here. known.txt
-# beside it lists the programs expected to fail (the run lines and the pending snippets).
+# summary line; its exit code says the same. A program's exit code is its `// exit:` line's (run.sh's wantexit, which
+# the run writes in once the snippets are built), else 0 or 1, as here. known.txt beside it lists the programs expected
+# to fail (the run lines and the pending snippets).
 FREEBSD_RUN_SH = r'''#!/bin/sh
 # The spec snippets built for FreeBSD by compiler\tests\spec\run_spec.py --target freebsd: each runs
 # and its output is compared with its .expected (normalised: no trailing spaces, no blank lines at
@@ -217,6 +218,13 @@ chmod +x ./*.elf
 normalise() { awk '{ sub(/[ \t\r\v\f]+$/, ""); line[NR] = $0 } END { s = 1; while (s <= NR && line[s] == "") s++; e = NR; while (e >= s && line[e] == "") e--; for (i = s; i <= e; i++) print line[i] }'; }
 pass=0; failed=0; known=0
 isknown() { grep -qx "$1" known.txt 2>/dev/null; }
+# The exit code a program's snippet gives in its `// exit:` line (nothing: 0 or 1). Until 2026-12-03 any code above 1
+# failed, so kpp/private_after_attributes and kpp/extern_c_after_attributes, which exit with 3, failed here alone.
+wantexit() {
+  case "$1" in
+@EXITS@    *) ;;
+  esac
+}
 for exe in *.elf; do
   name=${exe%.elf}
   # (4 GB of address space each: a snippet that allocates until it fails, new_failure_throws_bad_alloc,
@@ -224,8 +232,11 @@ for exe in *.elf; do
   ( ulimit -v 4194304; exec timeout 60 "./$exe" ) > "$name.out" 2> "$name.err"
   code=$?
   normalise < "$name.out" > "$name.got"
+  want=$(wantexit "$name")
   why=""
-  if [ $code -gt 1 ]; then
+  if [ -n "$want" ] && [ $code -ne "$want" ]; then
+    why="exit code $code, expected $want: $(head -n 1 "$name.err")"
+  elif [ -z "$want" ] && [ $code -gt 1 ]; then
     why="exit code $code: $(head -n 1 "$name.err")"
   elif ! cmp -s "$name.got" "$name.expected"; then
     why="output differs: $(diff "$name.expected" "$name.got" | sed -n 2p)"
@@ -856,6 +867,11 @@ def apply_known_freebsd(results, whole, path=KNOWN_FREEBSD, bundle=True):
     if bundle:
         with open(os.path.join(OUT, "known.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(name + "\n" for name in sorted(runs)))
+        # run.sh again, with the exit codes the built snippets' `// exit:` lines give (its wantexit)
+        exits = "".join(f"    {r['area']}.{r['name']}) echo {int(r['info']['exit'])} ;;\n"
+                        for r in sorted(results, key=lambda r: (r["area"], r["name"])) if r["info"]["exit"] is not None)
+        with open(os.path.join(OUT, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(FREEBSD_RUN_SH.replace("@EXITS@", exits))
     return sorted(name for name in known if name not in seen) if whole else []
 
 
@@ -1025,7 +1041,7 @@ def main():
             remove_tree(os.path.join(OUT, entry))
     if TARGET == "freebsd":
         with open(os.path.join(OUT, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(FREEBSD_RUN_SH)
+            f.write(FREEBSD_RUN_SH.replace("@EXITS@", "")) # (the exit codes once the snippets are built: apply_known_freebsd)
     files = [f for f in snippet_files() if args.filter in os.path.relpath(f, SNIPPETS).replace("\\", "/")]
     if only:
         files = [f for f in files if os.path.relpath(f, SNIPPETS).replace("\\", "/") in only]
