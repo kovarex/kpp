@@ -1,0 +1,33 @@
+// spec: `m != two` and `m <= two`, of no operator!= or operator<= declared, rank the forward candidate (Meters' operator== or operator<=>, taking two by its conversion to Meters) against the reversed one (Length's, taking both operands as they are), as C++ does ([over.match.oper] 3.4, [over.match.best] 2.1): the reversed `!(two == m)` and `0 <= (two <=> m)` are called, as `m == two` calls `two == m`, at run time and in a constant expression; `two != m` and `two < m` call Length's forward (clang's and gcc's output: `true false true false false false`)
+// found beside classes/reversed_equality_beats_operators_tied_by_conversions (2026-12-03): `!=` called the forward operator== and the relations the forward operator<=> wherever there was one (Meters': `true true false true false false`), silently, in the checker and in codegen; the interpreter could not evaluate them
+// Meters compares with Meters. Length counts whole kilometers, converts to Meters exactly and compares with Meters by
+// whole kilometers, so which operator a comparison calls shows in its result.
+struct Meters
+{
+  implicit Meters(i32 v) : value(v) {}
+  bool operator==(const Meters& other) const { return this.value == other.value; }
+  std::strong_ordering operator<=>(const Meters& other) const { return this.value <=> other.value; }
+
+  i32 value = 0;
+};
+
+struct Length
+{
+  implicit operator Meters() const { return Meters(this.kilometers * 1000); }
+  bool operator==(const Meters& m) const { return this.kilometers == m.value / 1000; }
+  std::strong_ordering operator<=>(const Meters& m) const { return this.kilometers <=> m.value / 1000; }
+
+  i32 kilometers = 0;
+};
+
+i32 main()
+{
+  Meters m(2500);
+  Length two(2);
+  std::println(m == two, " ", m != two, " ", m <= two, " ", m > two, " ", two != m, " ", two < m);
+  static_assert(Meters(2500) == Length(2));
+  static_assert(!(Meters(2500) != Length(2)));
+  static_assert(Meters(2500) <= Length(2));
+  static_assert(!(Meters(2500) > Length(2)));
+  return 0;
+}

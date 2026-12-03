@@ -4006,10 +4006,13 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // better match (Walker::rewrittenBeats): that operator<=>'s ordering against 0, or the
   // reversed `0 < (1.5 <=> one)`'s, never the operator< (it compared 1 with 1 at compile time).
   bool relation = op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq;
+  // (the operands the other way round first where the checker chose that: `m < two` as `0 < (two <=> m)`, two's
+  // operator<=> taking them better than m's own, Walker::overloadedOperator; `id != n` as `!(n == id)` below)
+  int firstOrder = node && node->call == OperatorCall::Rewritten && node->rewrittenReversed ? 1 : 0;
   if (relation && node && node->call == OperatorCall::Rewritten && !verifyInterpreterDecisions())
   {
     const ConstValue zero = ConstValue::integer(0, types.intType(32));
-    for (int reversed = 0; reversed < 2; ++reversed)
+    for (int reversed = firstOrder; reversed < 2; ++reversed)
     {
       const ConstValue& a = reversed ? r : l;
       const ConstValue& b = reversed ? l : r;
@@ -4124,7 +4127,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   if (op == P::EqEq || op == P::NotEq)
   {
     // `b == a` for `a == b`, `!(a == b)` for `a != b`, memberwise where `<=>` is defaulted.
-    for (int reversed = 0; reversed < 2; ++reversed)
+    for (int reversed = firstOrder; reversed < 2; ++reversed)
     {
       const ConstValue& a = reversed ? r : l;
       const ConstValue& b = reversed ? l : r;

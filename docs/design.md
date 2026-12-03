@@ -4958,7 +4958,8 @@ rewrites (`a != b` as `!(a == b)`, `a > b` as `(a <=> b) > 0`, `3 == id` as `id 
 defaulted <=> implies, which has that <=>'s access, [class.compare.default] 4) names the operator== or operator<=> it
 calls through, as an operator's function, named through the right operand's class where reversed: the requirement's probe
 keeps it (Walker::rewrittenChosen, into Impl::ProbedOperatorCalls), no walk recording it on the node, which codegen and
-the debugger's views read as before. Until then a requirement giving a Narrowing to an i32 parameter through its private
+the debugger's views read as before (only which way it takes the operands is recorded, BinaryExpr::rewrittenReversed:
+the next paragraph). Until then a requirement giving a Narrowing to an i32 parameter through its private
 `implicit operator i32()`, an i32 to a Sealed one through its private `implicit Sealed(i32)`, a Hidden to an i32 one
 through a private base's public conversion operator, or comparing through a private operator== or operator<=> by a
 rewrite was met, an if constexpr or a constrained overload on it taking what C++ does not take (a function template
@@ -4969,6 +4970,22 @@ conversion a cast, a braced construction, a condition or a built-in operator's o
 requires of a protected member named in a member or friend of a derived class (`t.get()` of Base's protected get on a
 Base, in a member of a class derived from Base, is met, and compiles in plain code; C++ requires an object of the derived
 class). Spec classes/private_conversion_or_rewritten_comparison_leaves_a_requirement_unmet.
+
+**A comparison's operators and its rewritten candidates, ranked together (2026-12-03).** `a == b`, `a != b` and the
+relations rank the operators that take the operands as written beside the rewritten candidates, forward and reversed, as
+C++ ranks them all ([over.match.oper] 3.4, [over.match.best]). A tie among the operators that take the operands is an
+error only where the comparison calls one of them: `id == n`, with Id's operator==(const Id&) and operator==(const usize&)
+both taking n by its conversions and Number's operator== taking both operands as they are, calls `n == id`. A `!=` or a
+relation with no operator!= or operator< declared ranks the forward operator== (operator<=>) against the reversed one, the
+forward one on a tie (2.9): `m != two` is `!(two == m)` where two's operator== takes the operands better. `==` and `!=`
+say no tie among a class's operator<=>s, which they call only where one is defaulted, through the == it implies. The
+checker records which way it takes the operands on the node (BinaryExpr::rewrittenReversed), which codegen and the
+interpreter follow when they find the operator again. Until then the error for tied operators (1fd0f7a1, #66) was said
+before the rewritten candidates were ranked (OpenTTD's 17 `PoolID == WindowNumber`), `!=` and the relations took the
+forward operator wherever there was one (Id's first operator==, silently, before 1fd0f7a1), and codegen did for `!=` even
+where the checker had chosen the reversed one. Specs classes/reversed_equality_beats_operators_tied_by_conversions,
+classes/reversed_comparison_beats_forward_one_needing_a_conversion, classes/equality_ignores_tied_three_way_operators,
+classes/comparison_operators_tied_by_conversions_is_ambiguous.
 
 ## Instantiations own their typed bodies (decided 2026-10-28: a copy per instantiation)
 

@@ -1,0 +1,36 @@
+// spec: a comparison that only one class's operators take, tied on conversions of the other operand, is ambiguous with that class on either side and for `!=` as for `==` (C++ [over.match.oper] 3.4, [over.match.best]): an error, never the first one declared, as beside a reversed candidate that is no better (clang and gcc reject the four)
+// found beside classes/reversed_equality_beats_operators_tied_by_conversions (2026-12-03): a tie among a comparison's candidates is said only once its rewritten ones are ranked, and still where none of them is better
+// error: comparison_operators_tied_by_conversions_is_ambiguous.kpp:31: error: the operator == on Id and Plain is ambiguous between bool(const Id&) (
+// error: comparison_operators_tied_by_conversions_is_ambiguous.kpp:32: error: the operator == on Id and Plain is ambiguous between bool(const Id&) (
+// error: comparison_operators_tied_by_conversions_is_ambiguous.kpp:33: error: the operator == on Id and Plain is ambiguous between bool(const Id&) (
+// error: comparison_operators_tied_by_conversions_is_ambiguous.kpp:34: error: the operator == on Id and Plain is ambiguous between bool(const Id&) (
+// Id: == with its own type and with a usize.
+struct Id
+{
+  Id(u8 v) : value(v) {}
+  bool operator==(const Id& rhs) const { return this.value == rhs.value; }
+  bool operator==(const usize& rhs) const { return this.value == rhs; }
+
+  u8 value = 0;
+};
+
+// Plain: converts to i32 and to any class, and has no == of its own.
+struct Plain
+{
+  implicit operator i32() const { return this.value; }
+  template <typename T> requires std::isClass<T>
+  implicit operator T() const { return T(u8(this.value)); }
+
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Id id(u8(3));
+  Plain p(3);
+  bool a = id == p;
+  bool b = p == id;
+  bool c = id != p;
+  bool d = p != id;
+  return i32(a) + i32(b) + i32(c) + i32(d);
+}

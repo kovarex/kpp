@@ -1,0 +1,51 @@
+// spec: `id == n` ranks Id's own operator==s, which take n only by conversions and tie, against the reversed candidate `n == id`, Number's operator== taking both operands as they are, as C++ ranks every candidate together ([over.match.oper] 3.4, [over.match.best]): the reversed one is better and is called, and the tie among the worse ones is no error; `id != n` calls `!(n == id)` likewise; `n == id` and `n != id` call Number's forward (clang's and gcc's output)
+// openttd: 17 comparisons of a pool's ID with a window's number (`PoolID<uint8, CompanyIDTag, 15, 255> == WindowNumber` in company_gui, goal_gui, station_gui, story_gui and vehicle_gui) were "the operator == on PoolID<...> and WindowNumber is ambiguous between bool(const PoolID<...>&) and bool(const uint64&)" since the error for tied operators (1fd0f7a1, #66), which said the tie before the reversed candidate was ranked; and `id != n` called Id's operator== (before 1fd0f7a1 silently, the first one declared), never Number's
+template <typename T>
+concept HasBase = requires(T t) { t.base(); };
+
+// OpenTTD's PoolID: == with its own type and with a usize.
+struct Id
+{
+  Id(u8 v) : value(v) {}
+  u8 base() const { return this.value; }
+  bool operator==(const Id& rhs) const
+  {
+    std::println("Id's");
+    return this.value == rhs.value;
+  }
+
+  bool operator==(const usize& rhs) const
+  {
+    std::println("Id's usize");
+    return this.value == rhs;
+  }
+
+  u8 value = 0;
+};
+
+// OpenTTD's WindowNumber: converts to i32 and to any class, and has == with anything that has a base().
+struct Number
+{
+  implicit Number(i32 v) : value(v) {}
+  implicit operator i32() const { return this.value; }
+  template <typename T> requires (std::isEnum<T> || std::isClass<T>)
+  implicit operator T() const { return static_cast<T>(this.value); }
+  bool operator==(const HasBase auto& rhs) const
+  {
+    std::println("Number's");
+    return this.value == rhs.base();
+  }
+
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Id id(u8(3));
+  Number n(3);
+  std::println(id == n);
+  std::println(n == id);
+  std::println(id != n);
+  std::println(n != id);
+  return 0;
+}

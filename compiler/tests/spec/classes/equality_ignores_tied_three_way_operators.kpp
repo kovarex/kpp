@@ -1,0 +1,35 @@
+// spec: `a == b` and `a != b` call no operator<=> but a defaulted one, through the == it implies ([over.match.oper] 3.4, [class.compare.default] 5), so a tie among a class's own operator<=>s, which take the other operand only by its conversions, is no ambiguity of theirs: `gauge == reading` and `gauge != reading` call Reading's operator== reversed (clang's and gcc's output)
+// found beside classes/reversed_equality_beats_operators_tied_by_conversions (2026-12-03): both were "the operator <=> on Gauge and Reading is ambiguous" since the error for tied operators (1fd0f7a1, #66), said where the comparison looked for a defaulted operator<=>
+// Gauge: two operator<=>, which take a Reading only by its conversions and tie, and no operator==.
+struct Gauge
+{
+  Gauge(u8 v) : value(v) {}
+  std::strong_ordering operator<=>(const Gauge& other) const { return this.value <=> other.value; }
+  std::strong_ordering operator<=>(const usize& other) const { return usize(this.value) <=> other; }
+
+  u8 value = 0;
+};
+
+// Reading: converts to i32 and to any class, and compares with a Gauge.
+struct Reading
+{
+  implicit operator i32() const { return this.value; }
+  template <typename T> requires std::isClass<T>
+  implicit operator T() const { return T(u8(this.value)); }
+  bool operator==(const Gauge& gauge) const
+  {
+    std::println("Reading's");
+    return this.value == gauge.value;
+  }
+
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Gauge gauge(u8(3));
+  Reading reading(3);
+  std::println(gauge == reading);
+  std::println(gauge != reading);
+  return 0;
+}

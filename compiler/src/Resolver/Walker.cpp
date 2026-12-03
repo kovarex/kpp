@@ -5488,6 +5488,18 @@ auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, co
   impl.reportCheckerError(file, token, message);
 }
 
+auto GlobalScope::Impl::Walker::sayOperatorTie(const OperatorTie& tie) -> void
+{
+  if (!tie.found)
+    return;
+  if (!tie.memberAndFree)
+    return reportAmbiguousOperator(tie.token, tie.op, tie.operands, tie.tied, tie.hasClassSubst ? &tie.classSubst : nullptr);
+  std::string spelling(tie.op < P::Count ? punctuatorSpelling(tie.op) : std::string_view("?"));
+  reportHere(tie.token, "the operator " + spelling + " on " + types.toString(types.unqualified(types.stripRef(tie.operands[0])), &symbols) + " and " +
+                          types.toString(types.unqualified(types.stripRef(tie.operands[1])), &symbols) + " is ambiguous: the class's member operator" + spelling +
+                          " and a free one take the operands equally well");
+}
+
 auto GlobalScope::Impl::Walker::alignValType() -> const Ty*
 {
   Decl* d = impl.libraryDecl("align_val_t", NodeKind::EnumDecl);
@@ -11320,7 +11332,8 @@ static bool callableAssignment(ClassDecl* def, FunctionDecl* f)
   return false;
 }
 
-auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object) -> FunctionDecl*
+auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object,
+                                                 OperatorTie* tie) -> FunctionDecl*
 {
   FunctionDecl* constViolation = nullptr; // the class's own operator, non-const, on a const lhs
   Subst violationSubst;
@@ -11378,6 +11391,26 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
   if (arity == 2)
     argTypes.push_back(rhs);
   std::vector<FunctionDecl*> freeTied; // the free operators that take the operands equally well, the one found among them
+  // Two or more of the operators that take the operands, tied: said, or kept in *tie for the caller to say once it has
+  // ranked a comparison's rewritten candidates beside them (overloadedOperator).
+  auto tiedOperators = [&](std::vector<FunctionDecl*>& candidates, const Subst* classSubst, bool memberAndFree = false)
+  {
+    if (!memberAndFree && candidates.size() < 2)
+      return;
+    OperatorTie own;
+    OperatorTie& kept = tie ? *tie : own;
+    kept.found = true;
+    kept.memberAndFree = memberAndFree;
+    kept.token = token;
+    kept.op = op;
+    kept.operands = argTypes;
+    kept.tied = std::move(candidates);
+    kept.hasClassSubst = classSubst != nullptr;
+    if (classSubst)
+      kept.classSubst = *classSubst;
+    if (!tie)
+      sayOperatorTie(own);
+  };
   auto findFree = [&](bool quiet, Subst& out) -> FunctionDecl*
   {
     Subst friendArgs;
@@ -11511,30 +11544,28 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
       if (better == 1)
       {
         subst = freeSubst;
-        reportAmbiguousOperator(token, op, argTypes, freeTied, freeSubst.pairs.empty() ? nullptr : &freeSubst);
+        tiedOperators(freeTied, freeSubst.pairs.empty() ? nullptr : &freeSubst);
         return free;
       }
       // Neither takes the operands better: ambiguous, as in C++ (`m + 1` with M::operator+(long)
       // beside operator+(const M&, unsigned); the member was taken).
       if (better == 0 && !probing)
       {
-        reportHere(token, "the operator " + std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " on " +
-                            types.toString(types.unqualified(types.stripRef(lhs)), &symbols) + " and " +
-                            types.toString(types.unqualified(types.stripRef(rhs)), &symbols) + " is ambiguous: the class's member operator" +
-                            std::string(op < P::Count ? punctuatorSpelling(op) : "?") + " and a free one take the operands equally well");
+        std::vector<FunctionDecl*> both{member, free};
+        tiedOperators(both, nullptr, true);
         memberTied.clear(); // (said once)
       }
     }
     subst = memberSubst;
     isMember = true;
     // (the class's own operators, two or more tied: `m << size` with operator<<(i32) and operator<<(i64))
-    reportAmbiguousOperator(token, op, argTypes, memberTied, &memberSubst);
+    tiedOperators(memberTied, &memberSubst);
     return member;
   }
   if (FunctionDecl* free = findFree(false, subst))
   {
     // (free ones tied: `std::cerr << size` of a usize with operator<<(StderrStream&, i32), (.., i64) and (.., u32))
-    reportAmbiguousOperator(token, op, argTypes, freeTied, subst.pairs.empty() ? nullptr : &subst);
+    tiedOperators(freeTied, subst.pairs.empty() ? nullptr : &subst);
     return free;
   }
   // (A requirement's probe: none, as no operator takes a const object by a non-const member; `requires(const T& t, U u)
@@ -11554,7 +11585,10 @@ auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, 
 {
   Subst subst;
   bool isMember;
-  FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember);
+  // (a tie among the class's operator<=>s is not said: `==` calls none of them, a defaulted one only through the == it
+  // implies, which is one function; classes/equality_ignores_tied_three_way_operators)
+  OperatorTie ignored;
+  FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &ignored);
   if (!f || !(f->flags & DF_Default))
     return false;
   if (function)
@@ -11685,19 +11719,28 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     rewrittenReversed = reversed;
     return true;
   };
-  if (op != P::EqEq) // (`a == b`'s forward candidate is f itself)
+  // (each candidate's tie among the operators that take the operands is said only if it is called)
+  if (op != P::EqEq && op != P::Spaceship) // (`a == b`'s forward candidate is f itself, and the forward <=> where op is <=>)
   {
     Subst forward;
     bool forwardMember = false;
-    if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember))
+    OperatorTie forwardTie;
+    if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember, nullptr, &forwardTie))
       if (beats(g, impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs), false))
+      {
+        sayOperatorTie(forwardTie);
         return wins(g, forwardMember, false);
+      }
   }
   Subst reversed;
   bool reversedMember = false;
-  if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember))
+  OperatorTie reversedTie;
+  if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember, nullptr, &reversedTie))
     if (beats(g, impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs), true))
+    {
+      sayOperatorTie(reversedTie);
       return wins(g, reversedMember, true);
+    }
   return false;
 }
 
@@ -11717,18 +11760,22 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   rewrittenReversed = false;
   // A left operand no reference is a prvalue (an lvalue came as T&, an xvalue as T&&): a member's object, for `&` beside `&&`.
   const Ty* prvalue = lhsOperand && lhsOperand->kind == TyKind::Class ? types.rref(lhsOperand) : nullptr;
-  if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue))
+  bool comparison = arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq);
+  // (a comparison's tie among the operators that take the operands, said once its rewritten candidates are ranked:
+  // `id == n` with Id's operator==s tied on n's conversions calls Number's reversed, and nothing is ambiguous)
+  OperatorTie tie;
+  if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue, comparison ? &tie : nullptr))
   {
     // `one < 1.5` with a member operator<(const Box&), which converts 1.5 by a constructor, and an
     // operator<=> template taking it as it is: the rewritten `(one <=> 1.5) < 0`, a better match
     // (classes/rewritten_three_way_beats_operator_needing_a_conversion; it compared 1 with 1);
     // `w != x` with an operator!= template beside an operator== taking x as well: `!(w == x)`.
-    if (arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq) &&
-        rewrittenBeats(op, f, subst, isMember, lhsOperand ? lhsOperand : lhs, rhs, token))
+    if (comparison && rewrittenBeats(op, f, subst, isMember, lhsOperand ? lhsOperand : lhs, rhs, token))
     {
       operatorCall = OperatorCall::Rewritten;
       return types.boolType();
     }
+    sayOperatorTie(tie);
     // A member that takes the right operand by a user-defined conversion against the built-in
     // operator through the left one's conversion operator: neither is better, as C++ ranks them
     // (B's `float32x4 < __m128`, which clang rejects; kpp took the member).
@@ -11780,8 +11827,20 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     switch (op)
     {
       case P::NotEq:
-        if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember)))
+      {
+        // `id != n`: the forward `!(id == n)` ranked against the reversed `!(n == id)`, as C++ ranks them ([over.match.oper]
+        // 3.4, [over.match.best]): Number's operator==, which takes both operands as they are, over Id's two, which take n
+        // by its conversions and tie. Until 2026-12-03 the forward one wherever there was one (Id's first, silently, then the
+        // error for the tie; classes/reversed_equality_beats_operators_tied_by_conversions). Codegen and the interpreter
+        // read which on the node (BinaryExpr::rewrittenReversed).
+        OperatorTie forwardTie;
+        if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
+        {
+          if (rewrittenBeats(P::EqEq, g, subst, isMember, lhs, rhs, token))
+            return rewritten(rewrittenChosen, rewrittenMember, true);
+          sayOperatorTie(forwardTie);
           return rewritten(g, isMember, false);
+        }
         if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
           return rewritten(g, gMember, false);
         if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
@@ -11791,6 +11850,7 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
         if (implicitEquality(rhs, lhs, token, &g, &gMember))
           return rewritten(g, gMember, true);
         break;
+      }
       case P::EqEq:
         if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
           return rewritten(g, gMember, false);
@@ -11802,13 +11862,23 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
           return rewritten(g, gMember, true);
         break;
       case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
+      {
         // `minimum < scale` through scale's operator<=>(const double&) too: C++20's reversed
-        // candidate, `0 < (scale <=> minimum)`.
-        if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember)))
+        // candidate, `0 < (scale <=> minimum)`; and where both take the operands, the better one, as for `!=` above
+        // (`m < two` with Meters' operator<=>(const Meters&), taking two by its conversion, and Length's
+        // operator<=>(const Meters&): `0 < (two <=> m)`; classes/reversed_comparison_beats_forward_one_needing_a_conversion).
+        OperatorTie forwardTie;
+        if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
+        {
+          if (rewrittenBeats(P::Spaceship, g, subst, isMember, lhs, rhs, token))
+            return rewritten(rewrittenChosen, rewrittenMember, true);
+          sayOperatorTie(forwardTie);
           return rewritten(g, isMember, false);
+        }
         if ((g = operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember)))
           return rewritten(g, isMember, true);
         break;
+      }
       case P::Spaceship:
       {
         // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, of that call's type.
@@ -12430,6 +12500,9 @@ auto GlobalScope::Impl::Walker::typeOfBinary(BinaryExpr* b) -> const Ty*
         break;
     }
   recordOperatorCall(b, t, b->lhs, b->rhs, call, callee, member);
+  // (which way a rewritten comparison takes its operands, for codegen and the interpreter, which find its operator again)
+  if (!probesSharedNodes())
+    b->rewrittenReversed = call == OperatorCall::Rewritten && rewrittenReversed;
   // A comparison C++ rewrites (`a != b`, `a < b`, `3 == id`): the operator== or operator<=> it calls through, which no walk
   // records on the node (codegen chooses it again), kept by a requirement's probe for its access (Impl::usedAt).
   if (call == OperatorCall::Rewritten && probing && probedOperatorCalls && rewrittenChosen)

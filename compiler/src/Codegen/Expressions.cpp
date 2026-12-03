@@ -3650,16 +3650,20 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     Value l = rvalue(classSide);
     return objectsEqual(l.text, otherValue(), cls, b);
   };
+  // The checker's choice of the operands' order (Walker::overloadedOperator): `id != n` as `!(n == id)` where n's
+  // operator== takes them better than id's own (until 2026-12-03 the forward one wherever there was one, here as in
+  // the checker; classes/reversed_equality_beats_operators_tied_by_conversions).
+  bool reversedChosen = b->call == OperatorCall::Rewritten && b->rewrittenReversed;
   switch (op)
   {
     case P::NotEq:
     {
-      std::optional<Value> eq = call(P::EqEq);
-      if (!eq && threeWayDefaulted())
+      std::optional<Value> eq = reversedChosen ? std::nullopt : call(P::EqEq);
+      if (!eq && !reversedChosen && threeWayDefaulted())
         return orderCompare(P::NotEq);
       if (!eq)
         eq = reversed();
-      if (!eq)
+      if (!eq && !reversedChosen)
         eq = implicitEquality(false);
       if (!eq)
         eq = implicitEquality(true);
@@ -3670,14 +3674,18 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
       return Value{r, types.boolType()};
     }
     case P::EqEq:
-      if (threeWayDefaulted())
+      if (!reversedChosen && threeWayDefaulted())
         return orderCompare(P::EqEq);
       if (std::optional<Value> eq = reversed())
         return eq;
-      if (std::optional<Value> eq = implicitEquality(false))
-        return eq;
+      if (!reversedChosen)
+        if (std::optional<Value> eq = implicitEquality(false))
+          return eq;
       return implicitEquality(true);
     case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
+      // (`m < two` as `0 < (two <=> m)` where two's operator<=> takes them better than m's own)
+      if (reversedChosen)
+        return reversedOrder(op);
       if (std::optional<Value> ordered = orderCompare(op))
         return ordered;
       return reversedOrder(op);

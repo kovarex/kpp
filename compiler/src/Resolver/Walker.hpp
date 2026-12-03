@@ -725,6 +725,25 @@
     // usize, with StderrStream's operator<< for i32, i64 and u32, printed its low 32 bits as an i32
     // (expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous).
     void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // A tie operatorFunction found among the operators that take the operands (two or more of a class's own, or of the
+    // free ones, that take them equally well; or a class's member and a free one, neither better), kept instead of said
+    // while overloadedOperator ranks a comparison's rewritten candidates beside them ([over.match.oper] 3.4): said only of
+    // the candidate the comparison calls (sayOperatorTie). `id == n`, with Id's operator==(const Id&) and operator==(const
+    // usize&) tied on n's conversions, calls Number's operator== reversed, which takes both as they are, and nothing is
+    // ambiguous; until 2026-12-03 the tie was said first, OpenTTD's 17 `PoolID == WindowNumber`
+    // (classes/reversed_equality_beats_operators_tied_by_conversions).
+    struct OperatorTie
+    {
+      bool found = false;
+      bool memberAndFree = false;
+      uint32_t token = 0;
+      P op = P::Count;
+      std::vector<const Ty*> operands;
+      std::vector<FunctionDecl*> tied;
+      Subst classSubst;
+      bool hasClassSubst = false;
+    };
+    void sayOperatorTie(const OperatorTie& tie);
 
     // A new-expression's allocation function (C++ [expr.new] 9-12, 24): the class's own operator new
     // for (size, the placement arguments...) when the class has one and the expression is not
@@ -1334,8 +1353,11 @@
     // The function `lhs op rhs` (or `op lhs`) calls: the class's member operator, or a free one
     // from the namespaces of both operand classes or the current scope, ranked together as C++
     // does ([over.match.oper]): the member, unless a free one takes the operands strictly better.
-    // For a member, subst is the substitution of its class and isMember is set.
-    FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object = nullptr);
+    // For a member, subst is the substitution of its class and isMember is set. tie: where a tie among the operators
+    // that take the operands is kept instead of said (OperatorTie), for a comparison whose rewritten candidates are
+    // ranked beside them.
+    FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object = nullptr,
+                                   OperatorTie* tie = nullptr);
 
     // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well; that operator<=> in *function
     // (and whether a member in *member) when it is.
@@ -1359,7 +1381,10 @@
     // found: `(lhs <=> rhs) op 0` or the reversed `0 op (rhs <=> lhs)` for a relational operator,
     // `!(lhs == rhs)` or `!(rhs == lhs)` for `!=`, `rhs == lhs` for `==`. One wins where it takes
     // the operands strictly better than f ([over.match.best] 2.1), or as well where f is a template's
-    // specialization and it is not (2.4, before the non-rewritten candidate's tie-breaker, 2.8).
+    // specialization and it is not (2.4, before the non-rewritten candidate's tie-breaker, 2.8). op ==
+    // (or <=>): f is the forward operator== (operator<=>) itself, a rewritten candidate of `!=` (of a
+    // relation) where no operator!= (operator<) is declared, and the reversed one is ranked against it
+    // (2.9: on a tie the forward one). The winner's tie among operators taking the operands is said.
     bool rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token);
 
     // The type of `lhs op rhs` (or `op lhs`) through an operator function, or for what every class
