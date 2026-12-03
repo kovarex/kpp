@@ -208,6 +208,12 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   // its objects' LLVM size staying the packed one (an array's stride other than sizeof), and a packed member was C's.
   bool classPacked = info.packed;
   std::vector<bool> packedField(info.fieldTypes.size(), classPacked);
+  // On MSVC's target a member that GCC's packed attribute packs (each of a struct's it packs, an imported C struct's
+  // too, and a member's own) keeps its type's required alignment (an aligned struct's, an SSE vector's, an array of
+  // them), as clang lays it out there (MicrosoftRecordLayoutBuilder, as under #pragma pack below); Itanium's layout,
+  // windows-gnu's too, packs it to 1. A [[packed]] class's members have 1 on every target.
+  std::vector<bool> keepsRequired(info.fieldTypes.size(),
+                                  classPacked && sh.target.msvc() && (c->gnuPacked || (c->file && c->file->isImported)));
   bool packedMember = false;
   for (Decl* m : c->members)
     if (m->kind == NodeKind::VariableDecl && info.fieldIndex.count(m))
@@ -220,6 +226,7 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
       {
         packedField[i] = true;
         packedMember = true;
+        keepsRequired[i] = sh.target.msvc();
       }
     }
   // A C struct under #pragma pack(n): a member's alignment is at most n, its padding then written
@@ -261,7 +268,8 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
         needed = needed || boundary > llvmAlignOf(info.fieldTypes[index], at);
       }
   for (size_t i = 0; i < info.fieldTypes.size() && !needed; ++i)
-    needed = !info.zeroSize[i] && !packedField[i] && overAlignedType(info.fieldTypes[i], at);
+    needed = (!info.zeroSize[i] && !packedField[i] && overAlignedType(info.fieldTypes[i], at)) ||
+             (!info.zeroSize[i] && keepsRequired[i] && requiredAlignment(info.fieldTypes[i], at) > 1);
   // MSVC's layout of a class with a vtable pointer of its own: its bases and members are pushed back
   // by the pointer's size rounded up to their largest alignment, not merely laid after it
   // (clang's MicrosoftRecordLayoutBuilder::injectVFPtr): with `char c; alignas(16) double d;` c is at
@@ -299,8 +307,9 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
   {
     bool none = info.zeroSize[i];
+    uint64_t kept = keepsRequired[i] ? requiredAlignment(info.fieldTypes[i], at) : 1; // (MSVC's, above)
     uint64_t want = none ? 1
-                    : packedField[i] ? std::max<uint64_t>(1, declaredAt[i])
+                    : packedField[i] ? std::max<uint64_t>({1, declaredAt[i], kept})
                     : info.packedTo  ? alignmentUnderPack(i)
                                      : std::max(alignOf(info.fieldTypes[i], at), declaredAt[i]);
     uint64_t llvmWant = none || info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at);
@@ -702,6 +711,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       // (a packed member, `int x __attribute__((packed));`: alignment 1, as in a struct, alignPadding)
       if (m->kind != NodeKind::VariableDecl || !(m->attributes & ATTR_Packed))
         align = std::max(align, alignOf(ft, at));
+      else if (sh.target.msvc()) // (but for its type's required alignment on MSVC's target, as in a struct: alignPadding)
+        align = std::max(align, requiredAlignment(ft, at));
       info.requiredAlign = std::max(info.requiredAlign, requiredAlignment(ft, at));
       if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->alignment)
       {
@@ -717,9 +728,10 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       align = std::max(std::min<uint64_t>(align, c->pack), sh.target.msvc() ? info.requiredAlign : 1);
     // A [[packed]] union (ImmutableString's, in a packed class: MSVC's #pragma pack(1)) is as
     // large as its largest member, aligned to 1: no padding up to a member's alignment, but for one
-    // written on a member (GCC's packed, as in a struct: alignPadding).
+    // written on a member (GCC's packed, as in a struct: alignPadding). On MSVC's target one that GCC's
+    // attribute packs (an imported C union too) has its members' required alignments as well, as clang lays it out there.
     if (c->attributes & ATTR_Packed)
-      align = written;
+      align = sh.target.msvc() && (c->gnuPacked || (c->file && c->file->isImported)) ? info.requiredAlign : written;
     // Its own alignment (`union alignas(16) U`, `union U { ... } __attribute__((aligned(16)))`, a packed one's too), in
     // its storage: until 2026-11-30 only in its size, so an array of such unions had a stride other than sizeof.
     if (c->alignment)

@@ -525,17 +525,24 @@ builds win less unless machine code is cached per function.
   - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have
     alignment 1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it
     keeps; the class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed,
-    aligned(2)))` is 6 bytes). An attribute after a class's name is an error, as in C and C++;
+    aligned(2)))` is 6 bytes). An attribute after a class's name is an error, as in C and C++. In Windows' MSVC
+    dialect a member the attribute packs keeps its type's required alignment as well (an aligned struct's or
+    union's, an SSE vector's, an array of them), as clang lays it out there (MicrosoftRecordLayoutBuilder), and as
+    `#pragma pack` does there; windows-gnu's layout is GCC's. A `[[packed]]` class's members have 1 on every target.
+    Until 2026-12-03 the MSVC dialect packed such a member to 1 too: `struct { char kind; struct { char c; }
+    __attribute__((aligned(16))) inner; } __attribute__((packed))` was 17 bytes where clang's is 32 (Windows' CI);
   - after a declarator's name or its array's bounds, that declarator's alone (`int a __attribute__((aligned(16))), b;`
     aligns a, stb_image's `short data[64] __attribute__((aligned(16)));` data). Until 2026-12-01 only an imported
     header took one after the bounds: SDL3's SDL_stb.c on Linux was "expected ';' after declaration", in the C the
     converter reads and in kpp code (spec classes/gcc_aligned_attribute_after_array_bounds);
   - before the keyword or the type, each declarator's of the declaration: packed there packs a data member (alignment
-    1, the others keep theirs), and does nothing to a variable, as GCC has it.
+    1, the others keep theirs; in the MSVC dialect its type's required alignment, as above), and does nothing to a
+    variable, as GCC has it.
   A union is as large as its largest member and has their largest alignment, a packed member's being 1; a packed
-  union keeps the alignments written on its members; the union's own alignment (`union alignas(16) U`, an aligned
-  attribute) is its storage's too, so an array of them has sizeof as its stride, as a `[[packed]]` class with an
-  alignas has. What kpp has no layout for is an error, never the attribute skipped:
+  union keeps the alignments written on its members (and, in the MSVC dialect, its members' required alignments);
+  the union's own alignment (`union alignas(16) U`, an aligned attribute) is its storage's too, so an array of them
+  has sizeof as its stride, as a `[[packed]]` class with an alignas has. What kpp has no layout for is an error, never
+  the attribute skipped:
   - a packed or aligned enum (GCC gives a packed one its smallest integer type): an imported one is left out with its
     enumerators, so a struct holding one cannot be laid out (linux/usb/ch11.h);
   - the bit fields of a struct packed by GCC's attribute off Windows (GCC's rules put each at the next free bit,
@@ -560,7 +567,7 @@ builds win less unless machine code is cached per function.
   `unalign16/32/64` structs, which kpp aligned), mode (`register_t` was 4 bytes) and an aligned attribute that was
   not the first in its list, and gave a `[[packed]]` class's alignas and a union's own alignment to its size alone
   (an array's stride other than sizeof). Found converting curl 7.71.1, whose smb.h packs its messages: specs
-  interop/c_gcc_packed_and_aligned_attributes (18 structs, each size, alignment and offset C's),
+  interop/c_gcc_packed_and_aligned_attributes (21 structs, each size, alignment and offset C's, the MSVC dialect's too),
   classes/gcc_packed_and_aligned_attributes, classes/gcc_attributes_kpp_cannot_take_are_errors,
   classes/gcc_packed_bit_fields_are_an_error_off_windows, interop/c_packed_enum_and_bit_fields_are_errors,
   interop/c_typedef_with_aligned_or_mode_attribute_is_not_imported, interop/c_member_with_mode_attribute_is_an_error.

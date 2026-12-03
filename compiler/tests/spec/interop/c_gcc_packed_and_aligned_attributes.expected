@@ -7,7 +7,7 @@ SpecPackedBeforeKeyword 10 1 9
 SpecPackedAligned 6 2 1
 SpecPackedKeepsMemberAlignment 16 8 12
 SpecAlignedAfterBrace 16 16 0
-SpecPackedHoldsAligned 17 1 1
+SpecPackedHoldsAligned 32 16 16
 SpecAlignedAfterKeyword 8 8 0
 SpecAlignedWithoutValue 16 16 0
 SpecAlignedFirstDeclarator 32 16 20
@@ -16,5 +16,9 @@ SpecPackedUnion 8 8 0
 SpecAlignedUnion 16 16 0
 SpecPackedBeforeDefinition 10 1 9
 SpecInner 8 4 4
+SpecPackedMemberOfAlignedType 32 16 16
+SpecPackedUnionHoldsAligned 16 16 0
+SpecPackedHoldsAlignedArray 48 16 16
 1 12345678 3 4 7654321 5
 6 1020304 6 16
+7 8 9 10 11 12

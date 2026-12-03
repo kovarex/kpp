@@ -30,6 +30,9 @@ unsigned long long spec_layout(int which)
     SPEC_LAYOUT(15, union SpecAlignedUnion, c)
     SPEC_LAYOUT(16, struct SpecPackedBeforeDefinition, after)
     SPEC_LAYOUT(17, struct SpecInner, x)
+    SPEC_LAYOUT(18, struct SpecPackedMemberOfAlignedType, inner)
+    SPEC_LAYOUT(19, union SpecPackedUnionHoldsAligned, inner)
+    SPEC_LAYOUT(20, struct SpecPackedHoldsAlignedArray, inner)
     default: return 0;
   }
 }
@@ -44,4 +47,15 @@ void spec_fill(struct SpecPackedKeepsMemberAlignment* p, struct SpecPackedMember
   q->after = 5;
   pair[1].kind = 6;
   pair[1].status = 0x1020304;
+}
+
+void spec_fill_aligned(struct SpecPackedHoldsAligned* h, struct SpecPackedMemberOfAlignedType* m,
+                       struct SpecPackedHoldsAlignedArray* a)
+{
+  h->kind = 7;
+  h->inner.c = 8;
+  m->kind = 9;
+  m->inner.c = 10;
+  a->kind = 11;
+  a->inner[1].c = 12;
 }

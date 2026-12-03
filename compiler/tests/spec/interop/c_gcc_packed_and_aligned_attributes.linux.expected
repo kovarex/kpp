@@ -1,0 +1,24 @@
+SpecAfterBrace 5 1 1
+SpecAfterKeyword 9 1 1
+SpecPackedTypedef 3 1 1
+SpecPackedMember 8 2 6
+SpecPackedFirstDeclarator 12 4 1
+SpecPackedBeforeKeyword 10 1 9
+SpecPackedAligned 6 2 1
+SpecPackedKeepsMemberAlignment 16 8 12
+SpecAlignedAfterBrace 16 16 0
+SpecPackedHoldsAligned 17 1 1
+SpecAlignedAfterKeyword 8 8 0
+SpecAlignedWithoutValue 16 16 0
+SpecAlignedFirstDeclarator 32 16 20
+SpecAlignedBeforeKeyword 32 16 20
+SpecPackedUnion 8 8 0
+SpecAlignedUnion 16 16 0
+SpecPackedBeforeDefinition 10 1 9
+SpecInner 8 4 4
+SpecPackedMemberOfAlignedType 17 1 1
+SpecPackedUnionHoldsAligned 16 1 0
+SpecPackedHoldsAlignedArray 33 1 1
+1 12345678 3 4 7654321 5
+6 1020304 6 16
+7 8 9 10 11 12

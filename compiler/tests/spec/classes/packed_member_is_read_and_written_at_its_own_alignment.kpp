@@ -1,5 +1,6 @@
-// spec: a data member of a [[packed]] class, or of a struct packed by GCC's attribute, is read and written at the alignment its layout gives it, not its type's: an SSE vector at an odd offset (an aligned load of it faults), a u64 and an i32 beside it, in an array of them, through a struct inside a packed one and an array member, by assignment, compound assignment and increment, and copied and assigned whole
+// spec: a data member of a [[packed]] class, or of a struct packed by GCC's attribute, is read and written at the alignment its layout gives it, not its type's: an SSE vector at an odd offset (an aligned load of it faults), a u64 and an i32 beside it, in an array of them, through a struct inside a packed one and an array member, by assignment, compound assignment and increment, and copied and assigned whole; in Windows' MSVC dialect GCC's attribute leaves an SSE vector at its alignment, 16, as clang does there (the struct 48 bytes, 21 elsewhere)
 // found converting curl 7.71.1 (2026-11-30): such a member's loads and stores carried no alignment, so LLVM took its type's, and a [[packed]] class's __m128 member at offset 1 was read with an aligned load, which faults
+// arch: x86_64 (x86's SSE: kpp's intrinsics, which another processor has none of yet)
 struct Inner
 {
   u32 a = 0;

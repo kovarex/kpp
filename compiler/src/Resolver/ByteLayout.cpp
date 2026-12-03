@@ -327,6 +327,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       size = std::max(size, f->size);
       if (m->kind != NodeKind::VariableDecl || !(m->attributes & ATTR_Packed)) // (a packed member: alignment 1, as in a struct)
         align = std::max(align, f->align);
+      else if (msvcAbi) // (but for its type's required alignment on MSVC's target, as in a struct: alignPadding)
+        align = std::max(align, f->requiredAlign);
       required = std::max(required, f->requiredAlign);
       if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment)
       {
@@ -342,8 +344,10 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     required = std::max(required, *classAlignment);
     if (c->pack)
       align = std::max(std::min<int64_t>(align, c->pack), msvcAbi ? required : 1);
+    // A packed union has the alignments written on its members (GCC's packed), and on MSVC's target one that GCC's
+    // attribute packs (an imported C union too) has its members' required alignments as well, as clang lays it out there.
     if (c->attributes & ATTR_Packed)
-      align = written; // (but for an alignment written on a member, GCC's packed)
+      align = msvcAbi && (c->gnuPacked || (c->file && c->file->isImported)) ? required : written;
     align = std::max(align, *classAlignment); // (its own alignment, a packed one's too, in its storage)
     int64_t unit = std::min<int64_t>(align, 16), total = roundUp(size, align);
     out.llvmAlign = unit;
@@ -711,6 +715,11 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   size_t n = fieldTypes.size();
   std::vector<int64_t> declaredAt(n, 0);
   std::vector<bool> packedField(n, classPacked);
+  // On MSVC's target a member that GCC's packed attribute packs (each of a struct's it packs, an imported C struct's
+  // too, and a member's own) keeps its type's required alignment (an aligned struct's, an SSE vector's, an array of
+  // them), as clang lays it out there (MicrosoftRecordLayoutBuilder, as under #pragma pack); Itanium's layout, windows-gnu's
+  // too, packs it to 1. A [[packed]] class's members have 1 on every target.
+  std::vector<bool> keepsRequired(n, classPacked && msvcAbi && (c->gnuPacked || (c->file && c->file->isImported)));
   bool packedMember = false;
   for (Decl* m : members)
     if (isDataMember(m) && fieldIndex.count(m))
@@ -728,6 +737,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       {
         packedField[i] = true;
         packedMember = true;
+        keepsRequired[i] = msvcAbi;
       }
     }
   auto alignmentUnderPack = [&](size_t i)
@@ -765,7 +775,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         needed = needed || boundary > f[index].llvmAlign;
       }
   for (size_t i = 0; i < n && !needed; ++i)
-    needed = !zero[i] && !packedField[i] && f[i].overAligned;
+    needed = (!zero[i] && !packedField[i] && f[i].overAligned) || (!zero[i] && keepsRequired[i] && f[i].requiredAlign > 1);
   int64_t vptrShift = 0;
   size_t firstAfterVptr = n;
   if (msvcAbi && out.polymorphic && primary < 0 && n > 0 && !classPacked)
@@ -796,7 +806,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     {
       bool none = zero[i];
       int64_t want = none            ? 1
-                     : packedField[i] ? std::max<int64_t>(1, declaredAt[i])
+                     : packedField[i] ? std::max<int64_t>({1, declaredAt[i], keepsRequired[i] ? f[i].requiredAlign : 1})
                      : packedTo       ? alignmentUnderPack(i)
                                       : std::max(f[i].align, declaredAt[i]);
       int64_t at = roundUp(offset, want);

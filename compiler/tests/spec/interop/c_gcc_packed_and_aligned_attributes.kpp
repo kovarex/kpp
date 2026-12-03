@@ -1,5 +1,5 @@
-// spec: GCC's `__attribute__((packed))` and `__attribute__((aligned(N)))` in an imported C header lay each struct out as C does, wherever C writes them: after the closing brace or the keyword (the struct's), after a member's name (that member's only), before a member's struct keyword (the member's, not the struct's), packed beside aligned (the size rounded up to it), a member's alignment kept in a packed struct, a packed struct's member of an aligned type at offset 1, aligned without a value (16), and on unions; sizes, alignments, offsets, an array's stride and the members C writes all agree with clang's
-// found converting curl 7.71.1 (smb.h's `} PACK;`, 2026-11-30): kpp skipped every packed attribute, and aligned unless it came first in its list, so glibc's epoll_event (12 bytes in C, 16 in kpp), ALSA's, xcb's and PulseAudio's packed structs and the game's zstd's unalign16/32/64 had C's padding: a silent wrong layout
+// spec: GCC's `__attribute__((packed))` and `__attribute__((aligned(N)))` in an imported C header lay each struct out as C does, wherever C writes them: after the closing brace or the keyword (the struct's), after a member's name (that member's only), before a member's struct keyword (the member's, not the struct's), packed beside aligned (the size rounded up to it), a member's alignment kept in a packed struct, a packed struct's or union's member of an aligned type (an array of them too) at offset 1, or at its type's alignment in Windows' MSVC dialect, aligned without a value (16), and on unions; sizes, alignments, offsets, an array's stride and the members C writes all agree with clang's
+// found converting curl 7.71.1 (smb.h's `} PACK;`, 2026-11-30): kpp skipped every packed attribute, and aligned unless it came first in its list, so glibc's epoll_event (12 bytes in C, 16 in kpp), ALSA's, xcb's and PulseAudio's packed structs and the game's zstd's unalign16/32/64 had C's padding: a silent wrong layout; and by Windows' CI (2026-12-03): in the MSVC dialect kpp packed a member of an aligned type to offset 1 too, where clang keeps it at its type's alignment (SpecPackedHoldsAligned 17 bytes in kpp, 32 in C): a silent wrong layout
 extern "C" import "c_gcc_packed_and_aligned_attributes.h";
 
 // a struct's size, alignment and a member's offset beside clang's (spec_layout)
@@ -32,6 +32,9 @@ i32 main()
   show<SpecAlignedUnion>("SpecAlignedUnion", 15, offsetof(SpecAlignedUnion, c));
   show<SpecPackedBeforeDefinition>("SpecPackedBeforeDefinition", 16, offsetof(SpecPackedBeforeDefinition, after));
   show<SpecInner>("SpecInner", 17, offsetof(SpecInner, x));
+  show<SpecPackedMemberOfAlignedType>("SpecPackedMemberOfAlignedType", 18, offsetof(SpecPackedMemberOfAlignedType, inner));
+  show<SpecPackedUnionHoldsAligned>("SpecPackedUnionHoldsAligned", 19, offsetof(SpecPackedUnionHoldsAligned, inner));
+  show<SpecPackedHoldsAlignedArray>("SpecPackedHoldsAlignedArray", 20, offsetof(SpecPackedHoldsAlignedArray, inner));
   SpecPackedKeepsMemberAlignment p{};
   SpecPackedMember q{};
   SpecPackedAligned pair[2]{};
@@ -40,5 +43,10 @@ i32 main()
   std::println(i32(p.kind), " ", std::hex(p.status), " ", i32(p.tail), " ", i32(q.kind), " ", std::hex(q.status), " ", q.after);
   std::println(i32(pair[1].kind), " ", std::hex(pair[1].status), " ", distance(&pair[0], &pair[1]), " ",
                distance(&unions[0], &unions[1]));
+  SpecPackedHoldsAligned h{};
+  SpecPackedMemberOfAlignedType m{};
+  SpecPackedHoldsAlignedArray a{};
+  spec_fill_aligned(&h, &m, &a);
+  std::println(i32(h.kind), " ", i32(h.inner.c), " ", i32(m.kind), " ", i32(m.inner.c), " ", i32(a.kind), " ", i32(a.inner[1].c));
   return 0;
 }
