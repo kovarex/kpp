@@ -82,16 +82,6 @@ It findIf(It first, It last, F predicate)
   return last;
 }
 
-// Over a whole range, a container or a C array: what std::ranges::find and find_if converted to until 2026-12-02, now
-// ranges::find and ranges::findIf (Ranges.kpp). Argument-dependent lookup finds these two, where C++'s are not found by
-// it, so that a program's own find(v, x) of a std container can be taken for this one (a pending snippet,
-// library/a_programs_own_find_is_not_the_librarys): kept until the game's calls of them are ranges::find and findIf.
-template<typename R, typename V>
-auto find(R& range, const V& value) { return find(begin(range), end(range), value); }
-
-template<typename R, typename F>
-auto findIf(R& range, F predicate) { return findIf(begin(range), end(range), predicate); }
-
 template<typename It, typename F>
 It findIfNot(It first, It last, F predicate)
 {

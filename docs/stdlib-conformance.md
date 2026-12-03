@@ -182,10 +182,7 @@ range (but distance(first, last) and next(it, n, bound)): another std::ranges na
 (`std::ranges::find(first, last, value)`) fits no overload. They are functions, not C++'s function objects. A range
 may end in a sentinel, but std's iterator forms take two iterators of one type, and a program's own type is never a
 borrowed range (std::ranges::enable_borrowed_range is not asked: an algorithm gives Dangling for a temporary of it).
-`std::find(range, value)` and `std::findIf(range, f)`, what std::ranges::find and find_if converted to until
-2026-12-02, stay until the game's calls of them are std::ranges': argument-dependent lookup finds them, so a program's
-own `find(v, x)` of a non-const std container is taken for std's (pending snippet
-library/a_programs_own_find_is_not_the_librarys). Of std::views, iota, transform, reverse, take and filter (views.md).
+Of std::views, iota, transform, reverse, take and filter (views.md).
 std::ranges::view_interface and viewable_range are ViewInterface and ViewableRange (views.md, 2026-12-02): ViewInterface
 gives no data() and no C++23 cbegin() and cend(), its view[n] takes an i64 (C++'s the range's difference type), and its
 size() is the difference of the view's end and begin, signed, as C++20 has it (C++23's LWG 3646, which MSVC's library

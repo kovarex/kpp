@@ -69,7 +69,7 @@ int main()
   Wrapper w1{{1, 10}, {a, c}}, w2{{1, 20}, {a, c}}, w3{{1, 10}, {a}};
   std::println(w1 == w2, " ", w1 == w3);
   std::Vector<Pos> path{a, c};
-  std::println(std::find(path, c) != path.end(), " ", std::find(path, Pos{5, 5}) != path.end());
+  std::println(std::ranges::find(path, c) != path.end(), " ", std::ranges::find(path, Pos{5, 5}) != path.end());
   std::println(comparable<Pos>, " ", comparable<Wrapper>, " ", comparable<Box<Named>>);
   Level l1{11}, l2{19};
   std::println(l1 == l2);

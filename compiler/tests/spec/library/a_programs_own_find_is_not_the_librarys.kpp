@@ -1,5 +1,4 @@
 // spec: a program's own find(v, x), called bare with a std::Vector, is the program's, as in C++, where std::ranges::find is not found by argument-dependent lookup; clang++ and g++ print `no 7`
-// pending: std::find(range, value) and std::findIf(range, f), what std::ranges::find and find_if converted to until 2026-12-02, are std's functions, found by argument-dependent lookup, and take `R&`, a better match for a non-const Vector than the program's `const std::Vector<i32>&`: kept until the game's 14 calls of them are std::ranges::find and findIf
 // found 2026-12-02 in the std::ranges work: `if (find(v, 7))` of the program's bool find tests std::find's iterator, not null, and prints `found 7` where C++ prints `no 7`, silently
 // Whether v holds x.
 bool find(const std::Vector<i32>& v, i32 x)

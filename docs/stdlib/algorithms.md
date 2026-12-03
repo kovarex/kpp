@@ -56,10 +56,7 @@ are equal; without it, `operator==`. Results that are counts or distances are `p
 
 - `find(first, last, value)`, `findIf(first, last, predicate)`, `findIfNot`: the first position
   whose element equals value (satisfies predicate, does not), or last. Over a whole range,
-  `ranges::find(range, value)` and the rest: below. `find(range, value)` and `findIf(range,
-  predicate)` of a container or a C array taken by reference, what std::ranges::find and find_if
-  converted to until 2026-12-02, stay until the game's calls of them are ranges::find and findIf;
-  argument-dependent lookup finds them, unlike C++'s (see below).
+  `ranges::find(range, value)` and the rest: below.
 - `count(first, last, value)`, `countIf(first, last, predicate)`.
 - `allOf`, `anyOf`, `noneOf(first, last, predicate)`; allOf and noneOf are true for an empty range.
 - `forEach(first, last, f)`: calls f(x) for every element in order; returns f.
@@ -346,10 +343,8 @@ lookup; the iterator forms take two iterators of one type (std::ranges' iterator
 `ranges::find(it, sentinel, value)`, are not in the library, but `ranges::distance(first, last)`); `ranges::minmax` takes a range only
 (std::ranges::minmax(a, b) of two values is `std::minmax(a, b)`); a program's own type is never a
 borrowed range (std::ranges::enable_borrowed_range is not asked); and of std::ranges' algorithms
-only these. Until the game's calls move, `std::find(range, value)` and `std::findIf(range, f)` are
-std's own functions, which argument-dependent lookup finds: a program's own `find(v, x)` of a
-non-const std container is taken for std's (a pending snippet,
-library/a_programs_own_find_is_not_the_librarys).
+only these. std::find and std::findIf take two iterators, as in C++, so a program's own `find(v, x)`
+of a std container is the program's (library/a_programs_own_find_is_not_the_librarys).
 
 ## Not specified yet
 
