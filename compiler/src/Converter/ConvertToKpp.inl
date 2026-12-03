@@ -1739,6 +1739,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<const Decl*, std::string> fmtTextMembers;
   std::set<const Decl*> fmtFormatters;
   const Decl* fmtEnumerationsFormatter = nullptr; // (becomes fmtText, which a field of a value of unknown type calls)
+  // The concepts of the formatters that go (`template <ConvertibleThroughBase T, typename Char>`) and the member function
+  // whose value each writes (`base`): fmtText of a value its concept takes is the fmtText of that member's value, its
+  // number, as {fmt} wrote it through the formatter (FileConverterDeclarations).
+  std::vector<std::pair<std::string, std::string>> fmtTextConcepts;
   {
     std::vector<const ClassDecl*> classes;
     std::vector<FileConverter::FmtFormatter> formatters;
@@ -1918,6 +1922,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
       if (written)
         fmtFormatters.insert(f.specialization);
+      if (written && f.conceptName != UINT32_MAX)
+        fmtTextConcepts.emplace_back(std::string(symbols.name(f.conceptName)), f.member);
     }
   }
   // The files left out below, for the classes defined only there (FileConverter::leftOutFiles).
@@ -2028,6 +2034,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.fmtTextMembers = &fmtTextMembers;
     fc.fmtFormatters = &fmtFormatters;
     fc.fmtEnumerationsFormatter = fmtEnumerationsFormatter;
+    fc.fmtTextConcepts = &fmtTextConcepts;
     fc.leftOutTests = &leftOutTests;
     fc.leftOutTestsFound = &leftOutTestsFound;
     if (auto dropped = implicitDropped.find(key); dropped != implicitDropped.end())

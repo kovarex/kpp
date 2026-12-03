@@ -130,16 +130,30 @@
         {
           // `template <typename E, typename Char> requires std::is_enum_v<E> struct fmt::formatter<E, Char> : ...`
           // (OpenTTD's core/format.hpp), which writes an enumeration as its underlying type's value: what a field of a
-          // value whose type the fmt rewrite does not know calls (fmtPiece), an enumeration's number
+          // value whose type the fmt rewrite does not know calls (fmtPiece), an enumeration's number. A value of a concept
+          // whose formatter writes a member function's value (fmtTextConcepts: ConvertibleThroughBase's base()) is the
+          // fmtText of that value, as {fmt} wrote it through the formatter of its type: a number, which a field's
+          // presentation takes (`{:02x}` is std::hex(fmtText(value), 2): until 2026-12-03 the value as it is, a class).
           uint32_t start = declStart(d);
           uint32_t last = d->endToken < toks.size() && toks[d->endToken].is(P::Semi) ? d->endToken : d->endToken - 1; // (its `;`)
-          replace(start, endOffset(last) - start,
-                  "// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is\n"
-                  "// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.\n"
-                  "template <typename T> requires (std::isEnum<T>)\n"
-                  "std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }\n"
-                  "template <typename T> requires (!std::isEnum<T>)\n"
-                  "const T &fmtText(const T &value) { return value; }");
+          std::string text = "// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is\n"
+                             "// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.\n";
+          std::string others;
+          if (fmtTextConcepts)
+            for (const auto& [name, member] : *fmtTextConcepts)
+            {
+              text += "// (a value of " + name + ": the fmtText of its " + member + "(), as its formatter wrote it)\n";
+              others += " && !" + name + "<T>";
+            }
+          text += "template <typename T> requires (std::isEnum<T>)\n"
+                  "std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }\n";
+          if (fmtTextConcepts)
+            for (const auto& [name, member] : *fmtTextConcepts)
+              text += "template <typename T> requires (!std::isEnum<T> && " + name + "<T>)\n"
+                      "auto fmtText(const T &value) { return fmtText(value." + member + "()); }\n";
+          text += "template <typename T> requires (!std::isEnum<T>" + others + ")\n"
+                  "const T &fmtText(const T &value) { return value; }";
+          replace(start, endOffset(last) - start, text);
           counts.add("{fmt}'s formatter of every enumeration written fmtText, which a field of a value of unknown type calls");
           continue;
         }

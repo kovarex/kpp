@@ -2231,3 +2231,6 @@
     // The program's formatter of every enumeration (`requires std::is_enum_v<E>`, OpenTTD's core/format.hpp), which
     // becomes fmtText (FileConverterDeclarations), or null.
     const Decl* fmtEnumerationsFormatter = nullptr;
+    // The concepts of the formatters that go, each with the member function whose value it writes (convertToKpp's
+    // fmtTextConcepts): fmtText has an overload for the values each takes.
+    const std::vector<std::pair<std::string, std::string>>* fmtTextConcepts = nullptr;

@@ -2801,9 +2801,13 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   (core/format.hpp) writes it (164 fields). A value whose type the converter does not know (members
   of classes it does not resolve, calls' results, a class template's parameter) is `fmtText(x)` where
   the program has that formatter of every enumeration, which the conversion writes in the formatter's
-  place: an enumeration's number, any other value as it is (OpenTTD: 268 fields, none of them an
-  enumeration in the code generated so far). Until 2026-12-02 such a value was written as it is, and an
-  enumeration among them printed its name where {fmt} wrote its number, silently (cppinput
+  place: an enumeration's number; a value of the concept of a formatter that goes (below,
+  ConvertibleThroughBase) the fmtText of the member's value that formatter writes, `x.base()`, a number,
+  which a presentation such as `{:02x}` takes (until 2026-12-03 the value as it is: std::hex of OpenTTD's
+  ClientPoolID was an error; cppinput fmt_field_of_unknown_type_through_base_is_its_number); any other
+  value as it is (OpenTTD: 268 fields, none of them an enumeration in the code generated so far). Until
+  2026-12-02 such a value was written as it is, and an enumeration among them printed its name where
+  {fmt} wrote its number, silently (cppinput
   fmt_field_of_unknown_type_is_an_enumerations_number: `slot Fresh` for {fmt}'s `slot 1`); without
   that formatter {fmt} formats no enumeration, and such a value stays as it is. Written as they are,
   each counted in the conversion report: `{:x}` of a signed value or one of unknown type, `hex(x)`,

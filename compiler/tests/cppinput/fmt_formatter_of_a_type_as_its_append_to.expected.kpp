@@ -4,7 +4,8 @@
 // parameter is constrained by (Counter, with no BaseType, gets none), a class template's for all its instances when each
 // instance the program names has a number there (Slot, named as Slot<Legacy>, gets none: {fmt} wrote an enumeration's
 // number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go; the
-// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number), where a
+// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number; a value
+// of ConvertibleThroughBase, its base()'s fmtText: fmt_field_of_unknown_type_through_base_is_its_number), where a
 // field of an enumeration is its number (fmtKindOf).
 
 template <typename T>
@@ -60,9 +61,12 @@ struct Label {
 
 // {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is
 // fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.
+// (a value of ConvertibleThroughBase: the fmtText of its base(), as its formatter wrote it)
 template <typename T> requires (std::isEnum<T>)
 std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }
-template <typename T> requires (!std::isEnum<T>)
+template <typename T> requires (!std::isEnum<T> && ConvertibleThroughBase<T>)
+auto fmtText(const T &value) { return fmtText(value.base()); }
+template <typename T> requires (!std::isEnum<T> && !ConvertibleThroughBase<T>)
 const T &fmtText(const T &value) { return value; }
 
 enum class Kind : u8 { Rail, Road };

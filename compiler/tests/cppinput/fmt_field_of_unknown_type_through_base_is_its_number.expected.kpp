@@ -1,0 +1,59 @@
+// cppinput: a {fmt} field of a value whose type the converter does not know is fmtText(value) where the program has a
+// formatter of every enumeration (fmt_field_of_unknown_type_is_an_enumerations_number), and a formatter of the types a
+// concept takes that writes a member function's value (OpenTTD's core/format.hpp: ConvertibleThroughBase,
+// `parent::format(t.base(), ctx)`) makes fmtText of such a value the fmtText of that member's value, its number, which
+// the field's presentation takes as {fmt}'s does (`{:02x}`, `{:>4}`). A data member of a class template whose type is
+// its parameter (`item.index` of a PoolItem<ClientID>, as OpenTTD's pool items have their index) is such a value.
+// Until 2026-12-03 fmtText gave the value as it is, and std::hex of OpenTTD's ClientPoolID took no class
+// (network_server.cpp's `{:02x}` of `ci->index`: "no overload of unsignedBits takes (ClientPoolID)").
+
+template <typename T>
+concept ConvertibleThroughBase = requires(T const a) {
+	typename T::BaseType;
+	{ a.base() } noexcept -> std::ConvertibleTo<i64>;
+};
+
+template <typename TBaseType, typename TTag>
+class PoolID {
+public:
+	using BaseType = TBaseType;
+
+	implicit constexpr PoolID(const TBaseType &value) : value(value) {}
+	constexpr TBaseType base() const noexcept { return this->value; }
+	void appendTo(std::String &out) const { out << this->base(); }
+private:
+	TBaseType value;
+};
+
+// {fmt}'s formatter of every enumeration: a field of a value whose type the conversion did not know is
+// fmtText(value), an enumeration's number, as the formatter wrote it, any other value as it is.
+// (a value of ConvertibleThroughBase: the fmtText of its base(), as its formatter wrote it)
+template <typename T> requires (std::isEnum<T>)
+std::UnderlyingType<T> fmtText(T value) { return static_cast<std::UnderlyingType<T>>(value); }
+template <typename T> requires (!std::isEnum<T> && ConvertibleThroughBase<T>)
+auto fmtText(const T &value) { return fmtText(value.base()); }
+template <typename T> requires (!std::isEnum<T> && !ConvertibleThroughBase<T>)
+const T &fmtText(const T &value) { return value; }
+
+enum class Kind : u8 { Rail, Road, Water };
+
+using ClientID = PoolID<u32, struct ClientIDTag>;
+
+template <typename Tindex>
+struct PoolItem {
+	Tindex index;
+
+	implicit PoolItem(Tindex index) : index(index) {}
+};
+
+i32 main()
+{
+	PoolItem<ClientID> item(ClientID(42));
+	PoolItem<Kind> kind(Kind::Water);
+	PoolItem<std::String> label(std::String("depot"));
+	i32 failures = 0;
+	if (std::toString("client ", std::hex(fmtText(item.index), 2), "|", std::hex(fmtText(item.index)), "|", std::hexUpper(fmtText(item.index), 4)) != "client 2a|2a|002A") ++failures;
+	if (std::toString(fmtText(item.index), " ", std::alignRight(fmtText(item.index), 4), "|", fmtText(kind.index)) != "42   42|2") ++failures;
+	if (std::toString(fmtText(label.index), " ", std::alignRight(fmtText(label.index), 6), "|") != "depot  depot|") ++failures;
+	return failures;
+}

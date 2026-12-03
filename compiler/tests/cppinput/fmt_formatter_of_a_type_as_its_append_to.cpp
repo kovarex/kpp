@@ -4,7 +4,8 @@
 // parameter is constrained by (Counter, with no BaseType, gets none), a class template's for all its instances when each
 // instance the program names has a number there (Slot, named as Slot<Legacy>, gets none: {fmt} wrote an enumeration's
 // number, kpp's text writes its name), or the one class a specialization names (Label's name()). The formatters go; the
-// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number), where a
+// enumerations' one becomes fmtText, which a field of a value of unknown type calls (an enumeration's number; a value
+// of ConvertibleThroughBase, its base()'s fmtText: fmt_field_of_unknown_type_through_base_is_its_number), where a
 // field of an enumeration is its number (fmtKindOf).
 #include <concepts>
 #include <cstdint>
