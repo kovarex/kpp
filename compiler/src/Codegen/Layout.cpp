@@ -200,12 +200,27 @@ auto codegen::Emitter::overAlignedType(const Ty* t, Node* at) -> bool
 auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* key, const TemplateArgs& args, Node* at) -> uint64_t
 {
   std::vector<uint64_t> declaredAt(info.fieldTypes.size(), 0); // a member's own alignas
+  // GCC's packed (C's `__attribute__((packed))`, kpp's [[packed]]): the class's on each of its data members, a data
+  // member's own on it (`unsigned int ebx __attribute__ ((packed));`, linux/toshiba.h). Such a member has alignment 1
+  // whatever its type's (an aligned struct's, an SSE vector's), unless an alignment is written on the member itself
+  // (alignas, an aligned attribute), which it keeps; the class's own alignment rounds its size up: GCC's rules, which
+  // clang follows (checked case by case on 2026-11-30). Until then a packed class's alignments went to its size only,
+  // its objects' LLVM size staying the packed one (an array's stride other than sizeof), and a packed member was C's.
+  bool classPacked = info.packed;
+  std::vector<bool> packedField(info.fieldTypes.size(), classPacked);
+  bool packedMember = false;
   for (Decl* m : c->members)
-    if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->alignment && info.fieldIndex.count(m))
+    if (m->kind == NodeKind::VariableDecl && info.fieldIndex.count(m))
     {
+      auto* v = static_cast<VariableDecl*>(m);
       uint32_t i = info.fieldIndex[m];
-      declaredAt[i] = std::max(declaredAt[i], alignmentValue(static_cast<VariableDecl*>(m)->alignment, c, args,
-                                                             "the member " + sym(static_cast<VariableDecl*>(m)->name.last().symbol), at));
+      if (v->alignment)
+        declaredAt[i] = std::max(declaredAt[i], alignmentValue(v->alignment, c, args, "the member " + sym(v->name.last().symbol), at));
+      if (v->attributes & ATTR_Packed)
+      {
+        packedField[i] = true;
+        packedMember = true;
+      }
     }
   // A C struct under #pragma pack(n): a member's alignment is at most n, its padding then written
   // out in a packed LLVM struct. A required alignment (__declspec(align), an SSE vector) stays on
@@ -227,25 +242,26 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
       fail(at, "the layout of " + types.toString(key, &symbols) + ": bit fields under #pragma pack off Windows are not supported");
     info.packed = info.packed || info.packedTo;
   }
+  info.packed = info.packed || packedMember; // (an LLVM struct `<{ ... }>`, its padding written out, as under the pragma)
   uint64_t natural = 1;
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
     if (!info.zeroSize[i] && !info.packed)
       natural = std::max(natural, llvmAlignOf(info.fieldTypes[i], at));
   info.llvmAlign = natural;
-  if (info.packed && !info.packedTo)
-    return 0;
-  bool needed = info.packedTo != 0;
+  bool needed = info.packedTo != 0 || packedMember;
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
-    needed = needed || declaredAt[i] > llvmAlignOf(info.fieldTypes[i], at);
-  // The field after a zero-width bit field at its boundary (MSVC's: the layout's zeroWidthAligned).
-  for (auto [index, boundary] : info.zeroWidthAligned)
-    if (index < declaredAt.size())
-    {
-      declaredAt[index] = std::max(declaredAt[index], boundary);
-      needed = needed || boundary > llvmAlignOf(info.fieldTypes[index], at);
-    }
+    needed = needed || declaredAt[i] > (info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at));
+  // The field after a zero-width bit field at its boundary (MSVC's: the layout's zeroWidthAligned; a packed class's
+  // bit fields keep MSVC's units, at alignment 1, design.md).
+  if (!classPacked)
+    for (auto [index, boundary] : info.zeroWidthAligned)
+      if (index < declaredAt.size())
+      {
+        declaredAt[index] = std::max(declaredAt[index], boundary);
+        needed = needed || boundary > llvmAlignOf(info.fieldTypes[index], at);
+      }
   for (size_t i = 0; i < info.fieldTypes.size() && !needed; ++i)
-    needed = !info.zeroSize[i] && overAlignedType(info.fieldTypes[i], at);
+    needed = !info.zeroSize[i] && !packedField[i] && overAlignedType(info.fieldTypes[i], at);
   // MSVC's layout of a class with a vtable pointer of its own: its bases and members are pushed back
   // by the pointer's size rounded up to their largest alignment, not merely laid after it
   // (clang's MicrosoftRecordLayoutBuilder::injectVFPtr): with `char c; alignas(16) double d;` c is at
@@ -254,7 +270,7 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   // Itanium's (the other targets, windows-gnu's too) lays them after the pointer.
   uint64_t vptrShift = 0;
   size_t firstAfterVptr = info.fieldTypes.size();
-  if (sh.target.msvc() && info.polymorphic && !info.primaryBase && !info.fieldTypes.empty())
+  if (sh.target.msvc() && info.polymorphic && !info.primaryBase && !info.fieldTypes.empty() && !classPacked)
   {
     uint64_t largest = 1;
     size_t vptrField = 0; // (after any [[no_unique_address]] members, which take none of its bytes)
@@ -273,7 +289,7 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
     else
       vptrShift = 0;
   }
-  uint64_t declaredClass = std::max<uint64_t>(c->alignment ? declaredAlignment(key, at) : 1, info.bitFieldAlign);
+  uint64_t declaredClass = std::max<uint64_t>(c->alignment ? declaredAlignment(key, at) : 1, classPacked ? 1 : info.bitFieldAlign);
   if (!needed && declaredClass <= natural)
     return 0;
   std::vector<const Ty*> fields;
@@ -283,8 +299,11 @@ auto codegen::Emitter::alignPadding(StructInfo& info, ClassDecl* c, const Ty* ke
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
   {
     bool none = info.zeroSize[i];
-    uint64_t want = none ? 1 : info.packedTo ? alignmentUnderPack(i) : std::max(alignOf(info.fieldTypes[i], at), declaredAt[i]);
-    uint64_t llvmWant = none || info.packedTo ? 1 : llvmAlignOf(info.fieldTypes[i], at);
+    uint64_t want = none ? 1
+                    : packedField[i] ? std::max<uint64_t>(1, declaredAt[i])
+                    : info.packedTo  ? alignmentUnderPack(i)
+                                     : std::max(alignOf(info.fieldTypes[i], at), declaredAt[i]);
+    uint64_t llvmWant = none || info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at);
     uint64_t place = (offset + want - 1) / want * want;
     if (i == firstAfterVptr && vptrShift)
       place = std::max(place, vptrShift); // (MSVC's push back after its own vtable pointer, above)
@@ -415,7 +434,7 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
   if (auto mine = layoutCache.find(classTy); mine != layoutCache.end())
     return checkedLayout(*mine->second, classTy, at);
   if (StructInfo* known; sh.finalLayouts.find(classTy, known))
-    return checkedLayout(*layoutCache.emplace(classTy, known).first->second, classTy, at);
+    return checkedLayout(rememberLayout(classTy, known), classTy, at);
   StructInfo* info = nullptr;
   {
     std::lock_guard lock(sh.structsMutex);
@@ -438,9 +457,17 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
     if (!info)
       info = &buildAndPublish(key, classTy, at);
   }
-  layoutCache.emplace(classTy, info);
+  rememberLayout(classTy, info);
   sh.finalLayouts.publish(classTy, info);
   return checkedLayout(*info, classTy, at);
+}
+
+auto codegen::Emitter::rememberLayout(const Ty* classTy, StructInfo* info) -> StructInfo&
+{
+  layoutCache.emplace(classTy, info);
+  if (!info->name.empty() && layoutByName.emplace(info->name, info).second)
+    packedLayoutSeen = packedLayoutSeen || info->packed;
+  return *info;
 }
 
 auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* at) -> StructInfo&
@@ -607,7 +634,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     // A union is one block of storage; every member lives at its start.
     info.name = irTypeName("%struct.", key);
     info.isUnion = true;
-    uint64_t size = 1, align = 1;
+    uint64_t size = 1, align = 1, written = 1; // written: the alignments written on its members
     for (Decl* m : c->members)
     {
       const Ty* ft = nullptr;
@@ -672,12 +699,15 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         continue;
       }
       size = std::max(size, sizeOf(ft, at));
-      align = std::max(align, alignOf(ft, at));
+      // (a packed member, `int x __attribute__((packed));`: alignment 1, as in a struct, alignPadding)
+      if (m->kind != NodeKind::VariableDecl || !(m->attributes & ATTR_Packed))
+        align = std::max(align, alignOf(ft, at));
       info.requiredAlign = std::max(info.requiredAlign, requiredAlignment(ft, at));
       if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->alignment)
       {
         uint64_t declared = alignmentValue(static_cast<VariableDecl*>(m)->alignment, c, args, "the member " + memberName(m), at);
         align = std::max(align, declared);
+        written = std::max(written, declared);
         info.requiredAlign = std::max(info.requiredAlign, declared);
       }
     }
@@ -686,9 +716,14 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     if (c->pack)
       align = std::max(std::min<uint64_t>(align, c->pack), sh.target.msvc() ? info.requiredAlign : 1);
     // A [[packed]] union (ImmutableString's, in a packed class: MSVC's #pragma pack(1)) is as
-    // large as its largest member, aligned to 1: no padding up to a member's alignment.
+    // large as its largest member, aligned to 1: no padding up to a member's alignment, but for one
+    // written on a member (GCC's packed, as in a struct: alignPadding).
     if (c->attributes & ATTR_Packed)
-      align = 1;
+      align = written;
+    // Its own alignment (`union alignas(16) U`, `union U { ... } __attribute__((aligned(16)))`, a packed one's too), in
+    // its storage: until 2026-11-30 only in its size, so an array of such unions had a stride other than sizeof.
+    if (c->alignment)
+      align = std::max(align, declaredAlignment(key, at));
     // The storage: integers of the union's alignment, up to i128 (LLVM's most aligned integer);
     // a member aligned to more (OptionalOwningStorage of an alignas(64) class) makes the union
     // over-aligned, its objects then aligned with `align`.
@@ -913,6 +948,14 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         closureFor(held, at);
     if (Expr* widthExpr = static_cast<VariableDecl*>(m)->bitfield)
     {
+      // The bit fields of a struct packed by GCC's attribute (an imported C struct's, or one the converter wrote in kpp)
+      // follow GCC's rules off Windows (the next free bit, across their type's boundaries), which neither the SysV
+      // layout below nor a [[packed]] class's MSVC units follow; a packed bit field (`int x : 4 __attribute__((packed));`)
+      // likewise. Errors, never another layout.
+      if ((c->attributes & ATTR_Packed) && !sh.target.windows() && (c->gnuPacked || (c->file && c->file->isImported)))
+        fail(m, "the layout of " + types.toString(key, &symbols) + ": bit fields in a struct packed by GCC's attribute, off Windows (GCC's rules), are not supported");
+      if (m->attributes & ATTR_Packed)
+        fail(m, "the layout of " + types.toString(key, &symbols) + ": the packed bit field " + memberName(m) + " is not supported");
       // `unsigned level : 3;`: consecutive bit fields share a storage unit while their types
       // have one size and their widths fit (MSVC: `uint8_t x : 5; bool on : 1;` share a byte,
       // `int a : 3; unsigned b : 4;` four bytes); each remembers its shift and width.
@@ -1821,7 +1864,61 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
 {
   std::string r = newTemp();
   fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
+  noteFieldAlignment(structName, index, addr, r);
   return r;
+}
+
+auto codegen::Emitter::noteFieldAlignment(const std::string& structName, uint32_t index, const std::string& object, const std::string& field) -> void
+{
+  uint64_t objectAlign = 0;
+  if (!underAligned.empty())
+    if (auto known = underAligned.find(object); known != underAligned.end())
+      objectAlign = known->second;
+  if (!objectAlign && !packedLayoutSeen)
+    return;
+  auto layout = layoutByName.find(structName);
+  if (layout == layoutByName.end())
+    return; // (a struct of the compiler's own, a closure's or a Text's pieces': laid out as LLVM lays it out)
+  StructInfo& info = *layout->second;
+  if ((!info.packed && !objectAlign) || index >= info.fieldTypes.size())
+    return; // (a field of a class laid out as LLVM lays it out, in an object at its class's alignment: its type's)
+  uint64_t offset = fieldStart(info, index, nullptr); // (a complete layout's: nothing in it fails)
+  if (!objectAlign)
+    objectAlign = std::max<uint64_t>(1, info.align);
+  uint64_t align = offset ? std::min(objectAlign, offset & (~offset + 1)) : objectAlign; // (offset's lowest bit)
+  if (align < llvmAlignOf(info.fieldTypes[index], nullptr))
+    underAligned[field] = align;
+}
+
+auto codegen::Emitter::noteUnionMember(StructInfo& info, uint32_t index, const std::string& object, Node* at) -> void
+{
+  if (index >= info.fieldTypes.size())
+    return;
+  uint64_t objectAlign = std::max<uint64_t>(1, info.align);
+  if (!underAligned.empty())
+    if (auto known = underAligned.find(object); known != underAligned.end())
+      objectAlign = known->second;
+  if (objectAlign < llvmAlignOf(info.fieldTypes[index], at))
+    underAligned[object] = objectAlign; // (the member's address is the union's)
+}
+
+auto codegen::Emitter::noteElementAlignment(const std::string& base, const std::string& element, const Ty* elementTy, Node* at) -> void
+{
+  if (auto known = underAligned.find(base); known != underAligned.end() && known->second < llvmAlignOf(elementTy, at))
+    underAligned[element] = known->second; // (the elements' stride is a multiple of their type's alignment)
+}
+
+auto codegen::Emitter::alignedAccess(const std::string& addr, const Ty* t, Node* at) -> std::string
+{
+  if (underAligned.empty() || !underAligned.count(addr))
+    return std::string();
+  return alignedAccess(addr, llvmAlignOf(t, at));
+}
+
+auto codegen::Emitter::alignedAccess(const std::string& addr, uint64_t natural) -> std::string
+{
+  auto known = underAligned.find(addr);
+  return known != underAligned.end() && known->second < natural ? ", align " + std::to_string(known->second) : std::string();
 }
 
 auto codegen::Emitter::fieldTypeIn(const Ty* classTy, Decl* member, Node* at, int depth) -> const Ty*
@@ -1847,6 +1944,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
   if (it != info.fieldIndex.end())
   {
     out = info.isUnion ? objectAddr : gep(info.name, objectAddr, it->second);
+    if (info.isUnion)
+      noteUnionMember(info, it->second, objectAddr, at);
     if (bits)
       *bits = bitfieldIn(info, member);
     return true;
@@ -1867,6 +1966,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
           if (!fd->name.empty() && fd->name.last().symbol == nameSymbol)
           {
             out = info.isUnion ? objectAddr : gep(info.name, objectAddr, idx);
+            if (info.isUnion)
+              noteUnionMember(info, idx, objectAddr, at);
             if (bits)
               *bits = bitfieldIn(info, d);
             return true;
@@ -1884,6 +1985,8 @@ auto codegen::Emitter::fieldAddress(const Ty* classTy, Decl* member, const std::
   for (auto& [anon, index] : anonymous)
   {
     std::string addr = isUnion ? objectAddr : gep(name, objectAddr, index);
+    if (isUnion)
+      noteUnionMember(structFor(classTy, at), index, objectAddr, at);
     if (fieldAddress(types.classType(anon, classArgs), member, addr, out, at, bits))
       return true;
   }

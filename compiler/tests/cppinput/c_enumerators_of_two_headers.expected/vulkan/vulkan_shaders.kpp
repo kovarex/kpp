@@ -1,0 +1,9 @@
+// macro written out at its uses: VULKAN_SHADERS_H
+
+typedef enum
+{
+  vulkan_SHADER_SOLID,
+  vulkan_SHADER_RGB,
+  vulkan_SHADER_ADVANCED,
+  vulkan_NUM_SHADERS
+} VULKAN_Shader;

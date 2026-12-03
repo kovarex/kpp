@@ -1,0 +1,9 @@
+/* stddef.h's offsetof and clang's answers to the attribute tests of libpng's pngconf.h, which the C mode did not
+   have: each an error ("an #if tests offsetof, which nothing the conversion reads defines"). pngpriv.h aligns by
+   offsetof where it is defined, as it is after pngconf.h's #include <stddef.h>. */
+
+extern "C" int offsetofDefined = 1;
+
+extern "C" int attributes = 1;
+
+int main(void) { return offsetofDefined + attributes == 2 ? 0 : 1; }

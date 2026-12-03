@@ -26,7 +26,8 @@ struct ParsedFile;
 constexpr uint8_t ATTR_NoInline = 1, ATTR_ForceInline = 2, ATTR_VectorCall = 4, ATTR_Draft = 8; // Decl::attributes, from [[...]] / resolver
 constexpr uint8_t ATTR_Specialized = 16; // a class template that has specialisations (the resolver's finishIndex)
 constexpr uint8_t ATTR_InstanceCopy = 32; // an instantiation's own copy of a function (InstanceCopier::function)
-constexpr uint8_t ATTR_Packed = 64; // [[packed]] on a class: its members without padding, alignment 1 (C's #pragma pack: ClassDecl::pack)
+constexpr uint8_t ATTR_Packed = 64; // [[packed]] or GCC's packed on a class: its members without padding, alignment 1 (C's #pragma
+                                    // pack: ClassDecl::pack); GCC's on a data member: that member at alignment 1 (Layout's alignPadding)
 constexpr uint16_t ATTR_NoDiscard = 256;  // [[nodiscard]] on a function, class or enumeration: a call's result discarded is a warning (Walker::checkDiscarded)
 constexpr uint16_t ATTR_NoUniqueAddress = 1024; // [[no_unique_address]] on a data member: an empty one takes no storage (Emitter::buildStruct)
 constexpr uint16_t ATTR_Deprecated = 512; // [[deprecated]], [[deprecated("why")]]: a call of the function is a warning (ParsedFile::deprecations has why)
@@ -94,6 +95,7 @@ struct ClassDecl : Decl
   bool isClassConst = false;
   bool isClosure = false;         // Synthetic class standing for a lambda's closure type.
   uint8_t pack = 0;               // C: the #pragma pack(n) in force at its definition, 0 for none.
+  bool gnuPacked = false;         // packed by GCC's attribute (ATTR_Packed too): off Windows its bit fields are GCC's (Layout)
   Expr* alignment = nullptr;      // `struct alignas(16) X`: the alignment written.
   // `template<class T> requires Small<T> struct S<T>`: a partial specialization matches only where it
   // holds ([temp.spec.partial.match] 2), and it takes part in the constraints' subsumption.
@@ -178,6 +180,10 @@ struct FunctionDecl : Decl
   // The token of the `explicit` or `implicit` written on it (UINT32_MAX: neither), where a message's fix points
   // (design.md 23e). `implicit(cond)` is kept as explicitCondition `!(cond)`, with DF_Implicit and DF_Explicit.
   uint32_t conversionMark = UINT32_MAX;
+  // GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`), the instruction sets the function's code may use:
+  // its text interned, UINT32_MAX for none (in the padding after conversionMark: no larger a FunctionDecl). The code
+  // generator gives them to the function as its LLVM features (Emitter::targetFeatures).
+  uint32_t target = UINT32_MAX;
   Expr* noexceptCondition = nullptr; // noexcept(expr): noexcept only while expr is true (`noexcept(false)`, `noexcept(isNothrowMoveConstructible<T>)`).
   // `Pair<int, Mode> five(a, m);` at namespace scope: the names as expressions. The resolver makes
   // the declaration an object constructed from them when they are variables (design.md rule 2).

@@ -1,0 +1,3 @@
+# dyn.h and dyn.c include syms.h as their own code, as SDL3's SDL_x11dyn.h and SDL_x11dyn.c include SDL_x11sym.h.
+dyn.h: syms.h
+dyn.c: syms.h

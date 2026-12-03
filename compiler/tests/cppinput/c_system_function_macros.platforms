@@ -1,0 +1,4 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1), each with its system headers
+# (c_system_function_macros.overrides\system-macros-windows.txt and -linux.txt, cut to what main.c asks): UINT64_C
+# pastes UL on Linux and ULL on Windows, FD_SET and S_ISDIR and the rest are glibc's on Linux, isdigit is the
+# function's call on both.

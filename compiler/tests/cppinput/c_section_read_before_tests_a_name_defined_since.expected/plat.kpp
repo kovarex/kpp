@@ -1,0 +1,7 @@
+/* The Khronos EGL headers as SDL3's SDL_egl.h has them: one file of sections, each guarded by a name of its own
+   (__eglplatform_h_), the file itself without a guard, so C reads it again at each #include and skips each section
+   it read before. A section's native type depends on what was included before it: gbm.h's __GBM__ gives KMS/DRM's
+   (DEVICE_TYPES here). */
+// macro written out at its uses: PLAT_SECTION
+
+typedef int native_handle;

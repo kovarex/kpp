@@ -1,0 +1,4 @@
+# The C interfaces vorbis uses, parsed with it (not written): ogg's, whose headers stay C (c-headers.txt).
+ogg\include\ogg\ogg.h
+ogg\include\ogg\os_types.h
+ogg\include\linux\ogg\config_types.h

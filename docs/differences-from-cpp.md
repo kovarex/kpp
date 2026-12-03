@@ -139,10 +139,13 @@ int helper(int) { return 2; }
 - **kpp:** `extern "C" import "header.h";` anywhere imports a C header for the whole program, its
   object-like constant macros as `const auto` constants. Function-like macros are not imported, and a
   header's inline functions are declared, not compiled. A C++ library needs a thin C wrapper or a port.
-  Only `extern "C"` names link externally.
+  Only `extern "C"` names link externally. Attributes may stand before `extern "C"` and the one declaration
+  it gives C's linkage, which C++ refuses, and are that declaration's, as before `private`; before an
+  `extern "C" { ... }` block they are an error.
 - **Why:** the C ABI is the one stable boundary, and no C++ ABI has to be followed (see
   [No C++ ABI](#no-c-abi-built)).
-- **See:** [design 5][d5]; specs `interop/c_import_stdlib`, `interop/c_macro_casts`.
+- **See:** [design 5][d5]; specs `interop/c_import_stdlib`, `interop/c_macro_casts`,
+  `kpp/extern_c_after_attributes`, `kpp/attributes_before_an_extern_c_block_is_error`.
 
 ```cpp
 extern "C" import "math.h";

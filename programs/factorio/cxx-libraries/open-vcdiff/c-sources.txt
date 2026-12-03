@@ -1,0 +1,3 @@
+# C files below FACTORIO\libraries that the C++ build alone compiles: what the game's C libraries gave
+# open-vcdiff, which their kpp (uses.txt) gives the kpp build. The C zlib's adler32.
+zlib\adler32.c

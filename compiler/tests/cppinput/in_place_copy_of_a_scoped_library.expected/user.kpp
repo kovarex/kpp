@@ -1,0 +1,8 @@
+// A user of the library, which includes its header: its names are the library's (rects::rects_area).
+
+i32 userArea(i32 w, i32 height)
+{
+  rects::rects_rect rect;
+  rect.w = w;
+  return rects::rects_area(&rect, (rects::rects_byte)height);
+}

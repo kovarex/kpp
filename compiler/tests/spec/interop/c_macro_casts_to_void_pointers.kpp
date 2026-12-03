@@ -1,0 +1,10 @@
+// spec: an imported header's object-like macro whose body casts an integer to void* (glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`, which mmap returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT) is a void* constant of that value, as C's cast makes it: all ones for -1 (`true true true true 2`); stddef.h's NULL stays no name of kpp's (nullptr)
+// found converting libbacktrace (2026-12-02): such a macro was no constant, and the converted mmap.c and mmapio.c, which compare mmap's result with MAP_FAILED, did not compile ("'MAP_FAILED' is not declared")
+extern "C" import "c_macro_casts_to_void_pointers.h";
+
+i32 main()
+{
+  void* failed = SPEC_FAILED;
+  std::println(failed == (void*)-1, " ", SPEC_NEXT == failed, " ", SPEC_DEFAULT == nullptr, " ", spec_fails() == SPEC_FAILED, " ", (u64)SPEC_TWO);
+  return 0;
+}

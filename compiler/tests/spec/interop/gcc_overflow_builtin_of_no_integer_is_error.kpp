@@ -1,0 +1,19 @@
+// spec: a GCC overflow builtin of what is no integer is an error, as clang's: an operand of a floating type, a result that goes through a pointer to const or to bool; and a product of more than 64 bits is an error until it is built, which clang multiplies otherwise where the signs differ (LLVM's 128-bit one may call compiler-rt's __muloti4, which GCC's runtime has not) (gcc_overflow_builtins)
+// error: gcc_overflow_builtin_of_no_integer_is_error.kpp:8: error: __builtin_add_overflow of double, which is no integer: its operands are integers
+// error: gcc_overflow_builtin_of_no_integer_is_error.kpp:9: error: __builtin_sub_overflow into const int32*, which is no pointer to an integer that is not const: its result goes there
+// error: gcc_overflow_builtin_of_no_integer_is_error.kpp:10: error: __builtin_mul_overflow into bool*, which is no pointer to an integer that is not const: its result goes there
+// error: gcc_overflow_builtin_of_no_integer_is_error.kpp:11: error: codegen does not support __builtin_mul_overflow of uint64 and int64 into int64 (a mul of 65 bits) yet
+extern "C" import "stdint.h";
+
+bool floating(i32* r) { return __builtin_add_overflow(1.5, 2, r); }
+bool constant(const i32* r) { return __builtin_sub_overflow(1, 2, r); }
+bool truth(bool* r) { return __builtin_mul_overflow(1, 2, r); }
+bool wide(u64 a, i64 b, i64* r) { return __builtin_mul_overflow(a, b, r); }
+
+int main()
+{
+  i32 i = 0;
+  bool t = false;
+  i64 w = 0;
+  return i32(floating(&i)) + i32(constant(&i)) + i32(truth(&t)) + i32(wide(1, 2, &w));
+}

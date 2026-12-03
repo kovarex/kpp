@@ -1,0 +1,4 @@
+# curl's library and its interface; not the command-line tool, src, which neither executable links (build.kpp
+# compiles it on Linux and FreeBSD only).
+lib
+include

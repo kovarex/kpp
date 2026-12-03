@@ -1,0 +1,29 @@
+// spec: an imported packed C enum (GCC makes it its smallest integer type) and the bit fields of an imported packed C struct off Windows (GCC's rules put them at the next free bit, across their type's boundaries) have no layout in kpp: the enum is left out with its enumerators, a struct holding one cannot be laid out, and the struct's layout is an error where a use needs it; never another layout
+// found converting curl 7.71.1 (2026-11-30): kpp skipped GCC's packed, so both had C's unpacked layout
+// target: linux (GCC's rules for packed bit fields; Windows' targets lay them out as MSVC does, a [[packed]] class's units)
+// error: c_packed_enum_and_bit_fields_are_errors.kpp:12: error: the layout of SpecPackedBits: bit fields in a struct packed by GCC's attribute, off Windows (GCC's rules), are not supported
+// error: c_packed_enum_and_bit_fields_are_errors.kpp:18: error: SpecHoldsPackedEnum: the C import could not read its definition (an enum with GCC's packed or aligned attribute
+// error: c_packed_enum_and_bit_fields_are_errors.kpp:24: error: 'SpecPackedEnum' is not declared
+// error: c_packed_enum_and_bit_fields_are_errors.kpp:25: error: 'SPEC_LARGE' is not declared
+extern "C" import "c_packed_enum_and_bit_fields_are_errors.h";
+
+private void bits()
+{
+  SpecPackedBits bits{};
+  std::println(sizeof(bits));
+}
+
+private void holds()
+{
+  SpecHoldsPackedEnum holds{};
+  std::println(sizeof(holds));
+}
+
+i32 main()
+{
+  SpecPackedEnum e{};
+  std::println(sizeof(e), " ", SPEC_LARGE);
+  bits();
+  holds();
+  return 0;
+}

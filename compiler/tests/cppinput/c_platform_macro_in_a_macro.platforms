@@ -1,0 +1,4 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): TAKE is each platform's
+# statement, its type argument ELEMENT a macro's use whose mark ends right before the cast's `*`. The merge read
+# that `*/*` as the start of a comment, which hid the code up to the next mark's end, so that the platforms' main
+# compared the same and took Windows' `+ 1` on Linux too, where offset() is 2 (the converted program returned 1).

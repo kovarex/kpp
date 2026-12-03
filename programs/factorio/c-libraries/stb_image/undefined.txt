@@ -3,6 +3,8 @@
 # source file with the library's flags (build.kpp's, flags.txt) has none of them
 # (docs/path-to-factorio.md, "Converting the C libraries").
 STBI_FAILURE_USERMSG
+STBI_MINGW_ENABLE_SSE2
+STBI_MSC_SECURE_CRT
 STBI_NEON
 STBI_NO_FAILURE_STRINGS
 STBI_NO_LINEAR
@@ -17,6 +19,8 @@ STBI_ONLY_PNM
 STBI_ONLY_PSD
 STBI_ONLY_TGA
 STBI_ONLY_ZLIB
+STBI_SUPPORT_ZLIB
+STBI_WINDOWS_UTF8
 STBI_WRITE_NO_STDIO
 STB_IMAGE_STATIC
 STB_IMAGE_WRITE_STATIC
@@ -24,3 +28,18 @@ __MINGW32__
 # Defined in the C build, but every #if testing it is answered the same:
 # __cplusplus: the C++ build compiles stb_image.cpp as C++; stb_image.hpp's and stb_image_write.h's `#ifdef __cplusplus` are `extern "C"` (blocks and STBI_EXTERN, STBIWDEF): C linkage, which the conversion gives
 __cplusplus
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+STBI_ASSERT
+STBI_MALLOC
+STBI_NO_SIMD
+STBI_NO_ZLIB
+STBI_REALLOC_SIZED
+STBIDEF
+STBIW_ASSERT
+STBIW_MALLOC
+STBIW_MEMMOVE
+STBIW_REALLOC_SIZED
+STBIWDEF

@@ -1,0 +1,2 @@
+# a name the program's build may define, to leave out the old names (curl.h's CURL_NO_OLDIES)
+NO_OLDIES

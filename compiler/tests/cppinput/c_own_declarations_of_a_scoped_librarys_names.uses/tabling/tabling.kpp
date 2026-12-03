@@ -1,0 +1,13 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: tabling_sum
+
+extern "C" unsigned char tabling_table[16][2] = {};
+
+extern "C" void tabling_fill()
+{
+  for (int i = 0; i < 16; ++i)
+  {
+    tabling_table[i][0] = (unsigned char)i;
+    tabling_table[i][1] = (unsigned char)(i * 2);
+  }
+}

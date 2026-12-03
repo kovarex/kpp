@@ -70,17 +70,26 @@ set CLIBWHOLE=
 set CLIBUSE=
 rem Each converted for Windows, Linux and FreeBSD (unless CONVERT_LINUX=0), Linux's and FreeBSD's made one by
 rem config::platform, then that with Windows' (--convert-merge-platform, design.md 12), the marks taken out by
-rem --convert-merge of that text with itself.
+rem --convert-merge of that text with itself. A library whose Linux arm64 code differs from its x86-64 code,
+rem c-libraries\NAME\arm64.txt (vorbis's and opus's SSE conversions, their fallbacks on arm64), is converted for
+rem Linux arm64 too (linux-arm64-predefines.txt), and that made one with Linux x86-64's by config::arch first.
 set LINUXCONVERT=--convert-platform linux --convert-predefines linux-predefines.txt
+set LINUXARM64CONVERT=--convert-platform linux --convert-predefines linux-arm64-predefines.txt
 set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines freebsd-predefines.txt
-for %%d in (clib clib-w clib-l clib-f clib-p clib-b) do if exist kpp\%%d rd /s /q kpp\%%d
+for %%d in (clib clib-w clib-l clib-la clib-lx clib-f clib-p clib-b) do if exist kpp\%%d rd /s /q kpp\%%d
 for %%l in (%CLIBRARIES%) do (
   call :libraryUses %%l
-  call %KPP% --no-std --quiet --c-sources --convert-marks --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-w\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+  call %KPP% --no-std --quiet --c-sources --convert-marks --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-w\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
   if "%CONVERT_LINUX%"=="0" (xcopy /s /y /q /i kpp\clib-w\%%l kpp\clib-b\%%l >nul) else (
-    call %KPP% --no-std --quiet --c-sources --convert-marks %LINUXCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-l\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
-    call %KPP% --no-std --quiet --c-sources --convert-marks %FREEBSDCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-f\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
-    %KPP% --convert-merge-platform kpp\clib-l\%%l kpp\clib-f\%%l kpp\clib-p\%%l Linux FreeBSD > kpp\clib-p-%%l.log 2>&1 || goto :clibmergefailed
+    call %KPP% --no-std --quiet --c-sources --convert-marks %LINUXCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-l\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+    call %KPP% --no-std --quiet --c-sources --convert-marks %FREEBSDCONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-f\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+    set CLIBLINUX=kpp\clib-l\%%l
+    if exist c-libraries\%%l\arm64.txt (
+      call %KPP% --no-std --quiet --c-sources --convert-marks %LINUXARM64CONVERT% --overrides c-libraries\%%l %%LIBUSE%% --convert kpp\clib-la\%%l --convert-base %FACTORIO% --ext .c,.h,.hpp %%CLIBSRC_%%l%% %%CLIBEX_%%l%% %%CLIBIN_%%l%% || goto :clibfailed
+      %KPP% --convert-merge-platform kpp\clib-l\%%l kpp\clib-la\%%l kpp\clib-lx\%%l "config::arch == Arch::X86_64" "config::arch == Arch::Arm64" > kpp\clib-lx-%%l.log 2>&1 || goto :clibmergefailed
+      set CLIBLINUX=kpp\clib-lx\%%l
+    )
+    call %KPP% --convert-merge-platform %%CLIBLINUX%% kpp\clib-f\%%l kpp\clib-p\%%l Linux FreeBSD > kpp\clib-p-%%l.log 2>&1 || goto :clibmergefailed
     %KPP% --convert-merge-platform kpp\clib-w\%%l kpp\clib-p\%%l kpp\clib-b\%%l Windows Linux,FreeBSD > kpp\clib-b-%%l.log 2>&1 || goto :clibmergefailed
   )
   %KPP% --convert-merge kpp\clib-b\%%l kpp\clib-b\%%l kpp\clib\%%l > kpp\clib-%%l.log 2>&1 || goto :clibmergefailed

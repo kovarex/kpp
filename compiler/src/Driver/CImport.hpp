@@ -59,7 +59,11 @@
   // function-like macros is taken as clang expanded it (expansions). A name of renamedFunctions is a
   // constant of its macro's function, an internal one (`__setusermatherr`) too.
   std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                             const std::set<std::string>& values, const std::set<std::string>& renamedFunctions);
+                             const std::set<std::string>& values, const std::set<std::string>& tags,
+                             const std::set<std::string>& renamedFunctions);
+  // The tags of the structs and unions that the preprocessed headers define (`struct v4l2_buffer {`), whose size an
+  // object-like macro may take (`sizeof(struct v4l2_buffer)`); a tag that they only declare (`struct v4l2_buffer;`) is none.
+  std::set<std::string> tagNames(const std::string& text);
 
 
   // Lexes one large text on several threads: the C import, 10 MB of preprocessed headers (the

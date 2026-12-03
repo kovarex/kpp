@@ -33,7 +33,10 @@ that differ from C++, for a reader who knows it, are in
   in one file and `Cache* getCache() { ... }` in another are one function, and Cache is opaque
   unless a file defines it. Its lookup sees the whole program, so a class declared after it or in
   another file is the one it names; in a function body it is the walk's, as before (2026-11-29;
-  spec classes/elaborated_type_specifier_declares_the_class).
+  spec classes/elaborated_type_specifier_declares_the_class), and the class it declares where it
+  finds none is opaque too, as C++'s is incomplete: `sizeof(struct Missing)` is an error (until
+  2026-12-01 that class was an empty one, of size 1; spec
+  classes/elaborated_type_specifier_naming_nothing_is_incomplete).
 - **Order-independent.** Declaration order does not matter (except runtime static
   initialization order within a file). Circular dependencies that cannot be resolved
   (e.g. type A contains B by value and B contains A) are reported as errors.
@@ -481,6 +484,26 @@ builds win less unless machine code is cached per function.
   anonymous struct/union members, `typedef struct { ... } Name;`, `(void)` parameter lists,
   MSVC's `__intN`, calling conventions and `__declspec`. Imported declarations never appear in
   parse statistics or diagnostics unless `--errors` is given.
+- A C header's name that is a C++ keyword, or kpp's `when` (Xlib's Visual and XVisualInfo `int class;`, its
+  XColormapEvent's `int new;`, libdrm's drm_buf_map's `void *virtual;`), is imported as the name with a `_` after
+  it, the converter's spelling of a C file's names (trio's `class_`, curl's `new_`), so that converted and written
+  code read `vinfo->class_`. Until 2026-12-01 the keyword ended the member's declaration, and the import could not
+  read the struct (spec interop/c_names_that_are_cpp_keywords; SDL3's X11 driver). A function or a variable of such
+  a name would link by the new name too: no import has one.
+- A header's macro of a reserved name (`__` first), an implementation's internal, is no constant of the import, but
+  one of a plain number (`__LONG_LONG_MAX__`, `__FLT_MAX__`) and one that names another macro, which is a constant
+  where that one is (glibc's bits/endian.h `#define __BYTE_ORDER __LITTLE_ENDIAN`, whose value endian.h's BYTE_ORDER
+  and SDL_endian.h's SDL_BYTEORDER name). Until 2026-12-01 such a name was none, nor were the macros that name it
+  ("'__BYTE_ORDER' is not declared" in SDL3's X11 code; spec interop/c_internal_macro_naming_another_is_a_constant).
+  A system header's macro that is a call (glibc's `#define SIGRTMIN (__libc_current_sigrtmin ())`, whose value C
+  takes at each use) or a member's path (linux/input.h's `#define input_event_sec time.tv_sec`) is no constant: a
+  converted C library has it written out where its code names it (path-to-factorio.md, "Converting the C libraries").
+- A header's macro that casts an integer to void* (glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`, which mmap
+  returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT) is a void* constant of the value C's cast makes (all
+  ones for -1); stddef.h's NULL, `((void *)0)`, is none (kpp writes nullptr). Until 2026-12-02 such a macro was a
+  constant only in an import that took `void` for a function's name, as libpng's `extern void ( png_set_sig_bytes)
+  (...)` made the game's, NULL among them, and libbacktrace's mmap.c was "'MAP_FAILED' is not declared" (spec
+  interop/c_macro_casts_to_void_pointers).
 - MS C's anonymous member of a named struct type (`MONITORINFO;` inside winuser.h's
   MONITORINFOEXW, whose C++ version derives from it): as a struct's first data member it becomes a
   base at offset 0, as C++ has it, so the layout is C's and its members are the struct's; anywhere
@@ -496,6 +519,75 @@ builds win less unless machine code is cached per function.
   fields under a packing that matters off Windows (not done). Until 2026-11-06 the pragma lines were
   skipped without a word: MINIDUMP_EXCEPTION_INFORMATION was 24 bytes where C has 16 (thread F's PDB
   comparison; specs interop/c_pragma_*).
+- GCC's `packed` and `aligned` attributes (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
+  `aligned`: 16, clang's on x86-64 and arm64), in an imported header and in kpp code alike (the converter writes C's),
+  belong where GCC and clang put them (2026-11-30, checked against clang 19 case by case):
+  - after `struct` or `union`, or after the closing brace: the class's. A packed class's data members have
+    alignment 1, an aligned struct or an SSE vector too, but for an alignment written on the member itself, which it
+    keeps; the class's own alignment rounds its size up (`struct { char c; int i; } __attribute__((packed,
+    aligned(2)))` is 6 bytes). An attribute after a class's name is an error, as in C and C++;
+  - after a declarator's name or its array's bounds, that declarator's alone (`int a __attribute__((aligned(16))), b;`
+    aligns a, stb_image's `short data[64] __attribute__((aligned(16)));` data). Until 2026-12-01 only an imported
+    header took one after the bounds: SDL3's SDL_stb.c on Linux was "expected ';' after declaration", in the C the
+    converter reads and in kpp code (spec classes/gcc_aligned_attribute_after_array_bounds);
+  - before the keyword or the type, each declarator's of the declaration: packed there packs a data member (alignment
+    1, the others keep theirs), and does nothing to a variable, as GCC has it.
+  A union is as large as its largest member and has their largest alignment, a packed member's being 1; a packed
+  union keeps the alignments written on its members; the union's own alignment (`union alignas(16) U`, an aligned
+  attribute) is its storage's too, so an array of them has sizeof as its stride, as a `[[packed]]` class with an
+  alignas has. What kpp has no layout for is an error, never the attribute skipped:
+  - a packed or aligned enum (GCC gives a packed one its smallest integer type): an imported one is left out with its
+    enumerators, so a struct holding one cannot be laid out (linux/usb/ch11.h);
+  - the bit fields of a struct packed by GCC's attribute off Windows (GCC's rules put each at the next free bit,
+    across their type's boundaries: linux/idxd.h), and a packed bit field. Windows' targets lay them out as MSVC does,
+    a `[[packed]]` class's units, which a `[[packed]]` class keeps on every target;
+  - a typedef with an alignment of its own (glibc's `} __pthread_unwind_buf_t __attribute__ ((__aligned__));`) or
+    with GCC's `mode` (another size: glibc's `typedef int register_t __attribute__ ((__mode__ (__word__)));` is 8
+    bytes on x86-64): an imported one is left out, so a use is an error; and a data member with `mode`. One whose
+    aligned attribute gives its type's own alignment (OpenCL's `typedef int32_t cl_int __attribute__((aligned(4)));`
+    in its headers for GCC, linux/types.h's `__aligned_u64`) is left out too: the parser does not know types' sizes,
+    and telling the two apart takes the target's (open: asking clang for each such typedef's alignment, as the
+    import asks it to expand macro calls). A mode is told apart where it and its type are 8 bytes on every target
+    kpp builds for (2026-12-02): word, unwind_word, pointer and DI on long long, int64_t, uint64_t, intptr_t or
+    uintptr_t keep the typedef, as its type's (clang's unwind.h `typedef uintptr_t _Unwind_Word
+    __attribute__((__mode__(__unwind_word__)));`, what _Unwind_GetIPInfo returns, which libbacktrace's unwind
+    callbacks call: until then left out, and they did not compile; spec
+    interop/c_typedef_with_mode_of_its_own_size_is_imported);
+  - `vector_size` in kpp code (kpp's SIMD types are the compiler's own); a class aligned both before its keyword and
+    after its closing brace, and a variable both by its declaration and by an attribute after its name.
+  Until then kpp skipped packed (glibc's `struct epoll_event` was 16 bytes and 8-aligned where C has 12 and 1, and
+  ALSA's, xcb's and PulseAudio's packed structs were unpacked; the game's zstd read unaligned data through its
+  `unalign16/32/64` structs, which kpp aligned), mode (`register_t` was 4 bytes) and an aligned attribute that was
+  not the first in its list, and gave a `[[packed]]` class's alignas and a union's own alignment to its size alone
+  (an array's stride other than sizeof). Found converting curl 7.71.1, whose smb.h packs its messages: specs
+  interop/c_gcc_packed_and_aligned_attributes (18 structs, each size, alignment and offset C's),
+  classes/gcc_packed_and_aligned_attributes, classes/gcc_attributes_kpp_cannot_take_are_errors,
+  classes/gcc_packed_bit_fields_are_an_error_off_windows, interop/c_packed_enum_and_bit_fields_are_errors,
+  interop/c_typedef_with_aligned_or_mode_attribute_is_not_imported, interop/c_member_with_mode_attribute_is_an_error.
+- A data member that a packed layout puts below its type's alignment (`<{ ... }>`: a `[[packed]]` class's, one under
+  `#pragma pack`, one GCC's packed attribute packs), any member of an object so placed, and an element of an array
+  there, is read and written at the alignment its place has (`load i32, ptr %p, align 1`), as clang does (2026-11-30;
+  Emitter::underAligned, noted where gep computes a field's address). Until then those loads and stores said no
+  alignment, so LLVM took the type's: an SSE vector at an odd offset was read and written with aligned instructions,
+  which fault (spec classes/packed_member_is_read_and_written_at_its_own_alignment), and an integer's alignment was
+  assumed where it did not hold. A pointer or a reference to such a member is as in C and C++: where it is used, its
+  type's alignment is assumed (GCC refuses a non-const reference to one, clang warns at its address).
+- The converter writes a C macro of attributes that lay something out (GCC's packed, aligned, mode and vector_size,
+  MSVC's align) at its uses, as it writes C's attributes (2026-11-30). It dropped one, as it drops a macro of
+  attributes that say nothing of a layout: curl 7.71.1's smb.h packs its messages with `} PACK;`, PACK being
+  `__attribute__((packed))` for GCC and nothing for MSVC, whose `#pragma pack(1)` packs them instead, and on Linux
+  smb_header had C's padding, 40 bytes where curl's messages have 36. A class that GCC's packed attribute packs
+  through a macro, after its keyword or its closing brace, is written `[[packed]]`, as `#pragma pack(1)` writes it, and
+  the macro's use as nothing, so that the platforms' texts are one: the two lay a class out alike where its members
+  are data members, none a bit field (GCC puts each at the next free bit, `[[packed]]` keeps MSVC's units) or aligned;
+  any other keeps the attribute (cppinput c_packed_attribute_macro, c_aligned_attribute_macro).
+- The converter writes a C macro of GCC's or MSVC's noreturn attribute (libpng's PNG_NORETURN, SDL's SDL_NORETURN) as
+  kpp's `[[noreturn]]`, at its uses and before a declaration whose macro takes it among its attributes (libpng's
+  PNG_FUNCTION), one text on every platform (2026-12-03). It dropped one with the attributes that say nothing of a
+  layout: png_error, `[[noreturn]]` in png.h's import, then reached its end through png_default_error, written without
+  it, an error once a definition beside private names takes its declaration's `[[noreturn]]`. A macro defined more than
+  once says noreturn where one definition does and the others are nothing: pngconf.h's fallback of nothing, which an
+  #ifndef skips in the C build (cppinput c_noreturn_attribute_macro, c_libpng_declaration_macros).
 - A C function a header declares or defines and kpp declares `extern "C"` with its parameters is one
   function, its `static` included: a later extern declaration takes a visible static one's linkage
   (C11 6.2.2p4). A call reaches the header's definition when it has one. MSVC 14.44's time.h defines
@@ -513,12 +605,15 @@ builds win less unless machine code is cached per function.
     language/flexible_array_member_after_a_bases_data). Errors (C's and clang's): one before another
     data member, alone (no data before it, the struct's or a base's: an empty base is none), in a
     union, in a base, or held by value in another class; `sizeof` of the member, a range-for over it
-    and a value for it in an aggregate's braces (it has no length). The struct's default constructor
-    makes none of its elements, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has
-    it in C++: they are made by whoever puts them there (2026-11-29; until then "has no default
-    constructor", Unreal's ParkingLot.cpp). Specs language/flexible_array_member,
-    flexible_array_member_placement_is_error, flexible_array_member_without_length_is_error and
-    flexible_array_member_of_a_class_type_default_constructed.
+    and a value for it in an aggregate's braces (it has no length). The struct is default-constructed, and
+    destroyed, as its other members say: the array has no elements of its own, so nothing of it is constructed
+    or destroyed, of a class type too (`std::Atomic<Bucket*> buckets[];`), as clang has it in C++: they are made
+    by whoever puts them there; isDefaultConstructible, isTriviallyDefaultConstructible and
+    isTriviallyDestructible answer as clang does (2026-11-29, Unreal's ParkingLot.cpp, and 2026-11-30, re2's
+    DFA::State, `std::atomic<State*> next_[];`; until then "has no default constructor"). Specs
+    language/flexible_array_member, flexible_array_member_placement_is_error,
+    flexible_array_member_without_length_is_error, flexible_array_member_of_a_class_type_default_constructed
+    and flexible_array_member_default_construction.
   - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16,
     that lasts until the calling function returns, in a loop or an ended block too. A compile-time
     evaluation that reaches either is no constant. Spec language/alloca.
@@ -628,7 +723,10 @@ replacements, in the order of how much code they remove:
    lives to the end of the scope. Done 2026-10-24.
 8. Attributes for the real compiler modifiers: `[[noinline]]`, `[[forceinline]]`,
    `[[vectorcall]]`, `[[optimize]]`, `[[no_sanitize]]`. Done 2026-10-24 for `noinline` and
-   `forceinline`; the others are accepted and ignored for now. C++'s `[[nodiscard]]` and
+   `forceinline`; the others are accepted and ignored for now. GCC's `__attribute__((noinline))`,
+   which a converted C library keeps, is `[[noinline]]` (2026-12-02: it was skipped, so that kpp's
+   release build inlined the function of libbacktrace's harness that calls backtrace_full, and its
+   traces lost a frame; spec interop/c_gnu_noinline_is_a_frame_of_its_own). C++'s `[[nodiscard]]` and
    `[[deprecated("why")]]` warn as C++ compilers do (2026-11-06, thread E's battery): an expression
    statement that discards a call's result where the function, or the class or enumeration it
    returns, is `[[nodiscard]]` (a cast to void says it is meant), and a call of a `[[deprecated]]`
@@ -2024,6 +2122,30 @@ implicitly or by a cast, as clang has it: an intrinsic gives the lowest lane (`_
 (`_mm_set1_ps`), and MMX's `__m64` and a 64-bit integer convert by their bits
 (interop/sse_vector_and_a_scalar_converted_is_error; until 2026-11-30 a vector converted to its lowest lane and a scalar
 to every lane, implicitly too).
+MMX's `__m64` is one int64 lane, as clang's; its operations are built since 2026-12-01 (SDL3's alpha blitters,
+which clang compiles on x86-64): LLVM's on the 64 bits as 8, 4, 2 or 1 lanes, and SSE2's shifts, packs and products on
+the low half of a register, as clang 20 builds them: no MMX register is used, `_mm_empty` is emms, and each gives what
+clang 19's mmintrin.h gives (interop/mmx_operations). An `__m64` given to an `__m128i` is an error, a vector of another
+size (interop/mmx_vector_of_another_size_is_error: it was an invalid bitcast that clang refused in the IR).
+GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`, before a function's declaration or after its
+result's type) gives the function the instruction sets it names, as GCC and clang do (2026-12-01, SDL3's
+SDL_TARGETING functions; until then the parser skipped it): GCC's names are LLVM's features, added to the
+definition's "target-features" beside those its operations give it (section 5, "MSVC's intrinsics that are
+instructions": an SSE extension's operation gives its function the extension, with the attribute or without)
+(`sse4` is SSE4.2, `no-X` takes X away); a name x86 has not, `arch=` and `tune=` are errors, and so is the attribute
+on a variable; on arm64 it gives nothing, as clang ignores x86's names there (the game's zstd has its bmi2 functions
+on Linux, whatever the processor). kpp's inliner leaves a function with the attribute alone (LLVM's inlines it where
+the caller has its sets). AVX is the exception to section 5's rule: AVX decides how a function passes a 256-bit
+vector (one register, where SSE passes it in two), so it comes from the attribute alone, and AVX's and AVX2's
+`_mm256_` operations in a function without it are an error, as clang's "requires target feature", a lambda's too
+(a lambda has not its function's attribute, as in clang; interop/avx_operation_without_avx_is_error).
+`__m256i` is eight int32 lanes, as `__m128i` is four. A call that gives or returns a 256-bit vector by value is an
+error where one of the caller and the function called has AVX and the other not, as clang's "changes the ABI": the
+two would look for it in different places; so is such a call through a pointer or a virtual function, where kpp
+cannot tell which the function called is (interop/avx_vector_by_value_without_avx_is_error). Two functions without
+AVX pass one as SSE passes it, as clang does (where it warns). The operations built print what clang 19's print
+(interop/gcc_target_attribute_gives_a_function_sse3_ssse3_and_sse41, interop/avx2_integer_operations); another
+`_mm256_` one is an error until it is built.
 
 ### 12. The build description: build.kpp (decided 2026-10-31)
 A project's builds are described in `build.kpp` at its root: kpp, run by the compile-time
@@ -2395,8 +2517,10 @@ declared per platform:
   InterruptibleStdioStream's read with fgets) are source edits of the Windows branches, so Linux keeps
   its own code. The game's Linux code that assumed what kpp does not have: a path is wide text on
   every platform (its Path widens UTF-8 as on Windows), the last write time comes from stat, no C++
-  ABI names (demangle and the current exception's type), no inline assembly (zstd's cpuid), no long
-  double functions (trio's powl, a test's nexttoward as nextafter).
+  ABI names (demangle and the current exception's type), no inline assembly (zstd's cpuid: GCC's asm
+  statement is built since 2026-12-01, and zstd's source edit keeps x86's asm out until zstd is
+  converted for arm64 too, merged by config::arch), no long double functions (trio's powl, a test's
+  nexttoward as nextafter).
 - FreeBSD is converted too (`--convert-platform freebsd`): with the game's Linux code (its defines,
   LINUX among them: FreeBSD runs the POSIX code the game has for Linux) and clang's
   x86_64-unknown-freebsd14.3 predefines (freebsd-predefines.txt). Linux's and FreeBSD's conversions
@@ -2694,7 +2818,10 @@ As converted (thread C, 2026-11-02):
 - A call of `ssprintf` with a literal format is `toString(pieces)`, a `printf` statement
   `print(pieces)`: the format's text between its conversions as literals (raw ones for a raw
   format), each conversion its argument as the piece that writes it (`%u` `uint32_t(x)`, the 32 bits
-  printf read; `%s` `StringView(p)`, or the String a `.c_str()` came from; `%5.2f`
+  printf read; `%lu` `(unsigned long)(x)`, C's long, 32 bits on Windows and 64 on Linux and FreeBSD, and a
+  value that prints the same on the platform as it is, so that glibc's PRIu64, `%lu`, and Windows', `%llu`,
+  make one text, and a statement for each platform where only one casts, `%lu` of a size_t (2026-11-30;
+  `uint32_t(x)` on every platform until then); `%s` `StringView(p)`, or the String a `.c_str()` came from; `%5.2f`
   `alignRight(fixed(x, 2), 5)`; `%08x` `hex(x, 8)`; `%#010x` `"0x", hex(x, 8)`; `%c` `char(x)`; `%p`
   `address(p)`), `::` before a library name a member, local or parameter hides (NoiseProgram's
   `toString()`, Color's `hex()`).
@@ -2890,6 +3017,14 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - `private` goes before the whole declaration (`private template<typename T> struct Box {...};`)
   and applies to every name it declares: a function, a variable or constant, a class, an enum, an
   alias, a template. A member defined out of line (`int Packer::add(int)`) is its class's.
+  Attributes may stand before it as well as after it, as C++ writes them before `static`
+  (`[[noreturn]] private void fail(int code)`), and are the declaration's either way (2026-12-01:
+  SDL3's SDL_stretch.c is converted with `__attribute__((noinline))`, an #endif, then the `private`
+  of its static; it was "expected declaration"; spec kpp/private_after_attributes). So may they before `extern "C"`
+  and the one declaration it gives C's linkage, which C++ refuses: they are that declaration's (2026-12-03: the C
+  conversion gives a function C's linkage after the attributes it begins with, `__attribute__((noreturn)) extern "C"
+  void stop(int code)`, and kpp dropped them silently; spec kpp/extern_c_after_attributes). Before
+  `extern "C" { ... }` they are an error, no declaration's (kpp/attributes_before_an_extern_c_block_is_error).
 - Only in the global namespace: `private` inside a namespace is an error ("private is for a file's
   top-level declarations, not a namespace's"; the game's 7 anonymous namespaces are all at file
   scope), and so is a private namespace, import or `extern "C"` declaration.
@@ -2944,6 +3079,19 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
 - A header's own names stay global: `private` would keep them from the files that include it.
   private-names.txt stays for those (zlib's inflate.h enumerator `OS`, beside an imported `OS`;
   stb_truetype.h's fallback packer types `stbrp_*`), renamed with their file's name as before.
+- A `.c` file's static that the headers it includes name only as a struct's member or a parameter is
+  its file's, `private`, as any other (2026-11-30): curl.h's curl_version_info_data has a member
+  `protocols`, and version.c's and url.c's static tables of that name were the program's, one name
+  twice (cppinput c_statics_named_as_a_headers_member). One a header names otherwise stays the
+  program's (vorbisenc.c's _map_nominal, which its residue_44.h's tables point to).
+- C's scopes that kpp has not (2026-11-30). The enumerators of an enumeration defined in a struct or
+  a union are the file scope's in C, the class's in kpp: a use outside the class is written qualified
+  by it, `connectdata::TRNSPRT_TCP` (curl's urldata.h), by its typedef's name for an unnamed struct;
+  one in a class inside another stays as it is, an error where it is used. A struct, union or enum
+  tag that a variable or a function of the library names too (C keeps tags apart, kpp has one name
+  for both) is written with its keyword after it, `struct Curl_ssl_struct` beside the variable
+  `Curl_ssl` (curl's vtls.h), wherever the keyword names it (cppinput
+  c_enumerator_of_an_enumeration_in_a_struct, c_tag_and_variable_of_one_name).
 - A `.c` file's own object-like macro that is a number the same at every use is a
   `private const auto` of its file, its uses its name: defined once (not #undef'd), at file
   scope, its body (the header macros it names written out, as the preprocessor rescans) a literal,
@@ -3237,7 +3385,9 @@ one (a library template's `hashOf(key)` finds a program's global `hashOf(Key)`).
 The converter's step (C, 2026-11-09): the converted game writes `std::` for what the library declares, the built-in traits too
 (`std::isSame<T, U>`); what clib/ alone declares stays `::malloc`; `std::remove` is the algorithm (all 22 of the game's calls). C's
 `NAN`, `INFINITY` and `HUGE_VAL` are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`, macros C writes
-bare, are written `std::isnan`. The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
+bare, are written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
+converted to double as C converts it (2026-11-29): `std::sqrt` is C++'s overloads, a float for a float (path-to-factorio.md, the
+converter's C mode). The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
 The renames had cost more than the name: a definition starting with a renamed class lost the mark that moves its body into its class, so
 those bodies now move, as all others did (`src/Graphics/TextDrawSection.kpp`'s drawSection, 182 lines).
 
@@ -3426,7 +3576,10 @@ name lookup" (kovarex, 2026-11-04).
   an alias or a typedef, a function's result, a cast's target, a new-expression's type, as a
   declaration's above. Only sizeof's and alignof's operand reads it as the variable (`sizeof(prefixes)`,
   `sizeof(nums[1])`): the parser marks that operand (NamedType::sizeofOperand), and nothing else turns a
-  variable into its type. Before, every type naming a variable silently meant the variable's type, as
+  variable into its type. A subscript there is an element of the variable, an array's or a pointer's, or what a
+  class object's operator[] returns for that index (2026-11-30, `sizeof(channels[0])`); where that has no type
+  (an operator[] that is a template, deduces its result or is not const for a const object) it is an error that
+  names the expression to write, `sizeof channels[...]`. Before, every type naming a variable silently meant the variable's type, as
   far as the walk of the variable's own file had got, so the answer depended on the order of the
   threads: OpenTTD's Squirrel, converted, had `const auto CHAINABLE_OBJ = SQCollectable;` and `class
   SQDelegable : public CHAINABLE_OBJ`, whose base was SQCollectable or none, and whose members' errors
@@ -6759,8 +6912,72 @@ Done before Q1 and Q2 were decided; what changed with them is in the next sectio
   `__rolb` to `__rorq` call them, MinGW-w64's `_rotl64`); the code generator emits each as clang does,
   beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
   `__get_cpuid` and `__get_cpuid_count`, inline functions whose bodies are inline asm (which codegen
-  refuses), are its cpuid instruction, as MSVC's `__cpuid` is: the game's SystemUtil on Linux. Specs
-  interop/c_gcc_builtins, interop/c_gcc_rotate_builtins and interop/c_cpuid_header.
+  refused then, and builds since 2026-12-01: "GCC's asm statement" below), are its cpuid instruction, as
+  MSVC's `__cpuid` is: the game's SystemUtil on Linux; kpp's C++ back end writes that instruction and
+  no asm statement of a program's. Specs interop/c_gcc_builtins,
+  interop/c_gcc_rotate_builtins and interop/c_cpuid_header.
+- **GCC's atomic and memory builtins (2026-12-01, SDL3 on Linux):** SDL3's SDL_atomic.c and
+  SDL_spinlock.c call GCC's `__sync_` and `__atomic_` builtins (`__sync_bool_compare_and_swap`,
+  `__atomic_load_n`, ...), which clang declares itself, generic over the integer or pointer their
+  first argument points to, as no C declaration could be; its SDL_memcpy, SDL_memmove and SDL_memset
+  call `__builtin_memcpy`, `__builtin_memmove` and `__builtin_memset`. The import declares the memory
+  ones beside the others, the C library's functions (llvm.memcpy, llvm.memmove, llvm.memset). The
+  atomic ones are names the walker leaves undeclared without an error, as the SSE macros, and types
+  a call to by what it gives (gcc_atomics.hpp: the type the first argument points to, bool or void);
+  the code generator builds each as clang does (atomicBuiltin: cmpxchg, atomicrmw, an atomic load or
+  store, a fence) on an integer or a pointer of 1, 2, 4 or 8 bytes. The __sync_ forms are
+  sequentially consistent, but lock_test_and_set (acquire) and lock_release (release); the __atomic_
+  ones take their memory order, one that is no constant as __ATOMIC_SEQ_CST, and an order the
+  operation has none of (a load's release) is an error, where GCC warns and takes another. The
+  generic forms that pass values through pointers (`__atomic_load`, `__atomic_compare_exchange`) and
+  arithmetic on a pointer are "codegen does not support ... yet". Specs interop/gcc_atomic_builtins
+  (each prints what clang 19 builds of the same code prints, at -O0 and -O2),
+  interop/gcc_atomic_order_refused_is_error and interop/gcc_memory_builtins.
+- **GCC's overflow builtins (2026-12-01, SDL3 on Linux):** SDL_stdinc.h's size checks, which
+  SDL_calloc's callers reach, call `__builtin_mul_overflow` and `__builtin_add_overflow`; with
+  `__builtin_sub_overflow` they are generic too, over their two operands' integer types and the one
+  the third argument points to. Each gives whether the result, as if computed with integers of no
+  bounds, does not fit there, and stores it there wrapped, whatever the types: the values decide.
+  The walker types a call as bool (gcc_atomics.hpp's gccOverflow); the code generator builds it as
+  clang does (overflowBuiltin): the operands, evaluated in order, extended to an integer that holds
+  every value of the three types (clang's width rounded up to 8, 16, 32, 64 or 128 bits, which holds
+  them as well), LLVM's operation with overflow on it, the result truncated to the third argument's
+  integer, and the overflow of either. An operand that is no integer, a result through a pointer to
+  const or to bool, are errors, as clang's; a product of more than 64 bits (`u64` times `i64`) is an
+  error until it is built: clang multiplies mixed signs otherwise, where LLVM's 128-bit operation may
+  call compiler-rt's __muloti4, which GCC's runtime has not. The fixed forms (`__builtin_sadd_overflow`
+  and their kin) stay undeclared. Specs interop/gcc_overflow_builtins (each prints what clang 19
+  builds of the same code prints, at -O0 and -O2) and interop/gcc_overflow_builtin_of_no_integer_is_error.
+- **GCC's asm statement (2026-12-01, SDL3 on Linux):** SDL_cpuinfo.c reads the processor with GCC's
+  asm statements (`pushfq` and `popfq` around the ID bit into an `=m` output, `cpuid` into `=a`, `=S`,
+  `=c` and `=d`, xgetbv as `.byte 0x0f, 0x01, 0xd0`), and SDL_spinlock.c and SDL_timer.c pause with
+  one; the parser skipped every asm statement and code generation refused it. Now the parser reads
+  GCC's form after asm, __asm or __asm__: the qualifiers volatile, inline and goto, then in
+  parentheses the template and after colons the outputs, inputs, clobbers and an asm goto's labels,
+  each operand `[name] "constraint" (expression)`; a string of it is string literals alone (adjacent
+  ones joined, as C joins them). The code generator builds it as clang 19 does (asmStatement), on
+  x86-64 and on arm64: one call of LLVM's inline asm, with clang's template (`%N`, `%[name]` and a
+  modifier's `%k1` as `$N`, `${1:k}`; `%%`, `%{`, `%}` and `%=`; `$` doubled; on x86-64 the dialects'
+  `{ | }`), clang's constraints (simplified as SimplifyConstraint does, x86's a to D as `{ax}` to
+  `{di}`, an output that allows memory by its address, a `+` output an input tied to it), the
+  clobbers (each register checked against the target's names, none an operand's register) after the
+  target's own (x86-64's `~{dirflag},~{fpsr},~{flags}`), and clang's attributes (a side effect where
+  the statement is volatile or has no outputs, else memory(none) or memory(read) by what it reads);
+  the register outputs stored after it, an input tied to an output of another size extended or the
+  result truncated, and an integer constant input in its type. What clang refuses is an error with
+  clang's message (an invalid constraint or lvalue, an unknown register, a template's bad `%`, an
+  immediate out of range, an input tied to a smaller output the template names); an `i` or `n` input
+  that is no integer constant is an error too, which clang leaves to LLVM (refused unless
+  optimization made it one). What clang builds and kpp does not yet is "codegen does not support ...
+  yet": asm goto, MSVC's `__asm` (which the parser skips), x86's flag outputs and its k, Y, W, s, C and
+  G, arm64's z, U, Y, Z and S, the constraints E, F, p, V, < and >, a class or a bit-field in a
+  register, an input tied to an output in memory, a float tied to an integer, the clobber "unwind".
+  A template is an IR string with `@`, `%` and `!` written as `\XX`, as the module's text is scanned
+  for globals', types' and metadata's names. kpp's C++ back end writes no asm statement of a
+  program's (a known failure of the snippet there). Specs interop/gcc_asm_statements (each prints
+  what clang 19 builds of the same code prints, at -O0 and -O2; its 51 asm calls are clang's IR, and
+  arm64's forms were compared the same way), interop/gcc_asm_statement_clang_refuses_is_error,
+  interop/gcc_asm_statement_forms_are_not_supported_yet and interop/gcc_asm_statement_malformed_is_error.
 - **Function types of C's calling convention (thread B, 2026-11-05, after thread D's 088b6d2e).** A
   kpp function passes a struct by value as a pointer to a copy; a C function as its target's C does
   (MS x64: 1, 2, 4 and 8 bytes in a register; SysV: up to 16 bytes in registers by class, larger on
@@ -7487,7 +7704,8 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
      alone too; anywhere else, inside an `if`, in the last group or outside a switch, it is an error. `case A: break;`
      loses its break (rule 5) and is an empty case.
   3. A label nested in another statement (Duff's device) is an error: it means nothing with implicit breaks (J's held item
-     closes as refused).
+     closes as refused). C's converter writes one as a label of the function that a case of the switch jumps to, `case 3:
+     goto switch1Case3;` (2026-12-01, SDL3's DUFFS_LOOP4: docs/path-to-factorio.md).
   4. Each group is a scope of its own: `case 1: Foo f; ...` needs no braces, and two groups may declare one name.
   5. `break;` keeps only its early-exit meaning (inside an `if`, in the middle of a group); a `break;` that is a group's
      last statement is an error naming the fix ("every case ends with a break, remove it").
@@ -7719,6 +7937,14 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   include directories; (2) a used library's build.kpp reads the command line's `--set`
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
+
+- **SDL3's dynamic API in its kpp conversion** (2026-12-02; path-to-factorio.md, "SDL3 converts, checked on
+  Linux"): SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each public function calls
+  through a table that the SDL3_DYNAMIC_API environment variable can fill from another SDL library. The
+  conversion turns it off (c-libraries\SDL3\source-edits.txt, as SDL_dynapi.h says a build may), so SDL's
+  calls go direct and that variable swaps in nothing. Keeping it on needs the converter to learn a file's own
+  view of the headers it includes first: SDL_dynapi.c sees SDL as a program does, not as SDL's own files do.
+  Off until kovarex answers.
 
 - **A file's private operators in a template's instance made in that file** (OpenTTD thread, 2026-12-01;
   section 15): C++ finds a source file's static operator from a point of instantiation in its translation

@@ -1,0 +1,18 @@
+// spec: a member of an imported C struct to which GCC's mode attribute gives another size than its type's (`int wide __attribute__((mode(DI)));`, 8 bytes) has no layout in kpp: the struct's layout is an error where a use needs it, never the member at its type's size; a struct beside it without one is imported
+// found converting curl 7.71.1 (2026-11-30): the import skipped the attribute, so such a member had its type's size
+// error: c_member_with_mode_attribute_is_an_error.kpp:8: error: SpecModeMember: the C import could not read its definition (GCC's mode attribute (a type of another size) is not supported
+extern "C" import "c_member_with_mode_attribute_is_an_error.h";
+
+private void wide()
+{
+  SpecModeMember member{};
+  std::println(sizeof(member));
+}
+
+i32 main()
+{
+  SpecPlainMembers plain{};
+  std::println(sizeof(plain));
+  wide();
+  return 0;
+}

@@ -1,0 +1,17 @@
+# Hand edits of jc_voronoi's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). The game's copy of jc_voronoi.h is C++ (kpp-native's jc_voronoi.cpp compiled it
+# as C++), where its bounds are rounded with std::floor and std::ceil of a double (JCV_REAL_TYPE): C's floor and
+# ceil are the same functions.
+
+@ libraries/jc_voronoi/jc_voronoi.h: C's floor, as std::floor of a double
+- std::floor(
++ floor(
+
+@ libraries/jc_voronoi/jc_voronoi.h: C's ceil, as std::ceil of a double
+- std::ceil(
++ ceil(
+
+@ libraries/jc_voronoi/jc_voronoi.h: the game's distance, which Triangulation.cpp defines before it includes jc_voronoi.h (as kpp-native's jc_voronoi.cpp did: the larger of the two magnitudes, where the library's fallback is the Euclidean one); a function-like macro, which defines.txt does not give
+- #ifndef JCV_DISTANCE
++ #define JCV_DISTANCE(dx,dy) fmax(fabs(dx), fabs(dy))
++ #ifndef JCV_DISTANCE

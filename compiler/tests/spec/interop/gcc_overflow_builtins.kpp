@@ -1,0 +1,82 @@
+// spec: GCC's overflow builtins, which C code calls and clang declares itself: __builtin_add_overflow, __builtin_sub_overflow and __builtin_mul_overflow give whether the result, as if computed with integers of no bounds, does not fit the integer the third argument points to, and store it there wrapped; the operands and the result of one type or of several, signed and unsigned, each argument evaluated once, left to right, in kpp code and in a C header's inline functions (SDL3's size checks); each prints what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: SDL_stdinc.h's SDL_size_mul_check_overflow_builtin and SDL_size_add_check_overflow_builtin, which SDL_calloc's callers reach through SDL_size_mul_check_overflow, were "a call that did not resolve yet" in code generation
+extern "C" import "gcc_overflow_builtins.h";
+extern "C" import "stdio.h";
+
+i32 counter = 0;
+
+i32 next()
+{
+  counter = counter + 1;
+  return counter;
+}
+
+int main()
+{
+  // one type for the operands and the result
+  i32 i = 0;
+  bool o = __builtin_add_overflow(2147483647, 1, &i);
+  printf("add i32 %d %d\n", i32(o), i);
+  o = __builtin_add_overflow(5, 7, &i);
+  printf("add i32 %d %d\n", i32(o), i);
+  u32 u = 0;
+  o = __builtin_sub_overflow(1u, 2u, &u);
+  printf("sub u32 %d %u\n", i32(o), u);
+  i64 w = 0;
+  o = __builtin_mul_overflow(i64(3037000500), i64(3037000500), &w);
+  printf("mul i64 %d %lld\n", i32(o), w);
+  o = __builtin_mul_overflow(i64(-3037000499), i64(3037000499), &w);
+  printf("mul i64 %d %lld\n", i32(o), w);
+  u64 x = 0;
+  o = __builtin_mul_overflow(u64(1) << 32, u64(1) << 32, &x);
+  printf("mul u64 %d %llu\n", i32(o), x);
+  u8 b = 0;
+  o = __builtin_add_overflow(u8(200), u8(100), &b);
+  printf("add u8 %d %d\n", i32(o), i32(b));
+  i16 h = 0;
+  o = __builtin_sub_overflow(i16(-32768), i16(1), &h);
+  printf("sub i16 %d %d\n", i32(o), i32(h));
+  // operands and a result of other types: the values, not the types, decide
+  o = __builtin_add_overflow(30000, 10000, &h);
+  printf("add i32 i32 to i16 %d %d\n", i32(o), i32(h));
+  o = __builtin_add_overflow(300, -100, &h);
+  printf("add i32 i32 to i16 %d %d\n", i32(o), i32(h));
+  o = __builtin_add_overflow(4000000000u, -5, &w);
+  printf("add u32 i32 to i64 %d %lld\n", i32(o), w);
+  o = __builtin_sub_overflow(5, 7u, &u);
+  printf("sub i32 u32 to u32 %d %u\n", i32(o), u);
+  o = __builtin_add_overflow(u64(5), i64(-3), &x);
+  printf("add u64 i64 to u64 %d %llu\n", i32(o), x);
+  o = __builtin_add_overflow(u64(1), i64(-3), &x);
+  printf("add u64 i64 to u64 %d %llu\n", i32(o), x);
+  o = __builtin_sub_overflow(u64(0), u64(1), &w);
+  printf("sub u64 u64 to i64 %d %lld\n", i32(o), w);
+  o = __builtin_sub_overflow(u64(18446744073709551615u), u64(0), &w);
+  printf("sub u64 u64 to i64 %d %lld\n", i32(o), w);
+  o = __builtin_mul_overflow(i64(65536), i64(65536), &u);
+  printf("mul i64 i64 to u32 %d %u\n", i32(o), u);
+  o = __builtin_mul_overflow(-3, 4000000000u, &w);
+  printf("mul i32 u32 to i64 %d %lld\n", i32(o), w);
+  o = __builtin_mul_overflow(-1, -1, &b);
+  printf("mul i32 i32 to u8 %d %d\n", i32(o), i32(b));
+  o = __builtin_mul_overflow(-1, 1, &b);
+  printf("mul i32 i32 to u8 %d %d\n", i32(o), i32(b));
+  o = __builtin_mul_overflow(u8(255), u8(255), &i);
+  printf("mul u8 u8 to i32 %d %d\n", i32(o), i);
+  // each argument once, left to right
+  i32 slots[3] = {0, 0, 0};
+  o = __builtin_sub_overflow(next(), next() * 10, &slots[next() - 1]);
+  printf("order %d %d %d %d %d\n", i32(o), slots[0], slots[1], slots[2], counter);
+  // C's inline functions (SDL3's SDL_size_mul_check_overflow_builtin)
+  size_t s = 0;
+  i32 fits = specSizeMulFits(size_t(1) << 32, size_t(1) << 32, &s);
+  printf("size mul %d %llu\n", fits, u64(s));
+  fits = specSizeMulFits(1000, 1000, &s);
+  printf("size mul %d %llu\n", fits, u64(s));
+  fits = specSizeAddFits(18446744073709551615u, 1, &s);
+  printf("size add %d %llu\n", fits, u64(s));
+  i16 sum = 0;
+  fits = specShortSum(30000, 10000, &sum);
+  printf("short sum %d %d\n", fits, i32(sum));
+  return 0;
+}

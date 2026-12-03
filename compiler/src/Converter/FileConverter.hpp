@@ -13,8 +13,12 @@
   // class declared, not defined (`struct unz_file_info64_s;`), or an alias (`using unzFile = void*;`,
   // `using unz_file_info64 = unz_file_info64_s;`) of a name the library has, as C++ code writes them so
   // as not to include the library's header. They are the library's own (C++ allows a typedef again
-  // only of the same type), so they go and the uses are qualified (FileConverter::convertDecls).
-  bool redeclaresScoped(Decl* d, const SymbolTable& symbols, const std::map<std::string, std::string>& names)
+  // only of the same type), so they go and the uses are qualified (FileConverter::convertDecls). In C
+  // (`c`), so do a function's prototype and a variable's extern declaration, with no body and no
+  // initializer and not static, which C writes for another file's (stb_dxt's harness for the library's
+  // internals that the game's compressor calls, stb__InitDXT, stb__OMatch5): C has one function or
+  // object of a name, the library's.
+  bool redeclaresScoped(Decl* d, const SymbolTable& symbols, const std::map<std::string, std::string>& names, bool c = false)
   {
     std::string name;
     if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition && static_cast<ClassDecl*>(d)->name.parts.size() == 1 &&
@@ -25,6 +29,18 @@
     else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1 &&
              static_cast<VariableDecl*>(d)->name.last().symbol != UINT32_MAX)
       name = symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol);
+    else if (c && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static))
+    {
+      auto* function = static_cast<FunctionDecl*>(d);
+      if (!function->body && function->name.parts.size() == 1 && function->name.last().symbol != UINT32_MAX)
+        name = symbols.name(function->name.last().symbol);
+    }
+    else if (c && d->kind == NodeKind::VariableDecl && (d->flags & DF_Extern) && !(d->flags & DF_Static))
+    {
+      auto* variable = static_cast<VariableDecl*>(d);
+      if (!variable->init && variable->name.parts.size() == 1 && variable->name.last().symbol != UINT32_MAX)
+        name = symbols.name(variable->name.last().symbol);
+    }
     return !name.empty() && names.count(name);
   }
 
@@ -71,6 +87,14 @@
 
   struct FileConverter
   {
+    // C: a struct each driver of the library completes in its own files, as a file sees it (cDriverTags): its driver's
+    // name for it (x11_SDL_WindowData, in cStaticRenames too), its definition, and the file of the definition.
+    struct CDriverTag
+    {
+      std::string renamed;
+      ClassDecl* completion = nullptr;
+      size_t definer = SIZE_MAX;
+    };
     // Whether another converted file includes this one (a source included by another: its macros are that file's too).
     bool includedElsewhere = false;
     // The `>` (or `>>`) that ends the template arguments of the qualified name starting at token k (`TVariantSize_V<T>`,
@@ -493,11 +517,12 @@
     {
       return declaredCloser(name, offset) || (scopeNames && directiveFinding(name, offset));
     }
-    // The function definitions of the file: where each starts and ends, and its qualified name.
+    // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name.
     struct FunctionRange
     {
       uint32_t begin, end;
       std::string name;
+      uint32_t body = 0;
     };
     void collectLocals(Span<Decl*> decls, const std::string& prefix = "")
     {
@@ -517,7 +542,8 @@
         {
           auto* f = static_cast<FunctionDecl*>(d);
           uint32_t end = endOffset(d->endToken - 1);
-          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols)});
+          uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
+          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
           for (Decl* p : f->params)
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
               localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
@@ -648,6 +674,8 @@
       std::vector<std::string> params;
       std::string body;
       uint32_t from = 0, to = UINT32_MAX; // the text where this definition holds: from its #define to an #undef or the next #define
+      bool system = false;                // (C: a system header's, systemMacros)
+      std::string name;                   // its name; another name for a macro (`#define setobj2s setobj`) has that macro's
     };
     // The game's release_assert (Util/ReleaseAssert.hpp), `do { if (!(value)) F(__FILE__, __LINE__,
     // #value); } while (false)`: kpp's own release_assert statement, which takes the file, the line
@@ -682,7 +710,7 @@
     bool isScopeHeader() const { return in.c && cScopeHeaders && cScopeHeaders->count(in.path.filename().string()); }
     bool redeclaresScopedName(Decl* d) const
     {
-      return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames);
+      return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames, in.c);
     }
     // A macro whose uses in the code write its name: this file's constant, or one an interface header
     // made. (Inside another macro's expansion an interface constant is its value, as the preprocessor
@@ -953,6 +981,7 @@
           LocalMacro m;
           m.params = macro.first;
           m.body = macro.second;
+          m.name = name;
           localMacros[name].push_back(m);
         }
       auto replaced = [&](const std::string& name, const std::string& body) -> const std::string&
@@ -970,12 +999,26 @@
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
           static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name) || rewrittenByName.count(name) ||
-              localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
+          if (((knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name)) &&
+               !ownMacro(name)) ||
+              rewrittenByName.count(name) || localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;
           m.params = macro.first;
           m.body = replaced(name, macro.second);
+          m.name = name;
+          localMacros[name].push_back(m);
+        }
+      // C: the system headers' function-like macros this file reaches, written out where it calls them, as C expands them
+      // there (systemMacros); the library's own of the name stands over one, and a later #define of the file's ends it.
+      for (const auto& [name, macro] : systemMacros)
+        if (!localMacros.count(name))
+        {
+          LocalMacro m;
+          m.params = macro.first;
+          m.body = macro.second;
+          m.system = true;
+          m.name = name;
           localMacros[name].push_back(m);
         }
     }
@@ -1006,6 +1049,9 @@
     // the stream, so the rewrites of code apply in them too (a renamed alias, a chrono literal,
     // this->: TestLatencyCarWhiteBox's `CHECK_EQUAL(State(...), ...)`, TestUDPSocket's
     // `CHECK(wait_for(50ms))`).
+    // What goes before a local macro use's expansion, by the use's offset: a cast of the argument it starts
+    // (cMathArguments), which an insertion there would not survive (the use's replacement cancels the edits inside it).
+    std::map<uint32_t, std::string> cBeforeMacroUse;
     struct LocalMacroUse
     {
       uint32_t begin, end; // the use, from the name to the closing parenthesis
@@ -1038,6 +1084,11 @@
       counts.add("todo");
     }
 
+    void error(uint32_t offset, const std::string& what)
+    {
+      errors.push_back(std::to_string(lineOf(offset)) + ": error: " + what);
+    }
+
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
     // An insertion before whatever a replacement at offset writes there (a macro's text written out, a rename), where
@@ -1054,15 +1105,23 @@
     }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
-    // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset.
+    // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset (clang's and GCC's __FILE_NAME__,
+    // the name without its directory, SDL3's SDL_FILE, by the name too).
     std::string withFileAndLine(std::string s, uint32_t offset) const
     {
-      for (size_t p = s.find("__FILE__"); p != std::string::npos; p = s.find("__FILE__", p))
-      {
-        std::string literal = "\"" + in.path.filename().string() + "\"";
-        s.replace(p, 8, literal);
-        p += literal.size();
-      }
+      for (const char* macro : {"__FILE__", "__FILE_NAME__"})
+        for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
+        {
+          size_t length = strlen(macro);
+          if ((p > 0 && isIdentChar(s[p - 1])) || (p + length < s.size() && isIdentChar(s[p + length])))
+          {
+            p += length;
+            continue;
+          }
+          std::string literal = "\"" + in.path.filename().string() + "\"";
+          s.replace(p, length, literal);
+          p += literal.size();
+        }
       for (size_t p = s.find("__LINE__"); p != std::string::npos; p = s.find("__LINE__", p))
       {
         std::string line = std::to_string(1 + std::count(text.begin(), text.begin() + std::min<size_t>(offset, text.size()), '\n'));
@@ -1092,11 +1151,22 @@
     // The qualified name of the innermost function whose definition holds offset, or null.
     const std::string* functionNameAt(uint32_t offset) const
     {
+      const FunctionRange* best = functionRangeAt(offset);
+      return best ? &best->name : nullptr;
+    }
+    // Whether offset is in a function's body (not in its declarator, before the body).
+    bool inFunctionBody(uint32_t offset) const
+    {
+      const FunctionRange* around = functionRangeAt(offset);
+      return around && offset >= around->body;
+    }
+    const FunctionRange* functionRangeAt(uint32_t offset) const
+    {
       const FunctionRange* best = nullptr;
       for (const FunctionRange& f : functionRanges)
         if (f.begin <= offset && offset < f.end && (!best || f.begin >= best->begin))
           best = &f;
-      return best ? &best->name : nullptr;
+      return best;
     }
 
     // Whether token is a keyword that a parenthesis after it belongs to, which makes `(NAME)` no
@@ -1213,6 +1283,8 @@
       forEachNode(in.parsed->decls, [&](Node* n) { if (n->kind == NodeKind::NameExpr) nameExprTokens.insert(n->token); });
       seedHeaderMacros();
       convertPreprocessor();
+      if (in.c)
+        cCollectMacroPacked(in.parsed->decls);
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
@@ -1221,6 +1293,8 @@
       if (in.c)
       {
         convertC(in.parsed->decls);
+        cQualifyStructEnumerators(in.parsed->decls);
+        cRenameTags();
         cWestConst();
         cArrayParameters(in.parsed->decls);
         cFunctionTypedefs();
@@ -1234,6 +1308,52 @@
       auto byOffset = [](const Edit& a, const Edit& b)
       { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
+      // C: an enumeration stepped by ++ or -- or given a compound assignment (cEnumerationStep), now that the edits inside
+      // its operand are known, which is written twice: `i = (step)(i + 1)`. (Before the local macros: a step in a macro's
+      // argument goes with it.)
+      if (!cEnumerationSteps.empty())
+      {
+        for (const CEnumerationStep& step : cEnumerationSteps)
+        {
+          std::string operand = applyEdits(edits, step.operandBegin, step.operandEnd, true);
+          std::string type = step.type.empty() ? "decltype(" + operand + ")" : step.type;
+          if (!step.compound.empty()) // (`x |= v`: `x = (T)(x | v)`)
+          {
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, "= (" + type + ")(" + operand + " " + step.compound});
+            edits.push_back({step.valueEnd, 0, ")"});
+            continue;
+          }
+          std::string assignment = " = (" + type + ")(" + operand + (step.increment ? " + 1)" : " - 1)");
+          if (step.postfix)
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, assignment});
+          else
+          {
+            edits.push_back({step.opBegin, step.opEnd - step.opBegin, ""});
+            edits.push_back({step.operandEnd, 0, assignment});
+          }
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+      // C: a local whose initialization a goto jumps past (cGotosPastInitializations), declared, then assigned, by its name
+      // with the edits in it: `SignalCallback *data; data = ...;`.
+      if (!cSplitInitializations.empty())
+      {
+        for (const CSplitInitialization& split : cSplitInitializations)
+          edits.push_back({split.nameEnd, split.assign + 1 - split.nameEnd,
+                           "; " + applyEdits(edits, split.nameBegin, split.nameEnd, true) + " ="});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+      // C: a void* given to a pointer to an unnamed struct (cConvertPointer), cast to the type of what it is assigned to,
+      // now that the edits inside that are known: `(decltype(item->slots))SDL_calloc(...)`.
+      if (!cDecltypeCasts.empty())
+      {
+        for (const CDecltypeCast& cast : cDecltypeCasts)
+        {
+          std::string assigned = applyEdits(edits, cast.assignedBegin, cast.assignedEnd, true);
+          cWriteCast(cast.value, "decltype(" + assigned + ")", cast.label, true);
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // {fmt}'s calls whose fields read their arguments out of order, now that the rewrites inside them are known
       applyFmtReordered(byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,
@@ -1266,10 +1386,17 @@
               }
               noteFmtMacroArguments(use.args, args);
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
+              if (in.c)
+                expansion = cRenameTagsIn(expansion);
+              if (in.c && level == 0 && !inFunctionBody(use.begin))
+                expansion = cUnwrapDeclaratorNamesIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
-              // `else` (`if (a) M(x); else`, where an `if` of its own would take the else).
+              // `else` (`if (a) M(x); else`, where an `if` of its own would take the else). An empty
+              // body is nothing, but `{}` where it is an if's, an else's, a loop's or a do's statement
+              // (opus's `if (OPUS_CHECK_ARRAY(pcm, n)) OPUS_PRINT_INT(n);`), whose place the statement
+              // after it would take; with marks its `;` stays for the merge, which writes that.
               uint32_t end = use.end;
               if (level == 0)
                 if (std::optional<std::string> body = doWhileBody(expansion))
@@ -1280,7 +1407,9 @@
                                   (next + 4 == text.size() || !isIdentChar(text[next + 4]));
                   if (semicolon != std::string_view::npos && text[semicolon] == ';')
                   {
-                    expansion = body->empty() ? std::string(elseNext ? "{}" : "") : oneStatement(*body) && !elseNext ? *body : "{ " + *body + " }";
+                    bool statementOfItsOwn = elseNext || (!convertMarks && !followsStatementOrLabel(use.begin));
+                    expansion = body->empty() ? std::string(statementOfItsOwn ? "{}" : "")
+                                              : oneStatement(*body) && !elseNext ? *body : "{ " + *body + " }";
                     // (one that is nothing in this configuration, the final build's ASSERT_RENDER_THREAD,
                     // keeps its `;` after the marks: the merge writes the other configurations' text
                     // as `if constexpr (!config::finalRelease) { release_assert(...); }`)
@@ -1291,6 +1420,9 @@
                 }
               if (level == 0)
               {
+                // (a switch of the expansion's with a label nested in another statement: SDL's DUFFS_LOOP4, before its
+                // breaks are read, which are a loop's there)
+                expansion = rewriteNestedCaseLabels(expansion, use.begin);
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';
@@ -1299,6 +1431,12 @@
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)
                   end = uint32_t(next + 1); // (`HANDLE_CASE(...);`: the use's `;` was its break's)
+                // (C: the statics a use at file scope declares, `private` as the parse's are, cPrivateStatics)
+                int privateStatics = 0;
+                if (in.c && cPrivate && expansion.find("static") != std::string::npos && atFileScope(use.begin))
+                  expansion = cPrivateStatics(expansion, cSharedStatics, privateStatics);
+                if (privateStatics)
+                  counts.add("C statics of a macro's expansion at file scope written private", privateStatics);
               }
               // (marked: the macro may be defined otherwise in the other configuration, Lua's api_check
               // an assert in one and a check that aborts in the other; the use's offset is its id)
@@ -1307,10 +1445,29 @@
                 std::string id = in.path.filename().string() + ":@" + std::to_string(use.begin);
                 expansion = "/*kpp:if " + id + "*/" + expansion + "/*kpp:endif " + id + "*/";
               }
+              // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
+              if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
+                expansion = before->second + expansion;
               edits.push_back({use.begin, end - use.begin, expansion});
             }
           std::stable_sort(edits.begin(), edits.end(), byOffset);
         }
+      }
+      // C: the uses of macros whose expansion declares (Preprocessed::declarationUses), now that the edits inside the
+      // arguments they keep are known (a local macro's use there too): each becomes one replacement, which cancels the
+      // edits inside it, and keeps what is inserted at an argument's end (`GUARD_OF(struct guard, inner)`'s tag renamed,
+      // cRenameTags) or at the use's start, which a separator's replacement starting there would cancel.
+      if (preprocessed && !preprocessed->declarationUses.empty())
+      {
+        for (const Preprocessed::DeclarationUse& use : preprocessed->declarationUses)
+        {
+          std::string written = applyEdits(edits, use.begin, use.begin, true);
+          for (size_t k = 0; k < use.args.size(); ++k)
+            written += use.pieces[k] + applyEdits(edits, use.args[k].first, use.args[k].second, true);
+          edits.push_back({use.begin, use.end - use.begin, written + use.pieces.back()});
+          counts.add("C declarations through a macro written as its expansion");
+        }
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
       // Argument macros, now that their arguments' rewrites (this->, renames) are known: each use
       // becomes one replacement, which cancels the edits inside it.
@@ -1490,6 +1647,17 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // Switches with a label nested in another statement (noteNestedCaseLabels), now that the edits inside them are
+      // known: each becomes one replacement, which cancels them, the innermost first.
+      for (auto [begin, end] : nestedLabelSwitches)
+      {
+        std::string written = applyEdits(edits, begin, end);
+        std::string rewritten = rewriteNestedCaseLabels(written, begin);
+        if (rewritten == written)
+          continue;
+        edits.push_back({begin, end - begin, rewritten});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // (continuation lines keep their alignment where the edits change the length before it: AlignContinuations.inl)
       if (std::vector<Edit> moves = alignmentEdits(std::string(text), edits); !moves.empty())
       {
@@ -1497,6 +1665,8 @@
         edits.insert(edits.end(), moves.begin(), moves.end());
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      if (in.c)
+        cHoistNestedDefinitions(byOffset);
       std::string out = applyEdits(edits, 0, uint32_t(text.size()));
       // At most two consecutive blank lines where includes and directives used to be.
       std::string squeezed;
@@ -1679,7 +1849,8 @@
     }
 
     // C's <math.h> classifications, macros C writes bare (Lua's .c files, converted as C++ too), are the library's
-    // functions (std::isnan: core/Math.kpp); so are C's math functions a macro's text calls, which the token pass does not see.
+    // functions (std::isnan: core/Math.kpp). C's math functions stay C's, bare: std::sqrt is C++'s overloads, a float
+    // one for a float (cMathArgumentsInText).
     std::string cMathNames(const std::string& text)
     {
       std::string out;
@@ -1716,17 +1887,15 @@
         std::string word = text.substr(i, j - i);
         bool member = !out.empty() && (out.back() == '.' || out.back() == ':' || (out.back() == '>' && out.size() > 1 && out[out.size() - 2] == '-'));
         size_t after = text.find_first_not_of(" \t", j);
-        // (a macro's text writes the rest: stb_truetype's STBTT_sqrt; not a declaration's name, after its type)
-        static const std::set<std::string> math = {"isnan", "isinf", "isfinite", "signbit", "abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt",
-                                                   "pow", "fmod", "exp", "log", "sin", "cos", "atan2", "lround", "nextafter"};
+        // (not a declaration's name, after its type)
+        static const std::set<std::string> math = {"isnan", "isinf", "isfinite", "signbit"};
         size_t last = out.find_last_not_of(" \t");
         size_t wordStart = last;
         while (wordStart != std::string::npos && wordStart > 0 && isIdentChar(out[wordStart - 1]))
           --wordStart;
         bool declared = last != std::string::npos && isIdentChar(out[last]) && out.compare(wordStart, last + 1 - wordStart, "return") != 0 &&
                         out.compare(wordStart, last + 1 - wordStart, "else") != 0 && out.compare(wordStart, last + 1 - wordStart, "case") != 0;
-        bool classification = word == "isnan" || word == "isinf" || word == "isfinite" || word == "signbit";
-        if (!member && !declared && after != std::string::npos && text[after] == '(' && math.count(word) && (classification || in.c))
+        if (!member && !declared && after != std::string::npos && text[after] == '(' && math.count(word))
           out += "std::";
         out += word;
         i = j;
@@ -1741,13 +1910,17 @@
     // expansions get them too; literals and comments keep their text (a check's `#value`). C's names
     // stay inside `extern "C"` declarations and blocks, which meet C, and `long` stays: C's long is
     // a type of its own (32 bits on Windows) that kpp has no other name for. Plain char is the text
-    // character, and stays.
+    // character, and stays. MSVC's sized types are C's words of their size in a run (`unsigned __int64`
+    // is `unsigned long long`, u64, as kpp's parser reads it; imgui.h's `typedef unsigned __int64 ImU64;`,
+    // its MSVC branch, was `typedef u32 __int64 ImU64;`): __int64 long long, __int32 int, __int16 short,
+    // __int8 char (plain, it stays).
     std::string kppNumberNames(const std::string& text)
     {
       static const std::map<std::string_view, std::string_view> names = {
         {"uint8_t", "u8"},  {"uint16_t", "u16"}, {"uint32_t", "u32"}, {"uint64_t", "u64"}, {"int8_t", "i8"},     {"int16_t", "i16"},
         {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"}};
-      static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double"};
+      static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double",
+                                                       "__int64", "__int32", "__int16", "__int8"};
       auto identStart = [](char c) { return isalpha((unsigned char)c) || c == '_'; };
       std::string out;
       out.reserve(text.size());
@@ -1872,6 +2045,7 @@
               break;
             isSigned += w == "signed", isUnsigned += w == "unsigned", shorts += w == "short", longs += w == "long", ints += w == "int";
             chars += w == "char", floats += w == "float", doubles += w == "double";
+            longs += w == "__int64" ? 2 : 0, ints += w == "__int32", shorts += w == "__int16", chars += w == "__int8";
             spelled += (spelled.empty() ? "" : " ") + std::string(w);
             runEnd = we;
             q = we;
@@ -1986,6 +2160,10 @@
     // headers expand-macros.txt in the overrides lists), expanded like this file's own: the imported
     // headers give kpp their functions and constants, not their macros.
     const std::map<std::string, std::pair<std::vector<std::string>, std::string>>* headerMacros = nullptr;
+    // C: the system headers' function-like macros the file reaches, a header's includers' too (systemFunctionMacros),
+    // which the conversion writes out where the code calls them, as C expands them there (OpenSSL's BIO_reset, glibc's
+    // FD_SET), before the converter's own writing of a name (FD_SET's Windows one, argumentMacros).
+    SystemMacros systemMacros;
     // The imported C headers' object-like macros that are another name (glad's glGenTextures is
     // glad_glGenTextures): a use is written as that name.
     const std::map<std::string, std::string>* headerAliases = nullptr;
@@ -1999,9 +2177,30 @@
     std::vector<const std::map<std::string, std::pair<std::vector<std::string>, std::string>>*> includedMacros;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
+    // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)
+    const std::map<std::string, std::string>* cImportSpellings = nullptr;
+    // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported
+    const std::set<std::string>* cSystemIncludes = nullptr;
     const std::set<std::string>* cInterfaceHeaders = nullptr; // overrides/c-headers.txt: included, imported
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
+    const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too
+    // C: a struct the library's core declares and each of its drivers completes in its own files (SDL3's SDL_WindowData,
+    // ConvertToKpp's cDriverTags), as this file sees it (CDriverTag)
+    const std::map<std::string, CDriverTag>* cDriverTags = nullptr;
+    // and of each such struct the definition each file of the conversion sees (its file; SIZE_MAX: none, the core's), and
+    // the file of each declaration of the conversion at file scope or in a struct (where a pointer to it is the core's)
+    const std::map<std::string, std::vector<size_t>>* cDriverTagDefiners = nullptr;
+    const std::unordered_map<const Decl*, size_t>* cDeclFiles = nullptr;
+    // C: the enumerators of two of the library's headers' enumerations this file names after their header's directory
+    // (ConvertToKpp's cRenamedEnumerators, in cStaticRenames too), a struct's array bound too
+    const std::set<std::string>* cRenamedEnumerators = nullptr;
+    // C: the enumerators of an enumeration in a struct, by the struct's name (cQualifyStructEnumerators)
+    const std::map<std::string, std::string>* cStructEnumerators = nullptr;
+    // C: the library's enumerators whose values its literals give, by name (cArrayDesignators)
+    const std::map<std::string, int64_t>* cEnumeratorValues = nullptr;
+    // C: the tags a variable or a function of the library also names (cRenameTags)
+    const std::set<std::string>* cRenamedTags = nullptr;
     bool cGivenHeader = false; // C: a header given alone, which holds a header-only library's implementation (stb_truetype.h)
     // C: a header given alone that c-headers.txt keeps as C, which the program imports (fontstash.h):
     // its text as the import configures it. What that leaves in is the import's, and goes.
@@ -2012,9 +2211,19 @@
     // two declarations)
     const std::set<std::string>* cPrivate = nullptr;
     std::set<uint32_t> cPrivateAt;
+    // C: the classes that GCC's packed attribute packs through a macro of it after their keyword or their closing
+    // brace (smb.h's `} PACK;`), written [[packed]], and those macros' uses (their blanked offsets), written as nothing
+    // (cCollectMacroPacked)
+    std::set<const ClassDecl*> cMacroPacked;
+    std::set<uint32_t> cMacroPackedUses;
+    // C: this .c file's statics that a header it includes names (vorbisenc.c's _map_nominal in its
+    // modes/residue_44.h): the program's names, their `static` gone, as a header's statics' is
+    const std::set<std::string>* cSharedStatics = nullptr;
     // C++: the declarations of an `extern "C" {` block written private (xxhash's `static void* XXH_malloc`), which
     // the block closes before and opens again after (a private declaration is no extern "C" one)
     std::set<const Decl*> privateInExternC;
+    std::vector<std::pair<uint32_t, uint32_t>> externCBlocks; // (insideExternCBlock: each block's `extern` and its `}`)
+    bool externCBlocksFound = false;
     const std::map<std::string, std::string>* cConfiguredImports = nullptr; // and what an include of one imports instead
     const CMacros* cMacros = nullptr; // C: the macros the parse saw through, also inside macro expansions
     const std::set<std::string>* cWrittenOutMacros = nullptr; // C: macro constants written out at their uses, not made constants ("*": all)
@@ -2057,6 +2266,39 @@
     // is undefined), and its uses are the program's function.
     const std::set<std::string>* declaredFunctionNames = nullptr;
     bool declaresFunction(const std::string& name) const { return declaredFunctionNames && declaredFunctionNames->count(name); }
+    // C: the functions the library calls of its system headers, as kpp's C import declares them (system-macros-PLATFORM.txt's
+    // `declare` lines), by name, and the library's own functions and variables, all the declarations of each name: what a
+    // call is typed by where the code names no declaration of its file (cTypeOf, cWalkExpr).
+    const std::map<std::string, FunctionDecl*>* cSystemDeclarations = nullptr;
+    // C: the typedefs, enumerations, structs and unions of its system headers that the library's code names, as kpp's C
+    // import declares them (`declare` lines too), by name, an enumeration's by its tag, a struct's or union's by its tag as
+    // "struct TAG", and the enumerators, by name: what a type of such a name is where the library's files declare none of
+    // it (cNamedTypeDecl: glibc's __rlimit_resource_t is an enumeration, X11's GC a pointer and its CARD8 an unsigned
+    // char; cMemberOf: PulseAudio's pa_sample_spec's members).
+    const std::map<std::string, Decl*>* cSystemTypes = nullptr;
+    const std::map<std::string, EnumDecl*>* cSystemEnumerators = nullptr;
+    const std::map<std::string, std::vector<Decl*>>* cLibraryCallees = nullptr;
+    // C: the library's typedefs, by name, all the declarations of each: what a macro constant's expansion casts to
+    // (cMacroCastType: SDL_egl.h's `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)`, a void*).
+    const std::map<std::string, std::vector<Decl*>>* cLibraryTypedefs = nullptr;
+    // C: the typedefs, variables and functions that the library's function-like macros declare at file scope, as their
+    // expansions there parse (convertToKpp's cMacroDeclarations: SDL_x11dyn.h's SDL_X11_SYM, `typedef
+    // rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`), by name: what a name the code's call or
+    // expression names is where no declaration of the program's files is of it (cMacroDeclared).
+    const std::map<std::string, Decl*>* cMacroDeclarations = nullptr;
+    Decl* cMacroDeclared(const std::string& name) const
+    {
+      if (!cMacroDeclarations)
+        return nullptr;
+      auto found = cMacroDeclarations->find(name);
+      return found != cMacroDeclarations->end() ? found->second : nullptr;
+    }
+    // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
+    // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
+    // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands
+    // aside (knownMacros, knownFunctionMacros, argumentMacros).
+    std::set<std::string> ownMacroNames;
+    bool ownMacro(const std::string& name) const { return ownMacroNames.count(name) != 0; }
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;
@@ -2153,6 +2395,13 @@
     // and those whose body is a qualified name everywhere (`#define vkCreateInstance
     // VulkanImpl::CreateInstanceWrapper`: Vulkan through the function pointers the game loads).
     std::map<std::string, std::string> objectMacros;
+    // C: the system headers' object-like macros this file reaches, and a header the ones of the files that include it
+    // (SourceConfiguration's systemObjectsOf), and the build's (the platform's predefined, the library's defines.txt),
+    // which C expands in an argument before a macro it goes to stringizes or pastes it (preExpandedSpelling); and the
+    // names those files have otherwise, which a header's one text cannot expand (an error where one is stringized or
+    // pasted so).
+    std::map<std::string, std::string> systemObjectMacros;
+    std::set<std::string> systemObjectMacrosOtherwise;
     // The object-like macros of this file and the headers it reaches whose body is a value (`#define UE_INV_SQRT_2
     // (0.7071f)`, a constant in the conversion): a declaration given one in parentheses is an object.
     std::set<std::string> valueMacros;
@@ -2196,6 +2445,11 @@
     // The `fallthrough;` walkSwitchBody inserted before a label (its offset) after the statement at an offset: a
     // macro's use there ends its case when its expansion ends with the case's break (see withdrawFallthrough).
     std::map<uint32_t, uint32_t> fallthroughAfterUse;
+    // The switches whose bodies have a label nested in another statement (noteNestedCaseLabels), their text's
+    // [begin, end), innermost first; and per function (its range's begin, UINT32_MAX outside one) how many switches
+    // rewriteNestedCaseLabels gave labels of the function, for their names.
+    std::vector<std::pair<uint32_t, uint32_t>> nestedLabelSwitches;
+    std::map<uint32_t, int> nestedLabelSwitchCount;
     std::vector<ClassDecl*> classStack; // the classes whose members convertDecls is in, outermost first
     // The identifiers of allocator arguments dropped from std container types (convertTokens), by
     // offset: a template parameter used only there goes from its header too (dropAllocatorParameters).
@@ -2209,6 +2463,7 @@
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
     std::vector<std::string> todos; // "line: text"
+    std::vector<std::string> errors; // "line: text": what the conversion has no kpp for, each an error of the conversion
     bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)
     std::string_view text;
     const std::vector<Token>& toks;

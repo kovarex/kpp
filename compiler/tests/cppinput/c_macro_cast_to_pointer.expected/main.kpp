@@ -1,0 +1,30 @@
+/* A macro constant whose expansion is a cast to a typedef's name, given to a pointer of another type: C types its use by
+   its expansion, `((EGLContext) (0))`, a void*, which C converts to any object pointer, and kpp, as C++, only with a
+   cast. SDL3's kmsdrm driver gives SDL_egl.h's EGL_NO_CONTEXT, `EGL_CAST(EGLContext,0)` as Khronos's headers have it,
+   to an SDL_GLContext, a pointer to a struct. The parse reads the macro's name as a name it does not know; the
+   converter types it by the cast in its expansion, to the library's typedef or to a system header's (glibc's timer_t, a
+   void*), and writes the cast where the value goes to another pointer (an initializer, an argument, an assignment, a
+   return value), none where it goes to its own type. */
+
+private typedef struct ContextState *Context;
+
+private int is_none(Context context) { return context ? 0 : 1; }
+private Context none(void) { return (Context)((EGLContext) (0)); }
+
+int main(void)
+{
+  int failures = 0;
+  Context context = (Context)((EGLContext) (0));
+  EGLContext same = ((EGLContext) (0));
+  failures += !is_none(context) + !is_none((Context)((EGLContext) (0))) + !is_none(none()) + (same ? 1 : 0);
+  context = (Context)((EGLContext) (0));
+  failures += !is_none(context);
+  when (config::platform == Platform::Linux) timer_t timer = ((timer_t) (0));
+  if constexpr (config::platform == Platform::Linux)
+  {
+    context = (Context)((timer_t) (0));
+    failures += !is_none(context) + (timer ? 1 : 0);
+  }
+  std::print(failures, "\n");
+  return failures;
+}

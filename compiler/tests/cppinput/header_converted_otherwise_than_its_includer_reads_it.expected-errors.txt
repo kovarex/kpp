@@ -1,0 +1,6 @@
+# The errors header_converted_otherwise_than_its_includer_reads_it's conversion fails with, one a line (a part of the
+# converter's output): step.h, which main.cpp configures otherwise than the converter's one preprocessing of it,
+# where the header's conversion, the same for every file, would differ from what C++ makes of it there (stepped's
+# code uses STEP), and main.cpp's line that uses STEP, which C++ has otherwise after the #include.
+main.cpp:5: error: an #include of "step.h", which C++ preprocesses otherwise here than the converter, which converts a header once: its #if lines read FAST, which is defined here and undefined there, and line 12 uses STEP, and it is otherwise there: its line 5, which defines it, is read here, and dropped where the converter preprocessed it
+main.cpp:9: error: a line of its code that uses STEP, which C++ has `2` here, after the #include of "step.h" at line 5, and the converter `1`, which converts step.h once, preprocessed alone

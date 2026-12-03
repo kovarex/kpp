@@ -1,0 +1,26 @@
+# The #if names libbacktrace's conversion takes as undefined, which nothing it reads defines; any other is an error
+# (kpp --convert). Each is undefined in the C build too, where the conversion takes it so (clang's -E -dD of each of
+# the library's source files of the Linux build with its flags, build.kpp's backtrace: NDEBUG, linux\ and the
+# library's directory): the other systems' and compilers' names; linux\config.h's #undef lines, the features Linux
+# has not; the library's switches for the programs that print its decompressors' tables; and internal.h's and
+# filenames.h's fallbacks of GCC_VERSION, ATTRIBUTE_UNUSED and ATTRIBUTE_MALLOC, which the C build takes where no
+# header before defines them (dwarf.c includes filenames.h before internal.h, whose own fallbacks of the first two are
+# then skipped, the same bodies). They are Linux's on x86-64: FreeBSD's conversion is still to run.
+__CYGWIN__
+__FDPIC__
+__MSDOS__
+__OS2__
+__cplusplus
+__hpux__
+__i386__
+HAVE_GETEXECNAME
+HAVE_KERN_PROC
+HAVE_KERN_PROC_ARGS
+HAVE_MACH_O_DYLD_H
+HAVE_SYS_LINK_H
+HAVE_WINDOWS_H
+BACKTRACE_GENERATE_FIXED_HUFFMAN_TABLE
+BACKTRACE_GENERATE_ZSTD_FSE_TABLES
+GCC_VERSION
+ATTRIBUTE_UNUSED
+ATTRIBUTE_MALLOC

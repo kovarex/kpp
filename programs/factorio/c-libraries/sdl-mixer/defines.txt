@@ -1,0 +1,4 @@
+# build.kpp's mixer.define: the decoders the game's build chooses (Ogg Vorbis through vorbisfile, Opus, WAV).
+DECODER_OGGVORBIS_VORBISFILE
+DECODER_OPUS
+DECODER_WAV

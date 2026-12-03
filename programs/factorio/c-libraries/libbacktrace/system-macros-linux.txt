@@ -1,0 +1,124 @@
+// libbacktrace's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py libbacktrace linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words,
+// calls and members' paths that the code names. kpp's converter reads it (SystemHeaders).
+#include <errno.h>
+#include <fcntl.h>
+#define FD_CLOEXEC 1
+#define O_CLOEXEC __O_CLOEXEC
+#define O_RDONLY 00
+#define S_IFLNK __S_IFLNK
+#define S_IFMT __S_IFMT
+#define __O_CLOEXEC 02000000
+#define __S_IFLNK 0120000
+#define __S_IFMT 0170000
+#include <link.h>
+#define EI_MAG0 0
+#define ELFCLASS32 1
+#define ELFCLASS64 2
+#define SHN_UNDEF 0
+#include <stddef.h>
+#define NULL ((void*)0)
+#include <stdint.h>
+#include <stdio.h>
+#define NULL ((void*)0)
+#include <stdlib.h>
+#define NULL ((void*)0)
+#include <string.h>
+#define NULL ((void*)0)
+#include <sys/mman.h>
+#define MAP_ANON MAP_ANONYMOUS
+#define MAP_ANONYMOUS 0x20
+#define MAP_FAILED ((void *) -1)
+#include <sys/stat.h>
+#define S_IFLNK __S_IFLNK
+#define S_IFMT __S_IFMT
+#define S_ISLNK(mode) __S_ISTYPE((mode), __S_IFLNK)
+#define __S_IFLNK 0120000
+#define __S_IFMT 0170000
+#define __S_ISTYPE(mode,mask) (((mode) & __S_IFMT) == (mask))
+#include <sys/types.h>
+#include <unistd.h>
+#define NULL ((void*)0)
+#include "unwind.h"
+declare typedef void _IO_lock_t;
+declare typedef long __off64_t;
+declare typedef long __off_t;
+declare typedef unsigned long size_t;
+declare struct _IO_FILE { int _flags; char *_IO_read_ptr; char *_IO_read_end; char *_IO_read_base; char *_IO_write_base; char *_IO_write_ptr; char *_IO_write_end; char *_IO_buf_base; char *_IO_buf_end; char *_IO_save_base; char *_IO_backup_base; char *_IO_save_end; struct _IO_marker *_markers; struct _IO_FILE *_chain; int _fileno; int _flags2; __off_t _old_offset; unsigned short _cur_column; signed char _vtable_offset; char _shortbuf[1]; _IO_lock_t *_lock; __off64_t _offset; struct _IO_codecvt *_codecvt; struct _IO_wide_data *_wide_data; struct _IO_FILE *_freeres_list; void *_freeres_buf; size_t __pad5; int _mode; char _unused2[20]; };
+declare typedef struct _IO_FILE FILE;
+declare typedef enum { _URC_NO_REASON = 0, _URC_FOREIGN_EXCEPTION_CAUGHT = 1, _URC_FATAL_PHASE2_ERROR = 2, _URC_FATAL_PHASE1_ERROR = 3, _URC_NORMAL_STOP = 4, _URC_END_OF_STACK = 5, _URC_HANDLER_FOUND = 6, _URC_INSTALL_CONTEXT = 7, _URC_CONTINUE_UNWIND = 8 } _Unwind_Reason_Code;
+declare typedef _Unwind_Reason_Code (*_Unwind_Trace_Fn)(struct _Unwind_Context *, void *);
+declare typedef int (*__compar_fn_t)(const void *, const void *);
+declare typedef int __pid_t;
+declare typedef short __int16_t;
+declare typedef __int16_t int16_t;
+declare typedef int __int32_t;
+declare typedef __int32_t int32_t;
+declare typedef long __int64_t;
+declare typedef __int64_t int64_t;
+declare typedef __off_t off_t;
+declare typedef long __ssize_t;
+declare typedef __ssize_t ssize_t;
+declare typedef unsigned long __uint64_t;
+declare typedef __uint64_t uint64_t;
+declare typedef uint64_t Elf64_Addr;
+declare typedef unsigned short __uint16_t;
+declare typedef __uint16_t uint16_t;
+declare typedef uint16_t Elf64_Half;
+declare typedef uint64_t Elf64_Off;
+declare typedef unsigned int __uint32_t;
+declare typedef __uint32_t uint32_t;
+declare typedef uint32_t Elf64_Word;
+declare typedef uint64_t Elf64_Xword;
+declare typedef struct { Elf64_Word p_type; Elf64_Word p_flags; Elf64_Off p_offset; Elf64_Addr p_vaddr; Elf64_Addr p_paddr; Elf64_Xword p_filesz; Elf64_Xword p_memsz; Elf64_Xword p_align; } Elf64_Phdr;
+declare struct dl_phdr_info { Elf64_Addr dlpi_addr; const char *dlpi_name; const Elf64_Phdr *dlpi_phdr; Elf64_Half dlpi_phnum; unsigned long long dlpi_adds; unsigned long long dlpi_subs; size_t dlpi_tls_modid; void *dlpi_tls_data; };
+declare typedef long __blkcnt_t;
+declare typedef long __blksize_t;
+declare typedef unsigned long __dev_t;
+declare typedef unsigned int __gid_t;
+declare typedef unsigned long __ino_t;
+declare typedef unsigned int __mode_t;
+declare typedef unsigned long __nlink_t;
+declare typedef long __syscall_slong_t;
+declare typedef unsigned int __uid_t;
+declare typedef long __time_t;
+declare struct timespec { __time_t tv_sec; __syscall_slong_t tv_nsec; };
+declare struct stat { __dev_t st_dev; __ino_t st_ino; __nlink_t st_nlink; __mode_t st_mode; __uid_t st_uid; __gid_t st_gid; int __pad0; __dev_t st_rdev; __off_t st_size; __blksize_t st_blksize; __blkcnt_t st_blocks; struct timespec st_atim; struct timespec st_mtim; struct timespec st_ctim; __syscall_slong_t __glibc_reserved[3]; };
+declare typedef unsigned int uint;
+declare typedef unsigned long uintptr_t;
+declare _Unwind_Reason_Code _Unwind_Backtrace(_Unwind_Trace_Fn, void *);
+declare _Unwind_Word _Unwind_GetIP(struct _Unwind_Context *);
+declare _Unwind_Word _Unwind_GetIPInfo(struct _Unwind_Context *, int *);
+declare void abort(void);
+declare void *bsearch(const void *__key, const void *__base, size_t __nmemb, size_t __size, __compar_fn_t __compar);
+declare int close(int __fd);
+declare int dl_iterate_phdr(int (*__callback)(struct dl_phdr_info *, size_t, void *), void *__data);
+declare void exit(int __status);
+declare int fcntl(int __fd, int __cmd, ...);
+declare int fprintf(FILE *__stream, const char *__format, ...);
+declare int fputc(int __c, FILE *__stream);
+declare int fstat(int __fd, struct stat *__buf);
+declare int getpagesize(void);
+declare __pid_t getpid(void);
+declare int lstat(const char *__file, struct stat *__buf);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare void *mmap(void *__addr, size_t __len, int __prot, int __flags, int __fd, __off_t __offset);
+declare int munmap(void *__addr, size_t __len);
+declare int open(const char *__file, int __oflag, ...);
+declare int printf(const char *__format, ...);
+declare ssize_t readlink(const char *__path, char *__buf, size_t __len);
+declare int snprintf(char *__s, size_t __maxlen, const char *__format, ...);
+declare int strcmp(const char *__s1, const char *__s2);
+declare char *strerror(int __errnum);
+declare unsigned long strlen(const char *__s);
+declare int strncmp(const char *__s1, const char *__s2, size_t __n);
+declare size_t strnlen(const char *__string, size_t __maxlen);
+declare char *strrchr(const char *__s, int __c);
+missing <dl.h>
+missing <mach-o/dyld.h>
+missing <sys/link.h>
+missing <sys/sysctl.h>
+missing <windows.h>

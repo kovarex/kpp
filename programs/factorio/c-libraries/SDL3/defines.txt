@@ -1,0 +1,10 @@
+# build.kpp's sdl.define.
+SDL_MAIN_HANDLED
+SDL_USE_BUILTIN_OPENGL_DEFINITIONS
+SDL_SENSOR_DISABLED
+linux freebsd: _THREAD_SAFE
+linux freebsd: USING_GENERATED_CONFIG_H
+# Not the C build's: the ELF notes of the libraries SDL loads (SDL_dlopennote.h's `.note.dlopen` sections, the
+# JSON that distributions' packaging tools read from a binary) are left out, SDL's own switch for them. Nothing the
+# game does reads them.
+linux freebsd: SDL_DISABLE_DLOPEN_NOTES

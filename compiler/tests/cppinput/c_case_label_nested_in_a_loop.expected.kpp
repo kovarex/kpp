@@ -1,0 +1,105 @@
+/* Case labels nested in a loop of their switch's body (Duff's device): SDL3's DUFFS_LOOP4 (SDL_blit.h), which its
+   blitters use, written out at its uses, and SDL_memset4's in its code. A kpp case label is a statement of its switch's
+   body: each nested one becomes a label of the function, and the switch gets a case that jumps to it. The converter
+   wrote them as they are: "a case label is a statement of its switch's body: nested in another statement it means
+   nothing". A break in the loop leaves the loop, in an expansion too. */
+// macro written out at its uses: FALLTHROUGH
+
+/* (an #include after the macros, as SDL_blit.h's are a header's, keeps their uses expansions of the conversion: a use
+   is written out before the conversion reads the file only where no #include since its macro's #define may define it
+   again) */
+
+private int copyTwice(const int *src, int *dst, int width)
+{
+    int copied = 0;
+    { int n = (width + 3) / 4; switch (width & 3) { case 0: do { {
+        *dst++ = *src++;
+        ++copied;
+    }; __attribute__((__fallthrough__)); switch1Case3: {
+        *dst++ = *src++;
+        ++copied;
+    }; __attribute__((__fallthrough__)); switch1Case2: {
+        *dst++ = *src++;
+        ++copied;
+    }; __attribute__((__fallthrough__)); switch1Case1: {
+        *dst++ = *src++;
+        ++copied;
+    }; } while (--n > 0); case 3: goto switch1Case3; case 2: goto switch1Case2; case 1: goto switch1Case1; } };
+    { int n = (width + 3) / 4; switch (width & 3) { case 0: do { ++copied; __attribute__((__fallthrough__)); switch2Case3: ++copied; __attribute__((__fallthrough__)); switch2Case2: ++copied; __attribute__((__fallthrough__)); switch2Case1: ++copied; } while (--n > 0); case 3: goto switch2Case3; case 2: goto switch2Case2; case 1: goto switch2Case1; } };
+    return copied;
+}
+
+private void fillOfc_case_label_nested_in_a_loop(unsigned *p, unsigned value, int words)
+{
+    int n = (words + 3) / 4;
+    if (words == 0)
+        return;
+    switch (words % 4) {
+    case 0:
+        do {
+            *p++ = value;
+        switch1Case3:
+            *p++ = value;
+        switch1Case2:
+            *p++ = value;
+        switch1Case1:
+            *p++ = value;
+        } while (--n);
+    case 3:
+        goto switch1Case3;
+    case 2:
+        goto switch1Case2;
+    case 1:
+        goto switch1Case1;
+    }
+}
+
+private int untilNegative(const int *values, int count)
+{
+    int seen = 0;
+    int n = (count + 1) / 2;
+    switch (count % 2) {
+    case 0:
+        do {
+            if (*values < 0)
+                break;
+            ++values;
+            ++seen;
+        switch1Case1:
+            if (*values < 0)
+                break;
+            ++values;
+            ++seen;
+        } while (--n > 0);
+        seen += 100;
+    case 1:
+        goto switch1Case1;
+    }
+    return seen;
+}
+
+private int untilNegativeByMacro(const int *values, int count)
+{
+    int seen = 0;
+    { int n = (count + 1) / 2; switch (count % 2) { case 0: do { if (*values < 0) break; ++values; ++seen; switch1Case1: if (*values < 0) break; ++values; ++seen; } while (--n > 0); seen += 100; case 1: goto switch1Case1; } };
+    return seen;
+}
+
+int main(void)
+{
+    int src[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9}, dst[9] = {0};
+    unsigned words[7] = {0};
+    int values[5] = {1, 2, -1, 4, 5};
+    if (copyTwice(src, dst, 7) != 14 || dst[6] != 7 || dst[7] != 0)
+        return 1;
+    if (copyTwice(src, dst, 0) != 8) /* Duff's device runs a width of 0 four times, as C's does */
+        return 2;
+    fillOfc_case_label_nested_in_a_loop(words, 7u, 6);
+    if (words[0] != 7 || words[5] != 7 || words[6] != 0)
+        return 3;
+    if (untilNegative(values, 5) != 102 || untilNegative(values, 1) != 101)
+        return 4;
+    if (untilNegativeByMacro(values, 5) != 102 || untilNegativeByMacro(values, 1) != 101)
+        return 5;
+    return 0;
+}

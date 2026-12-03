@@ -1,0 +1,8 @@
+// c_system_header_after_one_defining_its_dependency's system headers on windows, cut to what the case asks: stdio.h
+// defines FOPEN_MAX, and stdlib.h's macros depend on it here, as glibc's netinet/in.h's on INADDR_LOOPBACK, which it
+// defines `#ifndef INADDR_LOOPBACK`.
+#include <stdio.h>
+#define FOPEN_MAX 20
+#include <stdlib.h>
+depends FOPEN_MAX
+#define FOPEN_MAX 20

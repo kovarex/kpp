@@ -1,0 +1,25 @@
+extern "C" int step3(int x)
+{
+    return x * 3;
+}
+
+// macro written out at its uses: core_step
+// macro written out at its uses: core_twice
+
+private const Symbols *ctx;
+
+private int realOpen(int x) { return x + 1; }
+private int realClose(int x) { return x - 1; }
+
+int main(void)
+{
+    Symbols symbols = {realOpen, realClose};
+    ctx = &symbols;
+    if (ctx->device_open(1) != 2 || ctx->device_close(5) != 4)
+        return 1;
+    if (openStepped(&symbols, 2) != 7)
+        return 2;
+    if (core_twice(4) != 8)
+        return 3;
+    return 0;
+}

@@ -470,7 +470,22 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
     case NodeKind::GotoStmt: return raw(static_cast<const GotoStmt*>(s));
     case NodeKind::LabelStmt: return raw(static_cast<const LabelStmt*>(s));
     case NodeKind::EmptyStmt: return raw(static_cast<const EmptyStmt*>(s));
-    case NodeKind::AsmStmt: return raw(static_cast<const AsmStmt*>(s));
+    case NodeKind::AsmStmt:
+    {
+      // (the instance's own operands, which its walk types, and strings, as every literal of a body)
+      auto* c = raw(static_cast<const AsmStmt*>(s));
+      auto literal = [&](LiteralExpr*& l) { l = static_cast<LiteralExpr*>(expr(l)); };
+      literal(c->templ);
+      auto operand = [&](AsmStmt::Operand& o)
+      {
+        literal(o.constraint);
+        o.expr = expr(o.expr);
+      };
+      c->outputs = span(c->outputs, operand);
+      c->inputs = span(c->inputs, operand);
+      c->clobbers = span(c->clobbers, literal);
+      return c;
+    }
     case NodeKind::ErrorStmt: return raw(static_cast<const ErrorStmt*>(s));
     case NodeKind::MacroStmt: return raw(static_cast<const MacroStmt*>(s));
     default: return const_cast<Stmt*>(s);
@@ -941,6 +956,11 @@ void InstanceCopier::fixReferences(Node* root)
           push(v);
         break;
       case NodeKind::ReturnStmt: push(static_cast<ReturnStmt*>(n)->value); break;
+      case NodeKind::AsmStmt:
+        for (Span<AsmStmt::Operand> operands : {static_cast<AsmStmt*>(n)->outputs, static_cast<AsmStmt*>(n)->inputs})
+          for (const AsmStmt::Operand& o : operands)
+            push(o.expr);
+        break;
       case NodeKind::TryStmt:
         push(static_cast<TryStmt*>(n)->body);
         for (const TryStmt::Handler& h : static_cast<TryStmt*>(n)->handlers)

@@ -1,0 +1,2 @@
+# The library's interface: its headers are converted into its scope, and C code calls their functions.
+stream.h

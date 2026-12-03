@@ -1,0 +1,6 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): Windows' highest_bit calls
+# _BitScanReverse, which intrin0.h declares, and Linux's __builtin_clz. The conversion dropped `#include <intrin0.h>`,
+# a header it did not know, so Windows' build said "'_BitScanReverse' is not declared" (opus's ec_bsr); it imports
+# intrin.h for it, every platform's, as the include of intrin.h is. That import is x86's alone, a header kpp refuses for
+# another processor: the merge writes it in c-imports-x86.kpp, which requires x86-64 (it was in c-imports.kpp, which
+# a Linux arm64 build of the library imports too).

@@ -1,0 +1,18 @@
+# libbacktrace's sources, which build.kpp's backtrace compiles on Linux and FreeBSD, and the headers they include.
+atomic.c
+backtrace.c
+dwarf.c
+elf.c
+fileline.c
+mmapio.c
+mmap.c
+posix.c
+print.c
+simple.c
+sort.c
+state.c
+backtrace.h
+backtrace-supported.h
+filenames.h
+internal.h
+linux\config.h

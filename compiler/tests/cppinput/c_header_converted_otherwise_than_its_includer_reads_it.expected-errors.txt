@@ -1,0 +1,11 @@
+# The errors c_header_converted_otherwise_than_its_includer_reads_it's conversion fails with, one a line (a part of
+# the converter's output): each header main.c configures otherwise than the converter's one preprocessing of it, where
+# the header's conversion, the same for every file, would differ from what C makes of it there (scale.h's code uses
+# SCALE, shape.h's struct has a member C leaves out here, user.h's #if reads LEVEL, which its #include of level.h,
+# skipped here, sets where the converter preprocessed it), and each line of main.c's code that uses a macro C has
+# otherwise after an #include, itself or through a macro of main.c's.
+main.c:8: error: an #include of "scale.h", which C preprocesses otherwise here than the converter, which converts a header once: its #if lines read SCALE, which is `3` here and undefined there, and line 9 uses SCALE
+main.c:10: error: an #include of "shape.h", which C preprocesses otherwise here than the converter, which converts a header once: its #if lines read NO_HEIGHT, which is defined here and undefined there, and line 6 is dropped here, and read where the converter preprocessed it
+main.c:13: error: an #include of "user.h", which C preprocesses otherwise here than the converter, which converts a header once: it leaves LEVEL `1` where the converter preprocessed it, and LEVEL is `0` here, and line 8 is read here, and dropped where the converter preprocessed it
+main.c:20: error: a line of its code that uses STEP, which C has `2` here, after the #include of "step.h" at line 6, and the converter `1`, which converts step.h once, preprocessed alone
+main.c:22: error: a line of its code that uses STEP_NAME (its macro STEP_TEXT does), which C has `"fast"` here, after the #include of "step.h" at line 6, and the converter `"slow"`, which converts step.h once, preprocessed alone

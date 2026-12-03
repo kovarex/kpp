@@ -1,0 +1,2 @@
+# The header's macros of the names of the game's Log.hpp's, which the conversion writes by name.
+util/logging.h: LOG LOG_INFO LOG_ERROR

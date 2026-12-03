@@ -1,0 +1,7 @@
+# The errors c_fallbacks_are_decisions.c's conversion fails with, one a line (a part of the converter's output):
+# each fallback the C build takes only where no header defines the name first, which this case's library does
+# not list in an undefined.txt.
+error: an #if tests BUFFER_SIZE, which only a fallback defines
+error: an #if tests VERBOSITY, which only a fallback defines
+error: an #if tests isascii, which only a fallback defines
+error: an #if tests STEP, which only a fallback defines

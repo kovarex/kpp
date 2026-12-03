@@ -1,0 +1,3 @@
+# What is converted: stb_image_resize.h with its implementation, which kpp-native's header_only.c compiled
+# (defines.txt; in Factorio's C++, BitmapUtil.cpp).
+stb_image_resize.h

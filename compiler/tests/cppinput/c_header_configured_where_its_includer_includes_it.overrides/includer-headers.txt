@@ -1,0 +1,2 @@
+# setup_once.h tests the macros of setup.h, its one includer, which defines them and then includes it.
+setup_once.h setup.h

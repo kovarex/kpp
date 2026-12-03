@@ -6,8 +6,8 @@
      tostring use;
    - trio_sprintf, trio_vsnprintf, trio_snprintfcat, trio_asprintf, trio_vasprintf and trio_cprintf
      (into a callback), with truncation and the counts returned;
-   - trio_sscanf of integers, doubles, strings, scansets, %n and failures, and of every printed
-     double read back to its bits;
+   - trio_sscanf of integers, doubles, strings, scansets, %n and failures, of numbers ended by a byte
+     past ASCII, and of every printed double read back to its bits; a format with bytes past ASCII;
    - every file the list file names (one path per line): its numbers read with trio_sscanf and
      printed again as Lua prints them, hashed per file.
 
@@ -356,6 +356,31 @@ static void scanning(void)
   printf("scan empty %d\n", n);
   n = trio_sscanf("7 skip 8", "%d %*s %d", &a, &b);
   printf("scan skip %d: %d %d\n", n, a, b);
+
+  /* A number followed by a byte past ASCII, each of 0x80 to 0xff: it ends there (isascii, under which
+     trio reads its table of 128 digits; a conversion that took trio's own isascii, `((x) & 0x7F)`, read
+     past it). One line per 16 bytes: the count and the value of %d and of %x. */
+  for (int line = 0x80; line <= 0xff; line += 16)
+  {
+    printf("scan past ascii %02x:", line);
+    for (int byte = line; byte < line + 16; ++byte)
+    {
+      char text[8] = {'4', '2', (char)byte, '7', ' ', '9', 0};
+      a = -1;
+      u = 0;
+      n = trio_sscanf(text, "%d", &a);
+      int m = trio_sscanf(text, "%x", &u);
+      printf(" %d:%d,%d:%x", n, a, m, u);
+    }
+    printf("\n");
+  }
+  /* And bytes past ASCII in a format: copied as they are (UTF-8 here), around and between conversions. */
+  char out[64];
+  n = trio_snprintf(out, sizeof out, "\xC3\xA9%d\xE2\x82\xAC%s\xFF|%c", 5, "\xC5\xA1", 'x');
+  printf("format past ascii %d:", n);
+  for (int i = 0; i < n && i < (int)sizeof out - 1; ++i)
+    printf(" %02x", (unsigned char)out[i]);
+  printf("\n");
 }
 
 static unsigned char* readFile(const char* path, size_t* length)

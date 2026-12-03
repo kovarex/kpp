@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): C's long is 32 bits on Windows
+# and 64 on Linux, and the cast of a long's value is written on both, so the texts are one.

@@ -1,0 +1,172 @@
+// sdl-mixer's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py sdl-mixer linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test, its #define lines use and its code calls. kpp's converter reads it
+// (SystemHeaders).
+#include <alloca.h>
+#define __GLIBC__ 2
+#define alloca(size) __builtin_alloca (size)
+#include <emmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <endian.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <immintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <inttypes.h>
+#define INT64_C(c) c ## L
+#define PRIX32 "X"
+#define PRIX64 __PRI64_PREFIX "X"
+#define PRId32 "d"
+#define PRId64 __PRI64_PREFIX "d"
+#define PRIu32 "u"
+#define PRIu64 __PRI64_PREFIX "u"
+#define PRIx32 "x"
+#define PRIx64 __PRI64_PREFIX "x"
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT64_C(c) c ## UL
+#define _STDINT_H 1
+#define __GLIBC__ 2
+#define __PRI64_PREFIX "l"
+#include <lasxintrin.h>
+#include <lsxintrin.h>
+#include <malloc.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <mmintrin.h>
+#include <nmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <pmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <signal.h>
+#define SIGTRAP 5
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <smmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <stdarg.h>
+#include <stdbool.h>
+#define __bool_true_false_are_defined 1
+#define bool _Bool
+#define false 0
+#define true 1
+#include <stddef.h>
+#define NULL ((void*)0)
+#include <stdint.h>
+#define INT64_C(c) c ## L
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT64_C(c) c ## UL
+#define _STDINT_H 1
+#define __GLIBC__ 2
+#include <stdio.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <stdlib.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+#include <string.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <sys/types.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <wchar.h>
+#define NULL ((void*)0)
+#define __GLIBC__ 2
+#include <xmmintrin.h>
+#define BYTE_ORDER __BYTE_ORDER
+#define NULL ((void*)0)
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#define alloca(size) __builtin_alloca (size)
+declare void *calloc(size_t __nmemb, size_t __size);
+declare void free(void *__ptr);
+declare int fseek(FILE *__stream, long __off, int __whence);
+declare int fseeko64(FILE *__stream, __off64_t __off, int __whence);
+declare void *malloc(size_t __size);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memmove(void *__dest, const void *__src, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare int raise(int __sig);
+declare void *realloc(void *__ptr, size_t __size);
+declare int snprintf(char *__s, size_t __maxlen, const char *__format, ...);
+declare int sscanf(const char *__s, const char *__format, ...);
+declare int strcasecmp(const char *__s1, const char *__s2);
+declare char *strchr(const char *__s, int __c);
+declare int strcmp(const char *__s1, const char *__s2);
+declare char *strdup(const char *__s);
+declare size_t strlcat(char *__dest, const char *__src, size_t __n);
+declare size_t strlcpy(char *__dest, const char *__src, size_t __n);
+declare unsigned long strlen(const char *__s);
+declare int strncasecmp(const char *__s1, const char *__s2, size_t __n);
+declare int strncmp(const char *__s1, const char *__s2, size_t __n);
+declare char *strpbrk(const char *__s, const char *__accept);
+declare char *strrchr(const char *__s, int __c);
+declare char *strstr(const char *__haystack, const char *__needle);
+declare char *strtok_r(char *__s, const char *__delim, char **__save_ptr);
+declare int vsnprintf(char *__s, size_t __maxlen, const char *__format, __gnuc_va_list __arg);
+declare int vsscanf(const char *__s, const char *__format, __gnuc_va_list __arg);
+declare int wcscmp(const wchar_t *__s1, const wchar_t *__s2);
+declare wchar_t *wcsdup(const wchar_t *__s);
+declare size_t wcslcat(wchar_t *__dest, const wchar_t *__src, size_t __n);
+declare size_t wcslcpy(wchar_t *__dest, const wchar_t *__src, size_t __n);
+declare unsigned long wcslen(const wchar_t *__s);
+declare int wcsncmp(const wchar_t *__s1, const wchar_t *__s2, size_t __n);
+declare wchar_t *wcsstr(const wchar_t *__haystack, const wchar_t *__needle);
+missing <AvailabilityMacros.h>
+missing <TargetConditionals.h>
+missing <_G_config.h>
+missing <_mingw.h>
+missing <arm64_neon.h>
+missing <mbarrier.h>
+missing <process.h>
+missing <sal.h>
+missing <sys/byteorder.h>
+missing <sys/endian.h>
+missing <tremor/ivorbisfile.h>
+missing <winapifamily.h>
+// <altivec.h> does not compile alone here: "AltiVec support not enabled"
+failing <altivec.h>
+// <arm64intr.h> does not compile alone here: 'arm64intr.h' file not found
+failing <arm64intr.h>
+// <arm_neon.h> does not compile alone here: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+failing <arm_neon.h>
+// <armintr.h> does not compile alone here: 'armintr.h' file not found
+failing <armintr.h>
+// <intrin.h> does not compile alone here: 'intrin.h' file not found
+failing <intrin.h>

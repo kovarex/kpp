@@ -1,0 +1,143 @@
+// spec: SSE's compares of the lowest lane, _mm_cmpeq_ss to _mm_cmpunord_ss and their _sd forms, the others from the first operand, and the packed compares that negate one or ask for order (_mm_cmpnlt_ps, _mm_cmpnle_ps, _mm_cmpngt_ps, _mm_cmpnge_ps, _mm_cmpord_ps, _mm_cmpunord_ps, and _pd): all ones where true, a NaN false to an ordered compare and true to a negated or unordered one; an integer or the other precision converted into the lowest lane (_mm_cvtsi32_ss, _mm_cvt_si2ss, _mm_cvtsi64_ss, _mm_cvtsi32_sd, _mm_cvtsi64_sd, _mm_cvtss_sd, _mm_cvtsd_ss), rounded to nearest even; the moves (_mm_move_ss, _mm_move_sd, _mm_movehl_ps, _mm_movelh_ps); the streaming stores (_mm_stream_ps, _pd, _si128, _si32, _si64), the fences and _mm_pause; and _mm_set_epi64x, its higher lane first; each prints what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: its audio converters' _mm_cmpge_ss and _mm_cvt_si2ss, its resampler's _mm_movehl_ps and _mm_movelh_ps and its blitter's _mm_stream_ps were clang's header bodies, which kpp's code generator does not build ("a call that did not resolve yet", "indexing a non-pointer")
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" int printf(const char* format, ...);
+unsigned int bits(__m128 v, int lane)
+{
+  unsigned int w[4];
+  _mm_storeu_si128((__m128i*)w, _mm_castps_si128(v));
+  return w[lane];
+}
+unsigned long long bitsD(__m128d v, int lane)
+{
+  unsigned long long w[2];
+  _mm_storeu_si128((__m128i*)w, _mm_castpd_si128(v));
+  return w[lane];
+}
+// the lowest lane of a compare of 1 with 2, of 2 with 1, of 1 with 1 and of a NaN with 1, and the other lanes of the first
+void scalar(const char* what, __m128 lt, __m128 gt, __m128 eq, __m128 nan)
+{
+  float f[4];
+  _mm_storeu_ps(f, lt);
+  printf("%s %x %x %x %x, %g %g %g\n", what, bits(lt, 0), bits(gt, 0), bits(eq, 0), bits(nan, 0), f[1], f[2], f[3]);
+}
+void scalarD(const char* what, __m128d lt, __m128d gt, __m128d eq, __m128d nan)
+{
+  double d[2];
+  _mm_storeu_pd(d, lt);
+  printf("%s %llx %llx %llx %llx, %g\n", what, bitsD(lt, 0), bitsD(gt, 0), bitsD(eq, 0), bitsD(nan, 0), d[1]);
+}
+void packed(const char* what, __m128 v)
+{
+  printf("%s %x %x %x %x\n", what, bits(v, 0), bits(v, 1), bits(v, 2), bits(v, 3));
+}
+void packedD(const char* what, __m128d v, __m128d w)
+{
+  printf("%s %llx %llx %llx %llx\n", what, bitsD(v, 0), bitsD(v, 1), bitsD(w, 0), bitsD(w, 1));
+}
+void show(const char* what, __m128 v)
+{
+  float f[4];
+  _mm_storeu_ps(f, v);
+  printf("%s %.17g %g %g %g\n", what, f[0], f[1], f[2], f[3]);
+}
+void showD(const char* what, __m128d v)
+{
+  double d[2];
+  _mm_storeu_pd(d, v);
+  printf("%s %.17g %g\n", what, d[0], d[1]);
+}
+
+int main()
+{
+  __m128 one = _mm_setr_ps(1, 5, 6, 7);
+  __m128 two = _mm_setr_ps(2, 8, 9, 10);
+  __m128 nan = _mm_castsi128_ps(_mm_setr_epi32(0x7fc00000, 0, 0, 0));
+  scalar("cmpeq_ss", _mm_cmpeq_ss(one, two), _mm_cmpeq_ss(two, one), _mm_cmpeq_ss(one, one), _mm_cmpeq_ss(nan, one));
+  scalar("cmplt_ss", _mm_cmplt_ss(one, two), _mm_cmplt_ss(two, one), _mm_cmplt_ss(one, one), _mm_cmplt_ss(nan, one));
+  scalar("cmple_ss", _mm_cmple_ss(one, two), _mm_cmple_ss(two, one), _mm_cmple_ss(one, one), _mm_cmple_ss(nan, one));
+  scalar("cmpgt_ss", _mm_cmpgt_ss(one, two), _mm_cmpgt_ss(two, one), _mm_cmpgt_ss(one, one), _mm_cmpgt_ss(nan, one));
+  scalar("cmpge_ss", _mm_cmpge_ss(one, two), _mm_cmpge_ss(two, one), _mm_cmpge_ss(one, one), _mm_cmpge_ss(nan, one));
+  scalar("cmpneq_ss", _mm_cmpneq_ss(one, two), _mm_cmpneq_ss(two, one), _mm_cmpneq_ss(one, one), _mm_cmpneq_ss(nan, one));
+  scalar("cmpnlt_ss", _mm_cmpnlt_ss(one, two), _mm_cmpnlt_ss(two, one), _mm_cmpnlt_ss(one, one), _mm_cmpnlt_ss(nan, one));
+  scalar("cmpnle_ss", _mm_cmpnle_ss(one, two), _mm_cmpnle_ss(two, one), _mm_cmpnle_ss(one, one), _mm_cmpnle_ss(nan, one));
+  scalar("cmpngt_ss", _mm_cmpngt_ss(one, two), _mm_cmpngt_ss(two, one), _mm_cmpngt_ss(one, one), _mm_cmpngt_ss(nan, one));
+  scalar("cmpnge_ss", _mm_cmpnge_ss(one, two), _mm_cmpnge_ss(two, one), _mm_cmpnge_ss(one, one), _mm_cmpnge_ss(nan, one));
+  scalar("cmpord_ss", _mm_cmpord_ss(one, two), _mm_cmpord_ss(two, one), _mm_cmpord_ss(one, one), _mm_cmpord_ss(nan, one));
+  scalar("cmpunord_ss", _mm_cmpunord_ss(one, two), _mm_cmpunord_ss(two, one), _mm_cmpunord_ss(one, one),
+         _mm_cmpunord_ss(nan, one));
+  __m128d oneD = _mm_setr_pd(1, 5);
+  __m128d twoD = _mm_setr_pd(2, 8);
+  __m128d nanD = _mm_castsi128_pd(_mm_set_epi64x(0, 0x7ff8000000000000LL));
+  scalarD("cmpeq_sd", _mm_cmpeq_sd(oneD, twoD), _mm_cmpeq_sd(twoD, oneD), _mm_cmpeq_sd(oneD, oneD), _mm_cmpeq_sd(nanD, oneD));
+  scalarD("cmplt_sd", _mm_cmplt_sd(oneD, twoD), _mm_cmplt_sd(twoD, oneD), _mm_cmplt_sd(oneD, oneD), _mm_cmplt_sd(nanD, oneD));
+  scalarD("cmple_sd", _mm_cmple_sd(oneD, twoD), _mm_cmple_sd(twoD, oneD), _mm_cmple_sd(oneD, oneD), _mm_cmple_sd(nanD, oneD));
+  scalarD("cmpgt_sd", _mm_cmpgt_sd(oneD, twoD), _mm_cmpgt_sd(twoD, oneD), _mm_cmpgt_sd(oneD, oneD), _mm_cmpgt_sd(nanD, oneD));
+  scalarD("cmpge_sd", _mm_cmpge_sd(oneD, twoD), _mm_cmpge_sd(twoD, oneD), _mm_cmpge_sd(oneD, oneD), _mm_cmpge_sd(nanD, oneD));
+  scalarD("cmpneq_sd", _mm_cmpneq_sd(oneD, twoD), _mm_cmpneq_sd(twoD, oneD), _mm_cmpneq_sd(oneD, oneD),
+          _mm_cmpneq_sd(nanD, oneD));
+  scalarD("cmpnlt_sd", _mm_cmpnlt_sd(oneD, twoD), _mm_cmpnlt_sd(twoD, oneD), _mm_cmpnlt_sd(oneD, oneD),
+          _mm_cmpnlt_sd(nanD, oneD));
+  scalarD("cmpnle_sd", _mm_cmpnle_sd(oneD, twoD), _mm_cmpnle_sd(twoD, oneD), _mm_cmpnle_sd(oneD, oneD),
+          _mm_cmpnle_sd(nanD, oneD));
+  scalarD("cmpngt_sd", _mm_cmpngt_sd(oneD, twoD), _mm_cmpngt_sd(twoD, oneD), _mm_cmpngt_sd(oneD, oneD),
+          _mm_cmpngt_sd(nanD, oneD));
+  scalarD("cmpnge_sd", _mm_cmpnge_sd(oneD, twoD), _mm_cmpnge_sd(twoD, oneD), _mm_cmpnge_sd(oneD, oneD),
+          _mm_cmpnge_sd(nanD, oneD));
+  scalarD("cmpord_sd", _mm_cmpord_sd(oneD, twoD), _mm_cmpord_sd(twoD, oneD), _mm_cmpord_sd(oneD, oneD),
+          _mm_cmpord_sd(nanD, oneD));
+  scalarD("cmpunord_sd", _mm_cmpunord_sd(oneD, twoD), _mm_cmpunord_sd(twoD, oneD), _mm_cmpunord_sd(oneD, oneD),
+          _mm_cmpunord_sd(nanD, oneD));
+  // lane by lane: 1 with 2, 2 with 1, 1 with 1, a NaN with 1
+  __m128 a = _mm_castsi128_ps(_mm_setr_epi32(0x3f800000, 0x40000000, 0x3f800000, 0x7fc00000));
+  __m128 b = _mm_setr_ps(2, 1, 1, 1);
+  packed("cmpnlt_ps", _mm_cmpnlt_ps(a, b));
+  packed("cmpnle_ps", _mm_cmpnle_ps(a, b));
+  packed("cmpngt_ps", _mm_cmpngt_ps(a, b));
+  packed("cmpnge_ps", _mm_cmpnge_ps(a, b));
+  packed("cmpord_ps", _mm_cmpord_ps(a, b));
+  packed("cmpunord_ps", _mm_cmpunord_ps(a, b));
+  __m128d c = _mm_setr_pd(1, 2);
+  __m128d d = _mm_setr_pd(2, 1);
+  __m128d e = _mm_castsi128_pd(_mm_set_epi64x(0x7ff8000000000000LL, 0x3ff0000000000000LL));
+  __m128d f = _mm_setr_pd(1, 1);
+  packedD("cmpnlt_pd", _mm_cmpnlt_pd(c, d), _mm_cmpnlt_pd(e, f));
+  packedD("cmpnle_pd", _mm_cmpnle_pd(c, d), _mm_cmpnle_pd(e, f));
+  packedD("cmpngt_pd", _mm_cmpngt_pd(c, d), _mm_cmpngt_pd(e, f));
+  packedD("cmpnge_pd", _mm_cmpnge_pd(c, d), _mm_cmpnge_pd(e, f));
+  packedD("cmpord_pd", _mm_cmpord_pd(c, d), _mm_cmpord_pd(e, f));
+  packedD("cmpunord_pd", _mm_cmpunord_pd(c, d), _mm_cmpunord_pd(e, f));
+  __m128 lanes = _mm_setr_ps(9, 8, 7, 6);
+  show("cvtsi32_ss", _mm_cvtsi32_ss(lanes, -3));
+  show("cvt_si2ss", _mm_cvt_si2ss(lanes, 16777217));
+  show("cvtsi64_ss", _mm_cvtsi64_ss(lanes, 1099511693313LL));
+  showD("cvtsi32_sd", _mm_cvtsi32_sd(_mm_setr_pd(9, 8), -2147483647 - 1));
+  showD("cvtsi64_sd", _mm_cvtsi64_sd(_mm_setr_pd(9, 8), 9007199254740993LL));
+  showD("cvtss_sd", _mm_cvtss_sd(_mm_setr_pd(9, 8), _mm_setr_ps(0.1f, 2, 3, 4)));
+  show("cvtsd_ss", _mm_cvtsd_ss(lanes, _mm_setr_pd(0.1, 2)));
+  show("cvtsd_ss 1e300", _mm_cvtsd_ss(lanes, _mm_setr_pd(1e300, 2)));
+  __m128 low = _mm_setr_ps(1, 2, 3, 4);
+  __m128 high = _mm_setr_ps(5, 6, 7, 8);
+  show("move_ss", _mm_move_ss(low, high));
+  showD("move_sd", _mm_move_sd(_mm_setr_pd(1, 2), _mm_setr_pd(3, 4)));
+  show("movehl_ps", _mm_movehl_ps(low, high));
+  show("movelh_ps", _mm_movelh_ps(low, high));
+  alignas(16) float floats[4];
+  alignas(16) double doubles[2];
+  alignas(16) int ints[4];
+  int int32 = 0;
+  long long int64 = 0;
+  _mm_stream_ps(floats, high);
+  _mm_stream_pd(doubles, _mm_setr_pd(3, 4));
+  _mm_stream_si128((__m128i*)ints, _mm_setr_epi32(10, 11, 12, 13));
+  _mm_stream_si32(&int32, 14);
+  _mm_stream_si64(&int64, 15);
+  _mm_sfence();
+  _mm_lfence();
+  _mm_mfence();
+  _mm_pause();
+  printf("stream %g %g %g %g %g %g %d %d %d %d %d %lld\n", floats[0], floats[1], floats[2], floats[3], doubles[0], doubles[1],
+         ints[0], ints[1], ints[2], ints[3], int32, int64);
+  return 0;
+}

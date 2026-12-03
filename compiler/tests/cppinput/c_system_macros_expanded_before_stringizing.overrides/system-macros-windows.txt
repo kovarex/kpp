@@ -1,0 +1,8 @@
+// c_system_macros_expanded_before_stringizing's system headers on windows, the UCRT's as Visual Studio's clang-cl
+// finds them, cut to what main.c asks.
+#include <errno.h>
+#define EINVAL 22
+#include <stddef.h>
+#define NULL ((void *)0)
+#include <string.h>
+#define NULL ((void *)0)

@@ -1,0 +1,2 @@
+# The scoped libraries libpng uses (design.md 16): zlib, its names written zlib::inflate.
+zlib

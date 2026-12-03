@@ -1,0 +1,32 @@
+/* A macro's argument that its body passes on to another macro, which stringizes or pastes it: C puts the argument in
+   with its macros expanded (C11 6.10.3.1), so `STR(VERSION)` through `#define STR(x) STR2(x)` is "3", and SDL_mixer's
+   loader pastes `LoadModule_##MIX_LOADER_MODULE` through such a macro into LoadModule_opus. The conversion put in
+   the argument as it is spelled: "VERSION", a silent wrong string, and LoadModule_MIX_LOADER_MODULE. An argument
+   that the macro naming it stringizes or pastes itself is its spelling, as in C, and a macro's own name inside its
+   expansion is not expanded again. */
+private const auto VERSION = 3;
+// macro naming itself: #define SELF SELF
+
+private int load_widget(void) { return 7; }
+private int load_MODULE(void) { return 1; }
+
+private int same(const char* a, const char* b)
+{
+  while (*a != 0 && *a == *b)
+  {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+int main(void)
+{
+  if (!same("3", "3") || !same("widget", "widget") || !same("widget", "widget"))
+    return 1;
+  if (!same("VERSION", "VERSION") || !same("1-3", "1-3") || !same("SELF", "SELF"))
+    return 2;
+  if (load_widget() != 7 || load_MODULE() != 1)
+    return 3;
+  return 0;
+}

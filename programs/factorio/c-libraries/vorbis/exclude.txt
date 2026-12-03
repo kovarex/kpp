@@ -1,0 +1,3 @@
+# The files of libraries\vorbis its conversion leaves out, as the game's build.kpp does (vorbis.exclude): a
+# program of its own, with a main.
+src\barkmel.c

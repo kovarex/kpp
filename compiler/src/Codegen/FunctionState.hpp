@@ -147,6 +147,13 @@
 
     std::string fn;      // current function text (after the allocas)
     std::string allocas; // entry-block allocas of the current function
+    // GCC's target attribute of the definition being emitted (FunctionDecl::target): the instruction sets its AVX
+    // operations may use (requireX86) and whether it passes a 256-bit vector as AVX does (avxCall), UINT32_MAX for none, a
+    // lambda's operator's too (as in clang, a lambda has not its function's).
+    uint32_t currentTarget = UINT32_MAX;
+    // The function the next emitCall calls, whether it has AVX by its target attribute: 1, 0, or -1 when kpp cannot tell
+    // (through a pointer, a virtual function), set by callFunction and a closure's call (avxCall).
+    int calleeAvx = -1;
     // --debug-info: the declaration (a function or a lambda) whose definition is being emitted and its
     // file, or null for a definition without line information (a global's startup function).
     Node* debugAt = nullptr;
@@ -281,6 +288,11 @@
     size_t coverCount = 0;
     int coverRegion = -1;
     std::string coverMap;
+    // The addresses of this function known to be less aligned than their type (a data member of a packed class, one of
+    // an object that is itself less aligned than its class, an element of an array there: noteFieldAlignment,
+    // noteElementAlignment) and their alignment, which their loads and stores say (alignedAccess): LLVM takes an
+    // access's alignment to be its type's where it says none, and a vector's is an aligned instruction that faults.
+    std::unordered_map<std::string, uint64_t> underAligned;
   };
 
   struct FunctionState : FunctionContext, FunctionBody

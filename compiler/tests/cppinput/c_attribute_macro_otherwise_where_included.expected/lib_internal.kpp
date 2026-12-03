@@ -1,0 +1,2 @@
+/* the library's own files: their functions are no shared library's */
+// macro written out at its uses: LIB_DECLSPEC

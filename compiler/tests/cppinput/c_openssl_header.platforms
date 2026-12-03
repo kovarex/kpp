@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): OpenSSL is Linux's, from the
+# sysroot, its code under `#ifndef _WIN32` in C.

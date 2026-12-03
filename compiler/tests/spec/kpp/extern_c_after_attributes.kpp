@@ -1,0 +1,40 @@
+// spec: attributes may stand before `extern "C"` and the one declaration it gives C's linkage, as before a file's `private` (kpp/private_after_attributes), and are that declaration's: stop's and halt's noreturn end checked and halted, which return their value on no other path; `extern "C" [[noreturn]]`, C++'s order, is the same
+// factorio: libpng's conversion, 2026-12-03: the C conversion gives a function C's linkage after the attributes it begins with, `__attribute__((noreturn)) void stop(int code)` as `__attribute__((noreturn)) extern "C" void stop(int code)`, and kpp dropped them silently
+// exit: 3
+extern "C" import "stdlib.h";
+
+[[noreturn]] extern "C" void stop(i32 code)
+{
+  std::println("stopped with ", code);
+  exit(code);
+}
+
+__attribute__((noreturn)) extern "C" void halt(i32 code) { exit(code); }
+extern "C" [[noreturn]] void quit(i32 code) { exit(code); }
+
+i32 checked(i32 x)
+{
+  if (x > 0)
+    return x;
+  stop(3);
+}
+
+i32 halted(i32 x)
+{
+  if (x > 0)
+    return 2 * x;
+  halt(4);
+}
+
+i32 quitted(i32 x)
+{
+  if (x > 0)
+    return 3 * x;
+  quit(5);
+}
+
+i32 main()
+{
+  std::println(checked(1), " ", halted(2), " ", quitted(3));
+  return checked(0);
+}

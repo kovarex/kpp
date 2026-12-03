@@ -1,0 +1,6 @@
+// curl.h's handle types as the library's own build has them: under BUILDING_LIBCURL (defines.txt) CURL, CURLSH and
+// CURLM are its structs (`typedef struct Curl_easy CURL;`), which its functions take, and for a program that includes
+// curl.h they are void unless CURL_STRICTER is defined. The program's import of curl.h is one, the game's and this
+// library's (design.md 5), and with them void it declared each of curl's functions a second time with other types
+// than the converted library's definitions: CURL_STRICTER gives the import the library's.
+extern "C" define CURL_STRICTER;

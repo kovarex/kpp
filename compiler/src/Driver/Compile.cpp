@@ -977,6 +977,23 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (and the headers an input includes as its own code: overrides\in-place-includes.txt, imgui's stb headers)
+      if (std::string errors = applyConvertInPlaceIncludes(options.overridesDir, options.convertBase, editPaths, editTexts); !errors.empty())
+      {
+        fprintf(stderr, "%s", errors.c_str());
+        return 1;
+      }
+      // (C11's _Static_assert in a C library's texts as kpp spells it, static_assert)
+      if (options.cSources)
+        for (std::string* text : editTexts)
+          spellCStaticAsserts(*text);
+      // (and its macros that define functions written out where it uses them, SDL_egl_c.h's SDL_EGL_CreateContext_impl,
+      // then those it uses as statements, SDL_gpu_vulkan.c's TRACK_RESOURCE)
+      if (options.cSources)
+      {
+        writeOutCFunctionMacros(editTexts);
+        writeOutCStatementMacros(editTexts);
+      }
     }
     std::vector<std::filesystem::path> cppPaths;
     std::vector<std::string_view> cppTexts;
@@ -1017,8 +1034,13 @@ int compile(int argc, char** argv)
     {
       results[i] = lex(i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols);
       if (options.cSources && isCSource(files[i].path))
-        cKeywordsAsNames(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols,
-                         configuration ? &configuration->cKeywordMacros() : nullptr);
+      {
+        std::string_view text = i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text;
+        cLiteralSuffixesAsNames(results[i].tokens, text, symbols);
+        cKeywordsAsNames(results[i].tokens, text, symbols, configuration ? &configuration->cKeywordMacros() : nullptr);
+        if (configuration)
+          cStatementMacroEnds(results[i].tokens, text, configuration->cStatementMacros(), configuration->cFunctionStatementMacros());
+      }
       stats[i].bytes = files[i].text.size();
       stats[i].tokens = results[i].tokens.size();
       stats[i].lines = results[i].lineCount;

@@ -1,0 +1,9 @@
+# Hand edits of curl's C that its conversion reads (compiler/src/Converter/SourceEdits.inl).
+
+@ libraries/curl/lib/curl_config.h: on Linux, kpp's C import reads glibc with _GNU_SOURCE, as the game's C++ does, where strerror_r is GNU's, which returns the message (import-differences-linux.txt): the conversion takes curl's glibc branch there, its C build (without _GNU_SOURCE) the POSIX one. FreeBSD's strerror_r is POSIX's.
+- #define HAVE_POSIX_STRERROR_R 1
++ #ifdef __linux__
++ #define HAVE_GLIBC_STRERROR_R 1
++ #else
++ #define HAVE_POSIX_STRERROR_R 1
++ #endif

@@ -1,0 +1,4 @@
+# The files and the directory the case's conversion is given (cppinput.ps1: a C case with a .sources file is given them).
+libraries/thing/audio
+libraries/other/audio/dummy/f.c
+libraries/thing/video/dummy/h.c

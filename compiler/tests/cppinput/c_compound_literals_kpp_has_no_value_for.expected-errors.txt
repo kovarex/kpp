@@ -1,0 +1,7 @@
+# The errors c_compound_literals_kpp_has_no_value_for.c's conversion fails with, one a line (a part of the converter's
+# output): the address of a compound literal (in a declaration, and in a statement of a call alone), a compound literal
+# of an array's type, and one of a builtin type.
+c_compound_literals_kpp_has_no_value_for.c:16: error: the address of a compound literal, `&(T){...}`
+c_compound_literals_kpp_has_no_value_for.c:17: error: a compound literal of an array's type
+c_compound_literals_kpp_has_no_value_for.c:18: error: a compound literal of a type that is no name
+c_compound_literals_kpp_has_no_value_for.c:19: error: the address of a compound literal, `&(T){...}`

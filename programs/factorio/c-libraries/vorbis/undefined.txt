@@ -1,0 +1,47 @@
+# The #if names this library's conversion takes as undefined, which nothing it reads defines; any
+# other is an error (kpp --convert). Each is undefined in the C build too: clang's -dM of each source
+# file with the library's flags (build.kpp's) has none of them, on Windows (clang-cl's predefines) and
+# on Linux (docs/path-to-factorio.md, "Converting the C libraries"). _V_LOOKUP_H_ and _V_LOOKUP_DATA_H_
+# are include guards that lookup.h and lookup_data.h test and never define.
+ANALYSIS
+DEBUG_LEAKS
+DEBUG_MALLOC
+DJGPP
+FLOAT_LOOKUP
+HAVE_ALLOCA_H
+HAVE_CONFIG_H
+INT_LOOKUP
+MDCT_INTEGERIZED
+TRAIN_FLOOR1
+TRAIN_RES
+TRAIN_RESAUX
+USE_MEMORY_H
+_V_LOOKUP_DATA_H_
+_V_LOOKUP_H_
+_V_SELFTEST
+_WIN32_WCE
+__BEOS__
+__CYGWIN__
+__MINGW32__
+__MWERKS__
+__SYMBIAN32__
+__WINS__
+__cplusplus
+__i386__
+# Linux's and FreeBSD's: ogg's os_types.h's #if chains reach these where Windows' stop at _WIN32 or
+# _MSC_VER (undefined there too)
+R5900
+__EMX__
+__HAIKU__
+__MACH__
+__MACOS__
+__TMS320C6X__
+# Linux arm64's only (its conversion, arm64.txt): x86-64's predefine, which its build has not
+# (linux-arm64-predefines.txt): os.h's vorbis_ftoi is SSE2's cvtsd2si on x86-64 and its default, floor(f+.5),
+# there.
+__x86_64__
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+WORD_ALIGN

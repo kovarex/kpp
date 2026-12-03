@@ -1,0 +1,5 @@
+requires config::platform == Platform::Linux;
+extern "C" import "fcntl.h";
+extern "C" import "stdlib.h";
+extern "C" import "sys/epoll.h";
+extern "C" import "sys/uio.h";

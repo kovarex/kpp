@@ -1,0 +1,49 @@
+// spec: a call that gives or returns a 256-bit vector by value is an error where one of the caller and the function called has AVX and the other not, as clang's "AVX vector argument of type '__m256i' without 'avx' enabled changes the ABI": a function with AVX passes it in one register, one without in two SSE registers, so the two would look for it in different places; a call from a function without AVX to one of target("avx2"), one from a function of target("avx2") to one without, a lambda that returns one called in a function of target("avx2") (a lambda has not its function's attribute, as in clang), and a call through a pointer, where kpp cannot tell which function it calls. Two functions without AVX pass one alike, as in clang (where it warns): caller's call of plain
+// arch: x86_64 (x86's AVX: intrin.h, which another processor's C headers refuse)
+// error: avx_vector_by_value_without_avx_is_error.kpp:22: error: a call that passes or returns a 256-bit vector by value (an __m256, __m256d or __m256i) from a function without AVX to one with it
+// error: avx_vector_by_value_without_avx_is_error.kpp:27: error: a call that passes or returns a 256-bit vector by value (an __m256, __m256d or __m256i) from a function with AVX to one without it
+// error: avx_vector_by_value_without_avx_is_error.kpp:33: error: a call that passes or returns a 256-bit vector by value (an __m256, __m256d or __m256i) from a function with AVX to one without it
+// error: avx_vector_by_value_without_avx_is_error.kpp:38: error: a call through a pointer or a virtual function that passes or returns a 256-bit vector by value (an __m256, __m256d or __m256i): kpp cannot tell whether the function called has AVX
+extern "C" import "intrin.h";
+
+void plain(__m256i* out, __m256i v)
+{
+  *out = v;
+}
+
+__attribute__((target("avx2"))) void wide(__m256i* out, __m256i v)
+{
+  *out = v;
+}
+
+void caller(__m256i* p)
+{
+  plain(p, *p);
+  wide(p, *p);
+}
+
+__attribute__((target("avx2"))) void back(__m256i* p)
+{
+  plain(p, *p);
+}
+
+__attribute__((target("avx2"))) void lambdas(__m256i* p)
+{
+  auto load = [p]() { return *p; };
+  *p = _mm256_add_epi32(load(), *p);
+}
+
+void pointer(__m256i* p, void (*f)(__m256i*, __m256i))
+{
+  f(p, *p);
+}
+
+int main()
+{
+  alignas(32) int ints[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  caller((__m256i*)ints);
+  back((__m256i*)ints);
+  lambdas((__m256i*)ints);
+  pointer((__m256i*)ints, plain);
+  return 0;
+}

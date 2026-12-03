@@ -1538,6 +1538,9 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       unsupported(s, "a case label outside a switch body");
     case NodeKind::FallthroughStmt:
       break;
+    case NodeKind::AsmStmt:
+      asmStatement(static_cast<AsmStmt*>(s));
+      break;
     default:
       unsupported(s, std::string("the statement kind ") + nodeKindName(s->kind));
   }

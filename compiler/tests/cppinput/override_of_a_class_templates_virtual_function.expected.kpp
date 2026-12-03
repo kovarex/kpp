@@ -1,0 +1,143 @@
+// A class derived from an instance of a class template overrides the template's virtual functions, whose
+// parameters are written with the template's parameters: re2's walkers (`class Compiler : public
+// Regexp::Walker<Frag>`, a class template declared in its class and defined after it, with `virtual T
+// PreVisit(Regexp* re, T parent_arg, bool* stop)`, PostVisit with a `T* child_args`, ShortVisit and Copy),
+// which C++ lets leave out `override`. The conversion writes it where the parameter types are the base's with
+// the base's arguments in place of the template's parameters: a struct, int, a typedef of int, a pointer (`T*`
+// is `Expression**`), and two parameters. A function of the same name whose parameters differ overrides
+// nothing and gets no `override`.
+
+class Expression
+{
+public:
+  Expression(i32 value, Expression* left) : value(value), left(left) {}
+
+  template<typename T> class Walker;
+
+  i32 value;
+  Expression* left;
+};
+
+template<typename T> class Expression::Walker
+{
+public:
+  virtual ~Walker() {}
+
+  virtual T Visit(Expression* e, T parent) = 0;
+  virtual T Combine(Expression* e, T parent, T* children, i32 count) { return children[count - 1]; }
+  virtual T Copy(T arg) { return arg; }
+
+  T Walk(Expression* e, T top)
+  {
+    T children[2] = {this->Visit(e, top), this->Copy(top)};
+    return this->Combine(e, top, children, 2);
+  }
+};
+
+struct Frag
+{
+  i32 begin;
+  i32 end;
+};
+
+class Compiler : public Expression::Walker<Frag>
+{
+public:
+  Frag Visit(Expression* e, Frag parent) override
+  {
+    Frag f;
+    f.begin = parent.begin + e->value;
+    f.end = parent.end;
+    return f;
+  }
+
+  Frag Combine(Expression*, Frag, Frag* children, i32 count) override
+  {
+    Frag f;
+    f.begin = children[0].begin * 10 + count;
+    f.end = children[1].end;
+    return f;
+  }
+
+  Frag Copy(Frag arg) override
+  {
+    arg.end += 100;
+    return arg;
+  }
+};
+
+class Counter : public Expression::Walker<i32>
+{
+public:
+  virtual i32 Visit(Expression* e, i32 parent) override { return parent + e->value; }
+  i32 Copy(i32 arg, i32 extra) { return arg + extra; }
+};
+
+typedef i32 Ignored;
+
+class Checker : public Expression::Walker<Ignored>
+{
+public:
+  virtual Ignored Visit(Expression* e, Ignored ignored) override { return e->value == 7 ? ignored : -1; }
+  virtual Ignored Copy(Ignored) override { return 3; }
+};
+
+class Rewriter : public Expression::Walker<Expression*>
+{
+public:
+  Expression* Visit(Expression* e, Expression*) override { return e->left; }
+  Expression* Combine(Expression*, Expression* parent, Expression** children, i32 count) override { return count == 2 ? children[0] : parent; }
+};
+
+template<typename K, typename V> class Table
+{
+public:
+  virtual ~Table() {}
+
+  virtual V Get(K key) const = 0;
+  virtual void Put(K key, V value) = 0;
+};
+
+class Names : public Table<i32, const char*>
+{
+public:
+  const char* Get(i32 key) const override { return key == 1 ? this->first : "none"; }
+  void Put(i32 key, const char* value) override
+  {
+    if (key == 1)
+      this->first = value;
+  }
+
+private:
+  const char* first = "unset";
+};
+
+i32 main()
+{
+  Expression inner(5, nullptr);
+  Expression outer(7, &inner);
+  Compiler compiler;
+  Expression::Walker<Frag>* walker = &compiler;
+  Frag top;
+  top.begin = 1;
+  top.end = 2;
+  Frag f = walker->Walk(&outer, top);
+  if (f.begin != 82 || f.end != 102)
+    return 1;
+  Counter counter;
+  if (counter.Walk(&outer, 3) != 3 || counter.Visit(&inner, 1) != 6 || counter.Copy(1, 2) != 3)
+    return 2;
+  Checker checker;
+  if (checker.Walk(&outer, 4) != 3)
+    return 3;
+  Rewriter rewriter;
+  if (rewriter.Walk(&outer, &outer) != &inner)
+    return 4;
+  Names names;
+  Table<i32, const char*>* table = &names;
+  table->Put(1, "first");
+  if (table->Get(1)[0] != 'f' || table->Get(2)[0] != 'n')
+    return 5;
+  std::print("ok\n");
+  return 0;
+}

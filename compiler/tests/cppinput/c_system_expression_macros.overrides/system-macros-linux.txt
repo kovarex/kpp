@@ -1,0 +1,16 @@
+// c_system_expression_macros's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39), cut to what main.c asks, and stddef.h's sample_sec
+// and sample_usec, which stand for linux/input.h's input_event_sec and input_event_usec (main.c). SIGRTMIN's and
+// SIGRTMAX's calls are of functions the `declare` lines declare, as kpp's C import does.
+#include <errno.h>
+#define errno (*__errno_location ())
+#include <math.h>
+#define INFINITY (__builtin_inff ())
+#include <signal.h>
+#define SIGRTMAX (__libc_current_sigrtmax ())
+#define SIGRTMIN (__libc_current_sigrtmin ())
+#include <stddef.h>
+#define sample_sec time.tv_sec
+#define sample_usec time.tv_usec
+declare int __libc_current_sigrtmax(void);
+declare int __libc_current_sigrtmin(void);

@@ -1,0 +1,67 @@
+# Headers that rely on curl_setup.h's macros without including it, as every file of the library includes it first
+# (curl's rule; rename.c's rename.h and strtoofft.c's <errno.h> before it test nothing of it): HEADER PROVIDER, by
+# file name. curl_setup.h includes the configuration (Linux's and FreeBSD's curl_config.h, Windows' config-win32.h),
+# defines its own macros (WIN32, USE_WINSOCK, USE_NTLM, ...) and includes setup-win32.h and curl_setup_once.h,
+# which test them there; the others test them, or use them, after it (curl_endian.h's `#if
+# (CURL_SIZEOF_CURL_OFF_T > 4)`, multihandle.h's `#if defined(USE_SOCKETPAIR) && ...`, vauth.h's USE_NTLM).
+arpa_telnet.h curl_setup.h
+config-win32.h curl_setup.h
+conncache.h curl_setup.h
+curl_base64.h curl_setup.h
+curl_endian.h curl_setup.h
+curl_fnmatch.h curl_setup.h
+curl_get_line.h curl_setup.h
+curl_gethostname.h curl_setup.h
+curl_hmac.h curl_setup.h
+curl_ldap.h curl_setup.h
+curl_md5.h curl_setup.h
+curl_memory.h curl_setup.h
+curl_printf.h curl_setup.h
+curl_rtmp.h curl_setup.h
+curl_sasl.h curl_setup.h
+curl_sec.h curl_setup.h
+curl_setup_once.h curl_setup.h
+curl_sha256.h curl_setup.h
+curlx.h curl_setup.h
+dict.h curl_setup.h
+doh.h curl_setup.h
+dotdot.h curl_setup.h
+dynbuf.h curl_setup.h
+easyif.h curl_setup.h
+escape.h curl_setup.h
+file.h curl_setup.h
+fileinfo.h curl_setup.h
+ftp.h curl_setup.h
+getinfo.h curl_setup.h
+gopher.h curl_setup.h
+hostcheck.h curl_setup.h
+http_chunks.h curl_setup.h
+http_negotiate.h curl_setup.h
+imap.h curl_setup.h
+memdebug.h curl_setup.h
+mqtt.h curl_setup.h
+multihandle.h curl_setup.h
+multiif.h curl_setup.h
+nonblock.h curl_setup.h
+parsedate.h curl_setup.h
+pop3.h curl_setup.h
+progress.h curl_setup.h
+psl.h curl_setup.h
+rand.h curl_setup.h
+rtsp.h curl_setup.h
+setopt.h curl_setup.h
+setup-win32.h curl_setup.h
+slist.h curl_setup.h
+smb.h smb.c
+smtp.h curl_setup.h
+strcase.h curl_setup.h
+strerror.h curl_setup.h
+telnet.h curl_setup.h
+tftp.h curl_setup.h
+transfer.h curl_setup.h
+warnless.h curl_setup.h
+digest.h curl_setup.h
+vauth.h curl_setup.h
+ntlm.h ntlm.c
+curl.h curl_setup.h
+zconf.h curl_setup.h

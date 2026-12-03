@@ -1,0 +1,95 @@
+// spec: AVX's __m256i, eight int32 lanes as __m128i has four, and the integer operations of AVX and AVX2 in a function GCC's target attribute gives "avx2": the set forms (_mm256_setzero_si256, _mm256_set1_epi8, 16, 32 and _epi64x, _mm256_set_epi8, 16 and 32 the highest lane first, and their setr forms), the loads and stores, aligned and not, the bitwise ones (and, andnot, or, xor), sums and differences of 8-, 16-, 32- and 64-bit lanes, _mm256_mulhi_epu16 and _mm256_mulhi_epi16, _mm256_maddubs_epi16, _mm256_packus_epi16 and _mm256_packs_epi16, _mm256_shuffle_epi8, _mm256_unpacklo_epi8, _epi16 and their unpackhi forms, each within its 128-bit halves as the instructions are; each prints what the snippet's code built by clang 19 prints, at -O0 and -O2 (the processor running it has AVX2)
+// found converting SDL3 for Linux: its blitters' Blit8888to8888PixelAlphaSwizzleAVX2 and Blit8888to8888PixelSwizzleAVX2 (SDL_TARGETING("avx2")) were clang's header bodies, which kpp's code generator does not build ("'__v32qu' is not declared", "the statement kind ErrorStmt" for _mm256_set_epi32's vector literal) and "a pointer (__m256i*) does not convert to const ?*" for _mm256_loadu_si256's __m256i_u
+// arch: x86_64 (x86's AVX: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" int printf(const char* format, ...);
+__attribute__((target("avx2"))) void bytes(const char* what, __m256i v)
+{
+  unsigned char b[32];
+  _mm256_storeu_si256((__m256i*)b, v);
+  printf("%s", what);
+  for (int i = 0; i < 32; ++i)
+    printf(" %x", b[i]);
+  printf("\n");
+}
+__attribute__((target("avx2"))) void words(const char* what, __m256i v)
+{
+  short w[16];
+  _mm256_storeu_si256((__m256i*)w, v);
+  printf("%s", what);
+  for (int i = 0; i < 16; ++i)
+    printf(" %d", w[i]);
+  printf("\n");
+}
+__attribute__((target("avx2"))) void ints(const char* what, __m256i v)
+{
+  int w[8];
+  _mm256_storeu_si256((__m256i*)w, v);
+  printf("%s %d %d %d %d %d %d %d %d\n", what, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+}
+
+__attribute__((target("avx2"))) void operations()
+{
+  __m256i counting = _mm256_setr_epi8(100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+                                      116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, -128, -127, -126, -125);
+  bytes("setr_epi8", counting);
+  bytes("set_epi8", _mm256_set_epi8(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32));
+  words("set_epi16", _mm256_set_epi16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, -16));
+  words("setr_epi16", _mm256_setr_epi16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, -16));
+  ints("set_epi32", _mm256_set_epi32(1, 2, 3, 4, 5, 6, 7, -8));
+  ints("setr_epi32", _mm256_setr_epi32(1, 2, 3, 4, 5, 6, 7, -8));
+  bytes("set1_epi8", _mm256_set1_epi8(-7));
+  words("set1_epi16", _mm256_set1_epi16(-300));
+  ints("set1_epi32", _mm256_set1_epi32(123456789));
+  ints("set1_epi64x", _mm256_set1_epi64x(0x100000002LL));
+  ints("setzero", _mm256_setzero_si256());
+  alignas(32) int aligned[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  int unaligned[9] = {0, 9, 10, 11, 12, 13, 14, 15, 16};
+  __m256i a = _mm256_load_si256((const __m256i*)aligned);
+  __m256i u = _mm256_loadu_si256((const __m256i*)(unaligned + 1));
+  ints("load_si256", a);
+  ints("loadu_si256", u);
+  _mm256_store_si256((__m256i*)aligned, u);
+  _mm256_storeu_si256((__m256i*)(unaligned + 1), a);
+  printf("stores %d %d %d %d\n", aligned[0], aligned[7], unaligned[1], unaligned[8]);
+  __m256i masks = _mm256_setr_epi32(0x0ff0, 0xff00, 0x0f0f, -1, 0, 1, 2, 3);
+  __m256i bits = _mm256_set1_epi32(0x00ff);
+  ints("and_si256", _mm256_and_si256(masks, bits));
+  ints("andnot_si256", _mm256_andnot_si256(masks, bits));
+  ints("or_si256", _mm256_or_si256(masks, bits));
+  ints("xor_si256", _mm256_xor_si256(masks, bits));
+  bytes("add_epi8", _mm256_add_epi8(counting, _mm256_set1_epi8(100)));
+  bytes("sub_epi8", _mm256_sub_epi8(counting, _mm256_set1_epi8(110)));
+  __m256i steps = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+  words("add_epi16", _mm256_add_epi16(_mm256_set1_epi16(32767), steps));
+  words("sub_epi16", _mm256_sub_epi16(_mm256_set1_epi16(-32768), steps));
+  ints("add_epi32", _mm256_add_epi32(a, u));
+  ints("sub_epi32", _mm256_sub_epi32(a, u));
+  ints("add_epi64", _mm256_add_epi64(_mm256_set1_epi64x(0xffffffffLL), _mm256_set1_epi64x(1)));
+  ints("sub_epi64", _mm256_sub_epi64(_mm256_set1_epi64x(0x100000000LL), _mm256_set1_epi64x(1)));
+  __m256i big = _mm256_setr_epi16(-1, 2, 300, -32768, 32767, 1000, -1000, 7, 1, 2, 3, 4, -5, -6, -7, -8);
+  words("mulhi_epu16", _mm256_mulhi_epu16(big, _mm256_set1_epi16(-2)));
+  words("mulhi_epi16", _mm256_mulhi_epi16(big, _mm256_set1_epi16(1000)));
+  __m256i weights = _mm256_setr_epi8(127, 127, -128, -128, 2, -3, 5, 6, 127, 0, -1, 1, 9, 9, -128, 0,
+                                     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+  words("maddubs_epi16", _mm256_maddubs_epi16(counting, weights));
+  bytes("packus_epi16", _mm256_packus_epi16(big, _mm256_setr_epi16(0, 255, 256, -1, 128, 127, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
+  bytes("packs_epi16", _mm256_packs_epi16(big, _mm256_setr_epi16(0, 255, 256, -1, 128, 127, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
+  // within each 128-bit half: a byte's low four bits pick the byte of its half, its high bit gives zero
+  __m256i picks = _mm256_setr_epi8(15, 14, 1, 0, -1, -128, 19, 127, 8, 8, 8, 8, 0x70, 0x0f, 0x10, 0x23,
+                                   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -1);
+  bytes("shuffle_epi8", _mm256_shuffle_epi8(counting, picks));
+  __m256i others = _mm256_set1_epi8(-1);
+  bytes("unpacklo_epi8", _mm256_unpacklo_epi8(counting, others));
+  bytes("unpackhi_epi8", _mm256_unpackhi_epi8(counting, others));
+  words("unpacklo_epi16", _mm256_unpacklo_epi16(big, _mm256_set1_epi16(9)));
+  words("unpackhi_epi16", _mm256_unpackhi_epi16(big, _mm256_set1_epi16(9)));
+}
+
+int main()
+{
+  operations();
+  printf("sizeof %d %d\n", (int)sizeof(__m256i), (int)alignof(__m256i));
+  return 0;
+}

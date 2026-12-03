@@ -1,0 +1,3 @@
+# The program's C include directories, below the case's files (cppinput.ps1: --cinclude on its run), as the game's
+# build.kpp gives the library's interface: include/thing/dialog.h, imported as thing/dialog.h.
+include

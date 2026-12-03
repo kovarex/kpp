@@ -1,0 +1,29 @@
+/* A macro that names itself in its body, as a wrapper of the function of its name: stb_image's (SDL3's SDL_stb.c)
+   `#define stbi__err(x,y) stbi__err(y)`, with STBI_FAILURE_USERMSG. C replaces a macro's name no more while it rescans
+   the macro's replacement (C11 6.10.3.4p2), nor the name of a macro whose replacement that one is nested in. The
+   converter replaced it again in each pass of its rescan, to the 16th: grow(1) was grow with sixteen `+ 1`s,
+   report("a", "b") report(), and ping and pong expanded each other. A macro's arguments have their macros replaced
+   first, where the use stands, so that MAX(MAX(a, b), c) in a macro's body replaces both. */
+private int grow(int n) { return n * 10; }
+private int report(const char *message) { return message[0]; }
+private int ping(int n) { return n; }
+private int pong(int n) { return n + 100; }
+
+int main(void)
+{
+    if (grow((1) + 1) != 20) /* grow(2) */
+        return 1;
+    if ((grow((1) + 1) + grow((1) + 1)) != 40)
+        return 2;
+    if (grow((grow((1) + 1)) + 1) != 210) /* grow(grow(2) + 1) */
+        return 3;
+    if (grow((grow((1) + 1)) + 1) != 210)
+        return 4;
+    if (report("b") != 'b')
+        return 5;
+    if (ping(((1) + 1) * 2) != 4 || pong(((1) * 2) + 1) != 103) /* ping(((1) + 1) * 2), pong(((1) * 2) + 1) */
+        return 6;
+    if (((((1) > (5) ? (1) : (5))) > (3) ? (((1) > (5) ? (1) : (5))) : (3)) != 5)
+        return 7;
+    return 0;
+}

@@ -1,6 +1,36 @@
 // FileConverterC.inl: FileConverter's members: C's rules (--c-sources).
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
+    // The declaration a type's name names: the one the library's files have, or where they have none, the typedef of a
+    // macro's expansion at file scope (cMacroDeclared), else a system header's typedef, enumeration, struct or union of
+    // the name (cSystemTypes: glibc's __rlimit_resource_t, X11's GC, `struct timeval` by its tag, "struct timeval").
+    Decl* cNamedTypeDecl(const NamedType* n) const
+    {
+      if (n->resolved || n->name.global || n->name.typeQualifier || n->name.parts.size() != 1 ||
+          n->name.parts[0].symbol == UINT32_MAX || n->name.parts[0].hasTemplateArgs)
+        return n->resolved;
+      std::string name(symbols.name(n->name.parts[0].symbol));
+      // (a typedef that a macro's expansion declares at file scope: SDL_x11dyn.h's SDL_X11_SYM's SDL_DYNX11FN_##fn)
+      Decl* declared = n->elaborated ? nullptr : cMacroDeclared(name);
+      if (declared && declared->kind == NodeKind::VariableDecl && (declared->flags & DF_Typedef))
+        return declared;
+      if (!cSystemTypes)
+        return nullptr;
+      auto found = cSystemTypes->find((n->elaborated ? "struct " : "") + name);
+      return found != cSystemTypes->end() ? found->second : nullptr;
+    }
+    // The enumeration of a system header that the name of a C expression's enumerator is in, where the library's files
+    // declare nothing of the name (cSystemEnumerators: PulseAudio's PA_SUBSCRIPTION_MASK_SINK), or null.
+    const EnumDecl* cSystemEnumeration(const Expr* e) const
+    {
+      if (!e || e->kind != NodeKind::NameExpr || !cSystemEnumerators)
+        return nullptr;
+      auto* name = static_cast<const NameExpr*>(e);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX)
+        return nullptr;
+      auto found = cSystemEnumerators->find(std::string(symbols.name(name->name.parts[0].symbol)));
+      return found != cSystemEnumerators->end() ? found->second : nullptr;
+    }
     // The type a typedef names, followed through typedefs; const and volatile kept.
     Type* cUnaliased(Type* t, int depth = 0) const
     {
@@ -8,7 +38,7 @@
       {
         if (t->kind != NodeKind::NamedType)
           return t;
-        Decl* d = static_cast<NamedType*>(t)->resolved;
+        Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
         if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
           t = static_cast<VariableDecl*>(d)->type;
         else if (d && d->kind == NodeKind::UsingAliasDecl)
@@ -40,6 +70,29 @@
         return false;
       Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
       return pointee && pointee->kind != NodeKind::FunctionType;
+    }
+    bool cIsFunctionPointer(Type* t) const
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      if (!bare || bare->kind != NodeKind::PointerType)
+        return false;
+      Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
+      return pointee && pointee->kind == NodeKind::FunctionType;
+    }
+    // Whether a C expression is a pointer to a function: functionPointer (its type is a pointer to one), or a function's
+    // name (`compare_ints`, `&compare_ints`).
+    static bool cIsFunctionAddress(Expr* value, bool functionPointer)
+    {
+      if (functionPointer || !value)
+        return functionPointer;
+      while (value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (value->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(value)->isKeyword &&
+          !static_cast<UnaryExpr*>(value)->postfix && P(static_cast<UnaryExpr*>(value)->op) == P::Amp)
+        for (value = static_cast<UnaryExpr*>(value)->operand; value->kind == NodeKind::ParenExpr;)
+          value = static_cast<ParenExpr*>(value)->inner;
+      return value->kind == NodeKind::NameExpr && static_cast<NameExpr*>(value)->resolved &&
+             static_cast<NameExpr*>(value)->resolved->kind == NodeKind::FunctionDecl;
     }
     // A type as kpp source: what a cast to it writes. Empty for a type this does not spell (a
     // function pointer).
@@ -85,14 +138,37 @@
         }
         case NodeKind::ConstType:
         {
+          // (a const pointer's const goes after its `*`: `T* const`, where `const T*` is a pointer to const)
           auto* c = static_cast<ConstType*>(t);
           std::string inner = cSpelling(c->inner);
           if (inner.empty())
             return "";
-          return std::string(c->isConst ? "const " : "") + (c->isVolatile ? "volatile " : "") + inner;
+          std::string qualifiers = std::string(c->isConst ? "const " : "") + (c->isVolatile ? "volatile " : "");
+          if (c->inner && c->inner->kind == NodeKind::PointerType)
+            return qualifiers.empty() ? inner : inner + " " + qualifiers.substr(0, qualifiers.size() - 1);
+          return qualifiers + inner;
         }
         default: return "";
       }
+    }
+    // Whether a macro's body is C's null pointer as a cast of 0 to void* (`((void*)0)`, `(void *) 0`).
+    static bool cNullPointerCast(const std::string& body)
+    {
+      std::string compact;
+      for (char c : body)
+        if (c != ' ' && c != '\t')
+          compact += c;
+      return compact == "((void*)0)" || compact == "(void*)0";
+    }
+    // Whether name is a library's object-like macro whose body is C's null pointer as a cast of 0 to void* (vulkan_core.h's
+    // `#define VK_NULL_HANDLE ((void*)0)`): not a system header's, which kpp's C import has, and which another platform
+    // defines otherwise (glibc's RTLD_DEFAULT is ((void *) 0), FreeBSD's ((void *) -2)).
+    bool cLibraryNullPointer(const std::string& name) const
+    {
+      if (!preprocessed)
+        return false;
+      auto macro = preprocessed->defined.find(name);
+      return macro != preprocessed->defined.end() && cNullPointerCast(macro->second) && !preprocessed->systemDefined.count(name);
     }
     // The C library's functions that return void*.
     static bool cReturnsVoidPointer(std::string_view name)
@@ -113,7 +189,8 @@
         return static_cast<ParamDecl*>(d)->type;
       return nullptr;
     }
-    // The member named `member` of the struct or union t (a pointer to it with ->), or null.
+    // The member named `member` of the struct or union t (a pointer to it with ->), or null: of the library's, or of a
+    // system header's (cNamedTypeDecl: PulseAudio's pa_sample_spec, whose format is a pa_sample_format_t).
     Decl* cMemberOf(Type* t, uint32_t member, bool arrow) const
     {
       t = cWithoutQualifiers(cUnaliased(t));
@@ -125,7 +202,10 @@
       }
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
-      Decl* d = static_cast<NamedType*>(t)->resolved;
+      Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
+      // (a struct each driver completes: the completion this file sees, as C's file does, whichever one the parse found)
+      if (const CDriverTag* tag = cDriverTagNamed(static_cast<NamedType*>(t)))
+        d = tag->completion;
       if (!d || d->kind != NodeKind::ClassDecl)
         return nullptr;
       std::function<Decl*(ClassDecl*)> find = [&](ClassDecl* c) -> Decl*
@@ -141,6 +221,331 @@
         return nullptr;
       };
       return find(static_cast<ClassDecl*>(d));
+    }
+    // The member of t spelled member (cMemberOf's, by a name that a macro's body spells), or null.
+    Decl* cMemberSpelled(Type* t, std::string_view member, bool arrow) const
+    {
+      for (uint32_t id = 0; id < symbols.size(); ++id)
+        if (symbols.name(id) == member)
+          return cMemberOf(t, id, arrow);
+      return nullptr;
+    }
+    // C: the struct of cDriverTags (a struct each driver of the library completes in its own files) that a type names, or
+    // null.
+    const CDriverTag* cDriverTagNamed(const NamedType* n) const
+    {
+      if (!cDriverTags || cDriverTags->empty() || n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+        return nullptr;
+      auto tag = cDriverTags->find(std::string(symbols.name(n->name.parts[0].symbol)));
+      return tag != cDriverTags->end() ? &tag->second : nullptr;
+    }
+    // The struct of cDriverTags that a pointer type points to, through typedefs (`SDL_WindowData *`, `struct
+    // joystick_hwdata *`), or empty.
+    std::string cDriverTagPointee(Type* t) const
+    {
+      if (!cDriverTags || cDriverTags->empty())
+        return {};
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::PointerType)
+        return {};
+      Type* pointee = static_cast<PointerType*>(t)->pointee;
+      for (int depth = 0; depth < 16; ++depth)
+      {
+        pointee = cWithoutQualifiers(pointee);
+        if (!pointee || pointee->kind != NodeKind::NamedType)
+          return {};
+        auto* named = static_cast<NamedType*>(pointee);
+        if (cDriverTagNamed(named))
+          return std::string(symbols.name(named->name.parts[0].symbol));
+        Decl* d = named->resolved;
+        if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
+          return {};
+        pointee = static_cast<VariableDecl*>(d)->type;
+      }
+      return {};
+    }
+    // Whose a pointer to a struct of cDriverTags is where a driver's code has it: the core's, a declaration in a file that
+    // sees no driver's definition of it (SDL_Window's `SDL_WindowData *internal`, read as `window->internal`; a core
+    // function's result), or this file's driver's (any other here: a local, a parameter, a cast, a member of the driver's
+    // own structs). The two are one type in C, two in kpp. None: no such pointer.
+    enum class CDriverSide { None, Core, Driver };
+    CDriverSide cDriverSideOf(Expr* e, std::string* tagOut = nullptr)
+    {
+      if (!e || !cDriverTags || cDriverTags->empty())
+        return CDriverSide::None;
+      while (e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      // (an assignment's is its left side's, whose value it is: SDL_pulseaudio.c's `h = device->hidden = (struct
+      // SDL_PrivateAudioData *)SDL_calloc(...)` gives its driver's h the core's pointer)
+      if (auto* assign = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
+          assign && !assign->isKeyword && P(assign->op) == P::Assign)
+        return cDriverSideOf(assign->lhs, tagOut);
+      // (a conditional's is its values': the core's where one is and the other is none, X11's `SDL_WindowData
+      // *parent_data = parent ? parent->internal : NULL;`; none where they differ)
+      if (e->kind == NodeKind::ConditionalExpr)
+      {
+        auto* c = static_cast<ConditionalExpr*>(e);
+        std::string thenTag, elseTag;
+        CDriverSide thenSide = cDriverSideOf(c->then ? c->then : c->cond, &thenTag), elseSide = cDriverSideOf(c->else_, &elseTag);
+        if (thenSide != CDriverSide::None && elseSide != CDriverSide::None && (thenSide != elseSide || thenTag != elseTag))
+          return CDriverSide::None;
+        if (tagOut)
+          *tagOut = thenSide != CDriverSide::None ? thenTag : elseTag;
+        return thenSide != CDriverSide::None ? thenSide : elseSide;
+      }
+      Decl* d = nullptr;
+      Type* type = nullptr;
+      if (e->kind == NodeKind::NameExpr)
+        type = cDeclType(d = static_cast<NameExpr*>(e)->resolved);
+      else if (e->kind == NodeKind::MemberExpr)
+      {
+        auto* m = static_cast<MemberExpr*>(e);
+        if (m->member.parts.size() == 1)
+          d = cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow);
+        type = cDeclType(d ? d : (d = m->resolved));
+      }
+      else if (e->kind == NodeKind::CallExpr)
+      {
+        Expr* callee = static_cast<CallExpr*>(e)->callee;
+        while (callee->kind == NodeKind::ParenExpr)
+          callee = static_cast<ParenExpr*>(callee)->inner;
+        if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
+            static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
+          type = static_cast<FunctionDecl*>(d = static_cast<NameExpr*>(callee)->resolved)->returnType;
+        else
+          type = cTypeOf(e);
+      }
+      else
+        type = cTypeOf(e);
+      std::string tag = cDriverTagPointee(type);
+      if (tag.empty())
+        return CDriverSide::None;
+      if (tagOut)
+        *tagOut = tag;
+      return d && cDeclOfTheCore(d, tag) ? CDriverSide::Core : CDriverSide::Driver;
+    }
+    // Whether a declaration is in a file that sees another definition of the struct tag than this file's driver's: the
+    // core's, which sees none.
+    bool cDeclOfTheCore(const Decl* d, const std::string& tag) const
+    {
+      if (!cDeclFiles || !cDriverTagDefiners)
+        return false;
+      auto file = cDeclFiles->find(d);
+      auto definers = cDriverTagDefiners->find(tag);
+      return file != cDeclFiles->end() && definers != cDriverTagDefiners->end() &&
+             definers->second[file->second] != cDriverTags->at(tag).definer;
+    }
+    // A pointer type as a cast to it writes it on a side: this file's driver's struct by its name here (x11_SDL_WindowData),
+    // the core's by the struct's own (inserted text, which no rename reaches).
+    std::string cDriverSpelling(Type* t, CDriverSide side) const
+    {
+      std::string spelled = cSpelling(t);
+      std::string tag = side == CDriverSide::Core ? std::string() : cDriverTagPointee(t);
+      if (tag.empty() || spelled.empty())
+        return spelled;
+      for (size_t at = spelled.find(tag); at != std::string::npos; at = spelled.find(tag, at + 1))
+        if ((at == 0 || !isIdentChar(spelled[at - 1])) &&
+            (at + tag.size() == spelled.size() || !isIdentChar(spelled[at + tag.size()])))
+          return spelled.replace(at, tag.size(), cDriverTags->at(tag).renamed);
+      return spelled;
+    }
+    // The last token of an expression that ends in a name or a bracket (a name, a member, a call, an index, a parenthesized
+    // expression), or UINT32_MAX.
+    uint32_t cLastToken(Expr* e) const
+    {
+      auto closing = [&](uint32_t open) -> uint32_t
+      {
+        int depth = 0;
+        for (uint32_t i = open; i < toks.size(); ++i)
+          if (toks[i].is(P::LParen) || toks[i].is(P::LBracket))
+            ++depth;
+          else if ((toks[i].is(P::RParen) || toks[i].is(P::RBracket)) && --depth == 0)
+            return i;
+        return UINT32_MAX;
+      };
+      switch (e->kind)
+      {
+        case NodeKind::NameExpr: return static_cast<NameExpr*>(e)->name.parts.size() == 1 ? e->token : UINT32_MAX;
+        case NodeKind::ParenExpr: return e->token < toks.size() && toks[e->token].is(P::LParen) ? closing(e->token) : UINT32_MAX;
+        case NodeKind::MemberExpr:
+        {
+          uint32_t base = cLastToken(static_cast<MemberExpr*>(e)->base);
+          return base + 2 < toks.size() && (toks[base + 1].is(P::Arrow) || toks[base + 1].is(P::Dot)) &&
+                 toks[base + 2].getKind() == TokenKind::Identifier ? base + 2 : UINT32_MAX;
+        }
+        case NodeKind::CallExpr:
+        {
+          uint32_t callee = cLastToken(static_cast<CallExpr*>(e)->callee);
+          return callee + 1 < toks.size() && toks[callee + 1].is(P::LParen) ? closing(callee + 1) : UINT32_MAX;
+        }
+        case NodeKind::IndexExpr:
+        {
+          uint32_t base = cLastToken(static_cast<IndexExpr*>(e)->base);
+          return base + 1 < toks.size() && toks[base + 1].is(P::LBracket) ? closing(base + 1) : UINT32_MAX;
+        }
+        default: return UINT32_MAX;
+      }
+    }
+    // A pointer of the core's to a struct of cDriverTags where this file's driver's code goes through it, the base of
+    // `->` or `[]`: cast to the driver's struct, `((x11_SDL_WindowData *)window->internal)->xwindow`.
+    void cDriverBaseCast(Expr* base)
+    {
+      std::string tag;
+      if (cDriverSideOf(base, &tag) != CDriverSide::Core)
+        return;
+      uint32_t first = cFirstToken(base), last = cLastToken(base);
+      if (last == UINT32_MAX || first >= toks.size())
+        return; // (kpp's error then: the core's struct, declared and not defined, has no members)
+      cInsertOuter(toks[first].offset, "((" + cDriverTags->at(tag).renamed + " *)");
+      cInsertClosing(toks[last].offset + toks[last].length, ")");
+      counts.add("pointers of the core to a struct each driver defines cast to the driver's where it reads its members (C)");
+    }
+    // `*p` of such a pointer of the core's (`sizeof(*window->internal)`): the driver's struct,
+    // `sizeof(*(x11_SDL_WindowData *)window->internal)`.
+    void cDriverDerefCast(Expr* operand)
+    {
+      std::string tag;
+      if (cDriverSideOf(operand, &tag) != CDriverSide::Core)
+        return;
+      cWriteCast(operand, cDriverTags->at(tag).renamed + " *",
+                 "pointers of the core to a struct each driver defines cast to the driver's where it reads its members (C)");
+    }
+    // A cast's operand, a postfix expression, that now starts with a cast of its own, put at its first token (cDriverBaseCast:
+    // `(NativeDisplayType)_this->internal->gbm_dev`, `_this->internal` the core's SDL_VideoData): `(T)((U *)x)->m` is
+    // `(T)(x)` followed by `->` to kpp, which reads it as C++ does and refuses it ("is a cast of the whole postfix
+    // expression in C++"). The operand gets parentheses of its own, as parenthesizeCastOperand gives C's: `(T)(((U *)x)->m)`.
+    void cParenthesizedCastOperand(Expr* operand)
+    {
+      if (!cDriverTags || cDriverTags->empty() ||
+          (operand->kind != NodeKind::MemberExpr && operand->kind != NodeKind::IndexExpr && operand->kind != NodeKind::CallExpr))
+        return;
+      uint32_t first = cFirstToken(operand), last = cLastToken(operand);
+      if (first >= toks.size() || last == UINT32_MAX)
+        return;
+      uint32_t at = toks[first].offset;
+      if (std::none_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == at && e.text.rfind("((", 0) == 0; }))
+        return;
+      cInsertOuter(at, "(");
+      cInsertClosing(endOffset(last), ")");
+      counts.add("C casts of postfix expressions parenthesized");
+    }
+    // A pointer value given to a pointer of the other side (cDriverSideOf): cast to it, as C's one type takes it. Whether
+    // it was.
+    bool cDriverValueCast(Expr* value, Type* target, CDriverSide targetSide)
+    {
+      std::string valueTag, targetTag = cDriverTagPointee(target);
+      CDriverSide valueSide = cDriverSideOf(value, &valueTag);
+      if (valueSide == CDriverSide::None || targetSide == CDriverSide::None || valueSide == targetSide || valueTag != targetTag)
+        return false;
+      cWriteCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide), cDriverCastLabel);
+      return true;
+    }
+    static constexpr const char* cDriverCastLabel =
+      "pointers to a struct each driver defines given from the core's declarations to a driver's or back, cast (C)";
+    // Two such pointers compared, one the core's and one the driver's: the core's cast to the driver's.
+    void cDriverComparison(Expr* a, Expr* b)
+    {
+      std::string tagA, tagB;
+      CDriverSide sideA = cDriverSideOf(a, &tagA), sideB = cDriverSideOf(b, &tagB);
+      if (sideA == CDriverSide::None || sideB == CDriverSide::None || sideA == sideB || tagA != tagB)
+        return;
+      cWriteCast(sideA == CDriverSide::Core ? a : b, cDriverTags->at(tagA).renamed + " *", cDriverCastLabel);
+    }
+    // The type a C function or variable of a function pointer type returns when called, or null.
+    Type* cResultOfDecl(Decl* d) const
+    {
+      if (d && d->kind == NodeKind::FunctionDecl)
+        return static_cast<FunctionDecl*>(d)->returnType;
+      Type* f = cWithoutQualifiers(cUnaliased(cDeclType(d)));
+      if (f && f->kind == NodeKind::PointerType)
+        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+      return f && f->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(f)->result : nullptr;
+    }
+    // The function a function-like macro's body calls where the body is that call alone, `F(...)` or `(F(...))`, F not
+    // one of its parameters; empty otherwise.
+    static std::string cCalledByBody(const std::string& body, const std::vector<std::string>& params)
+    {
+      std::string_view b = body;
+      auto trim = [&]()
+      {
+        while (!b.empty() && isspace((unsigned char)b.front()))
+          b.remove_prefix(1);
+        while (!b.empty() && isspace((unsigned char)b.back()))
+          b.remove_suffix(1);
+      };
+      // (the `)` closing the `(` at `open`, string and character literals skipped; npos without one)
+      auto closing = [&](size_t open)
+      {
+        int depth = 0;
+        for (size_t k = open; k < b.size(); ++k)
+        {
+          char c = b[k];
+          if (c == '"' || c == '\'')
+          {
+            for (++k; k < b.size() && b[k] != c; ++k)
+              if (b[k] == '\\')
+                ++k;
+            continue;
+          }
+          if (c == '(')
+            ++depth;
+          else if (c == ')' && --depth == 0)
+            return k;
+        }
+        return std::string_view::npos;
+      };
+      trim();
+      while (b.size() >= 2 && b.front() == '(' && closing(0) == b.size() - 1)
+      {
+        b = b.substr(1, b.size() - 2);
+        trim();
+      }
+      size_t e = 0;
+      while (e < b.size() && isIdentChar(b[e]))
+        ++e;
+      size_t open = e;
+      while (open < b.size() && isspace((unsigned char)b[open]))
+        ++open;
+      if (e == 0 || isdigit((unsigned char)b[0]) || open >= b.size() || b[open] != '(' || closing(open) != b.size() - 1)
+        return "";
+      std::string name(b.substr(0, e));
+      return std::find(params.begin(), params.end(), name) == params.end() ? name : "";
+    }
+    // The type a call of `called` at offset returns where the code's call names no declaration of its file: through a
+    // function-like macro whose body is a call (curl's `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`; OpenSSL's
+    // OPENSSL_malloc, a system header's macro written out, calls CRYPTO_malloc), of the library's function or variable
+    // of a function pointer type (curl's malloc is its Curl_cmalloc), of one that a macro's expansion declares at file
+    // scope (cMacroDeclared: SDL's X11_XrmGetResource), or of a system function as kpp's C import declares it
+    // (cSystemDeclarations: OpenSSL's X509_get_ext_d2i returns a void*). Null where unknown, and where the library's
+    // declarations of the name return types of two spellings (two files' static functions).
+    Type* cCalleeResult(const std::string& called, uint32_t offset, int depth = 0) const
+    {
+      if (depth > 8)
+        return nullptr;
+      if (const LocalMacro* macro = localMacroAt(called, offset))
+      {
+        std::string inner = cCalledByBody(macro->body, macro->params);
+        return inner.empty() ? nullptr : cCalleeResult(inner, offset, depth + 1);
+      }
+      if (cLibraryCallees)
+        if (auto found = cLibraryCallees->find(called); found != cLibraryCallees->end())
+        {
+          Type* result = nullptr;
+          for (Decl* d : found->second)
+          {
+            Type* t = cResultOfDecl(d);
+            if (!t || (result && cSpelling(result) != cSpelling(t)))
+              return nullptr;
+            result = t;
+          }
+          return result;
+        }
+      if (Decl* declared = cMacroDeclared(called)) // (of a macro's expansion at file scope: SDL_x11dyn.h's SDL_X11_SYM)
+        return cResultOfDecl(declared);
+      if (cSystemDeclarations)
+        if (auto found = cSystemDeclarations->find(called); found != cSystemDeclarations->end())
+          return found->second->returnType;
+      return nullptr;
     }
     // The type of a C expression, as far as the conversions below need it: null when unknown.
     Type* cTypeOf(Expr* e)
@@ -166,7 +571,21 @@
       switch (e->kind)
       {
         case NodeKind::ParenExpr: return cTypeOf(static_cast<ParenExpr*>(e)->inner);
-        case NodeKind::NameExpr: return cDeclType(static_cast<NameExpr*>(e)->resolved);
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(e);
+          if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
+              e->token >= toks.size())
+            return cDeclType(name->resolved);
+          // (a macro constant, which the parse reads as a name it does not know: its expansion's cast, the function-like
+          // macros its text calls expanded too, eglplatform.h's EGL_CAST; else a variable of a macro's expansion at file
+          // scope, cMacroDeclared: SDL_x11dyn.h's SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`)
+          uint32_t offset = toks[e->token].offset;
+          std::string spelled(symbols.name(name->name.parts[0].symbol));
+          if (std::optional<std::string> text = cMacroTextAt(spelled, offset))
+            return cMacroCastType(preExpandedSpelling(*text, offset));
+          return cDeclType(cMacroDeclared(spelled));
+        }
         case NodeKind::MemberExpr:
         {
           auto* m = static_cast<MemberExpr*>(e);
@@ -196,19 +615,32 @@
           auto* name = static_cast<NameExpr*>(callee);
           if (name->resolved && name->resolved->kind == NodeKind::FunctionDecl)
             return static_cast<FunctionDecl*>(name->resolved)->returnType;
-          if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX)
+          if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX && callee->token < toks.size())
           {
-            // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`)
-            std::string called(symbols.name(name->name.parts[0].symbol));
+            // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`, or the file's own)
+            std::string written(symbols.name(name->name.parts[0].symbol)), called = written;
+            uint32_t offset = toks[callee->token].offset;
+            if (Type* result = cCalleeResult(written, offset))
+              return result;
+            if (const LocalMacro* macro = localMacroAt(written, offset))
+              if (Type* member = cMacroMemberType(*macro, static_cast<CallExpr*>(e)))
+                return member;
             if (headerAliases)
               if (auto alias = headerAliases->find(called); alias != headerAliases->end())
                 called = alias->second;
+            if (cWrittenOutMacros && cWrittenOutMacros->count("*"))
+              if (const std::string* own = cOwnObjectAt(called, offset))
+                called = cExpandedObject(*own, offset);
+            if (called != written)
+              if (Type* result = cCalleeResult(called, offset))
+                return result;
             if (cReturnsVoidPointer(called))
               return &voidPointer;
           }
           return nullptr;
         }
         case NodeKind::CastExpr: return static_cast<CastExpr*>(e)->type;
+        case NodeKind::FunctionalCastExpr: return static_cast<FunctionalCastExpr*>(e)->type; // (a compound literal)
         case NodeKind::IndexExpr:
         {
           Type* t = cWithoutQualifiers(cUnaliased(cTypeOf(static_cast<IndexExpr*>(e)->base)));
@@ -244,11 +676,106 @@
         }
         case NodeKind::ConditionalExpr:
         {
+          // (a null pointer constant beside a pointer has the pointer's type, C11 6.5.15: libbacktrace's dwarf_lookup_pc
+          // assigns `cond ? NULL : bsearch (...)`, a void*, to its `struct unit_addrs *entry`, NULL the game's 0L)
           auto* c = static_cast<ConditionalExpr*>(e);
+          if (c->then && cNullPointerConstant(c->then))
+          {
+            Type* other = cTypeOf(c->else_);
+            Type* bare = cWithoutQualifiers(cUnaliased(other));
+            if (bare && bare->kind == NodeKind::PointerType)
+              return other;
+          }
           return cTypeOf(c->then ? c->then : c->cond);
         }
         default: return nullptr;
       }
+    }
+    // Whether a C expression is a null pointer constant (C11 6.3.2.3): an integer 0, in parentheses or not, NULL (C11
+    // 7.19: one by definition; the game's C libraries' build defines it as 0L), or a macro's name whose body is an
+    // integer 0 or C's cast of 0 to void*.
+    bool cNullPointerConstant(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || e->token >= toks.size())
+        return false;
+      if (e->kind == NodeKind::LiteralExpr)
+        return static_cast<LiteralExpr*>(e)->literalKind == TokenKind::Number && isZeroLiteral(spelling(e->token));
+      if (e->kind != NodeKind::NameExpr)
+        return false;
+      auto* name = static_cast<NameExpr*>(e);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX)
+        return false;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      if (spelled == "NULL")
+        return true;
+      if (!preprocessed)
+        return false;
+      auto macro = preprocessed->defined.find(spelled);
+      if (macro == preprocessed->defined.end())
+        return false;
+      std::string body; // (0, 0L, (0): zeros and a suffix, in parentheses or not)
+      for (char c : macro->second)
+        if (c != ' ' && c != '\t' && c != '(' && c != ')')
+          body += c;
+      return isZeroLiteral(body) || cNullPointerCast(macro->second);
+    }
+    // The type of a call of a function-like macro whose body is a member of one of its arguments, through `->` and `.`
+    // (libpng's `#define png_control_jmp_buf(pc) ((pc)->error_buf)`, its C build's): C types the use by its expansion,
+    // which the parse does not read (it reads a call of a function it does not know), and converts the void* member
+    // where longjmp takes a jmp_buf, kpp with a cast. Null where the body is no such path.
+    Type* cMacroMemberType(const LocalMacro& macro, CallExpr* call)
+    {
+      // the body's tokens, roughly: names and numbers, `->`, the other characters one each
+      std::vector<std::string> t;
+      const std::string& b = macro.body;
+      for (size_t i = 0; i < b.size();)
+      {
+        if (isspace((unsigned char)b[i]))
+        {
+          ++i;
+          continue;
+        }
+        size_t end = i + 1;
+        if (isIdentChar(b[i]))
+          while (end < b.size() && isIdentChar(b[end]))
+            ++end;
+        else if (b.compare(i, 2, "->") == 0)
+          end = i + 2;
+        t.push_back(b.substr(i, end - i));
+        i = end;
+      }
+      size_t begin = 0, end = t.size();
+      auto closing = [&](size_t open)
+      {
+        int depth = 0;
+        for (size_t k = open; k < end; ++k)
+          if ((depth += t[k] == "(" ? 1 : t[k] == ")" ? -1 : 0) == 0)
+            return k;
+        return std::string::npos;
+      };
+      while (end - begin >= 2 && t[begin] == "(" && closing(begin) == end - 1)
+        ++begin, --end;
+      // the argument, a parameter's name in parentheses or not, then `->` or `.` and a member's name, as often as written
+      size_t at = begin;
+      std::string param;
+      if (at + 2 < end && t[at] == "(" && t[at + 2] == ")")
+        param = t[at + 1], at += 3;
+      else if (at < end)
+        param = t[at++];
+      auto p = std::find(macro.params.begin(), macro.params.end(), param);
+      if (p == macro.params.end() || macro.params.size() != call->args.size() || at == end)
+        return nullptr;
+      Type* type = cTypeOf(call->args[size_t(p - macro.params.begin())]);
+      for (; type && at < end; at += 2)
+      {
+        if (at + 1 >= end || (t[at] != "->" && t[at] != ".") || !isIdentChar(t[at + 1][0]) ||
+            isdigit((unsigned char)t[at + 1][0]))
+          return nullptr;
+        type = cDeclType(cMemberSpelled(type, t[at + 1], t[at] == "->"));
+      }
+      return type;
     }
     // Where an expression ends, from its first token: at the `;`, `,` or closing bracket that ends
     // the initializer, assignment, argument or return value it is.
@@ -303,6 +830,32 @@
         }
       insert(offset, s);
     }
+    // An insertion before the token at offset that encloses what earlier ones put there (a cast of an expression that
+    // starts with a cast inserted already, cWalkExpr's operands coming first): before them, or into a rewrite of the
+    // token as cInsertBefore puts it.
+    void cInsertOuter(uint32_t offset, const std::string& s)
+    {
+      for (Edit& e : edits)
+        if (e.offset == offset && e.length > 0)
+        {
+          e.text = s + e.text;
+          return;
+        }
+      auto at = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == offset && e.length == 0; });
+      edits.insert(at, Edit{offset, 0, s});
+    }
+    // A closing after the token that ends before offset, which a rewrite of the token at offset would cancel: then it goes
+    // first into the rewrite's text.
+    void cInsertClosing(uint32_t offset, const std::string& s)
+    {
+      for (Edit& e : edits)
+        if (e.offset == offset && e.length > 0)
+        {
+          e.text = s + e.text;
+          return;
+        }
+      insert(offset, s);
+    }
     // C: a top-level declaration of a name its file keeps to itself (cPrivate): `private` before the
     // whole declaration and its `static` gone, also a `static` a keyword macro writes (zstd's
     // FORCE_INLINE_TEMPLATE, `static inline`), which drops the word from that rewrite.
@@ -317,9 +870,18 @@
         return {};
       return std::string(symbols.name(name->last().symbol));
     }
+    // C: a tag's name as the conversion writes it, renamed (cRenameTags) when another name of the library is it too: the
+    // name its file's private ones hold (cPrivate), where the variable or function of the tag's name is another.
+    static std::string cWrittenTag(const Decl* d, const std::string& name, const std::set<std::string>* renamed)
+    {
+      if (name.empty() || !renamed || !renamed->count(name) || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl))
+        return name;
+      Kw keyword = d->kind == NodeKind::EnumDecl ? Kw::enum_ : static_cast<const ClassDecl*>(d)->keyword;
+      return name + (keyword == Kw::enum_ ? "_enum" : keyword == Kw::union_ ? "_union" : "_struct");
+    }
     void cMakePrivate(Decl* d)
     {
-      std::string name = cDeclName(d);
+      std::string name = cWrittenTag(d, cDeclName(d), cRenamedTags);
       bool anonymousEnum = d->kind == NodeKind::EnumDecl && name.empty();
       if (!cPrivate || (name.empty() && !anonymousEnum) || !(anonymousEnum ? cPrivate->count("") : cPrivate->count(name)))
         return;
@@ -360,6 +922,67 @@
           return true;
       return false;
     }
+    // C++: whether the words of an object-like macro written out at token k make a declaration static (`static`,
+    // `static inline`): stb_truetype.h's STBTT_DEF under STBTT_STATIC, which imgui_draw.cpp defines. The parse saw
+    // a name there, not the keyword, so the declaration has no DF_Static (staticByMacro).
+    bool isStaticMacroAt(uint32_t k) const
+    {
+      if (in.c || k >= toks.size() || toks[k].getKind() != TokenKind::Identifier || objectMacros.empty())
+        return false;
+      auto macro = objectMacros.find(std::string(spelling(k)));
+      if (macro == objectMacros.end() || !macroHoldsAt(macro->first, toks[k].offset))
+        return false;
+      const std::string& body = macro->second;
+      for (size_t a = 0; a < body.size();)
+      {
+        size_t b = body.find_first_of(" \t", a);
+        if (b == std::string::npos)
+          b = body.size();
+        if (body.compare(a, b - a, "static") == 0)
+          return true;
+        a = b + 1;
+      }
+      return false;
+    }
+    // C++: a declaration made static by such a macro among its words before its name (up to its parameters,
+    // initializer or end, as writePrivate reads them; the declaration's token is its first word, the macro).
+    bool staticByMacro(Decl* d) const
+    {
+      if (in.c || objectMacros.empty())
+        return false;
+      uint32_t start = declStart(d), k = d->token;
+      while (k > 0 && toks[k - 1].offset >= start)
+        --k;
+      for (; k < toks.size() && !toks[k].is(P::LParen) && !toks[k].is(P::Assign) && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi); ++k)
+        if (isStaticMacroAt(k))
+          return true;
+      return false;
+    }
+    // C++: whether an offset is inside an `extern "C" { ... }` block of the file. A function declared in one has C
+    // linkage, and so has a later declaration of it outside it (the resolver's externCRedeclarations), which is
+    // not in the block: stb_truetype's definitions after the block of their prototypes.
+    bool insideExternCBlock(uint32_t offset)
+    {
+      if (!externCBlocksFound)
+      {
+        externCBlocksFound = true;
+        for (uint32_t k = 0; k + 2 < toks.size(); ++k)
+          if (toks[k].is(Kw::extern_) && toks[k + 1].getKind() == TokenKind::String && spelling(k + 1) == "\"C\"" && toks[k + 2].is(P::LBrace))
+          {
+            uint32_t m = k + 2;
+            for (int depth = 0; m < toks.size(); ++m)
+              if (toks[m].is(P::LBrace))
+                ++depth;
+              else if (toks[m].is(P::RBrace) && --depth == 0)
+                break;
+            externCBlocks.push_back({toks[k].offset, m < toks.size() ? toks[m].offset : uint32_t(text.size())});
+          }
+      }
+      for (const auto& [begin, end] : externCBlocks)
+        if (begin <= offset && offset < end)
+          return true;
+      return false;
+    }
     void writePrivate(Decl* d, const Span<Decl*>* scope = nullptr, size_t index = 0)
     {
       uint32_t start = 0;
@@ -367,7 +990,7 @@
         return;
       uint32_t first = dropStatic(d, start);
       std::string before;
-      if (scope && !in.c && (d->flags & DF_ExternC))
+      if (scope && !in.c && (d->flags & DF_ExternC) && insideExternCBlock(start))
       {
         privateInExternC.insert(d);
         if (!(index > 0 && privateInExternC.count((*scope)[index - 1]) && !braceBetween((*scope)[index - 1], d)))
@@ -414,22 +1037,24 @@
         --k;
       uint32_t first = k;
       for (; k < toks.size() && !toks[k].is(P::LParen) && !toks[k].is(P::Assign) && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi); ++k)
-        if (spelling(k) == "__declspec" && k + 1 < toks.size() && toks[k + 1].is(P::LParen))
+        if ((spelling(k) == "__declspec" || spelling(k) == "__attribute__") && k + 1 < toks.size() && toks[k + 1].is(P::LParen))
         {
-          // (`__declspec(noinline) static int f()`: the static after it)
+          // (`__declspec(noinline) static int f()`, `__attribute__((noinline)) static int f()`: the static after it)
           for (int depth = 0; ++k < toks.size();)
             if (toks[k].is(P::LParen))
               ++depth;
             else if (toks[k].is(P::RParen) && --depth == 0)
               break;
         }
-        else if (toks[k].is(Kw::static_))
+        else if (toks[k].is(Kw::static_) || isStaticMacroAt(k))
         {
+          // (a keyword macro's words, `static inline` -> `inline`, and in C++ a macro written out here that makes it
+          // static, STBTT_DEF: the word goes from the text written for it, the macro's with the spaces after it when
+          // it was all; trio's TRIO_PRIVATE, a keyword macro, keeps them: `private  void`)
           bool rewritten = false;
           for (Edit& e : edits)
             if (e.offset == toks[k].offset && e.length > 0)
             {
-              // (a keyword macro's words: `static inline` -> `inline`)
               std::string words;
               for (size_t a = 0; a < e.text.size();)
               {
@@ -441,10 +1066,17 @@
                 a = b + 1;
               }
               e.text = words;
+              if (words.empty() && !toks[k].is(Kw::static_) && e.length == toks[k].length)
+              {
+                uint32_t end = endOffset(k);
+                while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
+                  ++end;
+                e.length = end - e.offset;
+              }
               rewritten = true;
               break;
             }
-          if (!rewritten)
+          if (!rewritten && toks[k].is(Kw::static_))
           {
             uint32_t end = endOffset(k);
             while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
@@ -484,6 +1116,7 @@
         cOwnObjectsRead = true;
         std::string_view t = preprocessed ? std::string_view(preprocessed->configured) : text;
         std::map<std::string, size_t> open;
+        bool commentOpen = false;
         for (size_t at = 0; at < t.size();)
         {
           size_t end = t.find('\n', at);
@@ -500,6 +1133,16 @@
             line += " " + std::string(t.substr(end + 1, next - end - 1));
             end = next;
           }
+          // (a block comment a directive's line opens goes on with it to the end of the line it closes on, as C reads
+          // it, logicalLineEnd: `#define SUM 1 /* ...`, the comment closed on the next line before its `+ 2`)
+          size_t first = line.find_first_not_of(" \t");
+          if (!commentOpen && first != std::string::npos && line[first] == '#' && blockCommentOpenAfter(t.substr(lineStart, end - lineStart), false))
+            if (size_t full = logicalLineEnd(t, lineStart, false); full > end)
+            {
+              line += continuationsAsSpaces(std::string(t.substr(end, full - end)));
+              end = full;
+            }
+          commentOpen = blockCommentOpenAfter(t.substr(lineStart, end - lineStart), commentOpen);
           at = end + 1;
           size_t p = line.find_first_not_of(" \t");
           if (p == std::string::npos || line[p] != '#')
@@ -524,14 +1167,8 @@
           }
           if (!define || (n < line.size() && line[n] == '('))
             continue;
-          std::string body = line.substr(n);
-          for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-          {
-            size_t e = body.find("*/", c + 2);
-            body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-          }
-          if (size_t c = body.find("//"); c != std::string::npos)
-            body.erase(c);
+          // (a `//` or `/*` in a literal is the literal's: SDL's shader sources)
+          std::string body = directiveWithoutComments(line.substr(n));
           size_t a = body.find_first_not_of(" \t\r"), b = body.find_last_not_of(" \t\r");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
           if (body.empty())
@@ -727,8 +1364,9 @@
             (i > 0 && toks[i - 1].is(P::ColonColon)))
           continue;
         // (`x const` is no expression in C: a name before const is a type's, or an empty macro's,
-        // triostr.c's `TRIO_PUBLIC_STRING TRIO_CONST char *`, which is no east const)
-        if (cMacros && cMacros->empty.count(std::string(spelling(i))))
+        // triostr.c's `TRIO_PUBLIC_STRING TRIO_CONST char *`, which is no east const, or one of attributes)
+        if (cMacros && (cMacros->empty.count(std::string(spelling(i))) || cMacros->layoutAttributes.count(std::string(spelling(i))) ||
+                        cMacros->noreturn.count(std::string(spelling(i)))))
           continue;
         uint32_t first = i;
         if (i > 0 && (toks[i - 1].is(Kw::struct_) || toks[i - 1].is(Kw::union_) || toks[i - 1].is(Kw::enum_)))
@@ -802,7 +1440,8 @@
     }
     // C's typedef of a function type, `typedef void stbi_write_func(void *context, void *data, int size);`
     // (stb_image_write's): `using stbi_write_func = void(void *context, void *data, int size);`, the
-    // form kpp resolves (language/typedef_of_function_type, pending).
+    // form kpp resolves (language/typedef_of_function_type, pending). Its name may be in parentheses, `typedef
+    // void(k_handler_fn)(SDL_EVDEV_keyboard_state *kbd, ...);` (SDL3's evdev keyboard code), which go with it.
     void cFunctionTypedefs()
     {
       for (uint32_t i = 0; i + 4 < toks.size(); ++i)
@@ -813,9 +1452,15 @@
         while (name + 1 < toks.size() && !toks[name].is(P::Semi) && !toks[name].is(P::LBrace) && !toks[name].is(P::LParen) &&
                !(toks[name].getKind() == TokenKind::Identifier && toks[name + 1].is(P::LParen)))
           ++name;
-        if (name == i + 1 || name + 1 >= toks.size() || toks[name].getKind() != TokenKind::Identifier || !toks[name + 1].is(P::LParen))
+        bool parenthesized = name > i + 1 && name + 3 < toks.size() && toks[name].is(P::LParen) &&
+                             toks[name + 1].getKind() == TokenKind::Identifier && toks[name + 2].is(P::RParen) &&
+                             toks[name + 3].is(P::LParen);
+        if (parenthesized)
+          ++name;
+        uint32_t open = parenthesized ? name + 2 : name + 1;
+        if (name == i + 1 || open >= toks.size() || toks[name].getKind() != TokenKind::Identifier || !toks[open].is(P::LParen))
           continue;
-        uint32_t close = name + 1;
+        uint32_t close = open;
         for (int depth = 0; close < toks.size(); ++close)
           if (toks[close].is(P::LParen))
             ++depth;
@@ -830,6 +1475,12 @@
             spelled = e.text;
         cReplace(toks[i].offset, toks[i].length, "using " + spelled + " =");
         cReplace(toks[name].offset, toks[name].length, "");
+        if (parenthesized)
+        {
+          // (which the conversion of a parenthesized declarator name may have written as a space)
+          cReplace(toks[name - 1].offset, toks[name - 1].length, "");
+          cReplace(toks[name + 1].offset, toks[name + 1].length, "");
+        }
         counts.add("C typedefs of function types written as using");
       }
     }
@@ -865,6 +1516,125 @@
           }
       }
     }
+    // C's `*(png_const_bytep) & le` (libpng's byte order test): a cast of a unary expression, `&le`, whose operator is a
+    // binary one's too (`&`, `*`, `+`, `-`), which a parse without the names' kinds reads as the binary operator after a
+    // parenthesized name, and kpp too ("the type ... used as a value"). Where the name is a type, the unary expression
+    // gets parentheses of its own, as C reads it: `*(png_const_bytep)(& le)`. Its extent is C's cast-expression (C11
+    // 6.5.3, 6.5.4), cCastExpressionEnd's; one it cannot read is left to kpp's error.
+    void cCastOfUnary(BinaryExpr* b)
+    {
+      if (b->isKeyword || !cAmbiguousUnary(P(b->op)))
+        return;
+      // (the parenthesized name ends the left side, under its unary operators and casts: `(byte_t) * (bytes_t) & le`,
+      // whose `(byte_t) * (bytes_t)` the resolver made a cast, castFromBinary)
+      Expr* left = b->lhs;
+      while (left &&
+             ((left->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(left)->postfix) || left->kind == NodeKind::CastExpr))
+        left = left->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(left)->operand : static_cast<CastExpr*>(left)->operand;
+      if (!left || left->kind != NodeKind::ParenExpr)
+        return;
+      Expr* inner = static_cast<ParenExpr*>(left)->inner;
+      if (!inner || inner->kind != NodeKind::NameExpr)
+        return;
+      Decl* d = static_cast<NameExpr*>(inner)->resolved;
+      if (!d || !(d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                  (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+        return;
+      uint32_t op = inner->token + 2; // (after the name and its `)`)
+      if (inner->token == 0 || op + 1 >= toks.size() || !toks[inner->token - 1].is(P::LParen) ||
+          !toks[inner->token + 1].is(P::RParen) || toks[op].getKind() != TokenKind::Punctuator || P(toks[op].id) != P(b->op))
+        return;
+      std::vector<std::pair<uint32_t, uint32_t>> casts{{op, 0}};
+      uint32_t last = cCastExpressionEnd(op, casts);
+      if (last == UINT32_MAX)
+        return;
+      casts[0].second = last;
+      for (const auto& [first, end] : casts)
+      {
+        cInsertBefore(toks[first].offset, "(");
+        insert(endOffset(end), ")");
+        counts.add("C casts of unary expressions parenthesized");
+      }
+    }
+    // A unary operator that is a binary one's too, which reads `(T) op x` as a binary expression where T is not known as a type.
+    static bool cAmbiguousUnary(P op) { return op == P::Amp || op == P::Star || op == P::Plus || op == P::Minus; }
+    // The last token of C's cast-expression that starts at token k (C11 6.5.4: unary operators, casts, then a postfix
+    // expression: a name, a literal or a parenthesized expression, then `.`, `->`, `[]`, `()`, `++`, `--`), or UINT32_MAX
+    // where it is not one this reads (sizeof, a compound literal, a parenthesized name that is not a type before an
+    // operand). Each cast in it whose operand starts with an ambiguous unary operator (cAmbiguousUnary) is added to casts,
+    // its operand's first and last tokens.
+    uint32_t cCastExpressionEnd(uint32_t k, std::vector<std::pair<uint32_t, uint32_t>>& casts)
+    {
+      auto prefix = [&](uint32_t t)
+      {
+        return toks[t].is(P::Amp) || toks[t].is(P::Star) || toks[t].is(P::Plus) || toks[t].is(P::Minus) || toks[t].is(P::Bang) ||
+               toks[t].is(P::Tilde) || toks[t].is(P::PlusPlus) || toks[t].is(P::MinusMinus);
+      };
+      auto operandStart = [&](uint32_t t)
+      {
+        TokenKind kind = toks[t].getKind();
+        return kind == TokenKind::Identifier || kind == TokenKind::Number || kind == TokenKind::String ||
+               kind == TokenKind::Char || toks[t].is(P::LParen) || prefix(t);
+      };
+      while (k < toks.size() && prefix(k))
+        ++k;
+      if (k >= toks.size())
+        return UINT32_MAX;
+      uint32_t last = k;
+      if (toks[k].is(P::LParen))
+      {
+        last = closingParenToken(k);
+        if (last == UINT32_MAX)
+          return UINT32_MAX;
+        std::string name = last == k + 2 && toks[k + 1].getKind() == TokenKind::Identifier ? std::string(spelling(k + 1)) : "";
+        if (!name.empty() && last + 1 < toks.size() && operandStart(last + 1) &&
+            !(programNames && programNames->valueNames.count(name) && !programNames->typeNames.count(name)))
+        {
+          // `(name)` before an operand: a cast where the name is a type (and its operand a cast-expression, with no postfix
+          // part of the cast's own), a parenthesized value where it is a value's only, else not read here
+          if (!isTypeName(name))
+            return UINT32_MAX;
+          uint32_t operand = last + 1;
+          size_t at = casts.size();
+          if (cAmbiguousUnary(P(toks[operand].id)) && toks[operand].getKind() == TokenKind::Punctuator)
+            casts.push_back({operand, 0});
+          uint32_t end = cCastExpressionEnd(operand, casts);
+          if (end == UINT32_MAX)
+            return UINT32_MAX;
+          if (at < casts.size() && casts[at].first == operand)
+            casts[at].second = end;
+          return end;
+        }
+      }
+      else if (toks[k].getKind() != TokenKind::Identifier && toks[k].getKind() != TokenKind::Number &&
+               toks[k].getKind() != TokenKind::String && toks[k].getKind() != TokenKind::Char)
+        return UINT32_MAX;
+      for (;;)
+      {
+        uint32_t next = last + 1;
+        if (next >= toks.size())
+          return last;
+        if ((toks[next].is(P::Dot) || toks[next].is(P::Arrow)) && next + 1 < toks.size() &&
+            toks[next + 1].getKind() == TokenKind::Identifier)
+          last = next + 1;
+        else if (toks[next].is(P::LBracket) || toks[next].is(P::LParen))
+        {
+          uint32_t close = next;
+          for (int depth = 0; close < toks.size(); ++close)
+            if (toks[close].is(P::LBracket) || toks[close].is(P::LParen))
+              ++depth;
+            else if ((toks[close].is(P::RBracket) || toks[close].is(P::RParen)) && --depth == 0)
+              break;
+          if (close >= toks.size())
+            return UINT32_MAX;
+          last = close;
+        }
+        else if (toks[next].is(P::PlusPlus) || toks[next].is(P::MinusMinus))
+          last = next;
+        else
+          return last;
+      }
+    }
     // Whether offset is directly inside a struct's or union's body (a member's declaration).
     bool inClassBody(uint32_t offset) const
     {
@@ -874,13 +1644,604 @@
           innermost = &r;
       return innermost && innermost->classBody;
     }
-    // value converted to target as C converts it on assignment: a void* to an object pointer
-    // gets the cast kpp needs.
-    void cConvert(Expr* value, Type* target)
+    // What a value is assigned to, by its first and last tokens (cConvertPointer's spelling by decltype): none by default.
+    struct CAssigned
     {
-      if (!value || !target || !cIsObjectPointer(target) || !cIsVoidPointer(cTypeOf(value)))
+      CAssigned() : first(UINT32_MAX), last(UINT32_MAX) {} // (no default initializers: a default argument of the class's)
+      CAssigned(uint32_t first, uint32_t last) : first(first), last(last) {}
+      uint32_t first, last;
+    };
+    // value converted to target as C converts it on assignment: a void* to an object pointer
+    // gets the cast kpp needs, and so do an integer division for a floating target and an
+    // integer for an enumeration.
+    // (targetSide: whose the target is where it points to a struct each driver defines, cDriverSideOf: a local's, a
+    // parameter's, a member's of the driver's own structs are this file's driver's. assigned: the tokens, first and last,
+    // of what target is the type of, an assignment's left side or a declaration's name, cConvertPointer's spelling of a
+    // type the cast could not name.)
+    void cConvert(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, CAssigned assigned = {})
+    {
+      if (!value || !target)
         return;
-      cCast(value, cSpelling(target));
+      if (cDriverValueCast(value, target, targetSide))
+        return;
+      if (cIntegerDivisionToFloating(value, target) || cIntegerToEnumeration(value, target) ||
+          cZeroMacroToNullPointer(value, target))
+        return;
+      cConvertPointer(value, target, targetSide, assigned);
+    }
+    // C: a system header's object-like macro whose body is an integer 0 (X11's `#define None 0L`), given to or compared
+    // with a pointer, where C takes it for a null pointer constant (C11 6.3.2.3), written nullptr: kpp's C import has the
+    // macro as an integer constant, which is no pointer ("an integer 0 is no pointer: write nullptr"). SDL3's X11
+    // toolkit tests `data->ctx == None` of a GC, a pointer; X11's other uses of None, for an XID, an integer, stay.
+    bool cZeroMacroToNullPointer(Expr* value, Type* target)
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(target));
+      if (!preprocessed || !bare || bare->kind != NodeKind::PointerType)
+        return false;
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value || value->kind != NodeKind::NameExpr)
+        return false;
+      auto* name = static_cast<NameExpr*>(value);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
+          name->token >= toks.size())
+        return false;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      auto macro = preprocessed->defined.find(spelled);
+      if (macro == preprocessed->defined.end() || !preprocessed->systemDefined.count(spelled))
+        return false;
+      std::string body; // (0, 0L, (0): zeros and a suffix, in parentheses or not)
+      for (char c : macro->second)
+        if (c != ' ' && c != '\t' && c != '(' && c != ')')
+          body += c;
+      size_t suffix = body.find_first_not_of('0');
+      if (body.empty() || suffix == 0 || (suffix != std::string::npos && body.find_first_not_of("uUlL", suffix) != body.npos))
+        return false;
+      replace(toks[name->token].offset, toks[name->token].length, "nullptr");
+      counts.add("C system macros of an integer 0 given to or compared with a pointer written nullptr (C)");
+      return true;
+    }
+    // Whether a C expression is a string literal, or a conditional one of whose values is one (`window->title ?
+    // window->title : ""`): C types a literal char[N], whose characters the program must not change but may point to
+    // as a `char *`, kpp as C++ does, const char[N].
+    static bool cStringLiteral(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e)
+        return false;
+      if (e->kind == NodeKind::ConditionalExpr)
+        return cStringLiteral(static_cast<ConditionalExpr*>(e)->then) || cStringLiteral(static_cast<ConditionalExpr*>(e)->else_);
+      return e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String;
+    }
+    // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
+    // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
+    // pointer to const to an object pointer to non-const (OpenSSL 3's EVP_PKEY_get0_RSA returns a `const RSA*`, which
+    // curl gives its `RSA *rsa`: C converts it, warning of the qualifier it drops), a void* and a pointer to a function
+    // to each other, as C compilers convert them (an extension of C that POSIX's dlsym needs: SDL3's SDL_LoadFunction
+    // returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`), and a string
+    // literal to a pointer to non-const (cStringLiteral: SDL3's `char *title = window->title ? window->title : "";`,
+    // `info.path = "nintendo_joycons_combined";`). The cast is to the
+    // target's type without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
+    // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
+    // (`__anon53_...`) none the program has, and a pointer to a function declared without a typedef has no spelling of
+    // cSpelling's (SDL3's tray keeps `dlsym(libappindicator, "app_indicator_new")` in its `static AppIndicator
+    // *(*app_indicator_new)(...)`): assigned, the expression or the declaration's name it is the type of, gives it,
+    // `(decltype(item->slots))`, `(decltype(app_indicator_new))`, once the edits inside it are known (cDecltypeCasts);
+    // elsewhere it stays, an error.
+    void cConvertPointer(Expr* value, Type* target, CDriverSide targetSide = CDriverSide::Driver, CAssigned assigned = {})
+    {
+      if (!value || !target)
+        return;
+      Type* type = cTypeOf(value);
+      const char* label = nullptr;
+      if (cIsVoidPointer(type) && (cIsObjectPointer(target) || cMacroObjectPointer(target, toks[cFirstToken(value)].offset)))
+        label = "void* converted to object pointers with a cast (C)";
+      else if (cIsObjectPointer(type) && cIsObjectPointer(target) && cPointsToConst(type) && !cPointsToConst(target))
+        label = "pointers to const given to pointers to non-const, cast as C converts them (C)";
+      else if ((cIsVoidPointer(type) && cIsFunctionPointer(target)) ||
+               (cIsVoidPointer(target) && cIsFunctionAddress(value, cIsFunctionPointer(type))))
+        label = "void* and pointers to functions converted to each other with a cast (C)";
+      else if ((cIsObjectPointer(target) || cIsVoidPointer(target)) && !cPointsToConst(target) && cStringLiteral(value))
+        label = "string literals given to pointers to non-const, cast as C converts them (C)";
+      if (!label)
+        return;
+      std::string spelled = cDriverSpelling(cWithoutQualifiers(target), targetSide);
+      auto [first, last] = assigned;
+      bool unnamed = spelled.empty() || spelled.find("__anon") != std::string::npos;
+      if (unnamed && first < toks.size() && last < toks.size() && first <= last)
+        cDecltypeCasts.push_back({value, toks[first].offset, endOffset(last), label});
+      else
+        cWriteCast(value, spelled, label);
+    }
+    // A cast cConvertPointer writes once the edits inside the expression its type is spelled from are known (run()).
+    struct CDecltypeCast
+    {
+      Expr* value;
+      uint32_t assignedBegin, assignedEnd;
+      const char* label;
+    };
+    std::vector<CDecltypeCast> cDecltypeCasts;
+    // Whether t is a pointer to a const type (a typedef's const too).
+    bool cPointsToConst(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::PointerType)
+        return false;
+      for (Type* p = cUnaliased(static_cast<PointerType*>(t)->pointee); p && p->kind == NodeKind::ConstType; p = cUnaliased(static_cast<ConstType*>(p)->inner))
+        if (static_cast<ConstType*>(p)->isConst)
+          return true;
+      return false;
+    }
+    // Whether target is a type an object-like macro spells, which the conversion writes out, that is an object pointer:
+    // curl's `#define curl_thread_t pthread_t *`, the type of its `curl_thread_t t = malloc(sizeof(pthread_t));`.
+    bool cMacroObjectPointer(Type* target, uint32_t offset)
+    {
+      Type* bare = cWithoutQualifiers(target);
+      if (!bare || bare->kind != NodeKind::NamedType || static_cast<NamedType*>(bare)->resolved)
+        return false;
+      std::string spelled = cSpelling(bare);
+      if (spelled.empty())
+        return false;
+      std::string written = cMacrosWrittenOut(spelled, offset), compact;
+      for (char c : written)
+        if (!isspace((unsigned char)c))
+          compact += c;
+      return written != spelled && !compact.empty() && compact.back() == '*' && compact != "void*" && compact != "constvoid*" &&
+             compact != "voidconst*";
+    }
+    // The enumeration a type names, through typedefs (SDL's `typedef enum SDL_IOWhence {...} SDL_IOWhence`; a system
+    // header's, PulseAudio's pa_stream_flags_t), or null.
+    EnumDecl* cEnumerationOf(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t || t->kind != NodeKind::NamedType)
+        return nullptr;
+      Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
+      return d && d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
+    }
+    // Whether a C expression is an integer constant written as one: a literal, signed or parenthesized (kpp takes a
+    // constant that fits where C++ refuses a variable's value).
+    static bool cIntegerLiteral(Expr* e)
+    {
+      while (e && (e->kind == NodeKind::ParenExpr ||
+                   (e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword &&
+                    (P(static_cast<UnaryExpr*>(e)->op) == P::Minus || P(static_cast<UnaryExpr*>(e)->op) == P::Plus))))
+        e = e->kind == NodeKind::ParenExpr ? static_cast<ParenExpr*>(e)->inner : static_cast<UnaryExpr*>(e)->operand;
+      return e && e->kind == NodeKind::LiteralExpr;
+    }
+    // An integer, or another enumeration's value, given to an enumeration (SDL_mixer's opus decoder passes its int
+    // whence to `SDL_SeekIO(io, offset, whence)`, whose parameter is an SDL_IOWhence): C converts it as it is, kpp, as
+    // C++, asks for the cast that says it is meant (a literal's too), which is written. Not the enumeration's own
+    // value. Whether it wrote the cast.
+    bool cIntegerToEnumeration(Expr* value, Type* target)
+    {
+      EnumDecl* to = cEnumerationOf(target);
+      if (!to || cValueOfEnumeration(value, to) || cArithmeticOf(value) != CArithmetic::Integer)
+        return false;
+      cWriteCast(value, cEnumerationSpelling(cWithoutQualifiers(target), to, toks[cFirstToken(value)].offset),
+                 "integers given to an enumeration converted, as C converts them (C)");
+      return true;
+    }
+    // Whether a C expression is a value of the enumeration to as kpp types it: one of its enumerators (whose type C
+    // makes int), a value of its type, or a conditional choosing between two of them (zlib's `last ? finish_started :
+    // need_more`).
+    bool cValueOfEnumeration(Expr* value, EnumDecl* to)
+    {
+      Expr* bare = value;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return false;
+      if (bare->kind == NodeKind::NameExpr && static_cast<NameExpr*>(bare)->resolved &&
+          static_cast<NameExpr*>(bare)->resolved->kind == NodeKind::EnumeratorDecl)
+      {
+        Decl* enumerator = static_cast<NameExpr*>(bare)->resolved;
+        return std::find(to->enumerators.begin(), to->enumerators.end(), enumerator) != to->enumerators.end();
+      }
+      if (const EnumDecl* system = cSystemEnumeration(bare))
+        return system == to;
+      if (bare->kind == NodeKind::ConditionalExpr)
+      {
+        auto* c = static_cast<ConditionalExpr*>(bare);
+        return c->then && cValueOfEnumeration(c->then, to) && cValueOfEnumeration(c->else_, to);
+      }
+      return cEnumerationOf(cTypeOf(bare)) == to;
+    }
+    // An integer type's name as exactIntegerName gives it, a signed or unsigned char's too (SDL's `typedef uint8_t Uint8`
+    // is one, `typedef unsigned char` another): int8_t and uint8_t.
+    std::string cIntegerName(Type* t)
+    {
+      std::string name = exactIntegerName(t);
+      Type* bare = name.empty() ? cWithoutQualifiers(cUnaliased(t)) : nullptr;
+      if (bare && bare->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(bare)->keyword == Kw::char_)
+      {
+        auto* b = static_cast<BuiltinType*>(bare);
+        if (b->isUnsigned || b->isSigned)
+          return b->isUnsigned ? "uint8_t" : "int8_t";
+      }
+      return name;
+    }
+    // Whether a C integer value converts to the integer type target by narrowing ([dcl.init.list] 7: to a type that
+    // cannot hold every value of the value's), which kpp's brace initialization, as C++'s, refuses for a value that is
+    // no constant: SDL_mixer's `const char key[4] = { buffer[0], ... }` of a Uint8 buffer, its Ogg Vorbis decoder's
+    // `{ format, vi->channels, vi->rate }` of a long rate for an int freq. C's long counts as 64 bits in the value and
+    // as 32 in the target, so that a cast one platform's long asks for is written on every platform (the platforms'
+    // merge makes one text of them; on the others it converts nothing). An operator's value has the type C gives it
+    // (cIntegerTypeOfValue): SDL_hidapi_gip.c's `Uint8 buffer[] = { ..., header->flags & GIP_FLAG_SYSTEM, ...,
+    // fragment_offset >> 24, ..., bytes_remaining >> 8 }`, an unsigned int, a Uint32 and an int; one whose operand's type
+    // is not known is an int at least (C's integer promotions), which narrows to a smaller type. Not a literal or another
+    // constant (cConstantInteger), which kpp takes where it fits.
+    bool cIntegerNarrows(Expr* value, Type* target)
+    {
+      if (cIntegerLiteral(value) || cConstantInteger(value))
+        return false;
+      std::string from = cIntegerTypeOfValue(value), to = cIntegerName(target);
+      if (to.empty() || from == to)
+        return false;
+      if (from.empty())
+      {
+        Type* type = cWithoutQualifiers(cUnaliased(cTypeOf(value)));
+        return cIntegerOperation(value) && cIntegerBits(to, true) < 32 && !(type && type->kind == NodeKind::PointerType);
+      }
+      int fromBits = cIntegerBits(from, false), toBits = cIntegerBits(to, true);
+      if (fromBits <= 0 || toBits <= 0)
+        return false;
+      if (cIntegerSigned(from) == cIntegerSigned(to))
+        return toBits < fromBits;
+      return cIntegerSigned(from) || toBits <= fromBits; // (a signed value's negatives, or one bit more for an unsigned one)
+    }
+    // The bits of an integer type cIntegerName names, C's long's counting as 64 in a value and 32 in a target (as
+    // cIntegerNarrows reads them), and whether it is signed.
+    static int cIntegerBits(const std::string& name, bool ofTarget)
+    {
+      if (name == "long" || name == "unsigned long")
+        return ofTarget ? 32 : 64;
+      if (name == "char")
+        return 8;
+      return name == "size_t" ? 64 : atoi(name.c_str() + (name[0] == 'u' ? 4 : 3));
+    }
+    static bool cIntegerSigned(const std::string& name)
+    {
+      return name == "char" || name == "long" || name.compare(0, 3, "int") == 0;
+    }
+    // An integer type after C's integer promotions: one smaller than an int is an int.
+    static std::string cPromotedInteger(const std::string& name)
+    {
+      return name.empty() || cIntegerBits(name, false) >= 32 ? name : std::string("int32_t");
+    }
+    // The type C's usual arithmetic conversions give two promoted integer types: the wider, or of one width the unsigned.
+    static std::string cUsualIntegers(const std::string& a, const std::string& b)
+    {
+      if (a.empty() || b.empty() || a == b)
+        return a.empty() || b.empty() ? std::string() : a;
+      int aBits = cIntegerBits(a, false), bBits = cIntegerBits(b, false);
+      if (cIntegerSigned(a) == cIntegerSigned(b))
+        return aBits >= bBits ? a : b;
+      const std::string& u = cIntegerSigned(a) ? b : a;
+      const std::string& s = cIntegerSigned(a) ? a : b;
+      return cIntegerBits(u, false) >= cIntegerBits(s, false) ? u : s;
+    }
+    // The type of a C integer constant's text, a literal's by its suffix and value (one beyond an int's range is a long
+    // long, a hexadecimal or octal one an unsigned int where it fits one), a macro's of several literals and operators
+    // theirs after the usual arithmetic conversions (`(1u << 5)` an unsigned int). Empty for a text with a name in it.
+    static std::string cIntegerTextType(std::string_view text)
+    {
+      std::string type;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '\'')
+          return {}; // (a character's literal, which the parse's literals type)
+        if (isalpha((unsigned char)c) || c == '_')
+          return {};
+        if (!isdigit((unsigned char)c))
+        {
+          ++i;
+          continue;
+        }
+        size_t end = i;
+        while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '\''))
+          ++end;
+        std::string number(text.substr(i, end - i));
+        number.erase(std::remove(number.begin(), number.end(), '\''), number.end());
+        bool isUnsigned = false;
+        int longs = 0;
+        while (!number.empty() && strchr("uUlL", number.back()))
+        {
+          if (number.back() == 'u' || number.back() == 'U')
+            isUnsigned = true;
+          else
+            ++longs;
+          number.pop_back();
+        }
+        if (number.find_first_of(".eEpP") != std::string::npos && !(number.size() > 1 && (number[1] == 'x' || number[1] == 'X')))
+          return {}; // (a floating literal)
+        unsigned long long v = strtoull(number.c_str(), nullptr, 0);
+        bool decimal = number.size() < 2 || number[0] != '0';
+        std::string literal = longs >= 2 ? (isUnsigned || (!decimal && v > INT64_MAX) ? "uint64_t" : "int64_t")
+                              : longs == 1 ? (isUnsigned ? "unsigned long" : "long")
+                              : isUnsigned ? (v <= UINT32_MAX ? "uint32_t" : "uint64_t")
+                              : v <= INT32_MAX ? "int32_t"
+                              : !decimal && v <= UINT32_MAX ? "uint32_t"
+                                                            : "int64_t";
+        type = type.empty() ? literal : cUsualIntegers(type, literal);
+        i = end;
+      }
+      return type;
+    }
+    // The C type of an integer value as cIntegerName names one, an operator's as C makes it: a shift's its promoted left
+    // operand's, a unary minus's or complement's its promoted operand's, an arithmetic or bitwise operator's its promoted
+    // operands' after the usual arithmetic conversions, a literal's or a macro constant's by its text (cIntegerTextType).
+    // Empty when it is not known.
+    std::string cIntegerTypeOfValue(Expr* value)
+    {
+      Expr* bare = value;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return {};
+      if (bare->kind == NodeKind::LiteralExpr)
+      {
+        TokenKind kind = static_cast<LiteralExpr*>(bare)->literalKind;
+        if (kind == TokenKind::Char)
+          return "int32_t";
+        return kind == TokenKind::Number && bare->token < toks.size() ? cIntegerTextType(spelling(bare->token)) : std::string();
+      }
+      if (bare->kind == NodeKind::NameExpr)
+      {
+        auto* name = static_cast<NameExpr*>(bare);
+        uint32_t symbol = name->name.parts.size() == 1 ? name->name.parts[0].symbol : UINT32_MAX;
+        if (!name->resolved && bare->token < toks.size() && symbol != UINT32_MAX)
+        {
+          std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(symbol)), toks[bare->token].offset);
+          return text ? cIntegerTextType(*text) : std::string();
+        }
+      }
+      if (bare->kind == NodeKind::UnaryExpr)
+      {
+        auto* u = static_cast<UnaryExpr*>(bare);
+        if (!u->isKeyword && !u->postfix && (P(u->op) == P::Minus || P(u->op) == P::Plus || P(u->op) == P::Tilde))
+          return cPromotedInteger(cIntegerTypeOfValue(u->operand));
+      }
+      if (bare->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(bare)->isKeyword)
+      {
+        auto* b = static_cast<BinaryExpr*>(bare);
+        if (P(b->op) == P::Shl || P(b->op) == P::Shr)
+          return cPromotedInteger(cIntegerTypeOfValue(b->lhs));
+        if (cIntegerOperation(b))
+          return cUsualIntegers(cPromotedInteger(cIntegerTypeOfValue(b->lhs)), cPromotedInteger(cIntegerTypeOfValue(b->rhs)));
+      }
+      return cIntegerName(cTypeOf(bare));
+    }
+    // Whether a C value is an integer operator's: an arithmetic, bitwise or shift operator's, a unary minus's or
+    // complement's (not a comparison's or a logical one's, which kpp makes a bool).
+    static bool cIntegerOperation(Expr* value)
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (value && value->kind == NodeKind::UnaryExpr)
+      {
+        auto* u = static_cast<UnaryExpr*>(value);
+        return !u->isKeyword && !u->postfix && (P(u->op) == P::Minus || P(u->op) == P::Tilde);
+      }
+      if (!value || value->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(value)->isKeyword)
+        return false;
+      static const std::set<P> operators = {P::Amp,   P::Pipe,  P::Caret,   P::Plus, P::Minus,
+                                            P::Star,  P::Slash, P::Percent, P::Shl,  P::Shr};
+      return operators.count(P(static_cast<BinaryExpr*>(value)->op)) > 0;
+    }
+    // Whether a C value is an integer constant expression kpp reads as one: literals, enumerators and macro constants of
+    // literals (cIntegerTextType) under operators, sizeof, and conditionals of them (not a cast, which kpp's checker
+    // does not read through).
+    bool cConstantInteger(Expr* value)
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value)
+        return false;
+      switch (value->kind)
+      {
+        case NodeKind::LiteralExpr:
+          return static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Number ||
+                 static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Char;
+        case NodeKind::SizeofExpr: return true;
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(value);
+          if (name->resolved)
+            return name->resolved->kind == NodeKind::EnumeratorDecl;
+          return !cIntegerTypeOfValue(value).empty();
+        }
+        case NodeKind::UnaryExpr:
+          return !static_cast<UnaryExpr*>(value)->isKeyword && !static_cast<UnaryExpr*>(value)->postfix &&
+                 (P(static_cast<UnaryExpr*>(value)->op) == P::Minus || P(static_cast<UnaryExpr*>(value)->op) == P::Plus ||
+                  P(static_cast<UnaryExpr*>(value)->op) == P::Tilde || P(static_cast<UnaryExpr*>(value)->op) == P::Bang) &&
+                 cConstantInteger(static_cast<UnaryExpr*>(value)->operand);
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(value);
+          static const std::set<P> assignments = {P::Assign,        P::PlusAssign, P::MinusAssign, P::StarAssign,
+                                                  P::SlashAssign,   P::Comma,      P::AmpAssign,   P::PipeAssign,
+                                                  P::PercentAssign, P::ShlAssign,  P::ShrAssign,   P::CaretAssign};
+          return !b->isKeyword && !assignments.count(P(b->op)) && cConstantInteger(b->lhs) && cConstantInteger(b->rhs);
+        }
+        case NodeKind::ConditionalExpr:
+        {
+          auto* c = static_cast<ConditionalExpr*>(value);
+          return c->then && cConstantInteger(c->cond) && cConstantInteger(c->then) && cConstantInteger(c->else_);
+        }
+        default:
+          return false;
+      }
+    }
+    // The text of the C macro constant name in force at offset, its macros written out (a header's,
+    // codec_internal.h's `#define PACKETBLOBS 15`, or the file's own), or nothing.
+    std::optional<std::string> cMacroTextAt(const std::string& name, uint32_t offset)
+    {
+      if (const std::string* own = cWrittenOutMacros && cWrittenOutMacros->count("*") ? cOwnObjectAt(name, offset) : nullptr)
+        return cExpandedObject(*own, offset);
+      if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
+        return cExpandedObject(macro->second, offset);
+      return std::nullopt;
+    }
+    // The type of a C macro constant's expansion that is a cast to a typedef's name, `((T) (x))`, `(T)(x)` or `(T)x`: the
+    // type the library's typedef of the name is, or where it has none, a system header's (cSystemTypes); else null. C
+    // types a macro's use by its expansion, which the parse does not read (it reads a name it does not know): SDL3's
+    // kmsdrm driver gives SDL_egl.h's `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)`, `((EGLContext) (0))` written out, to
+    // an SDL_GLContext, a pointer to a struct, which C converts from the void* an EGLContext is, and kpp with a cast ("a
+    // pointer (void*) does not convert to SDL_GLContextState* without a cast").
+    Type* cMacroCastType(const std::string& text) const
+    {
+      // the text's tokens, roughly: names and numbers, literals, the other characters one each
+      std::vector<std::string> t;
+      for (size_t i = 0; i < text.size();)
+      {
+        size_t end = i + 1;
+        if (isspace((unsigned char)text[i]))
+        {
+          ++i;
+          continue;
+        }
+        if (text[i] == '"' || text[i] == '\'')
+        {
+          while (end < text.size() && text[end] != text[i])
+            end += text[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, text.size());
+        }
+        else if (isIdentChar(text[i]))
+          while (end < text.size() && (isIdentChar(text[end]) || text[end] == '.'))
+            ++end;
+        t.push_back(text.substr(i, end - i));
+        i = end;
+      }
+      // the parenthesis that closes the one at open, or npos
+      auto closing = [&](size_t open) -> size_t
+      {
+        int depth = 0;
+        for (size_t k = open; k < t.size(); ++k)
+          if ((depth += t[k] == "(" ? 1 : t[k] == ")" ? -1 : 0) == 0)
+            return k;
+        return std::string::npos;
+      };
+      size_t begin = 0, end = t.size();
+      while (end - begin >= 2 && t[begin] == "(" && closing(begin) == end - 1)
+        ++begin, --end;
+      // `( NAME )`, then one operand to the end: a parenthesised one or a single token (a name, a number, a literal)
+      auto named = [](const std::string& token) { return isalpha((unsigned char)token[0]) || token[0] == '_'; };
+      if (end - begin < 4 || t[begin] != "(" || !named(t[begin + 1]) || t[begin + 2] != ")")
+        return nullptr;
+      size_t operand = begin + 3;
+      bool single = operand + 1 == end && (isIdentChar(t[operand][0]) || t[operand][0] == '\'' || t[operand][0] == '"');
+      if (t[operand] == "(" ? closing(operand) != end - 1 : !single)
+        return nullptr;
+      const std::string& name = t[begin + 1];
+      if (cLibraryTypedefs)
+        if (auto found = cLibraryTypedefs->find(name); found != cLibraryTypedefs->end())
+        {
+          Type* type = nullptr;
+          for (Decl* d : found->second)
+          {
+            Type* each = static_cast<VariableDecl*>(d)->type;
+            if (!each || (type && cSpelling(type) != cSpelling(each)))
+              return nullptr;
+            type = each;
+          }
+          return type;
+        }
+      if (cSystemTypes)
+        if (auto found = cSystemTypes->find(name);
+            found != cSystemTypes->end() && found->second->kind == NodeKind::VariableDecl && (found->second->flags & DF_Typedef))
+          return static_cast<VariableDecl*>(found->second)->type;
+      return nullptr;
+    }
+    // An integer division whose value goes to a floating target (bitrate.c's `bm->avgfloat=PACKETBLOBS/2;`,
+    // 15/2 into a double): C converts the truncated quotient, which kpp asks the code to say it means
+    // (`double(a / b)`), so the conversion is written, `(double)(15/2)`. Not a division of constants that
+    // divide exactly, which truncates nothing (`3600/2`). Whether it wrote the cast.
+    bool cIntegerDivisionToFloating(Expr* value, Type* target)
+    {
+      CArithmetic to = cArithmeticOfType(target);
+      if (to != CArithmetic::Float && to != CArithmetic::Double)
+        return false;
+      Expr* bare = value;
+      while (bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (bare->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(bare)->isKeyword || P(static_cast<BinaryExpr*>(bare)->op) != P::Slash)
+        return false;
+      auto* division = static_cast<BinaryExpr*>(bare);
+      std::optional<long long> dividend, divisor;
+      if (cOperandArithmetic(division->lhs, &dividend) != CArithmetic::Integer || cOperandArithmetic(division->rhs, &divisor) != CArithmetic::Integer)
+        return false;
+      if (dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
+        return false;
+      cWriteCast(value, cSpelling(target), "integer divisions converted to a floating type, as C converts them (C)");
+      return true;
+    }
+    // The data members a braced initializer of the struct or union c gives values to in order (a union's
+    // first), or false where this does not follow it (an anonymous struct or union among them).
+    bool cInitializedMembers(ClassDecl* c, std::vector<Type*>& out) const
+    {
+      for (Decl* m : c->members)
+      {
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty())
+          return false; // (C11's anonymous member, or the unnamed type of a declarator)
+        if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+          continue; // (a type defined in it, an unnamed bit-field: no value)
+        out.push_back(static_cast<VariableDecl*>(m)->type);
+        if (c->keyword == Kw::union_)
+          break;
+      }
+      return true;
+    }
+    static ClassDecl* cClassOf(Type* t)
+    {
+      if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved || static_cast<NamedType*>(t)->resolved->kind != NodeKind::ClassDecl)
+        return nullptr;
+      return static_cast<ClassDecl*>(static_cast<NamedType*>(t)->resolved);
+    }
+    // A braced initializer of an object of type target: C converts each value to its member's or element's
+    // type as on assignment, and kpp's brace initialization, as C++'s, refuses one that narrows
+    // ([dcl.init.list] 7), a floating value for an integer, which gets the cast that says it is meant
+    // (vorbis's psych_44.h's `{99.}` of an `int coupling_pkHz[PACKETBLOBS]`: `(int)99.`). Followed while each
+    // aggregate has braces of its own: C's brace elision (values that run on into an aggregate's members),
+    // designators and the types this does not know are not, and kpp's error stays for what is there.
+    void cBracedInitializer(BraceInitExpr* braces, Type* target)
+    {
+      if (!braces->designators.empty())
+        return;
+      Type* t = cWithoutQualifiers(cUnaliased(target));
+      if (!t)
+        return;
+      std::vector<Type*> types;
+      if (t->kind == NodeKind::ArrayType)
+        types.assign(braces->args.size(), static_cast<ArrayType*>(t)->element);
+      else if (ClassDecl* c = cClassOf(t))
+      {
+        if (!cInitializedMembers(c, types))
+          return;
+      }
+      else
+        types.assign(1, target); // (a scalar's braces: `int x = {99.}`)
+      for (size_t a = 0; a < braces->args.size() && a < types.size(); ++a)
+      {
+        Expr* value = braces->args[a];
+        if (value->kind == NodeKind::BraceInitExpr)
+        {
+          cBracedInitializer(static_cast<BraceInitExpr*>(value), types[a]);
+          continue;
+        }
+        Type* member = cWithoutQualifiers(cUnaliased(types[a]));
+        if (!member || member->kind == NodeKind::ArrayType || cClassOf(member))
+          return; // (brace elision, or a string for a char array: not followed)
+        CArithmetic from = cArithmeticOf(value);
+        if (cArithmeticOfType(types[a]) == CArithmetic::Integer && (from == CArithmetic::Float || from == CArithmetic::Double))
+          cWriteCast(value, cSpelling(types[a]), "floating values in an integer's braces converted, as C converts them (C)");
+        else if (cIntegerNarrows(value, types[a]))
+          cWriteCast(value, cSpelling(cWithoutQualifiers(types[a])), "integers narrowed in braces converted, as C converts them (C)");
+        else
+          cConvert(value, types[a]);
+      }
     }
     // The typed pointer parameters of the C library's functions that C code passes a void* (the
     // converter does not read the C library's headers): by function, by argument index.
@@ -905,21 +2266,571 @@
       auto it = table.find(function);
       return it == table.end() ? nullptr : &it->second;
     }
-    // value, a void*, cast to the object pointer type spelled.
-    void cCast(Expr* value, const std::string& spelled)
+    // A type's spelling with the C macros it names written out as their uses at offset are (convertTokens):
+    // the type of mdct.c's `DATA_TYPE *T=_ogg_malloc(...)` is spelled DATA_TYPE, mdct.h's `#define DATA_TYPE
+    // float`, which the declaration writes as float and kpp does not know.
+    std::string cMacrosWrittenOut(const std::string& spelled, uint32_t offset)
     {
-      if (spelled.empty())
+      std::string out;
+      for (size_t k = 0; k < spelled.size();)
+      {
+        size_t e = k;
+        while (e < spelled.size() && isIdentChar(spelled[e]))
+          ++e;
+        if (e == k || isdigit((unsigned char)spelled[k]))
+        {
+          out += e == k ? spelled.substr(k++, 1) : spelled.substr(k, e - k);
+          k = std::max(k, e);
+          continue;
+        }
+        std::string word = spelled.substr(k, e - k);
+        bool qualified = (k >= 2 && spelled.compare(k - 2, 2, "::") == 0) || spelled.compare(e, 2, "::") == 0;
+        k = e;
+        if (!qualified && !cNamedConstant(word))
+        {
+          if (const std::string* own = cWrittenOutMacros && cWrittenOutMacros->count("*") ? cOwnObjectAt(word, offset) : nullptr)
+          {
+            out += rescanMacros(cExpandedObject(*own, offset), offset, word);
+            continue;
+          }
+          if (auto macro = objectMacros.find(word); macro != objectMacros.end() && macroHoldsAt(word, offset))
+          {
+            out += rescanMacros(cExpandedObject(macro->second, offset), offset, word);
+            continue;
+          }
+        }
+        out += word;
+      }
+      return out;
+    }
+    // value, a void*, cast to the object pointer type spelled.
+    void cCast(Expr* value, const std::string& typeSpelled) { cWriteCast(value, typeSpelled, "void* converted to object pointers with a cast (C)"); }
+    // value cast to the type spelled, the macros it names written out (`(T)value`, or `(T)(value)` where the
+    // cast would take less than all of it), counted as label. (written: the spelling is the conversion's text already)
+    void cWriteCast(Expr* value, const std::string& typeSpelled, const char* label, bool written = false)
+    {
+      if (typeSpelled.empty())
         return;
       Expr* bare = value;
       while (bare->kind == NodeKind::ParenExpr)
         bare = static_cast<ParenExpr*>(bare)->inner;
       uint32_t first = cFirstToken(value);
+      std::string spelled = written ? typeSpelled : cMacrosWrittenOut(typeSpelled, toks[first].offset);
       bool postfix = bare->kind == NodeKind::NameExpr || bare->kind == NodeKind::MemberExpr || bare->kind == NodeKind::CallExpr ||
-                     bare->kind == NodeKind::IndexExpr || value->kind == NodeKind::ParenExpr;
-      cInsertBefore(toks[first].offset, "(" + spelled + ")" + (postfix ? "" : "("));
+                     bare->kind == NodeKind::IndexExpr || bare->kind == NodeKind::LiteralExpr || value->kind == NodeKind::ParenExpr;
+      std::string cast = "(" + spelled + ")" + (postfix ? "" : "(");
+      // (a value that starts with a local macro's use: before its expansion, which would cancel it)
+      if (toks[first].getKind() == TokenKind::Identifier && first + 1 < toks.size() && toks[first + 1].is(P::LParen) &&
+          localMacroAt(std::string(spelling(first)), toks[first].offset))
+        cBeforeMacroUse[toks[first].offset] += cast;
+      else
+        cInsertOuter(toks[first].offset, cast);
       if (!postfix)
         insert(cExpressionEnd(first), ")");
-      counts.add("void* converted to object pointers with a cast (C)");
+      counts.add(label);
+    }
+    // The arithmetic type of a C expression, as far as a call of C's math functions needs it.
+    enum class CArithmetic { Unknown, Integer, Float, Double };
+    CArithmetic cArithmeticOfType(Type* t) const
+    {
+      t = cWithoutQualifiers(cUnaliased(t));
+      if (!t)
+        return CArithmetic::Unknown;
+      if (t->kind == NodeKind::NamedType)
+      {
+        // (an enumeration, or a system header's integer type by its name: stdint.h's uint32_t, which SDL's Uint32 is)
+        Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
+        return (d && d->kind == NodeKind::EnumDecl) || !exactIntegerName(t).empty() ? CArithmetic::Integer : CArithmetic::Unknown;
+      }
+      if (t->kind != NodeKind::BuiltinType)
+        return CArithmetic::Unknown;
+      switch (static_cast<BuiltinType*>(t)->keyword)
+      {
+        case Kw::float_: return CArithmetic::Float;
+        case Kw::double_: return CArithmetic::Double; // long double too: a double in kpp
+        case Kw::int_:
+        case Kw::char_:
+        case Kw::short_:
+        case Kw::long_:
+        case Kw::signed_:
+        case Kw::unsigned_:
+        case Kw::bool_:
+        case Kw::wchar_t_: return CArithmetic::Integer;
+        default: return CArithmetic::Unknown;
+      }
+    }
+    // The type C's usual arithmetic conversions give two operands.
+    static CArithmetic cUsualArithmetic(CArithmetic a, CArithmetic b)
+    {
+      if (a == CArithmetic::Double || b == CArithmetic::Double)
+        return CArithmetic::Double;
+      if (a == CArithmetic::Unknown || b == CArithmetic::Unknown)
+        return CArithmetic::Unknown;
+      return a == CArithmetic::Float || b == CArithmetic::Float ? CArithmetic::Float : CArithmetic::Integer;
+    }
+    CArithmetic cArithmeticOf(Expr* e)
+    {
+      if (!e)
+        return CArithmetic::Unknown;
+      switch (e->kind)
+      {
+        case NodeKind::ParenExpr: return cArithmeticOf(static_cast<ParenExpr*>(e)->inner);
+        case NodeKind::LiteralExpr:
+        {
+          auto* literal = static_cast<LiteralExpr*>(e);
+          if (literal->literalKind == TokenKind::Char)
+            return CArithmetic::Integer;
+          // (stdbool.h's true and false, 1 and 0: SDL3's `SDL_UpdateFullscreenMode(window, false, false)` of an
+          // SDL_FullscreenOp, whose SDL_FULLSCREEN_OP_LEAVE is 0)
+          if (literal->literalKind == TokenKind::Keyword && (literal->keyword == Kw::true_ || literal->keyword == Kw::false_))
+            return CArithmetic::Integer;
+          if (literal->literalKind != TokenKind::Number || e->token >= toks.size())
+            return CArithmetic::Unknown;
+          std::string_view s = spelling(e->token);
+          bool hex = s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+          bool floating = s.find('.') != std::string_view::npos || (hex ? s.find_first_of("pP") : s.find_first_of("eE")) != std::string_view::npos;
+          if (!floating)
+            return CArithmetic::Integer;
+          return !hex && (s.back() == 'f' || s.back() == 'F') ? CArithmetic::Float : CArithmetic::Double;
+        }
+        case NodeKind::CallExpr:
+        {
+          Expr* callee = static_cast<CallExpr*>(e)->callee;
+          while (callee->kind == NodeKind::ParenExpr)
+            callee = static_cast<ParenExpr*>(callee)->inner;
+          if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
+              static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
+          {
+            // C's math functions, which the converter does not read the headers of: a double, a float of the `f` ones
+            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
+            bool single = name.size() > 1 && name.back() == 'f' && cMathDoubleParameters(name.substr(0, name.size() - 1));
+            if (single || cMathDoubleParameters(name))
+              return cMathReturnsInteger(single ? name.substr(0, name.size() - 1) : name) ? CArithmetic::Integer
+                     : single                                                            ? CArithmetic::Float
+                                                                                         : CArithmetic::Double;
+          }
+          return cArithmeticOfType(cTypeOf(e));
+        }
+        case NodeKind::NameExpr:
+        {
+          auto* name = static_cast<NameExpr*>(e);
+          if ((name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl) || cSystemEnumeration(name))
+            return CArithmetic::Integer;
+          return cArithmeticOfType(cTypeOf(e));
+        }
+        case NodeKind::MemberExpr:
+        case NodeKind::IndexExpr:
+        case NodeKind::CastExpr: return cArithmeticOfType(cTypeOf(e));
+        case NodeKind::SizeofExpr: return CArithmetic::Integer;
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(e);
+          if (u->isKeyword)
+            return CArithmetic::Unknown;
+          switch (P(u->op))
+          {
+            case P::Minus:
+            case P::Plus:
+            case P::PlusPlus:
+            case P::MinusMinus:
+              return cArithmeticOf(u->operand); // (integer promotion keeps an integer an integer, a float a float)
+            case P::Bang:
+            case P::Tilde: return CArithmetic::Integer;
+            case P::Star: return cArithmeticOfType(cTypeOf(e));
+            default: return CArithmetic::Unknown;
+          }
+        }
+        case NodeKind::BinaryExpr:
+        {
+          auto* b = static_cast<BinaryExpr*>(e);
+          if (b->isKeyword)
+            return CArithmetic::Unknown;
+          switch (P(b->op))
+          {
+            case P::Plus:
+            case P::Minus:
+            case P::Star:
+            case P::Slash: return cUsualArithmetic(cArithmeticOf(b->lhs), cArithmeticOf(b->rhs));
+            case P::Assign:
+            case P::PlusAssign:
+            case P::MinusAssign:
+            case P::StarAssign:
+            case P::SlashAssign: return cArithmeticOf(b->lhs);
+            case P::Comma: return cArithmeticOf(b->rhs);
+            case P::Percent:
+            case P::Shl:
+            case P::Shr:
+            case P::Amp:
+            case P::Pipe:
+            case P::Caret:
+            case P::Less:
+            case P::Greater:
+            case P::LessEq:
+            case P::GreaterEq:
+            case P::EqEq:
+            case P::NotEq:
+            case P::AndAnd:
+            case P::OrOr: return CArithmetic::Integer;
+            default: return CArithmetic::Unknown;
+          }
+        }
+        case NodeKind::ConditionalExpr:
+        {
+          auto* c = static_cast<ConditionalExpr*>(e);
+          return c->then ? cUsualArithmetic(cArithmeticOf(c->then), cArithmeticOf(c->else_)) : CArithmetic::Unknown;
+        }
+        default: return CArithmetic::Unknown;
+      }
+    }
+    // The arithmetic type of a C constant's text by its spelling, a number (signed, in parentheses) as a
+    // literal's, and an integer's value (value); Unknown for any other text.
+    static CArithmetic cArithmeticOfText(std::string_view s, std::optional<long long>* value = nullptr)
+    {
+      auto trim = [](std::string_view& v)
+      {
+        while (!v.empty() && isspace((unsigned char)v.front()))
+          v.remove_prefix(1);
+        while (!v.empty() && isspace((unsigned char)v.back()))
+          v.remove_suffix(1);
+      };
+      trim(s);
+      while (s.size() >= 2 && s.front() == '(' && s.back() == ')')
+      {
+        size_t close = 0;
+        for (int depth = 0; close < s.size(); ++close)
+          if (s[close] == '(')
+            ++depth;
+          else if (s[close] == ')' && --depth == 0)
+            break;
+        if (close + 1 != s.size())
+          break; // (`(a)+(b)`: not one parenthesized whole)
+        s = s.substr(1, s.size() - 2);
+        trim(s);
+      }
+      bool negative = !s.empty() && s[0] == '-';
+      if (!s.empty() && (s[0] == '-' || s[0] == '+'))
+      {
+        s.remove_prefix(1);
+        trim(s);
+      }
+      if (s.empty() || !(isdigit((unsigned char)s[0]) || (s[0] == '.' && s.size() > 1 && isdigit((unsigned char)s[1]))))
+        return CArithmetic::Unknown;
+      bool hex = s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+      for (size_t k = 0; k < s.size(); ++k)
+        if (!(isalnum((unsigned char)s[k]) || s[k] == '.' ||
+              ((s[k] == '+' || s[k] == '-') && k > 0 && (hex ? s[k - 1] == 'p' || s[k - 1] == 'P' : s[k - 1] == 'e' || s[k - 1] == 'E'))))
+          return CArithmetic::Unknown;
+      if (s.find('.') != std::string_view::npos || (hex ? s.find_first_of("pP") : s.find_first_of("eE")) != std::string_view::npos)
+        return !hex && (s.back() == 'f' || s.back() == 'F') ? CArithmetic::Float : CArithmetic::Double;
+      if (value)
+      {
+        unsigned long long v = strtoull(std::string(s).c_str(), nullptr, 0); // (wrapping, as cOperandArithmetic's)
+        *value = (long long)(negative ? 0ULL - v : v);
+      }
+      return CArithmetic::Integer;
+    }
+    // The arithmetic type of an operand of a division, and its value where it is a known integer constant:
+    // a number, a macro constant of one (the parse reads PACKETBLOBS as a name it does not know), or
+    // arithmetic of them (`(PACKETBLOBS + 1) / 2`). The value wraps, as unsigned arithmetic: it only says
+    // whether a division is exact.
+    CArithmetic cOperandArithmetic(Expr* e, std::optional<long long>* value)
+    {
+      Expr* bare = e;
+      while (bare && bare->kind == NodeKind::ParenExpr)
+        bare = static_cast<ParenExpr*>(bare)->inner;
+      if (!bare)
+        return CArithmetic::Unknown;
+      if (bare->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(bare)->literalKind == TokenKind::Number && bare->token < toks.size())
+        return cArithmeticOfText(spelling(bare->token), value);
+      if (bare->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(bare)->resolved && bare->token < toks.size() &&
+          static_cast<NameExpr*>(bare)->name.parts.size() == 1 && static_cast<NameExpr*>(bare)->name.parts[0].symbol != UINT32_MAX)
+        if (std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(static_cast<NameExpr*>(bare)->name.parts[0].symbol)), toks[bare->token].offset))
+          return cArithmeticOfText(*text, value);
+      if (bare->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(bare)->isKeyword &&
+          (P(static_cast<UnaryExpr*>(bare)->op) == P::Minus || P(static_cast<UnaryExpr*>(bare)->op) == P::Plus))
+      {
+        std::optional<long long> operand;
+        CArithmetic a = cOperandArithmetic(static_cast<UnaryExpr*>(bare)->operand, &operand);
+        if (value && operand)
+          *value = P(static_cast<UnaryExpr*>(bare)->op) == P::Minus ? (long long)(0ULL - (unsigned long long)*operand) : *operand;
+        return a;
+      }
+      if (bare->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(bare)->isKeyword)
+      {
+        auto* b = static_cast<BinaryExpr*>(bare);
+        P op = P(b->op);
+        if (op == P::Plus || op == P::Minus || op == P::Star || op == P::Slash || op == P::Percent)
+        {
+          std::optional<long long> l, r;
+          CArithmetic a = cUsualArithmetic(cOperandArithmetic(b->lhs, &l), cOperandArithmetic(b->rhs, &r));
+          if (value && a == CArithmetic::Integer && l && r)
+          {
+            unsigned long long ul = (unsigned long long)*l, ur = (unsigned long long)*r;
+            if (op == P::Plus || op == P::Minus || op == P::Star)
+              *value = (long long)(op == P::Plus ? ul + ur : op == P::Minus ? ul - ur : ul * ur);
+            else if (*r != 0 && !(*l == std::numeric_limits<long long>::min() && *r == -1))
+              *value = op == P::Slash ? *l / *r : *l % *r;
+          }
+          return a;
+        }
+      }
+      return cArithmeticOf(e);
+    }
+    // C's math functions (math.h, C99), by the indexes of their double parameters. C converts an
+    // argument there to double (`acos(x)` of a float x is acos((double)x), a double result); kpp's C
+    // library declares C++'s float overloads beside some of them where a bare call finds them
+    // (clib/CMath.kpp's acos, hypot, rint...: <cmath>'s, for C++ code), so a float argument would
+    // take the float one, its float result.
+    static const std::vector<int>* cMathDoubleParameters(std::string_view function)
+    {
+      static const std::vector<int> first = {0}, firstTwo = {0, 1}, all = {0, 1, 2};
+      static const std::set<std::string_view> two = {"atan2", "copysign", "fdim", "fmax", "fmin", "fmod", "hypot", "nextafter", "pow", "remainder", "remquo"};
+      static const std::set<std::string_view> one = {
+        "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "floor",
+        "frexp", "ilogb", "ldexp", "lgamma", "llrint", "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nearbyint",
+        "nexttoward", "rint", "round", "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc"};
+      if (function == "fma")
+        return &all;
+      return two.count(function) ? &firstTwo : one.count(function) ? &first : nullptr;
+    }
+    // (C's math functions that return an integer: the others return a double, their `f` ones a float)
+    static bool cMathReturnsInteger(std::string_view function)
+    {
+      return function == "ilogb" || function == "lrint" || function == "lround" || function == "llrint" || function == "llround";
+    }
+    // A call of a function: each argument converted to its parameter, on the side of the function's declaration where
+    // the parameter points to a struct each driver defines.
+    void cConvertArguments(CallExpr* call, FunctionDecl* f)
+    {
+      for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
+        if (f->params[a]->kind == NodeKind::ParamDecl)
+        {
+          Type* type = cParameterType(static_cast<ParamDecl*>(f->params[a])->type);
+          bool core = cDeclOfTheCore(f, cDriverTagPointee(type));
+          cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
+        }
+    }
+    // A call through a pointer to a function, a variable's, a parameter's or a struct member's (hidapi's
+    // `device->backend->hid_close(device->device)`, which gives the void* it keeps to the backend's `hid_device *`): each
+    // argument converted to its parameter as a function's is, on the side of the pointer's declaration where the parameter
+    // points to a struct each driver defines. (declared: the variable that a macro's expansion at file scope declares,
+    // which the name names, cMacroDeclared: SDL's X11_XrmGetResource)
+    void cConvertThroughPointer(CallExpr* call, Expr* callee, Decl* declared = nullptr)
+    {
+      Decl* d = declared;
+      if (!d && callee->kind == NodeKind::NameExpr)
+        d = static_cast<NameExpr*>(callee)->resolved;
+      else if (!d && callee->kind == NodeKind::MemberExpr)
+      {
+        auto* m = static_cast<MemberExpr*>(callee);
+        if (m->member.parts.size() == 1)
+          d = cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow);
+        if (!d)
+          d = m->resolved;
+      }
+      Type* f = cWithoutQualifiers(cUnaliased(d ? cDeclType(d) : cTypeOf(callee)));
+      if (f && f->kind == NodeKind::PointerType)
+        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+      if (!f || f->kind != NodeKind::FunctionType)
+        return;
+      Span<Decl*> params = static_cast<FunctionType*>(f)->params;
+      for (size_t a = 0; a < call->args.size() && a < params.size(); ++a)
+        if (params[a]->kind == NodeKind::ParamDecl)
+        {
+          Type* type = cParameterType(static_cast<ParamDecl*>(params[a])->type);
+          bool core = d && cDeclOfTheCore(d, cDriverTagPointee(type));
+          cConvert(call->args[a], type, core ? CDriverSide::Core : CDriverSide::Driver);
+        }
+    }
+    // A parameter's type as C adjusts it: an array of T a pointer to T (C11 6.7.6.3 7), as cArrayParameters writes it
+    // (hidapi's Steam driver gives its `const void *data` to `SetFeatureReport(SDL_HIDAPI_Device *dev, const unsigned char
+    // uBuffer[65], ...)`, which C converts as to a `const unsigned char *`); any other as it is.
+    Type* cParameterType(Type* t)
+    {
+      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      if (!bare || bare->kind != NodeKind::ArrayType)
+        return t;
+      PointerType& pointer = cAdjustedParameters.emplace_back();
+      pointer.kind = NodeKind::PointerType;
+      pointer.token = bare->token;
+      pointer.pointee = static_cast<ArrayType*>(bare)->element;
+      return &pointer;
+    }
+    std::deque<PointerType> cAdjustedParameters; // (cParameterType's pointers, which stay where they are)
+    // A call of C's math functions: each double parameter's argument that is not a double already is
+    // converted to one, as C converts it (see cMathDoubleParameters).
+    void cMathArguments(CallExpr* call, std::string_view function)
+    {
+      const std::vector<int>* doubles = cMathDoubleParameters(function);
+      if (!doubles)
+        return;
+      for (int index : *doubles)
+      {
+        if (size_t(index) >= call->args.size() || cArithmeticOf(call->args[index]) == CArithmetic::Double)
+          continue;
+        Expr* value = call->args[index];
+        Expr* bare = value;
+        while (bare->kind == NodeKind::ParenExpr)
+          bare = static_cast<ParenExpr*>(bare)->inner;
+        uint32_t first = cFirstToken(value);
+        bool postfix = bare->kind == NodeKind::NameExpr || bare->kind == NodeKind::MemberExpr || bare->kind == NodeKind::CallExpr ||
+                       bare->kind == NodeKind::IndexExpr || bare->kind == NodeKind::LiteralExpr || value->kind == NodeKind::ParenExpr;
+        std::string cast = std::string("(double)") + (postfix ? "" : "(");
+        // (an argument that starts with a local macro's use, `acos(HALF(c) * 0.5f)`: before its expansion)
+        if (toks[first].getKind() == TokenKind::Identifier && first + 1 < toks.size() && toks[first + 1].is(P::LParen) &&
+            localMacroAt(std::string(spelling(first)), toks[first].offset))
+          cBeforeMacroUse[toks[first].offset] += cast;
+        else
+          cInsertBefore(toks[first].offset, cast);
+        if (!postfix)
+          insert(cExpressionEnd(first), ")");
+        counts.add("arguments of C's math functions converted to double, as C converts them (C)");
+      }
+    }
+    // Whether the text of a C expression is a double by its spelling: a cast to double (of its first
+    // operand, which makes an arithmetic expression a double), a double literal, or a call of C's math
+    // functions that return one.
+    static bool cDoubleText(std::string_view s)
+    {
+      while (!s.empty() && isspace((unsigned char)s.front()))
+        s.remove_prefix(1);
+      while (!s.empty() && isspace((unsigned char)s.back()))
+        s.remove_suffix(1);
+      if (s.starts_with("(double)"))
+        return true;
+      std::string_view unsigned_ = !s.empty() && (s[0] == '-' || s[0] == '+') ? s.substr(1) : s; // (a literal's sign)
+      bool number = !unsigned_.empty() && (isdigit((unsigned char)unsigned_[0]) || (unsigned_[0] == '.' && unsigned_.size() > 1 && isdigit((unsigned char)unsigned_[1])));
+      if (number)
+        s = unsigned_;
+      for (size_t k = 0; number && k < s.size(); ++k)
+        number = isalnum((unsigned char)s[k]) || s[k] == '.' || ((s[k] == '+' || s[k] == '-') && k > 0 && (s[k - 1] == 'e' || s[k - 1] == 'E'));
+      if (number && !(s.size() > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')))
+        return (s.find('.') != std::string_view::npos || s.find_first_of("eE") != std::string_view::npos) && s.back() != 'f' && s.back() != 'F';
+      size_t name = 0;
+      while (name < s.size() && (isalnum((unsigned char)s[name]) || s[name] == '_'))
+        ++name;
+      std::string_view called = s.substr(0, name);
+      if (name == 0 || name >= s.size() || s[name] != '(' || s.back() != ')' || !cMathDoubleParameters(called) || cMathReturnsInteger(called))
+        return false;
+      int depth = 0;
+      for (size_t k = name; k < s.size(); ++k)
+        if (s[k] == '(')
+          ++depth;
+        else if (s[k] == ')' && --depth == 0)
+          return k + 1 == s.size(); // (the whole text is the one call)
+      return false;
+    }
+    // The calls of C's math functions in a macro's expansion (stb_truetype's STBTT_sqrt(x), vorbis's
+    // toBARK(n)), whose arguments the parse never typed: each double parameter's argument converted
+    // to double, as C converts it, unless its text is a double already (cDoubleText). The direct
+    // calls are typed: cMathArguments.
+    std::string cMathArgumentsInText(const std::string& text) const
+    {
+      std::vector<std::pair<size_t, std::string>> inserts;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t j = i + 1;
+          while (j < text.size() && text[j] != c)
+            j += text[j] == '\\' ? 2 : 1;
+          i = std::min(j + 1, text.size());
+          continue;
+        }
+        if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))
+        {
+          size_t j = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+          i = j == std::string::npos ? text.size() : text[i + 1] == '/' ? j : j + 2;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < text.size() && isIdentChar(text[j]))
+          ++j;
+        size_t before = i == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", i - 1);
+        bool member = before != std::string::npos && (text[before] == '.' || text[before] == ':' || (text[before] == '>' && before > 0 && text[before - 1] == '-'));
+        size_t open = text.find_first_not_of(" \t\r\n", j);
+        const std::vector<int>* doubles = !member && open != std::string::npos && text[open] == '(' ? cMathDoubleParameters(std::string_view(text).substr(i, j - i)) : nullptr;
+        i = j;
+        if (!doubles)
+          continue;
+        std::vector<std::pair<size_t, size_t>> args;
+        size_t k = open + 1, argStart = k;
+        bool closed = false;
+        for (int depth = 0; k < text.size(); ++k)
+        {
+          char ch = text[k];
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
+            for (++k; k < text.size() && text[k] != ch; ++k)
+              k += text[k] == '\\';
+          else if (ch == '(' || ch == '[' || ch == '{')
+            ++depth;
+          else if (ch == ')' || ch == ']' || ch == '}')
+          {
+            if (depth == 0)
+            {
+              closed = ch == ')';
+              break;
+            }
+            --depth;
+          }
+          else if (ch == ',' && depth == 0)
+          {
+            args.push_back({argStart, k});
+            argStart = k + 1;
+          }
+        }
+        if (!closed)
+          continue;
+        args.push_back({argStart, k});
+        for (int index : *doubles)
+        {
+          if (size_t(index) >= args.size())
+            continue;
+          auto [b, e] = args[index];
+          while (b < e && isspace((unsigned char)text[b]))
+            ++b;
+          while (e > b && isspace((unsigned char)text[e - 1]))
+            --e;
+          std::string_view arg = std::string_view(text).substr(b, e - b);
+          if (arg.empty() || cDoubleText(arg))
+            continue;
+          // (a name or a parenthesized whole takes the cast as it is; anything else in parentheses)
+          bool whole = std::all_of(arg.begin(), arg.end(), [](char ch) { return isIdentChar(ch); });
+          if (!whole && arg.front() == '(')
+          {
+            int depth = 0;
+            size_t close = 0;
+            for (; close < arg.size(); ++close)
+              if (arg[close] == '(')
+                ++depth;
+              else if (arg[close] == ')' && --depth == 0)
+                break;
+            whole = close + 1 == arg.size();
+          }
+          inserts.push_back({b, whole ? "(double)" : "(double)("});
+          if (!whole)
+            inserts.push_back({e, ")"});
+        }
+      }
+      if (inserts.empty())
+        return text;
+      std::stable_sort(inserts.begin(), inserts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      std::string out;
+      size_t pos = 0;
+      for (const auto& [at, s] : inserts)
+      {
+        out.append(text, pos, at - pos);
+        out += s;
+        pos = at;
+      }
+      out.append(text, pos, std::string::npos);
+      return out;
     }
     void cWalkExprs(Span<Expr*> es)
     {
@@ -943,33 +2854,79 @@
             callee = static_cast<ParenExpr*>(callee)->inner;
           if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
-            if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol)))
+          {
+            // (not a macro of the name: vorbis's os.h makes rint `floor((x)+0.5f)` on Windows, its argument as it is)
+            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
+            bool macro = callee->token >= toks.size() || localMacroAt(std::string(name), toks[callee->token].offset);
+            // (a system function as kpp's C import declares it: its pointer parameters take what C converts, OpenSSL's
+            // `SSL_SESSION_free(ptr)` a void* ptr)
+            auto declared = cSystemDeclarations && !macro ? cSystemDeclarations->find(std::string(name)) : std::map<std::string, FunctionDecl*>::const_iterator();
+            if (cSystemDeclarations && !macro && declared != cSystemDeclarations->end())
+            {
+              // (and its enumeration parameters an integer: glibc's `getrlimit(resource, &limit)` of an int resource, whose
+              // parameter is an __rlimit_resource_t, an enumeration with _GNU_SOURCE)
+              for (size_t a = 0; a < call->args.size() && a < declared->second->params.size(); ++a)
+                if (declared->second->params[a]->kind == NodeKind::ParamDecl)
+                  if (Type* type = cParameterType(static_cast<ParamDecl*>(declared->second->params[a])->type);
+                      !cIntegerToEnumeration(call->args[a], type) && !cZeroMacroToNullPointer(call->args[a], type))
+                    cConvertPointer(call->args[a], type);
+            }
+            else if (Decl* d = macro ? nullptr : cMacroDeclared(std::string(name)))
+            {
+              // (one that a macro's expansion at file scope declares, a function or a pointer to one: SDL_x11dyn.h's
+              // SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`, whose X11_XrmGetResource takes the literals SDL
+              // gives it as char*)
+              if (d->kind == NodeKind::FunctionDecl)
+                cConvertArguments(call, static_cast<FunctionDecl*>(d));
+              else
+                cConvertThroughPointer(call, callee, d);
+            }
+            else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
                   cCast(call->args[index], spelled);
+            if (!macro)
+              cMathArguments(call, name);
+          }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
-          {
-            auto* f = static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved);
-            for (size_t a = 0; a < call->args.size() && a < f->params.size(); ++a)
-              if (f->params[a]->kind == NodeKind::ParamDecl)
-                cConvert(call->args[a], static_cast<ParamDecl*>(f->params[a])->type);
-          }
+            cConvertArguments(call, static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved));
+          else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)
+            cConvertThroughPointer(call, callee);
           break;
         }
         case NodeKind::IndexExpr:
           cWalkExpr(static_cast<IndexExpr*>(e)->base);
           cWalkExprs(static_cast<IndexExpr*>(e)->args);
+          cDriverBaseCast(static_cast<IndexExpr*>(e)->base);
           break;
-        case NodeKind::MemberExpr: cWalkExpr(static_cast<MemberExpr*>(e)->base); break;
-        case NodeKind::UnaryExpr: cWalkExpr(static_cast<UnaryExpr*>(e)->operand); break;
+        case NodeKind::MemberExpr:
+          cWalkExpr(static_cast<MemberExpr*>(e)->base);
+          if (static_cast<MemberExpr*>(e)->op == P::Arrow)
+            cDriverBaseCast(static_cast<MemberExpr*>(e)->base);
+          break;
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(e);
+          cWalkExpr(u->operand);
+          if (!u->isKeyword && !u->postfix && P(u->op) == P::Star)
+            cDriverDerefCast(u->operand);
+          break;
+        }
         case NodeKind::BinaryExpr:
         {
           auto* b = static_cast<BinaryExpr*>(e);
+          cCastOfUnary(b);
           cWalkExpr(b->lhs);
           cWalkExpr(b->rhs);
           if (!b->isKeyword && b->op == uint32_t(P::Assign))
-            cConvert(b->rhs, cTypeOf(b->lhs));
+            cConvert(b->rhs, cTypeOf(b->lhs), cDriverSideOf(b->lhs), {cFirstToken(b->lhs), cLastToken(b->lhs)});
+          if (!b->isKeyword && (P(b->op) == P::EqEq || P(b->op) == P::NotEq))
+          {
+            cDriverComparison(b->lhs, b->rhs);
+            if (!cZeroMacroToNullPointer(b->rhs, cTypeOf(b->lhs)))
+              cZeroMacroToNullPointer(b->lhs, cTypeOf(b->rhs));
+          }
           break;
         }
         case NodeKind::ConditionalExpr:
@@ -984,11 +2941,262 @@
         {
           auto* cast = static_cast<CastExpr*>(e);
           cWalkExpr(cast->operand);
+          cParenthesizedCastOperand(cast->operand);
+          cCompoundLiteralOfMacro(cast);
           break;
         }
         case NodeKind::SizeofExpr: cWalkExpr(static_cast<SizeofExpr*>(e)->operand); break;
-        case NodeKind::BraceInitExpr: cWalkExprs(static_cast<BraceInitExpr*>(e)->args); break;
+        case NodeKind::BraceInitExpr:
+          cArrayDesignators(static_cast<BraceInitExpr*>(e));
+          cWalkExprs(static_cast<BraceInitExpr*>(e)->args);
+          break;
+        case NodeKind::FunctionalCastExpr:
+        {
+          auto* literal = static_cast<FunctionalCastExpr*>(e);
+          if (literal->braced && literal->args.size() == 1 && literal->args[0]->kind == NodeKind::BraceInitExpr)
+            cBracesTypes.emplace(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
+          cWalkExprs(literal->args);
+          if (literal->braced && literal->token < toks.size() && toks[literal->token].is(P::LParen))
+            cCompoundLiteral(literal);
+          break;
+        }
         default: break;
+      }
+    }
+    // C: a compound literal `(T){...}` (the parse reads one of a type's name only), written `T{...}`, as kpp builds a
+    // value: SDL's `return (VkComponentMapping){...};` and `X11_XSyncCreateCounter(display, (XSyncValue){0, 0})`. Without
+    // its parentheses, and without the `struct` or `union` of an elaborated name (`(struct Point){1, 2}` is `Point{1, 2}`,
+    // as `struct Point{` would define one); its braces converted as an initializer's of T are.
+    void cCompoundLiteral(FunctionalCastExpr* literal)
+    {
+      if (literal->args.size() != 1 || literal->args[0]->kind != NodeKind::BraceInitExpr ||
+          literal->type->kind != NodeKind::NamedType)
+        return;
+      uint32_t open = literal->token, type = literal->type->token, brace = literal->args[0]->token;
+      uint32_t close = brace;
+      while (close > type && (close == brace || toks[close].getKind() == TokenKind::Directive))
+        --close;
+      if (close <= type || !toks[close].is(P::RParen) || !toks[brace].is(P::LBrace))
+        return;
+      remove(toks[open].offset, toks[type].offset - toks[open].offset);
+      if (toks[type].is(Kw::struct_) || toks[type].is(Kw::union_) || toks[type].is(Kw::enum_))
+        remove(toks[type].offset, toks[type + 1].offset - toks[type].offset);
+      remove(toks[close].offset, toks[brace].offset - toks[close].offset);
+      cBracedInitializer(static_cast<BraceInitExpr*>(literal->args[0]), literal->type);
+      counts.add("compound literals written T{...} (C)");
+    }
+    // C: a compound literal whose braces a macro holds, `(VkComponentMapping)IDENTITY_SWIZZLE` (SDL_gpu_vulkan.c's
+    // `#define IDENTITY_SWIZZLE { VK_COMPONENT_SWIZZLE_IDENTITY, ... }`), which the parse reads as a cast of a name: the
+    // macro is written out at its use, and the parentheses go as a compound literal's do (cCompoundLiteral),
+    // `VkComponentMapping{ ... }`; they stayed, `(VkComponentMapping){ ... }`, a parenthesised name before braces.
+    void cCompoundLiteralOfMacro(CastExpr* cast)
+    {
+      if (cast->operand->kind != NodeKind::NameExpr || cast->type->kind != NodeKind::NamedType)
+        return;
+      auto* name = static_cast<NameExpr*>(cast->operand);
+      if (name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX || name->token >= toks.size())
+        return;
+      std::string spelled(symbols.name(name->name.parts[0].symbol));
+      std::optional<std::string> body = cNamedConstant(spelled) ? std::nullopt : cMacroTextAt(spelled, toks[name->token].offset);
+      if (!body || !cOneBraceList(trimmed(*body)))
+        return;
+      uint32_t open = cast->token, type = cast->type->token, close = name->token;
+      while (close > type && (close == name->token || toks[close].getKind() == TokenKind::Directive))
+        --close;
+      if (close <= type || !toks[open].is(P::LParen) || !toks[close].is(P::RParen))
+        return;
+      remove(toks[open].offset, toks[type].offset - toks[open].offset);
+      if (toks[type].is(Kw::struct_) || toks[type].is(Kw::union_) || toks[type].is(Kw::enum_))
+        remove(toks[type].offset, toks[type + 1].offset - toks[type].offset);
+      remove(toks[close].offset, toks[name->token].offset - toks[close].offset);
+      counts.add("compound literals whose braces a macro holds written T{...} (C)");
+    }
+    // C: a macro's expansion at file scope in a file whose statics are its own (cPrivate: a source, or a header given
+    // alone) with the word `static` beginning a declaration (at its start, or after a `;` or a `}` outside every bracket)
+    // written `private`, as writePrivate writes a static the parse reads: SDL_render_vulkan.c's `VULKAN_FUNCTIONS()` of
+    // `static PFN_##name name = NULL;`, whose `static PFN_vkCreateInstance vkCreateInstance` stayed, which kpp reads as
+    // the program's name (SDL_gpu_vulkan.c's of the name was then an error). A static inside a function the expansion
+    // defines stays, and so does one a header the file includes names (shared, cSharedStatics). written counts the words.
+    static std::string cPrivateStatics(const std::string& expansion, const std::set<std::string>* shared, int& written)
+    {
+      std::string out;
+      out.reserve(expansion.size() + 16);
+      int depth = 0;
+      bool declarationStart = true;
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char c = expansion[i];
+        size_t end = i + 1;
+        if (c == '"' || c == '\'')
+        {
+          while (end < expansion.size() && expansion[end] != c)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+        }
+        else if (c == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          bool block = expansion[i + 1] == '*'; // (a comment, the marks of a use inside it too, is no word of a declaration)
+          size_t close = block ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          end = close == std::string::npos ? expansion.size() : close + (block ? 2 : 0);
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        else if (isalpha((unsigned char)c) || c == '_')
+        {
+          while (end < expansion.size() && (isalnum((unsigned char)expansion[end]) || expansion[end] == '_'))
+            ++end;
+          if (depth == 0 && declarationStart && expansion.compare(i, end - i, "static") == 0 &&
+              !(shared && shared->count(cDeclaredNameIn(expansion, end))))
+          {
+            out += "private";
+            ++written;
+            declarationStart = false;
+            i = end;
+            continue;
+          }
+        }
+        else if (c == '(' || c == '[' || c == '{')
+          ++depth;
+        else if ((c == ')' || c == ']' || c == '}') && depth > 0)
+          --depth;
+        out.append(expansion, i, end - i);
+        if (!isspace((unsigned char)c))
+          declarationStart = depth == 0 && (c == ';' || c == '}');
+        i = end;
+      }
+      return out;
+    }
+    // The name a declaration in a macro's expansion declares, its words from `from` on: the last before its parameters,
+    // initializer, bounds or end, past GCC's and MSVC's attributes, or the one after `(*` (a pointer to a function).
+    static std::string cDeclaredNameIn(const std::string& text, size_t from)
+    {
+      std::string name;
+      for (size_t i = from; i < text.size();)
+      {
+        char c = text[i];
+        if (isalpha((unsigned char)c) || c == '_')
+        {
+          size_t end = i;
+          while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '_'))
+            ++end;
+          std::string word = text.substr(i, end - i);
+          i = end;
+          size_t open = text.find_first_not_of(" \t", i);
+          if ((word == "__attribute__" || word == "__declspec") && open != std::string::npos && text[open] == '(')
+          {
+            for (int depth = 0; open < text.size(); ++open)
+              if (text[open] == '(')
+                ++depth;
+              else if (text[open] == ')' && --depth == 0)
+                break;
+            i = open + 1;
+            continue;
+          }
+          name = word;
+          continue;
+        }
+        if (c == '(')
+        {
+          size_t next = text.find_first_not_of(" \t", i + 1);
+          if (next == std::string::npos || text[next] != '*')
+            return name;
+          i = next + 1;
+          continue;
+        }
+        if (c == '=' || c == ';' || c == '[' || c == '{' || c == ',' || c == ')')
+          return name;
+        ++i;
+      }
+      return name;
+    }
+    // Whether text is one brace list, `{ ... }`, its first brace closed by its last character (not `{ 1 }, { 2 }`).
+    static bool cOneBraceList(const std::string& text)
+    {
+      if (text.size() < 2 || text.front() != '{' || text.back() != '}')
+        return false;
+      int depth = 0;
+      for (size_t i = 0; i < text.size(); ++i)
+      {
+        char c = text[i];
+        if (c == '"' || c == '\'')
+        {
+          for (++i; i < text.size() && text[i] != c; ++i)
+            if (text[i] == '\\')
+              ++i;
+          continue;
+        }
+        if (c == '{')
+          ++depth;
+        else if (c == '}' && --depth == 0)
+          return i + 1 == text.size();
+      }
+      return false;
+    }
+    // C: an array's elements designated, `[N] = value` (SDL_shaders_gpu.c's shader tables, `[VERT_SHADER_LINEPOINT] = {`):
+    // kpp's braces give an array its elements in order, so a designator goes where N is the element's place, the one
+    // after the element before it (the first's 0), N an integer written as one or an enumerator whose value is known
+    // (cEnumeratorValues; not a name that is a macro there). A value is one element where it has braces of its own, or
+    // where the elements are scalars; any other may run on into an element's members (C's brace elision: `{ 1, [1] = 3, 4 }`
+    // of an array of pairs gives the first pair's x and the second pair), so its place is not known. The types of braces
+    // known: a variable's, a compound literal's and an element's of those that are arrays (cBracesTypes). Any other
+    // designator is an error: an element out of its place, or one that leaves others to C's zeroes before it, has no kpp
+    // of that meaning.
+    std::map<const BraceInitExpr*, Type*> cBracesTypes;
+    void cArrayDesignators(BraceInitExpr* braces)
+    {
+      auto known = cBracesTypes.find(braces);
+      Type* type = known == cBracesTypes.end() ? nullptr : cWithoutQualifiers(cUnaliased(known->second));
+      Type* element = type && type->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(type)->element : nullptr;
+      if (element)
+        for (Expr* a : braces->args)
+          if (a && a->kind == NodeKind::BraceInitExpr)
+            cBracesTypes.emplace(static_cast<BraceInitExpr*>(a), element);
+      if (braces->indexes.empty())
+        return;
+      Type* scalar = element ? cWithoutQualifiers(cUnaliased(element)) : nullptr;
+      auto braced = [](Expr* a) { return a && a->kind == NodeKind::BraceInitExpr; };
+      bool elements = (scalar && (scalar->kind == NodeKind::PointerType || cArithmeticOfType(scalar) != CArithmetic::Unknown)) ||
+                      std::all_of(braces->args.begin(), braces->args.end(), braced);
+      int64_t place = 0;
+      for (size_t a = 0; a < braces->indexes.size() && a < braces->args.size(); ++a, ++place)
+      {
+        Expr* index = braces->indexes[a];
+        if (!index)
+          continue;
+        uint32_t open = index->token;
+        while (open > 0 && !toks[open].is(P::LBracket))
+          --open;
+        uint32_t close = open;
+        for (int depth = 0; close < toks.size(); ++close)
+          if (toks[close].is(P::LBracket))
+            ++depth;
+          else if (toks[close].is(P::RBracket) && --depth == 0)
+            break;
+        std::string designator = "an array designator, `" + std::string(text.substr(toks[open].offset, toks[close].offset + 1 -
+                                 toks[open].offset)) + "`, ";
+        bool macro = false;
+        for (uint32_t k = open + 1; k < close; ++k)
+          if (toks[k].getKind() == TokenKind::Identifier)
+            if (std::string name(spelling(k)); objectMacros.count(name) && macroHoldsAt(name, toks[k].offset))
+              macro = true;
+        std::optional<int64_t> value =
+          cEnumeratorValues && !macro ? cIntegerConstant(index, toks, text, *cEnumeratorValues) : std::nullopt;
+        if (!elements)
+          error(toks[open].offset, designator + "among values that the conversion does not count as the array's elements (a "
+                "value without braces of its own is one element of an array of scalars, of a variable's or a compound "
+                "literal's own type): kpp's braces give an array its elements in order, without designators");
+        else if (!value)
+          error(toks[open].offset, designator + "whose index the conversion does not read (an integer written as one, or an "
+                "enumerator of literals): kpp's braces give an array its elements in order, without designators");
+        else if (*value != place)
+          error(toks[open].offset, designator + "of element " + std::to_string(*value) + " where the braces are at element " +
+                std::to_string(place) + ": kpp's braces give an array its elements in order, without designators");
+        else if (close + 2 < toks.size() && toks[close + 1].is(P::Assign))
+        {
+          remove(toks[open].offset, toks[close + 2].offset - toks[open].offset);
+          counts.add("array designators of elements in their place dropped (C)");
+        }
       }
     }
     void cWalkVariable(Decl* d)
@@ -996,9 +3204,215 @@
       if (d->kind != NodeKind::VariableDecl)
         return;
       auto* v = static_cast<VariableDecl*>(d);
+      if (v->init && v->init->kind == NodeKind::BraceInitExpr)
+        cBracesTypes.emplace(static_cast<BraceInitExpr*>(v->init), v->type);
       cWalkExpr(v->init);
-      if (!v->bracedInit)
-        cConvert(v->init, v->type);
+      if (v->init && v->init->kind == NodeKind::BraceInitExpr)
+        cBracedInitializer(static_cast<BraceInitExpr*>(v->init), v->type);
+      else if (!v->bracedInit)
+        cConvert(v->init, v->type, CDriverSide::Driver, cDeclaredName(v));
+    }
+    // The token of a variable's name in its declaration, before its initializer (`void (*handler)(int) = ...`), or none.
+    CAssigned cDeclaredName(VariableDecl* v) const
+    {
+      if (!v->init || v->name.empty() || v->name.last().symbol == UINT32_MAX)
+        return {};
+      uint32_t end = cFirstToken(v->init);
+      for (uint32_t k = v->token; k < end && k < toks.size(); ++k)
+        if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == symbols.name(v->name.last().symbol))
+          return {k, k};
+      return {};
+    }
+    // C: an enumeration's value stepped by ++ or -- where the value goes unused, a statement's or a for's step (curl's
+    // `for(i = (enum dupstring)0; i < STRING_LAST; i++)`, http.c's `http->sending++` of a member's anonymous enumeration):
+    // C reads `i = i + 1`, the int converted back to the enumeration as on assignment, which kpp, as C++, refuses ("a value
+    // of type int32 does not convert to the enumeration dupstring without a cast"). Written so, `i = (dupstring)(i + 1)`,
+    // the operand's text with the conversion's edits in it (run(): cEnumerationSteps), the type as cSpelling names it or
+    // decltype of the operand where it has no name. An operand that is a name or a chain of members of one (`a.b`,
+    // `a->b`), so that writing it twice reads the same object; any other stays an error of kpp's. A compound assignment
+    // likewise (SDL3's X11 driver keeps its window's pending operations as bits of an anonymous enumeration,
+    // `data->pending_operation |= X11_PENDING_OP_MOVE;`, `&= ~X11_PENDING_OP_MOVE;`): `x = (T)(x | v)`.
+    struct CEnumerationStep
+    {
+      uint32_t operandBegin, operandEnd, opBegin, opEnd;
+      bool postfix, increment;
+      std::string type;     // (empty: decltype of the operand)
+      std::string compound; // a compound assignment's operator (`|`), whose value ends at valueEnd; empty for ++ and --
+      uint32_t valueEnd = 0;
+    };
+    std::vector<CEnumerationStep> cEnumerationSteps;
+    // The last token of an operand's tokens from first: a name, then `.` or `->` and a name, as many times as there are;
+    // UINT32_MAX where first is no name.
+    uint32_t cMemberChainEnd(uint32_t first) const
+    {
+      if (first >= toks.size() || toks[first].getKind() != TokenKind::Identifier)
+        return UINT32_MAX;
+      uint32_t last = first;
+      while (last + 2 < toks.size() && (toks[last + 1].is(P::Dot) || toks[last + 1].is(P::Arrow)) &&
+             toks[last + 2].getKind() == TokenKind::Identifier)
+        last += 2;
+      return last;
+    }
+    void cEnumerationStep(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e)
+        return;
+      if (e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword && P(static_cast<BinaryExpr*>(e)->op) == P::Comma)
+      {
+        cEnumerationStep(static_cast<BinaryExpr*>(e)->lhs);
+        cEnumerationStep(static_cast<BinaryExpr*>(e)->rhs);
+        return;
+      }
+      std::function<bool(Expr*)> plain = [&](Expr* x)
+      {
+        if (x->kind == NodeKind::NameExpr)
+          return static_cast<NameExpr*>(x)->name.parts.size() == 1;
+        return x->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(x)->member.parts.size() == 1 && plain(static_cast<MemberExpr*>(x)->base);
+      };
+      if (e->kind == NodeKind::BinaryExpr)
+      {
+        cEnumerationCompoundAssignment(static_cast<BinaryExpr*>(e), plain);
+        return;
+      }
+      if (e->kind != NodeKind::UnaryExpr)
+        return;
+      auto* u = static_cast<UnaryExpr*>(e);
+      if (u->isKeyword || (P(u->op) != P::PlusPlus && P(u->op) != P::MinusMinus))
+        return;
+      if (!plain(u->operand))
+        return;
+      Type* type = cTypeOf(u->operand);
+      EnumDecl* enumeration = cEnumerationOf(type);
+      if (!enumeration || enumeration->isClass)
+        return;
+      uint32_t first = u->postfix ? cFirstToken(u->operand) : u->token + 1, last = cMemberChainEnd(first);
+      if (last == UINT32_MAX)
+        return;
+      uint32_t op = u->postfix ? last + 1 : u->token;
+      if (op >= toks.size() || !(toks[op].is(P::PlusPlus) || toks[op].is(P::MinusMinus)) || (!u->postfix && op + 1 != first))
+        return;
+      std::string spelled = enumeration->name.empty() ? std::string() : cSpelling(cWithoutQualifiers(type));
+      if (spelled.rfind("__anon", 0) == 0) // (the parser's name of an anonymous one, which the code cannot name)
+        spelled.clear();
+      cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), bool(u->postfix), P(u->op) == P::PlusPlus, spelled});
+      counts.add("C enumerations stepped by ++ or -- written as C reads them (C)");
+    }
+    void cEnumerationCompoundAssignment(BinaryExpr* b, const std::function<bool(Expr*)>& plain)
+    {
+      static const std::map<P, const char*> operators = {
+        {P::PipeAssign, "|"}, {P::AmpAssign, "&"},  {P::CaretAssign, "^"}, {P::PlusAssign, "+"}, {P::MinusAssign, "-"},
+        {P::StarAssign, "*"}, {P::SlashAssign, "/"}, {P::PercentAssign, "%"}, {P::ShlAssign, "<<"}, {P::ShrAssign, ">>"}};
+      auto written = b->isKeyword ? operators.end() : operators.find(P(b->op));
+      if (written == operators.end() || !b->rhs || !plain(b->lhs))
+        return;
+      Type* type = cTypeOf(b->lhs);
+      EnumDecl* enumeration = cEnumerationOf(type);
+      if (!enumeration || enumeration->isClass)
+        return;
+      uint32_t first = cFirstToken(b->lhs), last = cMemberChainEnd(first);
+      if (last == UINT32_MAX)
+        return;
+      uint32_t op = last + 1;
+      if (op >= toks.size() || !toks[op].is(written->first) || cFirstToken(b->rhs) != op + 1)
+        return;
+      std::string spelled = enumeration->name.empty() ? std::string() : cSpelling(cWithoutQualifiers(type));
+      if (spelled.rfind("__anon", 0) == 0)
+        spelled.clear();
+      cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), false, false, spelled,
+                                   written->second, cExpressionEnd(op + 1)});
+      counts.add("C enumerations given a compound assignment written as C reads it (C)");
+    }
+    // C: a goto that jumps forward past a local's initialization into its scope, to the cleanup at the function's end
+    // (SDL3's portal dialog: `if (!signal_id) goto incorrect_type; ... SignalCallback *data = SDL_malloc(...); ...
+    // incorrect_type: ...`). C allows it, the local holding no value at the label; C++ makes it ill-formed ([stmt.dcl]
+    // 3), as kpp does ("the goto to incorrect_type skips the initialization of a variable in scope at the label"). The
+    // local's declaration is written as a declaration and an assignment, `SignalCallback *data; data = ...;`, which
+    // the goto jumps past as C++ does past a scalar's without an initializer (kpp gives it zero, where C leaves it
+    // indeterminate). A declaration of one local in a block (not a for's), whose initializer is no braces and whose
+    // type is no array and has no const of its own; any other stays an error of kpp's. (run(): cSplitInitializations,
+    // the local's name with the conversion's edits in it.)
+    struct CSplitInitialization
+    {
+      uint32_t nameBegin, nameEnd, assign;
+    };
+    std::vector<CSplitInitialization> cSplitInitializations;
+    void cGotosPastInitializations(Stmt* body)
+    {
+      struct Local
+      {
+        VariableDecl* v;
+        uint32_t at, scopeEnd;
+      };
+      std::vector<Local> locals;
+      std::map<uint32_t, std::vector<uint32_t>> labels, gotos; // by label: the offsets of its label, of its gotos
+      std::function<void(Stmt*, uint32_t)> walk = [&](Stmt* s, uint32_t scopeEnd)
+      {
+        if (!s || s->token >= toks.size())
+          return;
+        switch (s->kind)
+        {
+          case NodeKind::BlockStmt:
+          {
+            auto* b = static_cast<BlockStmt*>(s);
+            uint32_t end = b->endToken && b->endToken < toks.size() ? toks[b->endToken].offset : scopeEnd;
+            for (Stmt* inner : b->stmts)
+              walk(inner, end);
+            break;
+          }
+          case NodeKind::DeclStmt:
+          {
+            auto* d = static_cast<DeclStmt*>(s);
+            if (d->decls.size() == 1 && d->decls[0]->kind == NodeKind::VariableDecl)
+            {
+              auto* v = static_cast<VariableDecl*>(d->decls[0]);
+              if (v->init && !(v->flags & (DF_Static | DF_Extern | DF_ThreadLocal | DF_Typedef)))
+                locals.push_back({v, toks[s->token].offset, scopeEnd});
+            }
+            break;
+          }
+          case NodeKind::LabelStmt: labels[static_cast<LabelStmt*>(s)->label].push_back(toks[s->token].offset); break;
+          case NodeKind::GotoStmt: gotos[static_cast<GotoStmt*>(s)->label].push_back(toks[s->token].offset); break;
+          case NodeKind::IfStmt:
+            walk(static_cast<IfStmt*>(s)->then, scopeEnd);
+            walk(static_cast<IfStmt*>(s)->else_, scopeEnd);
+            break;
+          case NodeKind::ForStmt: walk(static_cast<ForStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::WhileStmt: walk(static_cast<WhileStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::DoStmt: walk(static_cast<DoStmt*>(s)->body, scopeEnd); break;
+          case NodeKind::SwitchStmt: walk(static_cast<SwitchStmt*>(s)->body, scopeEnd); break;
+          default: break;
+        }
+      };
+      walk(body, uint32_t(text.size()));
+      if (gotos.empty())
+        return;
+      for (const Local& local : locals)
+      {
+        bool skipped = false;
+        for (const auto& [label, at] : labels)
+        {
+          auto jumps = gotos.find(label);
+          if (at.size() != 1 || at[0] <= local.at || at[0] >= local.scopeEnd || jumps == gotos.end())
+            continue;
+          for (uint32_t from : jumps->second)
+            skipped = skipped || from < local.at;
+        }
+        if (!skipped)
+          continue;
+        VariableDecl* v = local.v;
+        Type* type = v->type;
+        if (v->bracedInit || v->init->kind == NodeKind::BraceInitExpr || !type || type->kind == NodeKind::ConstType ||
+            type->kind == NodeKind::ArrayType || v->name.empty() || v->name.last().symbol == UINT32_MAX)
+          continue;
+        uint32_t first = cFirstToken(v->init);
+        if (first < 2 || first >= toks.size() || !toks[first - 1].is(P::Assign) ||
+            toks[first - 2].getKind() != TokenKind::Identifier || spelling(first - 2) != symbols.name(v->name.last().symbol))
+          continue;
+        cSplitInitializations.push_back({toks[first - 2].offset, endOffset(first - 2), toks[first - 1].offset});
+        counts.add("C locals a goto jumps past the initialization of declared, then assigned (C)");
+      }
     }
     void cWalkStmt(Stmt* s, FunctionDecl* function)
     {
@@ -1021,7 +3435,10 @@
           for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
             cWalkStmt(inner, function);
           break;
-        case NodeKind::ExprStmt: cWalkExpr(static_cast<ExprStmt*>(s)->expr); break;
+        case NodeKind::ExprStmt:
+          cWalkExpr(static_cast<ExprStmt*>(s)->expr);
+          cEnumerationStep(static_cast<ExprStmt*>(s)->expr);
+          break;
         case NodeKind::DeclStmt:
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             cWalkVariable(d);
@@ -1041,6 +3458,7 @@
           cWalkStmt(f->init, function);
           walkNode(f->cond);
           cWalkExpr(f->step);
+          cEnumerationStep(f->step);
           cWalkStmt(f->body, function);
           break;
         }
@@ -1071,8 +3489,495 @@
         default: break;
       }
     }
+    // C: a function whose return type its declaration defines (curl's content_encoding.c: `static enum { GZIP_OK, GZIP_BAD,
+    // GZIP_UNDERFLOW } check_gzip_header(...) { ... }`), which kpp does not allow, as C++ does not: the type's definition
+    // a declaration of its own, then the function, its return type the type by name, an unnamed type named after the
+    // function (`enum check_gzip_header_result`). The parser gives such a function the type's first token, and has it
+    // right after the type in the declarations. A function C code of other files calls (one that is not static) and
+    // other words before the type than `static` and `inline` are not done yet: they stay as C wrote them, which kpp's
+    // parser rejects.
+    void cSplitTypeFromFunction(Decl* type, Decl* d)
+    {
+      if (d->kind != NodeKind::FunctionDecl || type->token != d->token || d->token >= toks.size() ||
+          !((type->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(type)->isDefinition) ||
+            (type->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(type)->isDefinition)))
+        return;
+      auto* f = static_cast<FunctionDecl*>(d);
+      std::string function = cDeclName(f), typeName = cDeclName(type);
+      if (function.empty() || !(d->flags & DF_Static) || !cPrivate || !cPrivate->count(function))
+        return;
+      uint32_t start = declStart(d);
+      while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
+        ++start;
+      uint32_t keyword = d->token, first = keyword;
+      while (first > 0 && toks[first - 1].offset >= start)
+        --first;
+      bool isInline = false;
+      for (uint32_t k = first; k < keyword; ++k)
+        if (toks[k].is(Kw::inline_))
+          isInline = true;
+        else if (!toks[k].is(Kw::static_))
+          return;
+      uint32_t close = keyword;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LBrace))
+          ++depth;
+        else if (toks[close].is(P::RBrace) && --depth == 0)
+          break;
+      if (close >= toks.size())
+        return;
+      bool typePrivate = cPrivate->count(cWrittenTag(type, typeName, cRenamedTags)) > 0;
+      bool unnamed = typeName.empty() || typeName.rfind("__anon", 0) == 0;
+      if (unnamed)
+      {
+        // (a name no identifier of the file spells)
+        std::set<std::string> spelled;
+        for (uint32_t k = 0; k < toks.size(); ++k)
+          if (toks[k].getKind() == TokenKind::Identifier)
+            spelled.insert(std::string(spelling(k)));
+        typeName = function + "_result";
+        for (int n = 2; spelled.count(typeName); ++n)
+          typeName = function + "_result" + std::to_string(n);
+        insert(endOffset(keyword), " " + typeName);
+      }
+      // (written here, for both: cMakePrivate leaves the declaration's start alone)
+      cPrivateAt.insert(start);
+      replace(toks[first].offset, toks[keyword].offset - toks[first].offset, typePrivate ? "private " : "");
+      insert(endOffset(close), ";\nprivate " + std::string(isInline ? "inline " : "") + std::string(spelling(keyword)) + " " +
+                                   cWrittenTag(type, typeName, cRenamedTags));
+      counts.add("C functions whose return type their declaration defines written after the type");
+    }
+    // C: GCC's packed attribute through a macro of it (CMacros::layoutAttributes) after a class definition's keyword or
+    // its closing brace, where the class's members are data members, none a bit field or aligned: curl's smb.h, `struct
+    // smb_header { ... } PACK;`, PACK being GCC's `__attribute__((packed))` and nothing for MSVC, whose #pragma pack(1)
+    // packs the structs instead. The class is written [[packed]] as #pragma pack(1) writes it, which lays it out as the
+    // attribute does (each member at alignment 1, the class's 1), and the macro's use as nothing, so that the platforms'
+    // texts are one. A class with a bit field (GCC's rules put each at the next free bit, [[packed]] keeps MSVC's units),
+    // an aligned member or a class of its own keeps the attribute, written at the macro's use (convertBlanked).
+    void cCollectMacroPacked(Span<Decl*> decls)
+    {
+      if (!preprocessed || preprocessed->blanked.empty())
+        return;
+      auto packedUseIn = [&](uint32_t from, uint32_t to) -> const Preprocessed::Blank*
+      {
+        for (const Preprocessed::Blank& b : preprocessed->blanked)
+          if (b.offset >= from && b.offset + b.length <= to &&
+              (b.replacement == "__attribute__((packed))" || b.replacement == "__attribute__((__packed__))"))
+            return &b;
+        return nullptr;
+      };
+      for (Decl* d : decls)
+      {
+        if (d->kind == NodeKind::NamespaceDecl)
+          cCollectMacroPacked(static_cast<NamespaceDecl*>(d)->decls);
+        if (d->kind != NodeKind::ClassDecl)
+          continue;
+        auto* c = static_cast<ClassDecl*>(d);
+        cCollectMacroPacked(c->members);
+        if (!c->isDefinition || c->token + 1 >= toks.size() || !(toks[c->token].is(Kw::struct_) || toks[c->token].is(Kw::union_)))
+          continue;
+        uint32_t open = c->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+          ++open;
+        uint32_t close = open < toks.size() && toks[open].is(P::LBrace) ? closingBrace(open) : 0;
+        if (!close || close + 1 >= toks.size())
+          continue;
+        const Preprocessed::Blank* use = packedUseIn(endOffset(c->token), toks[c->token + 1].offset);
+        if (!use)
+          use = packedUseIn(endOffset(close), toks[close + 1].offset);
+        if (!use || std::any_of(c->members.begin(), c->members.end(), [](Decl* m)
+                                {
+                                  return m->kind == NodeKind::ClassDecl ||
+                                         (m->kind == NodeKind::VariableDecl &&
+                                          (static_cast<VariableDecl*>(m)->bitfield || static_cast<VariableDecl*>(m)->alignment));
+                                }))
+          continue;
+        cMacroPacked.insert(c);
+        cMacroPackedUses.insert(use->offset);
+      }
+    }
+    // C: a use of an enumerator of an enumeration defined in a struct (cStructEnumerators) outside it is written
+    // qualified by the struct's name, `TRNSPRT_TCP` as `connectdata::TRNSPRT_TCP`: C declares the enumerators in the
+    // file's scope, kpp in the struct's. The text of the structs this file defines keeps them as they are (an
+    // enumeration's own), and so does a local or a member of the name, which C finds first too.
+    void cQualifyStructEnumerators(Span<Decl*> decls)
+    {
+      if (!cStructEnumerators || cStructEnumerators->empty())
+        return;
+      std::vector<std::pair<uint32_t, uint32_t>> classes;
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && d->token < toks.size())
+        {
+          uint32_t open = d->token;
+          while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+            ++open;
+          if (uint32_t close = open < toks.size() && toks[open].is(P::LBrace) ? closingBrace(open) : 0)
+            classes.push_back({toks[d->token].offset, endOffset(close)});
+        }
+      for (uint32_t i = 0; i < toks.size(); ++i)
+      {
+        if (toks[i].getKind() != TokenKind::Identifier ||
+            (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+          continue;
+        uint32_t at = toks[i].offset;
+        std::string qualifier = cStructEnumeratorQualifier(std::string(spelling(i)), at);
+        if (qualifier.empty() ||
+            std::any_of(classes.begin(), classes.end(), [&](std::pair<uint32_t, uint32_t> c) { return c.first <= at && at < c.second; }))
+          continue;
+        insert(at, qualifier);
+        counts.add("C enumerators of a struct's enumeration written qualified by it");
+      }
+    }
+    // The qualifier a use at offset at writes before an enumerator of an enumeration defined in a struct
+    // (cStructEnumerators), `connectdata::`, or none: for another name, or where a local or a member of the name is closer.
+    std::string cStructEnumeratorQualifier(const std::string& enumerator, uint32_t at) const
+    {
+      if (!cStructEnumerators)
+        return "";
+      auto qualifier = cStructEnumerators->find(enumerator);
+      if (qualifier == cStructEnumerators->end() || declaredCloser(qualifier->first, at))
+        return "";
+      // (a struct each driver defines by this file's driver's name for it: x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)
+      auto driver = cDriverTags ? cDriverTags->find(qualifier->second) : std::map<std::string, CDriverTag>::const_iterator();
+      return (cDriverTags && driver != cDriverTags->end() ? driver->second.renamed : qualifier->second) + "::";
+    }
+    // C: whether a class's or an enumeration's name is one the code writes, a tag or the name of the typedef an unnamed
+    // one takes (`typedef struct { ... } name;`), not the parser's name of an unnamed one (`struct { ... } *slots;`).
+    static bool cHasTag(const QualifiedName& name, const SymbolTable& symbols)
+    {
+      return !name.empty() && name.last().symbol != UINT32_MAX && symbols.name(name.last().symbol).rfind("__anon", 0) != 0;
+    }
+    // (a class's or an enumeration's name)
+    static const QualifiedName& cTagOf(const Decl* d)
+    {
+      return d->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(d)->name : static_cast<const ClassDecl*>(d)->name;
+    }
+    // C: the definitions in a struct or a union that C declares in the scope around the outermost one, which kpp, as C++,
+    // scopes to the class they are in: a struct's, a union's and an enumeration's with a tag, in the class or in a class
+    // inside it, and an unnamed enumeration's in an unnamed class (one in a class with a name is that class's,
+    // cStructEnumerators). The innermost first. cHoistNestedDefinitions writes them before the outermost one.
+    static void cNestedFileScope(const ClassDecl* c, const SymbolTable& symbols, std::vector<Decl*>& out)
+    {
+      bool named = cHasTag(c->name, symbols);
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->isDefinition)
+        {
+          cNestedFileScope(static_cast<ClassDecl*>(m), symbols, out);
+          if (cHasTag(static_cast<ClassDecl*>(m)->name, symbols))
+            out.push_back(m);
+        }
+        else if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->isDefinition &&
+                 !static_cast<EnumDecl*>(m)->isClass && (!named || cHasTag(cTagOf(m), symbols)))
+          out.push_back(m);
+    }
+    // C: a struct, a union or an enumeration that C declares in the file's scope from inside a struct or a union there
+    // (cNestedFileScope), written before the outermost one's declaration (before the comment lines on it), `private` as
+    // that one, with its name in its place: `struct hwdata_hat { int axis[2]; } *hats;` in SDL3's struct joystick_hwdata
+    // is `struct hwdata_hat *hats;` there, after `struct hwdata_hat { int axis[2]; };`, which its functions name too
+    // (`struct hwdata_hat *the_hat;`), as C lets them, and an unnamed enumeration's member has its first enumerator's
+    // type, `decltype(EVDEV_TOUCH_SLOTDELTA_NONE) delta;`. Once every other edit is known: the innermost first, each one
+    // replacement, which cancels the edits inside it, and then the outermost one's. Not where an edit crosses where one
+    // of them begins or ends: a todo, and the definitions stay where they are.
+    template <typename Order>
+    void cHoistNestedDefinitions(Order byOffset)
+    {
+      auto lineStart = [&](uint32_t at)
+      {
+        while (at > 0 && text[at - 1] != '\n')
+          --at;
+        return at;
+      };
+      // (the spaces before at on its line, when nothing else is)
+      auto indentation = [&](uint32_t at)
+      {
+        uint32_t start = lineStart(at);
+        std::string_view before = text.substr(start, at - start);
+        return before.find_first_not_of(" \t") == std::string_view::npos ? std::string(before) : std::string();
+      };
+      auto crossed = [&](uint32_t at)
+      {
+        return std::any_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset < at && at < e.offset + e.length; });
+      };
+      auto openBrace = [&](Decl* d)
+      {
+        uint32_t open = d->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace) && !toks[open].is(P::Semi))
+          ++open;
+        return open < toks.size() && toks[open].is(P::LBrace) ? open : 0;
+      };
+      for (Decl* d : in.parsed->decls)
+      {
+        if (d->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(d)->isDefinition || d->token >= toks.size())
+          continue;
+        std::vector<Decl*> nested;
+        cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+        uint32_t open = openBrace(d), close = open ? closingBrace(open) : 0;
+        if (nested.empty() || !close)
+          continue;
+        uint32_t begin = declStart(d);
+        // (one the conversion removes, with what it defines)
+        if (std::any_of(edits.begin(), edits.end(), [&](const Edit& e)
+                        { return e.length && e.offset <= toks[d->token].offset && e.offset + e.length >= endOffset(close); }))
+          continue;
+        while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t'))
+          ++begin;
+        uint32_t end = endOffset(close);
+        // (the comment lines right above it are its: the definitions go before them)
+        uint32_t from = begin;
+        for (uint32_t line = lineStart(begin); line > 0 && indentation(from).size() == from - lineStart(from);)
+        {
+          uint32_t previous = lineStart(line - 1);
+          std::string_view words = text.substr(previous, line - 1 - previous);
+          size_t first = words.find_first_not_of(" \t\r");
+          if (first == std::string_view::npos)
+            break;
+          size_t last = words.find_last_not_of(" \t\r");
+          if (words.compare(first, 2, "//") == 0)
+            from = previous + uint32_t(first);
+          else if (last >= 1 && words.compare(last - 1, 2, "*/") == 0)
+          {
+            // (a /* comment */ that begins a line, on this line or above)
+            size_t opening = text.rfind("/*", previous + last - 1);
+            if (opening == std::string_view::npos ||
+                indentation(uint32_t(opening)).size() != opening - lineStart(uint32_t(opening)))
+              break;
+            from = uint32_t(opening);
+          }
+          else
+            break;
+          line = lineStart(from);
+        }
+        std::vector<std::pair<uint32_t, uint32_t>> ranges;
+        std::vector<std::string> stubs;
+        bool fits = !crossed(from) && !crossed(end);
+        for (Decl* n : nested)
+        {
+          uint32_t nOpen = openBrace(n), nClose = nOpen ? closingBrace(nOpen) : 0;
+          std::string stub;
+          if (n->kind == NodeKind::EnumDecl && !cHasTag(cTagOf(n), symbols))
+          {
+            // (an unnamed enumeration's type: its first enumerator's)
+            Span<Decl*> enumerators = static_cast<EnumDecl*>(n)->enumerators;
+            if (uint32_t first = enumerators.empty() ? UINT32_MAX : enumerators[0]->token; first < toks.size())
+              stub = "decltype(" + applyEdits(edits, toks[first].offset, endOffset(first), true) + ")";
+          }
+          else
+          {
+            // (the keyword and the tag, as the conversion writes the tag: cRenameTags' `struct Curl_ssl_struct`)
+            std::string tag(symbols.name(cTagOf(n).last().symbol));
+            for (uint32_t k = n->token + 1; k < nOpen; ++k)
+              if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == tag)
+              {
+                stub = std::string(spelling(n->token)) + " " + applyEdits(edits, toks[k].offset, endOffset(k), true);
+                break;
+              }
+          }
+          // (with GCC's attributes after its closing brace, which are the class's: `} __attribute__((packed)) in;`)
+          uint32_t nEnd = nClose ? endOffset(nClose) : 0;
+          for (uint32_t at = nEnd; nClose;)
+          {
+            while (at < text.size() && isspace((unsigned char)text[at]))
+              ++at;
+            size_t word = text.compare(at, 13, "__attribute__") == 0 ? 13 : text.compare(at, 11, "__attribute") == 0 ? 11 : 0;
+            uint32_t paren = uint32_t(at + word);
+            while (word && paren < text.size() && isspace((unsigned char)text[paren]))
+              ++paren;
+            if (!word || paren >= text.size() || text[paren] != '(')
+              break;
+            int depth = 0;
+            for (at = paren; at < text.size(); ++at)
+              if (text[at] == '(')
+                ++depth;
+              else if (text[at] == ')' && --depth == 0)
+                break;
+            nEnd = at = std::min<uint32_t>(at + 1, uint32_t(text.size()));
+          }
+          if (!nClose || stub.empty() || crossed(toks[n->token].offset) || crossed(nEnd))
+            fits = false;
+          ranges.push_back({toks[n->token].offset, nEnd});
+          stubs.push_back(stub);
+        }
+        if (!fits)
+        {
+          todo(begin, "a struct, a union or an enumeration defined in this struct is not written at file scope, where C "
+                      "declares it");
+          continue;
+        }
+        std::string column = indentation(begin), written;
+        for (size_t k = 0; k < nested.size(); ++k)
+        {
+          auto [nb, ne] = ranges[k];
+          std::string definition = applyEdits(edits, nb, ne);
+          edits.push_back({nb, ne - nb, stubs[k]});
+          std::stable_sort(edits.begin(), edits.end(), byOffset);
+          // (its lines as far in from the outermost one's as from its own first line)
+          std::string own = indentation(nb);
+          size_t shift = own.size() > column.size() ? own.size() - column.size() : 0;
+          for (size_t p = definition.find('\n'); shift && p != std::string::npos; p = definition.find('\n', p + 1))
+          {
+            size_t spaces = 0;
+            while (spaces < shift && p + 1 + spaces < definition.size() &&
+                   (definition[p + 1 + spaces] == ' ' || definition[p + 1 + spaces] == '\t'))
+              ++spaces;
+            definition.erase(p + 1, spaces);
+          }
+          written += (cPrivateAt.count(begin) ? "private " : "") + definition + ";\n\n" + column;
+          counts.add("C structs, unions and enumerations defined in a struct written at file scope");
+        }
+        edits.push_back({from, end - from, written + applyEdits(edits, from, end)});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
+    }
+    // An enumeration's type as a cast writes it (cIntegerToEnumeration): an unnamed one's is its first enumerator's
+    // type, `decltype(KIND_X)`, qualified as a use of it is (cStructEnumeratorQualifier: `decltype(holder::KIND_X)`), as
+    // the parser's name of it (`__anon16_...`) is none the program has.
+    std::string cEnumerationSpelling(Type* target, const EnumDecl* to, uint32_t at) const
+    {
+      std::string spelled = cSpelling(target);
+      if (spelled.rfind("__anon", 0) != 0 || to->enumerators.empty() || to->enumerators[0]->kind != NodeKind::EnumeratorDecl)
+        return spelled;
+      std::string first(symbols.name(static_cast<EnumeratorDecl*>(to->enumerators[0])->name));
+      return "decltype(" + cStructEnumeratorQualifier(first, at) + first + (lookupKeyword(first) != UINT32_MAX ? "_" : "") + ")";
+    }
+    // C: a tag that a variable or a function of the library also names (cRenamedTags), written with its keyword after
+    // it wherever the keyword names it: vtls.h's `struct Curl_ssl` is `struct Curl_ssl_struct`, beside its variable
+    // Curl_ssl, as C keeps the two apart and kpp has one name for both.
+    void cRenameTags()
+    {
+      if (!cRenamedTags || cRenamedTags->empty())
+        return;
+      for (uint32_t i = 0; i + 1 < toks.size(); ++i)
+        if ((toks[i].is(Kw::struct_) || toks[i].is(Kw::union_) || toks[i].is(Kw::enum_)) && toks[i + 1].getKind() == TokenKind::Identifier &&
+            cRenamedTags->count(std::string(spelling(i + 1))))
+        {
+          insert(endOffset(i + 1), "_" + std::string(spelling(i)));
+          counts.add("C tags another name of the library has too written with their keyword");
+        }
+    }
+    // A parenthesized declarator name in a function-like macro's expansion outside function bodies (libpng's
+    // `PNG_FUNCTION(void, (PNGCBAPI png_safe_error), (...), PNG_NORETURN)` and its PNG_INTERNAL_CALLBACK declarations,
+    // `void (png_safe_error) (...)` once the calling convention is written out as nothing): the name alone, as
+    // convertTokens writes one outside a macro. After a name, a type's word or `*`, as there, and before a parameter list.
+    std::string cUnwrapDeclaratorNamesIn(const std::string& expansion)
+    {
+      static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "signed",
+                                                           "unsigned", "const", "volatile", "_Bool"};
+      std::string out;
+      bool declaratorBefore = false; // (the last token was a name, a type's word or `*`)
+      auto skipSpace = [&](size_t k)
+      {
+        while (k < expansion.size() && isspace((unsigned char)expansion[k]))
+          ++k;
+        return k;
+      };
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          declaratorBefore = false;
+          continue;
+        }
+        if (ch == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          size_t end = expansion[i + 1] == '*' ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          end = end == std::string::npos ? expansion.size() : end + (expansion[i + 1] == '*' ? 2 : 0);
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        if (isalpha((unsigned char)ch) || ch == '_')
+        {
+          size_t end = i;
+          while (end < expansion.size() && isIdentChar(expansion[end]))
+            ++end;
+          std::string_view word(expansion.data() + i, end - i);
+          declaratorBefore = typeWords.count(word) || lookupKeyword(word) == UINT32_MAX;
+          out.append(word);
+          i = end;
+          continue;
+        }
+        if (ch == '(' && declaratorBefore)
+        {
+          size_t name = skipSpace(i + 1), nameEnd = name;
+          while (nameEnd < expansion.size() && isIdentChar(expansion[nameEnd]))
+            ++nameEnd;
+          size_t close = skipSpace(nameEnd);
+          if (nameEnd > name && !isdigit((unsigned char)expansion[name]) && close < expansion.size() && expansion[close] == ')')
+            if (size_t open = skipSpace(close + 1); open < expansion.size() && expansion[open] == '(')
+            {
+              if (!out.empty() && isIdentChar(out.back()))
+                out += ' ';
+              out.append(expansion, name, nameEnd - name);
+              counts.add("parenthesized declarator names unwrapped");
+              i = close + 1;
+              declaratorBefore = false;
+              continue;
+            }
+        }
+        if (!isspace((unsigned char)ch))
+          declaratorBefore = ch == '*';
+        out += ch;
+        ++i;
+      }
+      return out;
+    }
+    // The same in a macro's body written out at a use (curl's sigpipe.h: `#define SIGPIPE_VARIABLE(x) struct
+    // sigpipe_ignore x`, beside its function sigpipe_ignore), whose words are the #define's, not the use's tokens that
+    // cRenameTags goes through. An argument's tag, renamed there already, has a name no tag has.
+    std::string cRenameTagsIn(const std::string& expansion)
+    {
+      if (!cRenamedTags || cRenamedTags->empty())
+        return expansion;
+      std::string out;
+      std::string keyword; // (the last word, when it is struct, union or enum and only white space followed it)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          keyword.clear();
+          continue;
+        }
+        if (!(isalpha((unsigned char)ch) || ch == '_'))
+        {
+          out += ch;
+          ++i;
+          if (!isspace((unsigned char)ch))
+            keyword.clear();
+          continue;
+        }
+        size_t end = i;
+        while (end < expansion.size() && isIdentChar(expansion[end]))
+          ++end;
+        std::string word = expansion.substr(i, end - i);
+        out += word;
+        if (!keyword.empty() && cRenamedTags->count(word))
+        {
+          out += "_" + keyword;
+          counts.add("C tags another name of the library has too written with their keyword");
+        }
+        keyword = word == "struct" || word == "union" || word == "enum" ? word : std::string();
+        i = end;
+      }
+      return out;
+    }
     void convertC(Span<Decl*> decls)
     {
+      for (size_t i = 1; i < decls.size(); ++i)
+        cSplitTypeFromFunction(decls[i - 1], decls[i]);
       if (cInterfaceText)
       {
         // The header imports itself: its interface is the C import's, one entity for the program
@@ -1082,6 +3987,11 @@
       }
       for (Decl* d : decls)
       {
+        // A function's declaration through its type's alias, which convertDecls removes (functionDeclaredByType): no
+        // `private` and no C linkage is written on it (`static k_handler_fn k_self;` was `private ;`, and `counted_fn
+        // fifth;` without static `extern "C"  = {};`)
+        if (functionDeclaredByType(d, decls))
+          continue;
         if (cInterfaceText && !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body) && d->token < toks.size())
         {
           const Token& name = toks[d->token];
@@ -1113,13 +4023,17 @@
         if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
         {
           cWalkStmt(static_cast<FunctionDecl*>(d)->body, static_cast<FunctionDecl*>(d));
+          cGotosPastInitializations(static_cast<FunctionDecl*>(d)->body);
           // A function C code calls by its name (vorbis calls ogg's): C linkage, as every function
           // a C file defines without static has. (Its own flags may say C already: the resolver
           // gives it the linkage of the header's extern "C" declaration, which kpp imports.)
           bool written = d->token >= 2 && toks[d->token - 1].getKind() == TokenKind::String && toks[d->token - 2].is(Kw::extern_);
           // A function that takes or returns a struct by value, which no interface header of the
           // library declares (cover.c's COVER_computeEpochs): the converted files are its only
-          // callers, and it keeps kpp's linkage (kpp's C-callable functions pass no struct values).
+          // callers, and it keeps kpp's linkage. One an interface declares, a scoped library's too
+          // (interface.txt), has C linkage, since C code calls it (sdl-mixer's decoder_vorbis.c calls
+          // vorbisfile.h's ov_open_callbacks, which takes ov_callbacks by value): a C-callable function
+          // defined in kpp takes and returns structs as its target's C does (interop/c_callable_structs_by_value).
           auto byValue = [&](Type* t)
           {
             t = cWithoutQualifiers(cUnaliased(t));
@@ -1131,7 +4045,8 @@
           for (Decl* param : f->params)
             structValue = structValue || (param->kind == NodeKind::ParamDecl && byValue(static_cast<ParamDecl*>(param)->type));
           if (structValue && !f->name.empty() && f->name.last().symbol != UINT32_MAX &&
-              !(cInterfaceNames && cInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))))
+              !(cInterfaceNames && cInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))) &&
+              !(cScopeInterfaceNames && cScopeInterfaceNames->count(std::string(symbols.name(f->name.last().symbol)))))
           {
             counts.add("C functions passing structs by value the interface does not declare kept kpp's linkage");
             written = true;
@@ -1169,6 +4084,14 @@
               counts.add("C++ overloads of the interface's functions kept kpp's linkage");
               written = true;
             }
+          // The program's main (a C program's, or a library's test driver): kpp's linkage, as the
+          // program's entry calls it and kpp has no extern "C" main.
+          if (f->name.parts.size() == 1 && !f->parent && f->name.parts[0].symbol != UINT32_MAX &&
+              (symbols.name(f->name.parts[0].symbol) == "main" || symbols.name(f->name.parts[0].symbol) == "wmain") && !written)
+          {
+            counts.add("main kept kpp's linkage");
+            written = true;
+          }
           if (!(d->flags & DF_Static) && !written && toks[d->token].is(Kw::extern_))
           {
             cReplace(toks[d->token].offset, toks[d->token].length, "extern \"C\""); // (`extern int f(...) {...}`, minizip's)
@@ -1218,6 +4141,13 @@
       {
         // (C code naming one of them fails to link: kpp's names differ)
         counts.add("C variables of several declarators kept kpp's linkage");
+        return;
+      }
+      // A variable its file keeps (cPrivate: one the definition of a private struct or union declares, e_exp.c's
+      // `union { Uint64 u64; double d; } inf_union`, whose `private` cMakePrivate wrote) keeps kpp's linkage.
+      if (cPrivate && cPrivate->count(cDeclName(v)))
+      {
+        counts.add("C variables of their file's types kept to their file");
         return;
       }
       cInsertBefore(toks[v->token].offset, "extern \"C\" ");

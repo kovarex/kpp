@@ -1,0 +1,22 @@
+// spec: the standard library's tm is the C runtime's own struct tm (stdlib/clib/CTime.kpp): the UCRT's nine ints on Windows, 36 bytes, and glibc's, FreeBSD's and macOS's with tm_gmtoff and tm_zone after them elsewhere, 56 bytes, so that what the C library writes into one stays in it: mktime normalises its tm and writes the whole struct back (with the UCRT's layout on every target, 20 bytes short off Windows, mktime wrote glibc's tm_gmtoff over the guard after it: `0 251 0`, or the zone's offset)
+// factorio: minizip's dosdate_to_time_t (mktime of a local struct tm), the game's tm locals of std::parseTime and its copies of gmtime's and localtime's, curl's Curl_gmtime (interop/c_tm_import_gives_the_same_layout)
+struct Guarded
+{
+  tm time;
+  i64 guard = 77;
+};
+
+int main()
+{
+  std::println(sizeof(tm));
+  Guarded g;
+  g.time.tm_year = 101;
+  g.time.tm_mon = 8;
+  g.time.tm_mday = 9;
+  g.time.tm_hour = 12;
+  g.time.tm_isdst = -1;
+  time_t t = ::mktime(&g.time);
+  // (2001-09-09, a Sunday, the year's 252nd day, whatever the time zone)
+  std::println(g.time.tm_wday, " ", g.time.tm_yday, " ", g.guard, " ", t > 0);
+  return 0;
+}

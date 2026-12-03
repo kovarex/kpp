@@ -1,0 +1,10 @@
+// macro written out at its uses: CORE_H
+
+typedef struct DriverData DriverData;
+
+typedef struct Window
+{
+  int id;
+  DriverData *internal;
+  struct Window *parent;
+} Window;

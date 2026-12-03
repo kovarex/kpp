@@ -747,7 +747,8 @@ auto codegen::Emitter::trivialDefinition(FunctionDecl* f, const TemplateArgs& ar
   auto* chosen = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
   if (written)
     *written = chosen;
-  if (!chosen->body || (chosen->file && chosen->file->isImported))
+  // (nor one whose target attribute gives it instruction sets of its own, which its caller may have not)
+  if (!chosen->body || (chosen->file && chosen->file->isImported) || chosen->target != UINT32_MAX)
     return nullptr;
   FunctionDecl* def = args.empty() ? chosen : global.instanceBody(chosen, definitionArguments(f, chosen, args), classTy);
   if (!def || !def->body || def->body->kind != NodeKind::BlockStmt || inlining.count(def) || retypedPerElement(def))
@@ -796,7 +797,7 @@ auto codegen::Emitter::trivialConstructor(FunctionDecl* f, const TemplateArgs& a
   auto* chosen = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
   if (written)
     *written = chosen;
-  if (!chosen->body || (chosen->file && chosen->file->isImported))
+  if (!chosen->body || (chosen->file && chosen->file->isImported) || chosen->target != UINT32_MAX)
     return nullptr;
   FunctionDecl* def = args.empty() ? chosen : global.instanceBody(chosen, definitionArguments(f, chosen, args), classTy);
   if (!def || !def->body || def->body->kind != NodeKind::BlockStmt || !static_cast<BlockStmt*>(def->body)->stmts.empty() || inlining.count(def) ||
@@ -1274,6 +1275,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     at += pack ? width : 1;
   }
   handOverArguments(passed);
+  // (whether the function called has AVX, which avxCall compares with the caller's: a virtual call's override may differ)
+  int avx = indirect.empty() ? int(x86Level(f->target) >= 7) : -1;
   std::string sig = (s.variadic || !indirect.empty()) ? signatureText(s) + " " : s.returnType + " ";
   if (cFunction)
   {
@@ -1283,6 +1286,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     {
       // The result in registers, stored into the slot part by part.
       std::string r = newTemp();
+      calleeAvx = avx;
       emitCall(r + " = ", sig + name + "(" + argText + ")", false);
       for (size_t i = 0; i < cResult.parts.size(); ++i)
       {
@@ -1308,6 +1312,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   // never ran, spec language/extern_c_function_defined_in_kpp_throws_to_its_callers).
   // And a function whose definition is noexcept throws nothing to its caller (callMayThrow).
   bool mayThrow = callMayThrow(f, args, !indirect.empty());
+  calleeAvx = avx;
   if (s.returnType == "void")
   {
     emitCall("", sig + name + "(" + argText + ")", mayThrow);
@@ -1318,7 +1323,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     return {"", types.voidType(), false};
   }
   std::string r = newTemp();
-  emitCall(r + " = ", sig + name + "(" + argText + ")", mayThrow);
+  emitCall(r + " = ", sig + name + "(" + argText + ")" + (cFunction && returnsTwice(sym(f->name.last().symbol)) ? " returns_twice" : ""), mayThrow);
   return {r, ret, false};
 }
 

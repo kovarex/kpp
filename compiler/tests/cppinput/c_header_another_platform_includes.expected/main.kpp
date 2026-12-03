@@ -1,0 +1,10 @@
+int main(void)
+{
+  struct address a;
+  a.family = (config::platform == Platform::Windows ? 1 : 2);
+  a.path[0] = 0;
+  if constexpr (config::platform == Platform::Windows)
+    return a.family == 1 && sizeof(a.path) == 108 ? 0 : 1;
+  if constexpr (config::platform == Platform::Linux)
+    return a.family == 2 && sizeof(a.path) == 108 ? 0 : 1;
+}

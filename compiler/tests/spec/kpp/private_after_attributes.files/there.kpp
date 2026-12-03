@@ -1,0 +1,15 @@
+// The private names of private_after_attributes.kpp, other functions, the attributes after `private`.
+private [[noreturn]] void fail(i32 code)
+{
+  std::println("failed there with ", code);
+  exit(code);
+}
+
+private [[noinline]] i32 twice(i32 x) { return 3 * x; }
+
+i32 fromThere(i32 x)
+{
+  if (x > 0)
+    return twice(x);
+  fail(4);
+}

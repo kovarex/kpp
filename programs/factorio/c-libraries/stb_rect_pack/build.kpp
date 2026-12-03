@@ -1,0 +1,10 @@
+// stb_rect_pack, Sean Barrett's rectangle packer, converted to kpp from Factorio's libraries/imgui/stb_rect_pack.h
+// (imgui's copy) by kpp's programs/factorio/convert.cmd (C's rules, kpp --c-sources), which copies this file beside
+// it. A scoped library (design.md 16): the game writes its names stb_rect_pack::stbrp_pack_rects; its C functions
+// keep their C names. Rooted at its own directory.
+void build(Project& project)
+{
+  Library& stbRectPack = project.library("stb_rect_pack");
+  stbRectPack.version = "0.10.0"; // (stb_rect_pack.h's v0.10)
+  stbRectPack.root(".");
+}

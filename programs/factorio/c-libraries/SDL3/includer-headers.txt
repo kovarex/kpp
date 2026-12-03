@@ -1,0 +1,16 @@
+# Headers that use the macros of a header they do not include, which each of their includers includes before them:
+# HEADER PROVIDER, by file name, `*` for every header (kpp --convert). Every file of SDL3's includes SDL_internal.h
+# first (SDL_progressbar.c through source-edits.txt): it defines _GNU_SOURCE and SDL_INTERNAL, includes the
+# configuration, the dynamic API's renames (SDL_dynapi_overrides.h), stdlib.h and float.h, and then SDL.h. So a header
+# it reaches is preprocessed where it does (SDL_stdinc.h's `#ifndef alloca` and `#ifdef FLT_EPSILON`, which stdlib.h
+# and float.h answer), and any other with what it leaves defined (libm's math_private.h, which includes nothing and
+# chooses the word order of its double union by SDL_FLOATWORDORDER and SDL_BIG_ENDIAN, SDL_endian.h's).
+* SDL_internal.h
+# SDL_opengl_glext.h, which SDL_opengl.h alone includes, at its end: its `#ifndef APIENTRY` and `#ifndef APIENTRYP`
+# fallbacks are skipped there, where SDL_opengl.h has defined them (`GLAPIENTRY`), and its code uses them.
+SDL_opengl_glext.h SDL_opengl.h
+# vulkan.h and its vulkan_core.h where SDL_vulkan_internal.h includes them, with the platforms of SDL's video drivers
+# (X11's Xlib and XCB on Linux) and the beta extensions (source-edits.txt), as every file but SDL_gpu_vulkan.c reads
+# them, which reads them without the platforms (their #include lines only).
+vulkan.h SDL_vulkan_internal.h
+vulkan_core.h SDL_vulkan_internal.h

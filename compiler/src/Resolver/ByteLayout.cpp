@@ -285,7 +285,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   {
     // One block of storage, every member at its start (buildStruct's union): integers of the union's alignment up to
     // i128, over-aligned past 16.
-    int64_t size = 1, align = 1, required = 1;
+    int64_t size = 1, align = 1, required = 1, written = 1; // written: the alignments written on its members
     for (Decl* m : members)
     {
       const Ty* ft = nullptr;
@@ -325,7 +325,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       if (!f)
         return std::nullopt;
       size = std::max(size, f->size);
-      align = std::max(align, f->align);
+      if (m->kind != NodeKind::VariableDecl || !(m->attributes & ATTR_Packed)) // (a packed member: alignment 1, as in a struct)
+        align = std::max(align, f->align);
       required = std::max(required, f->requiredAlign);
       if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment)
       {
@@ -333,6 +334,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         if (!declared)
           return std::nullopt;
         align = std::max(align, *declared);
+        written = std::max(written, *declared);
         required = std::max(required, *declared);
       }
       out.members.push_back({m, 0});
@@ -341,7 +343,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (c->pack)
       align = std::max(std::min<int64_t>(align, c->pack), msvcAbi ? required : 1);
     if (c->attributes & ATTR_Packed)
-      align = 1;
+      align = written; // (but for an alignment written on a member, GCC's packed)
+    align = std::max(align, *classAlignment); // (its own alignment, a packed one's too, in its storage)
     int64_t unit = std::min<int64_t>(align, 16), total = roundUp(size, align);
     out.llvmAlign = unit;
     out.requiredAlign = required;
@@ -700,18 +703,32 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   }
   out.empty = !out.polymorphic && fieldDecls.size() == overlapping.size() && allBasesEmpty;
   bool packed = (c->attributes & ATTR_Packed) != 0;
-  // alignPadding: members' alignas, #pragma pack, MSVC's push back after a vtable pointer of its own, the class's
-  // alignas, its bit fields' alignment; then the fields' places with the padding written out, and its size and alignment.
+  // alignPadding: members' alignas, GCC's packed, #pragma pack, MSVC's push back after a vtable pointer of its own, the
+  // class's alignas, its bit fields' alignment; then the fields' places with the padding written out, and its size and
+  // alignment. A packed member (each of a packed class's, one packed by its own attribute) has alignment 1 but for one
+  // written on it, which it keeps.
+  bool classPacked = packed;
   size_t n = fieldTypes.size();
   std::vector<int64_t> declaredAt(n, 0);
+  std::vector<bool> packedField(n, classPacked);
+  bool packedMember = false;
   for (Decl* m : members)
-    if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment && fieldIndex.count(m))
+    if (isDataMember(m) && fieldIndex.count(m))
     {
-      std::optional<int64_t> a = alignmentOf(static_cast<VariableDecl*>(m)->alignment);
-      if (!a)
-        return std::nullopt;
+      auto* v = static_cast<VariableDecl*>(m);
       uint32_t i = fieldIndex[m];
-      declaredAt[i] = std::max(declaredAt[i], *a);
+      if (v->alignment)
+      {
+        std::optional<int64_t> a = alignmentOf(v->alignment);
+        if (!a)
+          return std::nullopt;
+        declaredAt[i] = std::max(declaredAt[i], *a);
+      }
+      if (v->attributes & ATTR_Packed)
+      {
+        packedField[i] = true;
+        packedMember = true;
+      }
     }
   auto alignmentUnderPack = [&](size_t i)
   {
@@ -729,6 +746,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       return std::nullopt; // (bit fields under #pragma pack off Windows: the code generator's error)
     packed = packed || packedTo;
   }
+  packed = packed || packedMember;
   int64_t natural = 1;
   for (size_t i = 0; i < n; ++i)
     if (!zero[i] && !packed)
@@ -736,64 +754,65 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   out.llvmAlign = natural;
   std::vector<int64_t> place(n, 0); // each field's offset
   bool laidOut = false;
-  if (!packed || packedTo)
-  {
-    bool needed = packedTo != 0;
-    for (size_t i = 0; i < n; ++i)
-      needed = needed || declaredAt[i] > f[i].llvmAlign;
+  bool needed = packedTo != 0 || packedMember;
+  for (size_t i = 0; i < n; ++i)
+    needed = needed || declaredAt[i] > (packed ? 1 : f[i].llvmAlign);
+  if (!classPacked) // (a packed class's bit fields keep MSVC's units, at alignment 1)
     for (auto [index, boundary] : zeroWidthAligned)
       if (index < n)
       {
         declaredAt[index] = std::max(declaredAt[index], boundary);
         needed = needed || boundary > f[index].llvmAlign;
       }
-    for (size_t i = 0; i < n && !needed; ++i)
-      needed = !zero[i] && f[i].overAligned;
-    int64_t vptrShift = 0;
-    size_t firstAfterVptr = n;
-    if (msvcAbi && out.polymorphic && primary < 0 && n > 0)
-    {
-      int64_t largest = 1;
-      size_t vptrField = 0;
-      while (vptrField < n && zero[vptrField])
-        ++vptrField;
-      for (size_t i = vptrField + 1; i < n; ++i)
-        if (!zero[i])
-        {
-          largest = std::max({largest, f[i].align, declaredAt[i]});
-          firstAfterVptr = std::min(firstAfterVptr, i);
-        }
-      int64_t pointer = vptrField < n ? f[vptrField].size : 8;
-      vptrShift = roundUp(pointer, largest);
-      if (vptrShift > pointer && firstAfterVptr < n)
-        needed = true;
-      else
-        vptrShift = 0;
-    }
-    int64_t declaredClass = std::max<int64_t>(*classAlignment, bitFieldAlign);
-    if (needed || declaredClass > natural)
-    {
-      // The fields with the padding before each written out where LLVM would not put it.
-      int64_t offset = 0, align = 1;
-      for (size_t i = 0; i < n; ++i)
+  for (size_t i = 0; i < n && !needed; ++i)
+    needed = !zero[i] && !packedField[i] && f[i].overAligned;
+  int64_t vptrShift = 0;
+  size_t firstAfterVptr = n;
+  if (msvcAbi && out.polymorphic && primary < 0 && n > 0 && !classPacked)
+  {
+    int64_t largest = 1;
+    size_t vptrField = 0;
+    while (vptrField < n && zero[vptrField])
+      ++vptrField;
+    for (size_t i = vptrField + 1; i < n; ++i)
+      if (!zero[i])
       {
-        bool none = zero[i];
-        int64_t want = none ? 1 : packedTo ? alignmentUnderPack(i) : std::max(f[i].align, declaredAt[i]);
-        int64_t at = roundUp(offset, want);
-        if (i == firstAfterVptr && vptrShift)
-          at = std::max(at, vptrShift);
-        place[i] = at;
-        offset = at + (none ? 0 : f[i].size);
-        align = std::max(align, want);
+        largest = std::max({largest, f[i].align, declaredAt[i]});
+        firstAfterVptr = std::min(firstAfterVptr, i);
       }
-      if (out.empty)
-        offset = std::max<int64_t>(offset, 1); // its byte of its own
-      align = std::max(align, declaredClass);
-      out.size = std::max<int64_t>(roundUp(offset, align), 1);
-      out.align = align;
-      out.overAligned = align > natural;
-      laidOut = true;
+    int64_t pointer = vptrField < n ? f[vptrField].size : 8;
+    vptrShift = roundUp(pointer, largest);
+    if (vptrShift > pointer && firstAfterVptr < n)
+      needed = true;
+    else
+      vptrShift = 0;
+  }
+  int64_t declaredClass = std::max<int64_t>(*classAlignment, classPacked ? 1 : bitFieldAlign);
+  if (needed || declaredClass > natural)
+  {
+    // The fields with the padding before each written out where LLVM would not put it.
+    int64_t offset = 0, align = 1;
+    for (size_t i = 0; i < n; ++i)
+    {
+      bool none = zero[i];
+      int64_t want = none            ? 1
+                     : packedField[i] ? std::max<int64_t>(1, declaredAt[i])
+                     : packedTo       ? alignmentUnderPack(i)
+                                      : std::max(f[i].align, declaredAt[i]);
+      int64_t at = roundUp(offset, want);
+      if (i == firstAfterVptr && vptrShift)
+        at = std::max(at, vptrShift);
+      place[i] = at;
+      offset = at + (none ? 0 : f[i].size);
+      align = std::max(align, want);
     }
+    if (out.empty)
+      offset = std::max<int64_t>(offset, 1); // its byte of its own
+    align = std::max(align, declaredClass);
+    out.size = std::max<int64_t>(roundUp(offset, align), 1);
+    out.align = align;
+    out.overAligned = align > natural;
+    laidOut = true;
   }
   if (!laidOut)
   {

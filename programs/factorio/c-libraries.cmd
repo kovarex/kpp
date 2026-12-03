@@ -25,6 +25,10 @@ for %%l in (%CLIBRARIES%) do if exist "%~dp0c-libraries\%%l\inputs.txt" for /f "
 for %%l in (%CLIBRARIES%) do set CLIBSRC_%%l=%FACTORIO%\libraries\%%l
 for %%l in (%CLIBRARIES%) do if exist "%~dp0c-libraries\%%l\sources.txt" set CLIBSRC_%%l=
 for %%l in (%CLIBRARIES%) do if exist "%~dp0c-libraries\%%l\sources.txt" for /f "usebackq eol=# delims=" %%i in ("%~dp0c-libraries\%%l\sources.txt") do call set CLIBSRC_%%l=%%CLIBSRC_%%l%% %FACTORIO%\libraries\%%l\%%i
+rem CLIBEX_NAME: the files of those its conversion leaves out, as the game's build does, each a --exclude
+rem (c-libraries\NAME\exclude.txt: vorbis's barkmel.c, a program of its own).
+for %%l in (%CLIBRARIES%) do set CLIBEX_%%l=
+for %%l in (%CLIBRARIES%) do if exist "%~dp0c-libraries\%%l\exclude.txt" for /f "usebackq eol=# delims=" %%i in ("%~dp0c-libraries\%%l\exclude.txt") do call set CLIBEX_%%l=%%CLIBEX_%%l%% --exclude %FACTORIO%\libraries\%%l\%%i
 set CLIBNAMES=
 for %%l in (%CLIBRARIES%) do if exist "%~dp0c-libraries\%%l\clib.txt" (for /f "usebackq eol=# delims=" %%n in ("%~dp0c-libraries\%%l\clib.txt") do call set CLIBNAMES=%%CLIBNAMES%% %%n) else call set CLIBNAMES=%%CLIBNAMES%% %%l
 rem CLIBSCOPED: the scoped ones (design.md 16), whose c-libraries\NAME\interface.txt names the headers

@@ -1,0 +1,4 @@
+include
+..\opus\include
+..\ogg\include
+..\ogg\include\linux

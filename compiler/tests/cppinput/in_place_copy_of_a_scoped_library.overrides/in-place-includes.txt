@@ -1,0 +1,2 @@
+# main.cpp includes the library's header as its own code, with its implementation.
+main.cpp: rects.h

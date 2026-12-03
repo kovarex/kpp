@@ -1,0 +1,25 @@
+// cppinput: an #if whose condition goes on after a comment and a line continuation is read whole, the
+// comment a space, as C's preprocessor reads it (curl's openssl.c: `#if (OPENSSL_VERSION_NUMBER >= 0x0090700fL)
+// && /* 0.9.7 or later */ \`, the rest of the condition on the next line). The converter cut the condition at the
+// comment, `... &&`, and stopped with an exception at the missing operand. A comment between two operands is a
+// space too, and a line comment runs on over a continuation, as the lines are joined before comments go. C's
+// conditional operator and character constants are read as C reads them.
+private const auto VERSION_NUMBER = 0x10101000L;
+private const auto FIRST_LETTER = 'L';
+
+i32 engine = 1;
+
+i32 extensions = 1;
+
+i32 future = 0;
+
+i32 lineComment = 1;
+
+i32 conditional = 1;
+
+i32 characters = 1;
+
+i32 main()
+{
+  return engine == 1 && extensions == 1 && future == 0 && lineComment == 1 && conditional == 1 && characters == 1 ? 0 : 1;
+}

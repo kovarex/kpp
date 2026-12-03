@@ -1,0 +1,2 @@
+/* gbm.h: a header whose macro plat.h's section tests. */
+// macro written out at its uses: DEVICE_H

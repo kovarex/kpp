@@ -1,0 +1,47 @@
+// spec: sizeof of a subscript of a class object, which the parser reads as an array type of the variable's name (`sizeof(channels[0])`): the size of what its operator[] returns for that index, as C++ reads the operand by what the name is (an array's or a pointer's element is sizeof_of_names'): the operator the index's type chooses (`sheet[1][Column::Count]`), each subscript in the order written, through a reference, a const object's const operator[], a template's parameter
+// found in imgui's conversion (2026-11-30): imgui_draw.cpp's `sizeof(_Channels[0])` of an ImVector was "codegen does not support this sizeof yet" (the converter now writes `this->_Channels`, an expression)
+template<typename T>
+struct Vec
+{
+  T* data = nullptr;
+  T& operator[](i32 i) { return this.data[i]; }
+  const T& operator[](i32 i) const { return this.data[i]; }
+};
+struct Channel
+{
+  i32 commands = 0;
+  i64 indexes = 0;
+};
+enum class Column : u8 { Name, Count };
+struct Row
+{
+  i64 count = 0;
+  i8 flag = 0;
+  i64& operator[](i32) { return this.count; }
+  i8& operator[](Column) { return this.flag; }
+};
+struct Sheet
+{
+  Row rows[2];
+  Row& operator[](i32 i) { return this.rows[i]; }
+};
+template<typename V>
+usize firstSize(const V& values)
+{
+  return sizeof(values[0]);
+}
+i32 main()
+{
+  Vec<Channel> channels;
+  const Vec<i16> shorts;
+  std::Vector<f64> values;
+  std::println(sizeof(channels[0]), " ", sizeof(shorts[3]), " ", sizeof(values[1]), " ", sizeof channels[0]);
+  Row row;
+  Sheet sheet;
+  Row pair[2];
+  Row& same = row;
+  std::println(sizeof(row[0]), " ", sizeof(row[Column::Name]), " ", sizeof(sheet[1][Column::Count]), " ", sizeof(sheet[1][0]), " ",
+               sizeof(pair[0][Column::Name]), " ", sizeof(same[1]), " ", alignof(sheet[0]));
+  std::println(firstSize(channels), " ", firstSize(shorts), " ", firstSize(values));
+  return 0;
+}

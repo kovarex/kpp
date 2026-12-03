@@ -1,0 +1,9 @@
+// c_system_header_errors's system headers on windows, as system-macros.py writes them with Visual Studio's clang-cl
+// (MSVC's and the Windows SDK's headers), cut to what the case asks: windows.h's NTDDI_VERSION (sdkddkver.h's)
+// follows _WIN32_WINNT, which the game's build defines 0x0601 (build.kpp's fromSource) and the library redefines.
+#include <windows.h>
+depends _WIN32_WINNT
+#define NTDDI_VERSION 0x06010000
+missing <endian.h>
+// <arm64intr.h> does not compile alone here: "This header is specific to ARM64 targets"
+failing <arm64intr.h>

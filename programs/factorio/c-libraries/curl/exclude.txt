@@ -1,0 +1,16 @@
+# Other systems' configurations, which curl_setup.h includes for them only (MSDOS, macintosh, __riscos__, AMIGA,
+# __SYMBIAN32__, __OS400__, TPF, __VXWORKS__, __PLAN9__, _WIN32_WCE, VMS): neither Windows', Linux's nor FreeBSD's
+# C build reads them.
+lib\config-amigaos.h
+lib\config-dos.h
+lib\config-mac.h
+lib\config-os400.h
+lib\config-plan9.h
+lib\config-riscos.h
+lib\config-symbian.h
+lib\config-tpf.h
+lib\config-vxworks.h
+lib\config-win32ce.h
+lib\setup-os400.h
+lib\setup-vms.h
+lib\curl_config_osx.h

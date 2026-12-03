@@ -2,6 +2,7 @@
 // SseBuiltins.hpp, part of the struct's body in Codegen/Emitter.hpp. A translation unit of its own
 // since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
+#include "../gcc_atomics.hpp"
 
 auto codegen::Emitter::sseTypeByName(const std::string& name) -> const Ty*
 {
@@ -94,6 +95,153 @@ auto codegen::Emitter::sseImmediate(Expr* e) -> std::optional<int64_t>
   return evalConst(e, 0);
 }
 
+namespace
+{
+// GCC's names of x86's instruction sets that clang's target attribute takes, each LLVM's feature of that name, with
+// the rung of the vector ladder (Emitter::x86Level) it gives: 1 SSE ... 9 AVX-512, 0 none of it. The ladder's own rungs
+// (`ladder`) are what a `no-` takes away with those above them; another's `no-` takes nothing of the ladder (no-aes
+// leaves SSE2), but FMA's and F16C's AVX-512's, which has them.
+struct X86Feature
+{
+  std::string_view name;
+  int rung = 0;
+  bool ladder = false;
+};
+constexpr X86Feature x86Features[] = {
+  {"sse", 1, true}, {"sse2", 2, true}, {"sse3", 3, true}, {"ssse3", 4, true}, {"sse4.1", 5, true}, {"sse4.2", 6, true},
+  {"avx", 7, true}, {"avx2", 8, true}, {"avx512f", 9, true},
+  // (what each has of the ladder: FMA, F16C, VAES and VPCLMULQDQ have AVX, the AVX-VNNI kin AVX2, SSE4A SSE3)
+  {"fma", 7}, {"f16c", 7}, {"vaes", 7}, {"vpclmulqdq", 7}, {"fma4", 7}, {"xop", 7}, {"sm3", 7}, {"sse4a", 3},
+  {"avxvnni", 8}, {"avxifma", 8}, {"avxneconvert", 8}, {"avxvnniint8", 8}, {"avxvnniint16", 8}, {"sha512", 8}, {"sm4", 8},
+  {"aes", 2}, {"pclmul", 2}, {"sha", 2}, {"gfni", 2}, {"kl", 2}, {"widekl", 2},
+  {"avx512bw", 9}, {"avx512cd", 9}, {"avx512dq", 9}, {"avx512vl", 9}, {"avx512ifma", 9}, {"avx512vbmi", 9}, {"avx512vbmi2", 9},
+  {"avx512vnni", 9}, {"avx512bitalg", 9}, {"avx512vpopcntdq", 9}, {"avx512bf16", 9}, {"avx512fp16", 9}, {"avx512vp2intersect", 9},
+  {"mmx"}, {"evex512"}, {"adx"}, {"bmi"}, {"bmi2"}, {"lzcnt"}, {"popcnt"}, {"movbe"}, {"crc32"}, {"cx16"}, {"fxsr"}, {"xsave"},
+  {"xsavec"}, {"xsaveopt"}, {"xsaves"}, {"rdrnd"}, {"rdseed"}, {"fsgsbase"}, {"clflushopt"}, {"clwb"}, {"clzero"}, {"prfchw"},
+  {"rtm"}, {"tbm"}, {"lwp"}, {"mwaitx"}, {"sahf"}, {"pku"}, {"rdpid"}, {"shstk"}, {"waitpkg"}, {"movdiri"}, {"movdir64b"},
+  {"serialize"}, {"tsxldtrk"}, {"uintr"}, {"hreset"}, {"cldemote"}, {"enqcmd"}, {"invpcid"}, {"pconfig"}, {"ptwrite"},
+  {"rdpru"}, {"sgx"}, {"wbnoinvd"}, {"amx-tile"}, {"amx-int8"}, {"amx-bf16"}, {"amx-fp16"}, {"amx-complex"}, {"prefetchi"},
+  {"raoint"}, {"usermsr"}, {"cmpccxadd"},
+};
+
+// A target attribute's text read: its LLVM features ("+sse4.2,-evex512") and the rung of the ladder they give, from
+// x86-64's SSE2; or why it is none.
+struct X86Target
+{
+  std::string features;
+  int level = 2;
+  std::string error;
+};
+
+X86Target readX86Target(std::string_view text)
+{
+  X86Target t;
+  for (size_t from = 0; from <= text.size();)
+  {
+    size_t end = std::min(text.find(',', from), text.size());
+    std::string_view item = text.substr(from, end - from);
+    from = end + 1;
+    if (item.starts_with("arch=") || item.starts_with("tune=") || item.starts_with("fpmath=") || item == "default")
+    {
+      t.error = "GCC's target attribute's \"" + std::string(item) + "\" is not supported: kpp takes the instruction sets by name "
+                "(\"avx2,fma\")";
+      return t;
+    }
+    bool off = item.starts_with("no-");
+    std::string_view name = off ? item.substr(3) : item;
+    if (name == "sse4") // (clang's: SSE4.2, and no-sse4 takes SSE4.1 away)
+      name = off ? "sse4.1" : "sse4.2";
+    const X86Feature* found = nullptr;
+    for (const X86Feature& f : x86Features)
+      if (f.name == name)
+        found = &f;
+    if (!found)
+    {
+      t.error = "GCC's target attribute names \"" + std::string(item) + "\", which is none of x86's instruction sets kpp knows";
+      return t;
+    }
+    t.features += (t.features.empty() ? std::string() : std::string(",")) + (off ? "-" : "+") + std::string(name);
+    if (!off)
+      t.level = std::max(t.level, found->rung);
+    else if (found->ladder)
+      t.level = std::min(t.level, found->rung - 1);
+    else if (name == "fma" || name == "f16c")
+      t.level = std::min(t.level, 8);
+  }
+  return t;
+}
+
+constexpr const char* x86Rungs[][2] = {{"", ""},          {"SSE", "sse"},         {"SSE2", "sse2"}, {"SSE3", "sse3"},
+                                       {"SSSE3", "ssse3"}, {"SSE4.1", "sse4.1"},   {"SSE4.2", "sse4.2"}, {"AVX", "avx"},
+                                       {"AVX2", "avx2"},   {"AVX-512", "avx512f"}};
+}
+
+auto codegen::Emitter::targetAttribute(FunctionDecl* f) -> void
+{
+  // (on arm64 none: clang ignores x86's names there with a warning, and a function's code has no x86 instruction there;
+  // the game's zstd has its bmi2 functions on Linux, whatever the processor)
+  if (f->target == UINT32_MAX || sh.target.arm64())
+    return;
+  X86Target t = readX86Target(sym(f->target));
+  if (!t.error.empty())
+    fail(f, t.error);
+  for (size_t from = 0; from < t.features.size();)
+  {
+    size_t end = std::min(t.features.find(',', from), t.features.size());
+    std::string feature = t.features.substr(from, end - from); // ("+sse4.2", "-evex512": a `no-` one kept with its sign)
+    targetFeatures.insert(feature[0] == '+' ? feature.substr(1) : feature);
+    from = end + 1;
+  }
+}
+
+auto codegen::Emitter::x86Level(uint32_t target) -> int
+{
+  return target == UINT32_MAX ? 2 : readX86Target(sym(target)).level;
+}
+
+auto codegen::Emitter::requireX86(int level, const std::string& operation, Node* at) -> void
+{
+  // (an AVX operation's alone: an SSE extension's gives its function the instruction set, sseExtension)
+  if (x86Level(currentTarget) >= level || sh.target.arm64()) // (on arm64 sseBuiltin's error: no x86 operation there)
+    return;
+  fail(at, operation + " is " + x86Rungs[level][0] + "'s, which this function has not: give it GCC's __attribute__((target(\"" +
+               x86Rungs[level][1] + "\"))), or an instruction set that has " + x86Rungs[level][0] + ", as clang asks");
+}
+
+auto codegen::Emitter::wideVectorIn(std::string_view text) -> bool
+{
+  for (size_t at = text.find(" x "); at != std::string_view::npos; at = text.find(" x ", at + 3))
+  {
+    size_t open = text.rfind('<', at);
+    if (open == std::string_view::npos || at - open > 3)
+      continue; // (an array's `[32 x i8]`)
+    std::string_view count = text.substr(open + 1, at - open - 1), lane = text.substr(at + 3);
+    if ((count == "8" && (lane.starts_with("float>") || lane.starts_with("i32>"))) ||
+        (count == "4" && (lane.starts_with("double>") || lane.starts_with("i64>"))) ||
+        (count == "16" && lane.starts_with("i16>")) || (count == "32" && lane.starts_with("i8>")))
+      return true;
+  }
+  return false;
+}
+
+auto codegen::Emitter::avxCall(const std::string& callee, Node* at) -> void
+{
+  int known = calleeAvx;
+  calleeAvx = -1; // (its call's alone)
+  if (sh.target.arm64() || !wideVectorIn(callee))
+    return;
+  if (known < 0)
+    fail(at, "a call through a pointer or a virtual function that passes or returns a 256-bit vector by value (an __m256, __m256d or "
+             "__m256i): kpp cannot tell whether the function called has AVX, which passes it in one register where SSE passes it "
+             "in two; pass it through a pointer");
+  bool avx = x86Level(currentTarget) >= 7;
+  if (bool(known) != avx)
+    fail(at, std::string("a call that passes or returns a 256-bit vector by value (an __m256, __m256d or __m256i) from a function ") +
+               (avx ? "with" : "without") + " AVX to one " + (avx ? "without" : "with") + " it, which passes it in " +
+               (avx ? "two SSE registers where the caller passes it in one" : "one register where the caller passes it in two SSE ones") +
+               ": give both GCC's __attribute__((target(\"avx\"))), or neither, as clang asks");
+}
+
 auto codegen::Emitter::sseBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
 {
   std::optional<Value> v = sseX86(n, c);
@@ -133,6 +281,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     return Value{r, types.intType(32, true)};
   }
 
+  if (name.starts_with("_mm256_"))
+    return avx(name, c);
   if (name == "_tpause" && c->args.size() == 2)
   {
     // WAITPKG's timed pause until the TSC reaches the deadline (the counter's high and low halves in edx and eax), its
@@ -149,6 +299,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   }
   if (!name.starts_with("_mm_"))
     return std::nullopt;
+  if (std::optional<Value> v = mmx(name, c))
+    return v;
 
   // Determine the vector type from the name suffix.
   const Ty* v4f = types.vectorType(types.floatType(32), 4);
@@ -790,6 +942,24 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return asInt(call2("llvm.x86.sse41.packusdw", v8i16, v4i, arg(0, v4i), arg(1, v4i)), v8i16);
   }
 
+  // --- SSE3's sums and differences of neighbouring lanes, the first operand's pairs then the second's; SSSE3's products
+  //     of unsigned and signed bytes, pairs summed with saturation: their instructions' ---
+  if (name == "_mm_hadd_ps" || name == "_mm_hsub_ps" || name == "_mm_hadd_pd" || name == "_mm_hsub_pd")
+  {
+    need(2);
+    sseExtension("sse3");
+    const Ty* vt = suffix == "ps" ? v4f : v2d;
+    std::string a = arg(0, vt), b = arg(1, vt);
+    return sseResult(call2("llvm.x86.sse3." + name.substr(4, 4) + "." + suffix, vt, vt, a, b), vt, c);
+  }
+  if (name == "_mm_maddubs_epi16")
+  {
+    need(2);
+    sseExtension("ssse3");
+    std::string a = arg(0, v16i8), b = arg(1, v16i8);
+    return asInt(call2("llvm.x86.ssse3.pmadd.ub.sw.128", v8i16, v16i8, a, b), v8i16);
+  }
+
   // --- lane compares: all ones where true (epi32 ones are sseBuiltin's) ---
   if ((name.starts_with("_mm_cmpeq_ep") || name.starts_with("_mm_cmpgt_ep") || name.starts_with("_mm_cmplt_ep")) && lanes && lanes != v4i)
   {
@@ -1051,6 +1221,91 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return sseResult(sseCall(i, ll(v4f), ll(v4f) + " " + arg(0, v4f)), v4f, c);
   }
 
+  // --- compares of the lowest lane, the other lanes the first operand's, and the packed ones that negate a compare
+  // or ask for order (the packed eq, lt, le, gt, ge and neq are sseBuiltin's): all ones where true, a NaN false to an
+  // ordered compare and true to a negated or unordered one (_mm_cmpngt_ss(a, b) is !(a > b), fcmp ule) ---
+  if (name.starts_with("_mm_cmp") && (suffix == "ss" || suffix == "sd" || suffix == "ps" || suffix == "pd"))
+  {
+    static const std::pair<std::string_view, const char*> predicates[] = {
+      {"eq", "oeq"},  {"lt", "olt"},  {"le", "ole"},  {"gt", "ogt"},  {"ge", "oge"},  {"neq", "une"},
+      {"nlt", "uge"}, {"nle", "ugt"}, {"ngt", "ule"}, {"nge", "ult"}, {"ord", "ord"}, {"unord", "uno"}};
+    std::string_view kind = std::string_view(name).substr(7, name.size() - 10); // (_mm_cmp, _ss)
+    const char* predicate = nullptr;
+    for (auto [known, p] : predicates)
+      if (kind == known)
+        predicate = p;
+    if (predicate)
+    {
+      need(2);
+      bool single = suffix == "ss" || suffix == "ps";
+      const Ty* vt = single ? v4f : v2d;
+      std::string a = arg(0, vt), b = arg(1, vt), cmp = newTemp(), mask = newTemp(), r = newTemp();
+      if (suffix == "ss" || suffix == "sd")
+      {
+        std::string x = extract(vt, a, 0), y = extract(vt, b, 0), lane = newTemp(), iN = single ? "i32" : "i64";
+        fn += "  " + cmp + " = fcmp " + predicate + " " + ll(laneScalar(vt)) + " " + x + ", " + y + "\n";
+        fn += "  " + mask + " = sext i1 " + cmp + " to " + iN + "\n";
+        fn += "  " + lane + " = bitcast " + iN + " " + mask + " to " + ll(laneScalar(vt)) + "\n";
+        fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + lane + ", i32 0\n";
+        return sseResult(r, vt, c);
+      }
+      const Ty* masks = single ? v4i : v2i64;
+      fn += "  " + cmp + " = fcmp " + predicate + " " + ll(vt) + " " + a + ", " + b + "\n";
+      fn += "  " + mask + " = sext <" + std::to_string(vt->count) + " x i1> " + cmp + " to " + ll(masks) + "\n";
+      fn += "  " + r + " = bitcast " + ll(masks) + " " + mask + " to " + ll(vt) + "\n";
+      return sseResult(r, vt, c);
+    }
+  }
+
+  // --- an integer, or a value of the other precision, converted into the lowest lane, the others the first operand's:
+  // rounded to nearest even as the instructions are in the default rounding mode (sitofp, as clang's `__a[0] = __b`),
+  // _mm_cvtsd_ss by the current one (the instruction's intrinsic, as clang's) ---
+  if (name == "_mm_cvtsi32_ss" || name == "_mm_cvt_si2ss" || name == "_mm_cvtsi64_ss" || name == "_mm_cvtsi64x_ss" ||
+      name == "_mm_cvtsi32_sd" || name == "_mm_cvtsi64_sd" || name == "_mm_cvtsi64x_sd")
+  {
+    need(2);
+    const Ty* vt = name.ends_with("ss") ? v4f : v2d; // (_mm_cvt_si2ss)
+    bool wide = name.find("64") != std::string::npos;
+    std::string a = arg(0, vt), i = sseScalar(c->args[1], types.intType(wide ? 64 : 32), c), f = newTemp(), r = newTemp();
+    fn += "  " + f + " = sitofp " + (wide ? "i64 " : "i32 ") + i + " to " + ll(laneScalar(vt)) + "\n";
+    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + f + ", i32 0\n";
+    return sseResult(r, vt, c);
+  }
+  if (name == "_mm_cvtss_sd")
+  {
+    need(2);
+    std::string a = arg(0, v2d), x = extract(v4f, arg(1, v4f), 0), f = newTemp(), r = newTemp();
+    fn += "  " + f + " = fpext float " + x + " to double\n";
+    fn += "  " + r + " = insertelement " + ll(v2d) + " " + a + ", double " + f + ", i32 0\n";
+    return sseResult(r, v2d, c);
+  }
+  if (name == "_mm_cvtsd_ss")
+  {
+    need(2);
+    std::string a = arg(0, v4f), b = arg(1, v2d);
+    std::string i = sseIntrinsic("llvm.x86.sse2.cvtsd2ss", ll(v4f), ll(v4f) + ", " + ll(v2d));
+    return sseResult(sseCall(i, ll(v4f), ll(v4f) + " " + a + ", " + ll(v2d) + " " + b), v4f, c);
+  }
+
+  // --- stores past the caches (movntps, movntpd, movntdq, movnti), nontemporal as clang's __builtin_nontemporal_store
+  // makes them, the vectors' at an address aligned to 16 ---
+  if (name == "_mm_stream_ps" || name == "_mm_stream_pd" || name == "_mm_stream_si128" || name == "_mm_stream_si32" ||
+      name == "_mm_stream_si64")
+  {
+    need(2);
+    std::string p = rvalue(c->args[0]).text;
+    if (suffix == "si32" || suffix == "si64")
+    {
+      int bits = suffix == "si32" ? 32 : 64;
+      std::string v = sseScalar(c->args[1], types.intType(bits), c);
+      fn += "  store i" + std::to_string(bits) + " " + v + ", ptr " + p + ", align 1, !nontemporal !{i32 1}\n";
+      return Value{"", types.voidType(), false};
+    }
+    const Ty* vt = suffix == "ps" ? v4f : suffix == "pd" ? v2d : v4i;
+    std::string v = arg(1, vt);
+    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + ", align 16, !nontemporal !{i32 1}\n";
+    return Value{"", types.voidType(), false};
+  }
   // --- the control register and cache hints ---
   if (name == "_mm_getcsr")
   {
@@ -1131,15 +1386,6 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     fn += "  " + one + " = insertelement " + ll(vt) + " undef, " + ll(laneScalar(vt)) + " " + s + ", i32 0\n";
     fn += "  " + all + " = shufflevector " + ll(vt) + " " + one + ", " + ll(vt) + " undef, <" + std::to_string(vt->count) + " x i32> zeroinitializer\n";
     return sseResult(all, vt, c);
-  }
-  if (name == "_mm_stream_ps" || name == "_mm_stream_pd" || name == "_mm_stream_si128")
-  {
-    // A store that bypasses the caches (movntps, movntpd, movntdq: LLVM's nontemporal store), at an address aligned to 16
-    need(2);
-    const Ty* vt = name == "_mm_stream_ps" ? v4f : name == "_mm_stream_pd" ? v2d : v4i;
-    std::string p = rvalue(c->args[0]).text, v = arg(1, vt);
-    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + ", align 16, !nontemporal !{i32 1}\n";
-    return Value{"", types.voidType(), false};
   }
 
   // --- SSSE3: absolute values and the byte shuffle ---
@@ -1320,6 +1566,379 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return Value{r, types.intType(32)};
   }
   return std::nullopt; // not an SSE operation the code generator has
+}
+
+auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optional<Value>
+{
+  // MMX's registers are not used: each operation is LLVM's on the 64 bits as 8, 4, 2 or 1 lanes, which the x86 backend
+  // builds with SSE2's instructions on the low half of an XMM register, as clang 20 builds them (LLVM 20 dropped MMX's
+  // type); a shift, a pack and the high half of a product are SSE2's own on that half, for the hardware's results (a
+  // count past the lanes' width, saturation).
+  std::string suffix = name.substr(name.rfind('_') + 1);
+  bool lanesNamed =
+    suffix == "pi8" || suffix == "pu8" || suffix == "pi16" || suffix == "pu16" || suffix == "pi32" || suffix == "si64";
+  if (!lanesNamed && name != "_mm_empty" && name != "_mm_cvtsi64_si32" && name != "_mm_cvtm64_si64" &&
+      name != "_mm_cvtsi64_m64")
+    return std::nullopt;
+  const Ty* m64 = types.vectorType(types.intType(64), 1); // kpp's __m64, one int64 as clang's (GlobalScopeImpl's builtin)
+  const Ty* v8i8 = types.vectorType(types.intType(8), 8);
+  const Ty* v4i16 = types.vectorType(types.intType(16), 4);
+  const Ty* v2i32 = types.vectorType(types.intType(32), 2);
+  const Ty* lanes = suffix == "pi8" || suffix == "pu8" ? v8i8 : suffix == "pi16" || suffix == "pu16" ? v4i16
+                  : suffix == "pi32" ? v2i32 : m64;
+  auto ll = [&](const Ty* t) { return llType(t, c); };
+  auto need = [&](size_t n)
+  {
+    if (c->args.size() < n)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // Argument i, an __m64, as the lanes vt (a vector of another size, an __m128's, is clang's error too)
+  auto arg = [&](size_t i, const Ty* vt)
+  {
+    const Ty* given = c->args[i]->ty ? types.unqualified(types.stripRef(c->args[i]->ty)) : nullptr;
+    if (given && given->kind == TyKind::Vector && given->inner && given->count * given->inner->bits != 64)
+      unsupported(c, name + " given " + types.toString(given, &symbols) + ", which is no __m64");
+    return sseArg(c->args[i], vt, c);
+  };
+  auto result = [&](const std::string& r, const Ty* vt) // an __m64: the lanes vt bitcast back
+  {
+    if (vt == m64)
+      return sseResult(r, m64, c);
+    std::string b = newTemp();
+    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(m64) + "\n";
+    return sseResult(b, m64, c);
+  };
+  auto indices = [](uint32_t from, uint32_t n)
+  {
+    std::string mask = "<" + std::to_string(n) + " x i32> <";
+    for (uint32_t i = 0; i < n; ++i)
+      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i);
+    return mask + ">";
+  };
+  // The 64 bits of vt's lanes as the low half of a 128-bit vector of them, `high` the high half, and that low half
+  // again
+  auto wide = [&](const Ty* vt) { return types.vectorType(vt->inner, vt->count * 2); };
+  auto widen = [&](const Ty* vt, const std::string& v, const std::string& high)
+  {
+    std::string r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(vt) + " " + v + ", " + ll(vt) + " " + high + ", " + indices(0, vt->count * 2) +
+          "\n";
+    return r;
+  };
+  auto narrow = [&](const Ty* vt, const std::string& v)
+  {
+    std::string r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(wide(vt)) + " " + v + ", " + ll(wide(vt)) + " undef, " + indices(0, vt->count) +
+          "\n";
+    return r;
+  };
+  auto binary = [&](const std::string& op)
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return result(sseBinOp(op, ll(lanes), a, b), lanes);
+  };
+
+  // --- set forms and conversions (the arguments read in their order) ---
+  if (name == "_mm_set_pi8" || name == "_mm_set_pi16" || name == "_mm_set_pi32" || name == "_mm_setr_pi8" ||
+      name == "_mm_setr_pi16" || name == "_mm_setr_pi32")
+  {
+    need(lanes->count);
+    std::vector<std::string> values;
+    for (uint32_t i = 0; i < lanes->count; ++i)
+      values.push_back(sseScalar(c->args[i], lanes->inner, c));
+    bool reversed = name.starts_with("_mm_set_"); // (_mm_set_pi16(e3, e2, e1, e0): the last argument is lane 0)
+    std::string vec = "undef";
+    for (uint32_t i = 0; i < lanes->count; ++i)
+    {
+      std::string next = newTemp();
+      fn += "  " + next + " = insertelement " + ll(lanes) + " " + vec + ", " + ll(lanes->inner) + " " +
+            values[reversed ? lanes->count - 1 - i : i] + ", i32 " + std::to_string(i) + "\n";
+      vec = next;
+    }
+    return result(vec, lanes);
+  }
+  if (name == "_mm_set1_pi8" || name == "_mm_set1_pi16" || name == "_mm_set1_pi32")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], lanes->inner, c), one = newTemp(), all = newTemp();
+    fn += "  " + one + " = insertelement " + ll(lanes) + " undef, " + ll(lanes->inner) + " " + s + ", i32 0\n";
+    std::string everyLane = "<" + std::to_string(lanes->count) + " x i32> zeroinitializer";
+    fn += "  " + all + " = shufflevector " + ll(lanes) + " " + one + ", " + ll(lanes) + " undef, " + everyLane + "\n";
+    return result(all, lanes);
+  }
+  if (name == "_mm_setzero_si64")
+    return sseResult("zeroinitializer", m64, c);
+  if (name == "_mm_cvtsi32_si64")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], types.intType(32), c), r = newTemp();
+    fn += "  " + r + " = insertelement " + ll(v2i32) + " zeroinitializer, i32 " + s + ", i32 0\n";
+    return result(r, v2i32);
+  }
+  if (name == "_mm_cvtsi64_si32")
+  {
+    need(1);
+    std::string v = arg(0, v2i32), r = newTemp();
+    fn += "  " + r + " = extractelement " + ll(v2i32) + " " + v + ", i32 0\n";
+    return Value{r, types.intType(32), false};
+  }
+  if (name == "_mm_cvtm64_si64")
+  {
+    need(1);
+    std::string v = arg(0, m64), r = newTemp();
+    fn += "  " + r + " = bitcast " + ll(m64) + " " + v + " to i64\n";
+    return Value{r, types.intType(64), false};
+  }
+  if (name == "_mm_cvtsi64_m64")
+  {
+    need(1);
+    std::string s = sseScalar(c->args[0], types.intType(64), c), r = newTemp();
+    fn += "  " + r + " = bitcast i64 " + s + " to " + ll(m64) + "\n";
+    return sseResult(r, m64, c);
+  }
+
+  // --- lane arithmetic, wrapping and saturating, and the bitwise operations ---
+  if (name == "_mm_add_pi8" || name == "_mm_add_pi16" || name == "_mm_add_pi32")
+    return binary("add");
+  if (name == "_mm_sub_pi8" || name == "_mm_sub_pi16" || name == "_mm_sub_pi32")
+    return binary("sub");
+  if (name == "_mm_mullo_pi16")
+    return binary("mul");
+  if (name == "_mm_and_si64")
+    return binary("and");
+  if (name == "_mm_or_si64")
+    return binary("or");
+  if (name == "_mm_xor_si64")
+    return binary("xor");
+  if (name == "_mm_andnot_si64")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), inverted = newTemp();
+    fn += "  " + inverted + " = xor " + ll(lanes) + " " + a + ", <i64 -1>\n";
+    return result(sseBinOp("and", ll(lanes), inverted, b), lanes);
+  }
+  if (name == "_mm_adds_pi8" || name == "_mm_adds_pi16" || name == "_mm_adds_pu8" || name == "_mm_adds_pu16" ||
+      name == "_mm_subs_pi8" || name == "_mm_subs_pi16" || name == "_mm_subs_pu8" || name == "_mm_subs_pu16")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    std::string op = std::string(suffix[1] == 'u' ? "u" : "s") + (name.starts_with("_mm_adds") ? "add" : "sub");
+    std::string intrinsic = "llvm." + op + ".sat.v" + std::to_string(lanes->count) + "i" + std::to_string(lanes->inner->bits);
+    std::string i = sseIntrinsic(intrinsic, ll(lanes), ll(lanes) + ", " + ll(lanes));
+    return result(sseCall(i, ll(lanes), ll(lanes) + " " + a + ", " + ll(lanes) + " " + b), lanes);
+  }
+  if (name == "_mm_mulhi_pi16")
+  {
+    need(2);
+    std::string a = widen(lanes, arg(0, lanes), "zeroinitializer");
+    std::string b = widen(lanes, arg(1, lanes), "zeroinitializer");
+    std::string w = ll(wide(lanes)), i = sseIntrinsic("llvm.x86.sse2.pmulh.w", w, w + ", " + w);
+    return result(narrow(lanes, sseCall(i, w, w + " " + a + ", " + w + " " + b)), lanes);
+  }
+
+  // --- shifts by an int count: past the lanes' width zero, or the sign ---
+  if (name == "_mm_slli_pi16" || name == "_mm_srli_pi16" || name == "_mm_srai_pi16" || name == "_mm_slli_pi32" ||
+      name == "_mm_srli_pi32" || name == "_mm_srai_pi32" || name == "_mm_slli_si64" || name == "_mm_srli_si64")
+  {
+    need(2);
+    std::string kind = name.substr(4, 4) == "slli" ? "pslli" : name.substr(4, 4) == "srli" ? "psrli" : "psrai";
+    std::string w = ll(wide(lanes));
+    std::string i = sseIntrinsic("llvm.x86.sse2." + kind + (lanes == v4i16 ? ".w" : lanes == v2i32 ? ".d" : ".q"), w, w + ", i32");
+    std::string x = widen(lanes, arg(0, lanes), "zeroinitializer"), count = sseScalar(c->args[1], types.intType(32), c);
+    return result(narrow(lanes, sseCall(i, w, w + " " + x + ", i32 " + count)), lanes);
+  }
+
+  // --- unpacks, packs (the first operand's lanes in the low half) and compares ---
+  if (name == "_mm_unpacklo_pi8" || name == "_mm_unpackhi_pi8" || name == "_mm_unpacklo_pi16" ||
+      name == "_mm_unpackhi_pi16" || name == "_mm_unpacklo_pi32" || name == "_mm_unpackhi_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), r = newTemp();
+    uint32_t n = lanes->count, from = name.starts_with("_mm_unpackhi") ? n / 2 : 0;
+    std::string mask = "<" + std::to_string(n) + " x i32> <";
+    for (uint32_t i = 0; i < n / 2; ++i)
+      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i) + ", i32 " + std::to_string(n + from + i);
+    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", " + mask + ">\n";
+    return result(r, lanes);
+  }
+  if (name == "_mm_packs_pi16" || name == "_mm_packs_pu16" || name == "_mm_packs_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    std::string both = widen(lanes, a, b), w = ll(wide(lanes));
+    const Ty* half = lanes == v4i16 ? v8i8 : v4i16;
+    std::string intrinsic = name == "_mm_packs_pi16"   ? "llvm.x86.sse2.packsswb.128"
+                            : name == "_mm_packs_pu16" ? "llvm.x86.sse2.packuswb.128"
+                                                       : "llvm.x86.sse2.packssdw.128";
+    std::string i = sseIntrinsic(intrinsic, ll(wide(half)), w + ", " + w);
+    return result(narrow(half, sseCall(i, ll(wide(half)), w + " " + both + ", " + w + " " + both)), half);
+  }
+  if (name == "_mm_cmpeq_pi8" || name == "_mm_cmpeq_pi16" || name == "_mm_cmpeq_pi32" || name == "_mm_cmpgt_pi8" ||
+      name == "_mm_cmpgt_pi16" || name == "_mm_cmpgt_pi32")
+  {
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes), compared = newTemp(), r = newTemp();
+    std::string predicate = name.starts_with("_mm_cmpeq") ? "eq " : "sgt ";
+    fn += "  " + compared + " = icmp " + predicate + ll(lanes) + " " + a + ", " + b + "\n";
+    fn += "  " + r + " = sext <" + std::to_string(lanes->count) + " x i1> " + compared + " to " + ll(lanes) + "\n";
+    return result(r, lanes);
+  }
+  if (name == "_mm_empty")
+  {
+    // (kpp's code leaves nothing in MMX's registers; a C library's may, as clang 19 builds it: its emms, as clang's)
+    std::string i = sseIntrinsic("llvm.x86.mmx.emms", "void", "");
+    fn += "  call void " + i + "()\n";
+    return Value{"", types.voidType(), false};
+  }
+  return std::nullopt;
+}
+
+auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optional<Value>
+{
+  const Ty* v8i32 = types.vectorType(types.intType(32), 8); // kpp's __m256i (GlobalScopeImpl's builtin)
+  const Ty* v4i64 = types.vectorType(types.intType(64), 4);
+  const Ty* v16i16 = types.vectorType(types.intType(16), 16);
+  const Ty* v32i8 = types.vectorType(types.intType(8), 32);
+  std::string suffix = name.substr(name.rfind('_') + 1);
+  const Ty* lanes = suffix == "epi8" || suffix == "epu8" ? v32i8 : suffix == "epi16" || suffix == "epu16" ? v16i16
+                  : suffix == "epi32" ? v8i32 : suffix == "epi64" || suffix == "epi64x" ? v4i64 : nullptr;
+  auto ll = [&](const Ty* t) { return llType(t, c); };
+  auto need = [&](size_t n)
+  {
+    if (c->args.size() < n)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // Argument i, an __m256i, as the lanes vt (a vector of another size, an __m128i's, is clang's error too)
+  auto arg = [&](size_t i, const Ty* vt)
+  {
+    const Ty* given = c->args[i]->ty ? types.unqualified(types.stripRef(c->args[i]->ty)) : nullptr;
+    if (given && given->kind == TyKind::Vector && given->inner && given->count * given->inner->bits != 256)
+      unsupported(c, name + " given " + types.toString(given, &symbols) + ", which is no __m256i");
+    return sseArg(c->args[i], vt, c);
+  };
+  auto result = [&](const std::string& r, const Ty* vt) // an __m256i: the lanes vt bitcast back
+  {
+    if (vt == v8i32)
+      return sseResult(r, v8i32, c);
+    std::string b = newTemp();
+    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(v8i32) + "\n";
+    return sseResult(b, v8i32, c);
+  };
+  auto call2 = [&](const std::string& intrinsic, const Ty* ret, const Ty* in)
+  {
+    std::string a = arg(0, in), b = arg(1, in);
+    std::string i = sseIntrinsic(intrinsic, ll(ret), ll(in) + ", " + ll(in));
+    return result(sseCall(i, ll(ret), ll(in) + " " + a + ", " + ll(in) + " " + b), ret);
+  };
+
+  // --- AVX's: the set forms (_mm256_set_ the highest lane first), the loads and stores ---
+  if (name == "_mm256_setzero_si256")
+  {
+    requireX86(7, name, c);
+    return sseResult("zeroinitializer", v8i32, c);
+  }
+  if ((name.starts_with("_mm256_set1_ep") || name.starts_with("_mm256_set_ep") || name.starts_with("_mm256_setr_ep")) && lanes &&
+      suffix != "epu8" && suffix != "epu16" && (suffix == "epi64x") == (lanes == v4i64))
+  {
+    bool one = name.starts_with("_mm256_set1_"), reversed = name.starts_with("_mm256_set_");
+    need(one ? 1 : lanes->count);
+    requireX86(7, name, c);
+    std::string v = "undef";
+    for (uint32_t i = 0; i < (one ? 1 : lanes->count); ++i)
+    {
+      std::string s = sseScalar(c->args[reversed ? lanes->count - 1 - i : i], lanes->inner, c), next = newTemp();
+      fn += "  " + next + " = insertelement " + ll(lanes) + " " + v + ", " + ll(lanes->inner) + " " + s + ", i32 " +
+            std::to_string(i) + "\n";
+      v = next;
+    }
+    if (one)
+    {
+      std::string all = newTemp();
+      fn += "  " + all + " = shufflevector " + ll(lanes) + " " + v + ", " + ll(lanes) + " undef, <" +
+            std::to_string(lanes->count) + " x i32> zeroinitializer\n";
+      v = all;
+    }
+    return result(v, lanes);
+  }
+  if (name == "_mm256_load_si256" || name == "_mm256_loadu_si256")
+  {
+    need(1);
+    requireX86(7, name, c);
+    std::string p = rvalue(c->args[0]).text, r = newTemp();
+    fn += "  " + r + " = load " + ll(v8i32) + ", ptr " + p + (name == "_mm256_load_si256" ? ", align 32\n" : ", align 1\n");
+    return sseResult(r, v8i32, c);
+  }
+  if (name == "_mm256_store_si256" || name == "_mm256_storeu_si256")
+  {
+    need(2);
+    requireX86(7, name, c);
+    std::string p = rvalue(c->args[0]).text, v = arg(1, v8i32);
+    fn += "  store " + ll(v8i32) + " " + v + ", ptr " + p + (name == "_mm256_store_si256" ? ", align 32\n" : ", align 1\n");
+    return Value{"", types.voidType(), false};
+  }
+
+  // --- AVX2's: the bitwise ones, sums and differences of lanes, products, packs, the byte shuffle and the unpacks, each
+  //     within its 128-bit halves as the instructions are ---
+  if (name == "_mm256_and_si256" || name == "_mm256_or_si256" || name == "_mm256_xor_si256" || name == "_mm256_andnot_si256")
+  {
+    need(2);
+    requireX86(8, name, c);
+    std::string a = arg(0, v8i32), b = arg(1, v8i32);
+    if (name == "_mm256_andnot_si256")
+      a = sseBinOp("xor", ll(v8i32), a, "<i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1, i32 -1>");
+    std::string op = name == "_mm256_or_si256" ? "or" : name == "_mm256_xor_si256" ? "xor" : "and";
+    return sseResult(sseBinOp(op, ll(v8i32), a, b), v8i32, c);
+  }
+  if ((name.starts_with("_mm256_add_epi") || name.starts_with("_mm256_sub_epi")) && lanes && suffix != "epi64x")
+  {
+    need(2);
+    requireX86(8, name, c);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return result(sseBinOp(name.starts_with("_mm256_add") ? "add" : "sub", ll(lanes), a, b), lanes);
+  }
+  if (name == "_mm256_mulhi_epi16" || name == "_mm256_mulhi_epu16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2(name == "_mm256_mulhi_epi16" ? "llvm.x86.avx2.pmulh.w" : "llvm.x86.avx2.pmulhu.w", v16i16, v16i16);
+  }
+  if (name == "_mm256_maddubs_epi16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2("llvm.x86.avx2.pmadd.ub.sw", v16i16, v32i8);
+  }
+  if (name == "_mm256_packus_epi16" || name == "_mm256_packs_epi16")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2(name == "_mm256_packs_epi16" ? "llvm.x86.avx2.packsswb" : "llvm.x86.avx2.packuswb", v32i8, v16i16);
+  }
+  if (name == "_mm256_shuffle_epi8")
+  {
+    need(2);
+    requireX86(8, name, c);
+    return call2("llvm.x86.avx2.pshuf.b", v32i8, v32i8);
+  }
+  if ((name == "_mm256_unpacklo_epi8" || name == "_mm256_unpackhi_epi8" || name == "_mm256_unpacklo_epi16" ||
+       name == "_mm256_unpackhi_epi16"))
+  {
+    need(2);
+    requireX86(8, name, c);
+    // the low (or high) lanes of each 128-bit half of the two operands interleaved, as clang's shuffle
+    uint32_t n = lanes->count, half = n / 2, from = name.starts_with("_mm256_unpackhi") ? half / 2 : 0;
+    std::string mask;
+    for (uint32_t h = 0; h < 2; ++h)
+      for (uint32_t i = 0; i < half / 2; ++i)
+        mask += (mask.empty() ? "i32 " : ", i32 ") + std::to_string(h * half + from + i) + ", i32 " +
+                std::to_string(n + h * half + from + i);
+    std::string a = arg(0, lanes), b = arg(1, lanes), r = newTemp();
+    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", <" + std::to_string(n) +
+          " x i32> <" + mask + ">\n";
+    return result(r, lanes);
+  }
+  unsupported(c, "the AVX operation " + name);
 }
 
 auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
@@ -1665,6 +2284,40 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
           ", i32 " + std::to_string(locality & 3) + ", i32 1)\n";
     return Value{"", types.voidType(), false};
   }
+  if (base == "debugtrap")
+  {
+    // A breakpoint where the call is (int3 on x86-64, brk on arm64), after which the program goes on, as clang emits it
+    // and MSVC's __debugbreak (msvcBuiltin): llvm.debugtrap.
+    arguments(0, 0);
+    if (declaredNames.claim("@llvm.debugtrap"))
+      decls += "declare void @llvm.debugtrap()\n";
+    fn += "  call void @llvm.debugtrap()\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (base == "memcpy" || base == "memmove" || base == "memset")
+  {
+    // The C library's functions, as clang emits them: llvm.memcpy, llvm.memmove and llvm.memset (a call of the
+    // function, or a few moves of a small constant size), each giving the destination.
+    arguments(3, 3);
+    const Ty* voidPointer = types.pointer(types.voidType());
+    std::string to = convert(rvalue(c->args[0]), voidPointer, c, true).text;
+    std::string from = base == "memset" ? convert(rvalue(c->args[1]), types.intType(32), c).text
+                                        : convert(rvalue(c->args[1]), voidPointer, c, true).text;
+    std::string size = convert(rvalue(c->args[2]), types.intType(64, true), c).text;
+    if (base == "memset")
+    {
+      std::string byte = newTemp();
+      fn += "  " + byte + " = trunc i32 " + from + " to i8\n";
+      std::string set = sseIntrinsic("llvm.memset.p0.i64", "void", "ptr, i8, i64, i1");
+      fn += "  call void " + set + "(ptr " + to + ", i8 " + byte + ", i64 " + size + ", i1 false)\n";
+    }
+    else
+    {
+      std::string copy = sseIntrinsic("llvm." + base + ".p0.p0.i64", "void", "ptr, ptr, i64, i1");
+      fn += "  call void " + copy + "(ptr " + to + ", ptr " + from + ", i64 " + size + ", i1 false)\n";
+    }
+    return Value{to, voidPointer, false};
+  }
   if (base == "alloca")
   {
     // Stack memory for the rest of the function, as _alloca's (aligned to 16 bytes, as clang's).
@@ -1674,4 +2327,270 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     return Value{r, types.pointer(types.voidType()), false};
   }
   return std::nullopt;
+}
+
+// GCC's atomic builtins (gcc_atomics.hpp) on an integer or a pointer of 1, 2, 4 or 8 bytes, each the LLVM instruction
+// clang emits for it: cmpxchg, atomicrmw, an atomic load or store, a fence. The __sync_ forms are sequentially
+// consistent, but __sync_lock_test_and_set, which acquires, and __sync_lock_release, which releases; the __atomic_
+// forms take their memory order (__ATOMIC_RELAXED 0 to __ATOMIC_SEQ_CST 5), one that is no constant as
+// __ATOMIC_SEQ_CST, the strongest; an order the operation has none of (a load's release) is an error, where GCC warns.
+auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  GccAtomic kind = gccAtomic(name);
+  if (kind == GccAtomic::None)
+  {
+    if (name.starts_with("__sync_") || name.starts_with("__atomic_"))
+      unsupported(c, "GCC's atomic builtin " + name);
+    return std::nullopt;
+  }
+  auto arguments = [&](size_t count)
+  {
+    if (c->args.size() != count)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+  };
+  // A memory order, LLVM's name of it (a relaxed one is monotonic). What GCC refuses of an operation is an error: a
+  // load's release or acq_rel, a store's acquire, consume or acq_rel, a failed compare-exchange's release or acq_rel.
+  auto order = [&](size_t i, std::initializer_list<int64_t> refused) -> std::string
+  {
+    std::optional<int64_t> k = evalConst(c->args[i], 0);
+    if (!k)
+    {
+      rvalue(c->args[i]);
+      return "seq_cst";
+    }
+    static const char* const names[] = {"monotonic", "acquire", "acquire", "release", "acq_rel", "seq_cst"};
+    static const char* const spelled[] = {"RELAXED", "CONSUME", "ACQUIRE", "RELEASE", "ACQ_REL", "SEQ_CST"};
+    if (*k < 0 || *k > 5)
+      fail(c, name + " with the memory order " + std::to_string(*k) + ", none of __ATOMIC_RELAXED (0) to __ATOMIC_SEQ_CST (5)");
+    for (int64_t r : refused)
+      if (*k == r)
+        fail(c, name + " with the memory order __ATOMIC_" + spelled[*k] + ", which GCC refuses for it");
+    return names[*k];
+  };
+  if (name == "__sync_synchronize" || name == "__atomic_thread_fence" || name == "__atomic_signal_fence")
+  {
+    bool sync = name == "__sync_synchronize";
+    arguments(sync ? 0 : 1);
+    std::string o = sync ? "seq_cst" : order(0, {});
+    if (o != "monotonic") // (a relaxed fence orders nothing)
+      fn += std::string("  fence ") + (name == "__atomic_signal_fence" ? "syncscope(\"singlethread\") " : "") + o + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
+  {
+    // An object of 1, 2, 4 or 8 bytes is, on every target kpp builds for (16 only with cmpxchg16b, which clang does
+    // not assume either).
+    arguments(2);
+    std::optional<int64_t> size = evalConst(c->args[0], 0);
+    if (!size)
+      unsupported(c, name + " of a size that is no constant");
+    rvalue(c->args[1]);
+    return Value{*size == 1 || *size == 2 || *size == 4 || *size == 8 ? "true" : "false", types.boolType(), false};
+  }
+  if (name == "__atomic_test_and_set" || name == "__atomic_clear")
+  {
+    // The byte the pointer points to, whatever its type: set to 1, whether it was set; or cleared.
+    arguments(2);
+    std::string place = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
+    if (name == "__atomic_clear")
+    {
+      fn += "  store atomic i8 0, ptr " + place + " " + order(1, {1, 2, 4}) + ", align 1\n";
+      return Value{"", types.voidType(), false};
+    }
+    std::string old = newTemp(), r = newTemp();
+    fn += "  " + old + " = atomicrmw xchg ptr " + place + ", i8 1 " + order(1, {}) + ", align 1\n";
+    fn += "  " + r + " = icmp ne i8 " + old + ", 0\n";
+    return Value{r, types.boolType(), false};
+  }
+  // The others act on the object the first argument points to: an integer or a pointer of 1, 2, 4 or 8 bytes, at its
+  // own alignment (as GCC asks).
+  if (c->args.empty())
+    unsupported(c, name + " without arguments");
+  const Ty* place = c->args[0]->ty ? types.unqualified(types.stripRef(c->args[0]->ty)) : nullptr;
+  if (!place || place->kind != TyKind::Pointer || !place->inner)
+    fail(c, name + " of something that is no pointer");
+  const Ty* t = types.unqualified(place->inner);
+  bool pointer = t->kind == TyKind::Pointer;
+  uint64_t size = pointer || t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum ? sizeOf(t, c) : 0;
+  if (size != 1 && size != 2 && size != 4 && size != 8)
+    unsupported(c, name + " of " + types.toString(t, &symbols) + " (an integer or a pointer of 1, 2, 4 or 8 bytes it builds)");
+  std::string ty = llType(t, c), align = ", align " + std::to_string(size);
+  std::string at = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
+  auto value = [&](size_t i) { return convert(rvalue(c->args[i]), t, c).text; };
+  // __sync_fetch_and_add and __atomic_fetch_add give the value before, __sync_add_and_fetch and __atomic_add_fetch the
+  // value after (nand: ~(old & v))
+  std::string op;
+  bool after = false;
+  for (const char* o : {"add", "sub", "or", "and", "xor", "nand"})
+    for (const std::string& form : {"__sync_fetch_and_" + std::string(o), "__atomic_fetch_" + std::string(o)})
+      if (name == form)
+        op = o;
+  for (const char* o : {"add", "sub", "or", "and", "xor", "nand"})
+    for (const std::string& form : {"__sync_" + std::string(o) + "_and_fetch", "__atomic_" + std::string(o) + "_fetch"})
+      if (name == form)
+        op = o, after = true;
+  if (!op.empty())
+  {
+    if (pointer)
+      unsupported(c, name + " of a pointer");
+    bool sync = name.starts_with("__sync_");
+    arguments(sync ? 2 : 3);
+    std::string v = value(1), old = newTemp();
+    std::string o = sync ? "seq_cst" : order(2, {});
+    fn += "  " + old + " = atomicrmw " + op + " ptr " + at + ", " + ty + " " + v + " " + o + align + "\n";
+    if (!after)
+      return Value{old, t, false};
+    std::string r = newTemp();
+    if (op == "nand")
+    {
+      std::string both = newTemp();
+      fn += "  " + both + " = and " + ty + " " + old + ", " + v + "\n";
+      fn += "  " + r + " = xor " + ty + " " + both + ", -1\n";
+    }
+    else
+      fn += "  " + r + " = " + op + " " + ty + " " + old + ", " + v + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__sync_bool_compare_and_swap" || name == "__sync_val_compare_and_swap")
+  {
+    arguments(3);
+    std::string expected = value(1), desired = value(2), pair = newTemp(), r = newTemp();
+    fn += "  " + pair + " = cmpxchg ptr " + at + ", " + ty + " " + expected + ", " + ty + " " + desired + " seq_cst seq_cst" +
+          align + "\n";
+    bool success = name == "__sync_bool_compare_and_swap";
+    fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + (success ? ", 1\n" : ", 0\n");
+    return Value{r, success ? types.boolType() : t, false};
+  }
+  if (name == "__sync_lock_test_and_set" || name == "__atomic_exchange_n")
+  {
+    bool sync = name == "__sync_lock_test_and_set";
+    arguments(sync ? 2 : 3);
+    std::string v = value(1), r = newTemp();
+    fn += "  " + r + " = atomicrmw xchg ptr " + at + ", " + ty + " " + v + " " + (sync ? "acquire" : order(2, {})) + align + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__sync_lock_release")
+  {
+    arguments(1);
+    fn += "  store atomic " + ty + " " + (pointer ? "null" : "0") + ", ptr " + at + " release" + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_load_n")
+  {
+    arguments(2);
+    std::string r = newTemp();
+    fn += "  " + r + " = load atomic " + ty + ", ptr " + at + " " + order(1, {3, 4}) + align + "\n";
+    return Value{r, t, false};
+  }
+  if (name == "__atomic_store_n")
+  {
+    arguments(3);
+    std::string v = value(1);
+    fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_compare_exchange_n")
+  {
+    // (place, expected's address, desired, weak, success's order, failure's order): whether *place held *expected
+    // and now holds desired; where it did not, *expected is what it held, as clang branches to store it
+    arguments(6);
+    std::string expectedAt = convert(rvalue(c->args[1]), types.pointer(types.voidType()), c, true).text;
+    std::string desired = value(2);
+    std::optional<int64_t> weak = evalConst(c->args[3], 0);
+    if (!weak)
+      rvalue(c->args[3]); // (a strong one where it is no constant: it does what a weak one may)
+    std::string success = order(4, {}), failure = order(5, {3, 4});
+    std::string expected = newTemp(), pair = newTemp(), old = newTemp(), held = newTemp();
+    fn += "  " + expected + " = load " + ty + ", ptr " + expectedAt + align + "\n";
+    fn += "  " + pair + " = cmpxchg " + (weak && *weak ? "weak " : "") + "ptr " + at + ", " + ty + " " + expected + ", " + ty +
+          " " + desired + " " + success + " " + failure + align + "\n";
+    fn += "  " + old + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+    fn += "  " + held + " = extractvalue { " + ty + ", i1 } " + pair + ", 1\n";
+    std::string storeL = newLabel("cmpxchg.store"), doneL = newLabel("cmpxchg.done");
+    fn += "  br i1 " + held + ", label %" + doneL + ", label %" + storeL + "\n";
+    startBlock(storeL);
+    fn += "  store " + ty + " " + old + ", ptr " + expectedAt + align + "\n";
+    emitBranch(doneL);
+    startBlock(doneL);
+    return Value{held, types.boolType(), false};
+  }
+  unsupported(c, "GCC's atomic builtin " + name);
+}
+
+// GCC's overflow builtins (gcc_atomics.hpp's gccOverflow), as clang builds them: the operands, evaluated in order, each
+// extended to an integer that holds every value of the two operands' types and the result's (signed where one of them
+// is, an unsigned one's width a bit more then: clang's width, here the next of 8 to 128 bits, which holds them too),
+// LLVM's operation with overflow on it, then the result truncated to the integer the third argument points to and
+// stored there (the true result's low bits, wrapped where it did not fit), and whether it did not fit: the operation's
+// overflow, or the truncation's, where extending it back gives another value.
+auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  if (!gccOverflow(name))
+    return std::nullopt;
+  if (c->args.size() != 3)
+    fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: it takes two integers and the result's address");
+  auto plain = [&](Expr* e) { return e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr; };
+  auto integer = [&](const Ty* t) { return t && (t->kind == TyKind::Int || t->kind == TyKind::Char) ? t : nullptr; };
+  auto named = [&](const Ty* t) { return t ? types.toString(t, &symbols) : std::string("?"); };
+  const Ty* left = integer(plain(c->args[0]));
+  const Ty* right = integer(plain(c->args[1]));
+  const Ty* place = plain(c->args[2]);
+  const Ty* result = place && place->kind == TyKind::Pointer && place->inner && !place->inner->isConst
+                       ? integer(types.unqualified(place->inner)) : nullptr;
+  for (size_t i = 0; i < 2; ++i)
+    if (!(i ? right : left))
+      fail(c, name + " of " + named(plain(c->args[i])) + ", which is no integer: its operands are integers");
+  if (!result)
+    fail(c, name + " into " + named(place) + ", which is no pointer to an integer that is not const: its result goes there");
+  bool isSigned = !left->isUnsigned || !right->isUnsigned || !result->isUnsigned;
+  unsigned bits = 0;
+  for (const Ty* t : {left, right, result})
+    bits = std::max(bits, unsigned(t->bits) + (isSigned && t->isUnsigned ? 1u : 0u));
+  std::string op = name.substr(std::string_view("__builtin_").size(), 3);
+  // (a product of more than 64 bits: clang multiplies mixed signs otherwise, as LLVM's i128 one may call compiler-rt's
+  // __muloti4, which GCC's runtime has not)
+  if (bits > (op == "mul" ? 64u : 128u))
+    unsupported(c, name + " of " + named(left) + " and " + named(right) + " into " + named(result) + " (a " + op + " of " +
+                       std::to_string(bits) + " bits)");
+  unsigned width = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : bits <= 64 ? 64 : 128;
+  std::string e = "i" + std::to_string(width);
+  auto operand = [&](size_t i, const Ty* t)
+  {
+    std::string v = convert(rvalue(c->args[i]), t, c).text;
+    if (t->bits == width)
+      return v;
+    std::string x = newTemp();
+    fn += "  " + x + " = " + (t->isUnsigned ? "zext " : "sext ") + llType(t, c) + " " + v + " to " + e + "\n";
+    return x;
+  };
+  std::string a = operand(0, left);
+  std::string b = operand(1, right);
+  std::string at = convert(rvalue(c->args[2]), types.pointer(types.voidType()), c, true).text;
+  std::string intrinsic = "@llvm." + std::string(isSigned ? "s" : "u") + op + ".with.overflow." + e;
+  if (declaredNames.claim(intrinsic))
+    decls += "declare {" + e + ", i1} " + intrinsic + "(" + e + ", " + e + ")\n";
+  std::string pair = newTemp(), value = newTemp(), over = newTemp();
+  fn += "  " + pair + " = call {" + e + ", i1} " + intrinsic + "(" + e + " " + a + ", " + e + " " + b + ")\n";
+  fn += "  " + value + " = extractvalue {" + e + ", i1} " + pair + ", 0\n";
+  fn += "  " + over + " = extractvalue {" + e + ", i1} " + pair + ", 1\n";
+  std::string ty = llType(result, c);
+  if (result->bits < width)
+  {
+    std::string cut = newTemp(), back = newTemp(), lost = newTemp(), either = newTemp();
+    fn += "  " + cut + " = trunc " + e + " " + value + " to " + ty + "\n";
+    fn += "  " + back + " = " + (result->isUnsigned ? "zext " : "sext ") + ty + " " + cut + " to " + e + "\n";
+    fn += "  " + lost + " = icmp ne " + e + " " + value + ", " + back + "\n";
+    fn += "  " + either + " = or i1 " + over + ", " + lost + "\n";
+    value = cut;
+    over = either;
+  }
+  fn += std::string("  store ") + (place->inner->isVolatile ? "volatile " : "") + ty + " " + value + ", ptr " + at + ", align " +
+        std::to_string(sizeOf(result, c)) + "\n";
+  return Value{over, types.boolType(), false};
 }

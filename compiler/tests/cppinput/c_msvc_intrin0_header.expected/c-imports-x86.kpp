@@ -1,0 +1,2 @@
+requires config::arch == Arch::X86_64; // (x86's alone: the SSE and bit scan intrinsics)
+extern "C" import "intrin.h";

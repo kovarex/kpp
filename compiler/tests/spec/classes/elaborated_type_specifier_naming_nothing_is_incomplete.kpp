@@ -1,0 +1,22 @@
+// spec: an elaborated type specifier in a function's body that names no class the program declares (`struct Missing* missing`) declares the class without a definition, as C++'s is incomplete: a pointer to it is fine, its size an error, as any class's that is only declared is; one that names a class the program defines is that class
+// found by the library thread (2026-12-01): the class it declared was an empty one, and `sizeof(struct Missing)` 1 (with no error, a misspelt class name's size; an imported C header's `sizeof(struct never_defined)` too)
+// error: elaborated_type_specifier_naming_nothing_is_incomplete.kpp:16: error: Missing is only declared (no definition in the program), and this use needs its layout (in sizes())
+struct Present
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 sizes()
+{
+  struct Present* present = nullptr;
+  struct Missing* missing = nullptr;
+  if (present || missing)
+    return 0;
+  return i32(sizeof(struct Present) + sizeof(struct Missing));
+}
+
+int main()
+{
+  return sizes();
+}

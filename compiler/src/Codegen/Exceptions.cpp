@@ -31,6 +31,8 @@ auto codegen::Emitter::markEH() -> void
 
 auto codegen::Emitter::emitCall(const std::string& prefix, const std::string& callee, bool mayThrow) -> void
 {
+  // (a 256-bit vector passed to a function whose AVX is not the caller's: avxCall's error, at the statement)
+  avxCall(callee, requestingStatement ? requestingStatement : currentFunction);
   std::string dest = mayThrow && funcletOverride.empty() ? unwindDestination() : std::string();
   if (dest.empty())
   {

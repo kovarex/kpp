@@ -1,0 +1,11 @@
+// jc_voronoi, Mathias Westerdahl's Voronoi diagram generator, converted to kpp from Factorio's
+// libraries/jc_voronoi/jc_voronoi.h by kpp's programs/factorio/convert.cmd (C's rules, kpp --c-sources), which
+// copies this file beside it. A scoped library (design.md 16): the game writes its names
+// jc_voronoi::jcv_diagram_generate; its C functions keep their C names. Rooted at its own directory, whose C header
+// the game's --ext .kpp leaves out.
+void build(Project& project)
+{
+  Library& jcVoronoi = project.library("jc_voronoi");
+  jcVoronoi.version = "0.3.0"; // (jc_voronoi.h's 0.3)
+  jcVoronoi.root(".");
+}

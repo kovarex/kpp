@@ -1,0 +1,5 @@
+# C files both of the harness's builds compile (below FACTORIO\libraries): ogg, which vorbis calls and the game
+# no longer builds as C (it is converted, its own harness byte-identical), so that the builds differ in vorbis
+# alone.
+ogg\src\bitwise.c
+ogg\src\framing.c

@@ -1,0 +1,48 @@
+// spec: a class a using-declaration brings in (`using re2::RE2;`) qualifies a name as the class itself does: an enumerator of an unscoped enum it declares (`RE2::Latin1`), of a nested class's enum (`RE2::Options::EncodingLatin1`), of an enum class (`RE2::Anchor::ANCHOR_START`), a static member, and through a block's using-declaration
+namespace re2
+{
+  class RE2
+  {
+  public:
+    enum CannedOptions
+    {
+      DefaultOptions = 0,
+      Latin1,
+      POSIX
+    };
+
+    enum class Anchor
+    {
+      UNANCHORED,
+      ANCHOR_START
+    };
+
+    class Options
+    {
+    public:
+      enum Encoding
+      {
+        EncodingUTF8 = 1,
+        EncodingLatin1
+      };
+    };
+
+    static const int kMaxArgs = 16;
+  };
+}
+
+using re2::RE2;
+
+int options() { return int(RE2::Latin1) + int(RE2::POSIX) * 10; }
+
+int main()
+{
+  RE2::Options::Encoding encoding = RE2::Options::EncodingLatin1;
+  RE2::Anchor anchor = RE2::Anchor::ANCHOR_START;
+  std::println(options(), " ", int(encoding), " ", int(anchor), " ", RE2::kMaxArgs);
+  {
+    using re2::RE2;
+    std::println(int(RE2::CannedOptions::POSIX));
+  }
+  return 0;
+}

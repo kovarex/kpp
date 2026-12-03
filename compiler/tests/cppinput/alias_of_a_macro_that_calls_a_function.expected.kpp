@@ -1,0 +1,22 @@
+// cppinput: an object-like macro that is another name for one written out at its uses because it calls a function
+// (re2's `#define LOG_QFATAL LOG_FATAL`, LOG_FATAL being `LogMessageFatal(__FILE__, __LINE__)`): written out at its
+// uses too, as the preprocessor does, each use a call of its own with the use's line. It was a constant, made once
+// as the program starts (re2's a LogMessageFatal, whose destructor aborts).
+i32 made = 0;
+
+struct Message
+{
+  implicit Message(i32 line) : line(line) { ++made; }
+
+  i32 line;
+};
+
+// macro written out at its uses: MESSAGE
+// macro written out at its uses: QUIET_MESSAGE
+
+i32 main()
+{
+  i32 first = Message(19).line;
+  i32 second = Message(20).line;
+  return made == 2 && first == 19 && second == 20 ? 0 : 1;
+}

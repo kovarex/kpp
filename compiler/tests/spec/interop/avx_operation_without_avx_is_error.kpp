@@ -1,0 +1,31 @@
+// spec: an AVX or AVX2 operation in a function whose target attribute does not give it the operation's instruction set is an error, as clang's "always_inline function '_mm256_add_epi32' requires target feature 'avx2', but would be inlined into function 'plain' that is compiled without support for 'avx2'": AVX decides how a function passes a 256-bit vector, so it comes from the attribute alone, where an SSE extension's operation gives its function the extension (interop/gcc_target_attribute_gives_a_function_sse3_ssse3_and_sse41); AVX2's _mm256_add_epi32 in a function without the attribute and in one of target("avx"), and AVX's _mm256_setzero_si256 in a lambda written in a function of target("avx2"), which has not its function's attribute (as in clang)
+// arch: x86_64 (x86's AVX: intrin.h, which another processor's C headers refuse)
+// error: avx_operation_without_avx_is_error.kpp:10: error: _mm256_add_epi32 is AVX2's, which this function has not: give it GCC's __attribute__((target("avx2"))), or an instruction set that has AVX2, as clang asks
+// error: avx_operation_without_avx_is_error.kpp:15: error: _mm256_add_epi32 is AVX2's, which this function has not: give it GCC's __attribute__((target("avx2"))), or an instruction set that has AVX2, as clang asks
+// error: avx_operation_without_avx_is_error.kpp:20: error: _mm256_setzero_si256 is AVX's, which this function has not: give it GCC's __attribute__((target("avx"))), or an instruction set that has AVX, as clang asks
+extern "C" import "intrin.h";
+
+void plain(__m256i* lanes)
+{
+  *lanes = _mm256_add_epi32(*lanes, *lanes);
+}
+
+__attribute__((target("avx"))) void avxOnly(__m256i* lanes)
+{
+  *lanes = _mm256_add_epi32(*lanes, *lanes);
+}
+
+__attribute__((target("avx2"))) void clear(__m256i* lanes)
+{
+  auto zero = [](__m256i* l) { *l = _mm256_setzero_si256(); };
+  zero(lanes);
+}
+
+int main()
+{
+  alignas(32) int ints[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  plain((__m256i*)ints);
+  avxOnly((__m256i*)ints);
+  clear((__m256i*)ints);
+  return 0;
+}

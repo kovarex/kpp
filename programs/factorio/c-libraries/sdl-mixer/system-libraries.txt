@@ -1,0 +1,24 @@
+# The system libraries both of the harness's builds link: the game's Windows ones (build.kpp's
+# e.systemLibrary), of which SDL3's sdl.lib needs a part (winmm, imm32, setupapi, version, oleaut32, gdi32 ...).
+dnsapi
+iphlpapi
+wldap32
+gdi32
+comdlg32
+ole32
+winmm
+psapi
+opengl32
+gdiplus
+shell32
+shlwapi
+user32
+imm32
+oleaut32
+setupapi
+dxguid
+uuid
+windowscodecs
+wbemuuid
+version
+dbghelp

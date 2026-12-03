@@ -57,6 +57,26 @@ namespace alignContinuations
     }
     return false;
   }
+
+  // An edit's length of text in the converted program: without the marks a conversion writes, which no converted file
+  // keeps (`/*kpp:if FILE:@N*/` and `/*kpp:endif FILE:@N*/` around each macro it writes out where it converts for
+  // several platforms or configurations, which the merge takes out; `/*kpp:def:N{*/` before a definition, which its
+  // own passes take out). Counted, they moved the lines aligned after them by their length too: zlib's
+  // `zmemcpy(state->head->extra + len, next,` (`#define zmemcpy memcpy`) moved the lines under it 56 columns right,
+  // and re2's and open-vcdiff's parameter lines under a definition's first one moved 14 or 15.
+  inline int64_t mergedLength(const std::string& text)
+  {
+    int64_t length = int64_t(text.size());
+    for (size_t at = text.find("/*kpp:"); at != std::string::npos; at = text.find("/*kpp:", at))
+    {
+      size_t end = text.find("*/", at + 6);
+      if (end == std::string::npos)
+        break;
+      length -= int64_t(end + 2 - at);
+      at = end + 2;
+    }
+    return length;
+  }
 }
 
 // The edits that move the continuation lines of text, as sorted (by offset, the longest first at one offset) rewrites
@@ -185,7 +205,7 @@ inline std::vector<Edit> alignmentEdits(const std::string& text, const std::vect
       }
       if (e.offset + e.length > anchor || e.text.find('\n') != std::string::npos)
         return std::nullopt;
-      d += int64_t(e.text.size()) - int64_t(e.length);
+      d += mergedLength(e.text) - int64_t(e.length);
       pos = e.offset + e.length;
     }
     return d;

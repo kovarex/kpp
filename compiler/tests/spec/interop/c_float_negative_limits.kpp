@@ -1,0 +1,9 @@
+// spec: float.h's negative limits through the import: DBL_MIN_10_EXP, DBL_MIN_EXP, FLT_MIN_10_EXP, FLT_MIN_EXP (clang's
+// float.h names its predefined `__DBL_MIN_10_EXP__`, a negative number in parentheses, `(-307)`)
+// factorio: libpng's png_pow10 (png.c, `if (power < DBL_MIN_10_EXP)`), the converted png on Linux
+extern "C" import "float.h";
+int main()
+{
+  std::println(DBL_MIN_10_EXP, " ", DBL_MIN_EXP, " ", FLT_MIN_10_EXP, " ", FLT_MIN_EXP);
+  return 0;
+}

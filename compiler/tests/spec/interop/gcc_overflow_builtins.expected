@@ -1,0 +1,26 @@
+add i32 1 -2147483648
+add i32 0 12
+sub u32 1 4294967295
+mul i64 1 -9223372036709301616
+mul i64 0 -9223372030926249001
+mul u64 1 0
+add u8 1 44
+sub i16 1 32767
+add i32 i32 to i16 1 -25536
+add i32 i32 to i16 0 200
+add u32 i32 to i64 0 3999999995
+sub i32 u32 to u32 1 4294967294
+add u64 i64 to u64 0 2
+add u64 i64 to u64 1 18446744073709551614
+sub u64 u64 to i64 0 -1
+sub u64 u64 to i64 1 -1
+mul i64 i64 to u32 1 0
+mul i32 u32 to i64 0 -12000000000
+mul i32 i32 to u8 0 1
+mul i32 i32 to u8 1 255
+mul u8 u8 to i32 0 65025
+order 0 0 0 -19 3
+size mul 0 0
+size mul 1 1000000
+size add 0 0
+short sum 1 -25536

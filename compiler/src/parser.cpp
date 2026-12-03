@@ -34,6 +34,10 @@ namespace
     Span<Expr*> objectArgs; // FunctionDecl::objectArgs
     bool ofType = false; // the parameters of a function type, no function: `= 0` after them is an initializer
     bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`
+    // GCC's aligned and packed attributes written in the declarator, after its name or bounds: its own, not the other
+    // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
+    Expr* gnuAlignment = nullptr;
+    bool gnuPacked = false;
   };
 
   class Parser
@@ -342,6 +346,10 @@ namespace
       return letter;
     }
     bool atMacroName(int ahead = 0) const { return atIdent(ahead) && isAllCaps(spelling(ahead)); }
+    // A name beside a string literal in the C or C++ the converter reads is a macro whatever its case: nothing else
+    // stands there (`"read %" SDL_PRIu32 " bytes"`, SDL_stdinc.h's format of a Uint32), and its text is the
+    // converter's to write (a string macro's literals).
+    bool atPastedName(int ahead = 0) const { return dialect == Dialect::Cpp ? atIdent(ahead) : atMacroName(ahead); }
 
     // A name in capitals used where a declaration stands as C++ uses a macro (`GENERATED_BODY()`, `DECLARE_FIELD;`, a
     // call among an enum's values): C++'s, which the parser cannot expand and passes over (the converter's input). kpp
@@ -613,6 +621,30 @@ namespace
 
     // --- attributes and other things we skip ---
 
+    // The tokens from pos that attributes take (`[[...]]`, `__attribute__((...))`, `__declspec(...)`), read without
+    // their effects; 0 when none, or when one is not closed.
+    int attributesAhead() const
+    {
+      int i = 0;
+      for (;;)
+      {
+        int open = at(P::LBracket, i) && at(P::LBracket, i + 1)                                                  ? i
+                   : atIdent(i) && (spelling(i) == "__attribute__" || spelling(i) == "__declspec") && at(P::LParen, i + 1) ? i + 1
+                                                                                                                          : -1;
+        if (open < 0)
+          return i;
+        int depth = 0;
+        for (i = open; !at(TokenKind::End, i); ++i)
+          if (at(P::LBracket, i) || at(P::LParen, i))
+            ++depth;
+          else if ((at(P::RBracket, i) || at(P::RParen, i)) && --depth == 0)
+            break;
+        if (at(TokenKind::End, i))
+          return 0;
+        ++i;
+      }
+    }
+
     void skipAttributes()
     {
       for (;;)
@@ -731,32 +763,18 @@ namespace
           advance();
           skipBalanced();
         }
-        else if (atIdent() && spelling() == "__attribute__" && at(P::LParen, 1) && at(P::LParen, 2) && atIdent(3) &&
-                 (spelling(3) == "aligned" || spelling(3) == "__aligned__" || spelling(3) == "align") && at(P::LParen, 4))
-        {
-          // `__attribute__((aligned(16)))`, MinGW-w64's DECLSPEC_ALIGN (and its `__declspec(align(16))`,
-          // which it spells `__attribute__((align(16)))`): as __declspec(align(16)) above.
-          for (int i = 0; i < 5; ++i)
-            advance();
-          pendingAlignment = parseExpression();
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-          expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
-        }
+        else if (atIdent() && spelling() == "__attribute__" && at(P::LParen, 1) && at(P::LParen, 2))
+          parseGnuAttributes();
         else if (atIdent() && (spelling() == "__declspec" || spelling() == "__attribute__" || spelling() == "__pragma" ||
                                spelling() == "alignas") && at(P::LParen, 1))
         {
-          bool gnu = spelling() == "__attribute__", declspec = spelling() == "__declspec";
+          bool declspec = spelling() == "__declspec";
           advance();
           uint32_t from = pos;
           skipBalanced();
-          if (gnu && isC())
-            for (uint32_t i = from; i < pos && i < toks.size(); ++i)
-              if (toks[i].getKind() == TokenKind::Identifier && (spelling(toks[i]) == "__vector_size__" || spelling(toks[i]) == "vector_size"))
-                sawVectorSize = true;
-          // MSVC's and GNU's noreturn, a C header's way to say what [[noreturn]] says: the UCRT's `__declspec(noreturn) void
-          // exit(int)`, windows.h's ExitProcess (DECLSPEC_NORETURN), glibc's `exit (int) __attribute__ ((__noreturn__))`
-          if (gnu || declspec)
+          // MSVC's noreturn, a C header's way to say what [[noreturn]] says: the UCRT's `__declspec(noreturn) void
+          // exit(int)`, windows.h's ExitProcess (DECLSPEC_NORETURN); GCC's in parseGnuAttributes
+          if (declspec)
             for (uint32_t i = from; i < pos && i < toks.size(); ++i)
               if (toks[i].getKind() == TokenKind::Identifier && (spelling(toks[i]) == "noreturn" || spelling(toks[i]) == "__noreturn__"))
                 pendingAttributes |= ATTR_NoReturn;
@@ -777,6 +795,122 @@ namespace
         else
           return;
       }
+    }
+
+    // GCC's `__attribute__((a, b(...), ...))`, each attribute by its name with or without its underscores (`__packed__`).
+    // aligned(N) is an alignment, as alignas (MinGW-w64's align(N) too, its spelling of `__declspec(align(N))`), and
+    // aligned without N GCC's largest (biggestAlignment): pendingAlignment and pendingGnuAlignment. packed sets
+    // pendingGnuPacked, mode (a type of another size) pendingGnuMode; what they are written on decides what they align,
+    // pack or resize (pendingGnuPacked's comment, pushDecl). noreturn is [[noreturn]] (glibc's `exit (int) __attribute__
+    // ((__noreturn__))`), noinline [[noinline]] (libbacktrace's backtrace_full, which skips its own frame; until
+    // 2026-12-02 skipped, so that a release build could inline it), and vector_size makes pushDecl leave a C typedef
+    // out (kpp's is an error). target("...") is the instruction sets a function's code may use, in pendingGnuTarget
+    // (FunctionDecl::target; until 2026-12-01 skipped, so that LLVM selected none of SDL3's SSSE3 and AVX2
+    // instructions). The others say nothing a declaration's type or
+    // layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
+    // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
+    // curl's smb.h ones and the game's zstd's unalign16 had C's padding, and mode was skipped.)
+    void parseGnuAttributes()
+    {
+      advance();
+      advance();
+      advance();
+      while (!at(TokenKind::End) && !at(P::RParen))
+      {
+        if (accept(P::Comma))
+          continue;
+        uint32_t at0 = pos;
+        std::string_view name = atIdent() || at(TokenKind::Keyword) ? spelling() : std::string_view();
+        if (name.size() > 4 && name.starts_with("__") && name.ends_with("__"))
+          name = name.substr(2, name.size() - 4);
+        advance();
+        if (name == "aligned" || name == "align")
+        {
+          Expr* alignment = nullptr;
+          if (accept(P::LParen))
+          {
+            alignment = parseExpression();
+            expect(P::RParen, "expected ')' after __attribute__((aligned(...)))");
+          }
+          else
+            alignment = biggestAlignment(at0);
+          pendingAlignment = alignment;
+          pendingGnuAlignment = alignment;
+          continue;
+        }
+        if (name == "target" && at(P::LParen))
+        {
+          // its string literals joined (`target("sse4.1")`, clang's headers' `__target__("avx2")`)
+          uint32_t open = pos;
+          advance();
+          std::string text;
+          while (at(TokenKind::String))
+          {
+            std::string_view s = spelling();
+            if (s.size() < 2 || s.front() != '"' || s.back() != '"' || s.find('\\') != std::string_view::npos)
+              break;
+            text += s.substr(1, s.size() - 2);
+            advance();
+          }
+          if (!at(P::RParen) || text.empty())
+          {
+            errorAt(at0, "GCC's target attribute takes string literals without escapes: `target(\"sse4.1,avx2\")`");
+            pos = open;
+            skipBalanced();
+            continue;
+          }
+          advance();
+          pendingGnuTarget = symbols.intern(text);
+          continue;
+        }
+        if (name == "packed")
+          pendingGnuPacked = true;
+        else if (name == "mode")
+        {
+          pendingGnuMode = true;
+          // (the mode by its name, with or without its underscores: word, unwind_word, pointer and DI are 8 bytes on every
+          // target kpp builds for, x86-64's and arm64's)
+          std::string_view mode = at(P::LParen) && atIdent(1) ? spelling(1) : std::string_view();
+          if (mode.size() > 4 && mode.starts_with("__") && mode.ends_with("__"))
+            mode = mode.substr(2, mode.size() - 4);
+          pendingGnuModeEightBytes = mode == "word" || mode == "unwind_word" || mode == "pointer" || mode == "DI";
+        }
+        else if (name == "noreturn")
+          pendingAttributes |= ATTR_NoReturn;
+        else if (name == "noinline")
+          pendingAttributes |= ATTR_NoInline;
+        else if (name == "vector_size" && isC())
+          sawVectorSize = true;
+        else if (name == "vector_size" && isKpp())
+          errorAt(at0, "GCC's vector_size attribute is not supported: kpp's SIMD types are the compiler's own (__m128, __m128i, __m128d)");
+        if (at(P::LParen))
+          skipBalanced();
+      }
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+      expect(P::RParen, "expected ')' after __attribute__((...))");
+    }
+
+    // GCC's largest alignment, which `__attribute__((aligned))` without a value gives (glibc's pthread.h: `}
+    // __pthread_unwind_buf_t __attribute__ ((__aligned__))`): __BIGGEST_ALIGNMENT__, 16 on every target kpp builds for
+    // (x86-64 and arm64, Windows' too), written as sizeof(long long) + sizeof(long long), which no target changes.
+    Expr* biggestAlignment(uint32_t start)
+    {
+      auto longLong = [&]
+      {
+        BuiltinType* t = node<BuiltinType>(start);
+        t->keyword = Kw::int_;
+        t->longCount = 2;
+        SizeofExpr* s = node<SizeofExpr>(start);
+        s->sizeofKind = Kw::sizeof_;
+        s->type = t;
+        return s;
+      };
+      BinaryExpr* e = node<BinaryExpr>(start);
+      e->lhs = longLong();
+      e->rhs = longLong();
+      e->op = uint32_t(P::Plus);
+      e->isKeyword = false;
+      return e;
     }
 
     // ALL_CAPS macro used as a specifier before a declaration, e.g. `FORCE_INLINE int f()` or
@@ -1686,11 +1820,54 @@ namespace
       if constexpr (std::is_same_v<T, VariableDecl>)
         if ((d->flags & DF_Typedef) && namesCBool(d->name))
           return;
-      // `alignas(16) float a[4], b[4];`: every variable of the declaration (it is cleared when the
-      // next declaration starts).
       if constexpr (std::is_same_v<T, VariableDecl>)
+      {
+        // GCC's target attribute is a function's (finishFunction takes it); GCC and clang ignore it on anything else,
+        // with a warning, and C's import does.
+        if (std::exchange(pendingGnuTarget, UINT32_MAX) != UINT32_MAX && !isC())
+          errorAt(pos, "GCC's target attribute is a function's: the instruction sets its code may use");
+        // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
+        // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
+        // in d->alignment): the type's size with another alignment, which a typedef, an alias in kpp, cannot have. C's
+        // import leaves it out, so that a use is an error, never the type without that alignment (until 2026-11-30 it was).
+        if ((d->flags & DF_Typedef) && (pendingGnuAlignment || d->alignment))
+        {
+          alignedTypedef();
+          return;
+        }
+        // GCC's mode attribute makes a type of another size (glibc's `typedef int register_t __attribute__ ((__mode__
+        // (__word__)));` is 8 bytes, not int's 4): a typedef of it is left out of C's import as an aligned one, anything
+        // else is an error (in a C struct its layout's, ClassDecl::importError). Until 2026-11-30 it was skipped. A mode of
+        // 8 bytes on an integer type of 8 bytes on every target is its own size, and the typedef its type's: clang's
+        // unwind.h `typedef uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));`, the unwinder's word, the
+        // type of what _Unwind_GetIPInfo returns, which libbacktrace's unwind callbacks call (until 2026-12-02 left out:
+        // their `pc = _Unwind_GetIPInfo (context, &ip_before_insn);` was "codegen does not support an operator with a
+        // class on the right that no function defines yet").
+        if (pendingGnuMode && !(isC() && (d->flags & DF_Typedef) && pendingGnuModeEightBytes && eightBytesOnEveryTarget(d->type)))
+        {
+          if (d->flags & DF_Typedef)
+          {
+            if (!isC())
+              errorAt(pos, "a typedef with GCC's mode attribute (a type of another size) is not supported");
+            return;
+          }
+          errorAt(pos, "GCC's mode attribute (a type of another size) is not supported");
+        }
+        // `alignas(16) float a[4], b[4];`: every variable of the declaration (it is cleared when the next declaration
+        // starts), beside the one GCC's aligned after its name gives (d->alignment).
         if (pendingAlignment && !(d->flags & DF_Typedef))
+        {
+          if (d->alignment)
+            errorAt(pos, "a variable with two alignments, its declaration's and an aligned attribute after its name: write one");
           d->alignment = pendingAlignment;
+        }
+        // GCC's packed on a data member, its declaration's or its own (`unsigned int ebx __attribute__ ((packed));`,
+        // linux/toshiba.h): its alignment 1 (Layout's alignPadding). C ignores it on anything else, as clang does.
+        if (pendingGnuPacked)
+          d->attributes |= ATTR_Packed;
+        if ((d->attributes & ATTR_Packed) && (!currentParent || currentParent->kind != NodeKind::ClassDecl || (d->flags & (DF_Static | DF_Typedef))))
+          d->attributes = uint16_t(d->attributes & ~ATTR_Packed);
+      }
       scratch.push_back(d);
       // C declares a type before using it: the typedef names seen so far make `(HANDLE)(LONG_PTR)-1`
       // two casts (windows.h's INVALID_HANDLE_VALUE), not a call.
@@ -1698,6 +1875,26 @@ namespace
         if constexpr (std::is_same_v<T, VariableDecl>)
           if ((d->flags & DF_Typedef) && d->name.parts.size() == 1)
             cTypedefNames.insert(d->name.parts[0].symbol);
+    }
+
+    // An integer type of 8 bytes on every target kpp builds for: long long, and the C library's typedefs of 64 bits and of a
+    // pointer's size (not long, 4 bytes on Windows).
+    bool eightBytesOnEveryTarget(const Type* type) const
+    {
+      if (type && type->kind == NodeKind::BuiltinType)
+        return static_cast<const BuiltinType*>(type)->longCount == 2;
+      if (!type || type->kind != NodeKind::NamedType || static_cast<const NamedType*>(type)->name.parts.size() != 1)
+        return false;
+      std::string_view name = symbols.name(static_cast<const NamedType*>(type)->name.parts[0].symbol);
+      return name == "intptr_t" || name == "uintptr_t" || name == "int64_t" || name == "uint64_t";
+    }
+
+    // A typedef to which GCC's aligned attribute gives an alignment of its own (pushDecl): C's import leaves it out, kpp
+    // source cannot write one.
+    void alignedTypedef()
+    {
+      if (!isC())
+        errorAt(pos, "a typedef with an aligned attribute of its own: kpp's aliases have their type's alignment (write the alignment on a class)");
     }
 
     // C's _Bool keyword as a declared name. A header that typedefs bool after stdbool.h's `#define bool
@@ -2277,8 +2474,23 @@ namespace
       if (numberedLocals && scope != Scope::Local && !insideFunction())
         numberedLocals = 0; // (each function at file or class level numbers its own)
       pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
+      // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
+      // declaration's, carried to it as a template header carries those after it; SDL3's converted `#ifdef __clang__
+      // __attribute__((noinline)) #endif static void get_scaler_datas(...)`, whose #endif kept the attribute from the
+      // `private` written for its `static`)
+      if (int after = scope == Scope::Namespace && isKpp() ? attributesAhead() : 0;
+          after && at(Kw::private_, after) && !at(P::Colon, after + 1))
+      {
+        pendingAttributes = 0;
+        skipAttributes();
+        carriedAttributes |= pendingAttributes;
+      }
       if (scope == Scope::Namespace && at(Kw::private_) && !at(P::Colon, 1))
       {
         if (currentParent || isC())
@@ -2638,8 +2850,12 @@ namespace
           pushDecl(def);
           return;
         }
-        if (accept(P::LBrace))
+        if (at(P::LBrace))
         {
+          // (attributes before the braces are no declaration's: an error, as C++'s, not dropped)
+          if (pendingAttributes)
+            errorAt(start, "attributes before extern \"C\" { ... } are no declaration's: write them on the declarations inside it");
+          advance();
           while (!at(P::RBrace) && !at(TokenKind::End))
             parseDeclaration(scope);
           expect(P::RBrace, "expected '}'");
@@ -2647,6 +2863,10 @@ namespace
           return;
         }
         size_t mark = scratch.size();
+        // (attributes before it are its declaration's, as before a file's `private`: `[[noreturn]] extern "C" void
+        // stop(int code)`, which the C conversion writes for `__attribute__((noreturn)) void stop(int code)`, giving the
+        // function C's linkage after its attributes; until 2026-12-03 they were dropped)
+        carriedAttributes |= pendingAttributes;
         parseDeclarationInner(scope, templ);
         externC = savedExternC;
         // `extern "C" const IID IID_X;` declares a variable defined elsewhere, as `extern` does
@@ -2878,6 +3098,27 @@ namespace
         }
         restore(save);
       }
+      // In the C or C++ the converter reads, a call of a name in any case at namespace scope that no declaration goes on
+      // after (the next declaration's keyword or name follows, another such call, or the file's end): a macro's use that
+      // defines functions, which the conversion writes out. zstd's cpu.h, `C(sse3, 0)` of `#define C(name, bit) X(name,
+      // f1c, bit)`, X a function's definition, and SDL's `SDL_EGL_MakeCurrent_impl(X11)`. (Not before a `;` or a brace: C's
+      // `main() {` is a function.)
+      if (!isKpp() && scope == Scope::Namespace && atIdent() && at(P::LParen, 1) && !spelling().starts_with("__"))
+      {
+        uint32_t save = pos;
+        uint32_t name = tok().id;
+        advance();
+        skipBalanced();
+        if (at(TokenKind::End) || at(TokenKind::Keyword) || (atIdent() && !at(P::ColonColon, 1) && !at(P::Less, 1)))
+        {
+          MacroDecl* m = decl<MacroDecl>(start);
+          m->name = name;
+          m->endToken = pos;
+          pushDecl(m);
+          return;
+        }
+        restore(save);
+      }
       // Bare ALL_CAPS macro statement at class/namespace scope: `MACRO;` or `MACRO` on its own line.
       if (atMacroName() && at(P::Semi, 1))
       {
@@ -2978,6 +3219,7 @@ namespace
         VariableDecl* v = decl<VariableDecl>(start);
         v->type = d.type;
         v->name = d.name;
+        takeDeclaratorAttributes(v, d);
         if (scope == Scope::Local && v->name.parts.size() == 1 && v->name.parts[0].symbol == kwUnderscore)
         {
           // `_`: an unnamed local that lives to the end of the scope; every `_` is a distinct object.
@@ -3025,6 +3267,14 @@ namespace
           return;
         break;
       }
+    }
+
+    // The alignment and packing GCC's attributes in its declarator give a variable (pushDecl adds its declaration's).
+    void takeDeclaratorAttributes(VariableDecl* v, const Declarator& d)
+    {
+      v->alignment = d.gnuAlignment;
+      if (d.gnuPacked)
+        v->attributes |= ATTR_Packed;
     }
 
     Type* stripSuffixes(Type* t)
@@ -3288,17 +3538,44 @@ namespace
         d.type = inner;
     }
 
+    // A declarator (parseDeclaratorParts). GCC's aligned and packed attributes written in it, after its name or bounds,
+    // are its own (d.gnuAlignment, d.gnuPacked), not the declaration's, which the declarators after it keep:
+    // `int a __attribute__((aligned(16))), b;` aligns a only, as C does.
     void parseDeclarator(Declarator& d, Scope scope)
+    {
+      Expr* alignment = pendingAlignment;
+      Expr* gnuAlignment = std::exchange(pendingGnuAlignment, nullptr);
+      bool gnuPacked = std::exchange(pendingGnuPacked, false);
+      parseDeclaratorParts(d, scope);
+      if (pendingGnuAlignment)
+      {
+        d.gnuAlignment = pendingGnuAlignment;
+        pendingAlignment = alignment;
+      }
+      d.gnuPacked = pendingGnuPacked;
+      pendingGnuAlignment = gnuAlignment;
+      pendingGnuPacked = gnuPacked;
+    }
+
+    void parseDeclaratorParts(Declarator& d, Scope scope)
     {
       d.type = parseTypeSuffixes(d.type);
       skipAttributes();
       // C headers parenthesise function names to suppress macro expansion:
       //   int (lua_gettop) (lua_State *L);
       // Strip the wrapping parens so the name is parsed normally.
-      // (and `int (x) = 3;`, and a typedef's function type: `typedef void (WriteFunc)(Writer& w);`, Unreal's MemoryLayout.h)
-      if ((isC() || at(P::Assign, 3) || (typedefDeclarators && at(P::LParen, 3))) && at(P::LParen) && atIdent(1) && at(P::RParen, 2))
+      // (and `int (x) = 3;`, and a typedef's function type: `typedef void (WriteFunc)(Writer& w);`, Unreal's
+      // MemoryLayout.h; and C the converter reads, whose `T (name)(...)` declares a function as a header's does, never a
+      // variable C++ would initialize, also with a macro in capitals before the name, which is nothing there as it is
+      // outside parentheses below: libpng's `png_uint_32 (PNGAPI png_get_uint_32)(png_const_bytep buf)` beside its
+      // `png_uint_32 PNGAPI png_get_uint_31(...)`)
+      int macro = out.cSource && at(P::LParen) && atMacroName(1) && atIdent(2) ? 1 : 0;
+      if ((isC() || at(P::Assign, 3) || (typedefDeclarators && at(P::LParen, 3)) || (out.cSource && at(P::LParen, 3 + macro))) &&
+          at(P::LParen) && atIdent(1 + macro) && at(P::RParen, 2 + macro))
       {
         advance();           // skip '('
+        if (macro)
+          advance();
         parseQualifiedName(d.name, true); // consume the function name
         advance();           // skip ')'
         skipAttributes();
@@ -3355,10 +3632,11 @@ namespace
       if (at(P::LBracket) && !at(P::LBracket, 1))
       {
         d.type = parseArraySuffixes(d.type);
-        // C's attributes after the bounds: `long mc_fpstate[64] __attribute__((__aligned__(16)))`
-        // (FreeBSD's machine/ucontext.h), whose alignment the member takes (pushDecl).
-        if (isC())
-          skipAttributes();
+        // Attributes after the bounds are the declarator's, as after its name: `long mc_fpstate[64]
+        // __attribute__((__aligned__(16)))` (FreeBSD's machine/ucontext.h), a member's alignment (pushDecl), and
+        // stb_image's `short data[64] __attribute__((aligned(16)))` (its STBI_SIMD_ALIGN for GCC and clang) in the C
+        // the converter reads and in kpp code, a local's (until 2026-12-01 an imported header's alone).
+        skipAttributes();
       }
       if (at(P::LParen) && !d.name.empty())
       {
@@ -3708,6 +3986,16 @@ namespace
       // (its own attributes, not its function's, nor an earlier parameter's: `[[maybe_unused]] int x`)
       Restore<uint16_t> restoreAttributes(pendingAttributes);
       pendingAttributes = 0;
+      // (its alignment and GCC's attributes too: `void (*cb)(int x __attribute__((aligned(16))))` aligns no cb)
+      Restore<Expr*> restoreAlignment(pendingAlignment);
+      Restore<bool> restoreGnuPacked(pendingGnuPacked);
+      Restore<Expr*> restoreGnuAlignment(pendingGnuAlignment);
+      Restore<bool> restoreGnuMode(pendingGnuMode);
+      Restore<uint32_t> restoreGnuTarget(pendingGnuTarget);
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       uint32_t start = pos;
       skipAttributes();
       uint32_t flags = 0;
@@ -3833,6 +4121,7 @@ namespace
       f->attributes = pendingAttributes;
       noteDeprecation(f);
       pendingAttributes = 0;
+      f->target = std::exchange(pendingGnuTarget, UINT32_MAX);
       f->templateParams = templ.params;
       f->isTemplate = templ.present;
       // `void f(const auto& x)`, `int get(lua_State* L, auto PrototypeT::*... members)`: an
@@ -6114,10 +6403,21 @@ namespace
       // A const read before the keyword: the declarators' after a definition; the type's, when
       // this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      // GCC's attributes before the keyword are the declaration's, its declarators': `__attribute__((aligned(16))) struct S
+      // { ... } s;` aligns s, not S, and `__attribute__((packed)) struct I { int x; } in;` in a struct packs the member in,
+      // not I, as clang does (alignas and __declspec(align) there stay the class's, MSVC's reading). After the keyword, or
+      // after the closing brace, they are the class's.
+      Expr* alignmentBefore = pendingAlignment;
+      Expr* gnuAlignmentBefore = pendingGnuAlignment;
+      bool gnuPackedBefore = pendingGnuPacked;
+      Expr* declaratorAlignment = gnuAlignmentBefore && gnuAlignmentBefore == alignmentBefore ? alignmentBefore : nullptr;
       auto notADefinition = [&]()
       {
         restore(save);
         pendingConst = constDeclarators;
+        pendingAlignment = alignmentBefore; // (the declaration's, as before the keyword)
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
         return false;
       };
       Kw keyword = Kw(tok().id);
@@ -6134,6 +6434,8 @@ namespace
         parseExplicitType(start, name, attributes, true);
         return true;
       }
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
       advance();
       skipAttributes();
       // (and a name in capitals between the keyword and the name of a class whose bases or `final` follow it: OpenTTD's
@@ -6150,11 +6452,17 @@ namespace
         c->flagBits = makeSpanOf(pendingFlags);
         pendingFlagsAt = UINT32_MAX;
       }
-      c->alignment = pendingAlignment;
+      c->alignment = pendingAlignment != declaratorAlignment ? pendingAlignment : nullptr;
       pendingAlignment = nullptr;
       c->pack = pendingPack;
       pendingPack = 0;
       c->attributes |= pendingAttributes & (ATTR_Packed | ATTR_NoDiscard | ATTR_Deprecated | ATTR_ForeignVtable); // `struct [[packed]] Tile`, `[[packed]] struct Tile`
+      if (std::exchange(pendingGnuPacked, false))
+      {
+        c->attributes |= ATTR_Packed; // `struct __attribute__((packed)) Header`
+        c->gnuPacked = true;
+      }
+      pendingGnuAlignment = nullptr;
       noteDeprecation(c);
       c->templateParams = templ.params;
       c->isTemplate = templ.present;
@@ -6167,7 +6475,12 @@ namespace
         if (!parseQualifiedName(c->name, true, false))
           return notADefinition();
       }
+      uint32_t afterName = pos;
       skipAttributes();
+      if (pendingGnuPacked || pendingGnuAlignment)
+        errorAt(afterName, "GCC's attributes on a class go after its keyword or its closing brace, not after its name (C's and C++'s rule)");
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
       if (templ.present && !c->name.empty() && c->name.last().hasTemplateArgs)
         c->flags |= DF_Specialization; // `template<typename T> struct Describe<T*>`: a partial specialisation
       numberType(c, c->name.empty());
@@ -6314,7 +6627,34 @@ namespace
       currentAccess = savedAccess;
       currentClassName = savedClassName;
       expect(P::RBrace, "expected '}' to close class");
+      // GCC's attributes after the closing brace are the class's, as after its keyword: `struct S { ... }
+      // __attribute__((packed));` (curl's smb.h's `} PACK;`, glibc's epoll_event), `} __attribute__((aligned(16)));`,
+      // `typedef struct { ... } __attribute__((packed)) T;`. The declarators after them have their declaration's alignment
+      // (GCC's before the keyword), not one a data member left (an alignas there stays theirs, as before).
+      pendingAlignment = declaratorAlignment;
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
       skipAttributes();
+      if (std::exchange(pendingGnuPacked, false))
+      {
+        c->attributes |= ATTR_Packed;
+        c->gnuPacked = true;
+      }
+      if (Expr* aligned = std::exchange(pendingGnuAlignment, nullptr))
+      {
+        if (c->alignment)
+        {
+          // (GCC takes the larger; C's import ignores its parse's errors, so a use that needs the layout is one there)
+          errorAt(pos, "a class with two alignments, an aligned attribute after its closing brace and another before: write one");
+          if (isC())
+            c->importError = "two alignments, an aligned attribute after its closing brace and another before";
+        }
+        c->alignment = aligned;
+        pendingAlignment = declaratorAlignment;
+      }
+      pendingGnuAlignment = gnuAlignmentBefore;
+      pendingGnuPacked = gnuPackedBefore;
       pushDecl(c);
       // An anonymous union (or struct) in a function or a namespace, `union { int a; char b; };`:
       // an object of it, hidden, and each member's name a reference to that member of it, so that
@@ -6398,6 +6738,13 @@ namespace
           parseDeclarator(d, scope);
           if (inRecovery)
             return true;
+          if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
+          {
+            alignedTypedef(); // (pushDecl's rule)
+            if (!accept(P::Comma))
+              break;
+            continue;
+          }
           if ((flags & DF_Typedef) && synthetic && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name))
           {
             // `typedef struct { ... } Name;`: the class itself takes the name, the first one; any
@@ -6412,9 +6759,17 @@ namespace
               break;
             continue;
           }
+          // (a function whose return type the declaration defines, `static struct point { int x, y; } make(void) { ... }`:
+          // C's, as after an enum's body)
+          if (d.isFunction && !(flags & DF_Typedef) && dialect != Dialect::KppSource && (at(P::LBrace) || at(P::Semi)))
+          {
+            finishFunction(start, d.type, d, flags, templ, scope);
+            return true;
+          }
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
           v->name = d.name;
+          takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
           parseInitializer(v);
           pushDecl(v);
@@ -6433,10 +6788,17 @@ namespace
       // `const enum class Type { Entity, Tile } type;`: the const is the declarators' after a
       // definition; the type's, when this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      // (GCC's attributes before the keyword are its declarators', as before a class's: parseClassOrElaborated)
+      Expr* alignmentBefore = pendingAlignment;
+      Expr* gnuAlignmentBefore = pendingGnuAlignment;
+      bool gnuPackedBefore = pendingGnuPacked;
       auto restore = [&](uint32_t to)
       {
         this->restore(to);
         pendingConst = constDeclarators;
+        pendingAlignment = alignmentBefore;
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
       };
       advance();
       EnumDecl* e = decl<EnumDecl>(start);
@@ -6444,7 +6806,16 @@ namespace
       e->templateParams = templ.params;
       if (accept(Kw::class_) || accept(Kw::struct_))
         e->isClass = true;
+      pendingGnuAlignment = nullptr;
+      pendingGnuPacked = false;
       skipAttributes();
+      bool gnuLayout = false; // (GCC's packed or aligned on the enum: below)
+      if (std::exchange(pendingGnuPacked, false) || std::exchange(pendingGnuAlignment, nullptr))
+      {
+        errorAt(pos, "an enum with GCC's packed or aligned attribute (its smallest integer type, an alignment of its own) is not supported");
+        pendingAlignment = alignmentBefore;
+        gnuLayout = true;
+      }
       e->attributes |= pendingAttributes & (ATTR_NoDiscard | ATTR_Deprecated | ATTR_C); // `enum class [[nodiscard]] Status`, `[[c]] enum Mode`
       if ((e->attributes & ATTR_C) && e->isClass)
         error("[[c]] gives an enum C's rules, which an enum class does not have: write `[[c]] enum` or drop [[c]] (design.md 8.4)");
@@ -6526,6 +6897,18 @@ namespace
             break;
           continue;
         }
+        // Enumerators an object-like macro writes, in C and C++: a name in capitals before another enumerator, which no
+        // enumerator is (libpng's `typedef enum { PNG_KNOWN_CHUNKS PNG_INDEX_unknown } png_index;`, whose X macro writes
+        // `PNG_INDEX_IHDR = (0),` ...).
+        if (!isKpp() && atMacroName() && atIdent(1) && spelling(1) != "__attribute__" && spelling(1) != "__declspec")
+        {
+          MacroDecl* m = decl<MacroDecl>(pos);
+          m->name = tok().id;
+          advance();
+          m->endToken = pos;
+          enumerators.push_back(m);
+          continue;
+        }
         if (atMacroName() && at(P::LParen, 1))
         {
           // Enumerators generated by a macro.
@@ -6583,6 +6966,38 @@ namespace
       e->enumerators = makeSpanOf(enumerators);
       currentParent = savedParent;
       expect(P::RBrace, "expected '}' to close enum");
+      {
+        // (GCC's attributes after the closing brace are the enum's, as after its keyword; the declarators after them have
+        // their declaration's, from before the keyword, not one a member left)
+        pendingAlignment = alignmentBefore;
+        pendingGnuPacked = false;
+        pendingGnuAlignment = nullptr;
+        pendingGnuMode = false;
+        skipAttributes();
+        if (std::exchange(pendingGnuPacked, false) || std::exchange(pendingGnuAlignment, nullptr))
+        {
+          errorAt(pos, "an enum with GCC's packed or aligned attribute (its smallest integer type, an alignment of its own) is not supported");
+          pendingAlignment = alignmentBefore;
+          gnuLayout = true;
+        }
+        pendingGnuAlignment = gnuAlignmentBefore;
+        pendingGnuPacked = gnuPackedBefore;
+      }
+      if (gnuLayout && isC())
+      {
+        // C's import ignores its parse's errors: the enum is left out, its enumerators and the declarators after it
+        // too (linux/usb/ch11.h's `enum hub_led_mode { ... } __attribute__ ((packed));`), so that a use is an error
+        // (a struct member's is its struct's, ClassDecl::importError), never one of int's size.
+        while (!at(P::Semi) && !at(TokenKind::End))
+        {
+          if (at(P::LParen) || at(P::LBracket) || at(P::LBrace))
+            skipBalanced();
+          else
+            advance();
+        }
+        expect(P::Semi, "expected ';' after enum");
+        return true;
+      }
       pushDecl(e);
       if (!at(P::Semi))
       {
@@ -6611,6 +7026,13 @@ namespace
           parseDeclarator(d, scope);
           if (inRecovery)
             return true;
+          if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
+          {
+            alignedTypedef(); // (pushDecl's rule)
+            if (!accept(P::Comma))
+              break;
+            continue;
+          }
           if ((flags & DF_Typedef) && synthetic && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name))
           {
             // `typedef enum { ... } Name;` (C headers: curl's CURLcode): the enum itself takes the name.
@@ -6620,9 +7042,19 @@ namespace
               break;
             continue;
           }
+          // C's function whose return type its declaration defines (curl's content_encoding.c: `static enum { GZIP_OK,
+          // GZIP_BAD, GZIP_UNDERFLOW } check_gzip_header(...) { ... }`), which C++ does not allow: in C and C++ input a
+          // function, as the declarator says, its body or `;` ending the declaration (the converter writes the type's
+          // definition before it); kpp source keeps C++'s rule.
+          if (d.isFunction && !(flags & DF_Typedef) && dialect != Dialect::KppSource && (at(P::LBrace) || at(P::Semi)))
+          {
+            finishFunction(start, d.type, d, flags, templ, scope);
+            return true;
+          }
           VariableDecl* v = decl<VariableDecl>(start);
           v->type = d.type;
           v->name = d.name;
+          takeDeclaratorAttributes(v, d);
           v->flags |= flags | d.flags;
           parseInitializer(v);
           pushDecl(v);
@@ -6779,6 +7211,133 @@ namespace
       return b;
     }
 
+    // An asm statement, at asm, __asm or __asm__ (AsmStmt). GCC's: its qualifiers (volatile, inline and goto, in GCC's
+    // spellings too), then in parentheses its template, and after colons (`::` is two) its outputs, inputs, clobbers
+    // and an asm goto's labels; an operand is `[name] "constraint" (expression)`. MSVC's `__asm { ... }` and `__asm mov
+    // eax, 1` are skipped, as before 2026-12-01 every asm statement was (code generation refuses them).
+    Stmt* parseAsmStatement(uint32_t start)
+    {
+      advance();
+      AsmStmt* s = node<AsmStmt>(start);
+      for (;; advance())
+      {
+        std::string_view word = at(TokenKind::Keyword) || atIdent() ? spelling() : std::string_view();
+        if (word == "volatile" || word == "__volatile__" || word == "__volatile")
+          s->isVolatile = true;
+        else if (word == "goto")
+          s->isGoto = true;
+        else if (word != "inline" && word != "__inline__" && word != "__inline")
+          break;
+      }
+      if (!at(P::LParen))
+      {
+        if (at(P::LBrace))
+          skipBalanced();
+        else
+          while (!at(P::Semi) && !at(P::RBrace) && !at(TokenKind::End))
+            advance();
+        accept(P::Semi);
+        return s;
+      }
+      uint32_t open = pos;
+      advance();
+      // (after an error: the parentheses skipped, the ';' left to parseStatement's recovery, which skips past the next one)
+      auto failed = [&]
+      {
+        pos = open;
+        skipBalanced();
+        if (!inRecovery)
+          accept(P::Semi);
+        return s;
+      };
+      auto literal = [&](const char* what) -> LiteralExpr*
+      {
+        if (!at(TokenKind::String))
+        {
+          error(what);
+          return nullptr;
+        }
+        uint32_t strings = 0;
+        while (at(TokenKind::String, strings))
+          ++strings;
+        uint32_t first = pos;
+        auto* l = static_cast<LiteralExpr*>(parsePrimary());
+        if (pos == first + strings)
+          return l;
+        // (C's `"movl " REG ", %0"`, a macro the literal would lose: code generation reads its string tokens)
+        error("an asm statement's string is string literals alone, no name between them");
+        return nullptr;
+      };
+      if (!(s->templ = literal("an asm statement's template is a string literal: `asm volatile(\"pause\")`")))
+        return failed();
+      s->gnu = true;
+      std::vector<AsmStmt::Operand> operands[2];
+      std::vector<LiteralExpr*> clobbers;
+      int colons = 0;
+      bool ok = true;
+      while (ok && !at(P::RParen) && !at(TokenKind::End))
+      {
+        if (at(P::Colon) || at(P::ColonColon))
+        {
+          colons += at(P::ColonColon) ? 2 : 1;
+          if (colons > (s->isGoto ? 4 : 3))
+          {
+            error("an asm statement has its template, outputs, inputs, clobbers and an asm goto's labels, no more");
+            ok = false;
+            break;
+          }
+          advance();
+          continue;
+        }
+        if (colons == 1 || colons == 2)
+        {
+          AsmStmt::Operand o;
+          if (accept(P::LBracket))
+          {
+            if (atIdent())
+            {
+              o.name = tok().id;
+              advance();
+            }
+            ok = expect(P::RBracket, "expected ']' after an asm operand's name");
+          }
+          ok = ok && (o.constraint = literal("an asm operand is `\"constraint\" (expression)`: `\"=r\" (result)`"));
+          ok = ok && expect(P::LParen, "an asm operand is `\"constraint\" (expression)`: `\"=r\" (result)`");
+          if (ok)
+          {
+            o.expr = parseExpression();
+            ok = expect(P::RParen, "expected ')' after an asm operand's expression");
+          }
+          operands[colons - 1].push_back(o);
+        }
+        else if (colons == 3)
+        {
+          LiteralExpr* clobber = literal("an asm statement's clobbers are string literals: `\"memory\"`");
+          ok = clobber != nullptr;
+          clobbers.push_back(clobber);
+        }
+        else if (colons == 4 && atIdent())
+          advance(); // (an asm goto's label: code generation refuses asm goto)
+        else
+        {
+          error(colons == 0 ? "expected ':' or ')' after an asm statement's template"
+                            : "an asm goto's labels are names: `asm goto(\"jmp %l0\" : : : : done)`");
+          ok = false;
+        }
+        if (ok && !at(P::RParen) && !at(P::Colon) && !at(P::ColonColon))
+          ok = expect(P::Comma, "expected ',' or ':' in an asm statement");
+      }
+      if (!ok)
+        return failed();
+      s->basic = colons == 0;
+      s->outputs = makeSpanOf(operands[0]);
+      s->inputs = makeSpanOf(operands[1]);
+      s->clobbers = makeSpanOf(clobbers);
+      expect(P::RParen, "expected ')' at the end of an asm statement");
+      expect(P::Semi, "expected ';'");
+      return s;
+    }
+
     Stmt* parseStatement()
     {
       DepthGuard guard(*this);
@@ -6826,6 +7385,10 @@ namespace
     {
       pendingAttributes = 0;
       pendingAlignment = nullptr;
+      pendingGnuPacked = false;
+      pendingGnuAlignment = nullptr;
+      pendingGnuMode = false;
+      pendingGnuTarget = UINT32_MAX;
       // `[[fallthrough]];`: C++'s spelling of `fallthrough;`.
       if (at(P::LBracket) && at(P::LBracket, 1) && atIdent(kwFallthrough, 2) && at(P::RBracket, 3) && at(P::RBracket, 4) && at(P::Semi, 5))
       {
@@ -6988,11 +7551,7 @@ namespace
             return s;
           }
           case Kw::asm_:
-            advance();
-            if (at(P::LParen))
-              skipBalanced();
-            accept(P::Semi);
-            return node<AsmStmt>(start);
+            return parseAsmStatement(start);
           case Kw::namespace_:
           case Kw::using_:
           case Kw::static_assert_:
@@ -7023,16 +7582,7 @@ namespace
         }
       }
       if (atIdent() && (spelling() == "__asm" || spelling() == "__asm__"))
-      {
-        advance();
-        if (at(P::LParen) || at(P::LBrace))
-          skipBalanced();
-        else
-          while (!at(P::Semi) && !at(P::RBrace) && !at(TokenKind::End))
-            advance();
-        accept(P::Semi);
-        return node<AsmStmt>(start);
-      }
+        return parseAsmStatement(start);
       if (atIdent(kwFallthrough) && at(P::Semi, 1))
       {
         noteWord(pos);
@@ -7144,6 +7694,16 @@ namespace
         advance();
         return s;
       }
+      // Statements an object-like macro writes, in C and C++: a name in capitals before a case's label or its block's end,
+      // which no expression statement is (libpng's `PNG_KNOWN_CHUNKS` in a switch, whose X macro writes
+      // `case png_IHDR: return PNG_INDEX_IHDR;` ...).
+      if (!isKpp() && atMacroName() && (at(Kw::case_, 1) || at(Kw::default_, 1) || at(P::RBrace, 1)))
+      {
+        MacroStmt* m = node<MacroStmt>(start);
+        m->name = tok().id;
+        advance();
+        return m;
+      }
       // A macro statement, C and C++ only: kpp has no macros, a call in capitals is a call and ends with ';'.
       if (!isKpp() && atMacroName() && at(P::LParen, 1))
       {
@@ -7155,6 +7715,8 @@ namespace
         s->expr = parseExpression();
         if (!inRecovery && accept(P::Semi))
           return s;
+        if (!inRecovery && at(Kw::else_))
+          return macroElse(s, start);
         if (!inRecovery && (at(P::RBrace) || atIdent() || at(TokenKind::Keyword)))
           return s; // Macro statement without ';', e.g. `WHEN_X(...)` on its own line.
         // Arguments that are not expressions (statements, types...): swallow the macro.
@@ -7177,7 +7739,7 @@ namespace
       if (!isKpp() && !at(P::Semi) && !inRecovery && s->expr->kind == NodeKind::CallExpr &&
           static_cast<CallExpr*>(s->expr)->callee->kind == NodeKind::NameExpr &&
           (at(P::LBrace) || at(P::RBrace) || atIdent() || at(TokenKind::Keyword)))
-        return s; // Function-like macro expanding to a statement, used without ';'.
+        return at(Kw::else_) ? macroElse(s, start) : s; // Function-like macro expanding to a statement, used without ';'.
       expect(P::Semi, "expected ';' after expression");
       return s;
     }
@@ -7690,7 +8252,7 @@ namespace
         return;
       for (;;)
       {
-        Expr* e = at(P::LBrace) ? parseBraceInit() : parseAssignment();
+        Expr* e = at(P::LBrace) ? parseBraceInit() : pointerTypeArgument(close) ? parseTypeAsExpr(pos) : parseAssignment();
         if (accept(P::Ellipsis))
         {
           UnaryExpr* u = node<UnaryExpr>(pos - 1);
@@ -7708,6 +8270,52 @@ namespace
       }
     }
 
+    // In the C or C++ the converter reads, a name and `*`s that end an argument are a pointer type, a macro's type argument
+    // (SDL's `SDL_static_cast(Uint32 *, dst)`): no expression ends in `*`.
+    bool pointerTypeArgument(P close) const
+    {
+      if (isKpp() || !atIdent() || !at(P::Star, 1))
+        return false;
+      int ahead = 1;
+      while (at(P::Star, ahead))
+        ++ahead;
+      return at(P::Comma, ahead) || at(close, ahead);
+    }
+
+    // At `[` after `(T`: brackets, `)` and a brace, a compound literal of an array's type (`(int[]){1, 2}`).
+    bool arrayCompoundLiteralAhead() const
+    {
+      int ahead = 0;
+      while (at(P::LBracket, ahead))
+        for (int depth = 0;; ++ahead)
+        {
+          if (at(TokenKind::End, ahead))
+            return false;
+          if (at(P::LBracket, ahead))
+            ++depth;
+          else if (at(P::RBracket, ahead) && --depth == 0)
+          {
+            ++ahead;
+            break;
+          }
+        }
+      return at(P::RParen, ahead) && at(P::LBrace, ahead + 1);
+    }
+
+    // A compound literal, or a member of one through `.` or `[]`: what `&` takes the address of.
+    bool ofCompoundLiteral(Expr* e) const
+    {
+      for (;;)
+        if (e->kind == NodeKind::ParenExpr)
+          e = static_cast<ParenExpr*>(e)->inner;
+        else if (e->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(e)->op == P::Dot)
+          e = static_cast<MemberExpr*>(e)->base;
+        else if (e->kind == NodeKind::IndexExpr)
+          e = static_cast<IndexExpr*>(e)->base;
+        else
+          return e->kind == NodeKind::FunctionalCastExpr && toks[e->token].is(P::LParen);
+    }
+
     Expr* parseBraceInit()
     {
       uint32_t start = pos;
@@ -7715,9 +8323,25 @@ namespace
       expect(P::LBrace, "expected '{'");
       size_t mark = scratch.size();
       std::vector<uint32_t> designators;
+      std::vector<Expr*> indexes;
       bool designated = false;
+      bool indexed = false;
       while (!at(P::RBrace) && !at(TokenKind::End))
       {
+        // C's array designator, `[N] = value`, in the C the converter reads (a lambda's `[` is followed by no `=` after
+        // its `]`): N kept per argument, which the conversion drops where it is the element's place (cArrayDesignators).
+        if (!isKpp())
+        {
+          indexes.push_back(nullptr);
+          if (at(P::LBracket) && arrayDesignatorAhead())
+          {
+            advance();
+            indexes.back() = parseAssignment();
+            indexed = true;
+            expect(P::RBracket, "expected ']' after an array designator");
+            expect(P::Assign, "expected '=' after an array designator");
+          }
+        }
         // Designated initializer `.x = 1` (or `.x{...}`): the member's name is kept per argument.
         uint32_t designator = UINT32_MAX;
         if (at(P::Dot) && atIdent(1))
@@ -7758,8 +8382,42 @@ namespace
       b->args = makeSpan<Expr*>(mark);
       if (designated)
         b->designators = makeSpanOf(designators);
+      if (indexed)
+      {
+        indexes.resize(b->args.size());
+        b->indexes = makeSpanOf(indexes);
+      }
       expect(P::RBrace, "expected '}' to close initializer");
       return b;
+    }
+
+    // The else after a macro's use without ';', in the C or C++ the converter reads: the else of the if statement that the
+    // macro is, as C pastes it (SDL_gpu_vulkan.c's `#define CHECK(ext) if (SDL_strcmp(name, "VK_" #ext) == 0) { ... }` in
+    // `CHECK(KHR_swapchain) else CHECK(KHR_maintenance1) else ...`). To the parse, an if whose condition is the use and
+    // whose branch is empty; the conversion writes the macro out over the use.
+    Stmt* macroElse(ExprStmt* use, uint32_t start)
+    {
+      IfStmt* i = node<IfStmt>(start);
+      i->cond = use->expr;
+      i->then = node<EmptyStmt>(pos);
+      advance();
+      i->else_ = parseStatement();
+      return i;
+    }
+
+    // At `[` in braces: brackets and `=` after them, C's array designator (`[VERT_SHADER_LINEPOINT] = {...}`).
+    bool arrayDesignatorAhead() const
+    {
+      int ahead = 0;
+      for (int depth = 0;; ++ahead)
+      {
+        if (at(TokenKind::End, ahead))
+          return false;
+        if (at(P::LBracket, ahead))
+          ++depth;
+        else if (at(P::RBracket, ahead) && --depth == 0)
+          return at(P::Assign, ahead + 1);
+      }
     }
 
     // A fold's operator as FoldExpr keeps it: the punctuator of one spelled as a word (`(a and ...)` is `(a && ...)`).
@@ -8103,6 +8761,9 @@ namespace
             u->isKeyword = false;
             u->postfix = false;
             u->operand = parseUnary();
+            if (p == P::Amp && !isKpp() && ofCompoundLiteral(u->operand))
+              errorAt(start, "the address of a compound literal, `&(T){...}`: C's lives to the end of its block, and "
+                             "kpp's `T{...}`, which the conversion writes, to the end of its full expression");
             if (p == P::Amp && isObjectThis(u->operand))
             {
               // `&this`: the pointer itself, never a class's unary operator& (design.md 23d)
@@ -8360,9 +9021,28 @@ namespace
         uint32_t nodes = out.nodeCount;
         advance();
         Type* t = parseType();
+        if (t && !isKpp() && at(P::LBracket) && arrayCompoundLiteralAhead())
+          errorAt(pos, "a compound literal of an array's type, `(T[]){...}`: kpp has no value of one, and C reads a "
+                       "pointer to it for as long as its block runs");
         if (t && at(P::RParen))
         {
           advance();
+          // C's compound literal `(T){...}`, in the C or C++ the converter reads: a value of T, which the conversion writes
+          // `T{...}` (SDL's `return (VkComponentMapping){...};`, `X11_XSyncCreateCounter(display, (XSyncValue){0, 0})`);
+          // `(T)` before a brace is no cast and no parenthesised expression.
+          if (!isKpp() && at(P::LBrace))
+          {
+            if (t->kind != NodeKind::NamedType)
+              errorAt(start, "a compound literal of a type that is no name (a pointer's, a const one's, a builtin one's): "
+                             "kpp writes a value of a type by its name, `T{...}`");
+            FunctionalCastExpr* literal = node<FunctionalCastExpr>(start);
+            literal->type = t;
+            literal->braced = true;
+            size_t braces = scratch.size();
+            scratch.push_back(parseBraceInit());
+            literal->args = makeSpan<Expr*>(braces);
+            return parsePostfix(literal);
+          }
           if (looksLikeCastOperand(t) || parenthesisedTypeAhead())
           {
             CastExpr* c = node<CastExpr>(start);
@@ -8750,7 +9430,7 @@ namespace
           LiteralExpr* l = node<LiteralExpr>(start);
           l->literalKind = TokenKind::String;
           l->keyword = Kw::Count;
-          while (at(TokenKind::String) || (atMacroName() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !userSuffixAhead()))
+          while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !userSuffixAhead()))
           {
             // In kpp only literals concatenate: `"a" NAME "b"` with NAME a string constant is C's
             // macro pasting (valid in the C++ the converter reads), whose pieces the literal would lose.
@@ -8812,6 +9492,13 @@ namespace
             case Kw::union_:
             case Kw::enum_:
               return parseTypeAsExpr(start);
+            case Kw::const_:
+            case Kw::volatile_:
+              if (!isKpp())
+                return parseTypeAsExpr(start); // a macro's type argument in the C or C++ the converter reads: SDL's
+                                               // `SDL_stack_alloc(const char *, n)`
+              error("unexpected keyword in expression");
+              return node<ErrorExpr>(start);
             case Kw::operator_:
               return parseNameExpr(start); // `operator==(l, r)`: the operator function by name
             default:
@@ -8915,16 +9602,41 @@ namespace
         error("expected name");
         return node<ErrorExpr>(start);
       }
-      if (at(TokenKind::String) && n->name.parts.size() == 1 && isAllCaps(spelling(toks[start])))
+      if (at(TokenKind::String) && n->name.parts.size() == 1 && (isAllCaps(spelling(toks[start])) || dialect == Dialect::Cpp))
       {
         if (isKpp())
           error("a name next to a string literal (only string literals concatenate)"); // `NAME "b"`, as above
         LiteralExpr* l = node<LiteralExpr>(start);
         l->literalKind = TokenKind::String;
         l->keyword = Kw::Count;
-        while (at(TokenKind::String) || (atMacroName() && !at(P::LParen, 1) && !at(P::ColonColon, 1)))
+        while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1)))
           advance();
         return l;
+      }
+      // In the C or C++ the converter reads, names in capitals side by side are a string's pieces too, macros of literals
+      // (SDL's shader sources, `PALETTE_SHADER_PROLOGUE PALETTE_SHADER_FUNCTIONS "\n" ...`, and
+      // `YUV_SHADER_PROLOGUE NV12_RA_SHADER_BODY;`): no other expression has two names side by side. Without a literal
+      // among them, only before what ends an expression (`if (Type name = value)` declares).
+      if (!isKpp() && n->name.parts.size() == 1 && isAllCaps(spelling(toks[start])) && atMacroName() && !at(P::LParen, 1) &&
+          !at(P::ColonColon, 1))
+      {
+        int ahead = 0;
+        bool literal = false;
+        for (;; ++ahead)
+          if (at(TokenKind::String, ahead))
+            literal = true;
+          else if (!atMacroName(ahead) || at(P::LParen, ahead + 1) || at(P::ColonColon, ahead + 1))
+            break;
+        if (literal || at(P::Semi, ahead) || at(P::Comma, ahead) || at(P::RParen, ahead) || at(P::RBrace, ahead) ||
+            at(P::RBracket, ahead))
+        {
+          LiteralExpr* l = node<LiteralExpr>(start);
+          l->literalKind = TokenKind::String;
+          l->keyword = Kw::Count;
+          for (int k = 0; k < ahead; ++k)
+            advance();
+          return l;
+        }
       }
       // `Name{...}` is a braced functional cast / aggregate construction (not in a requires
       // clause, where the brace after the constraint opens the function's body); in a template
@@ -9482,6 +10194,15 @@ namespace
     bool sawVectorSize = false;      // C: `__attribute__((__vector_size__(N)))` seen since the last declaration (pushDecl).
     bool pendingConst = false;       // `const static int x`: the const read among the specifiers, applied to the type that follows.
     Expr* pendingAlignment = nullptr; // alignas(N) seen before the current class.
+    // GCC's packed and aligned attributes (parseGnuAttributes) of the declaration being read, as clang reads them: after a
+    // class's keyword or closing brace the class's; before its keyword its declarators' (packed is then ignored); in a
+    // declarator (after its name, its bounds) that declarator's own (Declarator::gnuAlignment, gnuPacked); before the first
+    // declarator every declarator's. A data member takes packed (pushDecl), a typedef cannot take an alignment of its own.
+    bool pendingGnuPacked = false;
+    Expr* pendingGnuAlignment = nullptr;
+    bool pendingGnuMode = false; // GCC's mode attribute in the declaration (pushDecl)
+    bool pendingGnuModeEightBytes = false; // and whether its mode is 8 bytes on every target
+    uint32_t pendingGnuTarget = UINT32_MAX; // GCC's target attribute in the declaration, its text interned (finishFunction)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them
@@ -9868,6 +10589,22 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
         if (!typeAttribute && end < tokens.size())
         {
           i = end; // past its closing ')'
+          continue;
+        }
+      }
+      // GCC's other spellings of signed, volatile and const are those keywords: Linux's asm-generic/int-ll64.h's `typedef
+      // __signed__ int __s32;`, drm.h's `__volatile__ unsigned int lock;`. Until 2026-12-01 they were names, and Linux's __s8
+      // ... __s64 no types: "the layout of input_event: the member value (`__s32 value`) names '__s32', which is not declared".
+      if (TokenKind(tokens[i].kind) == TokenKind::Identifier)
+      {
+        std::string_view s = spelled(tokens[i]);
+        bool isSigned = s == "__signed__" || s == "__signed", isVolatile = s == "__volatile__" || s == "__volatile";
+        if (isSigned || isVolatile || s == "__const__" || s == "__const")
+        {
+          Token keyword = tokens[i];
+          keyword.kind = uint32_t(TokenKind::Keyword);
+          keyword.id = uint32_t(isSigned ? Kw::signed_ : isVolatile ? Kw::volatile_ : Kw::const_);
+          kept.push_back(keyword);
           continue;
         }
       }

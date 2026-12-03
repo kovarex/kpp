@@ -1,0 +1,3 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1), each with its system headers
+# (c_system_macros_expanded_before_stringizing.overrides\system-macros-windows.txt and -linux.txt, cut to what main.c
+# asks): NULL is clang's `((void*)0)` on Linux and the UCRT's `((void *)0)` on Windows, EINVAL 22 on both.

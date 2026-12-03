@@ -1,0 +1,2 @@
+# main.cpp includes keys.h as its own code.
+main.cpp: keys.h

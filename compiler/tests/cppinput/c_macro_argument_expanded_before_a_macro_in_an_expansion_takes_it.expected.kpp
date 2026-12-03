@@ -1,0 +1,29 @@
+/* A macro's argument that its body passes on to another macro, which pastes or stringizes it, where the macro is used in
+   another macro's expansion: C puts the argument in with its macros expanded (C11 6.10.3.1) there too. curl's
+   CURL_OFF_T_MAX is CURL_OFF_T_C(0x7FFFFFFFFFFFFFFF), CURL_OFF_T_C(Val) passes CURL_SUFFIX_CURL_OFF_T (L on 64-bit
+   Linux) through CURLINC_OFF_T_C_HLPR1(Val, Suffix) to HLPR2's `Val ## Suffix`; the conversion pasted the macro's name,
+   `0x7FFFFFFFFFFFFFFFCURL_SUFFIX_CURL_OFF_T`, which named no literal suffix, and the two-level STRING_OF(LEVEL) in a
+   macro's expansion made "LEVEL", not "3" (a silent wrong string). A macro that pastes or stringizes its own argument
+   takes it as written, as in C. */
+private const auto LEVEL = 3;
+
+private int same(const char *a, const char *b)
+{
+  while (*a != 0 && *a == *b)
+  {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+int main(void)
+{
+  long long limit = 0x7FFFFFFFFFFFFFFFLL;
+  long long low = (-0x7FFFFFFFFFFFFFFFLL - 1);
+  if (limit != 9223372036854775807LL || low >= 0 || low + limit != -1)
+    return 1;
+  if (!same("3", "3") || !same("LEVEL", "LEVEL"))
+    return 2;
+  return 0;
+}

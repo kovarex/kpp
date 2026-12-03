@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1), each with its system headers
+# (c_macro_cast_to_pointer.overrides\system-macros-windows.txt and -linux.txt): glibc's timer_t on Linux.

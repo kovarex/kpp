@@ -1,0 +1,4 @@
+extern "C" int toolkit_count(void)
+{
+  return 2;
+}

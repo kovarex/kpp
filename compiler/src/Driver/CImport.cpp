@@ -381,6 +381,44 @@ std::set<std::string> valueNames(const std::string& text, std::set<std::string>*
   return names;
 }
 
+std::set<std::string> tagNames(const std::string& text)
+{
+  std::set<std::string> names;
+  auto identChar = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+  auto spaces = [&](size_t k)
+  {
+    while (k < text.size() && isspace((unsigned char)text[k]))
+      ++k;
+    return k;
+  };
+  for (std::string keyword : {"struct", "union"})
+    for (size_t at = text.find(keyword); at != std::string::npos; at = text.find(keyword, at + keyword.size()))
+    {
+      if ((at > 0 && identChar(text[at - 1])) || (at + keyword.size() < text.size() && identChar(text[at + keyword.size()])))
+        continue;
+      size_t k = spaces(at + keyword.size());
+      // (an attribute before the tag: `struct __attribute__((aligned(8))) name {`)
+      while (text.compare(k, 13, "__attribute__") == 0 || text.compare(k, 10, "__declspec") == 0)
+      {
+        size_t close = text.find('(', k);
+        for (int depth = 0; close < text.size(); ++close)
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            break;
+        if (close >= text.size())
+          break;
+        k = spaces(close + 1);
+      }
+      size_t end = k;
+      while (end < text.size() && identChar(text[end]))
+        ++end;
+      if (end > k && !isdigit((unsigned char)text[k]) && spaces(end) < text.size() && text[spaces(end)] == '{')
+        names.insert(text.substr(k, end - k));
+    }
+  return names;
+}
+
 std::string renameNamesBeforeTheirMacros(std::string& text, const std::string& defines, const std::string& symbolPrefix,
                                          std::set<std::string>& renamedFunctions)
 {
@@ -557,7 +595,7 @@ std::string renameNamesBeforeTheirMacros(std::string& text, const std::string& d
 }
 
 std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                           const std::set<std::string>& values, const std::set<std::string>& renamedFunctions)
+                           const std::set<std::string>& values, const std::set<std::string>& tags, const std::set<std::string>& renamedFunctions)
 {
   std::string out = "\n// Object-like macros, as constants.\n";
   // Names of object-like macros with a body: a body may refer to them (INFINITY uses _HUGE_ENUF).
@@ -920,10 +958,21 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       body.pop_back();
     if (auto e = expansions.find(name); e != expansions.end())
       body = e->second;
-    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__) or the
-    // function a declaration of the name was renamed for (renameNamesBeforeTheirMacros)
+    // __FILE__-style internals stay out, unless a plain number (__LONG_LONG_MAX__, __FLT_MAX__), the function a declaration
+    // of the name was renamed for (renameNamesBeforeTheirMacros) or another macro's name (glibc's bits/endian.h `#define
+    // __BYTE_ORDER __LITTLE_ENDIAN`, which endian.h's BYTE_ORDER names, and SDL_endian.h's SDL_BYTEORDER: until 2026-12-01
+    // none was a constant, "'__BYTE_ORDER' is not declared" in SDL3's X11 code), which is one where the macro it names is
     bool internal = name.rfind("__", 0) == 0 && !renamedFunctions.count(name);
-    if (name.empty() || body.empty() || (internal && body.find_first_not_of("0123456789xXabcdefABCDEFuUlL") != std::string::npos && !floatLiteral(body)))
+    bool alias = identifier(body) && body != name && candidates.count(body);
+    // (a negative one in parentheses too, as integerTypes reads it: clang's `#define __DBL_MIN_10_EXP__ (-307)`, which
+    // float.h's DBL_MIN_10_EXP names; until 2026-12-02 none, "an unresolved name (__DBL_MIN_10_EXP__)" in libpng's
+    // png_pow10)
+    std::string number =
+      body.size() > 3 && body.front() == '(' && body.back() == ')' && body[1] == '-' ? body.substr(2, body.size() - 3) : body;
+    bool plainNumber = number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(number);
+    // (not NULL, stddef.h's `((void *)0)` too: kpp writes nullptr, and a program that names NULL is an error; until
+    // 2026-12-02 an import of libpng's png.h had it, and SDL_thread.h's two macros of it: voidPointerCast's comment)
+    if (name.empty() || body.empty() || (internal && !alias && !plainNumber) || name == "NULL")
       continue;
     // (until 2026-11-30 a `const char*` that kpp's C read without its value, PRId64 printed as "")
     if (std::string literals = concatenation(body, 0); !literals.empty())
@@ -933,8 +982,18 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       continue;
     }
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
+    bool tagNext = false; // `struct` or `union` read in a sizeof's parentheses: its tag is the next name
+    int depth = 0, sizeofDepth = -1; // the parentheses open, and their number outside the sizeof's that the text is in
     int quotes = 0;
     std::string stringPrefix; // L before the body's string literal
+    // (whether a sizeof ends where the text before `at` does, spaces skipped)
+    auto sizeofBefore = [&](size_t at)
+    {
+      while (at > 0 && body[at - 1] == ' ')
+        --at;
+      return at >= 6 && body.compare(at - 6, 6, "sizeof") == 0 &&
+             (at == 6 || !(isalnum((unsigned char)body[at - 7]) || body[at - 7] == '_'));
+    };
     for (size_t i = 0; i < body.size(); ++i)
     {
       char c = body[i];
@@ -942,9 +1001,10 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       if (c == '\'' && quotes % 2 == 0)
       {
         // A character literal is a number, C's int, and its letters are no names: winsock2.h's `#define FIONREAD
-        // _IOR('f',127,u_long)`, expanded `(0x40000000|(((long)sizeof(u_long)&0x7f)<<16)|(('f')<<8)|(127))`. Until
-        // 2026-12-02 its f was read as a name no header declares, so FIONREAD and FIONBIO were no constants: "'FIONREAD' is
-        // not declared" (Unreal's Sockets, SocketsBSD.cpp's ioctlsocket).
+        // _IOR('f',127,u_long)`, expanded `(0x40000000|(((long)sizeof(u_long)&0x7f)<<16)|(('f')<<8)|(127))`, and
+        // dbus-protocol.h's `#define DBUS_TYPE_STRING ((int) 's')`. Until 2026-12-01 and 2026-12-02 the letter was read as a
+        // name no header declares, so none of these was a constant: "'FIONREAD' is not declared" (Unreal's Sockets,
+        // SocketsBSD.cpp's ioctlsocket).
         size_t close = i + 1;
         while (close < body.size() && body[close] != '\'')
           close += body[close] == '\\' ? 2 : 1;
@@ -972,7 +1032,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         if (shift || !(before == '!' || before == '<' || before == '>' || before == '=' || after == '='))
           ok = false;
       }
-      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/%()<>|&~!^,'?:\\xX", c)))
+      // (an array type's brackets in a sizeof: linux/joystick.h's `#define JSIOCGAXMAP _IOR('j', 0x32, __u8[ABS_CNT])`)
+      else if (!(isalnum((unsigned char)c) || strchr("_ .+-*/%()<>|&~!^,'?:\\xX", c)) &&
+               !((c == '[' || c == ']') && sizeofDepth >= 0))
         ok = false;
       if ((isalpha((unsigned char)c) || c == '_') && !prevIdent && quotes % 2 == 0)
       {
@@ -988,7 +1050,36 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         bool prefix = j < body.size() && body[j] == '"' && word == "L";
         if (prefix)
           stringPrefix = word;
-        if (!prefix && !typeWords.count(word) && !typedefs.count(word) && !candidates.count(word) && !values.count(word))
+        // (the size of a struct or a union by its tag, `sizeof(struct hidraw_report_descriptor)`, which Linux's _IOR and _IOWR
+        // write in ioctl numbers: linux/hidraw.h's HIDIOCGRDESC, V4L2's VIDIOC_QBUF, evdev's EVIOCGID; until 2026-12-01 no
+        // constant, "'HIDIOCGRDESC' is not declared", 30 of SDL3's kpp check. A tag that the headers do not define has no size.)
+        bool tag = tagNext;
+        size_t k = i;
+        while (k > 0 && body[k - 1] == ' ')
+          --k;
+        tagNext = (word == "struct" || word == "union") && k > 0 && body[k - 1] == '(' && sizeofBefore(k - 1);
+        // (`void` as the type of a cast to its pointer, `(void *)`: glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`,
+        // which mmap returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT; until 2026-12-02 none was a constant,
+        // "'MAP_FAILED' is not declared" in libbacktrace's mmap.c, but where valueNames took `void` for a function's name,
+        // as it does in libpng's `extern void ( png_set_sig_bytes) (...)`, which the game imports. Not `(void)`, a cast
+        // that makes no value.)
+        auto voidPointerCast = [&]()
+        {
+          size_t before = i, after = j;
+          while (before > 0 && body[before - 1] == ' ')
+            --before;
+          while (after < body.size() && body[after] == ' ')
+            ++after;
+          if (word != "void" || before == 0 || body[before - 1] != '(' || after >= body.size() || body[after] != '*')
+            return false;
+          ++after;
+          while (after < body.size() && body[after] == ' ')
+            ++after;
+          return after < body.size() && body[after] == ')';
+        };
+        bool known = tagNext || prefix || typeWords.count(word) || typedefs.count(word) || candidates.count(word) ||
+                     values.count(word) || voidPointerCast();
+        if (tag ? !tags.count(word) : !known)
           namesKnown = false;
       }
       if (c == '(')
@@ -997,10 +1088,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
         while (j > 0 && body[j - 1] == ' ')
           --j;
         // (`sizeof(DLGPROC)` is no call: winuser.h's `#define DWLP_USER DWLP_DLGPROC + sizeof(DLGPROC)`)
-        bool isSizeof = j >= 6 && body.compare(j - 6, 6, "sizeof") == 0 && (j == 6 || !(isalnum((unsigned char)body[j - 7]) || body[j - 7] == '_'));
+        bool isSizeof = sizeofBefore(i);
         if (j > 0 && (isalnum((unsigned char)body[j - 1]) || body[j - 1] == '_') && !isSizeof)
           call = true; // `name(`: a function-like macro or a call, not a constant; `)(` in casts is fine
+        if (isSizeof && sizeofDepth < 0)
+          sizeofDepth = depth;
+        ++depth;
       }
+      else if (c == ')' && --depth == sizeofDepth)
+        sizeofDepth = -1;
     }
     bool aliasOfInteger = integerTypes.count(body) != 0; // DBL_MANT_DIG = __DBL_MANT_DIG__
     bool aliasOfFloat = floatTypes.count(body) != 0;     // FLT_MAX = __FLT_MAX__
@@ -1771,7 +1867,10 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "int __builtin_popcount(unsigned int)", "int __builtin_popcountl(unsigned long)", "int __builtin_popcountll(unsigned long long)",
         "unsigned short __builtin_bswap16(unsigned short)", "unsigned int __builtin_bswap32(unsigned int)",
         "unsigned long long __builtin_bswap64(unsigned long long)", "long __builtin_expect(long, long)",
-        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)",
+        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)", "void __builtin_debugtrap(void)",
+        // (the C library's functions, as SDL3's SDL_memcpy, SDL_memmove and SDL_memset call them on Linux)
+        "void* __builtin_memcpy(void*, const void*, __SIZE_TYPE__)", "void* __builtin_memmove(void*, const void*, __SIZE_TYPE__)",
+        "void* __builtin_memset(void*, int, __SIZE_TYPE__)",
         // (the tzcnt instruction, clang's bmiintrin.h's __tzcnt_u64 is a call of)
         "unsigned short __builtin_ia32_tzcnt_u16(unsigned short)", "unsigned int __builtin_ia32_tzcnt_u32(unsigned int)",
         "unsigned long long __builtin_ia32_tzcnt_u64(unsigned long long)",
@@ -1804,7 +1903,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 19\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 22\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -1877,7 +1976,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     std::set<std::string> renamedFunctions;
     std::string macroTypes = renameNamesBeforeTheirMacros(text, definesText, options.target.mac() ? "_" : "", renamedFunctions);
     text += macroTypes;
-    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text), renamedFunctions);
+    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text), tagNames(text), renamedFunctions);
     std::string packProblem = applyPragmaPack(text);
     if (!packProblem.empty())
     {
@@ -1910,6 +2009,11 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   source.text.reserve(source.text.size() + 1);
   files.push_back(std::move(source));
   lexed.push_back(lexInChunks(files.back().text, symbols, options.threads));
+  // A C name that is a C++ keyword (Xlib's `int class;` in Visual and XVisualInfo, its XColormapEvent's `int new;`,
+  // libdrm's drm_buf_map's `void *virtual;`) is the name with a `_` after it, as the conversion writes a C file's
+  // (`vinfo->class_`): the keyword ended the declaration, and the import could not read the struct (cImportKeywordsAsNames).
+  // A function or a variable of such a name would link by that name too: no import has one.
+  cImportKeywordsAsNames(lexed.back().tokens, files.back().text, symbols);
   parsed.push_back(std::make_unique<ParsedFile>());
   parsed.back()->path = files.back().path.string();
   parsed.back()->index = uint32_t(parsed.size() - 1);

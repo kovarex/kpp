@@ -1,0 +1,4 @@
+extern "C" int renderCount(void)
+{
+  return 4;
+}

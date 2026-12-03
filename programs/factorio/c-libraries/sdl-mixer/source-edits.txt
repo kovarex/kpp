@@ -1,0 +1,75 @@
+# Hand edits of the C the converter reads for sdl-mixer (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format).
+
+@ libraries/SDL3/include/SDL3/SDL_assert.h: SDL's debug level, whose SDL_assert is kpp's assert, on in debug only
+- #elif defined(_DEBUG) || defined(DEBUG) || \
+-       (defined(__GNUC__) && !defined(__OPTIMIZE__))
+- #define SDL_ASSERT_LEVEL 2
+- #else
+- #define SDL_ASSERT_LEVEL 1
+- #endif
++ #else
++ #define SDL_ASSERT_LEVEL 2
++ #endif
+
+@ libraries/SDL3/include/SDL3/SDL_assert.h: SDL_assert is kpp's assert, as a converted library's C assert is
+- #   define SDL_assert(condition) SDL_enabled_assert(condition)
+- #   define SDL_assert_release(condition) SDL_enabled_assert(condition)
+- #   define SDL_assert_paranoid(condition) SDL_disabled_assert(condition)
++ #   define SDL_assert(condition) assert(condition)
++ #   define SDL_assert_release(condition) SDL_enabled_assert(condition)
++ #   define SDL_assert_paranoid(condition) SDL_disabled_assert(condition)
+
+@ libraries/SDL_Mixer/src/decoder_opus.c: the game links opusfile and never loads it: SDL_mixer_loader.h's table of its functions goes, and loading it succeeds
+- #define MIX_LOADER_FUNCTIONS \
+-     MIX_LOADER_FUNCTION(true,const OpusTags *,op_tags,(const OggOpusFile *,int)) \
+-     MIX_LOADER_FUNCTION(true,OggOpusFile *,op_open_callbacks,(void *,const OpusFileCallbacks *,const unsigned char *,size_t,int *)) \
+-     MIX_LOADER_FUNCTION(true,OggOpusFile *,op_test_callbacks,(void *,const OpusFileCallbacks *,const unsigned char *,size_t,int *)) \
+-     MIX_LOADER_FUNCTION(true,void,op_free,(OggOpusFile *)) \
+-     MIX_LOADER_FUNCTION(true,const OpusHead *,op_head,(const OggOpusFile *,int)) \
+-     MIX_LOADER_FUNCTION(true,int,op_seekable,(const OggOpusFile *)) \
+-     MIX_LOADER_FUNCTION(true,int,op_read_float,(OggOpusFile *, float *,int,int *)) \
+-     MIX_LOADER_FUNCTION(true,int,op_raw_seek,(OggOpusFile *,opus_int64)) \
+-     MIX_LOADER_FUNCTION(true,int,op_pcm_seek,(OggOpusFile *,ogg_int64_t)) \
+-     MIX_LOADER_FUNCTION(true,ogg_int64_t,op_pcm_tell,(const OggOpusFile *)) \
+-     MIX_LOADER_FUNCTION(true,ogg_int64_t,op_pcm_total,(const OggOpusFile *, int)) \
+-
+- #define MIX_LOADER_MODULE opus
+- #include "SDL_mixer_loader.h"
++ static bool LoadModule_opus(void) { return true; }
++ static void UnloadModule_opus(void) {}
+
+@ libraries/SDL_Mixer/src/decoder_opus.c: a call through that table is a call of the function
+- opus.op_
++ op_
+
+@ libraries/SDL_Mixer/src/decoder_vorbis.c: the game links vorbisfile and never loads it: SDL_mixer_loader.h's table of its functions goes, and loading it succeeds
+- #define MIX_LOADER_FUNCTIONS_vorbisbase \
+-     MIX_LOADER_FUNCTION(true,int,ov_clear,(OggVorbis_File *vf)) \
+-     MIX_LOADER_FUNCTION(true,vorbis_info *,ov_info,(OggVorbis_File *vf,int link)) \
+-     MIX_LOADER_FUNCTION(true,vorbis_comment *,ov_comment,(OggVorbis_File *vf,int link)) \
+-     MIX_LOADER_FUNCTION(true,int,ov_test_callbacks,(void *datasource, OggVorbis_File *vf, const char *initial, long ibytes, ov_callbacks callbacks)) \
+-     MIX_LOADER_FUNCTION(true,int,ov_open_callbacks,(void *datasource, OggVorbis_File *vf, const char *initial, long ibytes, ov_callbacks callbacks)) \
+-     MIX_LOADER_FUNCTION(true,ogg_int64_t,ov_pcm_total,(OggVorbis_File *vf,int i)) \
+-     MIX_LOADER_FUNCTION(true,int,ov_pcm_seek,(OggVorbis_File *vf, ogg_int64_t pos)) \
+-     MIX_LOADER_FUNCTION(true,int,ov_raw_seek,(OggVorbis_File *vf, ogg_int64_t pos)) \
+-     MIX_LOADER_FUNCTION(true,ogg_int64_t,ov_pcm_tell,(OggVorbis_File *vf)) \
+-
+- #ifdef VORBIS_USE_TREMOR
+-     #define MIX_LOADER_FUNCTIONS \
+-         MIX_LOADER_FUNCTIONS_vorbisbase \
+-         MIX_LOADER_FUNCTION(true,long,ov_read,(OggVorbis_File *vf,char *buffer,int length, int *bitstream))
+- #else
+-     #define MIX_LOADER_FUNCTIONS \
+-         MIX_LOADER_FUNCTIONS_vorbisbase \
+-         MIX_LOADER_FUNCTION(true,long,ov_read_float,(OggVorbis_File *vf, float ***pcm_channels, int samples, int *bitstream))
+- #endif
+-
+- #define MIX_LOADER_MODULE vorbis
+- #include "SDL_mixer_loader.h"
++ static bool LoadModule_vorbis(void) { return true; }
++ static void UnloadModule_vorbis(void) {}
+
+@ libraries/SDL_Mixer/src/decoder_vorbis.c: a call through that table is a call of the function
+- vorbis.ov_
++ ov_

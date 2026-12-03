@@ -1,0 +1,16 @@
+// macro written out at its uses: OFFSET_H
+
+/* The offset TAKE adds on this platform. */
+
+extern "C" int offset(void)
+{
+  if constexpr (config::platform == Platform::Windows)
+  {
+    return 1;
+  }
+
+  if constexpr (config::platform == Platform::Linux)
+  {
+    return 2;
+  }
+}

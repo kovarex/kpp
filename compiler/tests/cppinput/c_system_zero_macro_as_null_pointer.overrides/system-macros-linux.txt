@@ -1,0 +1,8 @@
+// c_system_zero_macro_as_null_pointer's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39, libx11-dev 1.8.7).
+#include <X11/X.h>
+#define None 0L
+#include <stdio.h>
+declare typedef unsigned long XID;
+declare typedef XID Window;
+declare int printf(const char *__format, ...);

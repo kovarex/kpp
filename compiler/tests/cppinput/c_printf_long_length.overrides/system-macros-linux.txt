@@ -1,0 +1,10 @@
+// c_printf_long_length's system headers on linux, as system-macros.py writes them with clang for
+// x86_64-unknown-linux-gnu and Debian 11's headers (glibc 2.31), cut to what the file asks.
+#include <inttypes.h>
+#define PRId64 __PRI64_PREFIX "d"
+#define PRIu64 __PRI64_PREFIX "u"
+#define PRIx64 __PRI64_PREFIX "x"
+#define __PRI64_PREFIX "l"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>

@@ -10,7 +10,9 @@ HUF_FORCE_DECOMPRESS_X1
 HUF_FORCE_DECOMPRESS_X2
 LIBBSC_OPENMP
 NO_PREFETCH
+XXH_ACCEPT_NULL_INPUT_POINTER
 XXH_NAMESPACE
+XXH_PRIVATE_API
 ZDICT_DISABLE_DEPRECATE_WARNINGS
 ZSTD_C_PREDICT
 ZSTD_DLL_EXPORT
@@ -49,3 +51,44 @@ __sun__
 __i386__
 # FreeBSD's: its clang predefines no __PIC__ (zstd's cpu.h tests it beside __i386__)
 __PIC__
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+ALPHABET_SIZE
+DEBUGFILE
+DEBUGLEVEL
+DYNAMIC_BMI2
+FSE_DEFAULT_MEMORY_USAGE
+FSE_MAX_MEMORY_USAGE
+FSE_MAX_SYMBOL_VALUE
+MEM_FORCE_MEMORY_ACCESS
+SWAP
+XXH_CPU_LITTLE_ENDIAN
+XXH_FORCE_ALIGN_CHECK
+XXH_FORCE_MEMORY_ACCESS
+XXH_FORCE_NATIVE_FORMAT
+ZDICTLIB_VISIBILITY
+ZSTD_CLEVEL_DEFAULT
+ZSTD_LEGACY_SUPPORT
+ZSTD_MAXWINDOWSIZE_DEFAULT
+ZSTD_NO_FORWARD_PROGRESS_MAX
+ZSTDERRORLIB_VISIBILITY
+ZSTDLIB_VISIBILITY
+ZSTDMT_JOBSIZE_MIN
+ZSTDMT_NBWORKERS_MAX
+# the include guards of the headers' static linking sections (`#if defined(FSE_STATIC_LINKING_ONLY) &&
+# !defined(FSE_H_FSE_STATIC_LINKING_ONLY)`)
+FSE_H_FSE_STATIC_LINKING_ONLY
+HUF_H_HUF_STATIC_LINKING_ONLY
+XXH_STATIC_H_3543687687345
+ZSTD_H_ZSTD_STATIC_LINKING_ONLY
+# INLINE: divsufsort.c #undefs it before its own test
+INLINE
+# assert: debug.h's `((void)0)` unless DEBUGLEVEL>=1; where a file included assert.h first, its NDEBUG assert,
+# a no-op too (glibc's `(__ASSERT_VOID_CAST (0))`, UCRT's `((void)0)`)
+assert
+# compiler.h's DYNAMIC_BMI2 test, now read past clang's `__has_attribute(__target__)` (1): clang-cl predefines no
+# _M_X86 (its x64 names are _M_X64 and _M_AMD64), and no build flag enables BMI2 (__BMI2__)
+_M_X86
+__BMI2__

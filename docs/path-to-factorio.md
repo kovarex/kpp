@@ -891,6 +891,36 @@ the debug switches the sources keep commented out), gets a TODO saying it was ta
 on this tree there is none. The front end lexes each file with the same branches
 (`SourceConfiguration`, built once from all the inputs), so the two never disagree.
 
+A file's function-like macro is defined too, and an `#if` that calls it has its body with the call's
+arguments, as C's preprocessor expands it; its name without arguments is 0, as in C (2026-11-30, cppinput
+if_of_a_function_like_macro). Before, any such call was 1, whatever the body: re2's sparse_array.h and
+sparse_set.h, `#define __has_feature(x) 0` where the compiler has none, kept their MemorySanitizer branches,
+and opus's and opusfile's GNUC_PREREQ tests took GCC's branches on Windows, where clang-cl defines no
+`__GNUC__`. Of the libraries converted by then, only those two convert otherwise: their branch hints
+(opus_likely, OP_LIKELY: `__builtin_expect`) and opusfile's warning pragma are Windows' own, and their
+source-edits.txt keep GCC's on Windows too, so their conversions are what they were, byte for byte.
+
+An `#if` or `#elif` is read whole, as C reads it, and computed as C computes it (2026-11-30, cppinput
+if_with_a_comment_before_its_continuation, if_arithmetic_as_c_computes_it, if_the_converter_cannot_evaluate).
+A comment in it is a space, and a line comment takes the rest of the line, its continuations joined first:
+curl's openssl.c writes `#if (OPENSSL_VERSION_NUMBER >= 0x0090700fL) && /* 0.9.7 or later */ \` with the rest of
+the condition on the next line, and the converter, which cut a condition at its first comment, stopped with an
+exception there; SDL3's SDL_stdinc.h has a comment inside its condition too. The values are intmax_t's and
+uintmax_t's: a constant with a u in its suffix or past LLONG_MAX is unsigned, and so is what an operator makes of
+one, so curl's select.c `#if TIMEDIFF_T_MAX >= ULONG_MAX` is false on Linux, where the converter, computing in
+long long, answered true. `?:`, character constants (curl's strtoofft.c, `#if ('9' - '0') != 9 || ...`) and
+0b101 are read; an operand that `&&`, `||` or `?:` does not evaluate is read but not computed, and a macro is a
+name inside its own body (`#define X X`: 0). An `#if` the converter cannot read to its end, or whose value it
+would guess (a character constant past '\x7f', which is a signed or an unsigned char's; a header that a macro
+names in `__has_include`; a wide character constant; a division by 0 or a shift past 63), is an error naming
+it, in C and C++ alike: before, what it did not read was dropped and the rest taken for the answer. So glad.c's
+UWP test, `#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) && WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)`,
+of a macro the C mode did not have, was taken as true on Windows, and glad's own loader of OpenGL returned 0 there
+(the game loads it through gladLoadGLLoader, so it never called it); the C mode's Windows defines have
+winapifamily.h's partitions for a desktop application now, and glad's conversion loads opengl32.dll as the C
+build does. Of the libraries converted by then, only glad converts otherwise; zstd's, minizip's and imgui's
+CONVERSION.md name more of each such condition.
+
 Before, a name outside two short lists was "unknown" and the converter kept the first branch of
 its `#if`, so `#ifdef STEAM` counted as defined while `#ifndef STEAM` counted as undefined, and
 `#if defined(NINTENDO_SWITCH2) && !defined(SPACE_AGE)` (GlobalContext::isSpaceAge) took the
@@ -1999,13 +2029,1376 @@ rules come as the libraries need them; ogg needed three:
   results. A C library function that returns void* (malloc, realloc, memchr...) is known by name,
   also through a header's name macro (ogg's `#define _ogg_malloc malloc`).
 - Every function a C file defines without `static` gets `extern "C"`. The C code that calls it by
-  its C name links to it: vorbis, opusfile and sdl-mixer call ogg's functions.
+  its C name links to it: vorbis, opusfile and sdl-mixer call ogg's functions. `main` keeps kpp's
+  linkage (2026-11-29): the program's entry calls it, and kpp has no `extern "C"` main.
+- C's math functions keep C's meaning (2026-11-29). A call stays bare (C's function, through the
+  math.h import), and each argument of a double parameter that is not a double already gets
+  `(double)`, as C converts it: `sqrt((double)(dx*dx + dy*dy))`. kpp's library has C++'s float
+  overloads besides: std::sqrt's, and clib's acos, fma, fdim, scalbn... beside C's functions, where a
+  bare call finds them. A float argument would take them: a float result, rounded where C's is a
+  double, or a float's range (scalbn of a float to 2^200 is infinite). Until then the C mode wrote
+  `std::sqrt(x)`: stb_truetype's `(float)(sqrt(a) + sqrt(b) + sqrt(c))` summed floats, and its
+  `acos(-sqrt(-27/p3) * q / 2)` took float sqrt and acos, where fontstash.cpp's C++ build on Windows
+  has only the double functions (`<math.h>` has no C++ overloads since Visual Studio 2015, `<cmath>`
+  does). The game's fonts have no cubic curves and the game calls no stbtt_GetGlyphSDF, so neither ran.
+  The converted file's own calls are typed by their declarations (a double argument stays as it is);
+  in a macro's expansion (STBTT_sqrt, vorbis's toBARK) the argument is judged by its text, and only a
+  cast to double, a double literal or a math call that returns a double stays. A macro named like a
+  math function (vorbis's os.h makes rint `floor((x)+0.5f)` on Windows) takes its argument as it is.
+  Test: `compiler/tests/cppinput/c_math_functions_take_doubles.c`.
+- A library's fallback is a decision (2026-11-29). A `#define X` in an #if group taken only while X is
+  undefined (after `#ifndef X`, `!defined(X)` anywhere in an #if or #elif, an #elif or #else after
+  `defined(X)`, at any depth) is a fallback: the C build takes it only where no header it reads, a C
+  runtime's too, has defined X first. The converter reads no C runtime header, so it took every one. Two
+  of them no C build takes: vorbis's os.h `#ifndef M_PI` `#define M_PI (3.1415926536f)`, a float where
+  math.h's is a double, and trio's `#if defined(PREDEF_STANDARD_C99) && !defined(isascii)` `#define
+  isascii(x) ((x) & 0x7F)`, true of the bytes 0x81 to 0xff: the game's converted trio scans `"42\xC3"
+  "7"` as 4207, C as 42 (the game calls no trio scanf). A name only fallbacks define is now none the
+  conversion defines, so each #if that tests it while it is undefined is an error unless the library's
+  `undefined.txt` lists it, each name checked with clang's `-dM` of every source file (no C build defines
+  it first: the library's value is C's). The C runtime's names those fallbacks test are the C mode's
+  now: math.h's 13 M_ constants at `#include <math.h>` (on Windows with _USE_MATH_DEFINES, which the
+  game's build defines), and NULL, MB_LEN_MAX (Windows 5, Linux 16, FreeBSD 6), DECIMAL_DIG,
+  INVALID_SET_FILE_POINTER and clang's `__has_attribute` and `__has_builtin` (true for the few the
+  libraries ask that clang has). trio's isascii is a source edit (`c-libraries/trio/source-edits.txt`:
+  ctype.h's test, the same on every platform); with MB_LEN_MAX its multibyte format parsing is in, as in
+  every C build. The C mode reads defines from directive lines only (a comment's `#define X` made X a
+  name the library defines), and off Windows a .c file has GNU C's predefines, as the C build (gnu17):
+  it had clang's for C++20, `__STRICT_ANSI__` without `unix` or `linux` (trio's trio_longlong_t was
+  `long long` only on Windows; now on every platform, as in C). Of the eight converted libraries only
+  trio's code changes. Tests: `compiler/tests/cppinput/c_fallback_after_math_h.c` (the old conversion
+  returned 2: M_SQRT1_2 was a float) and `c_fallbacks_are_decisions.c`, which the converter refuses
+  (`NAME.expected-errors.txt`). Still open: the libraries' `undefined.txt` were checked against clang-cl
+  only, and the Linux C build defines a few of them (glibc's unistd.h, locale.h and fcntl.h: trio's
+  _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, `__STDC_IEC_559__`, `__STDC_ISO_10646__`; zlib's
+  O_CLOEXEC and O_NONBLOCK; minizip's _LFS64_LARGEFILE), where the Linux conversion takes the other branch.
+- What vorbis needed (2026-11-29). Each of these made its conversion fail to compile:
+  - A macro of storage words whose name is shorter than its first word: os.h's `#define STIN static
+    __inline` (`static __inline__` with GCC's predefines). The parse reads a storage macro's words in the
+    name's place, and STIN has no room for `static`. Such a name is read as its first word, and the
+    conversion writes all its words (mdct.c's butterflies were `static inline extern "C"`). Test
+    `c_storage_macro_shorter_than_its_word.c`.
+  - A void* converted to an object pointer whose type a macro spells (mdct.c's `DATA_TYPE
+    *T=_ogg_malloc(...)`): the cast spelled the type as the declaration does, `(DATA_TYPE*)`, a name kpp
+    does not have. The cast has the macros written out, `(float*)`. A file's own macro that names malloc
+    is read as malloc, as a header's is. Test `c_void_pointer_cast_through_a_type_macro.c`.
+  - A floating constant in braces that initialize an integer (psych_44.h's `{99.}` for an int array):
+    C converts it, and a kpp brace initializer does not narrow. The conversion writes the conversion C
+    makes, `(int)99.`, through nested braces, arrays, structs and a union's first member. Designated and
+    elided braces are left as they are, where kpp's narrowing error remains. Test
+    `c_floating_value_in_an_integers_braces.c`.
+  - An integer division converted to a floating type (bitrate.c's `bm->avgfloat=PACKETBLOBS/2;`, 15/2
+    into a double): kpp asks for the truncation to be said. The conversion writes the conversion C makes,
+    `(double)(PACKETBLOBS/2)`, at an initialization, an assignment, a return, a call's argument and in
+    braces. Its operands are judged as numbers, macro constants of a number and arithmetic of them; a
+    division of constants that divides exactly truncates nothing and is left. Test
+    `c_integer_division_into_a_double.c`.
+  - A .c file's static that a header it includes names: vorbisenc.c defines `_map_nominal`, and
+    modes/residue_44.h's tables point to it. In C the header is part of the .c file's text, and in kpp it
+    is a file of its own, where the .c file's private names are not seen. Such a static is the
+    program's, its `static` dropped, as a header's own statics are. Test `c_static_named_by_its_header/`,
+    cppinput's first case of several files: a directory, the files the conversion writes in
+    `c_static_named_by_its_header.expected/`.
+  - window.c defines `const float *_vorbis_window_get(int)`, and window.h declares `float *`. C compiles
+    each in its own file. In kpp they are one file, where the two are overloads ("ambiguous"). A source
+    edit gives the definition the header's type (`c-libraries/vorbis/source-edits.txt`).
 
+  None of these changes another converted library: the eight convert as before.
+
+  The game's link on Linux found one more (kpp-factorio's `scripts/ci/kpp-ci.sh`, with the converted
+  vorbis): vorbisfile.h's ov_open_callbacks and ov_test_callbacks take `ov_callbacks` by value, and the
+  conversion had left them kpp's linkage, so sdl-mixer's decoder_vorbis.c, which is C, found neither
+  (`undefined symbol: ov_open_callbacks`). A function passing a struct by value kept kpp's linkage unless
+  a header of c-headers.txt declared it, and a scoped library's interface (interface.txt) counted for
+  nothing. It counts now: such a function has C's linkage, and takes the struct as its target's C passes it
+  (interop/c_callable_structs_by_value). zstd's conversion changes by the same rule, as the only other
+  library: 26 functions zstd.h and zdict.h declare get `extern "C"` (ZSTD_getParams,
+  ZSTD_createCCtx_advanced, ZDICT_finalizeDictionary...), which only zstd's own files call. With those 26
+  lines, wube/kpp-factorio's zstd prints C's output in zstd's harness on Linux (183 lines, debug and
+  release); its files keep kpp's linkage there until zstd's next conversion. Test
+  `c_interface_function_passing_a_struct_by_value/`, cppinput's first case with overrides of its own
+  (`c_interface_function_passing_a_struct_by_value.overrides/interface.txt`).
+- What opus needed (2026-11-29):
+  - Include guards written `#if !defined(X)` then `# define X (1)` (celt's entcode.h, entdec.h, entenc.h,
+    ecintrin.h and mfrngcod.h). The conversion took each for a fallback, a question undefined.txt must
+    answer: its guard rule knew only `#ifndef X` with a #define of nothing or of 1. An #if of
+    `!defined(X)` alone is a guard too when its group holds the rest of the file (its #endif ends the file,
+    only comments after it), with a #define of nothing, 1 or (1). trio's option defaults, `#if
+    !defined(TRIO_C99)` `# define TRIO_C99 1` `#endif` with code after, hold no file and stay questions.
+    The nine converted libraries convert as before. Tests `c_include_guard_written_as_if_not_defined/`
+    and `c_fallbacks_are_decisions.c`'s STEP.
+  - A silent wrong answer of the platforms' merge (--convert-merge-platform). Two texts whose code is the
+    same are one, Windows'; the check reads the code without comments but keeps the marks, and it read a
+    mark a character at a time. A mark's `*/` with a `*` after it (a macro's use of a type before a cast's
+    star, `(/*kpp:if X*/int/*kpp:endif X*/*)`) opened a comment there that hid the code up to the next
+    mark's end. opus's ALLOC, `_alloca` on Windows and `alloca` elsewhere, took its type as a macro (opus_int),
+    so encode_pulses.c's calls compared the same, and Linux's conversion got Windows' `_alloca`, which its
+    build named undeclared. A mark is now read whole. The nine converted libraries convert as before; the
+    game's conversion (convert.cmd) is to be checked on Windows. Test: cppinput
+    `c_platform_macro_in_a_macro/`, a case converted for Windows and for Linux and merged
+    (`NAME.platforms`, a new form of cppinput.ps1): the previous merge wrote Windows' statement for both,
+    and the program returned 1 on Linux.
+  - Three C forms the converted code did not build with:
+    - A comparison whose right side shifts, written without spaces (pitch.c's `for (i=1;i<len>>1;i++)`,
+      mdct.c's `i<(N4+1)>>1`): kpp reads `name<...>` as a template-id, so `a < b >> c` is an error
+      (design.md 22), and the converter writes the right side in parentheses. It did so only after a `<`
+      with space before it, as C++ writes an operator and not a template-id's `<`; in C every such `<` is
+      a comparison. Test `c_comparison_with_a_shift_unspaced.c`.
+    - An object-like macro naming a function-like one, called (SigProc_FIX.h's `#define silk_LIMIT_32
+      silk_LIMIT`, `silk_LIMIT_32(r_Q10, -(31 << 10), 30 << 10)`): C rescans the name with the arguments
+      after it, and the converter wrote the name out alone, a call of silk_LIMIT, which no kpp function is.
+      It is now that macro's use, through an alias of an alias too. Test `c_alias_of_a_function_macro/`.
+    - A header that uses its includer's macros and includes no header (silk's Inlines.h calls silk_RSHIFT,
+      silk_SMULWB and the other macros SigProc_FIX.h defines before including it): its conversion knew
+      none of them. includer-headers.txt (`Inlines.h SigProc_FIX.h`), which gave a header its provider's
+      macros for its #if lines (minizip's crypt.h), gives them for its code too. Test
+      `c_header_using_its_includers_macros/` (its `.overrides\includer-headers.txt`).
+    The nine converted libraries convert as before with the three.
+  - A user's uses of the names a library declares for one configuration (found by the harness's driver,
+    converted with `--convert-library opus`): opus_int32 and the other types of opus_types.kpp, which the
+    merge declares by a `when` for each platform, and OPUS_SET_APPLICATION_REQUEST, the declaration after
+    opus_defines.kpp's `if constexpr` blocks, stayed bare (`'opus_int32' is not declared`). The converter
+    read a library's interface for its names with no configuration, so each was an error to it whose
+    recovery lost the declarations; it reads it in format mode now, every configuration's declarations.
+    stb_image's interface gains 53 names and zlib's 3 (Byte, z_longlong, z_off64_t); the converted game has
+    none of them bare (SocketAddress's `.u.Byte` is a member), so its conversion should not change, which
+    convert.cmd is to check on Windows. Test: cppinput `c_scoped_library_in_every_configuration.c`, with a
+    new form of cppinput.ps1, `NAME.uses\LIB\`, a scoped library the case uses.
+  - MSVC's intrin0.h (celt's ecintrin.h includes it where `_MSC_VER >= 1910`, Visual Studio 2017's
+    part of intrin.h with _BitScanReverse's declaration): the converter dropped it as a header it did not
+    know, so Windows' build of ec_bsr said "'_BitScanReverse' is not declared", which a check of the
+    converted opus for Windows on Linux found (`--target windows-gnu`, llvm-mingw). It imports intrin.h for
+    it, every platform's as an include of intrin.h is (clang's intrin0.h is MSVC's alone, and MinGW-w64 has
+    none). The nine converted
+    libraries and vorbis convert as before; opus's c-imports.kpp gains the import. Test: cppinput
+    `c_msvc_intrin0_header/` (converted for both platforms and merged; with the import left out, its
+    windows-gnu build fails as opus's did).
+  - opus's own decisions (c-libraries/opus): undefined.txt answers its 103 #if names, each checked with
+    clang's -dM (and -dD for the fallbacks: the first #define of each is opus's own, but glibc's
+    __GNUC_PREREQ, which means the same). source-edits.txt makes two of Windows' macros Linux's, which
+    mean the same in C: opus_types.h's opus_int8, opus_uint8, opus_int64 and opus_uint64 are typedefs on
+    Windows too (they were macros of their types, written out at 50 uses), and silk_assert is the empty
+    macro (crtdbg.h's _ASSERTE is `((void)0)` without _DEBUG, which the C libraries' build never defines).
+- What opusfile needed (2026-11-29): its scoped library's names inside its own macros. opusfile uses opus,
+  converted with `--convert-library opus`, and two of its macro uses kept or broke opus's names:
+  - an object macro's body written out in a function-like macro's argument (opusfile.c's
+    `OP_MIN(2*chunk_size,OP_CHUNK_SIZE_MAX)`, with `#define OP_CHUNK_SIZE_MAX (1024*(opus_int32)1024)`): an
+    argument is written with its rewrites as they are, and the body written out in it had not been qualified
+    (`'opus_int32' is not declared`). It is now, as code is;
+  - a type macro of the library in an argument (`OP_UNLIKELY(pos!=(opus_int64)_initial_bytes)`, with
+    Windows' `#define opus_int64 long long`: opusfile's conversion reads opus's headers without opus's
+    source edits): the argument was qualified, `opus::opus_int64`, and the rescan of the expansion then wrote
+    the macro out after the qualifier, `(opus::long long)`. A name after `::` is no macro's use in C.
+  The eight converted libraries, vorbis and opus convert as before. Test: cppinput
+  `c_scoped_library_names_in_macros/` (its `.uses\widening\`, the scoped library, and
+  `.overrides\c-headers.txt`); the previous converter's output does not build.
+- What Linux arm64 needed (2026-11-29): the game builds for Linux arm64 (wube/kpp-factorio #56, its SSE code's
+  scalar side chosen by config::arch), and vorbis's and opus's conversions had x86's code alone. Two steps:
+  - the import of intrin.h, x86's alone (kpp refuses it for another processor: design.md, "Stage 7, AArch64"),
+    is no longer every platform's in the platforms' merge: the merge writes it in `c-imports-x86.kpp`, which
+    requires x86-64, as the game's hand-made zstd and stb_image files are. Test: cppinput
+    `c_msvc_intrin0_header/` (its expected files); the previous converter wrote the import in c-imports.kpp,
+    which an arm64 build imports too (clang's immintrin.h: "This header is only meant to be used on x86 and
+    x64 architecture");
+  - a library whose arm64 code differs, `c-libraries\NAME\arm64.txt`, is converted for Linux arm64 too
+    (`linux-arm64-predefines.txt`, clang 19's predefines for aarch64-linux-gnu), and convert.cmd makes that
+    conversion one with Linux x86-64's by config::arch (`--convert-merge-platform L LA LX "config::arch ==
+    Arch::X86_64" "config::arch == Arch::Arm64"`) before the platforms' merges. Its names that only x86-64
+    defines go in its undefined.txt. Where the two processors' code differs outside an #if (a macro on one
+    side, a function on the other), a source edit makes the two the same kind. Test: cppinput
+    `c_arm64_fallback/` with its `.arm64` file (cppinput.ps1 converts such a case for Linux arm64 too and
+    merges as convert.cmd does): SSE's cvtss2si on x86-64, floor's fallback on arm64. The merging is the
+    platforms' merge's, unchanged; the previous converter fails the case only for intrin.h.
+- A library's system headers (2026-11-30). The converter reads no system header, so a library's #if of what one
+  defines was an error unless its `undefined.txt` listed the name, which then answered undefined, on every platform:
+  SDL3's headers choose by inttypes.h's PRIu32 (SDL_stdinc.h's SDL_PRIu32), glibc's endian.h (SDL_endian.h's byte
+  order) and `__has_include(<stdbool.h>)`. `c-libraries/NAME/system-macros-PLATFORM.txt` (windows, linux, freebsd;
+  `system-macros-linux-arm64.txt` for Linux arm64) holds them now, as the library's C build finds them:
+  - `programs/factorio/system-macros.py NAME PLATFORM --factorio DIR --flags FILE` writes it where the platform's
+    headers are. FILE is the flags.txt a release build of the game writes beside the library's objects
+    (`build\clib\NAME\flags.txt`, `build\clib-linux\...`, `build\clib-freebsd\...`; CLibraryBuild.cpp): the
+    library's flags as kpp compiles it (-O2, Factorio's global defines, its own, its include directories, the target
+    and its sysroot or MSVC) and the clang that compiles it. For each system header the library's files include or
+    ask about, the file has clang's -dM of the header alone with those flags, the names the library's #if lines test
+    and its #define lines use (and the names their bodies use). `missing <H>` names a header the build does not
+    find, `failing <H>` one it finds that does not compile alone (clang's arm_neon.h and arm64intr.h off ARM).
+  - `depends NAME ...` after a header names the library's macros that change what the header defines (its #if
+    lines test them): the script defines each before the header as the library does and compares the -dM of the
+    two. windows.h's NTDDI_VERSION follows _WIN32_WINNT, which the game's build defines 0x0601.
+  - `optimization NAME ...` names what the header defines otherwise at -O0 than at -O2: the C libraries are -O2 in
+    release and final and -O0 in debug (CLibraryBuild.cpp's libraryFlags puts /Od or -O0 after /O2), and a
+    library's conversion is one for all three. Such a name is left undefined.
+  - The converter: an #include that is no file of the library defines the header's macros from that line on, and
+    `__has_include(<H>)` is 1 for a header the build finds (a failing one too, as clang finds it) and 0 for a
+    missing one. An #include of a missing header ("the build takes no branch that includes it"), of a failing one,
+    or of one whose `depends` macro the library has made otherwise than the build's flags leave it (the predefines,
+    the global defines and defines.txt), where the file has no section of the header for the library's values (SDL3's
+    contexts, below), is an error, and so is `__has_include` of a header the file does not name.
+    Without the file, `__has_include` is undefined (glad.c asks `#ifdef __has_include` first, and its
+    undefined.txt lists it), and an #if of `__has_include(<H>)` is an error.
+  - __OPTIMIZE__ and __NO_INLINE__: the C mode defined __OPTIMIZE__ for every configuration, as -O2 does. It
+    defines neither now, and an #if that tests one, or a header's `optimization` name, is an error unless the
+    library's undefined.txt lists it, where each configuration's answer makes the same code (opus_decoder.c's
+    #pragma message, which the conversion removes). SDL_assert.h's SDL_ASSERT_LEVEL is 2 under __GNUC__ without
+    __OPTIMIZE__ (Linux and FreeBSD debug) and 1 with it: SDL3 needs a decision there, or a conversion per
+    configuration.
+  - clang's own macros, which no -dM prints and `#ifdef` finds, are defined: `__has_attribute`, `__has_builtin`,
+    `__has_feature` and the other feature tests, and __FILE__, __LINE__, __COUNTER__ and the like, whose values the
+    converter does not compute (an #if of one is an error). A name in an operand C does not evaluate
+    (`defined(_WIN32) || defined(__GLIBC__)` on Windows) is no question to undefined.txt. clangFeatures has SDL3's
+    queries: the overflow builtins, the traps, the atomic fences, `__has_attribute(__fallthrough__)` and
+    `__has_feature(attribute_analyzer_noreturn)`, each 1 on the four targets.
+  No library has its files yet. The 16 converted C libraries' merged conversions are byte-identical; each
+  platform's differs only by two marks in zlib's deflate.c, whose `#if defined(__has_feature)` is taken now, as in
+  clang, and whose `__has_feature(memory_sanitizer)` is 0, which zlib's undefined.txt lists as written. re2's,
+  imgui's and open-vcdiff's 27 conversions (three platforms, three configurations) are byte-identical. Tests:
+  cppinput `c_system_header_macros/` (Windows and Linux, merged: PRIu32 before and after inttypes.h, endian.h's
+  byte order on Linux, glibc's name in an operand not evaluated on Windows, arm_neon.h found though failing,
+  clang's macros) and `c_system_header_errors.c` (six errors). The previous converter refuses the first and
+  converts the second without an error and without two of its declarations that the build has (windows10 and
+  numbered). Owed on PRACOVNA: each library's files, from its release build's flags.txt for windows, linux and
+  freebsd (and Linux arm64 for those with arm64.txt), then convert.cmd. With the Linux files, the headers' names of
+  the "Still open" item above (trio's _POSIX_VERSION, _XOPEN_VERSION and LC_COLLATE, zlib's O_CLOEXEC and
+  O_NONBLOCK, minizip's _LFS64_LARGEFILE) take the build's branches.
+- What SDL_mixer's files needed first (2026-11-30), converting sdl-mixer on Linux with its system headers' file:
+  - a `#define` in a comment defines nothing. SDL_begin_code.h keeps MSVC's SDL_MALLOC in a `/** FIXME` block under
+    GCC's. The converter's reading of the C macros (CMacros.inl) took the line for a second definition, and a name of
+    two definitions is none of the kinds the parse sees through, so the taken one, an attribute, was not read as
+    nothing and SDL_calloc's declaration did not parse ("the declaration declares nothing"). The macros are read with
+    the comments blanked now (a line comment goes on past a backslash at its end, as C splices the lines first).
+    stb_image_resize.h's STBIR_PROGRESS_REPORT, defined twice in its documentation comment, is now read as what it
+    is, nothing with its arguments: the merged conversion is byte-identical, and each platform's loses four empty
+    #if marks at its uses. Test: cppinput `c_define_in_a_comment.c`; the previous converter fails it.
+  - a name in lower case beside a string literal: decoder_wav.c formats `"Couldn't read %" SDL_PRIu32 " bytes"`,
+    and the parse read a name beside a literal as a macro only in capitals. In the C and C++ the converter reads
+    nothing else stands there, so any name is one now (kpp's own files still may not paste a name).
+  - a system header's string macro: SDL_PRIu32 is inttypes.h's PRIu32 where it has one, and the conversion writes a
+    string macro out at its uses as its literals, but PRIu32's are in no file it reads. They are in the library's
+    system-macros-PLATFORM.txt, and a C library's conversion writes its system headers' string macros out as its
+    own (`"%" "u"`), each platform's as its file has them. Test: cppinput `c_string_macro_of_a_system_header/`
+    (Windows and Linux, merged; it runs snprintf with the pieced format); the previous converter fails it
+    ("expected ')' after arguments").
+  The 16 converted C libraries' merged conversions and re2's, imgui's and open-vcdiff's 27 conversions are
+  byte-identical.
+- printf's `l` is C's long (2026-11-30). The printf rewrite took `%lu` and `%ld` for 32 bits everywhere, as Windows
+  has them, so on Linux and FreeBSD, where C's long has 64 bits, `%lu` of a 64-bit value was written `uint32_t(x)` and
+  printed its low 32 bits, a silent wrong answer: glibc's PRIu64 is `"l" "u"`, which a library's system headers now
+  give its string macros (SDL_stdinc.h's SDL_PRIu64), and `%lu` of a size_t is common in C written for Linux. An l
+  conversion's piece is C's long now: where it needs a cast, `(unsigned long)(x)` or `(long)(x)` on every platform,
+  and a value that prints the same on the platform is written as it is, a u64 of Linux's `%lu` as of Windows'
+  `%llu`, so a PRIu64 format makes one text for the platforms' merge. A value that C passes otherwise than printf
+  reads it on one platform only (`%lu` of a size_t, Windows' long being 32 bits) is cast there alone: in a format of
+  literals, one text on every platform, that piece is marked as a macro's use is, and the merge writes the statement
+  for each platform (`if constexpr (config::platform == Platform::Windows)`); in a format with a macro's text,
+  which may be another on another platform, it is not, and the merge refuses a statement whose texts differ. A C
+  string macro of several literals (opusfile's `#define OP_URL_SCHEME OP_URL_ALPHA OP_URL_DIGIT "+-."`, glibc's
+  PRIu64) is written out at its uses without a TODO line, which Windows' single literal did not have either. The
+  16 C libraries' conversions are byte-identical but for opusfile's http.kpp, which loses those two TODO lines;
+  re2's, imgui's and open-vcdiff's 27 are byte-identical. The game's conversion changes where an l conversion's
+  value is cast: `(unsigned long)(x)` for `uint32_t(x)`, the same value on Windows, and a statement for each
+  platform where Windows' cast is Linux's none. Tests: cppinput `c_printf_long_length.c` and
+  `c_printf_long_of_a_size_t.c` (Windows and Linux, merged; their runs check the text fprintf wrote); the previous
+  converter's Linux conversions wrote `uint32_t(big)` for PRIu64 and `uint32_t(size)` for the size_t, which printed
+  1705032704 for 6000000000.
+- What SDL_mixer's files needed next (2026-11-30):
+  - a macro's argument that its body passes on to another macro, which stringizes or pastes it: C puts the argument
+    in with its macros expanded (C11 6.10.3.1), and the converter put it in as it is spelled. `STR(VERSION)` through
+    `#define STR(x) STR2(x)` was "VERSION" where C has "3", a silent wrong string, and SDL_mixer_loader.h's
+    `MIX_LOADER_SYMCOMBINE(LoadModule_, MIX_LOADER_MODULE)` was LoadModule_MIX_LOADER_MODULE, a name nothing
+    declares. Such an argument is expanded first now: the object macros in it (the file's own and its headers'), the
+    file's function-like macros with their own arguments expanded so, and __LINE__; a macro's name inside its own
+    expansion stays as it is, and an argument that the macro naming it stringizes or pastes itself is its spelling,
+    as in C. C and C++ alike. Tests: cppinput `c_macro_argument_expanded_before_another_macro_takes_it.c` and
+    `macro_argument_expanded_before_another_macro_takes_it.cpp`, whose programs the previous converter's conversions
+    make return 1.
+  - C11's `_Static_assert` (SDL's SDL_COMPILE_TIME_ASSERT): kpp spells it `static_assert`, as C23 and C++ do, and a C
+    library's texts have it spelled so before anything reads them (outside comments, strings and character
+    literals). Test: cppinput `c_static_assert.c`; the previous converter fails it ("the declaration declares
+    nothing").
+  - integers narrowed in braces: SDL_mixer_metadata_tags.c's `const char key[4] = { buffer[0], ... }` of a Uint8
+    buffer and decoder_vorbis.c's `{ VORBIS_AUDIO_FORMAT, vi->channels, vi->rate }`, a long rate for an int freq.
+    kpp's brace initialization refuses a narrowing conversion of a value that is no constant, as C++'s does, so the
+    conversion writes the conversion C makes, `(char)buffer[0]`. C's long counts as 64 bits in the value and as 32
+    in the target, so a cast that one platform's long asks for is written on every platform and the platforms' texts
+    are one (on Windows it converts nothing); a signed or unsigned char is an int8_t or a uint8_t. Test: cppinput
+    `c_integer_narrowed_in_braces.c` (Windows and Linux, merged).
+  - an integer given to an enumeration: decoder_opus.c's OPUS_IoSeek passes its int whence to SDL_SeekIO, whose
+    parameter is an SDL_IOWhence. kpp asks for the cast that says it is meant, as C++ does, a literal's too, so the
+    conversion writes it at an argument, an initialization, an assignment and a return. Not for the enumeration's
+    own enumerators, nor for a conditional choosing between them (zlib's `return last ? finish_started : need_more;`),
+    which kpp types as the enumeration; another enumeration's enumerator gets it. Test: cppinput
+    `c_integer_given_to_an_enumeration.c`.
+  The 16 converted C libraries' conversions (each platform's and the merged ones) and re2's, imgui's and
+  open-vcdiff's 27 are byte-identical; the cppinput suite's 107 cases pass, and each of the five new ones fails with
+  the previous converter. The game's conversion is not run here (no Windows): convert.cmd is owed on PRACOVNA, and a
+  game macro that forwards an argument holding a macro to `#` or `##` converts as C++ preprocesses it now.
+- What sdl-mixer's harness needed (2026-11-30):
+  - a C cast of a parenthesized expression that a postfix operator follows. The harness's stream of the game's kind
+    returns `(Sint64)((Cursor*)userdata)->bytes->size`, which in C casts the whole postfix expression (C11 6.5.4: a
+    cast's operand is a cast-expression, here the postfix one). kpp reads `(T)(x)` as a call of the parenthesized
+    type, as C++ does, and refuses an operator after it, so the converted driver did not compile. The postfix
+    expression gets parentheses of its own now, `(Sint64)(((Cursor*)userdata)->bytes->size)`, after `.`, `->`, `[`, a
+    call and a postfix `++` or `--`, where T is a name the parse resolved to a type (a typedef's, a struct's, an
+    enumeration's or an alias's). `(T)(U)(x)` stays a chain of casts, and a parenthesized function's call
+    (`(first)(&c)->size`) and a cast to a keyword's type (`(int)(values)[1]`), which kpp reads as C does, stay as
+    they are. Test: cppinput `c_cast_of_a_postfix_expression.c`, five such casts; the previous converter's conversion
+    has an error at each (4ffadf8ac);
+  - an empty statement macro as the statement of an if, an else, a loop or a do: a silent miscompile. opus's
+    `#define OPUS_PRINT_INT(value) do{}while(0)`, where valgrind is not checked, written without its do/while, is
+    nothing, and a conversion without marks dropped its use with the use's `;`, so the statement after it took its
+    place: opus_decoder.c's `if (OPUS_CHECK_ARRAY(pcm, pcm_count*st->channels)) OPUS_PRINT_INT(pcm_count);
+    st->last_packet_duration = pcm_count;` was converted `if (_opus_false()) st->last_packet_duration = pcm_count;`,
+    its soft clip went under such an if too, and one before a `}` or a do's `while` did not compile. With marks
+    (convert.cmd's conversions) the `;` stayed and the merge wrote `{}`, so the game's code was right. The
+    conversions without marks are harness.cmd's (each C library's, and the libraries one converts for another:
+    sdl-mixer's opus), cppinput's and convert.cmd's test programs. Such a use is written `{}` now where no statement,
+    block or label stands before it, and nothing, as before, where one does. Test: cppinput
+    `c_empty_do_while_macro_as_the_statement_of_an_if.c`, whose conversion by the previous converter does not
+    compile and, without its do loop, returns 1 (71d5392ee). Without marks and without a base, the 16 C libraries
+    now convert for Linux to the code the game's conversion merges (line breaks aside, and the hand-written files a
+    library adds land at libraries\NAME\, where harness.cmd copies them from): a harness tests the game's code.
+  - harness.cmd runs convert.cmd's nullptr and unused passes on a scoped C library's conversion too, as on a C++
+    library's, with the libraries converted for it (2c6562f82). vorbis's harness did not build without them (17
+    errors: 8 names it does not read, 9 literal 0s for pointers), nor opus's and opusfile's (4 literal 0s each).
+    Emulated on Linux, harness.cmd's own path (a Linux conversion without marks, the passes, kpp's debug build) prints
+    what the C build prints: vorbis's 5,832 lines, opus's 264 and opusfile's 980.
+- What SDL3's files needed first (2026-11-30), converting SDL3 on Linux in a trial (no c-libraries\SDL3 yet: its
+  sources.txt names the files the Linux build compiles, and its public headers stay C), 1,010 errors before, 648 after:
+  - a system header in a context of the library's own. SDL_internal.h, which each of SDL3's files includes first,
+    defines _GNU_SOURCE before any system header, and glibc's features.h reads it (string.h declares GNU's functions
+    where it is defined); SDL_malloc.c defines __USE_GNU. A header's section has its macros as the build's flags leave
+    the library's macros, so each such #include was the error above (259 of the 1,010). The file has a section of the
+    header for each context the library's files include it in now, after its first: a second `#include <H>`, then
+    `with #define NAME BODY` or `with #undef NAME` lines, the library's values there of the header's `depends` macros
+    that are not the build's, then the section's `optimization` and `#define` lines, as the first one has them. The
+    converter defines the macros of the section whose `with` lines are the library's values at the #include, and an
+    #include that has none is the error it was ("..., and no section of the header there"). A `with` line anywhere
+    else, a second section of a header without one and two sections of the same values are errors of the file.
+  - system-macros.py finds the contexts as the library's C build makes them: clang's -E -dI -dD of each of its .c
+    files with the library's flags, its own #define and #undef lines followed through each file (-dI prints each
+    #include, also one that a guard skips: where glibc's memory.h has included string.h, SDL3's own #include of it
+    enters nothing, and the converter, which reads no system header, takes a section there). It checks every #include
+    of a system header in a file of the library against that
+    preprocessing: after the header's text, or at once where its guard skips it, the build has the macros of the
+    section the converter takes there. A difference is printed and no file is written. SDL3's Linux file has 72 such
+    sections beside its 108 headers' (120 not found, 5 not compiling alone). A header that a library's file includes
+    as "math.h" beside <math.h> (SDL3's libm) is one header, named with <>. Test: cppinput
+    `c_system_header_in_a_context_of_the_library/` (Windows and Linux, merged: GNU's __USE_GNU after `#define
+    _GNU_SOURCE`); the previous converter refuses its file ("a second line of <string.h>").
+  - an #include "..." finds its file in the library's include directories (includes.txt) before it looks under the
+    roots of the conversion and their parents, as the C build looks in them after the includer's directory:
+    SDL_internal.h's `#include "SDL_build_config.h"` found build_config_linux/SDL_build_config.h, the directory of one
+    of the files sources.txt names (each is a root), before kpp-native's sdl-linux/SDL_build_config.h, in its first
+    include directory, which includes the other and leaves out Wayland and PipeWire, as the game's Linux build does.
+    Test: cppinput `c_include_directory_before_an_inputs_directory/`, whose program the previous converter converts
+    with the other build's configuration (it returns 1).
+  - includes.txt's directories are below the library's directory, the one below `libraries` (libraries\SDL3), also
+    when sources.txt names its files: the converter took them below the roots that are directories only, so such a
+    library had none. Test: cppinput `c_include_directories_below_the_librarys_directory/`, given its three files
+    alone (cppinput.ps1 gives a C case with a .sources file its files, as convert.cmd converts SDL3); the previous
+    converter's conversion takes Wayland's branch. With the two, SDL3's errors went from 757 to 648.
+  The 16 converted C libraries' conversions, sdl-mixer's and curl's (Linux) and re2's, imgui's and open-vcdiff's 27
+  are byte-identical; the cppinput suite's 128 cases pass, and each of the three new ones fails with the previous
+  converter. Still open for SDL3: 321 #if names undefined.txt does not list yet, SDL's thread-safety macros (120 parse
+  errors: SDL_THREAD_ANNOTATION_ATTRIBUTE__ has three definitions), its dynamic API, the system headers'
+  function-like macros it uses (X11's, FD_SET: curl's TLS question), and the Windows and FreeBSD files.
+- A header converted once, where an includer gives it other macros first (2026-11-30): a silent miscompile of C and
+  C++ conversions alike. The converter preprocesses each header once, alone (with the build's macros, or those of the
+  header includer-headers.txt names), converts it so, and an includer went on with the macros the header left. Where
+  the includer had defined LEVEL 0 before a header's default (`#ifndef LEVEL` `#define LEVEL 1`), C skips the default
+  and keeps 0, and the converter went on with 1: the includer's next `#if LEVEL == 0` took the other branch. Found
+  through SDL3's SDL_x11opengl.h, whose `#include <GL/glx.h>` met an APIENTRY that SDL_opengl.h, preprocessed alone,
+  had left empty, where clang has GLAPIENTRY. It hit the game's fontstash too: fontstash.h defines STBTT_malloc and
+  STBTT_free (its scratch allocator) before it includes stb_truetype.h, whose defaults (malloc and free) the converted
+  stb_truetype took. Now:
+  - each preprocessed file keeps the names its #if lines read whose value is not its own, by name, with the value
+    where the file begins (a system header's `depends` names too, and those of the headers it includes, with which of
+    them read each: Preprocessed::reads), only of the names some file's #define or #undef names or a system header
+    defines (any other has the build's value everywhere). At an #include where one has another value, in a header C
+    does not skip there (its guard defined, its #pragma once file included before), or where the header sets a macro
+    the includer has as no header gives it (C may skip the #include in the header that sets it, as one of a header
+    included before), the converter preprocesses the header again as C does there, its own such #includes too (200
+    deep, as C compilers nest them), and the includer goes on with C's macros. A group C skips there that the
+    converter's run took is taken as it took it where it is one C read before (zstd's fse.h's guard of half the file,
+    SDL_begin_code.h included again after SDL_close_code.h): nothing it sets is otherwise there.
+  - it is an error where the header's conversion is not what C reads there: a line C reads that the converter dropped
+    or the other way round (top-level declarations aside, which the converted program has for every file, and the
+    prototypes C reads, which kpp's names do without), or a line of its code that uses a macro its lines have or leave
+    otherwise there, or a macro of its own made of one. The error names the #include, the name C reads otherwise and
+    the line; includer-headers.txt is the remedy where every includer gives the header the same macros first
+    (fontstash/includer-headers.txt: `stb_truetype.h fontstash.h`, and the converted stb_truetype allocates as C does).
+  - it is an error where the includer's own code uses a macro C has otherwise after the #include than the converter,
+    which expands the macros of the header as it preprocessed it: "a line of its code that uses STEP, which C has `2`
+    here, after the #include of "step.h" at line 6, and the converter `1`, which converts step.h once, preprocessed
+    alone".
+  Tests: cppinput `c_header_default_its_includer_defines_first/` and `header_default_its_includer_defines_first/`
+  (C and C++), whose programs the previous converter converts to return 1;
+  `c_header_converted_otherwise_than_its_includer_reads_it/` and
+  `header_converted_otherwise_than_its_includer_reads_it/`, refused (5 and 2 errors), which the previous converter
+  converts silently wrong; `pragma_once_header_included_back_where_preprocessed_again/`, whose header C skips where
+  step.h includes it back (the previous converter's program returns 1, and preprocessing it again inside step.h, and
+  step.h inside it, failed the conversion). The 133 cases pass. The 16 C libraries' conversions, sdl-mixer's and
+  curl's (Linux), re2's, imgui's and open-vcdiff's are byte-identical but fontstash's stb_truetype.kpp.
+  SDL3's errors went from 648 to 851: the 11 at `<GL/glx.h>` are gone, and 214 are new, 192 header conversions that are
+  not what C reads at an #include (80 of them SDL_DECLSPEC, which SDL_internal.h defines empty before it includes
+  SDL.h, where each public header alone has `__attribute__ ((visibility("default")))`), 20 includer lines that use such
+  a macro (SDL_ELF_NOTE_DLOPEN 11, EGL_ 3, VK_KHR_*_SURFACE_EXTENSION_NAME 2, SDL_FLT_EPSILON, SDL_memcpy, SDL_memset)
+  and 2 system headers without a section where _GNU_SOURCE is defined (alloca.h, assert.h). Cost, on Linux, the
+  previous converter and this one in turn: the 16 C libraries 11.4 and 11.9 s against 12.1 and 12.2 s; SDL3 24.1 and
+  22.3 s against 30.2 and 28.9 s, 507 MB against 536 and 538 MB (773 headers preprocessed again, 253 of them by an
+  includer's own #include: 4.1 s); a synthetic C++ project of the game's shape (3,000 #pragma once headers, each
+  including 25, and 2,000 .cpp files) 13.4, 13.9 and 14.3 s against 13.9, 14.4 and 14.4 s, 125 MB against 132 MB, the
+  same output. Where 200 of its files define a name that a header every file includes tests, 14.2 and 14.7 s against
+  15.1 and 14.1 s; where that name changes a macro the header defines, every header those files include after it is
+  preprocessed again there, as C may skip the #include of that header in each: 13.5 and 14.0 s against 37.0 and
+  36.7 s. The game's conversion time is to be measured on PRACOVNA.
+- A system header's function-like macros (2026-11-30). The converter wrote a call of one as it is, a name nothing
+  declares (kpp's C import brings a header's functions and constants, not its macros): curl's TLS code calls OpenSSL's
+  (BIO_reset, SSL_CTX_set_mode, sk_X509_num, OPENSSL_free, `STACK_OF(X509) *ca`), its multi.c glibc's FD_SET, which
+  took the converter's Windows writing (kppFdSet), its mime.c S_ISREG, and SDL3 glibc's INT64_C and UINT64_C and
+  Linux's EVIOCGMTSLOTS. Now:
+  - system-macros.py lists the names the library's code calls too (`NAME (` outside directives, comments and literals),
+    so a header's section has the function-like macros the code calls, and those their bodies use.
+  - the converter writes a call of one out as C expands it there, from the library's system-macros-PLATFORM.txt, each
+    platform's (stdint.h's UINT64_C pastes UL on Linux, ULL on Windows): the arguments put in, `#` and `##`, then the
+    result rescanned; the library's own macro of the name first, and a header has its includers' (two that differ are
+    an error: the header is converted once). An object-like system macro in a body is written out too, but for a plain
+    constant, a number or the name of one, which the C import declares and the code keeps by name (glibc's __FD_ELT(d)
+    is `((d) / (8 * (int) sizeof (__fd_mask)))`, and S_ISDIR keeps __S_IFMT, 0170000); a string literal is written out,
+    as the conversion writes a system header's string macro at the library's own uses. A call that is a type is that
+    type for the parse: `STACK_OF(X509) *chain`, a parameter's (a parse error) and a local's (a multiplication), is
+    `struct stack_st_X509 *chain`. Not written out: kpp's own names (assert, va_start, offsetof,
+    alloca, the math classification, and the SSE operations clang's intrinsics headers have as macros, _mm_shuffle_ps
+    and _MM_SHUFFLE, which kpp's code generator builds), and a C or POSIX header's macro of a function it declares
+    too, whose call stays the function's (`functions NAME ...` after the header: C11 7.1.4, POSIX's 2.1.1; glibc's
+    isdigit, whose macro reads its locale's table). Another header promises no such sameness (a debugging allocator's
+    `#define my_malloc(n) my_malloc_at(n, __FILE__, __LINE__)` beside its my_malloc), nor does setjmp.h of setjmp
+    (C11 7.13.1.1: glibc's macro is _setjmp, which saves no signal mask, unlike its function).
+  - a function-like macro is as kpp's C import reads the header, whose declarations the converted code compiles
+    against (importIncludeArgs: clang's C for the target, unoptimized, with _GNU_SOURCE on Linux; system-macros.py
+    gives it the library's include directories, where a system header finds its own, and none of its defines): glibc's
+    fd_set has its member fds_bits there and __fds_bits in curl's C build, and so has __FDS_BITS(set). An object-like
+    macro such a body uses must be the same in the two, as the converter writes it out as the section has it; one that
+    is not, or a function-like macro the build has not, is an error of the script, which writes no file then. curl's,
+    SDL3's and sdl-mixer's Linux files have none, and curl's differs from the build's in __FDS_BITS alone.
+  - a rescan finds a macro's call with spaces before its `(`, as C does (glibc's `__FD_SET (fd, fdsetp)`, SDL_gtk.h's
+    `(SDL_G_TYPE_CHECK_INSTANCE_CAST ((obj), ...))` in its GTK_MENU): it was left a name.
+  - <sys/select.h> is imported by its path (curl's select.c's): the conversion removed it, importing nothing.
+  Test: cppinput `c_system_function_macros/` (Windows and Linux, merged: UINT64_C on both, glibc's FD_ZERO, FD_SET and
+  FD_ISSET written out on Linux, and its S_ISDIR and S_ISREG, which keep __S_IFMT by name, isdigit the function's call,
+  STACK_OF a type for a parameter and a local); the previous converter leaves the calls as they are, which kpp
+  declares none of. The 134 cases pass. curl's Linux
+  conversion with its regenerated file checks in kpp with 8 errors, from 103 (90 in openssl.c, OpenSSL's macros and
+  what its STACK_OF left undeclared; 4 of the Windows FD_SET in multi.c; S_ISREG): 6 literal 0s as pointers and 2
+  unused locals, which convert.cmd's nullptr and unused passes do. One of them hides a _GNU_SOURCE difference to fix
+  before curl's swap: strerror.c's `0 != strerror_r(err, buf, max)` calls POSIX's strerror_r, an int, in curl's C
+  build, and the import declares GNU's, a char* (glibc's string.h under _GNU_SOURCE). The 16 C libraries'
+  conversions, sdl-mixer's (its regenerated file the same but its comment) and re2's, imgui's and open-vcdiff's 27 are
+  byte-identical. With their previous files, curl's differs in openssl.c and mime.c, at the macros that file had
+  already, and in its c-imports.kpp, which imports <sys/select.h>, and SDL3's in 27 files, each a macro written out
+  now: its file's (INT64_C, UINT64_C, EVIOCGMTSLOTS) or its own (SDL_gtk.h's casts, through the rescan).
+- The declarations of the system functions a C library calls (2026-11-30). C converts a void* to an object pointer, and
+  a pointer to const to a pointer to non-const (warning of the const it drops), on assignment and as a call's argument;
+  kpp asks for the cast, which the converter writes where it knows both types, and it knew the library's own functions
+  only. curl's openssl.c gives OpenSSL's SSL_SESSION_free and ENGINE_free a void* and takes OpenSSL 3's `const RSA *`
+  into its `RSA *rsa`, its transfer.c gives fseek its void* `data->state.in`, cookie.c takes into a `const char *` what
+  its memrchr macro returns (Curl_memrchr's void*), and curl_threads.c into a curl_thread_t (its macro `pthread_t *`)
+  what its malloc macro returns (Curl_cmalloc's): 12 kpp errors of curl's Linux conversion after the fix passes. Now:
+  - system-macros.py writes a `declare PROTOTYPE;` line for each system function the library's code or its macros'
+    bodies call, as kpp's C import declares it (clang's -ast-print of each header the library includes, read as the
+    import reads it, with _GNU_SOURCE on Linux), and compares it with the C build's declaration of each function the
+    build's expanded code calls: one of another type or asm label (which names another function) is an error of the
+    script, unless the library's `import-differences-PLATFORM.txt` names it with what the converted code does about it;
+    a name listed there that does not differ is an error too.
+  - the converter types a call its files declare no function of by those declarations, through a function-like macro
+    whose body is a call (curl's memrchr, OpenSSL's OPENSSL_malloc of CRYPTO_malloc) and the library's variables of a
+    function pointer type (Curl_cmalloc): a void* result given to an object pointer, or to a type an object-like macro
+    spells as one, and a void* argument of a system function's object pointer parameter get the cast, as does a pointer
+    to const given to a pointer to non-const (a count of its own in CONVERSION.md).
+  The check found a silent wrong answer on the cloud's glibc 2.39: curl's C build (without _GNU_SOURCE) calls POSIX's
+  strerror_r, an int (asm label `__xpg_strerror_r`), and tests `0 != strerror_r(err, buf, max)`, but the import
+  declares GNU's, which returns the message, so the converted code took every message for a failure (the nullptr pass
+  made its 0 a nullptr). curl's conversion takes its glibc branch on Linux (its source-edits.txt). glibc 2.38's C23
+  strtol, strtoul, strtoll and sscanf (`__isoc23_strtol`, which reads a 0b prefix) differ so too, which the game's
+  Debian 11 sysroot (glibc 2.31) has not: a library's committed Linux file is written from that sysroot. Test:
+  cppinput `c_system_function_declarations/` (Windows and Linux, merged: fflush given a void*, void* results through
+  the library's macro of its function and of its function pointer variable, one into a type a macro spells, a pointer
+  to const into a pointer to non-const, and memccpy's through a made-up system macro on Linux); the previous converter
+  writes none of its 6 casts. The 138 cases pass. curl's Linux conversion with its regenerated file checks in kpp with
+  0 errors after the fix passes, from 12, and a probe built from it with OpenSSL prints strerror_r's message ("Failed
+  to connect to 127.0.0.1 port 1: Connection refused"). The 16 C libraries', sdl-mixer's (its regenerated file
+  declares 35 functions more), re2's, imgui's, open-vcdiff's and SDL3's conversions are byte-identical, and curl's with
+  its previous file differs in cookie.kpp and curl_threads.kpp, 4 casts through its own macros.
+- A struct that a C library's core declares and each of its drivers defines in its own files (2026-12-01, SDL3's kpp
+  check). SDL_sysvideo.h declares `typedef struct SDL_WindowData SDL_WindowData;` and SDL_Window's `SDL_WindowData
+  *internal`; the X11, KMS/DRM and offscreen drivers of the game's Linux build define SDL_WindowData each in a header of
+  their own, and C completes the one name in each driver's translation units with that driver's members. kpp has one
+  scope for the program: the three definitions were one name declared three times, and the drivers' members were not
+  found in the first (SDL_WindowData, SDL_VideoData, SDL_DisplayData, SDL_DisplayModeData, SDL_CursorData,
+  joystick_hwdata and SDL_PrivateAudioData: 2,045 of the check's 5,290 errors). Now a struct of the conversion's files
+  that two or more of them define (but a .c file's own, which no header names, and a file of another platform's build,
+  which none of the build's files includes):
+  - is named after its directory in the files that see its definition, a file that includes the definition's and a
+    header that only such files include (`x11_SDL_WindowData`, `hidapi_joystick_hwdata`; the file's name where two
+    definitions have one directory's), its enumerators qualified so; a file that sees two of them is an error;
+  - keeps its name in the core's files, declared and defined nowhere, as C's core sees it;
+  - is cast where a driver's code reads a pointer of the core's declarations (`((x11_SDL_WindowData *)window->internal)
+    ->xwindow`, `sizeof(*(x11_SDL_WindowData *)window->internal)`, a core function's result), gives one its own
+    (`window->internal = (SDL_WindowData*)data`), or compares the two: one pointer type in C, two in kpp.
+  Test: cppinput `c_struct_each_driver_completes/` (two drivers complete the core's struct; the previous converter's
+  conversion does not build). SDL3's kpp check went from 5,290 errors to 3,245. A macro of the core's that defines a
+  driver's function, written out at its use (SDL_egl_c.h's SDL_EGL_MakeCurrent_impl and SDL_EGL_CreateContext_impl, 3
+  uses), reads the core's pointer uncast: still an error. The 16 C libraries', sdl-mixer's, curl's and the C++
+  libraries' conversions are byte-identical.
+- SDL's assert macro, written out at each of its uses in SDL3's converted code (2026-12-01, 608 of the kpp check's
+  3,245 errors). SDL_assert reports `SDL_FUNCTION, SDL_FILE, SDL_LINE` and stops in a debugger:
+  - SDL_TriggerBreakpoint() is `__builtin_debugtrap()` where SDL_HAS_BUILTIN finds it, a builtin of clang's that no
+    header declares ("'__builtin_debugtrap' is not declared", 351): kpp's C import declares it now, wherever C headers
+    are imported, and a call is llvm.debugtrap, a breakpoint after which the program goes on (int3 on x86-64), as clang
+    emits it and as MSVC's `__debugbreak` already was;
+  - SDL_FILE is clang's and GCC's `__FILE_NAME__`, the file's name without its directory, which the converter wrote as
+    it is, a name nothing declares (205): it writes it as it writes `__FILE__`, the converted file's C name;
+  - a macro without parameters whose body calls SDL_assert (SDL_gpu.c's CHECK_COMMAND_BUFFER, CHECK_RENDERPASS and the
+    other passes' checks) was written out with SDL_assert's `__LINE__` and `__func__` as they are (52): C's object
+    macros, a .c file's own and a header's, are written out with the use's file, line and function now, as a
+    function-like macro's expansion is.
+  Tests: spec `interop/c_builtin_debugtrap` (a call that is not reached; on the previous kpp "'__builtin_debugtrap' is
+  not declared") and cppinput `c_file_name_and_line_of_the_use.c` (`__FILE_NAME__` through a macro and `__LINE__` and
+  `__func__` through a function-like macro an object macro calls; the previous converter's conversion does not build).
+  SDL3's kpp check went from 3,245 errors to 2,637, none of them these. The 16 C libraries', sdl-mixer's, curl's and
+  the C++ libraries' conversions are byte-identical.
+- A case label nested in a loop of its switch's body, Duff's device (2026-12-01, 255 of SDL3's kpp check's 2,637
+  errors): SDL_blit.h's DUFFS_LOOP4 and DUFFS_LOOP8 (`switch (width & 3) { case 0: do { op; case 3: op; case 2: op;
+  case 1: op; } while (--n > 0); }`) and SDL_draw.h's FILLRECT, written out at their uses in the blitters and
+  SDL_blendfillrect.c, and SDL_memset4's in its code. A kpp case label is a statement of its switch's body (design.md
+  "No implicit fallthrough" 3): the converter writes each nested one as a label of the function, `switch1Case3:`, and
+  gives the switch a case after its last group that jumps to it, `case 3: goto switch1Case3;`, C's jump into the loop
+  as a goto makes it (a switch's number counts such switches of its function, whose labels these are). A macro's
+  expansion is rewritten before its breaks are read (dropTrailingBreaksInExpansion): a break in such a loop is the
+  loop's. A switch whose text it cannot read whole (a switch's body without braces, a brace closing what the text did
+  not open) stays as it is, kpp's error. Test: cppinput `c_case_label_nested_in_a_loop.c` (DUFFS_LOOP4 twice in one
+  function, SDL_memset4's form in code, a loop's break in code and in an expansion, and a width of 0, which Duff's
+  device runs four times, as C's does; the previous converter's conversion does not build). SDL3's kpp check went from
+  2,637 errors to 2,382, none of them these: its converted code has 345 such labels in 41 functions, each label once in
+  its function and each with one jump. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
+  byte-identical.
+- A C header's macro whose body is a character constant (2026-12-01, 137 of SDL3's kpp check's 2,098 errors, with the
+  OpenGL renderers' function lists written in place in its trial config: in-place-includes.txt, from 2,382). kpp's C
+  import makes a constant of an object-like macro that looks like one (macroConstants), and read a character
+  constant's letters as names, so none of these was one: D-Bus's `#define DBUS_TYPE_STRING ((int) 's')`
+  (dbus-protocol.h, 96), gbm.h's formats (`GBM_FORMAT_XRGB8888`, `__gbm_fourcc_code('X', 'R', '2', '4')`, 28), V4L2's
+  (6) and the evdev, joystick and V4L2 ioctl numbers (`EVIOCRMFF`, `_IOW('E', 0x81, int)`, 7). A character constant is
+  a number now, an int as C has it (the import cache's version is 17). Test: spec `interop/c_macro_character_constants`
+  (alone, cast, escaped, a quote, in a sum, and a letter that a macro of the header names; on the previous kpp
+  "'CC_HEX' is not declared"). SDL3's kpp check went from 2,098 errors to 1,961, none of them these, and 798 after the
+  game's unused-name pass (from 935). The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are
+  byte-identical.
+- A macro that names itself in its body (2026-12-01): a silent wrong answer. C replaces a macro's name no more while it
+  rescans that macro's replacement, nor the name of a macro whose replacement it is nested in (C11 6.10.3.4p2), so a
+  macro that wraps the function of its name calls the function: stb_image's `#define stbi__err(x,y) stbi__err(y)`
+  (with STBI_FAILURE_USERMSG, SDL3's SDL_stb.c). The converter's rescan of an expansion replaced every macro's name
+  again in each of its passes, to the 16th: `#define grow(n) grow((n) + 1)` made grow(1) grow(1) with sixteen `+ 1`s
+  more, a program that computes something else; SDL3's `stbi__err("unsupported", "Unsupported format conversion")` was
+  `stbi__err()`, 134 calls that kpp refuses; and SDL_hidapi_linux.h's `#define udev_new udev_ctx->udev_new` wrote
+  `udev_ctx->` seventeen times. Now the rescan keeps C's rule:
+  - the names of the macros whose replacement it rescans are marked where it finds them and stay, in a later pass too,
+    until the expansion is written;
+  - an inner macro's expansion is rescanned on its own, with its name added, and so is an object-like macro's;
+  - an inner macro's arguments are text of its use's context, where its name is replaced, each rescanned there, as C
+    replaces an argument's macros before it puts the argument in: `MAX(MAX(a, b), c)` in a macro's body replaces both.
+  Test: cppinput `c_macro_naming_itself.c` (grow at a use, in another macro's body, in its own argument at a use and in
+  a body, stbi__err's form, two macros that call each other's function, MAX(MAX(a, b), c) in a body; the previous
+  converter's conversion does not build, "the call of report gives no argument", and its grow(1) is grow with sixteen
+  `+ 1`s more). SDL3's kpp check went from 1,961 errors to 1,827 (664 after the game's unused-name pass, from 798): the
+  134 calls build, and its trial config edits SDL_qsort.c's `#define assert SDL_assert` into a function-like macro,
+  as each of its uses is a call. The config writes SDL_assert as kpp's `assert(condition)`, and C's rescan of the
+  object-like one stops at SDL_assert, a function nothing declares, where the previous rescan came back to assert in
+  its 16th pass. The 16 C libraries', sdl-mixer's, curl's and the C++ libraries' conversions are byte-identical, and
+  SDL3's takes as long (23.2 and 22.9 s with the previous converter, 23.2 and 22.8 s with this one, interleaved).
+- A C header holds the string and name macros its includer has where it includes it (2026-12-01, 88 of SDL3's kpp
+  check's 1,827 errors). C reads a header at its #include line, with the macros defined before that line; the converter
+  gave a header every string and name macro its includers have anywhere (visibleObjectMacros):
+  - SDL_hidapi.c includes SDL_udev.h, then SDL_hidapi_linux.h, whose `#define udev_new udev_ctx->udev_new` and 16 more
+    wrote SDL_UDEV_Symbols' members `(*udev_ctx->udev_new)(void)`, which kpp does not parse (58 errors);
+  - SDL_hidapi.c includes hidapi.h before its `#define hid_device PLATFORM_hid_device` and the other names of hidapi's
+    Linux backend, and the converted hidapi.h declared PLATFORM_hid_device where C declares hid_device, which
+    SDL_hidapi.c's code after its #undefs names (30 errors).
+  Now a header holds what its includer has at its first #include of it (objectMacrosBefore): the includer's text is read
+  to that line, each #include of a converted header giving what that header leaves defined, and each #define of the
+  includer's own and each #undef in order; a header that no line includes (a forced one) holds all the includer sees, as
+  before. A header that C reads again with other macros is converted once, as its first #include reads it: hidapi.h,
+  which linux/hid.c includes again after SDL_hidapi_linux.h's `#undef HIDAPI_H__`, declares the plain names, and the
+  backend's PLATFORM_ names are those of its definitions (SDL3's trial config leaves linux/hid.c out of the conversion,
+  so 23 calls of them, which the previous hidapi.h declared and nothing defined, are errors now). Test: cppinput
+  `c_header_macro_its_includer_defines_after_it` (a header's struct whose members a later header's macros name, a name
+  macro its includer defines before the #include, which holds, and one the includer #undefs before it, which does not;
+  the previous converter's conversion does not build, "expected ')' in declarator"). SDL3's kpp check went from 1,827
+  errors to 1,762 (599 after the game's unused-name pass, from 664). The 16 C libraries', sdl-mixer's, curl's and the
+  C++ libraries' conversions are byte-identical.
+- A macro whose replacement names it, met inside another macro's expansion: an object-like one, or a function-like one
+  without arguments (2026-12-01): a silent wrong answer that the rescan of 3fce83414 left. The rescan marks such a name
+  where it meets it, so that no later pass replaces it, but a pass that changed nothing else gave back its input,
+  without the marks it had made: the rescan of an object-like macro's replacement is such a pass, and the outer rescan
+  replaced the name again in each of its passes, to the 16th. `#define level (level + 1)` in `#define addLevel(a) ((a) +
+  level)` made addLevel(0) `(0) + level` with sixteen `+ 1`s, a program that computes something else, and SDL3's
+  hidapi (linux/hid.c) wrote libudev's udev_list_entry_foreach, whose call of udev_list_entry_get_next
+  SDL_hidapi_linux.h makes `udev_ctx->udev_list_entry_get_next`, with `udev_ctx->` sixteen times. A pass's text is kept
+  now, also when it only marked a name or renamed a static. Test: cppinput
+  `c_object_macro_naming_itself_in_an_expansion.c` (an object-like macro, a function-like one without arguments and a
+  member access, each in another macro's expansion; the previous converter's conversion does not build, "Symbols has no
+  member 'ctx'", and computes addLevel(0) as level + 16). The 16 C libraries', sdl-mixer's, curl's and the C++
+  libraries' conversions are byte-identical, and so is SDL3's with its trial config; with hidapi's linux/hid.c in the
+  conversion too, that loop is the one line that changes (SDL3's kpp check: 1,548 errors, from 1,549).
+- An ioctl number whose macro takes the size of a struct, a union or an array type (2026-12-01, 30 of SDL3's kpp check's
+  1,548 errors). kpp's C import makes a constant of an object-like macro whose body names only type words, typedefs,
+  constants and enumerators (macroConstants), and Linux's _IOR and _IOWR write `sizeof(struct hidraw_report_descriptor)`
+  (linux/hidraw.h's HIDIOCGRDESC), a tag, and `sizeof(__u8[ABS_CNT])` (linux/joystick.h's JSIOCGAXMAP), brackets, so
+  none of these was one: V4L2's VIDIOC_ numbers (20), evdev's EVIOCSFF and EVIOCGID (7), JSIOCGAXMAP and JSIOCGBTNMAP
+  (2) and HIDIOCGRDESC (1). A tag in a sizeof's parentheses is a name of the import now where the headers define its
+  struct or union (tagNames: one they only declare has no size, and its macro no constant), and so are an array type's
+  brackets in them (the import cache's version is 18). Test: spec `interop/c_macro_struct_size` (a struct's, a union's
+  and an array type's size, alone and in an ioctl number's macro, beside a macro of a struct the header only declares;
+  on the previous kpp "'CS_PAIR_SIZE' is not declared"). The 26 object-like ioctl numbers that SDL3's sources use (19 of
+  them no constant before) are C's values, gcc's with the system's headers (in which `__signed__`, which kpp's C import
+  does not read yet, was spelled `signed`). SDL3's kpp check went from 1,548 errors to 1,518, none of them these, and
+  354 after the game's unused-name pass (from 384).
+- GCC's other spellings of signed, volatile and const in a C header (2026-12-01): Linux's asm-generic/int-ll64.h
+  declares its signed types `typedef __signed__ int __s32;`, and kpp's C import read `__signed__` as a name, so that
+  __s8 ... __s64 were no types and a struct with a member of one had no layout: linux/input.h's input_event, which
+  SDL3's evdev code reads ("the layout of input_event: the member value (`__s32 value`) names '__s32', which is not
+  declared"), and V4L2's v4l2_buffer, whose size VIDIOC_QBUF holds. drm.h's `__volatile__ unsigned int lock;` was the
+  same. A C header's `__signed__`, `__signed`, `__volatile__`, `__volatile`, `__const__` and `__const` are those
+  keywords now. Test: spec `interop/c_gnu_alternate_keywords` (each spelling, in typedefs, a struct's members and an
+  inline function's parameter, with C's sizes and signs; on the previous kpp "'ga_s8' is not declared"). SDL3's kpp
+  check did not show it: a check lays out its structs in code generation, which it does not run while the front end has
+  errors ("no code generated"). The 26 object-like ioctl numbers of SDL3's sources are C's values with the system's
+  headers as they are now, and input_event's size and members C's.
+- A struct, a union or an enumeration defined in a struct (2026-12-01, 64 of SDL3's kpp check's 1,497 errors, with its
+  trial config's Steam storage functions written in place). C declares its tag, and an enumeration's enumerators, in the
+  scope around the outermost struct, the file's; kpp, as C++, in the struct's. SDL3's Linux joystick driver has `struct
+  hwdata_hat { int axis[2]; } *hats;`, `struct axis_correct` and `struct hat_axis_correct` in its struct
+  joystick_hwdata, which its functions name (`struct axis_correct *correct = &joystick->hwdata->abs_correct[i];`:
+  "axis_correct is only declared"), and its evdev code an unnamed enumeration in an unnamed struct in
+  SDL_evdevlist_item, `struct { enum { EVDEV_TOUCH_SLOTDELTA_NONE = 0, ... } delta; ... } *slots;`, whose enumerators
+  were declared nowhere kpp looks. The conversion writes such a definition before the outermost struct, and before the
+  comment lines on it, `private` as that one, and its name where it was (cHoistNestedDefinitions); an unnamed
+  enumeration's member gets its first enumerator's type, `decltype(EVDEV_TOUCH_SLOTDELTA_NONE) delta;`, and GCC's
+  attributes after a definition's closing brace, the class's, go with it. An unnamed enumeration in a struct with a
+  name stays that struct's, written qualified where it is used (connectdata::TRNSPRT_TCP), in a struct defined in
+  another too; a cast to its type, C's conversion of an integer given to it, wrote the parser's name of it, which no
+  program has ("'__anon176_251081273' is not declared", 2 in SDL3's X11 code), and writes
+  `decltype(x11_SDL_WindowData::X11_SIZE_MOVE_EVENTS_DISABLE)` now. Test: cppinput case `c_struct_defined_in_a_struct.c`
+  (structs, a union and enumerations in a struct and in a struct in one, an unnamed enumeration in an unnamed struct,
+  casts to unnamed enumerations, #pragma pack and GCC's packed attribute; the previous converter's conversion does not
+  build, "hat is only declared"). The 16 C libraries', sdl-mixer's and the C++ libraries' conversions are
+  byte-identical; curl's writes two structs at file scope, http.h's struct back and urldata.h's
+  dynamically_allocated_data, and its kpp check stays clean. SDL3's kpp check went from 1,497 errors to 1,433, none
+  new, and 269 after the unused pass (from 333).
+- A void* given to a pointer to an unnamed struct (2026-12-01, 2 of SDL3's kpp check's errors): kpp, as C++, asks for
+  the cast C's conversion makes, and the conversion wrote the parser's name of the struct in it, which no program has:
+  SDL3's evdev code's `item->touchscreen_data = SDL_calloc(1, sizeof(*item->touchscreen_data));`, whose member is
+  `struct { ... } *touchscreen_data;` ("'__anon20_484172308' is not declared"), and its slots in it. The cast names the
+  type by what the value is assigned to, as the conversion writes that, `(decltype(item->touchscreen_data))`, once the
+  edits inside it are known (cDecltypeCasts); elsewhere, an argument's or a return value's, it stays an error. Test:
+  cppinput case `c_void_pointer_given_to_a_pointer_to_an_unnamed_struct.c` (calloc's result and a function's void*,
+  through `.` and `->`, a pointer to a const one too; the previous converter's conversion does not build). The other
+  conversions are byte-identical.
+- A system header's macros of type words and qualifiers (2026-12-01, 86 of SDL3's kpp check's errors): X11's Xlib.h
+  has `#define Bool int` and `#define Status int`, its Xfuncproto.h `#define _Xconst const`, and SDL3's X11 code names
+  them in its declarations (`static Bool isMapNotify(...)`, `Status status = 0;`) and in the arguments of its
+  SDL_X11_SYM, which declares each Xlib function it loads (`SDL_X11_SYM(int, XStoreName, (Display *a, Window b,
+  _Xconst char *c), ...)`). The conversion kept the names, of which kpp's C import declares nothing the converted code
+  could name: "'Bool' is a variable, not a type", and `_Xconst char *c` a parse error that left the function types
+  with such a parameter undeclared ("'SDL_DYNX11FN_XStoreName' is not declared"). Now:
+  - system-macros.py keeps a system header's object-like macro of type words and qualifiers (const, volatile, void,
+    char, short, int, long, float, double, signed, unsigned) that the library's code names, but stdbool.h's bool,
+    true and false, which the conversion writes as kpp's; one that kpp's C import has otherwise is an error of the
+    script, as the converted code compiles against the import's declarations.
+  - the converter writes such a macro out where a file that reaches it names it (systemTypeMacros: those of the
+    file's defines that a system header gave), its words read by the parse in the name's place where they fit
+    (`_Xconst char *c` is `const char *c` to it), and in the expansions of the file's macros; a header of the
+    library's has the ones of the files whose #include lines reach it, for the parse too (SDL3's xsettings-client.h
+    names Bool and includes nothing; its declaration of xsettings_client_process_event is the definition's, and goes,
+    as it did while both were Bool; two includers that differ are an error, as the header is converted once).
+  Test: cppinput case `c_system_type_macros/` (Bool, Status and _Xconst given to stddef.h in the case's system
+  headers: in declarations, a function pointer's, a cast, sizeof, a local macro's arguments, before and after what
+  they qualify, and in a header that includes nothing, whose declaration of a function main.c defines goes; the
+  previous converter's conversion fails, "expected ';' after expression"). The 16 C libraries', sdl-mixer's, curl's
+  and the C++ libraries' conversions are byte-identical (curl's and sdl-mixer's code names none of their system
+  headers' type macros). SDL3's, with its system-macros-linux.txt written again (27 `#define _Xconst const`), changes
+  in 8 of its X11 files, and its kpp check went from 1,431 errors to 1,345, none new, and 181 after the unused pass
+  (from 267).
+- MMX's __m64 (2026-12-01, 21 of SDL3's kpp check's errors): SDL3's alpha blitters of 16-bit surfaces (SDL_blit_A.c's
+  Blit565to565SurfaceAlphaMMX and Blit555to555SurfaceAlphaMMX) are compiled where the compiler has MMX, as clang
+  has on x86-64 (MSVC's x64 build leaves them out), and its audio resampler stores half an __m128 through an __m64
+  pointer (`_mm_storel_pi((__m64 *)dst, out)`): "'__m64' is not declared", as kpp's C import leaves out a C header's
+  vector typedefs. __m64 is the compiler's own type now, two int32 lanes, and the code generator builds MMX's
+  operations (the set forms, conversions, sums wrapping and saturating, products, bitwise ones, shifts, unpacks,
+  packs, compares, _mm_empty) and SSE's _mm_storel_pi, _mm_storeh_pi, _mm_loadl_pi and _mm_loadh_pi, with no MMX
+  register; a vector given to a vector of another size is an error of its own. Test: spec `interop/mmx_operations`
+  (each prints what the same code built by clang 19 prints, at -O0 and -O2) and
+  `interop/mmx_vector_of_another_size_is_error`. SDL3's conversion is byte-identical, and its kpp check went from
+  1,277 errors (with the trial config's private-names.txt and SDL_INTERNAL) to 1,256, none new, and 92 after the
+  unused pass (from 113).
+- Functions declared through their type's typedef, and attributes on lines of their own (2026-12-01, 29 of SDL3's kpp
+  check's errors): SDL3's evdev keyboard code declares its key handlers through a typedef of their function type whose
+  name is in parentheses, `typedef void(k_handler_fn)(SDL_EVDEV_keyboard_state *kbd, ...);`, then `static k_handler_fn
+  K_HANDLERS;`, K_HANDLERS a macro of their names. The conversion glued the name to the type (`voidk_handler_fn`),
+  wrote such a declaration `private ;` (and `extern "C"  = {};` where it was not static; curl's openssl.c had two,
+  `static Curl_recv ossl_recv;`), and kept the macro's, whose functions were then declared twice. Now the typedef is a
+  using of the function type, its name in parentheses or not (stb_image_resize's `typedef float
+  (stbir__kernel_fn)(float x, float scale);` too, which stayed a typedef), and such a declaration goes as a forward
+  declaration does, to its `;`, its names written or a macro's. SDL_stretch.c has `#ifdef __clang__
+  __attribute__((noinline)) #endif static void get_scaler_datas(...)`, whose conversion wrote the `private` of its
+  static after the attribute: "expected declaration". kpp reads attributes before `private` as C++ reads them before
+  `static`, the declaration's (design.md 15), and the conversion writes `private` before an attribute line just above
+  the declaration. A forward declaration that goes takes its attributes with it, those on the lines above it and those
+  apart from it by a blank line, a comment or a preprocessor line, which stayed and would be the next declaration's.
+  Tests: cppinput cases `c_function_typedef_declarations` and `c_attribute_lines_before_declarations` (the previous
+  converter's conversions fail, "the declaration declares nothing" and "expected declaration"), spec
+  `kpp/private_after_attributes`. Of the 16 C libraries' conversions only stb_image_resize's changes, its two typedefs
+  (its harness prints C's bytes in debug and release); curl's loses openssl.c's two `private ;`, sdl-mixer's and the
+  C++ libraries' are byte-identical. SDL3's kpp check went from 1,256 errors to 1,227, none new, and 63 after the
+  unused pass (from 92).
+- GCC's atomic and memory builtins (2026-12-01, 18 of SDL3's kpp check's errors): on Linux SDL3's SDL_atomic.c and
+  SDL_spinlock.c call `__sync_bool_compare_and_swap`, `__sync_fetch_and_add`, `__sync_lock_test_and_set`,
+  `__sync_lock_release`, `__atomic_load_n`, `__atomic_exchange_n` and `__atomic_thread_fence` (its Windows build
+  MSVC's _Interlocked functions), and SDL_memcpy, SDL_memmove and SDL_memset `__builtin_memcpy` and its kin: "is not
+  declared", as clang declares them itself. The memory ones are declared by the import beside the others; the atomic
+  ones, generic over what their first argument points to, are names the walker types by what they give, and the code
+  generator builds every __sync_ and __atomic_ operation on an integer or a pointer of 1 to 8 bytes as clang does
+  (design.md, "GCC's atomic and memory builtins"). Specs `interop/gcc_atomic_builtins` (each operation prints what
+  clang 19 builds of the same code prints, at -O0 and -O2), `interop/gcc_atomic_order_refused_is_error` and
+  `interop/gcc_memory_builtins`. The library conversions are byte-identical, and SDL3's kpp check went from 1,227
+  errors to 1,209, none new, and 45 after the unused pass (from 63).
+- GCC's aligned attribute after an array's bounds (2026-12-01, 6 of SDL3's kpp check's errors): SDL3's SDL_stb.c holds
+  stb_image, whose STBI_SIMD_ALIGN is written out for GCC and clang on Linux, `short data[64]
+  __attribute__((aligned(16)));`: "expected ';' after declaration" in kpp code and in the C the converter reads, where
+  only an imported header took an attribute after the bounds. It is the declarator's alignment there, as after its
+  name (design.md, GCC's packed and aligned attributes). Spec `classes/gcc_aligned_attribute_after_array_bounds` (a
+  local, a global and a member, laid out as clang 19 lays them out), cppinput case
+  `c_aligned_attribute_after_array_bounds`. The library conversions are byte-identical; SDL3's kpp check, with Vulkan's
+  Xlib and xcb surfaces in the trial configuration's import defines on Linux and FreeBSD (12 errors fewer, 1,197), went
+  to 1,191 errors, none new, and 27 after the unused pass (from 33).
+- A compound literal whose braces a macro holds (2026-12-01, 2 of SDL3's kpp check's errors): SDL_gpu_vulkan.c's
+  `return (VkComponentMapping)IDENTITY_SWIZZLE;`, the macro a brace list, which the converter's parse reads as a cast of
+  a name, kept its parentheses when the macro was written out at its use, `(VkComponentMapping){ ... }`, "expected ';'
+  after return". They go as a compound literal's do, `VkComponentMapping{ ... }` (cCompoundLiteralOfMacro). Cppinput
+  case `c_compound_literal_of_a_macro`. The library conversions are byte-identical; SDL3's kpp check went from 1,191
+  errors to 1,189, none new, and 25 after the unused pass (from 27).
+- A global that the definition of its file's own struct or union declares (2026-12-01, 2 of SDL3's kpp check's
+  errors): e_exp.c's `union { Uint64 u64; double d; } inf_union = {...};` was `private extern "C" union { ... }
+  inf_union`, the union's `private` and the variable's C linkage, which kpp refuses together. Such a variable is its
+  file's, as the type is, with kpp's linkage: no other file can declare it without the type. One declared apart from
+  the definition keeps C's linkage (a header's extern declaration names it). Cppinput case `c_variables_of_a_file_type`.
+  The library conversions are byte-identical; SDL3's kpp check went from 1,189 errors to 1,187, none new, and 23 after
+  the unused pass (from 25).
+- Statics that a macro's use at file scope declares (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's Vulkan
+  renderer and GPU driver each declare the loader's function pointers with `#define VULKAN_GLOBAL_FUNCTION(name) static
+  PFN_##name name = NULL;`, used in a list of uses (VULKAN_FUNCTIONS()) or an included one, and the uses were written
+  out with their `static`, which kpp reads as the program's name: "'vkCreateInstance' is declared here and at ...". In
+  a file whose statics are its own, a `static` beginning a declaration of such an expansion is written `private`, as
+  one the parse reads is (cPrivateStatics); a header's stays, and so does one inside a function the expansion defines.
+  The declaration after such a use without a `;` began at the use, which the parse read as a macro before its type, so
+  that its `static` stayed and a global's `extern "C"` was not written (sdl-mixer's SetTrackOutputStreamFormat after
+  its CHECKTAGPLUSPARAM uses, zstd's HUF_decompress1X1_usingDTable after HUF_DGEN): a use in capitals of a
+  function-like macro whose body ends a statement or declaration (CMacros::functionStatement) is a declaration of its
+  own there, as a statement macro's use is in a function (cStatementMacroEnds). Cppinput case
+  `c_file_scope_macro_statics`. Of the library conversions only sdl-mixer's SDL_mixer.c and zstd's huf_decompress.c
+  change, as described (zstd's kpp check is unchanged); SDL3's kpp check went from 1,187 errors to 1,184, none new,
+  and 20 after the unused pass (from 23).
+- Integer operations narrowed in braces (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's SDL_hidapi_gip.c builds a
+  packet's bytes as `Uint8 buffer[] = { ..., header->flags & GIP_FLAG_SYSTEM, ..., fragment_offset >> 24, ...,
+  bytes_remaining >> 8 }`, values that are an unsigned int, a Uint32 and an int in C, which converts them to the
+  element's type as an assignment would. The conversion knew no type for an operator's value and wrote them as they
+  were, and kpp's brace initialization refuses the narrowing of a value that is not a constant, as C++'s does: "a brace
+  initialization narrows ... to uint8". An operator's value has the type C gives it now (cIntegerTypeOfValue: a
+  shift's its promoted left operand's, an arithmetic or bitwise operator's its promoted operands' after the usual
+  arithmetic conversions, a macro constant's by its text), one whose operands' types are not known is an int at least,
+  and a value that narrows is cast to the element's type, `(Uint8)(fragment_offset >> 24)`. A constant (literals,
+  enumerators and macro constants under operators, cConstantInteger) stays as it is written, as kpp takes one where it
+  fits. Cppinput case `c_integer_operations_narrowed_in_braces`. The library conversions are unchanged; SDL3's kpp
+  check went from 1,184 errors to 1,181, none new, and 17 after the unused pass (from 20).
+- Enumerators that two headers' enumerations declare (2026-12-01, 3 of SDL3's kpp check's errors): SDL3's OpenGL
+  and Vulkan renderers each have a header of their shaders, SDL_shaders_gl.h's `typedef enum { SHADER_INVALID = -1,
+  SHADER_NONE, SHADER_SOLID, ..., NUM_SHADERS } GL_Shader;` and SDL_shaders_vulkan.h's `typedef enum { SHADER_SOLID,
+  SHADER_RGB, ..., NUM_SHADERS } VULKAN_Shader;`, which only the renderer's own files include. C declares the
+  enumerators in each translation unit that includes the header, kpp once for the program: "'SHADER_SOLID' is declared
+  here and at SDL_shaders_gl.kpp:30". An enumeration of a header one of whose enumerators another header's enumeration
+  declares has each of its enumerators named after its header's directory (vulkan_SHADER_SOLID, opengl_SHADER_INVALID),
+  as a struct each driver defines is (cDriverTags), in the files that read the header and in a header that only such
+  files read, a struct's array bound too (`VkShaderModule vertexShaderModules[NUM_SHADERS];`). All of its enumerators,
+  so that a name is written alike on each platform whose conversion has such headers: on Windows the Direct3D
+  renderers' declare SHADER_NONE as OpenGL's does, Vulkan's does not. A file that reads one name of two is an error, as
+  C's is. Cppinput case `c_enumerators_of_two_headers`. The library conversions are unchanged; SDL3's kpp check went
+  from 1,181 errors to 1,178, none new, and 14 after the unused pass (from 17).
+- C headers' names that are C++ keywords (2026-12-01, 4 of SDL3's kpp check's errors): Xlib's Visual and
+  XVisualInfo name their visual's class `int class;` (`c_class` for a C++ compiler), which SDL3's X11 driver reads,
+  `vinfo->class == DirectColor`, converted `vinfo->class_` as every C name that is a C++ keyword is; kpp's C import
+  read the keyword as the end of the member's declaration and could not read the structs: "XVisualInfo has no member
+  'class_'". The import names such a name as the conversion does, with a `_` after it (cImportKeywordsAsNames, the
+  converter's list of C++'s keywords that C has not), which also gives Xlib's `int new;` (XColormapEvent) and
+  libdrm's `void *virtual;` (design.md 5, spec interop/c_names_that_are_cpp_keywords). The library conversions are
+  unchanged; SDL3's kpp check went from 1,178 errors to 1,174, none new, and 10 after the unused pass (from 14).
+- System macros that are calls, members' paths or another macro's name (2026-12-01, 6 of SDL3's kpp check's errors):
+  glibc's signal.h `#define SIGRTMIN (__libc_current_sigrtmin ())` and SIGRTMAX, from which SDL3's evdev keyboard code
+  counts the signals it may take (`for (i = SIGRTMIN + 2; i <= SIGRTMAX; ++i)`), linux/input.h's `#define
+  input_event_sec time.tv_sec`, which its evdev code reads as `event->input_event_sec`, and glibc's bits/endian.h
+  `#define __BYTE_ORDER __LITTLE_ENDIAN`, which SDL_endian.h's SDL_BYTEORDER names and its X11 framebuffer code
+  compares. The conversion kept the names, of which kpp's C import declared nothing: "'SIGRTMIN' is not declared",
+  "input_event has no member 'input_event_sec'", "'__BYTE_ORDER' is not declared". Now:
+  - system-macros.py keeps a system header's object-like macro that the library's code names whose body calls a
+    function kpp's C import declares after the header (not a function-like macro: linux/hidraw.h's HIDIOCGRDESCSIZE,
+    `_IOR('H', 0x01, int)`, is a constant of the import; nor a compiler's builtin: glibc's INFINITY, which kpp's clib
+    declares) or is a member's path, but errno, which the conversion writes as kpp's, and C's streams; the functions
+    such a body calls get `declare` lines, and one that the import has otherwise is an error of the script, as for
+    type macros.
+  - the converter writes such a macro out where a file that reaches it names it, after `.` and `->` too, as C expands
+    it (systemExpressionMacros: a call of a function a `declare` line declares, or a member's path), and a header of the
+    library's has the ones of the files whose #include lines reach it, as type macros are. glibc's sa_handler and
+    st_mtime come so too, as the converter's own table of member macros writes them.
+  - kpp's C import makes a constant of a reserved name's macro that names another macro, where that one is a constant
+    (design.md 5, spec interop/c_internal_macro_naming_another_is_a_constant; the import cache's version is 19).
+  Test: cppinput case `c_system_expression_macros/` (SIGRTMIN and SIGRTMAX glibc's calls on Linux, a member's path on
+  both platforms through `.` and `->`; errno and INFINITY stay as they were; the previous converter keeps the names,
+  "'SIGRTMIN' is not declared"). The library conversions are unchanged; SDL3's, with its system-macros-linux.txt
+  written again (SIGRTMAX, sa_handler, st_mtime and two `declare` lines more), changes in those 3 lines, and its kpp
+  check went from 1,174 errors to 1,168, none new, and 4 after the unused pass (from 10).
+- Macros that define functions (2026-12-01, SDL3's kpp check's last 3 errors after the unused pass): SDL_egl_c.h's
+  `#define SDL_EGL_CreateContext_impl(BACKEND) SDL_GLContext BACKEND##_GLES_CreateContext(SDL_VideoDevice *_this,
+  SDL_Window *window) { return SDL_EGL_CreateContext(_this, window->internal->egl_surface); }`, and its MakeCurrent
+  and SwapWindow, which the KMS/DRM, X11 and Windows drivers use at file scope (`SDL_EGL_CreateContext_impl(KMSDRM)`).
+  The conversion wrote such a use as the expansion's text, which it did not convert as code: SDL_WindowData, which
+  each driver defines, was not cast to the driver's struct as in the driver's own functions ("SDL_WindowData is only
+  declared (no definition in the program): it has no member 'egl_surface'"), a void* given to an object pointer was
+  not cast, and a use with a `;` after it "declares nothing". Now a C library's function-like macro whose body defines
+  functions (words, a name, its parameters and braces; not a statement's `if (...) { }` or `do { } while (0)`) is
+  written out where the library uses it, a line at file scope that is its name and arguments, as C expands it (`#` and
+  `##` too, the body's comments kept), before the conversion reads the files (writeOutCFunctionMacros, beside
+  spellCStaticAsserts): its functions are converted as the file's own are,
+  `((kmsdrm_SDL_WindowData *)window->internal)->egl_surface`, `extern "C"`, and the header's prototypes are no longer
+  kept beside them. A macro the library defines twice (under #if, or in two files) is expanded by the conversion as
+  before, which knows the definition a use reads. Test: cppinput case `c_macros_defining_functions/` (a header's macro
+  whose function reads a driver's struct, a file's macro with a void* initialization, `#`, `##`, variadic arguments and
+  their spelling, a comment among the arguments, literals' spaces, a macro defined twice; the previous converter's
+  output does not compile, "DriverData is only declared", or does not convert, "declares nothing");
+  `c_file_scope_macros_defining_functions` and `c_file_scope_macro_statics` convert their macros' functions as written
+  ones now (X11_MakeCurrent `extern "C"`, its declaration dropped; `next` is nextOfmain, as a static function named as
+  a library function is). The library conversions are unchanged (sdl-mixer's marked conversion has its
+  CHECKPARAMFUNC functions unmarked, the merged one is the same); SDL3's changes in those 3 functions and 3 prototypes,
+  and its kpp check went from 1,168 errors to 1,165, none new. After the unused pass it has none before code
+  generation, whose checks find 149: 69 void* not cast to an object pointer and 17 between void* and function
+  pointers, 21 integers not cast to an enumeration, 8 gotos past an initialization, 8 inline asm statements, 5 const
+  char* given to a char*, 15 in the SSE intrinsics of the imported headers and 6 more.
+- A library's null pointer as a cast (2026-12-01, 40 of SDL3's 149 code generation errors): vulkan_core.h's
+  `#define VK_NULL_HANDLE ((void*)0)`, which SDL3's Vulkan code gives its handles, pointers to structs it never
+  defines (`VkSwapchainKHR` is a `struct VkSwapchainKHR_T *`): `rendererData->swapchain = VK_NULL_HANDLE;`,
+  `return VK_NULL_HANDLE;`, and VULKAN_GLOBAL_FUNCTION's `vkGetInstanceProcAddr(VK_NULL_HANDLE, #name)`. The
+  conversion wrote the expansion, a void* that kpp does not convert to the handle's type without a cast ("a pointer
+  (void*) does not convert to VkSwapchainKHR_T* without a cast"); a macro's expansion gets no cast. A use of a
+  library's object-like macro whose body is a cast of 0 to void* (`((void*)0)`, `(void *) 0`) is nullptr now, in the
+  text and inside another macro's expansion (cLibraryNullPointer), as one of 0 named *NULL is (zlib's Z_NULL); a
+  system header's stays, which kpp's C import has and another platform defines otherwise (glibc's RTLD_DEFAULT is
+  `((void *) 0)`, FreeBSD's `((void *) -2)`). Test: cppinput case `c_null_pointer_cast_macros/` (the previous
+  converter's output: "a pointer (void*) does not convert to thing_T* without a cast"). The library conversions are
+  unchanged; SDL3's changes in the 200 uses of VK_NULL_HANDLE, and code generation's errors after the unused pass went
+  from 149 to 109, and to 107 after a nullptr pass as convert.cmd's (SDL3's runner had none: a `= { 0 }` of a struct
+  whose first member is a handle, which had an error before it in its function).
+- Calls through a pointer to a function (2026-12-01, 14 of SDL3's 107 code generation errors): hidapi's devices in
+  SDL3 keep the backend's `void *device` beside a table of the backend's functions, which take its `hid_device *`,
+  and call them as `device->backend->hid_close(device->device)`. C converts each argument to the pointer's parameter
+  as it converts a function's; the conversion converted a direct call's arguments only ("a pointer (void*) does not
+  convert to hid_device_* without a cast"). A call through a pointer to a function, a variable's, a parameter's, a
+  struct member's, an array's element or a dereferenced one, has its arguments converted to the pointer's parameters
+  as a function's are (cConvertThroughPointer): the void* to the object pointer, an int to the enumeration, an
+  integer division to a double. Test: cppinput case `c_calls_through_function_pointers.c` (the previous converter's
+  output: "a pointer (void*) does not convert to thing_* without a cast"). The library conversions are unchanged;
+  SDL3's changes in those 14 calls, and code generation's errors went from 107 to 93.
+- void* and pointers to functions (2026-12-01, 16 of SDL3's 93 code generation errors): C compilers convert each to
+  the other, an extension of C that POSIX's dlsym needs (its void* is the function's address). SDL3's
+  SDL_LoadFunction returns `dlsym(handle, name)` as its SDL_FunctionPointer, which its callers keep in a `void *`
+  (`*addr = SDL_LoadFunction(handle, fn);`), SDL_qsort gives its comparison function to SDL_qsort_r as the
+  `void *userdata`, and the gtk tray gives a function's name to g_signal_connect's `void *` handler, through a
+  pointer. The conversion wrote them as they were, which kpp refuses ("a pointer (void*) does not convert to void()*
+  without a cast"). cConvertPointer casts either to the other as it casts a void* to an object pointer, a function's
+  name (`f`, `&f`) as a pointer to it; a target that is a pointer to a function of no typedef's name, which the cast
+  could not spell, stays an error. Test: cppinput case `c_void_pointers_and_function_pointers.c` (the previous
+  converter's output: "a pointer (void*) does not convert to void()* without a cast"). The library conversions are
+  unchanged; SDL3's changes in those 16 places and 2 more where a function had an error before, and code
+  generation's errors went from 93 to 78 (a goto past an initialization in the gtk tray's function shows now).
+- Integers given to an enumeration (2026-12-01, 14 of SDL3's 78 code generation errors): SDL3's X11 driver keeps its
+  window's pending operations as bits of an anonymous enumeration, `data->pending_operation |= X11_PENDING_OP_MOVE;`,
+  `&= ~X11_PENDING_OP_MOVE;`, which C reads as `x = x | v`, the int converted back to the enumeration as on
+  assignment, and its pen events give a Uint32 to the event's SDL_EventType, `event.pproximity.type = event_type;`.
+  kpp, as C++, asks for the cast ("a value of type int32 does not convert to the enumeration __anon... without a
+  cast"), which the conversion wrote for a value of C's own integer types, not of a typedef of a system header's
+  (stdint.h's uint32_t, which SDL's Uint32 is), nor for stdbool.h's true and false or a compound assignment. A value
+  of a type exactIntegerName names (uint8_t to uint64_t, size_t, through the library's typedefs) and true and false
+  are integers to the C walk now (cArithmeticOf), and a compound assignment to an enumeration in a statement is
+  written as C reads it, `x = (decltype(x))(x | v)`, as a step by ++ or -- is (cEnumerationCompoundAssignment, an
+  operand that is a name or a chain of members of one). Test: cppinput case `c_enumerations_given_integers.c` (the
+  previous converter's output: "a value of type uint32 does not convert to the enumeration EventType without a
+  cast"). The library conversions are unchanged; SDL3's changes in 33 lines, and code generation's errors went from
+  78 to 64 (with `SDL_UpdateFullscreenMode(window, (SDL_FullscreenOp)false, false)`, in a function whose first error
+  was a compound assignment's).
+- Gotos past an initialization (2026-12-01, 9 of SDL3's 64 code generation errors): a goto that jumps forward past a
+  local's initialization into its scope, to the cleanup at the function's end (SDL3's portal dialog: `if
+  (!signal_id) goto incorrect_type; ... SignalCallback *data = SDL_malloc(...); ... incorrect_type: ...`). C allows
+  it, the local holding no value at the label; C++ makes it ill-formed ([stmt.dcl] 3), as kpp does ("the goto to
+  incorrect_type skips the initialization of a variable in scope at the label"). The local's declaration is written
+  as a declaration and an assignment, `SignalCallback *data; data = ...;`, which the goto jumps past as C++ does past
+  a scalar's without an initializer (kpp gives it zero, where C leaves it indeterminate): cGotosPastInitializations,
+  for a declaration of one local in a block whose initializer is no braces and whose type is no array and has no
+  const of its own; any other stays an error of kpp's. Test: cppinput case `c_gotos_past_initializations.c` (the
+  previous converter's output: "the goto to cleanup skips the initialization of a variable in scope at the label").
+  The library conversions are unchanged; SDL3's changes in the 20 declarations its gotos jump past, and code
+  generation's errors went from 64 to 55.
+- String literals given to a pointer to non-const (2026-12-01, 4 of SDL3's 55 code generation errors): C types a
+  string literal char[N], whose characters the program must not change but may point to as a `char *`, which SDL3
+  does for a default or a name it keeps: `char *title = window->title ? window->title : "";`, `info.path =
+  "nintendo_joycons_combined";`, X11's `atom_names[1] = "_XSETTINGS_SETTINGS";`. kpp types it as C++ does, const
+  char[N] ("a pointer (const char*) does not convert to char* without a cast"). cConvertPointer casts a string
+  literal, or a conditional one of whose values is one (cStringLiteral), given to a pointer to non-const, an object's
+  or void, as it casts a pointer to const given to one. Test: cppinput case `c_string_literals_to_char_pointers.c`
+  (the previous converter's output: "a pointer (const char*) does not convert to char* without a cast"). The library
+  conversions are unchanged; SDL3's changes in 13 places, and code generation's errors went from 55 to 51 (Xlib's
+  XrmGetResource, which SDL3 calls through a pointer its X11_SYM macro declares, stays: the conversion does not see
+  the declaration a macro writes).
+- SSE operations that clang's headers build from its builtins (2026-12-01, 5 of SDL3's 51 code generation errors): the
+  code generator builds each SSE operation by its name, and one it does not build is the C import's body of clang's
+  inline function, which it cannot compile where that is a builtin of clang's: SDL3's audio converters'
+  `_mm_cmpge_ss` (`__builtin_shufflevector`) and `_mm_cvt_si2ss` (`__a[0] = __b`), its resampler's `_mm_movehl_ps`
+  and `_mm_movelh_ps` and its blitter's `_mm_stream_ps` (`__builtin_nontemporal_store`) were "a call that did not
+  resolve yet" and "indexing a non-pointer". The code generator builds them with their kin: the compares of the
+  lowest lane (`_ss`, `_sd`; the other lanes the first operand's) and the packed ones that negate a compare or ask
+  for order, the conversions into the lowest lane, `_mm_move_ss` and `_mm_move_sd`, the streaming stores of a vector
+  or an integer (nontemporal, as clang's), the fences and `_mm_pause`, and `_mm_set_epi64x`. Test: spec
+  `interop/sse_lowest_lane_compares_conversions_moves_and_streams` (each prints what the same code built by clang 19
+  prints, at -O0 and -O2; the previous kpp: "a call that did not resolve yet"). Code generation's errors went from 51
+  to 46, none new. SDL3's SSE3, SSSE3 and AVX2 functions (`_mm_hadd_ps`, `_mm_shuffle_epi8`, `_mm_maddubs_epi16`,
+  `_mm256_*`) wait for the functions' target attributes: LLVM selects those instructions only in a function whose
+  features have them.
+- GCC's target attribute, and SDL3's SSE3, SSSE3 and AVX2 operations (2026-12-01, 10 of SDL3's 46 code generation
+  errors): SDL3's audio converters and blitters build their SSE3, SSSE3, SSE4.1 and AVX2 code in functions that
+  SDL_TARGETING gives the instruction set (`__attribute__((target("ssse3")))`), the rest of the library having
+  x86-64's SSE2. kpp's parser skipped the attribute, LLVM selects no haddps, pshufb or packusdw in a function without
+  its instruction set ("Cannot select"), and the operations the code generator did not build by name were clang's
+  bodies: `_mm_hadd_ps`'s `__builtin_ia32_haddps` ("a call that did not resolve yet"), `_mm256_set_epi32`'s vector
+  literal, `_mm256_loadu_si256`'s `__m256i_u` ("a pointer (__m256i*) does not convert to ?* without a cast"). Now:
+  - a function's target attribute gives its definition LLVM's "target-features" of the names (`sse4` is SSE4.2,
+    `no-avx` takes AVX away), on a free function, a member function and a template alike. A name that is none of
+    x86's, `arch=` and `tune=` are errors, and so is the attribute on a variable; on arm64 it gives nothing, as clang
+    ignores x86's names there (the game's zstd has its bmi2 functions on Linux, whatever the processor).
+  - the code generator builds SSE3's horizontal sums and differences, SSSE3's `_mm_shuffle_epi8` and
+    `_mm_maddubs_epi16`, and the AVX and AVX2 integer operations SDL3 uses with their kin (`_mm256_` sets, loads and
+    stores, bitwise operations, sums and differences, high multiplies, `maddubs`, packs, `shuffle_epi8` and unpacks,
+    each within its 128-bit halves as the instructions are). One of them in a function whose attribute does not give
+    it the instruction set is an error, as clang's "requires target feature", and so is a 256-bit vector given or
+    returned by value in a function without AVX, which passes it in two SSE registers where AVX passes it in one
+    (clang: "changes the ABI"). A lambda has not its function's attribute, as in clang.
+  - kpp's inlining of trivial functions leaves a function with the attribute alone; LLVM inlines it only into a
+    caller that has its instruction sets.
+  - kpp's C++ back end (`--via-cpp`) writes the features as the function's target attribute, and the builtins of the
+    new operations and of the earlier ones it did not write (`_mm_cvtsd_ss`, the fences, `_mm_pause`, `_mm_empty`).
+  Tests: spec `interop/gcc_target_attribute_gives_a_function_sse3_ssse3_and_sse41` and `interop/avx2_integer_operations`
+  (each prints what the same code built by clang 19 prints, at -O0 and -O2; the previous kpp: the errors above), and
+  the errors `interop/sse_operation_without_its_instruction_set_is_error`,
+  `interop/avx_vector_by_value_without_avx_is_error`, `interop/gcc_target_attribute_names_instruction_sets_is_error`
+  and `interop/gcc_target_attribute_is_a_functions_is_error`. (Merged with master on 2026-12-03, where an SSE
+  extension's operation gives its function the extension: only AVX's and AVX2's need the attribute, spec
+  `interop/avx_operation_without_avx_is_error`, and a 256-bit vector by value is an error between a function with AVX
+  and one without, as clang's rule; design.md, "GCC's target attribute".) Code generation's errors went from 46 to 36, none new.
+  The game's kpp check on Linux has 0 errors; its zstd's 8 bmi2 functions, which it calls where the processor has
+  BMI2, are built with it now, as in its C build.
+- GCC's overflow builtins (2026-12-01, 2 of SDL3's 36 code generation errors): SDL_stdinc.h's
+  SDL_size_mul_check_overflow_builtin and SDL_size_add_check_overflow_builtin, inline functions that SDL_calloc's
+  callers reach through SDL_size_mul_check_overflow, call `__builtin_mul_overflow` and `__builtin_add_overflow`, which
+  clang declares itself, generic over their operands' integer types and the one the result goes to: "a call that did
+  not resolve yet". The walker types a call to one of them or to `__builtin_sub_overflow` as bool, and the code
+  generator builds it as clang does: whether the result, as if computed with integers of no bounds, does not fit the
+  integer the third argument points to, where it is stored wrapped (design.md, "GCC's overflow builtins"). Tests:
+  spec `interop/gcc_overflow_builtins` (each prints what the same code built by clang 19 prints, at -O0 and -O2,
+  through a C header's inline functions as SDL3's and in kpp code; the previous kpp: "'__builtin_add_overflow' is not
+  declared") and `interop/gcc_overflow_builtin_of_no_integer_is_error`. Code generation's errors went from 36 to 34,
+  none new.
+- GCC's asm statement (2026-12-01, 8 of SDL3's 34 code generation errors): SDL_cpuinfo.c reads the processor with
+  inline asm (CPU_haveCPUID's `pushfq` and `popfq` around the ID bit into an `=m` output, its cpuid macro's `cpuid`
+  into `=a`, `=S`, `=c` and `=d` around a saved rbx, xgetbv as `.byte 0x0f, 0x01, 0xd0`), and SDL_spinlock.c's and
+  SDL_timer.c's spin loops pause with `__asm__ __volatile__("pause\n")`. kpp's parser skipped every asm statement,
+  and code generation refused it ("codegen does not support the statement kind AsmStmt yet"). Now the parser reads
+  GCC's asm statement and the code generator builds it as clang 19 does: LLVM's inline asm with clang's template,
+  constraints, clobbers and attributes, its register outputs stored after it (design.md, "GCC's asm statement").
+  What clang refuses is an error with clang's message, and what kpp does not build yet (asm goto, MSVC's `__asm`, x86's
+  flag outputs, a class in a register, ...) an error until it is. The parser's recovery after a malformed one no
+  longer skips the statement after it. Tests: spec `interop/gcc_asm_statements` (each prints what the same code built
+  by clang 19 prints, at -O0 and -O2; its 51 asm calls are clang's IR; the previous kpp: "codegen does not support the
+  statement kind AsmStmt yet"), `interop/gcc_asm_statement_clang_refuses_is_error`,
+  `interop/gcc_asm_statement_forms_are_not_supported_yet` and `interop/gcc_asm_statement_malformed_is_error`. Code
+  generation's errors went from 34 to 26, none new.
+- Three of C's conversions the conversion did not write (2026-12-01, 3 of SDL3's 26 code generation errors): a void*
+  given to a pointer to a function declared without a typedef, whose type cSpelling does not spell (SDL3's tray keeps
+  `dlsym(libappindicator, "app_indicator_new")` in its `static AppIndicator *(*app_indicator_new)(...)`), is cast to
+  `decltype` of what is assigned, or of the declaration's name, as a pointer to an unnamed struct is; a parameter
+  declared as an array is a pointer to its element, as C adjusts it (hidapi's Steam driver gives its `const void *data`
+  to `SetFeatureReport(..., const unsigned char uBuffer[65], ...)`); and a conditional that chooses between a pointer
+  of the core's declarations to a struct each driver completes and NULL is the core's pointer, cast where the driver's
+  code keeps it (X11's `SDL_WindowData *parent_data = parent ? parent->internal : NULL;`). Test: cppinput case
+  `c_casts_to_function_pointers_array_parameters_and_driver_conditionals` (the previous converter's output: "a pointer
+  (void*) does not convert to int32(int32)* without a cast", "a pointer (const void*) does not convert to const uint8*
+  without a cast", "a pointer (DriverData*) does not convert to a_DriverData* without a cast"). The library
+  conversions are unchanged; SDL3's changes in 6 lines, and code generation's errors went from 26 to 23, none new.
+- A bool cast to a pointer (2026-12-01, 1 of SDL3's 26 code generation errors): SDL_gamepad.c keeps `(const void
+  *)true` in a hash table as a set's value, which C++ reads as reinterpret_cast of an integral value, the address 1,
+  and code generation refused ("codegen does not support a conversion from bool to const void* yet"). It is built as
+  clang builds it, and the conversion without a cast is an error, as C++'s. Tests: spec
+  `language/cast_of_a_bool_to_a_pointer` (it prints what the same code built by clang 19 prints, at -O0 and -O2) and
+  `language/bool_to_a_pointer_without_a_cast_is_error`. Code generation's errors went from 23 to 22, none new.
+- Function-like macros used as statements (2026-12-01, 13 of SDL3's 22 code generation errors): SDL_gpu_vulkan.c's
+  TRACK_RESOURCE, a loop and the statements that grow an array with `commandBuffer->array = SDL_realloc(...)` (8
+  uses), SDL_qsort.c's PreInsertion and its kin (`first = base;`, a void* assigned to a char*, 3), SDL_x11window.c's
+  CHECK_WINDOW_DATA (`return SDL_SetError(...)`, a bool from a function returning an enumeration) and SDL_gtk.c's
+  SDL_GTK_SYM, a use of SDL_GTK_SYM2, whose body starts with one of SDL_GTK_SYM2_OPTIONAL (a void* assigned to a
+  function pointer). The conversion wrote such a use as its expansion's text, which it did not convert as code ("a
+  pointer (void*) does not convert to VulkanBuffer** without a cast"). Now a use of a C library's function-like macro
+  that is a statement, where one starts in a function's body, is written out as C expands it there before the
+  conversion reads the files (writeOutCStatementMacros, after writeOutCFunctionMacros), where the definition C reads
+  there is known: the use's own file #defines the macro before it, under the same #if branches, with no #undef, other
+  #define, #include (a file, a system header's too, may define it again) or popped macro between them. The uses of
+  such macros that start the expansion's statements are written out too, as C rescans it, and the comments among the
+  arguments before or after one are written once, before it. A do/while statement stays a use (the conversion writes
+  its body without the wrapper), and so does a macro that names itself, one with __VA_OPT__ or GNU's
+  `, ## __VA_ARGS__`, a use with an #if among its arguments, and one whose argument names a macro of the library's
+  that C expands before it puts the argument in, where a macro it goes to stringizes or pastes it (`SHOW(LIMIT);` of
+  `#define SHOW(x) puts(STR(x));`, which the text written out would make `puts("LIMIT")`). The conversion's own
+  expansion stringized a system header's macro there as written, where C expands it first (`SHOW(EINVAL)` wrote
+  "EINVAL", where C writes "22"): the next point. Test: cppinput case
+  `c_statement_macros_written_out.c` (the previous converter's output: "a pointer (void*) does not convert to Buffer**
+  without a cast", "a value of type int32 does not convert to the enumeration Result without a cast" and two more;
+  without the check of stringized arguments, `NAME_INTO(name, LIMIT);` is written `strcpy(name, "LIMIT");`);
+  `c_case_label_nested_in_a_loop.c` includes a header after its macros, as SDL_blit.h's are a header's, so that its
+  uses stay the conversion's expansions. The C++ library conversions are unchanged; the C ones change where their
+  files use their own statement macros (zstd, zlib, stb_image, sdl-mixer and curl): the same code, converted as code
+  (a printf argument of the specifier's type no longer cast, `size_t const` written `const size_t`, zlib's
+  `(charf *)Z_NULL` a nullptr), their errors unchanged. SDL3's changes in 6 files, and code generation's errors went
+  from 22 to 9, none new: 8 through the system headers' types and macros (alsa's and pulseaudio's enumerations,
+  glibc's __rlimit_resource, X11's CARD8 as an XSettingsType and its None as a pointer, EGL's EGL_NO_CONTEXT as an
+  SDL_GLContextState*) and a string literal given to Xlib's XrmGetResource through the pointer SDL's X11_SYM declares,
+  which the conversion does not see.
+- A system header's or the build's macro in an argument that C expands before a macro it is passed on to stringizes
+  or pastes it (2026-12-01): SDL3's `SDL_assert_release(viewport != NULL)`, whose SDL_assert_release(condition) is
+  SDL_enabled_assert(condition), which keeps `#condition` as a failed assertion's message. C expands NULL in the
+  argument first (C11 6.10.3.1): "viewport != ((void*)0)" with clang's stddef.h, "viewport != ((void *)0)" with the
+  UCRT's. The conversion wrote "viewport != NULL": it expanded the library's own macros there, no system header's
+  (preExpandedSpelling). Now it expands the system headers' object-like macros that the library's
+  system-macros-PLATFORM.txt has for the file (systemObjectsOf; a header's, those of the files that include it, as
+  systemTypesOf has them) and the build's (the platform's predefined ones, the UCRT's NULL among them, and the
+  library's defines.txt; not one that only `defined` reads, math.h's INFINITY on Windows), and a header's that its
+  includers have otherwise is an error where it is stringized or pasted so. Every argument stringized or pasted after
+  its expansion in the libraries' conversions (the 16 C ones, sdl-mixer's, curl's, SDL3's) was logged once: this NULL
+  is the only system macro among them. A system macro that the file does not list stays as written (system-macros.py
+  lists the names the library's #if and #define lines and calls use, and the type and expression macros its code
+  names), and the C++ conversions have no system headers' macros to expand. The writer of macros that define
+  functions (writeOutCFunctionMacros) leaves a use to the conversion where C expands an argument before a macro it
+  goes to stringizes or pastes it, or leaves the macro's own name in its expansion, as the statement writer does
+  (CMacroUseChecks): `DEFINE_NAMED(limit_text, LIMIT)` of `#define DEFINE_NAMED(NAME, VALUE) static const char
+  *NAME(void) { return STRING_OF(VALUE); }` returned "LIMIT", where C returns "12". Tests: cppinput case
+  `c_system_macros_expanded_before_stringizing` (the previous converter's program returns 2, "pointer != NULL") and
+  `c_macros_defining_functions` (its "LIMIT", and `answer(answer_and_one)` of a macro named as the function its body
+  calls, which C leaves a call: the previous converter wrote `return static int (void) { return answer() + 1; } + 1;`).
+  SDL3's conversion changes in that message alone, its code generation's errors 9 as before; the other libraries'
+  conversions are unchanged.
+- A C library's system headers' typedefs and enumerations (2026-12-01, 6 of SDL3's 9 code generation errors). The
+  converter writes the cast that kpp asks for and C leaves implicit where an integer becomes an enumeration, and it
+  knew the library's own enumerations only: SDL3's threadprio.c gives an int to glibc's getrlimit, whose parameter is
+  an `__rlimit_resource_t`, an enumeration with _GNU_SOURCE; its ALSA and PulseAudio drivers initialize
+  snd_pcm_format_t and pa_stream_flags_t with 0, give 0 to pa_context_connect's pa_context_flags_t and an `|` of
+  enumerators to pa_context_subscribe's pa_subscription_mask_t (C's `|` is an int); and xsettings-client.c gives X11's
+  CARD8, an unsigned char, to SDL's XSettingsType ("a value of type int32 does not convert to the enumeration
+  __rlimit_resource without a cast"). Now:
+  - system-macros.py writes a `declare` line for each typedef and enumeration of the library's system headers that its
+    code names, where its files declare no typedef of the name (SDL_opengl.h has its own of GL/glext.h's PFNGL...PROC
+    types), and for those that the `declare` lines' functions and these declarations name, each after those it names,
+    as kpp's C import declares them (clang's -ast-print, as for the functions): an enumeration with its enumerators, a
+    typedef of a struct or union as `typedef struct X N`, without its members, and not a typedef of a vector or of a
+    name that is a word of kpp's (glibc's `typedef int wchar_t`).
+  - the converter reads them (FileConverter's cSystemTypes and cSystemEnumerators) and types by them a name of a type
+    or an enumerator that the library's files do not declare (cNamedTypeDecl, cSystemEnumeration): an integer given to
+    a system enumeration (an initializer, an assignment, `|=`, a system function's argument) gets the cast, and an
+    enumerator of it does not, as with the library's own; a system typedef of an integer type is an integer (CARD8). A
+    name that is a typedef's and another type's tag is neither (C keeps the two apart, the lookup by name cannot);
+    `typedef enum X X` is the enumeration's. A `declare` line that declares nothing of its own, and a name that two of
+    them declare, are errors.
+  Test: cppinput case `c_system_typedefs_and_enumerations` (on Linux: an int given to getrlimit and to a function
+  pointer of its type, an `__rlimit_resource_t` initialized with 0 and with an enumerator, an `|` of two assigned to
+  it, a u_char given to the library's enumeration): the previous converter refuses its type lines ("4 of its 5 declare
+  lines declare no function of a name of its own"), and without them its output fails kpp's check with that message.
+  SDL3's conversion changes in 11 lines and its code generation's errors went from 9 to 4: the 6 are fixed, and one
+  that was behind one of them shows (code generation names a function's first error), which the next change fixes. The
+  other libraries' conversions are unchanged, curl's and sdl-mixer's with their files written again too.
+- An assignment's value where a C library's drivers each complete a struct of the core (2026-12-01): SDL_pulseaudio.c's
+  `h = device->hidden = (struct SDL_PrivateAudioData *)SDL_calloc(...)` gives its h, a pointer to its driver's struct,
+  the value of an assignment to the core's member, which the converter took for the driver's (an expression's side was
+  its own: a local's, a cast's, a member's), so it wrote no cast ("a pointer (SDL_PrivateAudioData*) does not convert
+  to pulseaudio_SDL_PrivateAudioData* without a cast"). An assignment's side is now its left side's (cDriverSideOf),
+  whose type C gives it. Test: cppinput case `c_struct_each_driver_completes` (its b driver's
+  `made = window->internal = ...`; the previous converter's output: "a pointer (DriverData*) does not convert to
+  b_DriverData* without a cast"). The library conversions are unchanged; SDL3's changes in that line, and its code
+  generation's errors stay 4: one that was behind it shows, pulseaudio's `paspec.format = format;`, an int given to the
+  enumeration that a system struct's member is.
+- A C library's system headers' structs and unions (2026-12-01, 1 of SDL3's 4 code generation errors): SDL3's
+  PulseAudio driver gives an int to `paspec.format`, whose struct pa_sample_spec is PulseAudio's, its format a
+  pa_sample_format_t ("a value of type int32 does not convert to the enumeration pa_sample_format without a cast"): the
+  converter knew the typedefs and enumerations of the system headers, not the members of their structs. Now
+  system-macros.py writes a `declare` line for each struct and union of the library's system headers that its code
+  names, by its tag (`struct timeval`) or a typedef's name (`pa_sample_spec`), with its members, as kpp's C import
+  declares it (`struct X { ... }` beside `typedef struct X Y`, and `typedef struct { ... } Y` for one without a tag),
+  and for the types its members name, but not one that the library defines itself, nor one with a member of a name kpp
+  has as a keyword (X11's XVisualInfo's `int class;`), whose members the converter does not know, as before; the
+  converter keys a struct's or union's definition by "struct TAG" (C has one namespace of their tags) and finds a
+  member of a system header's struct by it (cNamedTypeDecl, cMemberOf): an integer given to a member of a system
+  enumeration type, a member given to the library's enumeration and a void* member given to an object pointer get the
+  casts, as with the library's own. Test: cppinput case `c_system_struct_members` (on Linux, with _GNU_SOURCE: an int
+  given to fcntl.h's f_owner_ex's `enum __pid_type type`, a void* of sys/uio.h's iovec and of sys/epoll.h's
+  epoll_event's union epoll_data_t, stdlib.h's div_t's rem given to the library's enumeration): the previous converter
+  refuses its struct lines, and without them its output fails kpp's check ("a value of type int32 does not convert to
+  the enumeration __pid_type without a cast"). SDL3's conversion changes in that line and in ALSA's table of
+  `enum snd_pcm_chmap_position` initialized with 0, now `(snd_pcm_chmap_position)0`, and its code generation's errors
+  went from 4 to 3, none new. The other libraries' conversions are unchanged, curl's and sdl-mixer's with their files
+  written again too (curl's has 40 struct and union definitions).
+- A C library's system headers' macros of an integer 0 (2026-12-01, 1 of SDL3's 3 code generation errors): SDL3's X11
+  toolkit tests `data->ctx == None` of a GC, a pointer, and X11's X.h has `#define None 0L`, which C takes for a null
+  pointer constant there (C11 6.3.2.3) and kpp's C import has as an integer constant, which is no pointer ("an integer 0
+  is no pointer: write nullptr (design.md 4)"); the nullptr pass (fix-null.py) writes nullptr for a literal 0 only. Now
+  the converter writes nullptr for a system header's object-like macro whose body is an integer 0 (zeros and a suffix,
+  in parentheses or not) where the code gives it to a pointer or compares it with one (an initializer, an assignment, a
+  return value, an argument of the library's functions and of the system's, either side of `==` and `!=`:
+  cZeroMacroToNullPointer), and leaves it where that is an integer (X11's XIDs: `Window window = None;`);
+  system-macros.py lists such a macro where the code names it (zero_macro), as it does the type and expression macros.
+  Test: cppinput case `c_system_zero_macro_as_null_pointer` (on Linux: None given to a pointer, compared with one either
+  way round, returned as one, given to a function's pointer parameter, and given to a Window): the previous converter's
+  output fails kpp's check ("an integer 0 is no pointer: write nullptr"). SDL3's conversion changes in that line, and
+  its code generation's errors went from 3 to 2, none new. The other libraries' conversions are unchanged, curl's,
+  sdl-mixer's and SDL3's with their files written again too (SDL3's lists 43 more macros, `#define Success 0` and
+  `#define CurrentTime 0L` among them, curl's 9).
+- A C macro constant whose expansion is a cast to a typedef's name (2026-12-01, 1 of SDL3's 2 code generation
+  errors): SDL3's kmsdrm driver gives SDL_egl.h's EGL_NO_CONTEXT, `#define EGL_NO_CONTEXT EGL_CAST(EGLContext,0)` as
+  Khronos's headers have it, to an SDL_GLContext, a pointer to a struct. C types the use by its expansion,
+  `((EGLContext) (0))`, a void*, which it converts to any object pointer; kpp asks for the cast ("a pointer (void*) does
+  not convert to SDL_GLContextState* without a cast"). The converter writes the macro out at its uses, as every macro
+  constant of a C library, but typed nothing by it: the parse reads its name as a name it does not know. Now the C walk
+  types such a name by its text (cMacroTextAt, with the function-like macros it calls expanded too, as C does:
+  preExpandedSpelling) where that is a cast to a typedef's name of the whole of one operand (`((T) (x))`, `(T)x`:
+  cMacroCastType), the library's typedef of the name (cLibraryTypedefs, beside cLibraryCallees) or, where it has none,
+  a system header's (cSystemTypes); the void* then gets the cast any other does (cConvertPointer). Test: cppinput case
+  `c_macro_cast_to_pointer` (EGL's cast macro given to a pointer to a struct in an initializer, an argument, an
+  assignment and a return value, and to its own type, which takes no cast; on Linux, a cast to glibc's timer_t, a void*,
+  too): the previous converter's output fails kpp's check with that message. SDL3's conversion changes in that line,
+  `(SDL_GLContext)((EGLContext) (0))`, and its code generation's errors went from 2 to 1, none new. The other libraries'
+  conversions are unchanged.
+- Declarations that a C macro's expansions make at file scope (2026-12-01, SDL3's last code generation error):
+  SDL_x11dyn.h declares a pointer to each X11 function SDL calls with its SDL_X11_SYM,
+  `#define SDL_X11_SYM(rc, fn, params) typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`,
+  whose uses SDL_x11sym.h lists (in place there: in-place-includes.txt). SDL_x11modes.c gives the literal "Xft.dpi" to
+  X11_XrmGetResource's `char* str_name` (SDL_x11sym.h's prototype; Xlib's has a const char*), which C converts and kpp
+  asks a cast for ("a pointer (const char*) does not convert to char* without a cast"). The parse reads each use as a
+  macro's, whose expansion the conversion writes out, so its declarations were in none of the files the C walk reads,
+  and the call had nothing to convert its arguments by. Now the conversion reads them: in each C text as the
+  configuration preprocesses it (its #if branches chosen), the expansion of each use of a function-like macro alone on
+  its lines at file scope, of the definition that the text's own #define gives there (none where an #undef, another
+  #define, an #include or a pragma that pops a macro comes between them), whose first word is typedef or extern
+  (cFileScopeMacroDeclarations: the system headers' macros of type words written out, the library's empty macros
+  nothing, and not one that names another macro of the library's, which C would expand again), each parsed as C on its
+  own; a name that two different expansions declare is none of them. The C walk looks a name up there where no file
+  declares it (cMacroDeclared): a call's arguments are converted by the parameters of the variable's pointer type or of
+  the function, a typedef's name is its type and a variable's name has its type. Test: cppinput case
+  `c_macro_declarations_at_file_scope` (a list header in place in a header that declares a typedef and a variable for
+  each function through such a macro, and in the source that defines the variables; main.c gives literals to their
+  char* parameters): the previous converter's output fails kpp's check with that message. SDL3's conversion reads 691
+  such declarations, all of which parse, and changes in that call only,
+  `X11_XrmGetResource(db, (char*)"Xft.dpi", (char*)"String", &type, &value)`; its code generation's errors went from 1
+  to 0 (after the unused and nullptr passes, which convert.cmd runs too). The other libraries' conversions are
+  unchanged.
+- A C header's code given its includers' object macros where C reads them (2026-12-01, a silent miscompile found
+  building SDL3): a C header is converted once, and its code gets the object macros that the files including it define
+  (a library header written for its includer to configure, as SDL_rect_impl.h is). The converter gave it those of the
+  first file that includes it, in input order, and of that file the last #define of each name, not the one in force at
+  the #include, with no error: SDL_rect.c defines RECTTYPE, SCALARTYPE and the functions' names and includes
+  SDL_rect_impl.h twice, for SDL_Rect's functions and then SDL_FRect's, and the conversion had SDL_FRect's alone (the
+  link missed SDL_GetRectIntersection, SDL_GetRectUnion and SDL_GetRectEnclosingPoints); a header that a.c includes
+  with FACTOR 2 and b.c with 3 was multiplied by 2 in b.c's code too. Now each name that the header's code uses and its
+  includers give it (an identifier of its code lines, or of the bodies of its own macros that the code uses, which the
+  library or its configuration defines somewhere, and which neither the header defines or undefines before its use nor
+  a header that it reaches gives) is read at each #include of it that C reads, up the include chain to the source
+  files: the value in force at that line, the file's #defines and #undefs and the headers it reads before it applied in
+  order. A header that an include guard or `#pragma once` holds counts at the #include that first reaches it in its
+  translation unit only, the innermost guarded file of the chain deciding; a guard group inside a header (`#ifndef G`
+  and `#define G` around a part of it, as zstd.h has) holds only the uses and #include lines inside it; an #include in
+  a comment is none. One value for every #include is given to the header's conversion (none undefines the name); two
+  different values are an error that names the two #include lines, and the remedy is in-place-includes.txt, the header
+  written in place at each #include as a template header is: SDL3's configuration has SDL_rect_impl.h in place in
+  SDL_rect.c. Tests: cppinput case `c_header_given_otherwise_by_its_includers` (its expected errors: scale.h given
+  FACTOR 2 and 3 by two sources, shape_impl.h included twice by one source with SHAPE_TYPE and AREA redefined between,
+  and level_user.h given LEVEL 1 through a guarded header and 2 directly), which the previous converter converts
+  without an error, and `c_header_given_its_includers_macros_where_read` (a guarded header included again after its
+  macro is redefined, which C skips; a header given a macro by its includer's includer; a guard group that a later
+  #include skips), where the previous converter wrote step.h's `x + STEP` as `x + 2`, not `x + 1`, and left user.h's
+  UNIT a name private to units.kpp. SDL3's conversion gave 13 such errors, all SDL_rect_impl.h's, and with it in place
+  none: its only changes are SDL_rect.kpp, which has both sets of functions now, and SDL_rect_impl.kpp, which is no
+  more, and its code generation's errors stay 0. The other libraries' conversions are byte for byte unchanged.
+
+- setjmp's second return (2026-12-02, a silent miscompile found converting libpng): libpng's errors longjmp to the
+  setjmp of png_create_png_struct, png_free_jmpbuf and png_safe_execute (the simplified API's), or to a program's own
+  `setjmp(png_jmpbuf(png_ptr))`. clang marks each declaration and call of setjmp, _setjmp, sigsetjmp, __sigsetjmp,
+  _setjmpex, savectx, getcontext and vfork returns_twice, which tells LLVM that the call may return a second time,
+  after a longjmp, where what was live across it is read again; kpp marked none, and in a release build LLVM kept
+  values that were set before setjmp and read after its second return in stack slots that it gave values of the path
+  to longjmp too, as though setjmp returned once. A C function of those names is marked so now, its declaration and
+  each call (codegen::Emitter::returnsTwice). Test: spec `interop/c_setjmp_returns_twice` (twelve values set before
+  setjmp and read after its second return, twelve more live across a call on the path to longjmp), whose release
+  build by the previous compiler prints "kept 11438" where C prints 2028; its debug build is right. The game's kpp
+  calls no setjmp yet (Lua's errors are C++ exceptions, and UnitTest++ imports setjmp.h and calls none of it):
+  libpng's swap brings the first.
+- float.h's negative limits (2026-12-02, libpng's png_pow10): `if (power < DBL_MIN_10_EXP)` names float.h's
+  DBL_MIN_10_EXP, which is clang's predefined `__DBL_MIN_10_EXP__`, `(-307)`. The C import keeps a predefined macro
+  of two underscores only where it is a number, and took none in parentheses with its sign for one, so DBL_MIN_10_EXP
+  named a macro the program did not have, and code generation stopped at png_pow10 ("codegen does not support an
+  unresolved name (__DBL_MIN_10_EXP__) yet"). A negative number in parentheses is a number now, as integerTypes reads
+  it (macroConstants; the imports' cache is at version 20). Test: spec `interop/c_float_negative_limits`
+  (DBL_MIN_10_EXP, DBL_MIN_EXP, FLT_MIN_10_EXP and FLT_MIN_EXP printed), where the previous compiler stops with that
+  error.
+- stddef.h's offsetof and clang's attribute tests in a C library's #if (2026-12-02, libpng's first conversion
+  errors): pngconf.h asks clang for the warn_unused_result, noreturn, malloc and deprecated attributes
+  (`__has_attribute(__noreturn__)`) and for the unavailable attribute's message (`__has_extension(...)`) before it
+  defines PNG_USE_RESULT, PNG_NORETURN, PNG_ALLOCATED, PNG_DEPRECATED and PNG_PRIVATE, and pngpriv.h aligns its
+  buffers by offsetof where `#ifdef offsetof` holds, after pngconf.h's `#include <stddef.h>`. The C mode had an
+  answer for neither ("an #if tests __has_attribute(__noreturn__), which nothing the conversion reads defines and the
+  library's undefined.txt does not list"). clangFeatures answers the five tests 1, as clang 19's -E of them does for
+  x86_64-linux-gnu, aarch64-linux-gnu, x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, and the C
+  mode's defines have offsetof on every platform (a body that no #if reads). Test: cppinput case
+  `c_offsetof_and_libpng_attribute_tests.c`, which the previous converter does not convert (those errors).
+- An #if line whose macros are no expressions of their own (2026-12-02, libpng): png.c checks its list of known
+  chunks, the X macro PNG_KNOWN_CHUNKS, with a PNG_CHUNK of operators: `#if 0 PNG_KNOWN_CHUNKS < 0` where it is
+  `!= (index) || ((index)+1)` (the indexes count up from 0), and `#if PNG_KNOWN_CHUNKS 0` where it is
+  `!PNG_CHUNK_NAME_VALID(png_ ## cHNK) ||` (each chunk's name macro is valid). The converter's evaluator reads a
+  macro's body as an expression of its own and could not read them ("the converter cannot evaluate `#if 0
+  PNG_KNOWN_CHUNKS < 0` as the compilers do ..."). A line it does not read so is read again with its macros written
+  out first, as C's preprocessor writes them before it evaluates the line (C11 6.10.1p4; IfEval::writeOutMacros): a
+  function-like macro's parameters replaced by its arguments, each written out first unless `#` or `##` takes it as
+  written, `##` joining the words beside it, the result read again with what follows and without the macros it was
+  made by (6.10.3.4), a name so left being 0; `defined`'s operand, clang's feature tests and __has_include are left as
+  written. Test: cppinput case `c_if_line_macros_written_out_first.c` (the X macro's list of operators, an operator
+  after a number, a macro that names itself, a macro's use in another's arguments, a name that `##` makes), which the
+  previous converter does not convert ("cannot evaluate" at each).
+- Enumerators and cases that an object-like macro writes (2026-12-02, libpng): pngstruct.h's
+  `typedef enum { PNG_KNOWN_CHUNKS PNG_INDEX_unknown } png_index;`, whose PNG_CHUNK writes `PNG_INDEX_IHDR = (0),` and
+  so on, and pngrutil.c's png_chunk_index_from_name, a switch in which PNG_KNOWN_CHUNKS writes
+  `case png_IHDR: return PNG_INDEX_IHDR;` and so on before its default. The parse read a function-like macro's use as
+  enumerators or as a statement, but an object-like one's as an expression, which these are not ("expected ';' after
+  declaration", "expected ';' after expression"). In C and C++, a name in capitals before another enumerator is now a
+  macro's enumerators (MacroDecl), and one before a case's label, a default or its block's end a macro's statements
+  (MacroStmt), which the conversion writes out. Test: cppinput case `c_object_like_macro_enumerators_and_cases.c`,
+  which the previous converter does not convert (those errors).
+- A void* member that a function-like macro reads (2026-12-02, libpng): pngerror.c's png_safe_error returns to the
+  simplified API's setjmp with `longjmp(png_control_jmp_buf(image->opaque), 1)`, where png_control_jmp_buf is, in
+  libpng's C build, `#define png_control_jmp_buf(pc) ((pc)->error_buf)`, a void* member, which C converts to
+  longjmp's jmp_buf. The conversion writes the macro out at its uses, and its C walk read the use as a call of a
+  function it did not know, which it typed nothing, so the argument got no cast ("a pointer (void*) does not convert
+  to __jmp_buf_tag* without a cast"). A call of a local function-like macro whose body is a member of one of its
+  arguments, through `->` and `.`, the argument in parentheses or not, has the member's type now (cMacroMemberType),
+  and its void* gets the cast any other does. Test: cppinput case `c_void_pointer_member_through_a_macro.c`, whose
+  conversion by the previous converter has no casts, which kpp refuses with that error.
+- A cast of a unary expression whose operator is a binary one's too (2026-12-02, libpng): the simplified API tests the
+  byte order with `*(png_const_bytep) & le` (pngread.c, pngwrite.c), which a parse that does not know png_const_bytep
+  for a type reads as `&` of `(png_const_bytep)` and le, and kpp too ("codegen does not support the type
+  png_const_bytep used as a value yet"). Where the parenthesized name is a type, the C walk gives the unary expression
+  parentheses of its own, `*(png_const_bytep) (& le)`, to the end of C's cast-expression (C11 6.5.3 and 6.5.4: unary
+  operators and casts, then a postfix expression with its `.`, `->`, `[]`, `()`, `++` and `--`), each cast of a chain
+  its own (`(byte_t) * (bytes_t) & le`); a parenthesized value before the operator stays a binary expression (`(x) -
+  1`) (cCastOfUnary, cCastExpressionEnd). Test: cppinput case `c_casts_of_unary_expressions.c`, whose conversion by the
+  previous converter kpp refuses with that error.
+- Declarations through C macros, and casts that a C macro writes as its argument (2026-12-02, libpng's other
+  conversion errors): pngconf.h and pngpriv.h declare libpng's functions through macros. PNG_FUNCTION(type, name,
+  args, attributes) writes `attributes type name args`, PNG_INTERNAL_FUNCTION writes `extern` before it, PNG_EXPORTA
+  `extern type (PNGAPI name) args` and PNG_CALLBACK `type (PNGCBAPI name) args`, a pointer to a function's type, and
+  their attribute macros have a definition for each compiler (PNG_NORETURN, PNG_ALLOCATED; PNG_DEPRECATED is
+  `__attribute__((__deprecated__))` in pngconf.h and nothing in pngpriv.h, which the library's own files include
+  first). The parse read each use as a macro's call, which declares nothing ("the declaration declares nothing",
+  "expected ';' after declaration"). A function-like macro whose expansion is storage words and then its arguments in
+  their order, any of them in parentheses, its other arguments left out or put first as attributes that lay nothing
+  out (CMacros::declaration and attributeOnly, found in each macro's expansion with the other macros written out as
+  the preprocessor writes them: cDeclarationMacros), is read as that expansion where a use gives those arguments
+  attributes or nothing (blankForParse's declarationSeen), and written so once the edits inside the arguments it
+  keeps are known (Preprocessed::declarationUses, as a local macro's use is): 154 uses in libpng. A calling
+  convention's macro before a name in parentheses, PNG_CALLBACK's and pngrutil.c's own definition `png_uint_32 (PNGAPI
+  png_get_uint_32)(png_const_bytep buf)`, which the parse read as a variable's initialization, goes with the
+  parentheses in C (parseDeclaratorParts for --c-sources, convertTokens, and cUnwrapDeclaratorNamesIn in an
+  expansion outside function bodies): 8 in libpng. And libpng's C definitions of its casts, `#define png_voidcast(type,
+  value) (value)` and `#define png_aligncast(type, value) ((void*)(value))`, are read as the argument in parentheses,
+  after the body's (void*) where it has one (CMacros::keepParenthesizedArgument), so that the conversion types the
+  value and writes the cast C's assignment makes of a void*. Such a use has no marks, as an identity macro's has none:
+  a platform whose definition differs fails the merge ("the platforms differ outside an #if group"), not the code.
+  Test: cppinput case `c_libpng_declaration_macros.c`, which the previous converter does not convert ("the declaration
+  declares nothing"). The other libraries' conversions are unchanged, curl's, sdl-mixer's and SDL3's too, apart from
+  the marks of such macros' uses in the platforms' conversions (vorbis's MULT_NORM in mdct.c, one file of opus's, of
+  curl's and of sdl-mixer's, 8 of SDL3's), which the merges write as before.
+- clang's answer to the fallthrough attribute by its plain name (2026-12-02, libbacktrace's first conversion error):
+  internal.h defines ATTRIBUTE_FALLTHROUGH, which the decompressors of elf.c write where a case runs on into the next,
+  as `__attribute__ ((fallthrough))` where `__has_attribute (fallthrough)`. The C mode had clang's answer for the
+  attribute's name with its underscores (`__fallthrough__`) alone, and the #if was an error ("an #if tests
+  __has_attribute(fallthrough), which nothing the conversion reads defines and the library's undefined.txt does not
+  list"). It is 1, clang 19's answer on each of the four targets, as the other spelling is, and the cases end with
+  kpp's `fallthrough;`. Test: cppinput case `c_libbacktrace_fallthrough_attribute_test.c`, which the previous converter
+  does not convert (that error). The other libraries' conversions are unchanged, curl's, sdl-mixer's, SDL3's and
+  png's too.
+- C macros that cast an integer to void* (2026-12-02, libbacktrace): glibc's sys/mman.h has `#define MAP_FAILED
+  ((void *) -1)`, which mmap returns on an error and with which mmap.c and mmapio.c compare its result, and dlfcn.h
+  has RTLD_DEFAULT and RTLD_NEXT the same way. kpp's C import makes a constant of a macro whose body is numbers, casts
+  to the C types it knows and their operators (macroConstants), and `void` was none of those, so the converted files
+  did not compile ("'MAP_FAILED' is not declared"); only an import whose scan of its declarations took `void` for a
+  function's name (valueNames, of libpng's `extern void ( png_set_sig_bytes) (...)`: the game's) had such constants.
+  `(void *)` is a cast's type there now, and such a macro a void* constant of the value C's cast makes (all ones for
+  -1); stddef.h's NULL, `((void *)0)`, stays out (kpp writes nullptr, and a program that names NULL is an error: the
+  game's import loses NULL and SDL_thread.h's SDL_BeginThreadFunction and SDL_EndThreadFunction, NULL on Linux, which
+  nothing names), and the import's cache is written again (its key's version 21). Test: spec
+  `interop/c_macro_casts_to_void_pointers`, which the previous compiler does not compile ("'SPEC_FAILED' is not
+  declared").
+- A C typedef whose GCC mode is its type's own size (2026-12-02, libbacktrace): clang's unwind.h has `typedef
+  uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));`, and _Unwind_Sword of intptr_t the same way;
+  _Unwind_GetIPInfo returns an _Unwind_Word. The parse leaves out a C typedef with a mode attribute, as a mode makes a
+  type of another size, which kpp's types cannot say (c_typedef_with_aligned_or_mode_attribute_is_not_imported), so
+  backtrace.c's and simple.c's unwind callbacks, which assign _Unwind_GetIPInfo's value to a uintptr_t, did not
+  compile ("codegen does not support an operator with a class on the right that no function defines yet"). A mode of
+  8 bytes on every target kpp builds for (word, unwind_word, pointer and DI, with or without their underscores: x86-64's
+  and arm64's) on a type of 8 bytes on every target (long long, intptr_t, uintptr_t, int64_t and uint64_t; not long, 4
+  bytes on Windows) is the type's own size, and such a typedef is kept, its type's (pendingGnuModeEightBytes,
+  eightBytesOnEveryTarget); glibc's register_t, an int of the word's mode, stays out. Test: spec
+  `interop/c_typedef_with_mode_of_its_own_size_is_imported`, which the previous compiler does not compile
+  ("'spec_unwind_sword' is not declared").
+- A C conditional of a null pointer constant and a pointer (2026-12-02, libbacktrace): dwarf.c's dwarf_lookup_pc
+  assigns `ddata->addrs_count == 0 || pc + 1 == 0 ? NULL : bsearch (...)` to its `struct unit_addrs *entry`. The
+  conditional has the pointer's type, void* (C11 6.5.15), which C assigns to an object pointer without a cast, but
+  the C walk typed a conditional as its second operand, NULL, which the game's Linux build defines as 0L, so the
+  conversion wrote no cast, which kpp refuses. A conditional whose second operand is a null pointer constant (an
+  integer 0, NULL, or a macro whose body is an integer 0 or C's cast of 0 to void*, in parentheses or not:
+  cNullPointerConstant) has its third operand's type where that is a pointer (cTypeOf), and the assignment or the
+  initialization gets the cast any other void* gets. Test: cppinput case `c_null_or_pointer_conditional_assigned.c`,
+  whose conversion by the previous converter kpp refuses ("a pointer (void*) does not convert to range* without a
+  cast"). The other libraries' conversions are unchanged by it.
+- GCC's noinline attribute (2026-12-02, a silent wrong answer found by libbacktrace's harness): backtrace_full,
+  backtrace_simple and backtrace_print are `__attribute__((noinline))`, as each skips its own frame (skip + 1) before
+  the frames its caller asks to skip, and so is the harness's function that calls them. The parse skipped the
+  attribute, so kpp's release build inlined that function into its caller, and each trace with a skip of 1 to 3 had a
+  frame fewer than the C build's; and backtrace_full inlined into its caller (the game's walkStackAndPrintToStream)
+  would skip that caller's frame in place of its own. It is kpp's [[noinline]] now (ATTR_NoInline). Of the other
+  conversions only SDL3's SDL_stretch.c writes it (get_scaler_datas, on Linux). Test: spec
+  `interop/c_gnu_noinline_is_a_frame_of_its_own` (Linux, release: _Unwind_Backtrace counts the frames), which prints 0
+  with the previous compiler, where C's is 2.
 A converted C library keeps its headers as C. The converted files import them and define what they
 declare, and the C libraries that use it import them too. `programs/factorio/c-libraries.cmd` lists
 the converted C libraries. Each has a directory `c-libraries/NAME` holding the conversion's
 overrides (`expand-macros.txt`, the headers whose macros the converted code expands) and
-`includes.txt` (its header directories). convert.cmd converts each one on its own into the checkout
+`includes.txt` (its header directories, below its directory, in the order its C build looks in them, before
+the directories of its files). convert.cmd converts each one on its own into the checkout
 and into `kpp\`. resources.cmd leaves out only its .c files, and the builds compile it with the game
 instead of linking its .lib.
 
@@ -2026,11 +3419,31 @@ converted ogg. The unit tests pass 9,501/9,501 with their CRCs checked against C
 **What zlib, glad, minizip and trio needed** (2026-11-01). Each library's directory
 `c-libraries/NAME` can also hold:
 - `c-headers.txt`: its interface headers (zlib.h, zconf.h). They are parsed with the library but
-  never written, and every include of one imports it.
-- `defines.txt`: the library's own defines from build.kpp.
+  never written, and every include of one imports it. A line that gives a path names the header of that path's end,
+  where another file of the library has its name: SDL3's `include\SDL3\SDL_dialog.h`, beside the dialog drivers'
+  src/dialog/SDL_dialog.h, which is converted; a name alone that two files have is an error. An include of one by a
+  path from its file that none of the library's include directories gives is imported by its path from the
+  libraries' directory, as the game's import names it: SDL3's `"../../video/khronos/vulkan/vulkan.h"`,
+  `SDL3/src/video/khronos/vulkan/vulkan.h` (2026-12-01, cppinput c_interface_header_named_by_its_path,
+  c_interface_header_included_by_a_relative_path).
+- `defines.txt`: the library's own defines from build.kpp, `NAME` or `NAME=VALUE` a line; one of some
+  platforms only after their names and a colon, as build.kpp's `define(NAME, Platform::Linux)` gives it
+  (`linux freebsd: HAVE_CONFIG_H`, curl's, which includes Linux's curl_config.h; the platforms are windows,
+  linux and freebsd; 2026-11-30, cppinput c_define_of_some_platforms).
 - `inputs.txt`: other libraries' interfaces it uses, parsed with it. minizip parses zlib.h.
 - `links.txt`: the C libraries both of the harness's builds link. minizip's harness uses the C
   zlib, so the two builds differ only in minizip.
+- `system-macros-PLATFORM.txt`: its system headers' macros as its C build finds them on that platform
+  (`system-macros-linux-arm64.txt` for Linux arm64), written by `programs/factorio/system-macros.py` from a release
+  build's flags.txt (2026-11-30, "A library's system headers" above), and their function-like macros its code calls, as
+  kpp's C import reads the headers ("A system header's function-like macros" above), their macros of type words and
+  qualifiers, and of an integer 0, that its code names ("A system header's macros of type words and qualifiers", "A C
+  library's system headers' macros of an integer 0" above), and the declarations of its system functions and types
+  (typedefs, enumerations, structs, unions) that its code names, as kpp's C import has them ("The declarations of the
+  system functions a C library calls", "A C library's system headers' typedefs and enumerations", "A C library's system
+  headers' structs and unions" above). An include of one of its headers is imported, as C includes it: the converter
+  imported the system headers it knew by name only, and removed the other includes (2026-12-01: SDL3's X11, D-Bus, ALSA
+  and evdev headers, curl's sys/ioctl.h, stdbool.h and libgen.h; cppinput c_system_header_macros' endian.h).
 
 The converter's C mode grew with them:
 - **The C build's configuration.** C sources are preprocessed as factorio-in-kpp builds the C
@@ -2044,8 +3457,9 @@ The converter's C mode grew with them:
   the first 0x1A byte.
 
   The configuration does not read system headers, so the C runtime's limits and open flags the
-  libraries test are listed with the predefines. Reading them from the headers is the better fix,
-  together with item 9 below.
+  libraries test are listed with the predefines. A library's `system-macros-PLATFORM.txt` gives them from
+  the headers (2026-11-30, "A library's system headers" above); the list can go once every converted library
+  has its files.
 - **Macros the parse sees through:** those that are nothing (`FAR`, `ZEXPORT`), one keyword
   (`local`, `ZEXTERN`), their argument (`OF`, `TRIO_PROTO_SCANF`), nothing with their arguments
   (`Assert`, `Tracev`), their other arguments in parentheses (trio's K&R `TRIO_ARGS2`) or a pointer
@@ -2153,7 +3567,10 @@ compiles that as C++ and imports fontstash.h as C. So the conversion takes the t
 (`sources.txt`) with the implementation's defines (`defines.txt`), and the C mode grew:
 - a header given alone is the library's interface, as c-headers.txt's are: the functions it
   declares get C linkage, also those taking a struct by value (`fonsAddFontSdfMem`'s
-  FONSsdfSettings, 12 bytes, which MS x64 passes as a pointer to a copy, as kpp does);
+  FONSsdfSettings, 12 bytes, which MS x64 passes as a pointer to a copy, as kpp does). A header that a .c file of
+  the library includes is that file's text, not one given alone, where the library's list of files names it too
+  (SDL3's sources.txt, 2026-12-01: its headers' statics were private to them, and a struct a .c file defines that
+  they name private to that file; cppinput c_listed_header_included_by_a_c_file);
 - a C++ overload of an interface function keeps kpp's linkage (fontstash.h's three-parameter
   `fonsAddFontSdf`, outside its `extern "C"`).
 
@@ -2264,7 +3681,8 @@ WINAPI_FAMILY_PARTITION, which C answers the same. And so that the next library 
 C does not: a C library's `#if` name that nothing the conversion reads defines is an error now
 (kpp exits 1), unless its `c-libraries\NAME\undefined.txt` lists it: the names that check found
 undefined in the C build, and the few it defines whose every `#if` was read and is answered the same
-(the header-only libraries' `__cplusplus`, their `extern "C"` wrappers). B's 4a797289 took
+(the header-only libraries' `__cplusplus`, their `extern "C"` wrappers). A name only the library's
+fallbacks define counts as one nothing defines (2026-11-29, the C mode's rules above). B's 4a797289 took
 `interop/c_math_classification_macros` (fpclassify, FP_NORMAL and FP_SUBNORMAL through the import).
 
 **trio is converted.** Its harness is byte-identical (2,278 lines, the negative zero too). In the game
@@ -2275,6 +3693,1460 @@ The rename reaches into macro expansions too (math.c's EXTRACT_WORDS names the t
 uses had bound to Lua's type, of the same layout). With ogg, zlib, glad, zstd, minizip, fontstash and
 trio converted, the unit tests pass 9,501/9,501 with their CRCs checked against C++ Debug's, and the
 45 menu maps match, in debug and in release.
+
+**vorbis converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is a scoped
+library whose C functions keep C's names: the game's one caller is sdl-mixer's decoder_vorbis.c, which is
+C. It needed the converter's rules in "What vorbis needed" above, and two new files in `c-libraries\NAME`:
+- `exclude.txt`: the library's files its conversion leaves out, as the game's build does. vorbis's is
+  barkmel.c, a program with its own main (c-libraries.cmd's CLIBEX_NAME, harness.cmd).
+- `c-sources.txt`: C files both of the harness's builds compile, below FACTORIO\libraries. vorbis's are
+  ogg's, which vorbis calls and the game no longer builds as C. harness.cmd compiles them with the
+  driver, and links their objects into the kpp build.
+
+Its includes.txt also names ogg's header directories, which the converted files import. Its harness
+(`harness/vorbis.c`) runs the encoder at several qualities and bitrates. It then reads every .ogg file
+of data\ through vorbisfile, as SDL_mixer reads it, with seeks and with damaged and cut streams. On
+Linux (clang 19, the game's sources of 895f5a5b, 4,543 .ogg files), both builds print the same 5,832
+lines, in debug and in release. So does a third build, its driver left C and linked with the converted
+vorbis as sdl-mixer's C is: the game's own boundary, which the converted driver does not cross.
+
+The swap is on wube/kpp-factorio's branch claude/project-thread-6qpo9g: the converted files in
+libraries/vorbis, and build.kpp using them instead of the C library. On Linux the game links with it
+(`kpp-ci.sh --configurations debug --targets factorio-test --sysroot /`, this machine's headers) and its
+tests pass but for two that open IPv6 sockets, which that machine has none of (9,586 tests,
+TCPSocket.TCPSocketLogic and UDPSocket.UDPSocketLogic: "Address family not supported by protocol").
+Still to run on Windows:
+- harness.cmd vorbis (its exclude.txt and c-sources.txt steps have not run there yet);
+- then the unit tests and the 45 menu maps in debug and release with the swap, and vorbis in
+  c-libraries.cmd's list.
+
+**opus converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is opus 1.4, a
+scoped library whose C functions keep C's names (interface.txt: opus.h, opus_defines.h, opus_types.h,
+opus_multistream.h and opus_projection.h): the game's one caller is opusfile, which is C. It needed the
+converter's rules in "What opus needed" above, and its own decisions in `c-libraries\opus`:
+- defines.txt: USE_ALLOCA and OPUS_BUILD, as the game's build has them;
+- exclude.txt: src\opus_compare.c, opus's comparison tool, a program with its own main;
+- includer-headers.txt: `Inlines.h SigProc_FIX.h`;
+- undefined.txt (103 names) and source-edits.txt (two), as "What opus needed" says.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report. The game's
+data has no .opus file, so its harness (`harness/opus.c`) makes its own sound, with integers alone. It runs
+the encoder and both decoders over about 200 configurations: each rate, mono and stereo, the three
+applications, every frame duration, SILK, hybrid and CELT, FEC with lost packets, DTX and settings changed
+along the way. It also runs the mode and bandwidth switches, the repacketizer, multistream (the surround
+families), projection (ambisonics), damaged and random packets, and the calls the API refuses. On Linux
+(clang 19, the game's sources of 895f5a5b), the C build (-O2) and the converted one, in debug and in
+release, print the same 264 lines. So does a third build, its driver left C and linked with the converted
+opus as opusfile's C is, which calls opus's variadic ctls through C's call: the game's own boundary.
+
+The C build runs 93.8% of opus's lines (llvm-cov, 17,799 of 18,974), and every function but six that
+opus's float build never calls:
+- silk_regularize_correlations_FLP, silk_residual_energy_covar_FLP and silk_LPC_inverse_pred_gain_FLP,
+  which nothing calls;
+- silk_biquad_alt_stride2_c, which only the fixed-point build calls;
+- opus_ifft_c, which only opus's own tests call;
+- opus_alloc_scratch, which USE_ALLOCA leaves unused.
+
+Nine bugs planted in the converted opus, one at a time, each make its output differ from C's: a constant of
+celt's band energies, silk's quantization offset, the tonality analysis, the multistream decoder's 16-bit
+output, the repacketizer's padding (three: the count of 255s, the last byte and opus_packet_pad's move), the
+pitch analysis and celt's concealment of a lost packet.
+
+Built for Windows on Linux (`--target windows-gnu`, llvm-mingw), the converted opus and its harness compile
+and link in debug and in release, with the intrin0.h import above and the unused pass's two marks on
+Windows' OPUS_GNUC_PREREQ (`[[maybe_unused]]`, which convert.cmd's unused pass writes on Windows too).
+vorbis's conversion passes the same check. Neither harness ran for Windows: Wine does not start on the
+Linux machine of the check.
+
+The swap is on wube/kpp-factorio's branch claude/project-thread-6qpo9g, as vorbis's: the converted files in
+libraries/opus, and build.kpp using them instead of the C library (opusfile keeps opus's C headers). On
+Linux the game links with it and its tests pass but for the two IPv6 ones (9,586 tests). Still to run on
+Windows:
+- harness.cmd opus;
+- then the unit tests and the 45 menu maps in debug and release with the swap, and opus in
+  c-libraries.cmd's list.
+
+**opusfile converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is opusfile
+0.12 (its files' copyright years end at 2020; none names a version), a scoped library whose C functions keep
+C's names (interface.txt: opusfile.h): the game's one caller is sdl-mixer's decoder_opus.c, which is C. It
+uses opus, its sibling (uses.txt), whose names it writes qualified (`opus::opus_multistream_decode_float`),
+and ogg's C. The game's opusfile has no OP_ENABLE_HTTP: http.c is its file: URLs alone, and wincerts.c is
+empty. It needed the converter's rule in "What opusfile needed" above, and its own `c-libraries\opusfile`:
+- inputs.txt and c-headers.txt: ogg's and opus's headers, parsed and not written (opusfile tests
+  `#if defined(OPUS_SET_GAIN)`);
+- undefined.txt: its 35 #if names;
+- links.txt: the C opus, which the harness's C build links and its kpp build replaces with the converted
+  one; c-sources.txt: ogg's, as vorbis's. harness.cmd's conversion of a used library now leaves out the
+  files its exclude.txt names too (opus's opus_compare.c, which has a main).
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report. The nullptr
+pass finds no literal 0, and the unused pass marks the two parameters of Windows' OP_GNUC_PREREQ, as
+opus's. The game's data has no Ogg Opus file, so its harness (`harness/opusfile.c`) makes 48 with ogg and
+opus: mono to 7.1, chained, beside another logical stream, with granules that wrap, jump or start late,
+empty links, cut, damaged and reordered pages and broken headers. It reads each as SDL_mixer does
+(op_open_callbacks, op_test_callbacks) and from memory, with each read function, seeks by sample and by
+byte, each gain with dither and without, and a decode callback. It also runs the tags and picture
+parsers, opus_head_parse and op_test, and reads the chained file from disk through opusfile's stdio
+functions and file: URLs. On Linux (clang 19, the game's sources of 895f5a5b), the C build (-O2) and the
+converted one, in debug and in release, print the same 980 lines. So does a third build, its driver left C
+and linked with the converted opusfile and opus, as sdl-mixer's C is. The C build runs 96.9% of opusfile's
+lines (llvm-cov, 2,923 of 3,018) and every function but op_fdopen, which takes a file descriptor.
+
+Eleven bugs planted in the converted opusfile, one at a time, each make its output differ from C's:
+- the head's version check and the tags' comment count check;
+- a gain tag's sign, the tag names' case and the track gain;
+- the granules' arithmetic and a seek's discard count;
+- the dither's random numbers and the rounding without dither;
+- the memory stream's seek from the end and a URL escape's hex digit.
+
+Three of these needed cases added to the harness: heads of family 0 at each version and length, a tags packet
+of empty comments, and a file: URL with escapes. opusfile's op_unescape_url_component writes an escape's
+character in place of its % and keeps the two digits after it, so `harness-%4F%6b.opus` names
+`harness-O4Fk6b.opus`, which the harness writes for it. That is one of four quirks of opusfile's own that both
+builds share:
+- the unescaping;
+- a seekable file whose first link is empty skips the next link's sound;
+- a read at a last link that is empty returns -632, as op_decode_clear resets od_buffer_size but not
+  od_buffer_pos;
+- op_test_memory leaks 24 bytes when op_test_open fails.
+
+Built for Windows on Linux (`--target windows-gnu`, llvm-mingw), the converted opusfile and its harness
+compile and link in debug and in release; the harness did not run there. Still to run on Windows:
+- harness.cmd opusfile, on a checkout from before opus's swap, whose build still has opus.lib (links.txt);
+- then the unit tests and the 45 menu maps in debug and release with the swap, and opusfile in
+  c-libraries.cmd's list.
+
+**vorbis, opus and opusfile on Linux arm64** (2026-11-29). The game builds for Linux arm64, and the first
+conversions of vorbis and opus had x86-64's code alone: vorbis's os.h converts SSE2's cvtsd2si
+(vorbis_ftoi), opus's float_cast.h SSE's cvtss2si (float2int), and opus's and opusfile's c-imports.kpp
+imported intrin.h. Built for linux-arm64, opus and opusfile stopped at immintrin.h's `#error`, and vorbis at
+"codegen does not support the x86 intrinsic _mm_load_sd for aarch64-unknown-linux-gnu". With "What Linux
+arm64 needed" above and `c-libraries\vorbis` and `c-libraries\opus`'s arm64.txt, undefined.txt (arm64's
+names) and source-edits.txt (os.h's default vorbis_fpu_setround and vorbis_fpu_restore are functions, and
+float_cast.h's last float2int; each of opus's calls passes a float, so the function's value is the macro's),
+Linux's code is x86-64's under `config::arch == Arch::X86_64` and C's own fallback under
+`config::arch == Arch::Arm64` (`floor(f+.5)`, `floor(.5+flt)`; the game's opus has no config.h, so no
+HAVE_LRINTF). Windows' and FreeBSD's code is as before, and opusfile's differs only by the import. The merge
+of the merged Linux text with FreeBSD's writes x86-64's code once per platform (vorbis's os.kpp).
+
+Checked on Linux (clang 19, the game's sources of 895f5a5b), after the nullptr and unused passes (run here for
+linux-arm64 too, where they find nothing more):
+- on x86-64 the three harnesses print C's output as before (vorbis 5,832 lines, opus 264, opusfile 980), in
+  debug and in release;
+- arm64's code on x86-64: the merged files with their two arch conditions swapped, built for x86-64 Linux,
+  against C's sources with float_cast.h's and os.h's x86 branches off (`#if 0` at float_cast.h:65 and
+  os.h:148), as an arm64 C build takes them. The fallbacks round a half up where SSE's conversions round it
+  to even, so that C build's output differs from x86-64's in 777 of vorbis's lines, 166 of opus's and 91 of
+  opusfile's; the converted code prints it byte for byte, in debug and in release;
+- for linux-arm64 (`--target linux-arm64`, a focal arm64 sysroot), the three harnesses with the merged
+  libraries compile and link in debug and in release. None ran: no arm64 machine or emulator was used.
+  On a Linux host, kpp compiles its exception personality (Driver/Runtime.cpp) for aarch64 without the
+  sysroot, and clang then reads the host's x86-64 glibc headers (`bits/libc-header-start.h` not found); a
+  clang that adds the sysroot was used. A Windows host has no such headers to read.
+
+**sdf converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is the first of the
+header-only C libraries the game compiled into kpp-native's header_only.c (in Factorio's C++, inside its own .cpp
+files): Mikko Mononen's signed distance field generator, which the game runs on a sprite's alpha
+(AtlasBuilder's generate_sdf: sdfBuildDistanceFieldNoAlloc at radius 8, in a margin of 8 empty pixels). A scoped
+library (interface.txt: sdf.h; the game writes `sdf::sdfBuildDistanceFieldNoAlloc`), its `c-libraries\sdf` needs
+no undefined.txt. Its three macro constants are constants of its scope; SDF_BIG, `1e+37f`, is a TODO of the report,
+as the converter takes no literal with an exponent's sign for a constant (nothing but sdf.h uses it, where its use
+is written out). Such a library has no .lib of its own, so harness.cmd now builds one with an
+`implementation.c` (header_only.c's part of it: `#define SDF_IMPLEMENTATION` and the header) beside the driver,
+with the flags of the library its clib.txt names (kpp-native), and links none of that library's .lib.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report, and the nullptr and
+unused passes find nothing (for linux-arm64 too). Its harness (`harness/sdf.c`) draws its own images with integers
+alone (each pixel's coverage counted on 8 by 8 subsamples): discs, rings, boxes, edges at an angle, triangles,
+strokes, hairlines, a sprite in the game's margin, full pixels beside empty ones (the generator's special case),
+noise, a ramp, solid images and a tile whose gradient nearly cancels, at sizes from 1 by 1 to 256 by 256. It gives
+each to the three functions, at radii from 0.5 to 64, with rows longer than the image and in place, and prints a
+hash of the output with the bytes around it and of sdfBuildDistanceFieldNoAlloc's scratch memory (each pixel's
+squared distance and nearest point). On Linux (clang 19), the C build (-O2) and the converted one, in debug and in
+release, print the same 7,709 lines. The C build runs all 240 of sdf.h's lines and every branch but two:
+`gy < 0.000f` after gy's fabsf, and malloc's failure.
+
+Nine of eleven bugs planted in the converted sdf, one at a time, make its output differ from C's:
+- the slack, the number of passes and the left neighbour's comparison;
+- the special case, the gradient's normalization and the nearest point's sign;
+- the borders and the output's scale;
+- sdf__edgedf's sqrt taken in float, which shows only in the scratch memory's hash (149 lines).
+
+The other two change a float's last bit where no byte of the output shows it: a comparison with `1.0f-a1` in
+place of `1.0-a1`, and sdfCoverageToDistanceField's sqrt in float. Factorio's C++ compiles sdf.h as C++, in
+BitmapUtil.cpp, where its two `sqrt` of a float take <cmath>'s float overload if the headers before it declare one
+(not checked here); header_only.c compiled it as C, and the conversion keeps C's double, the kpp game's.
+
+Built for Windows (`--target windows-gnu`, llvm-mingw) and for linux-arm64 (the focal sysroot), the converted sdf
+and its harness compile and link in debug and in release; neither ran. The swap is on wube/kpp-factorio's branch
+claude/project-thread-6qpo9g: libraries/sdf with build.kpp, the game's use of it, header_only.c without sdf's part
+and BitmapUtil's call qualified. On Linux the game links with it and its tests pass but for the two IPv6 ones
+(9,586 tests; none of them builds a distance field). Still to run on Windows:
+- harness.cmd sdf (its C build takes kpp-native's flags.txt, which every checkout's build writes);
+- then the unit tests and the 45 menu maps in debug and release with the swap. For sdf in c-libraries.cmd's
+  list, programs\factorio\native\header_only.c loses sdf's part, as the game's did.
+
+**stb_rect_pack converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is stb_rect_pack
+0.10, header-only, which the game packs the sprites it compresses with (TextureProcessor: a staging texture's
+blocks, one rectangle at a time). Factorio's copy is imgui's, libraries\imgui\stb_rect_pack.h, so its
+`c-libraries\stb_rect_pack` has a directory.txt naming the directory of its sources where it is not the library's
+name (harness.cmd reads it; convert.cmd and c-libraries.cmd do not yet, for no listed library has one). A scoped
+library (interface.txt: stb_rect_pack.h; the game writes `stb_rect_pack::stbrp_pack_rects`), its C functions keep
+C's names: nothing clashes with them, as imgui's own copy is static to imgui_draw.cpp and stb_truetype's fallback
+packer is fontstash's private names. Factorio's TextureProcessor.cpp made it static to itself (STBRP_STATIC);
+header_only.c compiled it extern, and so does the conversion. undefined.txt: STBRP_LARGE_RECTS, STBRP_STATIC,
+`__cplusplus`, the fallbacks STBRP_ASSERT and STBRP_SORT (assert and qsort, C's), and `_DEBUG`, which only a
+debug C runtime defines: kpp-native's is /MT, so the C build never ran its checks of the skyline, which assert
+alone. STBRP__NOTUSED, `(void)(v)` for MSVC and `(void)sizeof(v)` for the others, is written as one
+`if constexpr` of config::platform.
+
+Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report, and the nullptr
+and unused passes find nothing (for linux-arm64 too). Its harness (`harness/stb_rect_pack.c`) packs the game's
+way (one rectangle of a sprite's size in blocks at a time, into targets of the game's shapes, a new target when
+one does not fit), batches with each heuristic, fewer nodes than the target's width (widths rounded up) and
+running out of nodes allowed, and rectangles of no width or height, larger than the target, as large as it and
+many of one size (whose order C's qsort decides, in both builds). It prints where each rectangle went and the
+skyline after each call (each node's place and which node it is) and the free list's length. On Linux (clang
+19), the C build (-O2) and the converted one, in debug and in release, print the same 1,628 lines. The C build
+runs 205 of stb_rect_pack.h's 215 lines; the other 10 are rect_width_compare, which nothing calls, and the
+default of stbrp_setup_heuristic's switch, which no context reaches.
+
+Nine of ten bugs planted in the converted stb_rect_pack, one at a time, make its output differ from C's:
+- the sort's second key, the unsort and the empty rectangles' test;
+- the waste's sum, the quantized width, bottom-left's comparison and best fit's height test;
+- the skyline's sentinel, and the stitch of the skyline after a placement (in debug its asserts stop it).
+
+The tenth, best fit's tie-break by `xpos <= best_x`, picks the same place. Built for Windows (windows-gnu) and
+for linux-arm64, the converted stb_rect_pack and its harness compile and link in debug and in release; neither
+ran. The swap is on wube/kpp-factorio's branch: libraries/stb_rect_pack with build.kpp, the game's use of it,
+header_only.c without its part, and TextureProcessor's types and calls qualified (`stb_rect_pack::stbrp_node`)
+without its two forward declarations. On Linux the game links with it and its tests pass but for the two IPv6
+ones (none of them packs a sprite). Still to run on Windows:
+- harness.cmd stb_rect_pack;
+- the unit tests and the 45 menu maps in debug and release with the swap. For stb_rect_pack in c-libraries.cmd's
+  list, c-libraries.cmd and convert.cmd read its directory.txt (CLIBSRC_NAME, CLIBINC) and write the conversion
+  to libraries\stb_rect_pack, where the game has it (not libraries\imgui, imgui's), and
+  programs\factorio\native\header_only.c loses its part.
+
+**jc_voronoi converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is Mathias
+Westerdahl's Voronoi diagram generator 0.3, header-only, from which the game picks the connections it draws
+between a logistic network's roboports and to one about to be placed (Triangulation: of a cell's neighbors, those
+whose Voronoi regions share an edge, kept in LogisticCell's `edges` for rendering, not as game state).
+Factorio's copy is C++ (it rounds the bounds with std::floor and std::ceil), which kpp-native's jc_voronoi.cpp
+compiled with Triangulation.cpp's configuration. The conversion reads it as C (`c-libraries\jc_voronoi`):
+- defines.txt: the implementation, JCV_REAL_TYPE double, fabs and sqrt, and kppMathAtan2 for JCV_ATAN2: the
+  game's deterministic Math::atan2, which Triangulation defines for C and the library declares in a hand-written
+  file (`added\libraries\jc_voronoi\kppMathAtan2.kpp`);
+- source-edits.txt: std::floor and std::ceil written as C's floor and ceil (of a double, the same functions), and
+  the game's distance, a function-like macro, which defines.txt does not give: the larger of the two magnitudes,
+  defined before the library's Euclidean fallback;
+- undefined.txt: `__cplusplus` (the C++ build's, which jc_voronoi.h tests for its declarations' `extern "C"` and
+  for MSVC C's `inline`), and the fallback JCV_PI, a float (3.14159274f), which the conversion keeps a float: the
+  angle the edges are sorted by adds 2 * JCV_PI in float's precision.
+
+A scoped library (interface.txt: jc_voronoi.h; the game writes `jc_voronoi::jcv_diagram_generate`), its C
+functions keep C's names. Its structs keep `#pragma pack(push, 1)` as `[[packed]]` (jcv_site is 28 bytes,
+jcv_diagram 60). Converted for Windows, Linux and FreeBSD and merged, it has no problem in the merge's report; the
+nullptr pass writes 37 literal 0s as nullptr, and the unused pass finds nothing (for linux-arm64 too).
+
+Its harness (`harness/jc_voronoi.c`, with a copy of the game's atan2) builds the diagrams of:
+- one to three points, collinear points, squares (four points on a circle) and grids of them, staggered too, as
+  roboports are placed, at negative and at large map positions;
+- random map positions, from 5 to 5,000, clustered, transposed, with duplicates, on lines and in four clusters,
+  and a cell beside, inside and on a grid (the game's preview);
+- arbitrary doubles, points in a rectangle, outside it and on its border, and 400 small diagrams of 3 to 8 points;
+- a diagram generated again before it was freed.
+
+Each is built through jcv_diagram_generate_useralloc (its blocks filled with a pattern, their sizes logged) and
+through jcv_diagram_generate (the game's call). The harness prints the public structs' sizes and offsets, and
+for each diagram every edge (its sites' indices, its ends and its line) and every site's edges in their order
+(neighbor, ends, angle), the doubles as their bits (a hash for more than 40 points). On Linux (clang 19), the
+C++ build (-O2) and the converted one, in debug and in release, print the same 6,125 lines. The C++ build runs
+829 of jc_voronoi.h's 840 lines. The other 11 are unreachable: the edge pool, which nothing fills; a block of
+more than 16 KB; two half edges whose sites are at one point (duplicates are removed first); popping or peeking
+an empty queue.
+
+Sixteen of eighteen bugs planted in the converted jc_voronoi, one at a time, change its output or stop it (an
+assert, a crash, or a loop that the memory cap ends):
+- JCV_PI as a double, jcv_site not packed, the sort's x order, the distance as the smaller magnitude;
+- an edge's line divided by the other difference, the clipping's two rejections, which side of a half edge a
+  point is, atan2's arguments swapped, the angle's wrap at 0, the edges' sort on ties, an edge's ends not flipped;
+- a corner gap's test, the bounds' floor as ceil, the margin, the first two points' duplicate kept.
+
+The other two do not: the event queue's tie-break by `>=` (two events at one place, in the other order), and the
+parallel test's threshold in double precision (no determinant falls between float's 0.00001 and double's).
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted jc_voronoi and its harness compile and link in
+debug and in release; neither ran. kpp-native's C++ compiled for linux-arm64 with the flags kpp gives the C
+libraries (-O2; this sysroot has no C++ headers, so the host's stood in) has 19 fused multiply-adds (16 fmadd, 3
+fmsub; 16 at -O0) in the functions that place the edges: clang contracts by default (-ffp-contract=on), and
+x86-64's baseline has no FMA. kpp's build of the conversion has none (-ffp-contract=off, design.md 2), so the
+game's triangulation on arm64 now rounds as x86-64's does (it decides only which connections are drawn).
+
+The swap is on wube/kpp-factorio's branch: libraries/jc_voronoi with build.kpp, the game's use of it, kpp-native
+without jc_voronoi.cpp and include/kpp_jc_voronoi.h, src/c-imports.kpp without its import, and Triangulation's
+types and calls qualified (`jc_voronoi::jcv_point`). On Linux the game's debug build links with it, and its 9,586
+tests pass but for the two that open IPv6 sockets, which that machine has none of; the Roboport suite's 63 tests
+generate 229 diagrams and check each roboport's edges against its neighbors. Still to run on Windows:
+- harness.cmd jc_voronoi (it compiles implementation.cpp on its own, with all of kpp-native's flags);
+- the unit tests and the 45 menu maps in debug and release with the swap. For jc_voronoi in c-libraries.cmd's
+  list, programs\factorio\native loses jc_voronoi.cpp and include\kpp_jc_voronoi.h, as the game's did.
+
+**stb_image_resize converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is Jorge L
+Rodriguez's image resizer 0.96 (stb), header-only, through which the game scales a sprite's alpha before its
+signed distance field (AtlasBuilder: one channel, by the sprite's pre-scale, into an image with a margin of 8,
+from its scratch memory) and the loading screen's company logo (four channels): BitmapUtil::imageResize calls
+stbir_resize_uint8_generic, linear, with no alpha channel, clamped edges and the default filters (Catmull-Rom up,
+Mitchell down). kpp-native's header_only.c compiled it with BitmapUtil.cpp's configuration. Factorio's copy is
+libraries\stb_image\stb_image_resize.h, so `c-libraries\stb_image_resize` has a directory.txt (stb_image); the
+game has the conversion at libraries/stb_image_resize, a library of its own. The conversion reads it as C:
+- defines.txt: the implementation, and kppStbirMalloc and kppStbirFree for STBIR_MALLOC and STBIR_FREE (names, so
+  the calls keep their arguments): the game's stbirCustomMalloc and stbirCustomFree, which BitmapUtil defines for
+  C and the library declares in a hand-written file (`added\libraries\stb_image\kppStbirAllocation.kpp`);
+- source-edits.txt: its inline (MSVC's `__forceinline`, none elsewhere) and its unused parameters' casts (MSVC's
+  `(void)(v)`, `(void)sizeof(v)` elsewhere) made one text for every compiler. Without them the merge keeps the
+  whole implementation twice, Windows' and Linux's and FreeBSD's (4,281 lines, differing in those words alone),
+  and a harness on Linux runs only the second; with them it is one (2,305 lines);
+- undefined.txt: STB_IMAGE_RESIZE_STATIC, its debug and option switches (STBIR_DEBUG_OVERWRITE_TEST,
+  STBIR_NON_IEEE_FLOAT, STBIR_NO_ALPHA_EPSILON, STBIR_SATURATE_INT, STBIR__SATURATE_INT), `__cplusplus`, and the
+  fallbacks the C build took (STBIRDEF, STBIR_ASSERT, the default filters, STBIR_PROGRESS_REPORT,
+  STBIR_MAX_CHANNELS, STBIR_ALPHA_EPSILON).
+
+A scoped library (interface.txt: stb_image_resize.h; the game writes
+`stb_image_resize::stbir_resize_uint8_generic`), its C functions keep C's names. Converted for Windows, Linux and
+FreeBSD and merged, it has no problem in the merge's report, and the nullptr and unused passes find nothing (for
+linux-arm64 too).
+
+Its harness (`harness/stb_image_resize.c`, which defines the allocator as the game does) resizes:
+- the game's two ways, at its sizes and scales: a sprite's alpha into a framed image from the scratch memory
+  AtlasBuilder sizes, and the logo through malloc;
+- every data type (8, 16 and 32 bits, float) in both color spaces, with 1 to 5, 8 and 64 channels, with no alpha
+  channel and with one, first or last, with each of its flags;
+- with each filter and edge mode on each axis, up, down, at the same size and mixed; at subpixel scales and
+  offsets, from regions, with rows longer than the image in the input and the output; through the easy and medium
+  APIs;
+- with a context one byte too small (the allocation fails) and an alpha channel past the channels (refused), and
+  in 1,500 random small configurations.
+
+For each call it prints the result, the memory asked for and a hash of the output with the bytes around it and in
+its rows' padding (none may change), a small output in full. On Linux (clang 19), the C build (-O2, its asserts
+on) and the converted one, in debug and in release, print the same 5,481 lines. The C build runs 1,322 of
+stb_image_resize.h's 1,358 lines. The other 36:
+- the zero filter's support, which nothing calls;
+- the edge's branches that a pixel within the margin never takes (the returns marked NOTREACHED, a reflection past
+  twice the image);
+- the switches' defaults for an unknown edge, type or color space, and refusals that an assert comes to first
+  (channels, filters, memory);
+- the ring buffer's reset when its last scanline is popped, which neither loop reaches, and a break at the
+  coefficients' width in the normalization.
+
+The library's own checks of its coefficients are asserts. The game's C build compiled them out (kpp builds the C
+libraries with NDEBUG); the conversion keeps them as kpp's assert, as every converted library keeps C's
+(Factorio's C++ debug build has them too), so kpp's debug build stops where one fails. They fail at many sizes
+(from 1 to 48 pixels each way):
+- the box filter where the sizes' ratio is not whole;
+- the triangle downsampling where it is not whole;
+- Catmull-Rom downsampling by 7 or more;
+- at subpixel offsets (a coefficient's sum outside 0.9 to 1.1, or a zero inside a filter's range).
+
+The harness keeps to the configurations they pass (for Catmull-Rom, downsampling by less than 6). They never fail
+for the game's call: its default filters pass every check on each axis from 1 to 2,048 pixels at scales from 0.05
+to 1.5 (478,804 calls). Where the image is no larger than the filter's margin, a reflected edge reads past the
+image (it reflects -n, which may be past the other end). The harness reflects only larger images, and the game
+clamps.
+
+Twenty-three of twenty-four bugs planted in the converted stb_image_resize, one at a time, change its output (or
+stop the debug build at the library's asserts):
+- the sRGB table's index and mantissa bits, the sRGB curve's linear slope, Catmull-Rom's and Mitchell's constants;
+- the reflected and wrapped edges, the zero edge's last row, the center's shift, a region's shift axis, the
+  default vertical filter;
+- the alpha epsilon, a negative alpha's reciprocal, 8-bit rounding, 16-bit sRGB's scale, the normalization's
+  scale, sRGB's alpha flag, the table of the channels in the color space;
+- the ring buffer's spare entry, the decode buffer's margin, a fourth channel's index in the horizontal and the
+  vertical resampler, the memory asked for.
+
+The other one, the reciprocal of a zero alpha as 1 instead of 0, cannot change an output: where alpha is 0 the
+colors were multiplied by it.
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted stb_image_resize and its harness compile and
+link in debug and in release; neither ran. kpp-native's C compiled for linux-arm64 with the flags kpp gives the C
+libraries has 112 fused multiply-adds (66 fmadd, 43 fmla, 1 fmsub, 2 fnmsub) in the resamplers, the filters and
+the encoder. kpp's builds of the conversion have none, so on arm64 the resized sprites now round as x86-64's do.
+
+The swap is on wube/kpp-factorio's branch: libraries/stb_image_resize with build.kpp, the game's use of it,
+header_only.c without its part, src/c-imports.kpp without its import, and BitmapUtil's call qualified
+(`stb_image_resize::stbir_resize_uint8_generic`). On Linux the game's debug build links with it, and its 9,586
+tests pass but for the two that open IPv6 sockets. Still to run on Windows:
+- harness.cmd stb_image_resize;
+- the unit tests and the 45 menu maps in debug and release with the swap (the menus load the sprites whose
+  distance fields follow the resize). For stb_image_resize in c-libraries.cmd's list, c-libraries.cmd and
+  convert.cmd read its directory.txt and write the conversion to libraries\stb_image_resize,
+  programs\factorio\native\header_only.c loses its part, and overrides\src\Graphics\BitmapUtil.kpp's comment names
+  the library.
+
+**stb_dxt converts, checked on Linux** (2026-11-29; its Windows gates are still to run). It is stb_dxt 1.08b,
+Fabian Giesen's DXT compressor as Sean Barrett ported it to C, header-only. The game compresses the sprites it
+loads into BC1, BC3, BC4 and BC5 with DXTCompression, its own compressor, SSE where it has it, which calls
+stb_dxt's internals, static in stb_dxt.h ("stb_dxt's internals" below): stb__InitDXT and the single-color tables
+it fills, stb__OMatch5 and stb__OMatch6, and stb__CompressAlphaBlock for BC4 and BC5, on every processor;
+stb__MatchColorsBlock and stb__DitherBlock where it dithers; and without SSE, stb__EvalColors,
+stb__OptimizeColorsBlock and stb__RefineBlock too. kpp-native's header_only.c compiled it and gave those C names
+of their own (kpp_stb__*). Factorio's copy is libraries\stb_image\stb_dxt.h (directory.txt: stb_image); the game
+has the conversion at libraries/stb_dxt. The conversion reads it as C (`c-libraries\stb_dxt`):
+- defines.txt: the implementation (not header_only.c's STB_DXT_STATIC, which made the functions that file's own);
+- source-edits.txt: the seven internals and the two tables the game uses made the library's (not static), so the
+  game writes `stb_dxt::stb__OptimizeColorsBlock` and `stb_dxt::stb__OMatch5`;
+- undefined.txt: STB_DXT_STATIC, STB_DXT_USE_ROUNDING_BIAS, `__cplusplus`, STBI_FABS (the implementation's
+  misspelling of STBD_FABS at its include of math.h, which it includes either way), and the fallbacks the C build
+  took (STBD_ABS, STBD_FABS, STBD_MEMSET).
+
+implementation.c, harness.cmd's C side, compiles stb_dxt.h as header_only.c did, with the internals under the
+conversion's names. Two changes to the converter's C mode, each with a cppinput case:
+- the game's C++ names for stb_dxt's internals (knownMacros: stb__InitDXT is kpp_stb__InitDXT, ...) are no longer
+  written in a C file, such as stb_dxt.h converted: there they are the library's own
+  (`c_keeps_its_names_that_the_game_renames`);
+- in C, a file's prototype of a scoped library's function and its extern declaration of the library's variable,
+  with no body or initializer and not static (the harness's of the internals), declare the library's: they are
+  removed and the uses qualified, as a C++ redeclaration of a library's name already was
+  (`c_own_declarations_of_a_scoped_librarys_names`).
+
+With them, the other 15 libraries of c-libraries convert byte for byte as before (their CONVERSION.md differs in
+the output's path alone), and stb_dxt's conversion in the internals' names alone. A scoped library (interface.txt:
+stb_dxt.h), its C functions keep C's names. Converted for Windows, Linux and FreeBSD and merged, it has no problem
+in the merge's report; the nullptr pass writes 2 literal 0s as nullptr (the extreme colors' pointers), and the
+unused pass finds nothing (for windows-gnu and linux-arm64 too).
+
+Its harness (`harness/stb_dxt.c`) prints the tables before and after stb__InitDXT, and calls:
+- each internal on its own, on 2,000 to 4,000 blocks of each of 13 kinds (noise, a constant color, one whose alpha
+  alone varies, two colors, a gradient, near a constant, grays, one channel, a palette, extremes, a sprite's edge,
+  steps, colors across the gray axis), with endpoints from the block as the compressor finds them, at random and
+  equal, and masks of four kinds; stb__EvalColors for every endpoint against its complement, every second endpoint
+  for two first ones and 200,000 pairs at random; stb__CompressAlphaBlock at strides 1 to 4 on eight kinds of
+  alpha;
+- the library's three functions in each mode on the same kinds of blocks;
+- the game's compressor without SSE (DXTCompression's other branch, as it has it) on five sprites it draws at
+  seven sizes, into BC1, BC3 (dithered in high quality too), BC4 and BC5, with borders of 0 to 2 pixels and the
+  padding of BitmapUtil's copyAnd4x4BlockCompressWithDuplicatedBorder.
+
+It prints a few results of each in full and the rest as hashes. On Linux (clang 19), the C build (-O2) and the
+converted one, in debug and in release, print the same 1,446 lines. The C build runs all of stb_dxt.h's 359 lines
+and takes each of its 126 branches; at -O0 it prints the same, and AddressSanitizer and MemorySanitizer find
+nothing. UndefinedBehaviorSanitizer finds left shifts of negative values in the dithered match and a mask shifted
+past int's range (`lmask << (y*8)`): C leaves them undefined, and kpp (C++20's rules) defines them as clang's C
+build computes them.
+
+All 36 bugs planted in the converted stb_dxt, one at a time, change its output:
+- the 8-bit multiply's rounding, a 16-bit color's green mask, the interpolation's weights and the fourth color;
+- the single-color tables' tolerance, tie-break, quantization offset and 6-bit expansion;
+- dithering's weight and green table, the match's half point, its tie at c0, and its dithered scale, error and row
+  shift;
+- the mean's rounding, the covariance, the power iteration's count, the luma fallback's threshold and green
+  weight, the axis's scale, the extremes' tie, the clamp's upper bound;
+- the refinement's singular test, its average's rounding, weights, green scale and rounding, and its count;
+- the constant block's and the swapped endpoints' masks, the alpha bias, first value and index swap, DXT5's alpha
+  channel and BC5's second channel.
+
+The thirteenth kind of block came from the luma fallback's green weight, which the first twelve missed:
+stb__OptimizeColorsBlock falls back to luma weights where its power iteration finds no axis, which near a constant
+color, the only other blocks that reach it, no change of a weight by one reorders. Colors in the plane across the
+gray axis, in pairs about a middle color and with equal ranges, make the ranges where the iteration starts the
+covariance's null vector, so the fallback orders colors that differ by up to 48.
+
+Built for Windows (windows-gnu) and for linux-arm64, the converted stb_dxt and its harness compile and link in
+debug and in release; neither ran. header_only.c's stb_dxt compiled for linux-arm64 with the flags kpp gives the C
+libraries has 27 fused multiply-adds (24 in stb__OptimizeColorsBlock's covariance and power iteration, 3 in
+stb__RefineBlock). kpp's builds of the conversion have none, so on arm64, where the game compresses with these
+internals alone, they round as on x86-64.
+
+The swap is on wube/kpp-factorio's branch: libraries/stb_dxt with build.kpp, the game's use of it,
+DXTCompression's calls and tables qualified (`stb_dxt::stb__CompressAlphaBlock`, `stb_dxt::stb__OMatch5`),
+BitmapUtil's mode the game's own constant (`DXTCompression::STB::STB_DXT_NORMAL`, 0 as the import's macro was),
+kpp-native without header_only.c, whose last part stb_dxt was, and include/kpp_stb_dxt.h, and src/c-imports.kpp
+without its import. On Linux the game's debug build links with it, and its 9,586 tests pass but for the two that
+open IPv6 sockets; four of TestBitmapUtil's compress images into BC3 and BC4, there with SSE, through the
+library's tables (a constant block) and stb__CompressAlphaBlock (BC4). Still to run on Windows:
+- harness.cmd stb_dxt;
+- the unit tests and the 45 menu maps in debug and release with the swap. For stb_dxt in c-libraries.cmd's list,
+  c-libraries.cmd and convert.cmd read its directory.txt and write the conversion to libraries\stb_dxt,
+  programs\factorio\native loses header_only.c and include\kpp_stb_dxt.h, and the converter loses its knownMacros
+  entries for the internals and its import of kpp_stb_dxt.h for `<stb_image/stb_dxt.h>`, so that the game's C++
+  names are the library's.
+
+**open-vcdiff converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is open-vcdiff,
+Google's RFC 3284 (VCDIFF) encoder and decoder, in C++. The game applies the updater's patches with its decoder
+(Updater::processDiff calls VCDiffDecoder::Decode) and links no encoder. kpp-native compiled the library as C++
+and gave the game a C function of its own (native/open_vcdiff_c.cpp's kppVcdiffDecode), on which
+overrides/added/src/OpenVcdiff.kpp declared the game's VCDiffDecoder. It is the first C++ library converted as the
+game's code is, not in C mode, and the first beside crc32fast; its directory is `cxx-libraries\open-vcdiff`:
+- sources.txt names the decoder's seven .cc files (addrcache, codetable, decodetable, headerparser, logging,
+  varint_bigendian, vcdecoder). They are given beside the library's directory, whose headers the conversion
+  reads (its --ext has no .cc), so the encoder's six .cc files are not converted. Neither are its 11 headers,
+  which no decoder file includes;
+- uses.txt names zlib, the converted one, whose adler32 checksum.h calls (`zlib::adler32`);
+- c-sources.txt names zlib's adler32.c, for the C++ build's link.
+
+The conversion takes the game's overrides, among them two source edits of logging.h:
+- `std::cerr.flush()` is `fflush(stderr)`: kpp's std::cerr writes to C's stderr and has no flush of its own;
+- VCD_DFATAL is VCD_ERROR in every configuration, as in the library the game linked (build.kpp's fromSource
+  defines NDEBUG and not DEBUG). With DEBUG's text in debug, each of its 27 uses would differ between the
+  configurations, which the merge cannot write as one.
+
+One change to the converter came with it, with a cppinput case (`stream_insertion_macro_written_out_at_its_uses`).
+An object-like macro that is another name for one that starts a stream insertion is written out at its uses, as
+that one is: `#define VCD_DFATAL VCD_ERROR`, where VCD_ERROR is `std::cerr << "ERROR: "`. It stayed a TODO, and its
+27 uses named nothing. The case's other two macros had been LOG_ERROR and LOG_WARNING. Those are the names of the
+game's own logging macros, which the converter knows, so they are now REPORT_ERROR and REPORT_WARNING. With the
+change, the 74 cppinput cases pass, and the 16 libraries of c-libraries convert byte for byte as before.
+
+It was converted for Windows, Linux and FreeBSD in debug, release and final, and merged. Its 13 files have no
+problem in the merge's report. The this pass writes 543 `This::`, all in the library; the explicit-by-default,
+nullptr and unused passes find nothing. With a file that calls it as the game does, it checks with 0 errors for
+Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/open-vcdiff.cpp`) is C++, since the library has no C interface. It writes its deltas itself
+(RFC 3284, with open-vcdiff's SDCH extensions) and decodes each one twice: as the game does, and through the
+streaming decoder in chunks. Its cases are:
+- every opcode of the default code table, and sizes written after it;
+- each address mode (SELF, HERE, the NEAR and SAME caches);
+- copies from the source segment and from the target (overlapping ones too), runs, and instructions of size 0;
+- windows whose source segment is the dictionary's, the target's (VCD_TARGET) or none, one window or many;
+- the standard format and SDCH's (interleaved sections, Adler-32 checksums);
+- custom code tables, valid ones and ones the decoder refuses;
+- headers and windows wrong in each way the decoder checks, each limit at its largest value and one past it,
+  deltas cut at every length, and random damage to valid ones;
+- the decoder's limits, and its calls in the wrong order;
+- deltas between the files of harness/open-vcdiff.inputs, written by a greedy encoder of its own, as the
+  updater's are.
+
+For each case it prints whether the decoding succeeded, the size and a hash of what it decoded, and whether that
+is the target the delta was written for. The library's messages go to stderr, after their case's number, and
+harness.cmd now compares what both builds write there too. That holds for every library, so the C libraries'
+harnesses need a run with it on Windows; of their drivers, only crc32fast's writes to stderr.
+
+On Linux (clang 19), the C++ build (-O2) and the converted one print the same in debug and in release: 12,021
+cases, 12,053 lines, and 33,267 lines on stderr. The C++ build runs 84.9% of the library's 1,538 lines. Leaving
+out the encoder's EncodeAddress and VarintBE's encoding functions (143 lines, which the decoder never calls), it
+runs 93.5% (1,305 of 1,395). Most of the rest are the decoder's checks of its own state (VCD_DFATAL's "Internal
+error: ..."), which no delta reaches. At -O0, AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and
+the build prints the same.
+
+The harness found two things:
+- kpp printed a usize of 2^31 or more as its low 32 bits, as an i32: `std::cerr << size`, where StderrStream's
+  operator<< for i32, i64 and u32 tied and kpp called the first one declared, silently. kovarex/kpp#66 makes such
+  a tie the error C++'s ambiguous operator is, and gives std::cerr its u64 inserter. The numbers above are with
+  #66's kpp; without it, stderr differs in 8 lines.
+- open-vcdiff reads through a null pointer on a delta whose code table has 254 NEAR addresses and no SAME ones.
+  Its first SAME mode, 2 + 254 as an unsigned char, is 0, so every mode is a SAME mode, of a cache it has none
+  of. The harness leaves that case out. It tries 253 and 1, the largest it takes, and 254 and 1, which it refuses.
+
+38 bugs were planted in the converted decoder, one at a time. 37 change its output:
+- the address caches: the NEAR cache's next and first slots, the SAME cache's slot of an address, the HERE, NEAR
+  and SAME modes, the first NEAR mode, a negative address, and the caches' size limits, each alone and together;
+- varints: the overflow check and the digit mask;
+- the code table: an opcode's second instruction, a size read from the stream, the rewind on a size cut short, a
+  mode on an ADD or a RUN, a table's largest mode, and a NOOP's size;
+- windows: a RUN's data byte, a COPY across the source and the target, the checksum's length and range, the
+  window's checksum, the planned target size, the interleaved section's end, the rewind on an instruction's data
+  cut short, the window, file and planned size limits, a chunk's leftover bytes, and checksums and interleaving
+  outside SDCH;
+- the header: the source segment's length, position and end, secondary compression of addresses, and the delta
+  encoding's length.
+
+The 38th bug, `<` for `<=` where a COPY lies wholly in the source segment, copies the same bytes: through the
+split path, all of them from the source and none from the target. Five of the 37 got past the harness at first,
+each at a limit no case reached. Each one's case is in it now:
+- cache sizes of 128 and 127, 255 together;
+- 254 and 1, which the decoder refuses as too many together rather than as too many NEAR addresses;
+- window limits at the longest window's length and one below it;
+- the largest checksum, 0xFFFFFFFF;
+- a NOOP of size 1, as an opcode's first instruction and as its second.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts open-vcdiff with the game. libraries/open-vcdiff
+holds the 13 files in place of the C++ sources, and is one of the game's roots, as crc32fast is. Its cLibrary and
+its link go. src/OpenVcdiff.kpp and kpp-native's open_vcdiff_c.cpp go too, since Updater calls the library's own
+VCDiffDecoder. utils/packager/Main.cpp, which includes the encoder, is not built from that repository.
+
+Still to run on Windows:
+- harness.cmd open-vcdiff, and the other libraries' harnesses with stderr compared;
+- convert.cmd with open-vcdiff's decoder converted with the game. It is given as harness.cmd's cxx path gives it:
+  the seven .cc files beside the library's directory, with zlib. programs\factorio then loses
+  overrides\added\src\OpenVcdiff.kpp and native\open_vcdiff_c.cpp, and native\build.cmd's and
+  link-settings.cmd's open-vcdiff;
+- the unit tests and the 45 menu maps in debug and release with the swap.
+
+**imgui converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is dear imgui 1.53, which
+the game draws its debug windows with (DebugTools, ImguiSDL, DebugInfoRenderer). kpp-native compiled it as C++, and
+the game called it through a generated C interface ("dear imgui through a generated C interface" above). It is the
+second C++ library converted as the game's code is, after open-vcdiff; its directory is `cxx-libraries\imgui`:
+- no sources.txt: the conversion takes imgui's directory, imgui.cpp, imgui_draw.cpp and imgui_demo.cpp with
+  imgui.h, imgui_internal.h and imconfig.h;
+- uses.txt names stb_rect_pack, the converted one. imgui_draw.cpp packs a font atlas's glyphs with the
+  stb_rect_pack.h of imgui's directory, which is the game's stb_rect_pack library (c-libraries\stb_rect_pack is
+  converted from that file), so the conversion calls `stb_rect_pack::stbrp_pack_rects`;
+- system-libraries.txt names imm32, for imgui.cpp's Win32 IME function, whose `#pragma comment(lib)` the
+  conversion drops. user32, for its clipboard, kpp links itself.
+
+The conversion takes the game's overrides, among them:
+- in-place-includes.txt, new, which kpp --convert reads: the headers a file includes as its own code, made by
+  the macros the file defines before them. Each is written in place of the file's #include, as the preprocessor
+  reads it, and converted as that file's code. stb_textedit.h is written in imgui_internal.h, in its namespace
+  ImGuiStb (its declarations, for `#define STB_TEXTEDIT_STRING ImGuiTextEditState`), and in imgui.cpp (its
+  implementation, after the functions and keys it calls). fontstash's stb_truetype.h is written in
+  imgui_draw.cpp, static to that file (STBTT_STATIC) and allocating through imgui;
+- source edits of imgui_internal.h, imgui_draw.cpp, imgui_demo.cpp and imgui.cpp. imgui_internal.h's ImVec2 and
+  ImVec4 operators, which it declares only for a file that defines IMGUI_DEFINE_MATH_OPERATORS, are the
+  program's: every file that includes it asks for them. The `#define snprintf _snprintf` under _MSC_VER goes, so
+  snprintf is C's on every platform. MSVC's _snprintf leaves a text it cuts short unterminated, and one call cuts
+  short: AddFontFromFileTTF's 32-character font name, which "NotoSansArabic-SemiBold.ttf, 13px" overfills.
+  imgui.cpp's va_copy for Visual Studio before 2013 (`dest = src`) goes: kpp writes C99's va_copy as LLVM's, and
+  x86-64 Linux's va_list, an array, cannot be assigned. imgui_internal.h's own placement new goes too:
+  ImNewPlacementDummy, with the global operator new and delete that take one, declared so as not to include
+  <new>. IM_PLACEMENT_NEW and IM_NEW write kpp's `new (ptr) T`, which gives the place it is given, as that
+  operator new did. Declared, they were global allocation functions of the program's, and with one, every
+  new-expression of the game without a class's own calls ::operator new (design.md, "Allocation functions").
+  There the new of a type aligned to more than 16 bytes is an error, not built yet, and the game has one: Map's
+  `new TransportLineManager` (alignas(64)). Six of imgui's new-expressions change.
+
+Nine changes to the converter came with it, eight with a cppinput case (the 82 cases pass, and the eight new ones
+fail with the kpp before them):
+- MSVC's sized integer types are kpp's integers: `unsigned __int64` is u64, where imgui.h's ImU64 was
+  `u32 __int64`;
+- a default argument carried from a header's declaration to its definition is written as code is, so NULL is
+  nullptr (imgui.h and imgui_internal.h default 100 parameters to NULL);
+- a data member under sizeof, which the parser reads as a type, is named through this:
+  `sizeof(_Channels[0])` in ImDrawList::ClearFreeMemory. kpp's own `sizeof(v[0])` of a class with an operator[]
+  stopped in its code generator (the spec `language/sizeof_of_a_subscript_of_a_class_object`, pending until
+  kpp gave it the size of what the operator returns, 2026-11-30);
+- a macro constant defined in a namespace that the code after the namespace names goes before the namespace:
+  imgui.cpp's 15 STB_TEXTEDIT_K_ keys, which InputTextEx switches on;
+- in-place-includes.txt, above;
+- a scoped library's interface header among a C++ conversion's inputs is left to the library: its names are
+  the library's, and it is parsed only for its macros (imgui's stb_rect_pack.h);
+- a file that has a scoped library's interface header written in place has its own copy of the library, whose
+  names are the file's. Converted beside fontstash, whose stb_truetype.h it is, imgui_draw.cpp had 283 names
+  qualified as fontstash's (`fontstash::stbtt_uint8`);
+- a static function declared in an `extern "C" {` block and defined after it, as stb_truetype's are, is
+  private, and its prototype goes, also where a macro writes the `static` (STBTT_DEF under STBTT_STATIC). Built
+  beside fontstash, 44 of them were C functions of fontstash's names, declared with two types; and where the
+  `static` was the keyword, the block was closed twice;
+- imgui's macros are known: IMGUI_API (on 434 lines of imgui.h) and its printf-format checks, IM_FMTARGS and
+  IM_FMTLIST, are nothing, and imgui_internal.h's IMGUI_VERSION is imgui.h's, which every includer includes
+  before it.
+
+With them, the 16 libraries of c-libraries and open-vcdiff convert byte for byte as before. A header written in
+place from below the base (fontstash's stb_truetype.h) does not get the source edits of that file; none is needed.
+
+It was converted with its harness for Windows, Linux and FreeBSD in debug, release and final, and merged. The 9
+files, the library's 7 and the harness's 2, have 18 groups whose Windows and POSIX texts differ, none between the
+configurations, and no problem in the merge's report. The nullptr pass writes 16 nullptr, all in stb_truetype,
+and the this pass makes 35 fixes; the explicit-by-default and unused passes find nothing. The library and the
+harness check with 0 errors for Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/imgui.cpp`) is C++, and drives imgui headless as the game does, through its whole interface:
+- font atlases: the default font and the 35 fonts of data\core\fonts (harness/imgui.inputs), at several sizes,
+  oversamplings and glyph ranges, merged, with custom rectangles. It prints the textures' hashes, each font's
+  metrics and glyphs, and text measured and wrapped;
+- a script of inputs on its own window, each widget's rectangle recorded, then clicked, double-clicked, dragged,
+  typed into and scrolled: buttons, checkboxes, text inputs (stb_textedit's editing, selection and undo, the
+  clipboard, callbacks), sliders, drags and power sliders across 0, color editors, pickers and a hex color,
+  combos, lists, trees, a window's menu bar and the main menu bar, popups, modals, tooltips, child windows,
+  columns, the list clipper, drag and drop, logging, filters with an exclusion, plots, fonts and styles, and a
+  canvas drawn with every primitive of the draw list;
+- imgui's demo window with every header and tree node of two levels open, the style editor and the metrics
+  window, with a seeded monkey in them;
+- the settings, written to an .ini file and read by another context.
+
+Each of its 992 frames prints a hash of its draw data, its counts and imgui's outputs. On Linux (clang 19), the
+C++ build (-O2) and the converted one print the same 4,227 lines, and nothing on stderr, in debug and in
+release. So does harness.cmd's own path, a Linux conversion in one configuration with the nullptr pass, compiled
+with --this-pointer, and so does the converted imgui built beside the converted fontstash. Its Windows
+conversion builds and links for windows-gnu in debug and in release; without imm32, ImmGetContext is unresolved.
+
+The C++ build (-O0) runs 89.1% of imgui.cpp's lines (7,367 of 8,270), 93.6% of imgui_draw.cpp's (1,929 of
+2,061), 74.1% of imgui_demo.cpp's (1,848 of 2,495), 69.2% of stb_textedit.h's (425 of 614) and 38.6% of
+stb_truetype.h's (1,059 of 2,745). AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and the build
+prints the same. LeakSanitizer finds 12 allocations of 1,456 bytes: columns' data, which imgui 1.53 never frees
+(BeginColumns' reserve).
+
+59 bugs were planted in the converted imgui, one at a time. 45 change its output at once, and 7 more once the
+harness had steps for them: a double click 4 px apart, an excluding filter, a comma between words, a power
+slider's negative side, a narrow plot, undo of typed text and a hex color. 2 were too narrow to show (the list
+clipper's first step for one count of items, the glyph range builder's) and gave way to 2 that show. 5 change
+nothing:
+- stb_textedit's word left with `idx > 0` for `idx >= 0`: index 0 is a boundary either way;
+- a menu bar menu's popup y, which its placement below the bar overwrites (its x shows);
+- the tooltip window's name formatted with %01d, a name for each count either way;
+- ImLinearSweep, which 1.53 never calls;
+- one written to change nothing.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts imgui with the game. libraries/imgui holds the
+7 files in place of the C++ sources and headers, stb_textedit.h and imgui's stb_rect_pack.h among them, and is
+one of the game's roots, as open-vcdiff is. Its cLibrary and its link go. src/Debug/ImGui.kpp and kpp-native's
+imgui_c.cpp go too, since DebugTools and ImguiSDL call imgui's own code. ImguiSDL's `sizeof(ImDrawIdx)`, a macro
+of imconfig.h's, is `sizeof(u32)`, as the converter writes the macro. The game's factorio and factorio-test
+check with 0 errors in Linux debug, release and final and in Windows (windows-gnu) debug and release.
+scripts/ci/kpp-ci.sh builds factorio-test in debug and runs its 9,586 tests, which pass but for the two that open
+IPv6 sockets, which the container has none of. No test draws imgui: the harness is what checks it.
+
+Still to run on Windows:
+- harness.cmd imgui, in a checkout from before the swap: its C++ build links the imgui.lib that build.kpp
+  built;
+- convert.cmd with imgui converted with the game, beside fontstash, which the last two converter changes make
+  safe. It is given as harness.cmd's cxx path gives it: imgui's directory, with stb_rect_pack converted on its
+  own first. programs\factorio then loses overrides\added\src\Debug\ImGui.kpp, native\generate_imgui.py and
+  imgui_c.cpp, native\build.cmd's and link-settings.cmd's imgui, and the imgui smoke test's C interface;
+- the unit tests and the 45 menu maps in debug and release with the swap, and the game's Debug Tools window.
+
+**re2 converts, checked on Linux** (2026-11-30; its Windows gates are still to run). It is re2, Google's
+regular-expression library in C++, as the game's libraries\re2 has it (with its own StringPiece and util\, from before
+re2 took Abseil's). The game matches with it in RegexUtil and 15 more files: technology names and their levels,
+addresses, usernames, game and mod versions, mod dependencies, package names, mouse buttons, exchange strings, the
+URLs it logs without their tokens, the debug adapter's headers, checksum lines, and the path macros of its
+configuration and its updates (MacroReplacer, through RegexUtil::replace). build.kpp compiled it as a C++ library, and
+the game called it through C functions of kpp-native's (re2_c.cpp's kppRe2*), on which the hand-written part of
+overrides/src/Util/RegexUtil.kpp declared the game's RE2 and re2::StringPiece. It is the third C++ library converted
+as the game's code is, after open-vcdiff and imgui; its directory is `cxx-libraries\re2`, whose sources.txt names the
+17 .cc files the game links (re2's bitstate, compile, dfa, nfa, onepass, parse, perl_groups, prog, re2, regexp,
+simplify, stringpiece, tostring, unicode_casefold and unicode_groups, util's rune and strutil). They are given beside
+the library's directory, whose headers the conversion reads (its --ext has no .cc), so RE2::Set, FilteredRE2 and its
+prefilters and mimics_pcre.cc, which neither executable links (build.kpp leaves them out on Windows), are not
+converted. Neither are the 8 headers that none of the 17 includes (set.h, filtered_re2.h, prefilter.h and
+prefilter_tree.h, and util's benchmark.h, flags.h, malloc_counter.h and pcre.h).
+
+The conversion takes the game's overrides, among them 18 source edits of 11 of re2's files:
+- LOG(DFATAL), re2's check of its own state, which no pattern reaches, is LOG(ERROR) in every configuration, as in
+  the library the game linked (build.kpp's fromSource defines NDEBUG): logged, and the search goes on. With
+  LOG_FATAL's text in debug, each of its uses would differ between the configurations, which the merge cannot write
+  as one;
+- FALLTHROUGH_INTENDED, a compiler's own spelling of C++17's fallthrough attribute (an empty statement for MSVC), is
+  C++17's for every compiler, so its uses are kpp's `fallthrough;` on every platform, as they were on Linux;
+- snprintf and vsnprintf are C's on Windows too, where they were MSVC's _snprintf and _vsnprintf. re2 calls them
+  only where nothing is cut short, or tries again until nothing is (StringAppendV), so the text is the same;
+- re2's Mutex, a reader-writer lock (SRWLOCK on Windows, pthread_rwlock_t elsewhere), is std::shared_mutex, kpp's
+  std::SharedMutex, on every platform. Each platform's own headers, which chose between them, are no conversion's;
+- PODArray's memory is `new T[len]`, a std::unique_ptr<T[]> with the count a member of its own, where std::allocator
+  gave it through a std::unique_ptr whose deleter held the count: kpp has no std::allocator, and its UniquePtr no
+  deleter with state (docs/stdlib/uniqueptr.md). prog.h's check that Inst is trivial is the two traits that make a
+  type trivial (kpp has no std::is_trivial);
+- a DFA state's block, the state with room for its arrows and instructions, is `new char[mem]` and freed with
+  delete[], as std::allocator<char> gave it. dfa.cc's special states, the macros DeadState and FullMatchState, are
+  constants of namespace re2, where the state's type is DFA::State;
+- the parser's *, + and ? share one case: C++'s case labels inside the first one's block, reached by goto, are a case
+  of three values in kpp, which has no case label nested in a statement;
+- StringPiece converts to std::string, kpp's one string class, without character traits;
+- a hook (the callback re2 calls as it builds a DFA, a state, a program) is its atomic pointer on every platform. On
+  MSVC it was a union with a plain pointer before it, which its braces initialized: protobuf's hack for an MSVC whose
+  std::atomic<T*> was not constant-initialized, which asserts ATOMIC_POINTER_LOCK_FREE, a C++ macro kpp has not;
+- a pointer in a message is its address as C's %p writes it, as libstdc++'s and MSVC's ostream write one that is not
+  null: kpp's OutStream prints no pointer. It is tostring.cc's "Bad final char", of a state no pattern reaches.
+
+And overrides\re2\util\logging.kpp, the hand-written part of util/logging.h: LogMessage gathers its message in an
+OutStream that keeps what is written to it, where it had a std::ostringstream, which the kpp library has not, so
+that each part prints as std::ostream prints it (an enumeration as its number, where a String writes its name), and
+writes it to stderr as before. own-macros.txt lists logging.h's LOG, LOG_INFO, LOG_WARNING and LOG_ERROR (below).
+
+Fourteen changes came with it. Nine to the converter, each with a cppinput case (the 92 cases pass):
+- a file given after a directory that holds it is written at its path below --convert-base. harness.cmd gives a C++
+  library's directory, then the files its sources.txt names, and re2's are in re2\ and util\: util/util.h had been
+  written as libraries/re2/re2/util/util.kpp;
+- a library header's macros that have the names of the game's macros, which the conversion writes as the game's
+  (Logging::log), are the header's own where overrides/own-macros.txt says so: re2's LOG(severity), `LOG_ ##
+  severity.stream()`, and its LOG_INFO, LOG_WARNING and LOG_ERROR, 81 uses in the 17 files;
+- an object-like macro that is another name for one written out at its uses because it calls a function is written
+  out too, with the use's line: `#define LOG_QFATAL LOG_FATAL`, LOG_FATAL being `LogMessageFatal(__FILE__,
+  __LINE__)`, had become a constant, one LogMessageFatal made as the program starts;
+- a macro that is C++'s fallthrough attribute as a compiler spells it is kpp's `fallthrough;` (FALLTHROUGH_INTENDED,
+  9 uses);
+- std::once_flag and std::call_once are kpp's std::OnceFlag and std::callOnce: RE2's reverse program and named
+  groups and Prog's DFAs, made once and on demand;
+- an #if that calls a function-like macro has the macro's body with the call's arguments, as C's preprocessor expands
+  it. The converter took every such call for 1, a silent wrong answer: sparse_array.h's and sparse_set.h's `#define
+  __has_feature(x) 0`, then `#if __has_feature(memory_sanitizer)`, kept their MemorySanitizer branches. opus's and
+  opusfile's GNUC_PREREQ tests then took MSVC's branches on Windows, where clang-cl compiles the C libraries and
+  defines no __GNUC__: their source edits keep GCC's there (`|| defined(__clang__)`), and they convert as before;
+- an object-like macro whose body names a qualified name is a constant (dfa.cc's DeadState, `reinterpret_cast<
+  DFA::State*>(1)`, and FullMatchState: 24 uses, and 7 more through SpecialStateMax);
+- a function that overrides a virtual function of a class template's instance gets `override` where the template
+  writes the parameters with its own parameters (re2's walkers, `class Compiler : public Regexp::Walker<Frag>` and 7
+  more);
+- `*t += x` of a `std::string* t` is `*t << x`, as `+=` on a named std::string is (tostring.cc's AppendCCChar).
+
+Five to kpp, each with a spec that was pending until it (2,653 pass and 3 are pending):
+- a struct with a flexible array member is default-constructed and destroyed as its other members say (DFA::State's
+  `std::atomic<State*> next_[]`, and the local State that CachedState looks a state up with);
+- a using-declaration of a class qualifies a name as the class does: re2.h's `using re2::RE2;`, then `RE2::Latin1`
+  in the game and the harness;
+- a member class of a class template defined outside it is each instance's member class
+  (SparseArray<Value>::IndexValue);
+- placement new of an array builds its elements in the place it is given, with no cookie: a DFA state's arrows
+  (`new (s->next_) std::atomic<State*>[nnext]`) and its instructions (`new (s->next_ + nnext) int[ninst]`);
+- a static member function named through an object is the function, as C++ has it ([expr.ref]): prog.cc's
+  `std::sort(sorted.begin(), sorted.end(), sorted.less)`.
+
+It was converted with its harness for Windows, Linux and FreeBSD in debug, release and final, and merged. Its 31
+files (the library's 27 and the harness's, with their 3 C import files) have 7 groups whose Windows and POSIX texts
+differ, none between the configurations, and no problem in the merge's report: LogMessageFatal's noreturn attribute,
+bitmap256.h's and re2.cc's bit scans (_BitScanForward64 and _BitScanReverse, __builtin_ctzll and __builtin_clz),
+StringPiece's constructor from a std::string_view, which MSVC's __cplusplus of 199711L leaves out, and RE2::Arg for a
+type with a ParseFrom, which re2.h leaves out for MSVC (3 groups). The nullptr pass writes 192 nullptr (the Unicode
+tables' groups in perl_groups and unicode_groups, and rune.cc's 2), the this pass makes 107 fixes, and the unused
+pass keeps 5 parameters that re2's functions do not read; the explicit-by-default pass finds nothing. The library and
+the harness check with 0 errors for Linux and windows-gnu in debug, release and final.
+
+Its harness (`harness/re2.cpp`) is C++, and runs re2 through what the game calls and through the rest of the
+library the game links:
+- the game's patterns, as its code writes them, on texts it gives them;
+- 161 patterns of each construct of RE2's syntax, valid ones and each kind of error, with 10 option sets (Latin-1,
+  longest match, POSIX syntax with and without Perl's classes, case, never_nl, dot_nl, never_capture, literal): its
+  error and the text it names, its groups, its programs' sizes and fanout, the expression it parsed, the range of what
+  matches, and its matches in 36 texts unanchored, anchored at the start and at both ends, and in parts of them;
+- each engine on its own (the DFA, the one-pass, the bit-state and the NFA ones) on each pattern's program, for each
+  kind of match, the programs' and their reverse programs' instructions, the simplified expressions, the required
+  prefixes and whole DFAs;
+- Replace, GlobalReplace, Extract, QuoteMeta, Rewrite, CheckRewriteString, MaxSubmatch, Consume and FindAndConsume;
+- RE2::Arg's parsers for each type they take, in base 10, 16, 8 and C's, at and past each type's limits;
+- programs too large for the memory they are given, DFAs that run out of it (the states each builds, to the one)
+  and RE2 matching with the other engines after them;
+- random patterns on random texts, in UTF-8 and Latin-1, and threads matching with one RE2 at once;
+- StringPiece's own functions, and UTF-8 as the parser reads it (util/utf.h): runes of 1 to 4 bytes, surrogates,
+  runes past the last and bytes that are no UTF-8;
+- LogMessage, the library's log line, on stderr.
+
+On Linux (clang 19), the C++ build (-O2) and the converted one print the same 41,575 lines, and the same 7 lines on
+stderr, in debug and in release. So does harness.cmd's own path, a Linux conversion in one configuration with the
+nullptr and unused passes, compiled with --this-pointer: harness.cmd now runs convert.cmd's unused pass on a C++
+library's conversion, whose 5 unused parameters kpp refuses. Its Windows conversion builds and links for windows-gnu
+in debug and in release.
+
+The C++ build (-O0) runs 85.3% of the 17 files' lines and their headers' (7,183 of 8,419): 94.5% of prog.cc's,
+89.2% of parse.cc's, 88.2% of compile.cc's, 86.9% of re2.cc's, 78.7% of dfa.cc's, 77.9% of nfa.cc's, 76.3% of
+regexp.cc's and 32.6% of strutil.cc's (CEscape, which none of the 17 calls, and StringAppendV's second try, for a
+text past 1,024 bytes). AddressSanitizer and UndefinedBehaviorSanitizer find nothing, and the build prints the same.
+
+64 bugs were planted in the converted re2, one at a time. 57 change its output at once: 49 its text, 4 by never
+ending (the case folding's two, its table's and the bitmap's next bit) and 4 by stopping it (a capture's slot, the
+one-pass engine's captures, the bit-state engine's visited bits and the sparse set's membership). 4 more once the
+harness had cases for them: POSIX's stacked repetitions past re2's limit (`a{2}` ten times), a range of one character
+(`[a-a]`), a star of a concatenation that only one part makes empty (`(ab*)*`) and the DFA's memory for a state,
+which the states it builds under each limit show. 3 change nothing:
+- the NFA's leftmost-longest match taking a thread's groups at the same end as the best's: in re2's flattened
+  programs, one thread at most reaches the match instruction in a step;
+- SimplifyCharClass's test of a full class changed to one of more than 0x10000 runes: only an empty or a full class
+  gets there, the others being simple;
+- the Latin-1 range's clamp tested at 0xFE, where it sets 0xFF: written to change nothing by mistake, and replaced by
+  one that clamps to 0xFE, which shows.
+
+The swap is on wube/kpp-factorio's branch, and build.kpp converts re2 with the game. libraries/re2 holds the 29
+files (the library's 27 and its 2 C import files) in place of the C++ sources, headers and generators, and is one
+of the game's roots, as open-vcdiff and imgui are. Its cLibrary and its link go, and kpp-native's include of it. The
+game calls re2's own RE2 and StringPiece, so RegexUtil.kpp's hand-written part and kpp-native's re2_c.cpp go too.
+The game's factorio and factorio-test check with 0 errors in Linux debug and release and in Windows (windows-gnu)
+debug and release, and factorio in final on both (factorio-test has no final configuration).
+scripts/ci/kpp-ci.sh builds factorio-test in debug and runs its 9,586 tests, which pass but for the two that open
+IPv6 sockets, which the container has none of. A test that loads the game's data matches each technology's name
+with re2 (TechnologyPrototype's level), and TestModDependencyResolution and TestExchangeString parse with it.
+
+Still to run on Windows:
+- harness.cmd re2, in a checkout from before the swap: its C++ build links the re2.lib that build.kpp built;
+- convert.cmd with re2 converted with the game, given as harness.cmd's cxx path gives it: re2's directory and the
+  files its sources.txt names. programs\factorio then loses overrides\src\Util\RegexUtil.kpp's hand-written part,
+  native\re2_c.cpp, native\build.cmd's and link-settings.cmd's re2, and the regex smoke test's C interface;
+- the unit tests and the 45 menu maps in debug and release with the swap.
+
+**sdl-mixer converts, checked on Linux** (2026-11-30; its Windows and FreeBSD conversions and its Windows gates are
+still to run). It is SDL_mixer 3.2.4, which the game plays its sounds with: SampleSDL loads a sound predecoded
+(MIX_LoadAudio_IO), SoundInstanceSDL plays it on a track with the game's options, gains and speeds,
+QueuedSoundInstanceSDL decodes one with a MIX_AudioDecoder into an audio stream that a track plays, and
+StreamInstanceSDL streams music from the game's packages (MIX_SetTrackIOStream, through
+SDLIOStreamToPackagePathAdapter). It is C, and an unscoped library, as ogg is: the game calls its C functions by their
+names. It calls SDL3's, which stays C, and those of vorbis, opusfile and opus, which are scoped libraries now, so the
+conversion writes their names qualified (`vorbis::ov_read_float`, `opusfile::op_read_float`). Its directory is
+`c-libraries\sdl-mixer`:
+- directory.txt: SDL_Mixer, its directory below libraries\;
+- defines.txt: the decoders the game's build chooses, DECODER_OGGVORBIS_VORBISFILE, DECODER_OPUS and DECODER_WAV.
+  undefined.txt has the other decoders, their loading and SDL3's options (184 names);
+- inputs.txt and c-headers.txt: SDL3's 73 headers, ogg's, and those of vorbis, opusfile and opus, parsed and not
+  written;
+- uses.txt: vorbis, opus and opusfile, the scoped libraries it uses, opus before opusfile, which uses it;
+- exclude.txt: SDL_mixer_loader.h, which loads a decoder's library at run time;
+- source-edits.txt. decoder_vorbis.c's and decoder_opus.c's tables of the functions they would load go, as the game
+  links the libraries: loading them succeeds, and a call through a table is a call of the function. SDL_assert.h's
+  debug level is 2 everywhere, and SDL_assert is kpp's assert, on in debug only, as a converted library's C assert
+  is: the header chose the level by _DEBUG, DEBUG and, under GCC and clang, __OPTIMIZE__, which kpp's configurations
+  do not define. SDL_assert_release stays on, and SDL_assert_paranoid off;
+- system-macros-linux.txt, written by system-macros.py from the Linux release build's flags. Windows' and FreeBSD's
+  are to be written on PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd: links.txt (SDL3's sdl.lib, and the C vorbis, opusfile and opus, which the kpp build replaces with
+  the converted ones), c-sources.txt (ogg's two C files, as for vorbis) and system-libraries.txt (the game's Windows
+  system libraries, of which sdl.lib needs a part).
+
+It needed the converter's changes in "What SDL_mixer's files needed first", "What SDL_mixer's files needed next" and
+"What sdl-mixer's harness needed" above. Its Linux conversion is 10 files (its 8 .c files, SDL_mixer_internal.h and
+its C imports), with no problem; the nullptr pass finds nothing, and the unused pass keeps 13 parameters (the
+decoders' init_track's props and io, the callbacks' total_amount).
+
+Its harness (`harness/sdl-mixer.c`) is C. It makes files of each format SDL_mixer reads (WAV in each encoding, Ogg
+Vorbis with vorbisenc and Ogg Opus with opus, of 1 to 8 channels, chained, looped, and tagged in each way SDL_mixer
+reads tags) and runs them through what the game calls and the rest of the library: loading, predecoding, playing on
+mixers of 1 to 8 channels with each option of MIX_PlayTrack, gains, frequency ratios, channel maps, 3D positions,
+tags, groups, callbacks, fades, loops and seeks, MIX_AudioDecoder, raw PCM and sine waves, with a hash of what each
+step outputs. Then it plays every .ogg file that its list names as the game plays it (harness/sdl-mixer.inputs:
+data\*.ogg). harness.cmd builds it on a new path, for an unscoped C library that uses scoped ones (uses.txt): each
+used library converted on its own first, the driver and the library converted together with them, the passes, and a
+C build that links the C libraries the kpp build replaces. Its checkout must be from before the vorbis, opus and
+opusfile swaps, after which build.kpp builds no .lib of theirs.
+
+On Linux (clang 19, the game's sources of 895f5a5b), the C build at -O0 and at -O2 and the converted one in debug
+and in release print the same 2,947 lines, with nothing on stderr, both through harness.cmd's path and through the
+game's conversion (merged, with its passes). With the game's 4,543 .ogg files they print the same 15,686 lines. They do so also with freed memory
+scribbled over (MALLOC_PERTURB_), and valgrind finds no error in the C -O0 build. The C build runs 85.5% of the lines
+of SDL_mixer's 8 files (4,464 of 5,219) and 265 of their 273 functions: 85.4% of SDL_mixer.c's lines, 82.5% of the
+tag reader's, 86.8% of the WAV decoder's, 82.3% of the Vorbis decoder's and 82.4% of the Opus decoder's.
+
+The harness keeps away from what SDL_mixer and SDL3 do that no conversion could print the same, since C reads memory
+it never wrote or asserts there (the driver's header names each):
+- the sine decoder hands on 256 samples when fewer are left;
+- the A-law and mu-law reader writes past its stack buffer when it reads more than a byte at once;
+- the tag readers copy text that has no end inside its field;
+- the Vorbis reader, at a loop's end in a chained file, hands on samples that its seek back into another link freed;
+- a stereo track on a mono mixer writes a sample past the mix buffer;
+- SDL3's audio queue (SDL_ReadFromAudioQueue) converts what it read with the channel map of the track it read from,
+  which reading past that track's end freed when the queue already kept 8 spare tracks. Valgrind counted 235,066
+  such reads in 8 places, and the C build crashed under MALLOC_PERTURB_. A Vorbis link that changes the format to 3,
+  5, 6, 7 or 8 channels gets a map, so each such link of the harness is one block of VORBIS_decode, 64 frames, which
+  no read goes past;
+- two SDL_asserts: OPUS_decode counts the frames of a loop back with the channels of the link before, and a track's
+  output stream takes no more than 8 channels.
+
+Two more show in what it prints, the same in both builds. MIX_SetTrack3DPosition compares the new y with the old z
+(`tposition3d[2] != position->y`), so a move along y alone, to where the old z was, is not applied. And
+MIX_CreateAudioDecoder_IO hands its decoder the whole stream, where a track's decoder gets the part between the
+file's tags.
+
+58 bugs were planted in the converted SDL_mixer, one at a time: 19 in SDL_mixer.c, 10 in the tag reader, 10 in the
+Vorbis decoder, 7 in the WAV decoder, 5 in the spatialization, 5 in the Opus decoder, and one each in the raw and
+sine decoders. 57 change its output, two of them only once the harness had cases for them: the MusicMatch tag's
+check of its image's size (the bytes between the tags, read as raw audio, show each tag's length) and a loop time in
+minutes and seconds (`result * 60`). The 58th cannot change any output. It shuffles the cross product's second
+operand otherwise, which, with the listener's fixed orientation (at 0,0,-1, up 0,1,0), changes the right vector only
+along up, and every position's projection has none of that.
+
+Still to run on PRACOVNA:
+- system-macros.py for sdl-mixer on Windows and FreeBSD, then its Windows and FreeBSD conversions and the platforms'
+  merge;
+- harness.cmd sdl-mixer, in a checkout from before the codec swaps;
+- the swap (libraries/SDL_Mixer converted, an unscoped library of the game's build, its cLibrary and its link
+  gone), convert.cmd, and the unit tests and the 45 menu maps in debug and release.
+
+**curl converts, checked on Linux** (2026-12-01; its Windows and FreeBSD conversions and its Windows gates are still
+to run). It is curl 7.71.1, the game's HTTP client: Http's CurlHandle, CurlManager and HttpSharedState make the mod
+portal's requests, the server list's, the uploads and the downloads, over the easy interface and over a multi handle.
+It is C, and an unscoped library: the game calls its C functions by their names. It uses zlib, a scoped library, whose
+names the conversion writes qualified (`zlib::inflate`). Its TLS is Schannel on Windows (config-win32.h) and OpenSSL
+off Windows (curl_config.h), whose headers stay C imports: the conversion writes out the function-like macros of
+OpenSSL and glibc that curl calls, and kpp's C import compiles the inline functions they call (kovarex's choice on
+2026-11-30, over a C wrapper). Its directory is `c-libraries\curl`:
+- sources.txt: lib and include, not the command-line tool;
+- defines.txt: build.kpp's curl.define, its static library's own build (CURL_STATICLIB, BUILDING_LIBCURL,
+  BUILDING_WARNLESS_C), and Linux's and FreeBSD's HAVE_CONFIG_H. undefined.txt has 217 names: 191 that nothing
+  defines, and 26 that only the libraries' own fallbacks define (20 curl's, 6 of zlib's zconf.h);
+- includes.txt, and includer-headers.txt: the 61 headers that rely on curl_setup.h's macros without including it,
+  as every file of curl includes it first;
+- inputs.txt and c-headers.txt: zlib's interface, parsed and not written; uses.txt: zlib;
+- exclude.txt: the configurations of other systems, which curl_setup.h includes for them alone;
+- source-edits.txt: curl_config.h's strerror_r is GNU's on Linux, where kpp's C import reads glibc with
+  _GNU_SOURCE, as the game's C++ does, and curl's C build, without it, POSIX's. import-differences-linux.txt names
+  the functions the import declares otherwise than the C build, and what the converted code does about each:
+  strerror_r, and glibc 2.38's C23 sscanf, strtol and strtoul, which read a 0b prefix;
+- added\libraries\curl\curl_import_defines.kpp: CURL_STRICTER for the program's import of curl.h, so that its
+  handle types are curl's structs (`typedef struct Curl_easy CURL;`), as the library's own build has them, and not
+  void, which declared each of curl's functions a second time with other types;
+- system-macros-linux.txt, written by system-macros.py from the Linux release build's flags, here from the cloud's
+  glibc 2.39 and OpenSSL 3; the committed one is to come from the game's Debian 11 sysroot (glibc 2.31, OpenSSL
+  1.1.1w), and Windows' and FreeBSD's are to be written on PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd: links.txt (the C zlib, which the kpp build replaces with the converted one) and
+  system-libraries.txt (Winsock, wldap32 for curl's LDAP, and the crypt32 and advapi32 of Schannel).
+
+It needed the converter's changes of 15aef9b87 to 9c1febe47: C's parse (a function whose return type its declaration
+defines, `0 tDAYZONE` of a macro whose body is a signed integer, a declarator's `*` in a macro), GCC's packed layouts
+and their alignment, the imports of OpenSSL's headers and of POSIX's socket headers, C's scopes of an enumerator in a
+struct and of a tag a variable names too, statics a header names, a stringized argument in a macro's expansion,
+empty `if` statements, and "A header converted once, where an includer gives it other macros first", "A system
+header's function-like macros" and "The declarations of the system functions a C library calls" above. Its Linux
+conversion is 177 files with no error; the nullptr pass writes 5 literal 0s nullptr, and the unused pass keeps 2
+locals with [[maybe_unused]]: dotdot.c's clen, which it assigns and never reads, and openssl.c's imported_native_ca,
+which only code for other configurations reads.
+
+Its harness (`harness/curl.c`) is C. It serves itself on 127.0.0.1, from threads of its own: an HTTP server, a proxy
+that asks for a password and tunnels CONNECT, and, where curl's TLS is OpenSSL's, two HTTPS servers with certificates
+of the harness's own CA, one asking for a client certificate. It runs curl's API that needs no server (escaping,
+curl's printf in each conversion, flag, width and precision, curl_getdate, the URL API, every error's text, and the
+cookie engine fed, dumped, written to a jar and read back), then requests as the game makes them, over the easy
+interface and over a multi handle as CurlManager drives it: bodies by length, chunked and compressed, redirects,
+POST, PUT and chunked uploads, MIME and formadd posts, basic and digest passwords, cookies across hosts, ranges,
+custom methods and headers, the proxy, a share handle, the resolver thread, file:// URLs, curl_easy_send and
+curl_easy_recv, curl's log, and the failures a server can give; then HTTPS: certificates checked by name, wildcard and
+address, failing and not checked, CURLOPT_CERTINFO, TLS 1.2 and 1.3, cipher lists, session resumption, a pinned key,
+client certificates from files and from memory, and the proxy's tunnel; and, at the end, curl_global_init_mem's
+memory functions. Each transfer prints its result, the error buffer, the response's headers and body and what
+curl_easy_getinfo says of it; the server answers what it received.
+
+On Linux (clang 19, the game's flags for curl, its curl as wube/kpp-factorio has it since 4f283a930e), the C build at
+-O0 and at -O2 and the converted one in debug and in release print the same 5,068 lines, with nothing on stderr,
+through harness.cmd's path for an unscoped library that uses scoped ones (emulated on Linux), and so do 32 runs of
+the four, four at once. Valgrind finds no error in the C -O0 build nor in the kpp debug one, and nothing lost. The C
+build runs 41.6% of the lines of curl's 93 .c files (15,654 of 37,602) and 637 of their 1,185 functions. The 28 files
+it never enters, 11,927 lines, are the protocols the game does not use (FTP, SMTP, IMAP, POP3, SMB, TFTP, telnet,
+DICT, gopher, RTSP), DoH, SOCKS, netrc, the authentications the harness's servers do not offer (NTLM, SASL's) and
+their helpers; of the other 65 it runs 61.0% (15,654 of 25,675): 66.7% of http.c, 69.0% of transfer.c, 60.9% of
+url.c, 56.7% of multi.c, 76.2% of cookie.c and 49.4% of openssl.c.
+
+Checking curl found two silent miscompiles, which its harness showed, and a slip of the converter's layout:
+- bf7daabc2: a printf or fprintf that is a macro of the library (curl_printf.h's `#define fprintf curl_mfprintf`)
+  was rewritten as kpp's print pieces, which curl's function then took as its arguments, the first piece its format:
+  each cookie of the jar was written as a format, without its line end;
+- 91e7521ef: the standard library's struct tm was the UCRT's 36 bytes on every target, and off Windows the C library
+  wrote 20 bytes past it (curl's Curl_gmtime, which gmtime_r fills: a time condition's header and a file:// URL's
+  Last-Modified);
+- a957f14c9: the conversion's marks counted in the alignment of continuation lines, which moved curl's progress meter
+  lines 65 columns right (zlib's, zstd's, re2's and open-vcdiff's too).
+
+The harness keeps away from what curl 7.71.1 does that no two builds could print the same:
+- a full connection cache closes the connection used longest ago, by milliseconds, and of two used in the same one
+  the first by its hash of their hosts and ports, which the system's ports choose: the logged transfers have a
+  handle of their own, whose cache holds their 5 connections. An address curl logs (`Found bundle for host
+  127.0.0.1: %p`) is written ADDRESS;
+- a chunked upload with trailers leaves its trailers state to the handle's next chunked upload, whose first chunk
+  size is written before its buffer: it has a handle of its own;
+- the Proxy-Authorization header curl makes for a CONNECT is freed once a tunnel is made, not where the proxy refuses
+  it, and the handle's next request may send it, to whichever server: the refused tunnel has a handle of its own.
+And it prints two more as they are, the same in both builds: CURLINFO_OS_ERRNO and CURLINFO_RETRY_AFTER survive
+curl_easy_reset, and the game's Linux curl never uses a connection a second time. Its curl_config.h has neither
+HAVE_GETPEERNAME nor HAVE_GETSOCKNAME (Windows' config-win32.h has both), so curl never learns a connection's address
+(CURLINFO_PRIMARY_IP is empty) and takes each connection it keeps for one still resolving its name (`Connection #3
+is still name resolving, can't reuse`): on Linux each request makes a new connection, a TLS handshake included.
+
+40 bugs were planted in the converted curl, one at a time, each an operator changed on a line the C build runs
+(`<` and `<=`, `>` and `>=`, `==` and `!=`, `&&` and `||`, `+ 1` to `+ 2`, `- 1` to `- 2`, `++` to `--`, chosen at
+random among 1,230 such lines), and the harness built in debug. 24 changed its output, and 7 more once the harness
+had cases for them: a null string printed with a precision of 4, cookies of several domains (curl lists them in its
+hash's order), a cookie file still to read at a FLUSH with no jar, a chunked response and a POST that the server asks
+a password for in curl's log, a certificate and key from memory used twice (curl finds their session by the bytes),
+and curl_global_init_mem after the last cleanup. The other 9 cannot change any output:
+- multi.c's close of a connection after a transfer error, which multi_done closes anyway after a premature end (the
+  reason is printed only by a debug build of curl);
+- Curl_infof's test of a message cut short (`len >= sizeof(print_buffer)`), false either way: curl_mvsnprintf
+  returns at most the buffer's size less one;
+- cookie.c's `else if(co->expires < 0)` made `<=`, reached only where expires is not 0;
+- content_encoding.c's test for zlib's own gzip reading: the other path hands zlib the same bytes, and the state it
+  passes on is read only before a deflate stream's first output;
+- curl_threads.c's test of a failed malloc and openssl.c's of a negative ex_data index, neither of which happens;
+- transfer.c's read loop with `||` for `&&`: one more read, which would block, or more reads in one call, which only
+  the pieces given to the write function show, and those depend on timing;
+- openssl.c's `len > (size_t)INT_MAX ? INT_MAX : (int)len` made `>=`, the same value;
+- strerror.c's removal of a `\r` at index 1 or more made 2 or more: no glibc message has one.
+
+Still to run on PRACOVNA:
+- system-macros.py for curl on Linux from the Debian 11 sysroot, and on Windows and FreeBSD, then its Windows and
+  FreeBSD conversions and the platforms' merge;
+- harness.cmd curl (on Windows, without the HTTPS cases: Schannel);
+- the swap (libraries/curl converted, an unscoped library of the game's build, its cLibrary and its link gone),
+  convert.cmd, and the unit tests and the 45 menu maps in debug and release.
+
+**SDL3 converts, checked on Linux** (2026-12-02; its Windows and FreeBSD conversions and its Windows gates are still
+to run). It is SDL 3.4.18, the game's window and OpenGL context, its keyboard, text, mouse and gamepad input, its
+sound output, clipboard and message boxes (SDLWindow, SDLInputUtil, GameControllerUtil, SoundInterfaceSDL,
+MessageDialog, imgui's SDL backend), and what sdl-mixer is built on. It is C, an unscoped library: the game calls its
+functions by their names. Its Linux build reaches the system's X11, xcb, EGL, OpenGL, D-Bus, ALSA, PulseAudio, udev,
+evdev, xkbcommon, DRM and GBM headers, which stay C imports. Its directory is `c-libraries\SDL3`:
+- sources.txt: the 296 .c files of the game's Linux build (build.kpp's sdl) and the 314 headers they include;
+  directory.txt: SDL3;
+- defines.txt: build.kpp's sdl.define (SDL_MAIN_HANDLED, SDL_USE_BUILTIN_OPENGL_DEFINITIONS, SDL_SENSOR_DISABLED, and
+  Linux's and FreeBSD's _THREAD_SAFE and USING_GENERATED_CONFIG_H), and one the C build has not:
+  SDL_DISABLE_DLOPEN_NOTES, SDL's own switch for the ELF notes that name the libraries it loads, for distributions'
+  packaging tools, which nothing of the game reads. undefined.txt has 407 names;
+- includes.txt and inputs.txt: kpp-native's sdl-linux configuration first (Factorio's build_config_linux without
+  Wayland, PipeWire and XInput2's gestures), as build.kpp's Linux include directories have it; includes.txt's lines
+  have no platforms, so the conversion is Linux's;
+- c-headers.txt: SDL's 86 public headers and the 15 Khronos Vulkan headers it carries, imported, not written
+  (`include\SDL3\SDL_dialog.h` by its path, beside the dialog drivers' src/dialog/SDL_dialog.h, which is converted);
+- includer-headers.txt: `* SDL_internal.h`, which every file of SDL3's includes first (its configuration, its
+  dynamic API's renames, stdlib.h and float.h, then SDL.h), SDL_opengl.h for SDL_opengl_glext.h, and
+  SDL_vulkan_internal.h for vulkan.h and vulkan_core.h;
+- in-place-includes.txt: the 15 headers that a file includes with macros of its own each time, written in place at
+  each #include: yuv2rgb's two template headers, SDL_rect_impl.h (SDL_Rect's functions, then SDL_FRect's), the lists
+  of the functions SDL loads of the X11 and KMSDRM drivers, the Vulkan GPU driver, the OpenGL renderers and Steam's
+  storage, SDL_stb.c's stb_image.h and miniz.h, and hidapi's Linux backend;
+- private-names.txt: the Steam controller's HID keyboard keys (KEY_A ...), which Linux's input-event-codes.h has as
+  macros, named after their file;
+- source-edits.txt: SDL_assert is kpp's assert, at SDL's debug level in every build, as a converted library's C
+  assert is; SDL_progressbar.c includes SDL_internal.h first, as every other file does; the dynamic API is off
+  (below); the X11 and KMSDRM drivers read SDL's own copy of Khronos's EGL headers, as SDL_egl.c does;
+  SDL_vulkan_internal.h defines Vulkan's beta extensions, as SDL_gpu_vulkan.c includes vulkan.h; SDL_qsort.c's
+  assert is a function-like macro, as each of its uses is a call;
+- added\libraries\SDL3\SDL3_import_defines.kpp and SDL3_import_defines_x11.kpp: the program's import of SDL's headers
+  reads them as SDL's own build does (SDL_MAIN_HANDLED, SDL's own OpenGL and EGL definitions, no dlopen notes, Vulkan
+  without prototypes, with its beta extensions and, on Linux and FreeBSD, its Xlib and XCB platforms), and with
+  SDL_INTERNAL, so that SDL_Surface and SDL_Texture are the converted SDL_surface_c.h's and SDL_sysrender.h's, which
+  begin with the public fields;
+- system-macros-linux.txt, here from the cloud's headers (glibc 2.39), written by a copy of system-macros.py that
+  writes it despite 17 differences between those headers and kpp's C import of them that the game's Debian 11
+  sysroot has not (X11's extension and GL headers, which the import does not read alone, and glibc 2.39's __isoc23_
+  functions); the committed one is to come from that sysroot, and Windows' and FreeBSD's from PRACOVNA;
+- for harness.cmd: clib.txt (build.kpp's sdl) and system-libraries.txt (the game's Windows libraries, as sdl-mixer's).
+
+SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each of its public functions calls through a
+table that the SDL3_DYNAMIC_API environment variable can fill from another SDL library. The conversion turns it off,
+as SDL_dynapi.h says a build may, so SDL's calls go direct and that variable swaps in nothing; keeping it on needs the
+converter to learn a file's own view of the headers it includes first (SDL_dynapi.c sees SDL as a program does, not
+as SDL's own files do). It is an open question in design.md.
+
+It needed the converter's changes of f810dc0da and 1adf9a583 to 19898929b: the entries from "What SDL3's files
+needed first" to "A C header's code given its includers' object macros where C reads them" above, and, before them,
+a `//` or `/*` inside a directive's string literal, names in capitals side by side as pieces of one string, macros
+of nothing through other macros, a macro of statements used without a `;`, macros of attributes that lay nothing
+out, a macro's use at file scope that defines functions, a type as a macro's argument, C's compound literals and
+array designators, the else after a macro that is an if statement, roots named by as many of their directories'
+names as tell them apart (52 of SDL3's files were written into another directory of the same name), headers written
+in place at each #include, a header's provider reached through the headers it includes, and the groups C skips at a
+header's second #include. Its Linux conversion is 475 files with no error; the unused pass keeps 1,164 parameters
+with [[maybe_unused]], callbacks' and drivers' that SDL does not read, and the nullptr pass writes 2 literal 0s
+nullptr, the first members of two Vulkan structs (`= { 0 }`).
+
+Converting it found six silent wrong answers, each fixed with its case:
+- 3fce83414 and 9a11cebfb: the converter replaced a macro that names itself in its replacement again in each pass of
+  its rescan, to the 16th, where C replaces it once: `#define grow(n) grow((n) + 1)` made grow(1) add sixteen 1s
+  more, and inside another macro's expansion too;
+- 798668dbe: kpp took `struct Missing*` in a function's body for an empty class, whose size was 1 with no error;
+- d9e0601fd: the converter wrote the argument that a macro stringizes or pastes without its system macros expanded
+  (SDL_assert_release's message read "viewport != NULL", where C writes NULL's expansion), and a function-defining
+  macro's argument as written (`STRING_OF(LIMIT)` returned "LIMIT", where C returns "12");
+- 19898929b: the converter converted a header once, with the macros its first includer defines last, not those in
+  force at each #include: SDL_rect.c includes SDL_rect_impl.h for SDL_Rect and again for SDL_FRect, and the
+  conversion had SDL_FRect's functions alone (a link error there), and a header that one file includes with FACTOR 2
+  and another with 3 multiplied by 2 in both.
+
+Its harness (`harness/SDL3.c`) is C, and runs SDL headless, as a test does with no screen, sound card or gamepad: the
+dummy video and audio drivers, the software renderer and virtual joysticks, beside SDL's own code that needs none of
+them. It runs SDL_snprintf and SDL_sscanf of each conversion, the integer and float parsers and printers, the string,
+UTF-8 and wide string functions, iconv, qsort and bsearch, the random numbers, checksums, math functions and
+environments; hints with their priorities and callbacks, properties of each type, I/O streams of each kind and their
+endian readers and writers; rectangles of ints and of floats; every pixel format's masks and names, colors mapped
+both ways, surfaces converted between the formats, filled, blitted in each blend mode with color and alpha mods,
+color keys and RLE, scaled, tiled, stretched, flipped, rotated, premultiplied, written to BMP and PNG and read back,
+and YUV converted both ways; samples converted between formats, channels and rates, audio streams with gains, ratios
+and channel maps, SDL_MixAudio, WAV files of each encoding, and the dummy driver's devices; each event type's
+description, the event queue with its filters, watches and registered types, the keyboard's names and keymap, and
+virtual joysticks as joysticks and as gamepads (axes, buttons, hats, balls, touchpads, sensors, rumble, LED,
+mappings); displays and their modes, windows (sizes, positions, flags, the events they send, popups, modal windows,
+the window surface), keyboard, text and mouse input as a video driver sends it, cursors, the clipboard and the
+primary selection, and the software renderer into a window and into a surface (points, lines, rectangles, geometry,
+textures of each blend and scale mode, nine-grid and tiled, debug text, viewports, clips, scales, logical
+presentations, targets), each read back; threads, mutexes, conditions, semaphores, read-write and spin locks,
+thread-local storage and atomics, of which it prints only what no interleaving changes; the log; dates and times;
+and files and storage below its current directory. Each of its 38 tests prints what it gets back, hashed where it is
+large; `DRV_ONLY=testName` runs one.
+
+On Linux (clang 19, the game's flags for SDL), the C build at -O0 and at -O2 and the converted one in debug and in
+release print the same 2,376 lines, with nothing on stderr, through harness.cmd's path for an unscoped library
+(emulated on Linux, with the unused and nullptr passes), and so do 32 runs of the four, four at once. Valgrind finds
+no error in the C -O0 build nor in the kpp debug one, each test run alone, and nothing lost. The C build runs 27.2%
+of the lines of the 220 .c files of SDL3's Linux build that hold code (35,046 of 128,683) and 1,990 of their 5,313
+functions. The 85 files it never enters, 42,994 lines, need a display, a sound server or a device: the X11 and KMSDRM
+video drivers, EGL, the Vulkan GPU driver and the GPU API, the Vulkan, OpenGL, OpenGL ES 2 and GPU renderers, evdev,
+the ALSA, PulseAudio and disk audio drivers, haptics, sensors, cameras, processes, Steam's storage and the offscreen
+driver; of the other 134 it runs 40.9% (35,046 of 85,689): 65.6% of SDL_surface.c, 78.3% of SDL_pixels.c, 87.7% of
+SDL_blit_slow.c, 81.5% of SDL_blit_N.c, 75.5% of SDL_audiocvt.c, 69.2% of SDL_events.c, 60.2% of SDL_render.c,
+40.1% of SDL_video.c, 58.0% of SDL_gamepad.c and 90.6% of SDL_string.c.
+
+The harness keeps away from four bugs of SDL 3.4.18, which read past the memory they are given or through a null
+pointer, or free memory twice, and from a leak:
+- SDL_CopyProperties copies the string that a number, float or boolean property keeps once it is read as a string,
+  and both property sets free it (CopyOneProperty);
+- the blitters of fewer bits than a byte (BlitBto1 to BlitBto4) read past each row where they start past its first
+  pixel, past the surface in its last row;
+- SDL_StretchSurfaceUncheckedLinear reads a null pointer where SDL_BlitSurfaceTiledWithScale tiles into a place
+  smaller than a tile, from RGB565 and RGB24;
+- SDL_Blit_Slow_Float's ReadFloatPixel reads a pixel of fewer bits than a byte as a byte at its x, past its row and,
+  in the last rows, past the surface, and makes it black whatever its color; SDL takes it where either format has
+  more than 4 bytes a pixel or their colorspaces differ (a 10-bit format's is HDR10): the harness converts no such
+  surface into the 16-bit, float and 10-bit formats and blits none into RGBA64_FLOAT and XRGB2101010;
+- SDL_DestroyAudioStream frees no channel map: SDL frees a stream's where it is set again or its side's channels
+  change, so the harness sets them to none first.
+
+60 bugs were planted in the converted SDL3, one at a time, each an operator changed on a line the C build runs (as
+curl's, chosen at random among 2,003 such places in 220 files), and the harness built in debug. 31 changed its output
+or its exit, 3 only valgrind saw, and 15 more changed its output once the harness had cases for them: MISC3's button, a
+trigger rumble's end, half floats' infinities, a texture's address mode on one axis, relative mouse mode outside the
+window, an empty primary selection, the triggers at rest, a surface's properties at its destroy, the d-pad's down,
+UTF-8's 0xEF lead byte, a window moved along one axis, a gamepad's sensors where SDL has none, a 96000 Hz spec, a leap
+second and the gain of a float stream. 2 of the 3 change its output or exit now, and valgrind finds the third
+(SDL_CopyClipboardMimeTypes made to write past its allocation). The other 11 cannot change any output:
+- SDL_video.c's Vulkan unload with `||` for `&&`: the dummy driver loads no Vulkan and has no unload function;
+- SDL_audiocvt.c's `work_buffer_allocation >= newlen` made `>`: a work buffer of the size needed is allocated again,
+  of the same size;
+- SDL_render.c's line length test `numpixels > MAX_PIXELS` made `>=`: a line clipped to its viewport has far fewer
+  pixels than the limit, four times the viewport's larger side;
+- SDL_render.c's `want_aspect > real_aspect` made `>=`: equal aspects give the same integer scale either way;
+- SDL_blit_copy.c's overlap test made `<=`: memmove for memcpy where two regions meet, the same bytes;
+- Linux's joystick code's `inotify_fd >= 0` made `>`: descriptor 0 is stdin, never inotify's;
+- SDL.c's `subsystem_index >= 0` made `>`: no subsystem of SDL3's has index 0;
+- SDL_audioqueue.c's `track->head >= len` made `>`: the other path copies the same bytes into the caller's buffer;
+- SDL_hidapi.c's sandbox test made `==`: it decides only how HID devices are found, and the harness has none;
+- SDL_audiocvt.c's `freq_ratio > max_freq_ratio` made `>=`: the ratio is clamped to the same value;
+- SDL_bmp.c's `SDL_SeekIO(...) < 0` made `<=`: the seek returns the position, 2 or more.
+
+Still to run on PRACOVNA:
+- system-macros.py for SDL3 on Linux from the Debian 11 sysroot, and on Windows and FreeBSD, includes.txt's lines for
+  each platform, then its Windows and FreeBSD conversions and the platforms' merge;
+- harness.cmd SDL3, whose path for an unscoped library runs no passes yet, which SDL3's conversion needs (the unused
+  and nullptr passes above);
+- the swap (libraries/SDL3 converted, an unscoped library of the game's build, its cLibrary and its link gone),
+  convert.cmd, and the unit tests and the 45 menu maps in debug and release.
+
+**png converts, checked on Linux** (2026-12-02; its FreeBSD conversion and its gates are still to run). It is libpng
+1.6.59, the game's PNG reader on Linux and FreeBSD: SpriteLoaders' loadCrossPlatformPNG gives each sprite sheet to
+PngLoad's preloadPng, which reads it as RGBA8 (png_set_strip_16, expand, gray_to_rgb and add_alpha, png_read_image
+and no png_read_end), and whose error function throws RuntimeError through libpng's frames; Windows reads PNGs
+through GDI+ and builds no libpng. It is C, an unscoped library: the game calls its functions by their names
+(`extern "C" import "png/png.h"`). It uses zlib, a scoped library, whose names the conversion writes qualified
+(`zlib::inflate`). Its directory is `c-libraries\png`:
+- sources.txt: libpng's 15 .c files and arm\'s 3, which build.kpp's png compiles on Linux and FreeBSD (arm\'s are
+  nothing on x86-64, where __ARM_NEON is undefined), and the 7 headers they include. It has no defines.txt:
+  build.kpp's png defines NDEBUG, which no line of libpng tests;
+- includes.txt: zlib's directory, and libraries\, through which `png/png.h` reaches libpng's headers, so that a
+  program's import of it is given png_jmpbuf and libpng's other function-like macros;
+- c-headers.txt: libpng's interface (png.h, pngconf.h and pnglibconf.h) and zlib's, imported, not written;
+  inputs.txt: zlib's interface, parsed with libpng; uses.txt: zlib;
+- includer-headers.txt: pngconf.h, which tests the features that pnglibconf.h chooses and png.h includes first, and
+  pngstruct.h, pnginfo.h and pngdebug.h, which test pngpriv.h's macros and which only it includes;
+- undefined.txt: 121 names, each undefined in the C build too where the conversion takes it so (clang's -E -dD of
+  each source file, followed to each #if line that names one), but six that the C build reads after libpng's own
+  headers or a system header defined them, to the same code: png.h's PNGLCONF_H, pngconf.h's PNG_IMPEXP,
+  PNG_DEPRECATED and PNG_PRIVATE, and zconf.h's ZLIB_CONST and SEEK_SET (the file says why of each);
+- system-macros-linux.txt, here from the cloud's glibc 2.39; the committed one is to come from the game's Debian 11
+  sysroot, and FreeBSD's from PRACOVNA, so it is converted for Linux alone so far;
+- links.txt: the C zlib, which both of the harness's builds link, the kpp build replacing it with the converted one.
+
+It needed the entries from "setjmp's second return" to "Declarations through C macros, and casts that a C macro
+writes as its argument" above: the previous converter's conversion of libpng had 19 errors, and kpp's code generation
+had no returns_twice, which libpng's errors need. Its Linux conversion is 23 files with no error; the unused pass
+keeps nothing, and the nullptr pass writes 7 literal 0s of libpng's nullptr (`create_struct.longjmp_fn = 0;`).
+
+Its harness (`harness/png.c`) is C. It runs libpng's integer helpers and cHRM's end points as XYZ; the writer, into
+memory, over every color type and bit depth, interlaced and not, at each filter, zlib level, strategy, window and
+memory level, with a row callback and flushes, each image read back and compared with what was written; the
+sequential reader with each transform (expand, strip and scale 16 to 8, gray to RGB, RGB to gray, BGR, swapped and
+inverted alpha, inverted gray, packing, byte swap, filler, shift, 16-bit expansion, gamma, background, alpha modes,
+quantize, a user transform) over each written image, row by row and whole; the write transforms through
+png_write_png; the progressive reader, fed in pieces of 1, 7, 64 and 1000 bytes and whole, paused and skipping; the
+simplified API, reading into every format, with a background and colormaps, and writing each back; every ancillary
+chunk written and read back at the ends of its range, with what libpng mends or refuses (keywords, ICC profiles, a
+tRNS gray level and a palette index out of range, a palette too long for its depth, a pCAL of 256 parameters);
+libpng's errors through longjmp (a bad signature, CRC errors under each CRC action, a truncated stream, a bad IHDR, an
+empty PLTE, an interlaced image whose last IDAT is broken read as PngLoad reads, the user limits, a broken zlib
+stream, MNG's features, warnings and benign errors); libpng's memory through counting malloc and free functions,
+every allocation given back; and then each PNG of a list, read as PngLoad reads it and through the simplified API,
+each image hashed.
+
+On Linux (clang 19, the game's flags for libpng: NDEBUG and zlib's directory), the C build at -O0 and at -O2 and the
+converted one in debug and in release print the same 9,297 lines for 12 of the game's PNGs, 12,705 for 225 (every
+40th of data\'s 8,971, sorted: RGBA, gray with alpha, palette, RGB and gray, one interlaced) and 17,461 for the 523
+of data\core\graphics (harness\png.inputs; 1-, 2- and 4-bit palettes and 1-bit gray among them, and an empty file),
+with nothing on stderr, through harness.cmd's path for an unscoped library that uses scoped ones (emulated on
+Linux, with the unused and nullptr passes), and so do 32 runs of the four on the 12, four at once. Valgrind finds no
+error in the C -O0 build nor in the kpp debug one, apart from zlib's reads in slide_hash (below), and nothing lost;
+MemorySanitizer finds none in the C build. The C build runs 73.7% of the lines of libpng's 15 .c files (12,623 of
+17,118) and 431 of their 529 functions: 85.0% of pngwutil.c, 97.3% of pngwtran.c, 84.2% of pngpread.c, 80.9% of
+pngread.c, 79.5% of pngrutil.c, 70.8% of pngrtran.c, 68.8% of pngwrite.c, 63.4% of pngset.c, 60.8% of png.c and
+55.5% of pngget.c.
+
+The harness keeps away from what no two builds could print the same:
+- the bits after a row's last pixel in its last byte, at a depth below 8, are what the row buffer held as libpng
+  allocated it (png_combine_row writes the pixels' bits alone): each row is hashed without them;
+- with no background, the simplified API composes an image with alpha onto what the caller's buffer holds (png.h):
+  the harness fills it with the same bytes in every build;
+- png_sig_cmp returns memcmp's result, whose size C leaves to the implementation: glibc's memcmp gives -66 for a
+  GIF's signature, and so does the C build, while kpp's release build, which inlines png_sig_cmp into the harness
+  across files, has LLVM compare the 8 bytes it knows in place and give -1, as clang's -flto would: it prints the
+  sign.
+Two kinds of valgrind's reports are no bug of libpng's. zlib's deflate reads entries of its prev[] that it never
+wrote, as its slide_hash says ("If n is not on any hash chain, prev[n] is garbage but its value will never be used"):
+a suppression of slide_hash leaves them out, in the C build by its name and in kpp's by `deflate.kpp`, the name that
+each private function of the converted deflate.c has in the executable's symbol table. lld reads the `@` of kpp's
+private symbols (`deflate.kpp@<tag>::slide_hash`) as ELF's version separator and keeps what is before it, so a tool
+that names functions by the symbol table shows the file's name for each private function of a kpp program on Linux.
+And at -O2, and in kpp's release build, LLVM writes png_combine_row's masked merges as xors, whose definedness
+memcheck does not follow: valgrind runs on the -O0 and debug builds.
+
+A kpp exception thrown in libpng's error function passes through the converted libpng's frames, as PngLoad's
+RuntimeError does through the C library's: a test that throws one through an `extern "C"` kpp function catches it,
+in debug and in release.
+
+80 bugs were planted in the converted libpng, in two batches of 40, one at a time, each an operator changed on a line
+the C build runs (as curl's, chosen at random among 1,117 such places in libpng's 15 files, and among 1,148 once the
+first batch's cases ran more), and the harness built in debug and run on the 12 PNGs, with valgrind. 45 changed its
+output or its exit, or hung, at first (19 and 26), and 23 more once the harness had cases for them, 2 of which only
+valgrind sees (the BGR and inverted gray write transforms made to step past a row's end): gray and linear colormaps,
+an ICC profile's tag outside it, the 31st of December, a 16-bit background composed onto an expanded 8-bit image, a
+warning longer than libpng's messages, an sBIT of every bit, keywords of spaces and of characters a keyword may not
+hold, an interlaced image narrower than 5 pixels read progressively, RGB to gray by a cHRM's primaries, a background
+whose green differs, each rendering intent, a bKGD gray level out of range, an interlaced image whose last IDAT's CRC
+is wrong read as PngLoad reads, a palette index past the palette written, a keyword of one character, a pCAL of 256
+parameters, color type 1, a palette too long for its depth, an empty PLTE, a white point the primaries cannot make
+and a bad signature past its third byte. Two picks fell inside a comment (pngrtran.c's `/* color_type == PALETTE &&
+!PNG_BACKGROUND transformation */`). The other 10 cannot change any output:
+- png.c's png_icc_tag_char `byte <= 126` made `<`: a tag's name is printed only after is_ICC_signature, which takes
+  letters, digits and spaces, never 126;
+- pngset.c's `num_chunks + old_num_chunks > UINT_MAX/5` made `>=`: 858,993,459 chunks, 4 GB of names;
+- png_check_fp_number's `while (i < size)` made `<=`: each caller's string has a NUL at size, which ends the number
+  as the loop's end does;
+- pngset.c's `max_text < INT_MAX-8` made `<=`: 2,147,483,639 texts;
+- pngset.c's `old_num_chunks > 0` made `>=`: with no chunks the list is null, an emptied one freed;
+- pngwutil.c's `pass < 6` made `<=`: its only caller writes passes 0 to 5;
+- pngpread.c's `length != 0 && current_buffer_size != 0` made `||`: where either is 0 it copies 0 bytes;
+- png_XYZ_from_xy's `whitex > fpLimit` made `>=`: at whitex == fpLimit the next line rejects it, as whitey
+  must be at least 5 and at most 0;
+- image_memory_write's `size > 0` made `>=`: a write of 0 bytes changes nothing;
+- png_warning_parameter_signed's `value < 0` made `<=`: its only caller passes a bad character, never 0.
+
+Still to run on PRACOVNA:
+- system-macros.py for png on Linux from the Debian 11 sysroot, and on FreeBSD, then its FreeBSD conversion and the
+  platforms' merge (harness.cmd does not apply: Windows builds no libpng);
+- the swap (libraries/png converted, an unscoped library of the game's Linux and FreeBSD builds, its cLibrary gone),
+  convert.cmd, and the game's Linux unit tests and the 45 menu maps in debug and release.
+
+**libbacktrace converts, checked on Linux** (2026-12-02; its FreeBSD conversion and its gates are still to run). It is
+the game's copy of libbacktrace (GCC's, Ian Lance Taylor's, with its linux\config.h), the game's stack trace reader on
+Linux and FreeBSD: StacktraceToStream creates a state for its own executable (backtrace_create_state with no file
+name, which libbacktrace takes from /proc/self/exe), walks the stack with backtrace_full and names a frame that has no
+DWARF by its symbol (backtrace_syminfo); Windows walks its stacks with StackWalker and builds no libbacktrace. It is
+C, an unscoped library: the game imports backtrace.h (`extern "C" import "backtrace.h";`) and calls its functions by
+their names. Its directory is `c-libraries\libbacktrace`:
+- sources.txt: the 12 .c files that build.kpp's backtrace compiles on Linux and FreeBSD (not macho.c, Mach-O's), and
+  the 5 headers they include, linux\config.h among them. It has no defines.txt: build.kpp's backtrace defines NDEBUG,
+  which no line of libbacktrace tests;
+- includes.txt: linux\, for config.h, and the library's directory; c-headers.txt: backtrace.h, imported, not written;
+- includer-headers.txt: internal.h, which tests config.h's macros (HAVE_ATOMIC_FUNCTIONS, HAVE_SYNC_FUNCTIONS, ...)
+  that each of its includers includes first;
+- undefined.txt: 18 names, each undefined in the C build too where the conversion takes it so: the other systems' and
+  compilers' (__CYGWIN__, __i386__, ...), config.h's #undef lines, the switches of the programs that print the
+  decompressors' tables, and internal.h's and filenames.h's fallbacks of GCC_VERSION, ATTRIBUTE_UNUSED and
+  ATTRIBUTE_MALLOC (the file says why of each);
+- system-macros-linux.txt, here from the cloud's glibc 2.39; the committed one is to come from the game's Debian 11
+  sysroot, and FreeBSD's from PRACOVNA, so it is converted for Linux alone so far;
+- for harness.cmd's names: clib.txt (build.kpp's backtrace) and directory.txt (libbacktrace).
+
+It needed the entries from "clang's answer to the fallthrough attribute by its plain name" to "GCC's noinline
+attribute" above: the previous converter stops at internal.h's test of the fallthrough attribute, and kpp's import and
+code generation needed MAP_FAILED, unwind.h's _Unwind_Word and the cast a void* conditional's assignment makes. Its
+Linux conversion is 17 files with no error; the unused pass keeps 17 parameters with [[maybe_unused]], those
+libbacktrace marks ATTRIBUTE_UNUSED (callbacks' arguments, and the state and error callback that its mmap allocator
+and file views do not read), and the nullptr pass writes none.
+
+Its harness (`harness/libbacktrace.c`) is C. It runs each line of a list file: an ELF file read through a state of its
+own, with each of the state's flags (threaded, more data), backtrace_pcinfo and backtrace_syminfo at every byte (or
+every few) of its loaded segments, each answer printed where it changes (the frames, inlined ones first, with their
+functions, files, lines, discriminators and declaration lines; the symbol with its address and size; the errors); the
+decompressors of compressed debug sections and of MiniDebugInfo through libbacktrace's entry points for them (zlib in
+.zdebug's form, zstd, xz), each result hashed; backtrace_print of its own stack with a state for a file; and its own
+stack, 1 to 101 calls deep, read as StacktraceToStream reads it (backtrace_full with each skip from 0 to 3, a frame
+with no DWARF named by backtrace_syminfo), through backtrace_simple and through backtrace_print. Its inputs, 721
+lines, made on Linux (the cloud check's inputs.py):
+- 43 executables, shared libraries and object files of a small C program, a C++ one and a kpp one, from clang 19, gcc
+  13 and kpp (--debug-info, debug and release), in each form of debug information libbacktrace reads: DWARF 2, 3, 4
+  and 5, 64-bit DWARF, line tables alone, split DWARF's skeletons, type units, .zdebug's zlib and SHF_COMPRESSED's
+  zlib and zstd sections, a .gnu_debuglink file beside the executable and in .debug\, one whose CRC is another file's,
+  MiniDebugInfo's xz, a stripped file, a PIE, a shared library, an object file, a 32-bit one, three units linked so
+  that the first's line table names one file; DWARF that no compiler writes, from clang's assembly changed
+  (abbreviation codes that are not their places + 1, functions with a low_pc alone, a DW_AT_stmt_list where only a
+  unit's is read, a unit whose range encloses another's, one whose range begins where another's does, one whose range
+  ends inside the next one's); a section named .opd, PowerPC64's, in an x86-64 file; and three files that are no ELF;
+- 405 inputs of the decompressors: zlib at each level, strategy and window, zstd at each level, with and without its
+  checksum and size, with long matches and in two frames, xz at each preset, check and literal setting, with x86's BCJ
+  filter, in several blocks and with an LZMA2 chunk that resets its state alone; and each with bytes changed or cut
+  short;
+- 255 ELF files with bytes of their debug sections and symbol tables changed, with a field of their units' headers set
+  outside its range (the version, the address size, the unit's type and length, the abbreviations' offset, the line
+  table's header length, minimum instruction length and first standard opcode), with line tables that name no file or
+  one, and with one whose file names a directory past the last;
+- the big ones this machine has: the game's Linux debug test build (factorio-test, 304 MB, kpp's DWARF), kpp, glibc's
+  libc, libm and ld.so with their build-id debug files, libstdc++, and png's kpp harness.
+
+On Linux (clang 19, the game's flags for libbacktrace: NDEBUG, linux\ and the library's directory), the C build at -O0
+and at -O2 and the converted one in debug and in release print the same 164,553 lines for the 721 lines of input,
+through harness.cmd's path for an unscoped library (emulated on Linux, with the unused and nullptr passes), and so do
+three rounds of the four, one after another; and so do they with the system's build-id debug files hidden (a private
+mount namespace), as on a player's machine, where no module but the game has DWARF and libbacktrace names the others'
+frames by their symbols (elf_nodebug). Valgrind finds no error in the C -O0 build nor in the kpp debug one (on the
+small, self, z and corrupt lists; its mmap fails a huge size with EINVAL where the kernel gives ENOMEM, which the
+harness prints for one z input and one corrupt one, the only difference in their output); libbacktrace never frees a
+state, so nothing is said of leaks. Every input was run first by the C build with AddressSanitizer and
+UndefinedBehaviorSanitizer: the harness keeps away from what they find. The C build runs 84.1% of the lines of
+libbacktrace's 11 .c files with code (6,803 of 8,091; atomic.c's functions are for a compiler without atomic builtins)
+and 136 of their 139 functions (not dwarf.c's read_uint24, of DWARF 5's three-byte forms, which neither compiler
+writes for these programs, elf_nosyms, for a file with no symbol table, nor backtrace_syminfo_to_full_error_callback):
+dwarf.c 87.0% (the forms that read_attribute reads and no compiler wrote here), elf.c 82.3% (the decompressors' errors
+and the zstd and xz features no input has), sort.c 100%, mmap.c, print.c and simple.c 96 to 99%, and backtrace.c,
+fileline.c, mmapio.c, posix.c and state.c 66 to 78%, their errors (a failed open, close, mmap or allocation) and the
+other systems' ways to find the executable.
+
+The harness keeps away from three bugs of libbacktrace, which no file the game reads reaches:
+- a file shorter than an ELF header is a bus error: elf_add maps its first 64 bytes without asking its size;
+- a line table whose line_range is 0 divides by 0 (read_line_program's special opcodes and DW_LNS_const_add_pc), 6 of
+  the inputs with changed headers;
+- backtrace_print with a state of more data (BACKTRACE_MOREDATA's flag) reads past its own data: print.c's callbacks
+  take their data for print.c's struct print_data, and with more data libbacktrace gives them its struct
+  backtrace_moredata, a segmentation fault in the C build too. And one place where C's behaviour is undefined and no
+  build's differs: backtrace_vector_release frees past an empty vector's end, `(char *) NULL + 0` (mmap.c), where a
+  section's reading fails before anything is added, undefined in C17 and defined in C++, in kpp and in C2y (N3322):
+  the sanitized build recovers from its pointer-overflow check and a suppression leaves that one place's report out.
+
+80 bugs were planted in the converted libbacktrace, in two batches of 40, one at a time, each an operator changed on a
+line the C build runs (as png's, chosen at random among 560 such places in libbacktrace's 11 files, and among 574 once
+the first batch's cases ran more), and the harness built in debug and run on all its inputs. 51 changed its output or
+its exit at first (25 and 26), and 11 more once the harness had cases for them: abbreviation codes that are not their
+places + 1, a unit's version outside DWARF's 2 to 5, a line table that names one file, a function with a low_pc alone,
+a DW_AT_stmt_list where only a unit's is read, an LZMA2 chunk that resets its state alone, a unit whose range encloses
+another's, one whose range begins where another's does, one whose range ends inside the next one's, a line table whose
+file names a directory past the last, and a section named .opd in an x86-64 file. The other 18 cannot change any
+output:
+- elf.c's elf_zstd_read_literals `bits > 11` made `>=`: with 11 bits left, the literal decoded there, whose code is at
+  most 11 bits long, is the one the outer loop decodes after fetching more;
+- elf_zstd_read_fse's `count >= (int32_t) threshold` made `>`: a count equal to the threshold takes that branch only
+  where max, which it subtracts, is 0;
+- elf_zlib_inflate's `dist >= len` made `>`: where they are equal, the other branch copies the same bytes in one
+  memcpy; and its `copy = len < dist ? len : dist` made `<=`: where they are equal, either is the copy's size;
+- elf_zlib_inflate_table's `m < j - k` made `<=`: the round more, with bit 0, adds 0 to code and stops, as the loop's
+  end does; and its `k < j` made `<=`: a length's count of codes, at most 288, has no bit 9 to 15 set;
+- elf_uncompress_lzma_block's matched literal, `uncompressed_offset >= dist[0] + 1` made `>` and its `+ 1` made `+ 2`
+  (two bugs): a matched literal follows a match, a repeated one or a short one, after which the offset is at least the
+  distance + 2; and its `lstate <= 3` made `<`: at 3, `lstate -= 3` makes the same 0;
+- elf_add's `ret >= 0 && descriptor >= 0` after MiniDebugInfo's elf_add made `||`: that elf_add, of a file that is not
+  the executable, returns 0 or 1, never -1; its `++using_debug_view` made `--`: the count never comes back to 0, so
+  the view of the debug sections stays mapped where every section in it was compressed, and nothing reads it; and its
+  `zsections[i].offset < min_offset` made `<=`: where they are equal, it sets min_offset to its own value;
+- elf_initialize_syminfo's `sym->st_value >= opd->addr` made `>`: opd, PowerPC64 ELFv1's, is null on any other
+  machine;
+- dwarf.c's lookup_abbrev `code - 1 < abbrevs->num_abbrevs` made `<=`: for the code one past the last, it reads the
+  entry after the array, in memory of libbacktrace's own allocator, which held the code sought with no input;
+- mmap.c's backtrace_free_locked `size >= sizeof (struct backtrace_freelist_struct)` made `>`: a block of the free
+  list entry's 16 bytes is leaked, not listed; and backtrace_vector_grow's `alc < pagesize` made `<=`: a vector that
+  needs a page exactly gets one where it got two, and grows again sooner, with the same bytes;
+- sort.c's backtrace_qsort `mid > 0` made `>=`: at 0 it swaps the first element with itself;
+- state.c's backtrace_create_state `(flags & 1) != 0` made `==`: in a program of one thread, a threaded state answers
+  as one that is not (its locks are always free, its atomic loads and stores read and write what plain ones do).
+
+Two things the game's Linux traces show that are kpp's, not libbacktrace's: kpp writes no DWARF on Linux without
+--debug-info, so a release build's frames are named by their symbols alone, file and line `???:0`; and lld reads the
+`@` of a private function's symbol (`backtrace.kpp@<tag>::unwind`) as ELF's version separator, so such a frame is
+named by its file (`backtrace.kpp`), as png's valgrind reports showed.
+
+Still to run on PRACOVNA:
+- system-macros.py for libbacktrace on Linux from the Debian 11 sysroot, and on FreeBSD, then its FreeBSD conversion
+  and the platforms' merge (harness.cmd does not apply: Windows builds no libbacktrace);
+- the swap (libraries/libbacktrace converted, an unscoped library of the game's Linux and FreeBSD builds, its cLibrary
+  gone), convert.cmd, and the game's Linux unit tests and the 45 menu maps in debug and release.
 
 No inline assembly is reached in any of the 18 on x64 Windows. Pending specs:
 - `language/alloca` and `language/flexible_array_member` (D);
@@ -2306,6 +5178,8 @@ the headers' C would be:
   and stb__OMatch6 tables, ...). native/header_only.c builds stb_dxt and gives those it calls C
   names (kpp_stb__*, the tables through pointers to them), `native/include/kpp_stb_dxt.h` declares
   them, and the converter imports that header for `<stb_image/stb_dxt.h>` and writes the names.
+  On wube/kpp-factorio's branch stb_dxt is a scoped library of its own ("stb_dxt converts" above), whose
+  names they are (`stb_dxt::stb__InitDXT`), and kpp-native has neither file.
 - **The UCRT's handlers.** CrashHandler installs set_terminate and _set_new_handler, which eh.h
   and new.h (C++ headers) declare and ucrtbase exports under C's names:
   `overrides/src/Util/CrashHandler.kpp` declares them. They reach what runs on the C runtime only:

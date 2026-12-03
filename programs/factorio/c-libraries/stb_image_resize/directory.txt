@@ -1,0 +1,3 @@
+# The directory below Factorio's libraries\ of the library's sources, where it is not its name: the game keeps
+# stb_image_resize.h beside stb_image's headers.
+stb_image

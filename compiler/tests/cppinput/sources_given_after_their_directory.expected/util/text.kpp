@@ -1,0 +1,7 @@
+i32 textLength(const char* text)
+{
+  i32 n = 0;
+  while (text[n])
+    ++n;
+  return n;
+}

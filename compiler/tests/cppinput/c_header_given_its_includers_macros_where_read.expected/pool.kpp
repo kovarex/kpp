@@ -1,0 +1,6 @@
+// macro written out at its uses: POOL_H
+
+extern "C" int pool_size(void)
+{
+  return fast_is_error(-1) ? 4 : 0;
+}

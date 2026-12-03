@@ -1,0 +1,10 @@
+private Operation scale = nullptr; private Operation shift = nullptr;
+
+private int adjust(int x) { return x + 1; }
+
+extern "C" int other_total(void)
+{
+  scale = adjust;
+  shift = adjust;
+  return scale(1) + shift(2);
+}

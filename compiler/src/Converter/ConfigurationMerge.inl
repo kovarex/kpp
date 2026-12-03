@@ -1084,7 +1084,17 @@ namespace
     {
       if (text.compare(i, 2, "//") == 0)
         i = std::min(text.find('\n', i), text.size());
-      else if (text.compare(i, 2, "/*") == 0 && text.compare(i, 6, "/*kpp:") != 0)
+      else if (text.compare(i, 6, "/*kpp:") == 0)
+      {
+        // (a mark is kept, whole: read a character at a time, its `*/` and a `*` after it, `int/*kpp:endif
+        // X*/*)`, opened a comment that took the code up to the next mark's end, opus's `_alloca(` in one
+        // platform's text and `alloca(` in the other's, which then compared the same)
+        size_t e = text.find("*/", i + 2);
+        e = e == std::string::npos ? text.size() : e + 2;
+        out.append(text, i, e - i);
+        i = e;
+      }
+      else if (text.compare(i, 2, "/*") == 0)
       {
         size_t e = text.find("*/", i + 2);
         i = e == std::string::npos ? text.size() : e + 2;
@@ -1868,6 +1878,26 @@ int convertMergePlatform(const std::filesystem::path& windowsDir, const std::fil
     }
     return "requires " + condition + ";\n" + text;
   };
+  // The imports of x86's headers (splitImports), every platform's, by the file they go to beside an imports
+  // file, one that requires x86-64 (an import cannot be `when`): each side's own such file, an earlier
+  // merge's, adds to it, and it is written once both sides are read.
+  std::map<std::string, std::string> x86Imports;
+  auto writeX86Imports = [&](const std::string& rel, const std::string& text)
+  {
+    std::string& imports = x86Imports[rel];
+    for (size_t start = 0; start < text.size();)
+    {
+      size_t e = std::min(text.find('\n', start), text.size());
+      std::string line = text.substr(start, e - start);
+      start = e + 1;
+      if (line.rfind("extern \"C\" import", 0) == 0 && imports.find(line + "\n") == std::string::npos)
+        imports += line + "\n";
+    }
+  };
+  auto x86ImportsFile = [](const std::filesystem::path& path, const std::string& text)
+  {
+    return path.filename().string().rfind("c-imports", 0) == 0 && text.rfind("requires config::arch == Arch::X86_64;", 0) == 0;
+  };
   // An imports file: the imports both have, then each platform's own in a file of its own, which
   // requires the platform (an import cannot be `when`).
   std::map<std::string, std::string> platformImports;
@@ -1887,20 +1917,28 @@ int convertMergePlatform(const std::filesystem::path& windowsDir, const std::fil
       return out;
     };
     std::vector<std::string> w = lines(windows), l = lines(linux);
-    std::string common, windowsOnly, linuxOnly;
+    std::string common, windowsOnly, linuxOnly, x86;
     // (intrin.h is every platform's: off Windows the C import takes immintrin.h and x86intrin.h for
-    // it, where the game's SSE code finds _mm_ names its Linux branches include no header for)
+    // it, where the game's SSE code finds _mm_ names its Linux branches include no header for. And
+    // x86's alone, a header kpp refuses for another processor (design.md, "Stage 7, AArch64"): its
+    // import is in a file of its own beside, which requires x86-64, as the game's c-imports-x86.kpp)
+    auto x86Import = [](const std::string& line) { return line.rfind("extern \"C\" import \"intrin.h\";", 0) == 0; };
     for (const std::string& line : w)
-      if (line.rfind("extern \"C\" import", 0) != 0 || std::find(l.begin(), l.end(), line) != l.end() ||
-          line.rfind("extern \"C\" import \"intrin.h\";", 0) == 0)
+      if (x86Import(line))
+        x86 += x86.find(line) == std::string::npos ? line + "\n" : "";
+      else if (line.rfind("extern \"C\" import", 0) != 0 || std::find(l.begin(), l.end(), line) != l.end())
         common += line + "\n";
       else
         windowsOnly += line + "\n";
     for (const std::string& line : l)
-      if (line.rfind("extern \"C\" import", 0) == 0 && std::find(w.begin(), w.end(), line) == w.end())
+      if (x86Import(line))
+        x86 += x86.find(line) == std::string::npos ? line + "\n" : "";
+      else if (line.rfind("extern \"C\" import", 0) == 0 && std::find(w.begin(), w.end(), line) == w.end())
         linuxOnly += line + "\n";
     write(rel, common);
     std::string stem = rel.substr(0, rel.size() - 4);
+    if (!x86.empty())
+      writeX86Imports(stem + "-x86.kpp", x86);
     if (!windowsOnly.empty())
       write(stem + "-" + platformOnName + ".kpp", "requires " + platformOn + ";\n" + windowsOnly);
     if (!linuxOnly.empty())
@@ -1920,6 +1958,12 @@ int convertMergePlatform(const std::filesystem::path& windowsDir, const std::fil
       continue;
     }
     ++files;
+    if (x86ImportsFile(entry.path(), windows))
+    {
+      writeX86Imports(rel, windows);
+      writeX86Imports(rel, linux);
+      continue;
+    }
     if (!both)
     {
       write(rel, alone(windows, platformOn));
@@ -1982,8 +2026,13 @@ int convertMergePlatform(const std::filesystem::path& windowsDir, const std::fil
       std::string linux;
       readFile(entry.path(), linux);
       ++files;
-      write(rel, alone(linux, platformOff));
+      if (x86ImportsFile(entry.path(), linux))
+        writeX86Imports(rel, linux);
+      else
+        write(rel, alone(linux, platformOff));
     }
+  for (const auto& [rel, imports] : x86Imports)
+    write(rel, "requires config::arch == Arch::X86_64; // (x86's alone: the SSE and bit scan intrinsics)\n" + imports);
   printf("convert-merge-platform: %zu files, %zu groups whose platforms differ, %zu files of one platform, %zu problems\n", files, report.conditional,
          onePlatform, report.problems.size());
   for (const std::string& problem : report.problems)

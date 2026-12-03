@@ -1,0 +1,6 @@
+private const auto UNIT = 10;
+
+extern "C" int ten(void)
+{
+  return unit_times(1);
+}

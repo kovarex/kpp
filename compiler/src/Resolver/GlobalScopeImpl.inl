@@ -396,8 +396,9 @@
   }
 
   // The class `class ScaleTag` declares where nothing named ScaleTag is visible: one per namespace
-  // scope and name, an empty class (only its identity matters to a tag) with its name and
-  // namespace, so that it mangles and prints as written.
+  // scope and name, with its name and namespace, so that it mangles and prints as written, and no
+  // definition, as C++'s is incomplete (only its identity matters to a tag). Until 2026-12-01 it was
+  // an empty class, and `sizeof(struct Missing)` of a name nothing declares, a misspelt class's, 1.
   ClassDecl* getOrCreateTag(Scope* scope, uint32_t symbol)
   {
     DraftKey key{scope, symbol};
@@ -410,9 +411,7 @@
     auto cd = std::make_unique<ClassDecl>();
     cd->kind = NodeKind::ClassDecl;
     cd->keyword = Kw::class_;
-    cd->isDefinition = true;
     cd->parent = scope->owner;
-    cd->ownScope = new Scope(ScopeKind::Class, scope, cd.get(), 1);
     ClassDecl* raw = cd.get();
     {
       std::lock_guard lock(draftStorageMutex);
@@ -1284,8 +1283,8 @@
     add("__m256d", types.vectorType(types.floatType(64), 4));
     add("__m256i", types.vectorType(types.intType(32), 8));
     // MMX's register, clang's `long long __attribute__((vector_size(8)))`: a type to point at, for SSE's loads and stores
-    // of half a register (`_mm_loadh_pi(v, (const __m64*)p)`, Unreal Engine's VectorLoadTwoPairsFloat). The MMX
-    // operations on it are not built (their bodies in clang's mmintrin.h use the vector typedefs the import leaves out).
+    // of half a register (`_mm_loadh_pi(v, (const __m64*)p)`, Unreal Engine's VectorLoadTwoPairsFloat), and the MMX
+    // operations' (Codegen/SseBuiltins.cpp's mmx builds them on its 64 bits: SDL3's alpha blitters).
     add("__m64", types.vectorType(types.intType(64), 1));
   }
 
