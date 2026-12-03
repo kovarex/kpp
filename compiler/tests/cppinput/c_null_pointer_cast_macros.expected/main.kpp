@@ -1,0 +1,27 @@
+/* C's null pointer as a cast of 0 to void*, by a name: vulkan_core.h's `#define VK_NULL_HANDLE ((void*)0)`, which
+   SDL3's Vulkan code gives its handles, pointers to structs the library never defines (`VkSwapchainKHR` is a
+   `struct VkSwapchainKHR_T *`): `rendererData->swapchain = VK_NULL_HANDLE;`, `return VK_NULL_HANDLE;`,
+   `VkPipeline pipeline = VK_NULL_HANDLE;`. A use is nullptr, which kpp converts to any pointer. It was the expansion,
+   a void* that kpp does not convert to the handle's type without a cast ("a pointer (void*) does not convert to
+   thing_T* without a cast"), inside another macro's expansion too (SDL3's VULKAN_GLOBAL_FUNCTION). */
+
+private struct holder
+{
+  thing current;
+  thing slots[2];
+};
+
+private thing make(void) { return nullptr; }
+private int is_null(thing t) { return t == nullptr; }
+
+int main(void)
+{
+  struct holder h;
+  h.current = nullptr;
+  h.slots[1] = nullptr;
+  (h).slots[0] = nullptr;
+  thing x = nullptr;
+  thing written = (thing)((void *)0);
+  return h.current == x && h.slots[1] == written && make() == x && is_null(nullptr) && is_null(h.slots[1]) &&
+         is_null(h.slots[0]) ? 0 : 1;
+}

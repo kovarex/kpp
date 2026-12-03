@@ -1,0 +1,4 @@
+# C files both of the harness's builds compile (below FACTORIO\libraries): ogg, which SDL_mixer, vorbis and
+# opusfile call and the game no longer builds as C (it is converted, its own harness byte-identical).
+ogg\src\bitwise.c
+ogg\src\framing.c

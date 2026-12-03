@@ -1,0 +1,8 @@
+// c_system_header_in_a_context_of_the_library's system headers on linux, as system-macros.py writes them with clang for
+// x86_64-unknown-linux-gnu and glibc's headers: string.h's macros depend on _GNU_SOURCE, which main.c defines before
+// it, and its section there (`with` the library's #define of it) has glibc's __USE_GNU.
+#include <string.h>
+depends _GNU_SOURCE
+#include <string.h>
+with #define _GNU_SOURCE
+#define __USE_GNU 1

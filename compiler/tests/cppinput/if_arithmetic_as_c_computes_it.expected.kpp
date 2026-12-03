@@ -1,0 +1,30 @@
+// cppinput: an #if computes as C's preprocessor does, in intmax_t and uintmax_t. A constant with a u in its
+// suffix or past LLONG_MAX is unsigned, and so is what an operator makes of one by C's usual arithmetic
+// conversions: curl's select.c tests `#if TIMEDIFF_T_MAX >= ULONG_MAX`, Linux's ULONG_MAX
+// 18446744073709551615UL, which compares unsigned, false, and which the converter, computing in long long,
+// answered true. An operand that && || or ?: does not evaluate is read but not computed (a division by 0
+// there is no error), a macro is a name inside its own body (`#define SELF SELF`: 0), and 0b101 is binary.
+private const auto TIME_LIMIT = 0x7FFFFFFFFFFFFFFF;
+private const auto UNSIGNED_LONG_LIMIT = 18446744073709551615UL;
+// macro naming itself: #define SELF SELF
+private const auto WIDTH = 0;
+
+i32 wider = 0;
+
+i32 unsignedArithmetic = 1;
+
+i32 division = 1;
+
+i32 shift = 0;
+
+i32 conditional = 1;
+
+i32 self = 0;
+
+i32 binary = 1;
+
+i32 main()
+{
+  return wider == 0 && unsignedArithmetic == 1 && division == 1 && shift == 0 && conditional == 1 && self == 0 &&
+      binary == 1 ? 0 : 1;
+}

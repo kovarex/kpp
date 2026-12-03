@@ -1,0 +1,5 @@
+# Headers that use the macros of a header they do not include, which each of their includers includes before
+# them: HEADER PROVIDER, by file name. fontstash.h defines stb_truetype.h's allocator, STBTT_malloc and STBTT_free
+# (fontstash's scratch allocator, fons__tmpalloc, and fons__tmpfree), before it includes it with its implementation:
+# stb_truetype.h takes fontstash.h's macros where it includes it, as fontstash.cpp's C build has them there.
+stb_truetype.h fontstash.h

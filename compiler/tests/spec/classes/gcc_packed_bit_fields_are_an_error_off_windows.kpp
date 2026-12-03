@@ -1,0 +1,25 @@
+// spec: the bit fields of a struct packed by GCC's attribute (`struct Header { ... } __attribute__((packed));`, as the converter writes a C library's packed struct) follow GCC's rules off Windows (the next free bit, across their type's boundaries), which kpp does not lay out: the struct's layout is an error where a use needs it, never another layout; a [[packed]] class's bit fields keep MSVC's units on every target (design.md, bit fields)
+// found converting curl 7.71.1 (2026-11-30): kpp skipped GCC's packed, so such a struct had the unpacked layout
+// target: linux (GCC's rules for packed bit fields; Windows' targets lay them out as MSVC does, a [[packed]] class's units)
+// error: gcc_packed_bit_fields_are_an_error_off_windows.kpp:22: error: the layout of Header: bit fields in a struct packed by GCC's attribute, off Windows (GCC's rules), are not supported
+struct Header
+{
+  u8 kind;
+  u32 low : 4;
+  u32 high : 30;
+} __attribute__((packed));
+
+struct [[packed]] Units
+{
+  u8 kind;
+  u32 low : 4;
+  u32 high : 30;
+};
+
+i32 main()
+{
+  Units units{};
+  Header header{};
+  std::println(sizeof(units), " ", sizeof(header));
+  return 0;
+}

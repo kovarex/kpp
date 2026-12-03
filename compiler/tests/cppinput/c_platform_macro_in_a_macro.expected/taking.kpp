@@ -1,0 +1,5 @@
+// macro written out at its uses: TAKING_H
+
+// macro written out at its uses: ELEMENT
+
+/* A statement each platform writes otherwise (opus's ALLOC: _alloca on Windows, alloca elsewhere). */

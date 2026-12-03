@@ -1,0 +1,29 @@
+// macro written out at its uses: B_WINDOW_H
+
+struct b_DriverData
+{
+  int depth;
+  int height;
+};
+
+extern "C" int create_b(Window *window)
+{
+  b_DriverData *data = (b_DriverData*)calloc(1, sizeof(*data));
+  if (!data)
+    return 0;
+  data->height = window->id * 100;
+  window->internal = (DriverData*)data;
+  return 1;
+}
+
+extern "C" int parent_height_b(Window *window)
+{
+  b_DriverData *parent_data = (b_DriverData*)(!window->parent ? nullptr : (window->parent->internal));
+  return parent_data ? parent_data->height : -1;
+}
+
+extern "C" void destroy_b(Window *window)
+{
+  free(window->internal);
+  window->internal = nullptr;
+}

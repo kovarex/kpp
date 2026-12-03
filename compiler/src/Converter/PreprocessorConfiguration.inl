@@ -18,6 +18,33 @@
     // function-like whose body is one of its arguments, by index, also through an identity macro:
     // trio.h's `#define TRIO_PROTO_SCANF(x,a) TRIO_PROTO(x)` keeps argument 0
     std::map<std::string, size_t> keepArgument;
+    // function-like whose body is one of its arguments in parentheses, after a cast to a type or not: libpng's C
+    // definitions of its static_casts, `#define png_voidcast(type, value) (value)`, `#define png_aligncast(type, value)
+    // ((void*)(value))`; the argument's index and the cast, `(void*)` (or nothing)
+    std::map<std::string, std::pair<size_t, std::string>> keepParenthesizedArgument;
+    // function-like whose expansion declares: storage words, then its arguments in their order, any of them in
+    // parentheses, with its other arguments left out or attributes before them (libpng's `#define PNG_FUNCTION(type,
+    // name, args, attributes) attributes type name args`, PNG_INTERNAL_FUNCTION's `extern` before it, PNG_EXPORT's
+    // `extern type (name) args`, PNG_CALLBACK's `type (PNGCBAPI name) args`): the storage words, the arguments kept in
+    // their order (each whether in parentheses) and those a use must give attributes or nothing for (attributeOnly), as
+    // the preprocessor writes out the expansion with other macros (cDeclarationMacros)
+    struct Declaration
+    {
+      std::string storage;
+      std::vector<std::pair<size_t, bool>> kept;
+      std::vector<size_t> attributes;
+    };
+    std::map<std::string, Declaration> declaration;
+    // object-like each of whose definitions expands to GCC's or MSVC's attributes that lay nothing out (attributesOnly), or
+    // to nothing (libpng's PNG_NORETURN, PNG_ALLOCATED, PNG_EMPTY, PNG_DEPRECATED)
+    std::set<std::string> attributeOnly;
+    // object-like each of whose definitions is attributes that lay nothing out, or nothing, and one of them GCC's or MSVC's
+    // noreturn (libpng's PNG_NORETURN, `__attribute__((__noreturn__))` in pngconf.h, under an #ifndef before its fallback
+    // of nothing; SDL's SDL_NORETURN): kpp's [[noreturn]], written at its uses and for a declaration macro's attributes
+    // (CMacros::declaration). Dropped with the others until 2026-12-03, when png_error, [[noreturn]] in png.h's import,
+    // reached its end through png_default_error, written without it: an error since a definition beside private names
+    // takes its declaration's [[noreturn]].
+    std::set<std::string> noreturn;
     // object-like whose body is a `*` among empty macros and calling conventions: glad.h's
     // `#define APIENTRYP APIENTRY *` in `typedef void (APIENTRYP PFNGLCLEARPROC)(GLbitfield mask);`
     std::set<std::string> pointer;
@@ -28,6 +55,32 @@
     // object-like whose body is a multiplication by a parenthesized constant, used after a number:
     // zstd's `#define KB *(1 <<10)` in `16 KB`; the body
     std::map<std::string, std::string> postfix;
+    // object-like whose body is a signed integer, which after a number is a subtraction or an addition: curl's parsedate.c,
+    // `#define tDAYZONE -60` in `{"BST", 0 tDAYZONE}`; the body
+    std::map<std::string, std::string> signedNumber;
+    // function-like of one parameter whose body is `*`s and the parameter, used in a declarator: curl's curl_ntlm_core.c,
+    // `#define DESKEYARG(x) *x` in `DES_key_schedule DESKEYARG(ks)`; the `*`s
+    std::map<std::string, std::string> pointerTo;
+    // object-like whose body is attributes, other macros of them resolved, one of which lays something out (GCC's
+    // packed, aligned, mode and vector_size, MSVC's align): curl's smb.h, `#define PACK __attribute__((packed))` in
+    // `struct smb_header { ... } PACK;`; those attributes, as one text without spaces, which the conversion writes at
+    // its uses as kpp reads them as C does (an empty macro's dropped them: smb_header was C's size unpacked). A macro of
+    // storage words and such attributes has them after its words (storage).
+    std::map<std::string, std::string> layoutAttributes;
+    // object-like whose body is statements, used as one without a `;` after it (cStatementMacroEnds): SDL_gpu.c's
+    // `#define CHECK_COMMAND_BUFFER if (...) { ...; return; }` in `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_stretch.c's
+    // BILINEAR___START, whose declarations and statements open a function, SDL_triangle.c's TRIANGLE_BEGIN_LOOP and
+    // TRIANGLE_END_LOOP, whose braces open and close the loops around a block; a body that ends in uses of function-like
+    // macros whose bodies are statements too (yuv_rgb_sse_func.h's PACK_PIXEL). Each object-like definition of the name is
+    // such a body or nothing (a function-like one, whose uses a `(` follows, may be beside them: yuv_rgb_std_func.h's
+    // PACK_PIXEL(rgb_ptr)).
+    std::set<std::string> statement;
+    // function-like whose body ends a statement or declaration, a `;` or a block's `}` last, uses of such macros in it
+    // too (each definition of the name such a body or nothing): SDL_render_vulkan.c's `#define VULKAN_GLOBAL_FUNCTION(name)
+    // static PFN_##name name = NULL;`, where its other definitions load the function, and VULKAN_FUNCTIONS(), whose body
+    // is uses of it; one used at file scope without a `;` ends before the next declaration for the parse
+    // (cStatementMacroEnds)
+    std::set<std::string> functionStatement;
   };
 
   // Default arguments of a function's parameters, by index, as source text: carried from a
@@ -191,7 +244,6 @@
     }
     return open;
   }
-  bool opensBlockComment(std::string_view text) { return blockCommentOpenAfter(text, false); }
 
   // --- the preprocessor configuration ---
 
@@ -328,11 +380,32 @@
     return variant;
   }
   // The build a C library converted as C (kpp --c-sources) is preprocessed as: factorio-in-kpp's
-  // build.kpp compiles the C libraries with clang-cl as C, release (/O2 /DNDEBUG), with Factorio's
-  // global defines (its fromSource); no C++ and no debug build's names. MSVC's x64 predefines, and
+  // build.kpp compiles the C libraries with clang-cl as C (/O2 /DNDEBUG, /Od after it in a debug build), with
+  // Factorio's global defines (its fromSource); no C++ and no debug build's names. MSVC's x64 predefines, and
   // the C runtime's limits and the open flags the libraries test in #if (limits.h, fcntl.h:
   // gzlib.c's `#ifdef O_BINARY`), which the configuration does not read from the headers. A
   // library's own defines come from its c-libraries\NAME\defines.txt (zlib's verbose=-1).
+  std::string functionMacroEntry(const std::string& parameters, const std::string& body); // (below)
+  // What clang defines for a C library's build beyond its -dM predefines, on every platform: its own macros,
+  // which no -dM prints and `#ifdef` finds: its feature tests, which IfEval answers for the queries clangFeatures
+  // has (`__has_include` only with the library's system headers, cSystem, where its answers are), and the file,
+  // line and time ones, whose values no #if computes (IfEval reads them unread).
+  const std::map<std::string, std::string> clangCBuildDefines = {
+    {"__has_attribute", ""},      {"__has_builtin", ""},           {"__has_feature", ""},           {"__has_extension", ""},
+    {"__has_c_attribute", ""},    {"__has_declspec_attribute", ""}, {"__has_warning", ""},           {"__has_include_next", ""},
+    {"__has_embed", ""},          {"__is_identifier", ""},         {"__is_target_arch", ""},        {"__is_target_vendor", ""},
+    {"__is_target_os", ""},       {"__is_target_environment", ""}, {"__has_constexpr_builtin", ""}, {"__FILE__", ""},
+    {"__LINE__", ""},             {"__FILE_NAME__", ""},           {"__COUNTER__", ""},             {"__INCLUDE_LEVEL__", ""},
+    {"__BASE_FILE__", ""},        {"__DATE__", ""},                {"__TIME__", ""},                {"__TIMESTAMP__", ""}};
+  // The predefines that the build's optimization changes: the C libraries are -O2 in release and final and -O0
+  // in debug (CLibraryBuild.cpp's libraryFlags: "debug builds means everything debug"), where clang defines
+  // __NO_INLINE__ for __OPTIMIZE__ (the predefines files are -O0's). A library's conversion is one for every
+  // configuration, so its C mode defines neither, and an #if that tests one is an error unless the library's
+  // undefined.txt lists it, where each configuration's answer makes the same code (opus's #pragma message). Its
+  // system headers' macros that the optimization changes are left undefined so too (SystemHeaders' optimization).
+  const std::set<std::string> cOptimizationMacros = {"__OPTIMIZE__", "__NO_INLINE__"};
+  const std::set<std::string> clangValueMacros = {"__FILE__", "__LINE__", "__FILE_NAME__", "__COUNTER__", "__INCLUDE_LEVEL__",
+                                                  "__BASE_FILE__", "__DATE__", "__TIME__", "__TIMESTAMP__"};
   std::map<std::string, std::string> cLibraryDefines()
   {
     if (convertPlatform != "windows")
@@ -359,12 +432,42 @@
              {"FLT_MIN_EXP", "(-125)"}, {"DBL_MIN_EXP", "(-1021)"}, {"LDBL_MIN_EXP", "(-16381)"}, {"FLT_MAX_10_EXP", "38"},
              {"DBL_MAX_10_EXP", "308"}, {"LDBL_MAX_10_EXP", "4932"},
              {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
-             {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""}})
+             {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
+             // stddef.h's offsetof, for `#ifdef offsetof` (libpng's pngpriv.h, its alignment by offsetof after pngconf.h's
+             // `#include <stddef.h>`); its body is no #if value
+             {"offsetof", ""},
+             // the C runtime's that a library's fallback tests (trio.c's `#if !defined(MB_LEN_MAX)` after its
+             // `#include <limits.h>`, which decides its multibyte format scan, and `!defined(DECIMAL_DIG)` after
+             // float.h's): glibc's limits.h and float.h (DECIMAL_DIG is clang's __DECIMAL_DIG__, x87's 21)
+             {"MB_LEN_MAX", "16"}, {"DECIMAL_DIG", "21"},
+             // and clang's own function-like tests (zstd's `#ifndef __has_attribute`, whose fallback is for
+             // other compilers), which IfEval answers for the names the libraries ask about (clangFeatures)
+             {"__has_attribute", ""}, {"__has_builtin", ""}})
         d[name] = body;
-      if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values)
+      for (const auto& [name, body] : clangCBuildDefines)
+        d[name] = body;
+      for (const std::string& name : cOptimizationMacros)
+        d.erase(name);
+      if (convertPlatform == "freebsd") // (FreeBSD's sys/fcntl.h values; its limits.h's 6, for UTF-8's 31 bits)
         for (const auto& [name, body] : std::map<std::string, std::string>{
-               {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}})
+               {"O_EXCL", "0x0800"}, {"O_CREAT", "0x0200"}, {"O_TRUNC", "0x0400"}, {"O_APPEND", "0x0008"}, {"MB_LEN_MAX", "6"}})
           d[name] = body;
+      // The predefines file is clang's for C++20, strict: a .c file is compiled as GNU C (gnu17, no -std),
+      // whose clang has no __STRICT_ANSI__ (trio.c's `defined(TRIO_COMPILER_GCC) && !defined(__STRICT_ANSI__)`,
+      // its long long), C's inline and GNU's unix and linux (minizip's ioapi.c's `#if defined unix`), and none
+      // of C++'s feature names.
+      for (auto it = d.begin(); it != d.end();)
+        if (it->first.rfind("__cpp_", 0) == 0)
+          it = d.erase(it);
+        else
+          ++it;
+      for (const char* name : {"__STRICT_ANSI__", "__GNUC_GNU_INLINE__", "__GXX_EXPERIMENTAL_CXX0X__", "__STDCPP_THREADS__",
+                               "__CLANG_ATOMIC_CHAR8_T_LOCK_FREE", "__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "__private_extern__"})
+        d.erase(name);
+      d["__GNUC_STDC_INLINE__"] = "1";
+      d["unix"] = "1";
+      if (convertPlatform == "linux")
+        d["linux"] = "1";
       return d;
     }
     std::map<std::string, std::string> d = fastDebugDefines;
@@ -386,7 +489,8 @@
            {"__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__"}, {"__CHAR_BIT__", "8"}, {"__SIZEOF_POINTER__", "8"}, {"__SIZEOF_LONG__", "4"},
            {"__SIZEOF_LONG_LONG__", "8"}, {"__SIZEOF_INT__", "4"}, {"__SIZEOF_SIZE_T__", "8"}, {"_MSC_VER", "1951"},
            // (trio's triodef.h knows C89 by _MSC_EXTENSIONS: clang-cl does not define __STDC__)
-           {"INVALID_HANDLE_VALUE", "((HANDLE)(LONG_PTR)-1)"}, // (handleapi.h: minizip's iowin32.c defines it if it is not)
+           // (handleapi.h's and winbase.h's: minizip's iowin32.c defines them if they are not)
+           {"INVALID_HANDLE_VALUE", "((HANDLE)(LONG_PTR)-1)"}, {"INVALID_SET_FILE_POINTER", "((DWORD)-1)"},
            // float.h's, which trionan.c tests (`(FLT_RADIX == 2) && (DBL_MAX_EXP == 1024) && (DBL_MANT_DIG ==
            // 53)`: TRIO_IEEE_754, without which a negative zero printed as 0), MSVC's long double a double
            {"FLT_RADIX", "2"}, {"FLT_MANT_DIG", "24"}, {"DBL_MANT_DIG", "53"}, {"LDBL_MANT_DIG", "53"}, {"FLT_DIG", "6"},
@@ -397,8 +501,26 @@
            // defined(fpclassify)` takes C99's fpclassify and signbit); their bodies are no #if values
            {"fpclassify", ""}, {"signbit", ""}, {"isnan", ""}, {"isinf", ""}, {"isfinite", ""}, {"isnormal", ""},
            {"INFINITY", ""}, {"NAN", ""}, {"HUGE_VAL", ""}, {"HUGE_VALF", ""}, {"HUGE_VALL", ""},
-           {"_MSC_EXTENSIONS", "1"}, {"_MSC_FULL_VER", "195136260"}, {"_MT", "1"}, {"_INTEGRAL_MAX_BITS", "64"}, {"__STDC_NO_THREADS__", "1"}})
+           // and stddef.h's offsetof, as on Linux
+           {"offsetof", ""},
+           {"_MSC_EXTENSIONS", "1"}, {"_MSC_FULL_VER", "195136260"}, {"_MT", "1"}, {"_INTEGRAL_MAX_BITS", "64"}, {"__STDC_NO_THREADS__", "1"},
+           // the C runtime's that a library's fallback tests (zlib's and trio's `#ifndef NULL`, trio.c's
+           // `#if !defined(MB_LEN_MAX)` and `!defined(DECIMAL_DIG)`): vcruntime.h's C NULL, MSVC's limits.h,
+           // UCRT's float.h (DBL_DECIMAL_DIG)
+           {"NULL", "((void *)0)"}, {"MB_LEN_MAX", "5"}, {"DECIMAL_DIG", "17"},
+           // and clang's own function-like tests, as on Linux
+           {"__has_attribute", ""}, {"__has_builtin", ""},
+           // winapifamily.h's (windows.h includes it) for the game's family, a desktop application
+           // (WINAPI_FAMILY_DESKTOP_APP), whose partitions are the desktop's and the store apps': glad.c's UWP test,
+           // `#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) && WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)`,
+           // is 0, as in the C build
+           {"WINAPI_FAMILY_PARTITION", functionMacroEntry("Partitions", "(Partitions)")}, {"WINAPI_PARTITION_DESKTOP", "1"},
+           {"WINAPI_PARTITION_APP", "1"}})
       d[name] = body;
+    for (const auto& [name, body] : clangCBuildDefines)
+      d[name] = body;
+    for (const std::string& name : cOptimizationMacros)
+      d.erase(name);
     return d;
   }
 
@@ -444,8 +566,11 @@
   const std::map<std::string, std::string> forcedMacroHeaders = {{"tests/", "tests/UnitTest.hpp"}};
   // Headers that use macros of a header they do not include, which each of their includers includes
   // before them: LuaPrototypeFixture.hpp's CHECK_LUA_NUMBER_EQUALS_SOURCELOCATION is
-  // LuaCheckMacros.hpp's (since 9c29b449ce4). The conversion checks that every includer does so.
-  const std::map<std::string, std::string> includerMacroHeaders = {{"tests/LuaPrototypeFixture.hpp", "tests/LuaCheckMacros.hpp"}};
+  // LuaCheckMacros.hpp's (since 9c29b449ce4); imgui_internal.h's IMGUI_VERSION, which it tests (`#ifndef
+  // IMGUI_VERSION` `#error Must include imgui.h before imgui_internal.h`), is imgui.h's. The conversion checks
+  // that every includer does so.
+  const std::map<std::string, std::string> includerMacroHeaders = {{"tests/LuaPrototypeFixture.hpp", "tests/LuaCheckMacros.hpp"},
+                                                                   {"imgui/imgui_internal.h", "imgui/imgui.h"}};
   // The headers a library's build force-includes (fbuild.bff: Lua's `/FI"override_printf.h"`), by
   // the library's directory name: its source files see them before their own includes (its headers
   // only where those source files include them).
@@ -457,7 +582,273 @@
   // The standard headers `__has_include(<...>)` finds: the ones the game asks about, all in MSVC's
   // library (the experimental one is deprecated there, still present).
   const std::set<std::string> availableHeaders = {"filesystem", "experimental/filesystem", "optional", "variant", "string_view"};
+  // What clang (the C libraries' compiler: clang-cl on Windows, clang elsewhere) answers true for its
+  // `__has_attribute(X)` and `__has_builtin(X)`, which the C mode defines (cLibraryDefines): the ones the
+  // libraries ask about (zstd's compiler.h and mem.h). IfEval answers another one 0 and notes it, an
+  // error unless the library's undefined.txt lists it as written (`__has_builtin(__builtin_expect)`).
+  // (SDL3's headers ask about the overflow builtins, the traps, the atomic fences, GNU C's fallthrough
+  // attribute and the analyzer's noreturn: each 1 for x86_64-linux-gnu, aarch64-linux-gnu,
+  // x86_64-unknown-freebsd14.3 and clang-cl's x86_64-pc-windows-msvc, clang 19's `-E` of the #if. Its
+  // `__has_builtin(_m_prefetch)` is 0 on each. libpng's pngconf.h asks about the warn_unused_result, noreturn, malloc
+  // and deprecated attributes and the unavailable attribute's message, libbacktrace's internal.h about the fallthrough
+  // attribute by its plain name: each 1 on the four too.)
+  const std::set<std::string> clangFeatures = {"__has_attribute(__target__)", "__has_attribute(target)", "__has_builtin(__builtin_bswap16)",
+                                               "__has_builtin(__builtin_bswap32)", "__has_builtin(__builtin_bswap64)",
+                                               "__has_builtin(__builtin_mul_overflow)", "__has_builtin(__builtin_add_overflow)",
+                                               "__has_builtin(__builtin_debugtrap)", "__has_builtin(__builtin_trap)",
+                                               "__has_builtin(__atomic_signal_fence)", "__has_builtin(__atomic_thread_fence)",
+                                               "__has_attribute(__fallthrough__)", "__has_attribute(fallthrough)",
+                                               "__has_feature(attribute_analyzer_noreturn)",
+                                               "__has_attribute(__warn_unused_result__)", "__has_attribute(__noreturn__)",
+                                               "__has_attribute(__malloc__)", "__has_attribute(__deprecated__)",
+                                               "__has_extension(attribute_unavailable_with_message)"};
 
-  // Object-like macros by name, with their bodies (empty for `#define NAME`).
+  // Macros by name: an object-like one's body (empty for `#define NAME`), a function-like one's
+  // functionMacroEntry (the configurations' own function-like names, `__has_attribute` and the math
+  // classification macros, are empty: only `defined()` and IfEval's own answers ask about them).
   using MacroTable = std::map<std::string, std::string>;
+
+  // A function-like macro's entry in a MacroTable: a mark no body begins with, its parameters as written
+  // between its parentheses, the mark again and its body. An #if evaluates the body with the arguments of
+  // the use (IfEval::expand); `defined()` asks only whether the entry is there.
+  const char functionMacroMark = '\x01';
+  std::string functionMacroEntry(const std::string& parameters, const std::string& body)
+  {
+    return std::string(1, functionMacroMark) + parameters + functionMacroMark + body;
+  }
+  bool isFunctionMacroEntry(const std::string& entry) { return !entry.empty() && entry[0] == functionMacroMark; }
+
+  // A C library's system headers as its C build finds them on the platform converted for
+  // (overrides/system-macros-PLATFORM.txt, written by programs/factorio/system-macros.py with the platform's
+  // compiler and sysroot): what an #include of each defines, the macros of the headers it includes too (clang's
+  // -dM of the header alone, with the library's flags), for the names the library's #if lines test, but those
+  // whose value differs at -O0 (a debug build's) and at -O2 (optimization: left undefined, cOptimizationMacros);
+  // the library's macros whose values change them, as the header's own #if lines test them (depends:
+  // system-macros.py defines each as the library does before the header and compares); the headers the build does
+  // not find, and those that do not compile alone. An #include of one defines its macros (preprocessText), an
+  // error where the build does not find it, where it does not compile alone or where a macro it depends on is not
+  // as the build's flags leave it (context) and the file has no section of the header for the library's values there
+  // (`with` lines: each context the library's files include it in, as system-macros.py finds them; SDL3's files define
+  // _GNU_SOURCE before any system header), and `__has_include(<H>)` is its answer (IfEval). The names the library's
+  // code calls are listed too: a function-like macro of one is written out at its uses, as C expands it there
+  // (systemFunctionMacros), as kpp's C import reads the header, whose declarations the code compiles against (glibc's
+  // fd_set has its member fds_bits there, with _GNU_SOURCE, and __fds_bits in a C build without it), but one whose C or
+  // POSIX header declares a function of the name too (`functions`), whose call is the function's (C11 7.1.4: glibc's
+  // isupper). So are its object-like macros of an integer 0 that the code names, which the conversion writes nullptr for
+  // where the code gives one to a pointer or compares it with one, as C takes it there for a null pointer constant
+  // (X11's None: FileConverter::cZeroMacroToNullPointer). And the C declarations kpp's C import has of the functions
+  // the library's code calls (`declare`), which the conversion types their calls by
+  // (FileConverter::cSystemDeclarations: OpenSSL's `SSL_SESSION_free(ptr)` of a void* ptr gets the cast to the
+  // SSL_SESSION* its parameter is, as C converts it), and of the typedefs, enumerations, structs and unions that the
+  // code and those declarations name, which it types the code's names of them and their members by (cSystemTypes,
+  // cSystemEnumerators: glibc's `getrlimit(resource, ...)` of an int resource gets the cast to its enumeration
+  // __rlimit_resource_t, PulseAudio's `spec.format = format` to pa_sample_format_t). The converter reads no system
+  // header itself.
+  struct SystemHeaders
+  {
+    struct Context
+    {
+      std::map<std::string, std::optional<std::string>> with; // the library's values it holds for (nullopt: #undef)
+      MacroTable macros;                                     // what an #include of the header defines there
+      std::set<std::string> optimization;                    // and the names it leaves undefined there
+      std::set<std::string> functions;                       // and its function-like macros that are functions too there
+    };
+    struct Header
+    {
+      MacroTable macros;                  // what an #include of it defines
+      std::set<std::string> depends;      // the library's macros that change them: as context has them, or an error
+      std::set<std::string> optimization; // the tested names it defines otherwise at -O0 than at -O2: left undefined
+      std::set<std::string> functions;    // its function-like macros whose names it declares a function of too
+      std::vector<Context> contexts;      // where the library has made `depends` macros otherwise: their sections
+    };
+    std::map<std::string, Header> found;  // a header as an #include names it
+    std::set<std::string> missing;        // the headers the build does not find
+    std::set<std::string> failing;        // and those it finds that do not compile alone (an #error off their platform)
+    std::set<std::string> optimization;   // the headers' optimization names, all of them (the errors name them so)
+    std::vector<std::string> declarations; // the `declare` lines' C declarations: a function's or a type's
+    std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
+    const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
+  };
+
+  // A C library's system headers' function-like macros that its code may call (systemFunctionMacros), by name: their
+  // parameters and body.
+  using SystemMacros = std::map<std::string, std::pair<std::vector<std::string>, std::string>>;
+
+  // The file's lines: `#include <H>` begins H's macros, `depends NAME ...` names the library's macros they depend
+  // on, `optimization NAME ...` the names they leave undefined and `functions NAME ...` its function-like macros that
+  // are functions too, then clang's `#define NAME BODY` and `#define NAME(P) BODY` lines; `missing <H>` names a header
+  // the build does not find, `failing <H>` one it finds that does not compile alone; `//` begins a comment. A second
+  // `#include <H>` begins H's macros where the library has made some of its `depends` macros otherwise than the
+  // build's flags: `with #define NAME BODY` and `with #undef NAME` lines, the library's values there, first, then its
+  // `optimization`, `functions` and #define lines. `declare DECLARATION;` lines, after the headers' sections, declare a
+  // function or a type (a typedef, an enumeration, a struct, a union) as kpp's C import does. Empty on an error, which
+  // `error` says.
+  SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
+  {
+    SystemHeaders out;
+    SystemHeaders::Header* section = nullptr;
+    SystemHeaders::Context* context = nullptr; // (the section's, where it is a context's)
+    std::string contextHeader;                 // (its #include line, as an error names it)
+    size_t contextLine = 0;
+    bool contextChecked = false;
+    // NAME and its entry of a `#define NAME BODY` or `#define NAME(P) BODY` line, from `at` on; false without a `)`
+    auto definition = [](const std::string& line, size_t at, std::string& name, std::string& entry)
+    {
+      size_t nameEnd = line.find_first_of(" (", at);
+      name = line.substr(at, nameEnd == std::string::npos ? std::string::npos : nameEnd - at);
+      if (nameEnd != std::string::npos && line[nameEnd] == '(')
+      {
+        size_t close = line.find(')', nameEnd);
+        if (close == std::string::npos)
+          return false;
+        entry = functionMacroEntry(line.substr(nameEnd + 1, close - nameEnd - 1), close + 1 < line.size() ? line.substr(close + 2) : std::string());
+      }
+      else
+        entry = nameEnd == std::string::npos ? std::string() : line.substr(nameEnd + 1);
+      return true;
+    };
+    // (a context's section says which values it holds for, and no two say the same)
+    auto contextDone = [&]()
+    {
+      if (!context || contextChecked)
+        return true;
+      contextChecked = true;
+      if (context->with.empty())
+      {
+        error = "line " + std::to_string(contextLine) + ": a second line of " + contextHeader;
+        return false;
+      }
+      for (const SystemHeaders::Context& other : section->contexts)
+        if (&other != context && other.with == context->with)
+        {
+          error = "line " + std::to_string(contextLine) + ": a second section of " + contextHeader + " with the same values";
+          return false;
+        }
+      return true;
+    };
+    size_t number = 0;
+    for (size_t start = 0; start < text.size();)
+    {
+      size_t e = text.find('\n', start);
+      if (e == std::string::npos)
+        e = text.size();
+      std::string line = text.substr(start, e - start);
+      start = e + 1;
+      ++number;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+        line.pop_back();
+      if (line.empty() || line.rfind("//", 0) == 0)
+        continue;
+      auto header = [](const std::string& rest)
+      {
+        size_t a = rest.find_first_not_of(' ');
+        if (a == std::string::npos || (rest[a] != '<' && rest[a] != '"') || rest.back() != (rest[a] == '<' ? '>' : '"') || rest.size() - a < 3)
+          return std::string();
+        return rest.substr(a + 1, rest.size() - a - 2);
+      };
+      bool with = line.rfind("with ", 0) == 0;
+      if (context && !with && !contextDone())
+        return {};
+      if (line.rfind("#include ", 0) == 0 || line.rfind("missing ", 0) == 0 || line.rfind("failing ", 0) == 0)
+      {
+        std::string spelled = line.substr(line.find(' ') + 1);
+        std::string name = header(spelled);
+        if (name.empty())
+        {
+          error = "line " + std::to_string(number) + ": no header <NAME> or \"NAME\": " + line;
+          return {};
+        }
+        context = nullptr;
+        if (line[0] == '#' && out.found.count(name))
+        {
+          // (a context's section, which its `with` lines must say)
+          section = &out.found[name];
+          context = &section->contexts.emplace_back();
+          contextHeader = spelled;
+          contextLine = number;
+          contextChecked = false;
+          continue;
+        }
+        if (out.found.count(name) || out.missing.count(name) || out.failing.count(name))
+        {
+          error = "line " + std::to_string(number) + ": a second line of " + spelled;
+          return {};
+        }
+        section = line[0] == '#' ? &out.found[name] : nullptr;
+        if (line[0] == 'm')
+          out.missing.insert(name);
+        else if (line[0] == 'f')
+          out.failing.insert(name);
+        continue;
+      }
+      if (with)
+      {
+        std::string name, entry;
+        if (!context || !context->macros.empty() || !context->optimization.empty() || !context->functions.empty())
+        {
+          error = "line " + std::to_string(number) + ": a `with` line not after a second #include of a header: " + line;
+          return {};
+        }
+        if (line.rfind("with #define ", 0) == 0 && definition(line, 13, name, entry) && !name.empty())
+          context->with[name] = entry;
+        else if (line.rfind("with #undef ", 0) == 0 && line.size() > 12 && line.find(' ', 12) == std::string::npos)
+          context->with[line.substr(12)] = std::nullopt;
+        else
+        {
+          error = "line " + std::to_string(number) + ": neither `with #define NAME BODY` nor `with #undef NAME`: " + line;
+          return {};
+        }
+        continue;
+      }
+      if (line.rfind("declare ", 0) == 0)
+      {
+        if (line.back() != ';')
+        {
+          error = "line " + std::to_string(number) + ": a declaration without its `;`: " + line;
+          return {};
+        }
+        out.declarations.push_back(line.substr(8));
+        section = nullptr; // (a #define after it is no header's)
+        context = nullptr;
+        continue;
+      }
+      bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0,
+           functions = line.rfind("functions ", 0) == 0;
+      if ((depends || optimization || functions) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
+      {
+        for (size_t a = line.find(' '); (a = line.find_first_not_of(' ', a)) != std::string::npos;)
+        {
+          size_t b = std::min(line.find(' ', a), line.size());
+          (depends        ? section->depends
+           : functions    ? (context ? context->functions : section->functions)
+           : context      ? context->optimization
+                          : section->optimization)
+            .insert(line.substr(a, b - a));
+          if (optimization)
+            out.optimization.insert(line.substr(a, b - a));
+          a = b;
+        }
+        continue;
+      }
+      if (line.rfind("#define ", 0) != 0 || !section)
+      {
+        error = "line " + std::to_string(number) +
+                (section ? ": neither #include, depends, optimization or functions (before the header's #defines), #define, declare, missing nor "
+                           "failing: "
+                         : ": a #define, depends, optimization or functions before any #include, or after a declare line: ") +
+                line;
+        return {};
+      }
+      std::string name, entry;
+      if (!definition(line, 8, name, entry))
+      {
+        error = "line " + std::to_string(number) + ": a function-like macro without its `)`: " + line;
+        return {};
+      }
+      (context ? context->macros : section->macros)[name] = entry;
+    }
+    if (!contextDone())
+      return {};
+    return out;
+  }
 

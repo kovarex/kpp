@@ -1,0 +1,4 @@
+# What kpp-native's header_only.c defines before it includes stb_dxt.h, as Factorio's DXTCompression.hpp does: its
+# implementation. (Both define STB_DXT_STATIC too, the functions the including file's own; the converted ones are
+# the library's, and source-edits.txt makes the internals the game calls the library's as well.)
+STB_DXT_IMPLEMENTATION

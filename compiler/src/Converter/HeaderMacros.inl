@@ -1,19 +1,28 @@
 // HeaderMacros.inl: the headers' macros, and SourceConfiguration.
 // Part of convert.cpp, included where it stood (a file of its own since 2026-11-05, moved without a change).
 
-std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHeaderMacros(const std::vector<std::filesystem::path>& paths,
-                                                                                       const SourceConfiguration* configuration,
-                                                                                       std::map<std::string, std::string>* aliases,
-                                                                                       std::map<std::string, std::string>* objects = nullptr,
-                                                                                       std::map<std::string, std::string>* definedObjects = nullptr,
-                                                                                       const std::set<std::string>* functionMacroNames = nullptr,
-                                                                                       const std::set<std::string>* writtenOut = nullptr,
-                                                                                       std::set<std::string>* values = nullptr,
-                                                                                       std::set<std::string>* definedValues = nullptr,
-                                                                                       const std::filesystem::path* stopAtInclude = nullptr,
-                                                                                       const std::set<std::string>* varyingNames = nullptr)
+// A file's #define or #undef line, as readHeaderMacros reads them in order (its `directives`): where the line starts in
+// the file's text (Preprocessed::configured), the name, and the value an object-like #define gives its definedObjects
+// there, none for an #undef, a function-like #define or one that gives none.
+struct MacroDirective
+{
+  size_t at;
+  std::string name;
+  std::optional<std::string> object;
+};
+
+std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHeaderMacros(
+  const std::vector<std::filesystem::path>& paths, const SourceConfiguration* configuration,
+  std::map<std::string, std::string>* aliases, std::map<std::string, std::string>* objects = nullptr,
+  std::map<std::string, std::string>* definedObjects = nullptr, const std::set<std::string>* functionMacroNames = nullptr,
+  const std::set<std::string>* writtenOut = nullptr, std::set<std::string>* values = nullptr,
+  std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
+  const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
+  // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
+  const std::map<std::string, std::string>* systemStrings =
+    configuration && configuration->impl->systemHeaders() ? &configuration->impl->cSystemStrings : nullptr;
   for (const std::filesystem::path& path : paths)
   {
     std::string raw;
@@ -26,17 +35,28 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       fprintf(stderr, "convert: cannot read the macro header %s\n", path.string().c_str());
       continue;
     }
-    raw.erase(0, byteOrderMarkLength(raw));
-    // The dropped #if branches are blank; comments out (they may hold a #define or span lines).
+    size_t bom = byteOrderMarkLength(raw);
+    raw.erase(0, bom);
+    // The dropped #if branches are blank; comments out (they may hold a #define or span lines). One that a directive's
+    // line opens is a space, its line ends gone, so that the directive goes on after it, as C reads it (logicalLineEnd).
     std::string text;
+    std::set<size_t> joined; // (the line ends of raw gone so: each other one is one of text's, in order)
     for (size_t i = 0; i < raw.size();)
     {
       if (raw.compare(i, 2, "/*") == 0)
       {
         size_t end = raw.find("*/", i + 2);
         end = end == std::string::npos ? raw.size() : end + 2;
+        size_t lineStart = text.rfind('\n');
+        size_t first = text.find_first_not_of(" \t", lineStart == std::string::npos ? 0 : lineStart + 1);
+        bool directive = first != std::string::npos && text[first] == '#';
         for (size_t k = i; k < end; ++k)
-          text += raw[k] == '\n' ? '\n' : ' ';
+          if (!directive)
+            text += raw[k] == '\n' ? '\n' : ' ';
+          else if (raw[k] != '\n' && raw[k] != '\r')
+            text += ' ';
+          else if (raw[k] == '\n')
+            joined.insert(k);
         i = end;
       }
       else if (raw.compare(i, 2, "//") == 0)
@@ -60,10 +80,21 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       else
         text += raw[i++];
     }
+    // (where each line of text starts in raw, for `directives`)
+    std::vector<size_t> lineAt;
+    if (directives)
+    {
+      lineAt.push_back(0);
+      for (size_t k = raw.find('\n'); k != std::string::npos; k = raw.find('\n', k + 1))
+        if (!joined.count(k))
+          lineAt.push_back(k + 1);
+    }
+    size_t textLine = 0;
     for (size_t pos = 0; pos < text.size();)
     {
       // A logical line, continuations joined.
       std::string line;
+      size_t at = bom + (textLine < lineAt.size() ? lineAt[textLine] : raw.size()); // (where it starts in the file's text)
       while (pos < text.size())
       {
         size_t end = text.find('\n', pos);
@@ -71,6 +102,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           end = text.size();
         std::string part = text.substr(pos, end - pos);
         pos = end + 1;
+        ++textLine;
         while (!part.empty() && (part.back() == '\r' || part.back() == ' ' || part.back() == '\t'))
           part.pop_back();
         bool continued = !part.empty() && part.back() == '\\';
@@ -109,6 +141,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             objects->erase(line.substr(n, e - n));
           if (values)
             values->erase(line.substr(n, e - n));
+          if (directives && e > n)
+            directives->push_back({at, line.substr(n, e - n), std::nullopt});
         }
         continue;
       }
@@ -168,9 +202,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects)
-            if (std::string literals = stringMacroText(body, *objects, macros); !literals.empty())
+            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings); !literals.empty())
               body = literals;
-          if (!isStringLiterals(body) && !isQualifiedName(body) && isSplicedMacroBody(body) && objects)
+          if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
+              objects)
             body = splicedMacroText(body, *objects);
           // One that calls a function (callsFunction) is written out too, one that reads a member or an element
           // (readsMemberOrElement), and one that names a value that may vary (namesVaryingValue).
@@ -179,7 +214,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           else if (objects && !isStringLiterals(body) && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
-          if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) ||
+          if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
@@ -189,10 +224,16 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               (*objects)[line.substr(p, nameEnd - p)] = body;
             if (definedObjects)
               (*definedObjects)[line.substr(p, nameEnd - p)] = body;
+            if (directives)
+              directives->push_back({at, line.substr(p, nameEnd - p), body});
           }
+          else if (directives)
+            directives->push_back({at, line.substr(p, nameEnd - p), std::nullopt});
         }
         continue;
       }
+      if (directives)
+        directives->push_back({at, line.substr(p, nameEnd - p), std::nullopt}); // (a function-like one)
       size_t close = line.find(')', nameEnd);
       if (close == std::string::npos)
         continue;
@@ -234,8 +275,35 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);
     impl->cBuild = true;
     impl->cDefines = cLibraryDefines();
+    // The library's system headers as its C build finds them on this platform (SystemHeaders): Linux arm64's
+    // its own (system-macros-linux-arm64.txt, where the predefines are aarch64's). With them, clang's
+    // __has_include is defined, and they answer it; without, it is undefined, which the library's undefined.txt
+    // then says of a test of it. Their macros were made with the library's flags: cDefines, with its defines.txt.
+    if (!overridesDir.empty())
+    {
+      std::string name = "system-macros-" + convertPlatform + (convertPredefines.count("__aarch64__") ? "-arm64" : "") + ".txt", text;
+      if (readFile(overridesDir / name, text))
+      {
+        std::string error;
+        impl->cSystem = readSystemHeaders(text, error);
+        if (!error.empty())
+          impl->cDefineErrors.push_back(name + ", " + error);
+        impl->cSystem->file = name;
+        impl->cSystem->context = &impl->cDefines;
+        impl->cDefines["__has_include"] = "";
+        impl->cSystemStrings = systemStringMacros(*impl->cSystem);
+        for (const auto& [header, found] : impl->cSystem->found)
+        {
+          impl->cSystemFunctions.insert(found.functions.begin(), found.functions.end());
+          for (const SystemHeaders::Context& context : found.contexts)
+            impl->cSystemFunctions.insert(context.functions.begin(), context.functions.end());
+        }
+      }
+    }
     impl->cLibraryBase = impl->cDefines;
-    // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them.
+    // The library's own: `NAME` or `NAME=VALUE` a line, as build.kpp's define() gives them, and one of some
+    // platforms only after their names and a colon, as define(NAME, Platform::Linux) gives it (`linux freebsd:
+    // HAVE_CONFIG_H`, curl's: Linux's curl_config.h): the platforms windows, linux and freebsd.
     std::string list;
     if (!overridesDir.empty())
       if (FILE* f = fopen((overridesDir / "defines.txt").string().c_str(), "rb"))
@@ -257,6 +325,21 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       if (a == std::string::npos || line[a] == '#')
         continue;
       line = line.substr(a, b - a + 1);
+      if (size_t colon = line.find(':'); colon != std::string::npos && line.find('=') > colon)
+      {
+        bool here = false;
+        std::istringstream platforms(line.substr(0, colon));
+        for (std::string platform; platforms >> platform;)
+          if (platform == "windows" || platform == "linux" || platform == "freebsd")
+            here = here || platform == convertPlatform;
+          else
+            impl->cDefineErrors.push_back("defines.txt names the platform `" + platform + "` (windows, linux and freebsd are): " + line);
+        line = line.substr(colon + 1);
+        a = line.find_first_not_of(" \t");
+        if (!here || a == std::string::npos)
+          continue;
+        line = line.substr(a);
+      }
       size_t equals = line.find('=');
       impl->cDefines[line.substr(0, equals)] = equals == std::string::npos ? std::string() : line.substr(equals + 1);
       if (equals != std::string::npos && equals + 1 < line.size() && (isalpha((unsigned char)line[equals + 1]) || line[equals + 1] == '_') &&
@@ -290,10 +373,14 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
             impl->cPrivateNames.insert(line.substr(a, b - a + 1));
         }
       }
-    // Headers whose #if lines test a macro of a header they do not include, which each of their
-    // includers includes before them, `HEADER PROVIDER` a line by file name: minizip's crypt.h tests
-    // zlib.h's ZLIB_VERNUM (`#if ZLIB_VERNUM < 0x1270`, its own z_crc_t), and crypt.c, unzip.c and
-    // zip.c include zlib.h first. The header is configured with what the provider leaves defined.
+    // Headers whose #if lines test a macro of a header they do not include, or whose code uses one, which
+    // each of their includers includes before them, `HEADER PROVIDER` a line by file name: minizip's crypt.h
+    // tests zlib.h's ZLIB_VERNUM (`#if ZLIB_VERNUM < 0x1270`, its own z_crc_t), and crypt.c, unzip.c and
+    // zip.c include zlib.h first; opus's Inlines.h calls SigProc_FIX.h's macros, which SigProc_FIX.h defines
+    // before including it. The header is configured with what the provider leaves defined, or where the provider
+    // reaches it, and its code expands the provider's macros (convertToKpp's includerProvider). A line
+    // `* PROVIDER` gives it to every header of the library that has no line of its own: SDL3's SDL_internal.h,
+    // which every file of SDL3's includes first.
     if (!overridesDir.empty())
       if (FILE* f = fopen((overridesDir / "includer-headers.txt").string().c_str(), "rb"))
       {
@@ -356,27 +443,177 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   impl->roots = roots;
   impl->results.resize(paths.size());
   impl->state.assign(paths.size(), 0);
-  for (size_t i = 0; i < paths.size(); ++i)
+  impl->runOf.assign(paths.size(), SIZE_MAX);
+  impl->includers.assign(paths.size(), {});
+  // C: a name whose every #define is a fallback is no name the library defines, which would make its
+  // tests' answer the library's own: a header the conversion does not read may define it first
+  // (`#ifndef M_PI` `#define M_PI ...`, which math.h answers), so its tests are decisions
+  // (undefined.txt; preprocessText).
+  std::map<std::string, std::string> fallbacks; // name -> the first fallback's file:line
+  // t's #define lines (not those in comments: a comment's `#define X` defines nothing), each with whether it
+  // is a fallback: in an #if group taken only while the name is undefined, at any depth (`#ifndef X`; an
+  // #if or #elif with `!defined(X)` anywhere in it, as trio's `#if defined(PREDEF_STANDARD_C99) &&
+  // !defined(isascii)`; an #elif or #else after one testing `defined(X)`). It may call more #defines
+  // fallbacks than C would, never fewer: each costs a decision.
+  struct Define
   {
-    impl->byPath[pathKeyOf(paths[i])] = i;
-    std::string_view t = texts[i];
-    for (size_t at = t.find("define"); at != std::string_view::npos; at = t.find("define", at + 6))
+    std::string name;
+    size_t line = 0;
+    bool fallback = false;
+  };
+  auto cDefines = [](std::string_view t)
+  {
+    std::vector<Define> found;
+    size_t lines = 1, counted = 0; // (the line of offset `counted`)
+    struct Group
+    {
+      std::set<std::string> undefinedHere, definedBefore;
+    };
+    std::vector<Group> groups;
+    // (the names expr tests by `defined X` or `defined(X)`: after a `!`, or not)
+    auto tested = [](const std::string& expr, bool negated)
+    {
+      std::set<std::string> names;
+      for (size_t at = expr.find("defined"); at != std::string::npos; at = expr.find("defined", at + 7))
+      {
+        if ((at > 0 && isIdentChar(expr[at - 1])) || (at + 7 < expr.size() && isIdentChar(expr[at + 7])))
+          continue;
+        size_t b = at;
+        while (b > 0 && (expr[b - 1] == ' ' || expr[b - 1] == '\t' || expr[b - 1] == '('))
+          --b;
+        if ((b > 0 && expr[b - 1] == '!') != negated)
+          continue;
+        size_t n = at + 7;
+        while (n < expr.size() && (expr[n] == ' ' || expr[n] == '\t' || expr[n] == '('))
+          ++n;
+        size_t e = n;
+        while (e < expr.size() && isIdentChar(expr[e]))
+          ++e;
+        if (e > n)
+          names.insert(expr.substr(n, e - n));
+      }
+      return names;
+    };
+    auto firstWord = [](const std::string& rest)
+    {
+      size_t n = rest.find_first_not_of(" \t");
+      if (n == std::string::npos)
+        return std::string();
+      size_t e = n;
+      while (e < rest.size() && isIdentChar(rest[e]))
+        ++e;
+      return rest.substr(n, e - n);
+    };
+    bool inComment = false;
+    for (size_t pos = 0; pos < t.size();)
+    {
+      // a logical line, as preprocessText reads it
+      size_t start = pos, end = logicalLineEnd(t, pos, inComment);
+      pos = end + 1;
+      bool commentAtStart = inComment;
+      inComment = blockCommentOpenAfter(t.substr(start, end - start), inComment);
+      size_t p = start == 0 ? byteOrderMarkLength(t) : start;
+      while (p < end && (t[p] == ' ' || t[p] == '\t'))
+        ++p;
+      if (commentAtStart || p >= end || t[p] != '#')
+        continue;
+      size_t hashAt = p++;
+      while (p < end && (t[p] == ' ' || t[p] == '\t'))
+        ++p;
+      size_t ws = p;
+      while (p < end && isalpha((unsigned char)t[p]))
+        ++p;
+      std::string word(t.substr(ws, p - ws));
+      std::string rest = continuationsAsSpaces(directiveWithoutComments(std::string(t.substr(p, end - p))));
+      if (word == "ifndef")
+        groups.push_back({{firstWord(rest)}, {}});
+      else if (word == "ifdef")
+        groups.push_back({{}, {firstWord(rest)}});
+      else if (word == "if")
+        groups.push_back({tested(rest, true), tested(rest, false)});
+      else if (word == "elif" && !groups.empty())
+      {
+        Group& g = groups.back();
+        g.undefinedHere = tested(rest, true);
+        g.undefinedHere.insert(g.definedBefore.begin(), g.definedBefore.end());
+        for (const std::string& name : tested(rest, false))
+          g.definedBefore.insert(name);
+      }
+      else if (word == "else" && !groups.empty())
+        groups.back().undefinedHere = groups.back().definedBefore;
+      else if (word == "endif" && !groups.empty())
+        groups.pop_back();
+      else if (word == "define")
+      {
+        std::string name = firstWord(rest);
+        if (name.empty())
+          continue;
+        bool fallback = false;
+        for (const Group& g : groups)
+          fallback = fallback || g.undefinedHere.count(name) != 0;
+        lines += std::count(t.begin() + counted, t.begin() + hashAt, '\n');
+        counted = hashAt;
+        found.push_back({name, lines, fallback});
+      }
+    }
+    return found;
+  };
+  // (the names t's `#WORD NAME` lines name, in any branch, comments too)
+  auto directiveNames = [](std::string_view t, std::string_view word, auto&& f)
+  {
+    for (size_t at = t.find(word); at != std::string_view::npos; at = t.find(word, at + word.size()))
     {
       size_t hash = at;
       while (hash > 0 && (t[hash - 1] == ' ' || t[hash - 1] == '\t'))
         --hash;
       if (hash == 0 || t[hash - 1] != '#')
         continue;
-      size_t n = at + 6, e;
+      size_t n = at + word.size(), e;
       while (n < t.size() && (t[n] == ' ' || t[n] == '\t'))
         ++n;
       for (e = n; e < t.size() && isIdentChar(t[e]); ++e)
       {
       }
-      if (e > n && n > at + 6)
-        impl->defines.insert(std::string(t.substr(n, e - n)));
+      if (e > n && n > at + word.size())
+        f(std::string(t.substr(n, e - n)));
     }
+  };
+  for (size_t i = 0; i < paths.size(); ++i)
+  {
+    impl->byPath[pathKeyOf(paths[i])] = i;
+    std::string_view t = texts[i];
+    for (std::string_view word : {"define", "undef"})
+      directiveNames(t, word, [&](std::string name) { impl->varying.insert(std::move(name)); });
+    if (cSources)
+    {
+      for (const Define& d : cDefines(t))
+        if (d.fallback)
+          fallbacks.emplace(d.name, paths[i].string() + ":" + std::to_string(d.line));
+        else
+          impl->defines.insert(d.name);
+      continue;
+    }
+    directiveNames(t, "define", [&](std::string name) { impl->defines.insert(std::move(name)); });
   }
+  for (const auto& [name, where] : fallbacks)
+    if (!impl->defines.count(name))
+      impl->cFallbacks.emplace(name, where);
+  // (and those a system header's #include or math.h's defines or leaves undefined)
+  if (impl->cSystem)
+    for (const auto& [header, found] : impl->cSystem->found)
+    {
+      for (const auto& [name, body] : found.macros)
+        impl->varying.insert(name);
+      impl->varying.insert(found.optimization.begin(), found.optimization.end());
+      for (const SystemHeaders::Context& context : found.contexts)
+      {
+        for (const auto& [name, body] : context.macros)
+          impl->varying.insert(name);
+        impl->varying.insert(context.optimization.begin(), context.optimization.end());
+      }
+    }
+  for (const auto& [constant, value] : mathHeaderConstants)
+    impl->varying.insert(constant);
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
   if (cSources)
@@ -393,12 +630,19 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     for (const char* restrictWord : {"restrict", "__restrict", "__restrict__"})
       impl->cMacros.empty.insert(restrictWord);
   }
-  for (auto& result : impl->results)
-    if (result)
-      blankForParse(*result, cSources ? &impl->cMacros : nullptr);
+  for (size_t i = 0; i < impl->results.size(); ++i)
+    if (impl->results[i])
+    {
+      SystemMacros systemMacros = impl->systemMacros(*impl->results[i]);
+      SystemTypes systemTypes = impl->systemTypesOf(i);
+      blankForParse(*impl->results[i], cSources ? &impl->cMacros : nullptr, systemMacros.empty() ? nullptr : &systemMacros,
+                    systemTypes.empty() ? nullptr : &systemTypes);
+    }
 }
 
 const std::map<std::string, std::string>& SourceConfiguration::cKeywordMacros() const { return impl->cMacros.keyword; }
+const std::set<std::string>& SourceConfiguration::cStatementMacros() const { return impl->cMacros.statement; }
+const std::set<std::string>& SourceConfiguration::cFunctionStatementMacros() const { return impl->cMacros.functionStatement; }
 
 SourceConfiguration::~SourceConfiguration() = default;
 

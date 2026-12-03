@@ -1,0 +1,7 @@
+// c_system_type_macros's system headers on windows, as system-macros.py writes them, cut to what main.c asks, and
+// stddef.h's Bool, Status and _Xconst, which are X11's (Xlib.h's `#define Bool int` and `#define Status int`, its
+// Xfuncproto.h's `#define _Xconst const`): system-macros.py keeps a system macro of type words that the code names.
+#include <stddef.h>
+#define Bool int
+#define Status int
+#define _Xconst const

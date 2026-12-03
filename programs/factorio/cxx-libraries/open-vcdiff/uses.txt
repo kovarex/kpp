@@ -1,0 +1,4 @@
+# The scoped libraries open-vcdiff calls (design.md 16), each converted on its own first: its conversion writes
+# their names qualified (zlib::adler32, the checksums of SDCH's format; kpp's --convert-library), and the kpp
+# build takes them as libraries (--library-root).
+zlib

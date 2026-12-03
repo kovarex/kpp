@@ -1,0 +1,3 @@
+# The files of libraries\SDL_Mixer its conversion leaves out: the loader the decoders of vorbis and opus include
+# (source-edits.txt leaves it out of both, as the game links the libraries it would load), an #error on its own.
+src\SDL_mixer_loader.h

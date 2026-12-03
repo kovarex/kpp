@@ -1,0 +1,1 @@
+/* this build's configuration, in the library's first include directory: the library's, without Wayland */

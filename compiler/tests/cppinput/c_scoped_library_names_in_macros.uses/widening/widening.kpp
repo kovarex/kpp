@@ -1,0 +1,5 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: widening_twice
+
+typedef int widening_int;
+using widening_wide = long long;

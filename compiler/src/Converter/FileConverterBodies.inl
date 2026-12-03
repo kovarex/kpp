@@ -1,7 +1,7 @@
 // FileConverterBodies.inl: FileConverter's members: function bodies: statements and expressions, edits applied.
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
-    static bool terminates(Stmt* s)
+    bool terminates(Stmt* s) const
     {
       if (!s)
         return false;
@@ -13,7 +13,7 @@
         case NodeKind::ExprStmt:
         {
           Expr* e = static_cast<ExprStmt*>(s)->expr;
-          return e && e->kind == NodeKind::ThrowExpr;
+          return (e && e->kind == NodeKind::ThrowExpr) || isFallthroughMacroUse(s);
         }
         case NodeKind::BlockStmt:
         {
@@ -27,6 +27,17 @@
         }
         default: return false;
       }
+    }
+
+    // Whether the statement is a use of a macro that is C++'s fallthrough attribute, `FALLTHROUGH_INTENDED;` (re2's
+    // util.h: `[[clang::fallthrough]]`), which is C++'s `[[fallthrough]];`: the token pass writes it `fallthrough;`.
+    bool isFallthroughMacroUse(Stmt* s) const
+    {
+      if (!s || s->kind != NodeKind::ExprStmt || in.c || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier ||
+          !toks[s->token + 1].is(P::Semi))
+        return false;
+      auto macro = objectMacros.find(std::string(spelling(s->token)));
+      return macro != objectMacros.end() && macroHoldsAt(macro->first, toks[s->token].offset) && isFallthroughAttribute(macro->second);
     }
 
     void walkSwitchBody(Stmt* body, Decl* owner)
@@ -99,7 +110,7 @@
           continue;
         }
         walkStmt(s, owner);
-        if (s->kind == NodeKind::FallthroughStmt && bareLabel && !last && !writtenFallthrough)
+        if ((s->kind == NodeKind::FallthroughStmt || isFallthroughMacroUse(s)) && bareLabel && !last && !writtenFallthrough)
         {
           // (`case A: [[fallthrough]]; case B:` is labels side by side too: joined, the statement goes with the text
           // between them)
@@ -305,10 +316,10 @@
       Stmt* end = last;
       while (end && end->kind == NodeKind::BlockStmt && !static_cast<BlockStmt*>(end)->stmts.empty())
         end = static_cast<BlockStmt*>(end)->stmts[static_cast<BlockStmt*>(end)->stmts.size() - 1];
-      if (!end || end->kind != NodeKind::FallthroughStmt || close >= toks.size() || !toks[close].is(P::RBrace))
+      if (!end || (end->kind != NodeKind::FallthroughStmt && !isFallthroughMacroUse(end)) || close >= toks.size() || !toks[close].is(P::RBrace))
         return;
       uint32_t t = end->token;
-      uint32_t endToken = toks[t].is(P::LBracket) ? t + 5 : t + 1; // `[[fallthrough]];` or `fallthrough;`
+      uint32_t endToken = toks[t].is(P::LBracket) ? t + 5 : t + 1; // `[[fallthrough]];`, or `fallthrough;` or a macro's `NAME;`
       if (endToken >= toks.size() || !toks[endToken].is(P::Semi))
         return;
       removeStatementText(toks[t].offset, endOffset(endToken)); // (cancels walkStmt's rewrite of it, inside)
@@ -319,26 +330,13 @@
       counts.add("fallthrough moved out of the block ending its case");
     }
 
-    // No implicit fallthrough in a macro's expansion (the parse sees the use, not the cases it writes: Lua's
-    // `vmcase(l, b) case l: {b} break;`, an X-macro's `case Type::X: ...; break;`, DrawQueue's switch inside a
-    // do/while): a `break;` goes when the text proves it ends a case: a label before it at its brace level with
-    // only statements between (it follows a `;`, a `}`, the label's `:` or the `{` of a block right after it,
-    // never `)`, `else` or `do`, whose statement it would be), and after it at that level a label, the closing
-    // brace of a switch's body, or the end of the expansion where the use is followed by a label or its switch's
-    // closing brace (`labelAfterUse`). Anything else keeps it: an error under the flag, never a break dropped from
-    // a loop. A `case` label right after another is one label with it, `case A: case B:` `case A, B:`, the text
-    // from the first's `:` to the second's `case` (comments too) a `,`; beside a `default`, the first gets
-    // `fallthrough;` (as walkSwitchBody's shareLabels).
-    // A case's block right after its label ends with the case's break too (InputAction's `case X: { ...; break; }`),
-    // and the expansion's last `break` may take its `;` from the use (Agui's `HANDLE_CASE(...);`, whose body ends
-    // `break`): `semicolonAfterUse` says the use is followed by one, `takesSemicolon` that the use's `;` goes too.
-    // `endsCase`: set when the expansion's last statement was such a break, or is a jump (return, throw, continue,
-    // goto, a break kept): the use ends its case, and no `fallthrough;` follows it.
-    std::string dropTrailingBreaksInExpansion(const std::string& e, bool labelAfterUse, bool semicolonAfterUse = false, bool* endsCase = nullptr,
-                                              bool* takesSemicolon = nullptr)
+    // A macro's expansion (or other converted text) as tokens, for the passes that read its statements: words
+    // (`w`, numbers too), string and character literals (`L`), `::` (`q`) and single punctuators; comments and
+    // line continuations are skipped.
+    struct TextToken { uint32_t begin, end; char punct; std::string_view word; };
+    std::vector<TextToken> textTokens(const std::string& e) const
     {
-      struct Tok { uint32_t begin, end; char punct; std::string_view word; };
-      std::vector<Tok> ts;
+      std::vector<TextToken> ts;
       for (uint32_t i = 0; i < e.size();)
       {
         char c = e[i];
@@ -378,6 +376,28 @@
           ++i;
         }
       }
+      return ts;
+    }
+
+    // No implicit fallthrough in a macro's expansion (the parse sees the use, not the cases it writes: Lua's
+    // `vmcase(l, b) case l: {b} break;`, an X-macro's `case Type::X: ...; break;`, DrawQueue's switch inside a
+    // do/while): a `break;` goes when the text proves it ends a case: a label before it at its brace level with
+    // only statements between (it follows a `;`, a `}`, the label's `:` or the `{` of a block right after it,
+    // never `)`, `else` or `do`, whose statement it would be), and after it at that level a label, the closing
+    // brace of a switch's body, or the end of the expansion where the use is followed by a label or its switch's
+    // closing brace (`labelAfterUse`). Anything else keeps it: an error under the flag, never a break dropped from
+    // a loop. A `case` label right after another is one label with it, `case A: case B:` `case A, B:`, the text
+    // from the first's `:` to the second's `case` (comments too) a `,`; beside a `default`, the first gets
+    // `fallthrough;` (as walkSwitchBody's shareLabels).
+    // A case's block right after its label ends with the case's break too (InputAction's `case X: { ...; break; }`),
+    // and the expansion's last `break` may take its `;` from the use (Agui's `HANDLE_CASE(...);`, whose body ends
+    // `break`): `semicolonAfterUse` says the use is followed by one, `takesSemicolon` that the use's `;` goes too.
+    // `endsCase`: set when the expansion's last statement was such a break, or is a jump (return, throw, continue,
+    // goto, a break kept): the use ends its case, and no `fallthrough;` follows it.
+    std::string dropTrailingBreaksInExpansion(const std::string& e, bool labelAfterUse, bool semicolonAfterUse = false, bool* endsCase = nullptr,
+                                              bool* takesSemicolon = nullptr)
+    {
+      std::vector<TextToken> ts = textTokens(e);
       struct Frame
       {
         bool switchBody = false, caseBlock = false, label = false;
@@ -413,7 +433,7 @@
       };
       for (size_t k = 0; k < ts.size(); ++k)
       {
-        const Tok& t = ts[k];
+        const TextToken& t = ts[k];
         Frame& f = frames.back();
         if (parens == 0 && statementStart(f.prev) && t.punct != '{' && t.punct != '}') // (a statement's first token)
           f.jumps = t.word == "return" || t.word == "throw" || t.word == "continue" || t.word == "goto" || t.word == "break";
@@ -552,6 +572,200 @@
         counts.add("trailing break removed in a macro's expansion");
       }
       out.append(e, at, std::string::npos);
+      return out;
+    }
+
+    // A switch whose body has a case or default label nested in another of its statements (SDL_memset4's Duff's device):
+    // its text is rewritten once the edits inside it are known (rewriteNestedCaseLabels, in convert()'s last pass).
+    void noteNestedCaseLabels(SwitchStmt* sw)
+    {
+      if (!sw->body || sw->body->kind != NodeKind::BlockStmt || !static_cast<BlockStmt*>(sw->body)->endToken)
+        return;
+      bool nested = false;
+      for (Stmt* s : static_cast<BlockStmt*>(sw->body)->stmts)
+        if (s->kind != NodeKind::CaseStmt && s->kind != NodeKind::DefaultStmt)
+          forEachNodeExcept(
+              s, [&](Node* n) { nested = nested || n->kind == NodeKind::CaseStmt || n->kind == NodeKind::DefaultStmt; },
+              [](Node* n) { return n->kind == NodeKind::SwitchStmt; }); // (a switch's labels are its own)
+      if (nested)
+        nestedLabelSwitches.push_back({toks[sw->token].offset, endOffset(static_cast<BlockStmt*>(sw->body)->endToken)});
+    }
+
+    // A label nested in another statement of its switch's body (Duff's device, SDL's DUFFS_LOOP4: `switch (width & 3)
+    // { case 0: do { op; case 3: op; case 2: op; case 1: op; } while (--n > 0); }`): a kpp case label is a statement of
+    // its switch's body, which begins a group the next one ends (design.md "No implicit fallthrough" 3), so the label
+    // becomes one of the function, `switch1Case3:`, and the switch gets a case that jumps to it after its last group,
+    // `case 3: goto switch1Case3;`: C's jump from the switch's head into the loop, as a goto makes it. A switch's number
+    // counts such switches of its function, whose labels these are; a label's name has its value's letters and digits
+    // (`switch1Default` a default's). `e` is converted text, a macro's expansion or the text of a switch its parse
+    // found such a label in (noteNestedCaseLabels), `at` its offset, for its function. A switch it cannot read whole
+    // (no braces around a switch's body, a brace closing what the text did not open) stays as it is, an error of kpp's.
+    // The jumps go on lines of their own, indented as the switch's labels, where its closing brace begins its line.
+    std::string rewriteNestedCaseLabels(const std::string& e, uint32_t at)
+    {
+      if (e.find("case") == std::string::npos && e.find("default") == std::string::npos)
+        return e;
+      std::vector<TextToken> ts = textTokens(e);
+      struct Label { uint32_t begin, valueBegin, valueEnd, end; };
+      struct Switch { uint32_t close = UINT32_MAX, firstLabel = UINT32_MAX; std::vector<Label> nested; };
+      std::vector<Switch> switches;
+      struct Frame { int switchIndex; int parens; };
+      std::vector<Frame> frames; // per open brace: the switch whose body it is (-1: none), and the parentheses open outside
+      int parens = 0;
+      int headParens = -1; // after `switch`: the parentheses open outside its head, until its body's `{`
+      bool bodyNext = false;
+      for (size_t k = 0; k < ts.size(); ++k)
+      {
+        const TextToken& t = ts[k];
+        if (bodyNext && t.punct != '{')
+          return e; // (a switch whose body is no block: whose labels the braces do not tell)
+        if (t.word == "switch")
+        {
+          if (k + 1 >= ts.size() || ts[k + 1].punct != '(')
+            return e;
+          headParens = parens;
+          continue;
+        }
+        if (t.punct == '(' || t.punct == '[')
+          ++parens;
+        else if (t.punct == ')' || t.punct == ']')
+        {
+          --parens;
+          if (headParens >= 0 && parens == headParens)
+          {
+            bodyNext = true;
+            headParens = -1;
+          }
+        }
+        else if (t.punct == '{')
+        {
+          frames.push_back({bodyNext ? int(switches.size()) : -1, parens});
+          if (bodyNext)
+            switches.push_back({});
+          bodyNext = false;
+          parens = 0;
+        }
+        else if (t.punct == '}')
+        {
+          if (frames.empty())
+            return e;
+          if (frames.back().switchIndex >= 0)
+            switches[frames.back().switchIndex].close = t.begin;
+          parens = frames.back().parens;
+          frames.pop_back();
+        }
+        else if (parens == 0 && (t.word == "case" || (t.word == "default" && k + 1 < ts.size() && ts[k + 1].punct == ':')))
+        {
+          // the label: up to its `:` (a `?`'s `:` is the conditional's)
+          size_t j = k + 1;
+          for (int questions = 0, depth = 0; j < ts.size(); ++j)
+            if (ts[j].punct == '(' || ts[j].punct == '[')
+              ++depth;
+            else if (ts[j].punct == ')' || ts[j].punct == ']')
+              --depth;
+            else if (depth == 0 && ts[j].punct == '?')
+              ++questions;
+            else if (depth == 0 && ts[j].punct == ':' && questions-- == 0)
+              break;
+          if (j >= ts.size())
+            return e;
+          size_t f = frames.size();
+          while (f > 0 && frames[f - 1].switchIndex < 0)
+            --f;
+          if (f > 0)
+          {
+            Switch& sw = switches[frames[f - 1].switchIndex];
+            if (f == frames.size())
+              sw.firstLabel = std::min(sw.firstLabel, t.begin);
+            else
+              sw.nested.push_back({t.begin, t.word == "case" ? ts[k + 1].begin : t.end, ts[j].begin, ts[j].end});
+          }
+          k = j;
+        }
+      }
+      struct Change { uint32_t from, to; std::string text; };
+      std::vector<Change> changes;
+      const FunctionRange* function = functionRangeAt(at);
+      int& count = nestedLabelSwitchCount[function ? function->begin : UINT32_MAX];
+      for (const Switch& sw : switches)
+      {
+        if (sw.nested.empty() || sw.close == UINT32_MAX)
+          continue;
+        std::string prefix = "switch" + std::to_string(++count);
+        // the jumps' lines: as the switch's first label's and its statements', where the closing brace begins its line
+        uint32_t closeLine = sw.close;
+        while (closeLine > 0 && (e[closeLine - 1] == ' ' || e[closeLine - 1] == '\t'))
+          --closeLine;
+        bool lines = closeLine == 0 || e[closeLine - 1] == '\n';
+        auto indentOf = [&](uint32_t lineStart)
+        {
+          uint32_t k = lineStart;
+          while (k < e.size() && (e[k] == ' ' || e[k] == '\t'))
+            ++k;
+          return e.substr(lineStart, k - lineStart);
+        };
+        std::string labelIndent = indentOf(closeLine) + "  ", statementIndent;
+        if (uint32_t first = sw.firstLabel; lines && first != UINT32_MAX)
+        {
+          uint32_t lineStart = first;
+          while (lineStart > 0 && e[lineStart - 1] != '\n')
+            --lineStart;
+          if (e.find_first_not_of(" \t", lineStart) == first)
+          {
+            labelIndent = indentOf(lineStart);
+            size_t next = e.find('\n', first);
+            std::string deeper = next == std::string::npos ? std::string() : indentOf(uint32_t(next + 1));
+            if (deeper.size() > labelIndent.size() && deeper.compare(0, labelIndent.size(), labelIndent) == 0)
+              statementIndent = deeper;
+          }
+        }
+        if (statementIndent.empty())
+          statementIndent = labelIndent + "  ";
+        std::string jumps;
+        std::set<std::string> names;
+        for (const Label& label : sw.nested)
+        {
+          std::string value = e.substr(label.valueBegin, label.valueEnd - label.valueBegin);
+          while (!value.empty() && isspace((unsigned char)value.back()))
+            value.pop_back();
+          std::string name = prefix + (value.empty() ? "Default" : "Case");
+          bool separate = false;
+          for (char c : value)
+            if (isIdentChar(c))
+            {
+              if (separate && !name.empty() && name.back() != '_')
+                name += '_';
+              name += c;
+              separate = false;
+            }
+            else
+              separate = true;
+          std::string base = name;
+          for (int n = 2; !names.insert(name).second; ++n) // (`case A+1` beside `case A-1`)
+            name = base + "_" + std::to_string(n);
+          changes.push_back({label.begin, label.end, name + ":"});
+          std::string jumpLabel = value.empty() ? "default:" : "case " + value + ":";
+          jumps += lines ? labelIndent + jumpLabel + "\n" + statementIndent + "goto " + name + ";\n"
+                         : jumpLabel + " goto " + name + "; ";
+          counts.add("labels nested in a statement of their switch made the function's, with a case jumping to each");
+        }
+        if (lines)
+          changes.push_back({closeLine, closeLine, jumps});
+        else
+          changes.push_back({sw.close, sw.close, sw.close > 0 && e[sw.close - 1] != ' ' ? " " + jumps : jumps});
+      }
+      if (changes.empty())
+        return e;
+      std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.from < b.from; });
+      std::string out;
+      uint32_t pos = 0;
+      for (const Change& c : changes)
+      {
+        out.append(e, pos, c.from - pos);
+        out += c.text;
+        pos = c.to;
+      }
+      out.append(e, pos, std::string::npos);
       return out;
     }
 
@@ -788,6 +1002,15 @@
           walkNode(i->cond, owner);
           walkStmt(i->then, owner);
           walkStmt(i->else_, owner);
+          // An `if` or an `else` whose statement is an empty one, which kpp takes for a slip (an error, `if (x);`):
+          // `{}`, the same nothing, said. curl's http.c has `if(...) /* continue please */; else { ... }` and a chain of
+          // `else if(...) ;` for the custom headers it leaves out.
+          for (Stmt* branch : {i->then, i->else_})
+            if (branch && branch->kind == NodeKind::EmptyStmt && branch->token < toks.size() && toks[branch->token].is(P::Semi))
+            {
+              replace(toks[branch->token].offset, toks[branch->token].length, "{}");
+              counts.add("empty statements of an if or an else written {}");
+            }
           break;
         }
         case NodeKind::AssertStmt: walkExpr(static_cast<AssertStmt*>(s)->cond, owner); break;
@@ -822,6 +1045,7 @@
           walkStmt(sw->init, owner);
           walkNode(sw->cond, owner);
           walkSwitchBody(sw->body, owner);
+          noteNestedCaseLabels(sw);
           break;
         }
         // C++'s `[[fallthrough]];`, the statement kpp writes `fallthrough;`
@@ -1332,7 +1556,30 @@
           break;
         case NodeKind::CastExpr: walkExpr(static_cast<CastExpr*>(e)->operand, owner); break;
         case NodeKind::NamedCastExpr: walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner); break;
-        case NodeKind::SizeofExpr: walkExpr(static_cast<SizeofExpr*>(e)->operand, owner); break;
+        case NodeKind::SizeofExpr:
+        {
+          auto* s = static_cast<SizeofExpr*>(e);
+          walkExpr(s->operand, owner);
+          // `sizeof(_Channels[0])`, `sizeof(Buf)`: a name the parser read as a type, or under subscripts as an array of it,
+          // which the walk found a data member (NamedType::sizeofOperand), is named through this as in code, and its
+          // indexes are code. Bare, `sizeof(_Channels[0])` stayed an array type for kpp too, whose code generator had no
+          // size for an element of a class (imgui_draw.cpp's ImDrawList::ClearFreeMemory, ImVector's operator[]).
+          Type* t = s->type;
+          for (int levels = 0; t && t->kind == NodeKind::ArrayType && levels < 8; ++levels)
+          {
+            walkExpr(static_cast<ArrayType*>(t)->size, owner);
+            t = static_cast<ArrayType*>(t)->element;
+          }
+          auto* n = owner && t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
+          Decl* r = n && n->sizeofOperand && n->name.parts.size() == 1 && !n->name.global && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          if (r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & (DF_Typedef | DF_Static)) &&
+              isDataMember(r) && !fixtureBodyAt(n->token))
+          {
+            insert(toks[n->token].offset, "this->");
+            counts.add("this-> added");
+          }
+          break;
+        }
         case NodeKind::NameofExpr: walkExpr(static_cast<NameofExpr*>(e)->operand, owner); break;
         case NodeKind::NoexceptExpr: walkExpr(static_cast<NoexceptExpr*>(e)->operand, owner); break;
         case NodeKind::NewExpr:
@@ -1348,7 +1595,15 @@
           walkStmt(l->body, owner);
           break;
         }
-        case NodeKind::BraceInitExpr: walkExprs(static_cast<BraceInitExpr*>(e)->args, owner); break;
+        case NodeKind::BraceInitExpr:
+          // (C++ has no array designators, C's `[N] = value`, which the parse reads and clang takes in C++ too: C's are
+          // cArrayDesignators')
+          for (Expr* index : static_cast<BraceInitExpr*>(e)->indexes)
+            if (index && !in.c)
+              error(toks[index->token].offset, "an array designator, C's `[N] = value`, which C++ does not have: kpp's braces "
+                    "give an array its elements in order, without designators");
+          walkExprs(static_cast<BraceInitExpr*>(e)->args, owner);
+          break;
         case NodeKind::ThrowExpr: walkExpr(static_cast<ThrowExpr*>(e)->operand, owner); break;
         case NodeKind::FunctionalCastExpr:
         {
@@ -1502,14 +1757,15 @@
 
     // What the configuration took out of the parsed text (blankForParse) gets its replacement:
     // `__try` is try, `__except (filter)` catch (...) (the filter is lost: a todo), the converter's
-    // empty macros go.
+    // empty macros go, a macro of attributes that lay something out is them (but GCC's packed one after
+    // a class that is written [[packed]] instead, cCollectMacroPacked).
     void convertBlanked()
     {
       if (!preprocessed)
         return;
       for (const Preprocessed::Blank& b : preprocessed->blanked)
       {
-        replace(b.offset, b.length, b.replacement);
+        replace(b.offset, b.length, cMacroPackedUses.count(b.offset) ? std::string() : b.replacement);
         if (b.replacement == "try")
           counts.add("SEH __try to try");
         else if (b.replacement == "catch (...)")

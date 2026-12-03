@@ -1,0 +1,11 @@
+// spec: an imported C typedef to which GCC's mode attribute gives the size its type has on every target kpp builds for (8 bytes: the word, the unwinder's word, the pointer's and DI's modes, on uintptr_t, intptr_t, int64_t, uint64_t or long long) is its type, as clang's unwind.h `typedef uintptr_t _Unwind_Word __attribute__((__mode__(__unwind_word__)));` is (`8 8 8 8 18446744073709551615 -1`); a mode of another size leaves the typedef out (c_typedef_with_aligned_or_mode_attribute_is_not_imported)
+// found converting libbacktrace (2026-12-02): such a typedef was left out too, and the converted unwind callbacks, which call unwind.h's _Unwind_GetIPInfo, did not compile ("codegen does not support an operator with a class on the right that no function defines yet", at the assignment of its value to a uintptr_t)
+extern "C" import "c_typedef_with_mode_of_its_own_size_is_imported.h";
+
+i32 main()
+{
+  spec_unwind_sword minusOne = -1;
+  std::println(sizeof(spec_unwind_word), " ", sizeof(spec_unwind_sword), " ", sizeof(spec_pointer_word), " ", sizeof(spec_double_word), " ",
+               spec_all_ones(), " ", minusOne);
+  return 0;
+}

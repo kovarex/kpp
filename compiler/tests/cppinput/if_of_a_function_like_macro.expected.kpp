@@ -1,0 +1,31 @@
+// cppinput: an #if that uses a function-like macro has the macro's body with its arguments, as C's preprocessor
+// expands it (re2's sparse_array.h: `#define __has_feature(x) 0` where the compiler has no __has_feature, then
+// `#if __has_feature(memory_sanitizer)`, whose branch calls MemorySanitizer's functions); arguments that hold
+// parentheses and commas, a macro used in another's argument, `##`, `...` and __VA_ARGS__, and the macro's name
+// without arguments, which C leaves a name, 0. The converter took any such use for 1.
+
+i32 sanitized = 0;
+
+private const auto LIBRARY_VERSION = 3;
+private const auto HAVE_THREADS = 1;
+private const auto HAVE_SOCKETS = 0;
+// macro written out at its uses: GONE
+
+i32 recent = 1;
+
+i32 newest = 0;
+
+i32 both = 1;
+
+i32 neither = 0;
+
+i32 threads = 1;
+
+i32 variadic = 1;
+
+i32 named = 0;
+
+i32 main()
+{
+  return sanitized == 0 && recent == 1 && newest == 0 && both == 1 && neither == 0 && threads == 1 && variadic == 1 && named == 0 ? 0 : 1;
+}

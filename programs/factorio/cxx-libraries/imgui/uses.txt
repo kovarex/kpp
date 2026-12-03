@@ -1,0 +1,6 @@
+# The scoped libraries imgui calls (design.md 16), each converted on its own first: its conversion writes their
+# names qualified, and the kpp build takes them as libraries (--library-root). stb_rect_pack packs a font atlas's
+# glyphs in imgui_draw.cpp: the C++ build compiles imgui's stb_rect_pack.h into that file, static to it, and the
+# conversion calls the game's stb_rect_pack library (c-libraries\stb_rect_pack, from that header):
+# stb_rect_pack::stbrp_pack_rects.
+stb_rect_pack

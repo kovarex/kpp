@@ -1,0 +1,96 @@
+/* A statement macro in C's do/while form whose body is empty (opus's `#define OPUS_PRINT_INT(value) do{}while(0)`,
+   where valgrind is not checked), used as the statement of an if, an else, a loop or a do: written `{}` there, and
+   nothing after a statement, a brace or a label, so that the statement after it stays after it. A conversion without
+   marks (harness.cmd's C libraries, these cases) dropped the use with its `;` wherever it stood, and the statement after
+   it became the if's: opus_decoder.c's `if (OPUS_CHECK_ARRAY(pcm, n)) OPUS_PRINT_INT(n); st->last_packet_duration = n;`
+   set the duration only when the check found an error, which it never does. */
+
+private int total = 0;
+
+private int never(int value) { return value < 0; }
+
+int main(void)
+{
+  int last = 0, count = 0, i = 0;
+  if (never(3)) {}
+  last = 3;
+  if (last != 3)
+    return 1;
+  if (never(4))
+    {}
+  else
+    {}
+  last = 4;
+  if (last != 4)
+    return 2;
+  for (i = 0; i < 3; i++)
+    {}
+  count++;
+  if (count != 1)
+    return 3;
+  while (i-- > 0)
+    {}
+  count++;
+  if (count != 2)
+    return 4;
+  do
+    {}
+  while (++i < 5);
+  if (i != 5)
+    return 5;
+  if (never(5)) {} else {}
+  {
+    count++;
+  }
+  if (count != 3)
+    return 6;
+  count++;  count++;
+  if (count != 5)
+    return 7;
+  switch (count)
+  {
+  case 5:
+
+    count = 10;
+  default:
+    count = 20;
+  }
+  if (count != 10)
+    return 8;
+  switch (count)
+  {
+  case 10:
+
+    fallthrough;
+  case 11:
+    count += 1;
+  default:
+    count = 0;
+  }
+  if (count != 11)
+    return 9;
+  if (count == 11)
+    goto done;
+  count = 0;
+done:
+
+  if (count != 11)
+    return 10;
+  if (count == 11)
+    if (count < 0)
+      {}
+    else
+      count = 12;
+  if (count != 12)
+    return 11;
+  if (count > 0) { count++; }  count--;
+  if (count == 12) { total += (1); } else total += (100);
+  for (i = 0; i < 3; i++)
+    total += (i);
+  if (count == 12)
+    { total += (5); total += (5); }
+  total += 1000;
+  if (total != 1014)
+    return 12;
+  return 0;
+}

@@ -2939,7 +2939,7 @@ auto codegen::Emitter::loadBitfield(const std::string& addr, const BitfieldInfo&
   std::string unitLl = llType(bits.unit, at);
   uint32_t unitBits = uint32_t(sizeOf(bits.unit, at) * 8);
   std::string unit = newTemp(), r;
-  fn += "  " + unit + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : "") + "\n";
+  fn += "  " + unit + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
   const Ty* valueTy = types.unqualified(memberTy);
   bool isSigned = (valueTy->kind == TyKind::Int || valueTy->kind == TyKind::Char) && !valueTy->isUnsigned;
   if (valueTy->kind == TyKind::Enum && valueTy->decl)
@@ -3000,12 +3000,12 @@ auto codegen::Emitter::storeBitfield(Value v, const std::string& addr, const Bit
   Value asUnit = convert(v, bits.unit, at, true); // (the field's value, already of its type: an enum class one's too)
   uint64_t mask = bits.width >= 64 ? ~0ull : ((1ull << bits.width) - 1);
   std::string old = newTemp(), cleared = newTemp(), masked = newTemp(), shifted = newTemp(), merged = newTemp();
-  fn += "  " + old + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : "") + "\n";
+  fn += "  " + old + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
   fn += "  " + cleared + " = and " + unitLl + " " + old + ", " + std::to_string(~(mask << bits.shift)) + "\n";
   fn += "  " + masked + " = and " + unitLl + " " + asUnit.text + ", " + std::to_string(mask) + "\n";
   fn += "  " + shifted + " = shl " + unitLl + " " + masked + ", " + std::to_string(bits.shift) + "\n";
   fn += "  " + merged + " = or " + unitLl + " " + cleared + ", " + shifted + "\n";
-  fn += "  store " + unitLl + " " + merged + ", ptr " + addr + (bits.bytes ? ", align 1" : "") + "\n";
+  fn += "  store " + unitLl + " " + merged + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
 }
 
 auto codegen::Emitter::unitMembers(const StructInfo& info, ClassDecl* c, Decl* first) -> std::vector<Decl*>
@@ -3026,7 +3026,7 @@ auto codegen::Emitter::initializeBitfield(const std::string& addr, const Ty* t, 
   size_t index = fieldIndexOf(info, v);
   std::string fieldAddr = gep(info.name, addr, index);
   if (zeroed.insert(index).second)
-    fn += "  store " + llType(info.fieldTypes[index], at) + (info.fieldTypes[index]->kind == TyKind::Array ? " zeroinitializer" : " 0") + ", ptr " + fieldAddr + "\n";
+    fn += "  store " + llType(info.fieldTypes[index], at) + (info.fieldTypes[index]->kind == TyKind::Array ? " zeroinitializer" : " 0") + ", ptr " + fieldAddr + alignedAccess(fieldAddr, info.fieldTypes[index], at) + "\n";
   const Ty* memberTy = types.unqualified(types.stripRef(declType(v)));
   auto storeInto = [&](Expr* e, Node* where)
   {
@@ -3098,7 +3098,7 @@ auto codegen::Emitter::memberObject(const Ty* classTy, Decl* d, const std::strin
   if (ft && ft->isReference())
   {
     std::string referenced = newTemp();
-    fn += "  " + referenced + " = load ptr, ptr " + addr + "\n";
+    fn += "  " + referenced + " = load ptr, ptr " + addr + alignedAccess(addr, types.pointer(types.voidType()), e) + "\n";
     return referenced;
   }
   return addr;

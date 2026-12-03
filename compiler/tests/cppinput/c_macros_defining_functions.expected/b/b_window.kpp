@@ -1,0 +1,25 @@
+// macro written out at its uses: B_WINDOW_H
+
+struct b_DriverData
+{
+  double scale;
+  int count;
+};
+
+extern "C" int create_b(Window *window)
+{
+  window->internal = (DriverData*)((b_DriverData *)calloc(1, sizeof(b_DriverData)));
+  if (!window->internal)
+    return 0;
+  ((b_DriverData *)window->internal)->scale = 0.5;
+  ((b_DriverData *)window->internal)->count = 10;
+  return 1;
+}
+
+extern "C" void destroy_b(Window *window)
+{
+  free(window->internal);
+  window->internal = nullptr;
+}
+
+extern "C" int count_b(Window *window) { return ((b_DriverData *)window->internal)->count + window->id; }; /* (a `;` after it, which C allows as an extension) */

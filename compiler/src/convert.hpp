@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,25 @@ struct ConvertInput
 // macro whose body is one keyword) is that keyword, which the converter writes in its place.
 void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
                       const std::map<std::string, std::string>* keywordMacros = nullptr);
+// C has no literal suffixes: a string's or a character's literal right before a name, `"member='"NAME"'"`, is the
+// literal and then the name, a macro whose string the literal concatenates (SDL3's SDL_system_theme.c builds its D-Bus
+// match rule so). kpp's lexer reads C++'s ud-suffix there, one token, so the conversion wrote the name as it stood, which
+// kpp read as a suffix: `member=''`, silently, until 2026-12-03. Each such token is the literal and the name.
+void cLiteralSuffixesAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols);
+// The C import's (C headers' declarations, `extern "C" import`): such a name is a name with a `_` after it, the
+// converter's spelling of a C file's, so that Xlib's `int class;` in Visual is `visual->class_` in kpp, converted or
+// written.
+void cImportKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols);
+
+// A use of one of statementMacros (a C macro whose body is statements) where a statement stands, in a function's body,
+// without a `;` after it: a `;` of no length after it, for the parse, which reads the use as a statement of its own (SDL_gpu.c's
+// `if (debug) { CHECK_COMMAND_BUFFER }`, SDL_triangle.c's `TRIANGLE_BEGIN_LOOP { ... } TRIANGLE_END_LOOP`); the
+// conversion writes the macro out, and nothing for the `;`. So does a use of one of functionStatementMacros (a function-like
+// macro whose body is statements or declarations) at file scope, its name in capitals, before the next declaration without a
+// `;`, which the parse would read as a macro before that declaration's type, the declaration starting at the use (a list of
+// SDL_render_vulkan.c's `static PFN_##name name = NULL;` uses, VULKAN_FUNCTIONS(), before `typedef enum { ... }`).
+void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros,
+                         const std::set<std::string>& functionStatementMacros);
 
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
@@ -51,6 +71,10 @@ public:
   // With cSources: the object-like macros whose body is one keyword (zutil.h's `#define local
   // static`), by name: their uses lex as that keyword (cKeywordsAsNames).
   const std::map<std::string, std::string>& cKeywordMacros() const;
+  // With cSources: the object-like macros whose body is statements, by name (CMacros::statement, cStatementMacroEnds).
+  const std::set<std::string>& cStatementMacros() const;
+  // With cSources: the function-like macros whose body is statements or declarations, by name (CMacros::functionStatement).
+  const std::set<std::string>& cFunctionStatementMacros() const;
   // File i's text with the #if branches the configuration drops, and every conditional directive
   // line, blanked (newlines and offsets kept), so that the front end parses the branches that are
   // written out.
@@ -64,7 +88,7 @@ public:
 // do. `configuration` is the one the front end lexed the inputs with. Returns the conversion report.
 // libraryDir is the standard library's directory: a source file's static function named as one of
 // its free functions gets another name (kpp's top-level names are the program's and the library's).
-std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, const SymbolTable& symbols,
+std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, SymbolTable& symbols,
                          const std::vector<std::filesystem::path>& roots, const std::filesystem::path& outDir,
                          const std::filesystem::path& overridesDir = {}, const SourceConfiguration* configuration = nullptr,
                          const std::filesystem::path& libraryDir = {}, const std::filesystem::path& baseDir = {});
@@ -77,6 +101,29 @@ void setConvertLibraries(std::vector<std::pair<std::string, std::filesystem::pat
 // (paths[i]'s text is *texts[i]), made before anything reads them. Returns the errors, empty if none.
 std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                     const std::vector<std::string*>& texts);
+// overridesDir's in-place-includes.txt (Converter/SourceEdits.inl): the headers a C++ input includes as its own
+// code, written in place of its #include of them (found among the inputs, else below convertBase), after the
+// source edits. Returns the errors, empty if none.
+std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
+                                        const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts);
+// C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
+// Returns how many it spelled so.
+int spellCStaticAsserts(std::string& text);
+// A C library's function-like macros whose expansion defines functions, written out where it uses them (SDL_egl_c.h's
+// SDL_EGL_CreateContext_impl(KMSDRM)), in its inputs' texts before anything reads them (Converter/SourceEdits.inl).
+// Returns how many uses it wrote out.
+int writeOutCFunctionMacros(const std::vector<std::string*>& texts);
+// And its function-like macros used as statements, written out where it uses them (SDL_gpu_vulkan.c's TRACK_RESOURCE)
+// where the definition C reads there is known. Returns how many uses it wrote out.
+int writeOutCStatementMacros(const std::vector<std::string*>& texts);
+// And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
+// them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
+// X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for
+// convertToKpp to parse (Converter/SourceEdits.inl). wordsOf has each text's system headers' macros of type words and
+// their words (X11's Bool), emptyMacros the library's macros that are nothing (SDL's SDLCALL).
+std::vector<std::vector<std::string>> cFileScopeMacroDeclarations(const std::vector<const std::string*>& texts,
+                                                                  const std::vector<std::map<std::string, std::string>>& wordsOf,
+                                                                  const std::set<std::string>& emptyMacros);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.

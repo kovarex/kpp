@@ -1,0 +1,9 @@
+# The errors c_system_header_errors.c's conversion fails with, one a line (a part of the converter's output): what
+# the library's system headers (c_system_header_errors.overrides\system-macros-windows.txt) do not answer as its C
+# build does.
+c_system_header_errors.c:9: error: an #include of <endian.h>, which the library's C build does not find on this platform (system-macros-windows.txt)
+c_system_header_errors.c:13: error: an #include of <arm64intr.h>, which does not compile alone with the library's flags on this platform (system-macros-windows.txt)
+c_system_header_errors.c:18: error: an #include of <windows.h>, whose macros system-macros-windows.txt has where _WIN32_WINNT is `0x0601`, as the build's flags leave it, and the library has it `0x0A00` here
+c_system_header_errors.c:23: error: an #if tests __OPTIMIZE__, which the C build defines in release and final (-O2) and not in debug (-O0), and the library's undefined.txt does not list
+c_system_header_errors.c:27: error: the converter cannot evaluate `#if __LINE__ > 0` as the compilers do
+c_system_header_errors.c:31: error: the converter cannot evaluate `#if __has_include(<nothere.h>)` as the compilers do

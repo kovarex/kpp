@@ -1,0 +1,4 @@
+// macro written out at its uses: HANDLES_H
+
+/* a handle is a pointer to a struct the library never defines, and its null one a cast of 0 to void* */
+typedef struct thing_T *thing;

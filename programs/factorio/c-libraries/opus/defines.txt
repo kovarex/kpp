@@ -1,0 +1,3 @@
+# build.kpp's opus.define: alloca for celt's and silk's ALLOC, and the library's own build.
+USE_ALLOCA
+OPUS_BUILD

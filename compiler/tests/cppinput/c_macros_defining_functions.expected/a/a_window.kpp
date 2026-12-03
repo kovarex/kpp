@@ -1,0 +1,24 @@
+// macro written out at its uses: A_WINDOW_H
+
+struct a_DriverData
+{
+  int width;
+  int count;
+};
+
+extern "C" int create_a(Window *window)
+{
+  window->internal = (DriverData*)((a_DriverData *)calloc(1, sizeof(a_DriverData)));
+  if (!window->internal)
+    return 0;
+  ((a_DriverData *)window->internal)->count = 7;
+  return 1;
+}
+
+extern "C" void destroy_a(Window *window)
+{
+  free(window->internal);
+  window->internal = nullptr;
+}
+
+extern "C" int count_a(Window *window) { return ((a_DriverData *)window->internal)->count + window->id; }

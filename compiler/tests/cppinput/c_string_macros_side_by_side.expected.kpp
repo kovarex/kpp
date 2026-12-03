@@ -1,0 +1,32 @@
+/* Names of string macros side by side are pieces of one string, as C pastes the literals they expand to: SDL's
+   shader sources write `PALETTE_SHADER_PROLOGUE PALETTE_SHADER_FUNCTIONS "\n" ...` and
+   `YUV_SHADER_PROLOGUE NV12_RA_SHADER_BODY;`, which the parse read as a name and a second one after it ("expected ';'
+   after declaration"). */
+
+// TODO(kpp) macro: #define PROLOGUE "varying vec4 v_color;\n"
+// TODO(kpp) macro: #define FUNCTIONS "vec4 sample(vec2 uv);\n"
+// TODO(kpp) macro: #define BODY "void main() {}\n"
+
+private const char solid[] = "varying vec4 v_color;\n" "vec4 sample(vec2 uv);\n" "\n" "void main() {}\n";
+private const char plain[] = "varying vec4 v_color;\n" "void main() {}\n";
+private const struct
+{
+  const char *vertex;
+  const char *fragment;
+} sources[] = {
+  {"varying vec4 v_color;\n", "varying vec4 v_color;\n" "vec4 sample(vec2 uv);\n" "void main() {}\n"},
+  {"void main() {}\n", "vec4 sample(vec2 uv);\n" "varying vec4 v_color;\n"},
+};
+
+private size_t length(const char *text) { return strlen(text); }
+
+int main(void)
+{
+  if (strcmp(solid, "varying vec4 v_color;\nvec4 sample(vec2 uv);\n\nvoid main() {}\n") != 0)
+    return 1;
+  if (sizeof(plain) != 38 || length(plain) != 37 || length("varying vec4 v_color;\n" "void main() {}\n") != 37)
+    return 2;
+  if (strcmp(sources[1].fragment, "vec4 sample(vec2 uv);\n" "varying vec4 v_color;\n") != 0 || strlen(sources[0].fragment) != 59)
+    return 3;
+  return 0;
+}

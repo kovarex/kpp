@@ -70,6 +70,17 @@
       text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c == '\x04' || c == '\x05'; }), text.end());
       return text;
     }
+    // A rescan's marks (rescanPainted), in its text until the expansion is written: before a name C replaces no more,
+    // paintedName; around an argument an inner macro's expansion put in, text of that use's context, useTextOpen and
+    // useTextClose. (Characters no other mark uses: \x10 to \x13 are Catch2's test marks, NativeTests.inl, which a
+    // rescan keeps.)
+    static constexpr char paintedName = '\x14', useTextOpen = '\x15', useTextClose = '\x16';
+    static std::string withoutRescanMarks(std::string text)
+    {
+      auto mark = [](char c) { return c == paintedName || c == useTextOpen || c == useTextClose; };
+      text.erase(std::remove_if(text.begin(), text.end(), mark), text.end());
+      return text;
+    }
     static std::string untagged(const std::string& text, bool rewritten)
     {
       if (text.find('\x01') == std::string::npos)
@@ -176,9 +187,11 @@
     // `other.NAME`); elsewhere args, the arguments with the conversion's rewrites. An argument passed on
     // to another macro takes both, tagged (taggedArgument), for that macro to choose by its own use
     // of it: UpgradableEntity's dispatch puts its call after `->`, UnitTest++'s TEST passes its name
-    // on to be pasted and stringized, CHECK passes its value on to be evaluated.
+    // on to be pasted and stringized, CHECK passes its value on to be evaluated. rescanned, from a rescan
+    // (rescanPainted), is the names it replaces no more where the use stands: an argument passed on has its macros
+    // expanded without them, and each argument put in is marked as text of the use's context.
     std::string expandMacroOnce(const LocalMacro& m, const std::vector<std::string>& args, const std::vector<std::string>* spellings = nullptr,
-                                uint32_t useOffset = 0)
+                                uint32_t useOffset = 0, const std::vector<std::string>* rescanned = nullptr)
     {
       // For each parenthesis open in the body, whether it is a macro's argument list.
       std::vector<bool> macroCalls;
@@ -227,13 +240,45 @@
         bool forwarded = std::find(macroCalls.begin(), macroCalls.end(), true) != macroCalls.end();
         std::string argument = k < args.size() ? args[k] : std::string();
         std::string spelling = k < spellings->size() ? (*spellings)[k] : std::string();
+        // (a C header's system macro that the files including it have otherwise, which C expands in an argument passed on
+        // to be stringized or pasted, a text of each file's own there, which the header's one text cannot be)
+        for (size_t a = 0; (stringize || pasted) && rescanned && !systemObjectMacrosOtherwise.empty() && a < spelling.size(); ++a)
+        {
+          if (spelling[a] == '"' || spelling[a] == '\'')
+          {
+            for (char quote = spelling[a++]; a < spelling.size() && spelling[a] != quote; ++a)
+              a += spelling[a] == '\\';
+            continue;
+          }
+          if (!(isalpha((unsigned char)spelling[a]) || spelling[a] == '_') || (a > 0 && isIdentChar(spelling[a - 1])))
+            continue;
+          size_t e = a;
+          while (e < spelling.size() && isIdentChar(spelling[e]))
+            ++e;
+          std::string name = spelling.substr(a, e - a);
+          if (systemObjectMacrosOtherwise.count(name))
+            error(useOffset, "the system macro " + name + ", which C expands in " + m.name + "'s argument before " +
+                                 (stringize ? "stringizing" : "pasting") + " it, is otherwise in the files that include " +
+                                 "this header (C11 6.10.3.1): the header's one text cannot be each one's");
+          a = e - 1;
+        }
         if (stringize || pasted || member)
           return spelling;
-        if (forwarded && argument != spelling)
-          return taggedArgument(argument, spelling);
-        // (Renamed already where a rewrite changed it: expandMacro's renames pass it by. One the
-        // rewrites left alone stays plain text, a macro's name passed to an X-macro list among them.)
-        return argument == spelling ? argument : "\x04" + argument + "\x05";
+        bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != spelling;
+        // Passed on to another macro, which may stringize or paste it: C puts in an argument that this body neither
+        // stringizes nor pastes with the macros in it expanded (C11 6.10.3.1), and the other macro takes that. The
+        // two-level idioms: `#define STR(x) STR2(x)` makes STR(VERSION) "3" where VERSION is 3, and `#define CAT(a, b)
+        // CAT2(a, b)` makes CAT(LoadModule_, MODULE) LoadModule_opus where MODULE is opus (SDL_mixer's loader).
+        std::vector<std::string> hidden = rescanned ? *rescanned : std::vector<std::string>();
+        std::string expanded = forwarded ? preExpandedSpelling(spelling, useOffset, &hidden) : spelling;
+        std::string put;
+        if (forwarded && (rewritten || expanded != spelling))
+          put = taggedArgument(argument, expanded);
+        else
+          // (Renamed already where a rewrite changed it: expandMacro's renames pass it by. One the
+          // rewrites left alone stays plain text, a macro's name passed to an X-macro list among them.)
+          put = rewritten ? "\x04" + argument + "\x05" : argument;
+        return rescanned && !put.empty() ? useTextOpen + put + useTextClose : put;
       };
       for (size_t i = 0; i < b.size();)
       {
@@ -252,11 +297,14 @@
         afterPaste = false;
         if (spellings && c == '(')
         {
-          size_t last = out.find_last_not_of(" \t");
+          // (a name an argument put in ends, past its mark; a name the rescan replaces no more calls no macro)
+          size_t last = out.find_last_not_of(rescanned ? std::string{' ', '\t', useTextClose} : std::string(" \t"));
           size_t start = last;
           while (start != std::string::npos && start > 0 && isIdentChar(out[start - 1]))
             --start;
-          bool call = last != std::string::npos && isIdentChar(out[last]) && localMacroAt(out.substr(start, last + 1 - start), useOffset);
+          bool painted = start != std::string::npos && start > 0 && out[start - 1] == paintedName;
+          bool call = last != std::string::npos && isIdentChar(out[last]) && !painted &&
+                      localMacroAt(out.substr(start, last + 1 - start), useOffset);
           macroCalls.push_back(call);
         }
         else if (spellings && c == ')' && !macroCalls.empty())
@@ -327,6 +375,210 @@
         }
         out += c;
         ++i;
+      }
+      return out;
+    }
+
+    // A macro argument's spelling as C puts it in where the macro neither stringizes nor pastes it (C11 6.10.3.1): with
+    // the macros in it expanded and the result rescanned. This file's object-like macros (cOwnObjectAt, also those the
+    // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros), a C library's
+    // system headers' and its build's (systemObjectMacros: SDL3's `SDL_assert_release(viewport != NULL)` reports
+    // "viewport != ((void*)0)", clang's NULL) and __LINE__; its function-like ones (localMacroAt), their own arguments
+    // put in so (substitutedSpelling). A macro's name inside its own expansion stays (hidden), as C leaves it; a name the
+    // conversion knows no macro of stays as written.
+    std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
+    {
+      std::vector<std::string> none;
+      std::vector<std::string>& hidden = hiddenNames ? *hiddenNames : none;
+      if (depth > 32)
+        return text;
+      std::string out;
+      for (size_t i = 0; i < text.size();)
+      {
+        char c = text[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        {
+          size_t j = i + 1;
+          if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+            j = raw - 1;
+          while (j < text.size() && text[j] != c)
+            j += text[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, text.size());
+          out.append(text, i, end - i);
+          i = end;
+          continue;
+        }
+        if (isdigit((unsigned char)c))
+        {
+          // (a number, C's pp-number: its letters are no names, `1e+5`'s sign after its exponent part of it)
+          size_t j = i + 1;
+          while (j < text.size() && (isIdentChar(text[j]) || text[j] == '.' || ((text[j] == '+' || text[j] == '-') && strchr("eEpP", text[j - 1]))))
+            ++j;
+          out.append(text, i, j - i);
+          i = j;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < text.size() && isIdentChar(text[j]))
+          ++j;
+        std::string name = text.substr(i, j - i);
+        i = j;
+        if (std::find(hidden.begin(), hidden.end(), name) != hidden.end())
+        {
+          out += name;
+          continue;
+        }
+        if (name == "__LINE__")
+        {
+          out += withFileAndLine(name, useOffset);
+          continue;
+        }
+        if (const LocalMacro* m = localMacroAt(name, useOffset))
+        {
+          size_t open = text.find_first_not_of(" \t\r\n", j);
+          size_t close = open != std::string::npos && text[open] == '(' ? closingParen(text, open) : std::string::npos;
+          if (close == std::string::npos)
+          {
+            out += name; // (a function-like macro's name with no arguments after it is no use of it)
+            continue;
+          }
+          std::vector<std::string> arguments = macroArgumentsOf(text.substr(open + 1, close - open - 1));
+          i = close + 1;
+          std::string body = substitutedSpelling(*m, arguments, useOffset, hidden, depth);
+          hidden.push_back(name);
+          out += preExpandedSpelling(body, useOffset, &hidden, depth + 1);
+          hidden.pop_back();
+          continue;
+        }
+        const std::string* body = cOwnObjectAt(name, useOffset);
+        if (!body)
+          if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, useOffset))
+            body = &macro->second;
+        if (!body && !ownMacroRanges.count(name))
+          if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
+            body = &macro->second;
+        if (!body)
+        {
+          out += name;
+          continue;
+        }
+        hidden.push_back(name);
+        out += preExpandedSpelling(*body, useOffset, &hidden, depth + 1);
+        hidden.pop_back();
+      }
+      return out;
+    }
+    // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
+    // without the white space around it. None for an empty text.
+    static std::vector<std::string> macroArgumentsOf(const std::string& text)
+    {
+      std::vector<std::string> arguments;
+      if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+        return arguments;
+      size_t from = 0;
+      int depth = 0;
+      for (size_t k = 0; k <= text.size(); ++k)
+      {
+        if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
+        {
+          char quote = text[k];
+          for (++k; k < text.size() && text[k] != quote; ++k)
+            if (text[k] == '\\')
+              ++k;
+          continue;
+        }
+        if (k < text.size() && text[k] == '(')
+          ++depth;
+        else if (k < text.size() && text[k] == ')')
+          --depth;
+        else if (k == text.size() || (text[k] == ',' && depth == 0))
+        {
+          std::string argument = text.substr(from, k - from);
+          size_t a = argument.find_first_not_of(" \t\r\n"), b = argument.find_last_not_of(" \t\r\n");
+          arguments.push_back(a == std::string::npos ? std::string() : argument.substr(a, b - a + 1));
+          from = k + 1;
+        }
+      }
+      return arguments;
+    }
+    // A function-like macro's body with the arguments put in as C puts them in (C11 6.10.3.1 to 6.10.3.3): after `#` the
+    // argument as written, stringized; next to `##` as written, pasted; elsewhere with the macros in it expanded
+    // (preExpandedSpelling, with the names hidden where the use stands).
+    std::string substitutedSpelling(const LocalMacro& m, const std::vector<std::string>& arguments, uint32_t useOffset,
+                                    std::vector<std::string>& hidden, int depth)
+    {
+      const std::string& b = m.body;
+      size_t named = variadic(m) ? m.params.size() - 1 : m.params.size();
+      auto argumentOf = [&](const std::string& word) -> std::optional<std::string>
+      {
+        if (variadic(m) && word == "__VA_ARGS__")
+        {
+          std::string joined;
+          for (size_t k = named; k < arguments.size(); ++k)
+            joined += (k == named ? "" : ",") + arguments[k];
+          return joined;
+        }
+        for (size_t k = 0; k < named; ++k)
+          if (m.params[k] == word)
+            return k < arguments.size() ? arguments[k] : std::string();
+        return std::nullopt;
+      };
+      std::string out;
+      bool afterPaste = false;
+      for (size_t i = 0; i < b.size();)
+      {
+        char c = b[i];
+        if (c == '#' && i + 1 < b.size() && b[i + 1] == '#')
+        {
+          while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+            out.pop_back();
+          for (i += 2; i < b.size() && (b[i] == ' ' || b[i] == '\t'); ++i)
+          {
+          }
+          afterPaste = true;
+          continue;
+        }
+        bool pasteBefore = afterPaste;
+        afterPaste = false;
+        if (c == '"' || (c == '\'' && !isDigitSeparator(b, i)))
+        {
+          size_t j = i + 1;
+          while (j < b.size() && b[j] != c)
+            j += b[j] == '\\' ? 2 : 1;
+          size_t end = std::min(j + 1, b.size());
+          out.append(b, i, end - i);
+          i = end;
+          continue;
+        }
+        bool stringize = c == '#';
+        size_t start = stringize ? b.find_first_not_of(" \t", i + 1) : i;
+        if (start == std::string::npos || !(isalpha((unsigned char)b[start]) || b[start] == '_') || (!stringize && i > 0 && isIdentChar(b[i - 1])))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t j = start;
+        while (j < b.size() && isIdentChar(b[j]))
+          ++j;
+        std::optional<std::string> argument = argumentOf(b.substr(start, j - start));
+        if (!argument)
+          out.append(b, i, j - i);
+        else if (stringize)
+          out += stringized(*argument);
+        else
+        {
+          size_t next = b.find_first_not_of(" \t", j);
+          bool pasteAfter = next != std::string::npos && b.compare(next, 2, "##") == 0;
+          out += pasteBefore || pasteAfter ? *argument : preExpandedSpelling(*argument, useOffset, &hidden, depth + 1);
+        }
+        i = j;
       }
       return out;
     }
@@ -515,12 +767,28 @@
       return one;
     }
 
+    // Whether the statement at offset follows a statement, a block's brace or a label (`;`, `{`, `}` or `:` before
+    // it, past the directives between), so that written as nothing it leaves the statements around it as they were.
+    // Otherwise it is the statement of an if, an else, a loop or a do (`if (c) M(x);`), whose place the statement
+    // after it would take.
+    bool followsStatementOrLabel(uint32_t offset) const
+    {
+      auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
+      while (at != toks.begin() && (at - 1)->getKind() == TokenKind::Directive)
+        --at;
+      if (at == toks.begin())
+        return true;
+      const Token& before = *(at - 1);
+      return before.is(P::Semi) || before.is(P::LBrace) || before.is(P::RBrace) || before.is(P::Colon);
+    }
+
     // useOffset is where the macro is used, for __FILE__ and __LINE__ in known macros' replacements.
     std::string expandMacro(const LocalMacro& m, const std::vector<std::string>& args, uint32_t useOffset, const std::vector<std::string>* spellings = nullptr)
     {
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
-      std::string text = this->renameOutsideArguments(withFileAndLine(untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset), true), useOffset));
+      std::string rescanned = untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset, m.name), true);
+      std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset));
       text = parenthesizeShiftsAfterLessText(withTestMarksResolved(std::move(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
@@ -647,25 +915,88 @@
       size_t last = before.find_last_not_of(" \t\n");
       return last != std::string::npos && strchr("(,?=&|!+-*/%<>^~[", before[last]);
     }
-    std::string rescanMacros(std::string result, uint32_t useOffset)
+    // A macro's expansion rescanned as C rescans it (C11 6.10.3.4), as it is written; replaced is the macro's name.
+    std::string rescanMacros(std::string result, uint32_t useOffset, const std::string& replaced = std::string())
     {
-      // Re-scan for nested local macro calls (X-macro pattern: outer expands to inner(args) calls)
-      // and for the known function macros (a local macro wrapping SAVING_TAG, for example), which
-      // the token-level rewrite does not see inside the expansion's text. Each pass goes one level
-      // deeper, until nothing is left to expand: Lua's nest about eight deep (setsvalue2s through
-      // checkliveness, righttt and ttypenv to rttype).
+      std::vector<std::string> disabled;
+      if (!replaced.empty())
+        disabled.push_back(replaced);
+      result = withoutRescanMarks(rescanPainted(std::move(result), useOffset, disabled));
+      return in.c ? cMathArgumentsInText(result) : result;
+    }
+    // Re-scan for nested local macro calls (X-macro pattern: outer expands to inner(args) calls)
+    // and for the known function macros (a local macro wrapping SAVING_TAG, for example), which
+    // the token-level rewrite does not see inside the expansion's text. Each pass goes one level
+    // deeper, until nothing is left to expand: Lua's nest about eight deep (setsvalue2s through
+    // checkliveness, righttt and ttypenv to rttype). The names of the macros whose replacement this is, disabled (its
+    // own last), C replaces no more, here or in a later rescan (C11 6.10.3.4p2): marked (paintedName) until the expansion
+    // is written. An inner macro's expansion is rescanned on its own, with its name disabled; its arguments are text of
+    // its use's context, where its name is replaced (`MAX(MAX(a, b), c)`), each rescanned there (useTextOpen). (Until
+    // 2026-12-01 each pass replaced every name again, to the 16th: `#define grow(n) grow((n) + 1)` made grow(1) grow(1)
+    // with sixteen `+ 1`, and stb_image's `#define stbi__err(x,y) stbi__err(y)` made stbi__err("a", "b") stbi__err().)
+    std::string rescanPainted(std::string result, uint32_t useOffset, const std::vector<std::string>& disabled)
+    {
+      auto inside = [&](const std::string& name)
+      {
+        std::vector<std::string> names = disabled;
+        names.push_back(name);
+        return names;
+      };
+      // (C: a .c file's static of a name another file has too is renamed, a name C replaces no more too)
+      auto renamedStatic = [&](const std::string& name, size_t at) -> const std::string*
+      {
+        if (!in.c || !cStaticRenames || (at > 0 && (result[at - 1] == '.' || result[at - 1] == '>')))
+          return nullptr;
+        auto renamed = cStaticRenames->find(name);
+        return renamed == cStaticRenames->end() ? nullptr : &renamed->second;
+      };
       for (int pass = 0; pass < 16; ++pass)
       {
         bool changed = false;
         std::string next;
         for (size_t i = 0; i < result.size();)
         {
+          if (result[i] == paintedName)
+          {
+            size_t j = i + 1;
+            while (j < result.size() && isIdentChar(result[j]))
+              ++j;
+            if (const std::string* renamed = renamedStatic(result.substr(i + 1, j - i - 1), i))
+              next += *renamed;
+            else
+              next.append(result, i, j - i);
+            i = j;
+            continue;
+          }
+          if (result[i] == useTextOpen)
+          {
+            size_t close = i + 1;
+            for (int depth = 1; close < result.size(); ++close)
+              if (result[close] == useTextOpen)
+                ++depth;
+              else if (result[close] == useTextClose && --depth == 0)
+                break;
+            std::vector<std::string> context(disabled.begin(), disabled.end() - (disabled.empty() ? 0 : 1));
+            next += rescanPainted(result.substr(i + 1, close - i - 1), useOffset, context);
+            changed = true;
+            i = std::min(close + 1, result.size());
+            continue;
+          }
           if (isalpha((unsigned char)result[i]) || result[i] == '_')
           {
             size_t j = i;
             while (j < result.size() && isIdentChar(result[j]))
               ++j;
             std::string name = result.substr(i, j - i);
+            // C: a name after `::` is a scoped library's, qualified by the conversion (design.md 16), never a macro's use:
+            // opus_types.h's `#define opus_int64 long long` (Windows') in opusfile's `OP_UNLIKELY(pos!=(opus_int64)x)`,
+            // whose argument was written `opus::opus_int64`, was written out after the qualifier, `(opus::long long)`.
+            if (in.c && i >= 2 && result[i - 1] == ':' && result[i - 2] == ':')
+            {
+              next += name;
+              i = j;
+              continue;
+            }
             if (name == "assert" && j < result.size() && result[j] == '(' && expressionPosition(next))
             {
               size_t close = closingParen(result, j);
@@ -678,10 +1009,26 @@
                 continue;
               }
             }
+            if (std::find(disabled.begin(), disabled.end(), name) != disabled.end())
+            {
+              const std::string* renamed = renamedStatic(name, i);
+              next += renamed ? *renamed : paintedName + name;
+              i = j;
+              continue;
+            }
+            // (C: a library's name for C's null pointer as a cast of 0 to void*, nullptr as convertTokens writes it in
+            // the text: vulkan_core.h's VK_NULL_HANDLE in SDL3's VULKAN_GLOBAL_FUNCTION)
+            if (in.c && !(i > 0 && (result[i - 1] == '.' || result[i - 1] == '>')) && cLibraryNullPointer(name))
+            {
+              next += "nullptr";
+              changed = true;
+              i = j;
+              continue;
+            }
             if (in.c && cWrittenOutMacros && cWrittenOutMacros->count("*") && !cOwnConstant(name))
               if (const std::string* own = cOwnObjectAt(name, useOffset))
               {
-                next += *own;
+                next += rescanPainted(*own, useOffset, inside(name));
                 changed = true;
                 i = j;
                 continue;
@@ -697,7 +1044,7 @@
               {
                 // C: an object macro inside an expansion too, after `.` as well (`tree[n].Freq` in
                 // trees.c's smaller(tree, n, m, depth))
-                next += object->second;
+                next += rescanPainted(object->second, useOffset, inside(name));
                 changed = true;
                 i = j;
                 continue;
@@ -713,6 +1060,29 @@
               size_t close = called ? closingParen(result, open) : std::string::npos;
               if (cMacros->empty.count(name) && !called)
               {
+                changed = true;
+                i = j;
+                continue;
+              }
+              if (cMacros->noreturn.count(name) && !called)
+              {
+                next += "[[noreturn]]"; // (CMacros::noreturn)
+                changed = true;
+                i = j;
+                continue;
+              }
+              if (auto layout = cMacros->layoutAttributes.find(name); layout != cMacros->layoutAttributes.end() && !called)
+              {
+                next += layout->second; // (smb.h's PACK: `__attribute__((packed))`)
+                changed = true;
+                i = j;
+                continue;
+              }
+              // (storage words, all of them, and the attributes that lay something out after them, before a keyword
+              // macro's one word: vorbis's STIN is `static inline`, as the text writes it, convertTokens)
+              if (auto storage = cMacros->storage.find(name); storage != cMacros->storage.end() && !called)
+              {
+                next += storage->second;
                 changed = true;
                 i = j;
                 continue;
@@ -739,10 +1109,13 @@
               }
             }
             const LocalMacro* inner = localMacroAt(name, useOffset); // the definition in force where the outer macro is used
-            if (inner && j < result.size() && result[j] == '(')
+            size_t open = j; // (`NAME (`, as C has it too: glibc's `__FD_SET (fd, fdsetp)`)
+            while (open < result.size() && (result[open] == ' ' || result[open] == '\t'))
+              ++open;
+            if (inner && open < result.size() && result[open] == '(')
             {
               // Parse arguments from the text.
-              size_t k = j + 1;
+              size_t k = open + 1;
               int depth = 0;
               std::vector<std::string> innerArgs;
               size_t argStart = k;
@@ -779,27 +1152,26 @@
               }
               if (closed && argumentsFit(*inner, innerArgs.size()))
               {
-                bool tagged = false;
+                // (the text here is both the arguments and their spelling, but for one an outer macro passed on with
+                // both (taggedArgument): one the inner macro passes on to another macro, which may paste or stringize
+                // it, is put in with its macros expanded (C11 6.10.3.1), as at a use in the text. curl's CURL_OFF_T_MAX
+                // is CURL_OFF_T_C(0x7FFFFFFFFFFFFFFF), which passes CURL_SUFFIX_CURL_OFF_T through
+                // CURLINC_OFF_T_C_HLPR1 to HLPR2's `Val ## Suffix`: the macro's name was pasted,
+                // `0x7FFFFFFFFFFFFFFFCURL_SUFFIX_CURL_OFF_T`, not its L.)
+                std::vector<std::string> rewritten, spelled;
                 for (const std::string& a : innerArgs)
-                  tagged = tagged || a.find('\x01') != std::string::npos;
-                if (tagged)
                 {
-                  std::vector<std::string> rewritten, spelled;
-                  for (const std::string& a : innerArgs)
-                  {
-                    rewritten.push_back(untagged(a, true));
-                    spelled.push_back(untagged(a, false));
-                  }
-                  next += expandMacroOnce(*inner, rewritten, &spelled, useOffset);
+                  rewritten.push_back(untagged(a, true));
+                  spelled.push_back(withoutRescanMarks(untagged(a, false)));
                 }
-                else
-                  next += expandMacroOnce(*inner, innerArgs);
+                next += rescanPainted(expandMacroOnce(*inner, rewritten, &spelled, useOffset, &disabled), useOffset,
+                                      inside(inner->name.empty() ? name : inner->name));
                 changed = true;
                 i = k + 1;
                 continue;
               }
             }
-            const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+            const std::string* kf = declaresFunction(name) || ownMacro(name) ? nullptr : knownFunctionMacroFor(name);
             size_t close = kf && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
@@ -818,7 +1190,7 @@
               i = close + 1;
               continue;
             }
-            const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+            const std::string* am = declaresFunction(name) || ownMacro(name) ? nullptr : argumentMacroFor(name);
             close = am && j < result.size() && result[j] == '(' ? closingParen(result, j) : std::string::npos;
             if (close != std::string::npos)
             {
@@ -851,7 +1223,10 @@
               }
               if (args.size() == arityOf(*am))
               {
-                next += expandArguments(*am, args, args);
+                std::vector<std::string> spelled;
+                for (const std::string& a : args)
+                  spelled.push_back(withoutRescanMarks(a));
+                next += expandArguments(*am, args, spelled);
                 changed = true;
                 i = close + 1;
                 continue;
@@ -868,14 +1243,15 @@
                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
                 !cOwnConstant(name))
             {
-              next += *om;
+              next += rescanPainted(*om, useOffset, inside(name));
               changed = true;
               i = j;
               continue;
             }
             // The object-like names the converter rewrites (SDL_PRIs64 in a LOG_GRAPHICS_DEBUG
             // argument, FAR, ...), which the token-level rewrite does not see inside the expansion.
-            if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '('))
+            if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '(') &&
+                                                     !(in.c && knownMacrosOfTheGamesCpp.count(name)) && !ownMacro(name))
             {
               next += km->second;
               changed = true;
@@ -912,9 +1288,13 @@
           }
           next += result[i++];
         }
+        // (the pass's text, also where it only marked or renamed: the last pass's marks are what keeps a name C replaces no
+        // more as it is, in an outer rescan too; until 2026-12-01 a pass that changed nothing else gave back its input
+        // unmarked, and an object macro naming itself inside another's expansion, `#define level (level + 1)`, was
+        // replaced again in each outer pass, to the 16th)
+        result = std::move(next);
         if (!changed)
           break;
-        result = std::move(next);
       }
       return result;
     }
@@ -1555,8 +1935,9 @@
       return true;
     }
     // An integer type's exact name, when the declarations give it: int32_t for int, uint32_t for
-    // unsigned or uint32_t, int64_t for long long, char for char ("" otherwise or when unknown).
-    std::string exactIntegerName(Type* type, int depth = 0)
+    // unsigned or uint32_t, int64_t for long long, long and unsigned long for C's long (32 bits on
+    // Windows, 64 on Linux and FreeBSD), char for char ("" otherwise or when unknown).
+    std::string exactIntegerName(Type* type, int depth = 0) const
     {
       while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
         type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
@@ -1573,7 +1954,11 @@
         if (b->keyword == Kw::short_)
           return isUnsigned ? "uint16_t" : "int16_t";
         if (b->keyword == Kw::int_ || b->keyword == Kw::unsigned_ || b->keyword == Kw::signed_ || b->keyword == Kw::long_)
+        {
+          if (b->longCount == 1)
+            return isUnsigned ? "unsigned long" : "long";
           return std::string(isUnsigned ? "uint" : "int") + (b->longCount >= 2 ? "64_t" : "32_t");
+        }
         return {};
       }
       if (type->kind != NodeKind::NamedType)
@@ -1650,9 +2035,11 @@
       }
       return true;
     }
-    // The opening and closing text around an argument that make it the piece a conversion writes.
+    // The opening and closing text around an argument that make it the piece a conversion writes;
+    // longDecides: whether its cast is C's long's choice, one where long has 32 bits and another where
+    // it has 64 (`%lu` of a size_t).
     bool printfPiece(const PrintfConversion& c, Expr* arg, uint32_t argEnd, bool trio, std::string& open, std::string& close, uint32_t& cStrDot,
-                     const std::string& widthText = std::string())
+                     const std::string& widthText = std::string(), bool* longDecides = nullptr)
     {
       // (a `*` width: its argument's text; with the `0` flag, which pads after a sign, none)
       if (c.starWidth && (widthText.empty() || c.flags.find('0') != std::string::npos))
@@ -1677,8 +2064,12 @@
       }
       bool literalInteger = plain && plain->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(plain)->literalKind == TokenKind::Number &&
                             isdigit((unsigned char)spelling(plain->token)[0]) && spelling(plain->token).find('.') == std::string_view::npos;
+      // (l is C's long, as printf reads it: 32 bits on Windows, 64 on Linux and FreeBSD (LP64). Until 2026-11-30 it
+      // was 32 bits everywhere, so on Linux `%lu` of a 64-bit value, glibc's PRIu64, printed its low 32 bits.)
       auto integerType = [&](bool isSigned)
       {
+        if (c.length == "l")
+          return std::string(isSigned ? "long" : "unsigned long");
         std::string bits = c.length == "ll" || c.length == "I64" || c.length == "j" || c.length == "q" || c.length == "z" || c.length == "t" ? "64"
                          : c.length == "h"                                                                                                 ? "16"
                          : c.length == "hh"                                                                                                ? "8"
@@ -1687,6 +2078,18 @@
           return std::string("size_t");
         return std::string(isSigned ? "int" : "uint") + bits + "_t";
       };
+      // (a C long's cast as C writes it, on every platform: `unsigned long(x)` is no functional cast)
+      auto castOpen = [](const std::string& type) { return type == "long" || type == "unsigned long" ? "(" + type + ")(" : type + "("; };
+      // (the bits of an exact name where C's long has longWidth bits, 0 for char or none; longBits is
+      // the platform's)
+      auto bits = [](const std::string& name, int longWidth)
+      {
+        if (name == "long" || name == "unsigned long")
+          return longWidth;
+        return name == "size_t" ? 64 : name.size() > 4 ? atoi(name.c_str() + (name[0] == 'u' ? 4 : 3)) : 0;
+      };
+      int longBits = convertPlatform != "windows" || convertPredefines.count("__LP64__") ? 64 : 32;
+      auto isUnsigned = [](const std::string& name) { return !name.empty() && (name[0] == 'u' || name == "size_t"); };
       std::string valueOpen, valueClose;
       switch (c.conversion)
       {
@@ -1694,17 +2097,24 @@
         case 'i':
         case 'u':
         {
-          // (no cast where the value's own type prints the same text: an unsigned type no wider
-          // than the conversion's, or for a signed conversion a signed one no wider or an unsigned
-          // one narrower; `%u` of a u16 is the u16, `%d` of a u8 the u8)
+          // (no cast where the value's own type prints the same text: an unsigned type no wider than
+          // the conversion's, or for a signed conversion a signed one no wider or an unsigned one
+          // narrower; `%u` of a u16 is the u16, `%d` of a u8 the u8, `%lu` of a u64 where C's long has 64
+          // bits, so glibc's PRIu64 is written as Windows' `%llu` is and the platforms' texts are one. A
+          // value C passes otherwise than printf reads it on one platform only, `%lu` of a size_t, is cast
+          // there alone: longDecides, for rewritePrintfCall's marks.)
           std::string type = integerType(c.conversion != 'u');
-          auto bits = [](const std::string& name) { return name == "size_t" ? 64 : name.size() > 4 ? atoi(name.c_str() + (name[0] == 'u' ? 4 : 3)) : 0; };
-          auto isUnsigned = [](const std::string& name) { return name[0] == 'u' || name == "size_t"; };
-          bool exactPrintsSame = !exact.empty() && exact != "char" && bits(exact) > 0 &&
-                                 (isUnsigned(exact) ? bits(exact) < bits(type) || (isUnsigned(type) && bits(exact) == bits(type))
-                                                    : !isUnsigned(type) && bits(exact) <= bits(type));
-          if (exact != type && !exactPrintsSame && !(literalInteger && (type == "int32_t" || type == "uint32_t")))
-            valueOpen = type + "(", valueClose = ")";
+          auto cast = [&](int longWidth)
+          {
+            int value = bits(exact, longWidth), of = bits(type, longWidth);
+            bool printsSame = value > 0 && (isUnsigned(exact) ? value < of || (isUnsigned(type) && value == of) : !isUnsigned(type) && value <= of);
+            return exact != type && !printsSame &&
+                   !(literalInteger && (type == "int32_t" || type == "uint32_t" || type == "long" || type == "unsigned long"));
+          };
+          if (longDecides)
+            *longDecides = cast(32) != cast(64);
+          if (cast(longBits))
+            valueOpen = castOpen(type), valueClose = ")";
           break;
         }
         case 'x':
@@ -1713,8 +2123,17 @@
         {
           std::string type = integerType(false);
           std::string name = c.conversion == 'x' ? "std::hex(" : c.conversion == 'X' ? "std::hexUpper(" : "std::octal(";
-          valueOpen = name + (exact == type || literalInteger ? "" : type + "(");
-          valueClose = std::string(exact == type || literalInteger ? "" : ")");
+          // (no cast for an unsigned value as wide as the conversion's type: `%lx` of a u64 where C's long has 64 bits)
+          auto asItIs = [&](int longWidth)
+          {
+            int value = bits(exact, longWidth);
+            return exact == type || literalInteger || (isUnsigned(exact) && value > 0 && value == bits(type, longWidth));
+          };
+          if (longDecides)
+            *longDecides = asItIs(32) != asItIs(64);
+          bool same = asItIs(longBits);
+          valueOpen = name + (same ? "" : castOpen(type));
+          valueClose = std::string(same ? "" : ")");
           if (c.flags.find('0') != std::string::npos && c.width > 0 && c.flags.find('-') == std::string::npos)
           {
             valueClose += ", " + std::to_string(c.width) + ")";
@@ -2427,6 +2846,21 @@
         }
       todo(toks[first].offset, "std::to_string without the std:: rename's edit");
     }
+    // C: whether the name at token i is a macro where it is used, the file's own object-like one, a header's the
+    // conversion writes out or a function-like one: a call of it is the macro's, not of the C library's function of
+    // that name.
+    bool cMacroNameAt(uint32_t i)
+    {
+      if (i >= toks.size() || toks[i].getKind() != TokenKind::Identifier)
+        return false;
+      std::string name(spelling(i));
+      uint32_t offset = toks[i].offset;
+      if (cOwnObjectAt(name, offset))
+        return true;
+      if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(macro->first, offset))
+        return true;
+      return localMacroAt(name, offset) != nullptr;
+    }
     // A path's native() given to a parameter of a narrow string (std::string_view, std::string) is its string(): C++'s
     // path off Windows is narrow, its native() the string string() gives, where kpp's path is wide on every target, its
     // native() a WString (docs/stdlib-conformance.md). OpenTTD's `FS2OTTD(dir_entry.path().filename().native())`, its
@@ -2527,6 +2961,13 @@
       // relatives, has no piece)
       if (in.c && name != "printf" && name != "fprintf")
         return false;
+      // (C: a printf or fprintf that is a macro of the library where it is called, curl's `#define fprintf
+      // curl_mfprintf` (curl_printf.h) or SDL3's `#define printf SDL_Log`, calls the macro's function, which reads the
+      // format itself: the call stays as C has it, the macro written out. Rewritten, the pieces were that function's
+      // arguments, the first its format: curl's cookie jar lines lost their line end, and a cookie's % was read as a
+      // conversion.)
+      if (in.c && call->callee->kind == NodeKind::NameExpr && cMacroNameAt(firstTokenOf(call->callee)))
+        return false;
       if (name == "ssprintf")
         to = "std::toString";
       else if (name == "printf" && !resolved)
@@ -2606,9 +3047,11 @@
       };
       if (!stringMacroFirst && (format->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(format)->literalKind != TokenKind::String))
         return runtimeFormat();
-      // the raw text of the format's literals (and of string macros among them)
+      // the raw text of the format's literals (and of string macros among them, whose text may be
+      // another on another platform: formatOfMacros)
       std::string raw, rawDelimiter;
       int rawLiterals = 0;
+      bool formatOfMacros = false;
       uint32_t last = format->token;
       for (; last < toks.size(); ++last)
       {
@@ -2626,10 +3069,10 @@
         if (toks[last].getKind() == TokenKind::String)
           piece = std::string(spelling(last));
         else if (blanked)
-          piece = *blanked;
+          piece = *blanked, formatOfMacros = true;
         else if (auto macro = toks[last].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(last))) : objectMacros.end();
                  macro != objectMacros.end() && isStringLiterals(macro->second))
-          piece = macro->second;
+          piece = macro->second, formatOfMacros = true;
         else
           break;
         for (size_t q = 0; q < piece.size();)
@@ -2747,14 +3190,30 @@
       std::vector<std::string> opens(conversions.size()), closes(conversions.size());
       std::vector<uint32_t> cStrDots(conversions.size(), UINT32_MAX);
       for (size_t k = 0; k < conversions.size(); ++k)
+      {
+        bool longDecides = false;
         if (!printfPiece(conversions[k], call->args[valueArgument[k] + 1 + formatIndex], ranges[k].second, trio, opens[k], closes[k], cStrDots[k],
-                         widthTexts[k]))
+                         widthTexts[k], &longDecides))
         {
           if (runtimeFormat())
             return true;
           counts.add("printf calls left as they are (a + flag on %" + std::string(1, conversions[k].conversion) + ")");
           return false;
         }
+        // A piece whose cast C's long chooses (`%lu` of a size_t: cast to Windows' 32-bit long, as it is
+        // where long has 64 bits), in a format of literals, one text on every platform: marked
+        // (--convert-marks), as a macro's use is, so the platforms' merge writes the statement for each.
+        // A format with a macro's text may be another on another platform (PRIu64, `%llu` on Windows and
+        // `%lu` on Linux, whose piece is the u64 as it is on both): unmarked, its pieces as the platform
+        // writes them, which the merge takes when they are one text and refuses otherwise.
+        if (longDecides && convertMarks && !formatOfMacros)
+        {
+          std::string id = in.path.filename().string() + ":@" + std::to_string(toks[ranges[k].first].offset) + ":l";
+          opens[k] = "/*kpp:if " + id + "*/" + opens[k];
+          closes[k] += "/*kpp:endif " + id + "*/";
+          counts.add("printf pieces C's long casts on one platform marked for the platforms' merge");
+        }
+      }
       // widenFormatArguments' casts for this format go: the pieces say the width. Each is no edit at all, so that another
       // rewrite of the argument's token, which the cast's replacement of it took, stands: a macro written out at its uses
       // (`printf("%zu", SIZE_LIMIT)` was `usize(SIZE_LIMIT)`, the token as it was written, "'SIZE_LIMIT' is not declared"
@@ -2925,20 +3384,56 @@
       }
     }
 
+    // C: an object-like macro whose body names a function-like macro, used with `(` after it, is a use of
+    // that macro, as the preprocessor rescans the name with the arguments after it (opus's SigProc_FIX.h
+    // `#define silk_LIMIT_32 silk_LIMIT`, called `silk_LIMIT_32(r_Q10, -(31 << 10), 30 << 10)`): written out
+    // alone, it left a call of silk_LIMIT, which kpp has no function of. Through an alias of an alias too.
+    const LocalMacro* aliasedFunctionMacroAt(uint32_t i)
+    {
+      if (!in.c || localMacros.empty() || toks[i].getKind() != TokenKind::Identifier || i + 1 >= toks.size() || !toks[i + 1].is(P::LParen) ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+        return nullptr;
+      std::string name(spelling(i));
+      for (int hop = 0; hop < 8; ++hop) // (a cycle of names ends here)
+      {
+        const std::string* body = cOwnObjectAt(name, toks[i].offset);
+        if (!body)
+          if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(macro->first, toks[i].offset))
+            body = &macro->second;
+        if (!body)
+          return nullptr;
+        std::string target = directiveWithoutComments(*body);
+        size_t a = target.find_first_not_of(" \t\r\n"), b = target.find_last_not_of(" \t\r\n");
+        if (a == std::string::npos)
+          return nullptr;
+        target = target.substr(a, b - a + 1);
+        if (!(isalpha((unsigned char)target[0]) || target[0] == '_'))
+          return nullptr;
+        for (char c : target)
+          if (!(isalnum((unsigned char)c) || c == '_'))
+            return nullptr;
+        if (const LocalMacro* lm = localMacroAt(target, toks[i].offset))
+          return lm;
+        name = target;
+      }
+      return nullptr;
+    }
+
     // `a < b >> c`, C++'s `a < (b >> c)`: kpp reads `name<... >` after an identifier as a template-id
     // (design.md 22), so `x < source->width >> (mip + 1)` was `x<source->width>` compared with
     // `(mip + 1)`, a silent wrong answer (Atlas's mipmaps, stb_image's vertical flip; C++'s own parse
     // here made the same template-id). Where a `<` after a name, `)` or `]`, with space before it,
     // has a `>>` at its level before what ends a relational operator's right side (`;`, `,`, `)`, `?`,
     // `&&`, a `<` or `>` ...), that right side is written in parentheses: a template-id's inner `<` or `,` ends the
-    // scan first (`Vector<Vector<i32>>`), and one whose argument shifts stays C++ in them.
+    // scan first (`Vector<Vector<i32>>`), and one whose argument shifts stays C++ in them. C has no template-ids:
+    // its every such `<` is a comparison, written with space or not (opus's `for (i=1;i<len>>1;i++)`).
     void parenthesizeShiftsAfterLess()
     {
       std::set<uint32_t> wrappedArguments; // (by their first token: one `<` before another wraps them once)
       for (uint32_t op = 1; op + 1 < toks.size(); ++op)
       {
         // (a `<` with space before it, as an operator is written: a template-id's is not, `V<V<i32>>`)
-        if (!toks[op].is(P::Less) || toks[op].offset == toks[op - 1].offset + toks[op - 1].length ||
+        if (!toks[op].is(P::Less) || (!in.c && toks[op].offset == toks[op - 1].offset + toks[op - 1].length) ||
             !(toks[op - 1].getKind() == TokenKind::Identifier || toks[op - 1].is(P::RParen) || toks[op - 1].is(P::RBracket)))
           continue;
         // (nor after a class template's or an alias template's name, whose `<` C++ reads as its template arguments'
@@ -3027,7 +3522,7 @@
         if (after < text.size() && text[after] == ' ')
           replace(after, 1, " ("); // (`x < (w >> 1)`)
         else
-          insert(after, " (");
+          insert(after, toks[op].offset == toks[op - 1].offset + toks[op - 1].length ? "(" : " ("); // (C's `i<(len>>1)` as it was spaced)
         insert(toks[end - 1].offset + toks[end - 1].length, ")");
         counts.add("right sides of < with a >> written in parentheses");
       }
@@ -3151,7 +3646,15 @@
         const Token& t = toks[i];
         if (in.c && t.getKind() == TokenKind::Keyword && spelling(i) != keywordSpelling(Kw(t.id)))
         {
-          // A C macro of one keyword (zutil.h's `local`, static): the keyword.
+          // A C macro of one keyword (zutil.h's `local`, static): the keyword. One of storage words that
+          // the parse read as its first (vorbis's STIN, `static __inline`): all of them.
+          auto storage = cMacros ? cMacros->storage.find(std::string(spelling(i))) : decltype(cMacros->storage.end()){};
+          if (cMacros && storage != cMacros->storage.end())
+          {
+            replace(t.offset, t.length, storage->second);
+            counts.add("C macros of storage words written as them");
+            continue;
+          }
           replace(t.offset, t.length, std::string(keywordSpelling(Kw(t.id))));
           counts.add("C macros of one keyword written as it");
           continue;
@@ -3162,6 +3665,16 @@
           {
             // C's null pointer by another name (zlib.h's `#define Z_NULL 0`): kpp imports the macro
             // as an int constant, which is no null pointer.
+            replace(t.offset, t.length, "nullptr");
+            counts.add("C null pointer macros written as nullptr");
+            continue;
+          }
+        if (in.c && t.getKind() == TokenKind::Identifier && !memberAccessAt(i) && cLibraryNullPointer(std::string(spelling(i))))
+          {
+            // A library's name for C's null pointer as a cast of 0 to void* (vulkan_core.h's `#define VK_NULL_HANDLE
+            // ((void*)0)`, which SDL3's Vulkan code gives its handles, pointers to structs: `rendererData->swapchain =
+            // VK_NULL_HANDLE`): nullptr, which kpp converts to any pointer, where the expansion is a void* that does not
+            // convert to the handle's type without a cast (cLibraryNullPointer; inside an expansion too, rescanPainted).
             replace(t.offset, t.length, "nullptr");
             counts.add("C null pointer macros written as nullptr");
             continue;
@@ -3187,13 +3700,20 @@
           }
         }
         // (A private name, private-names.txt's, is a type too: also in a class body, stb_truetype's
-        // `struct stbrp_rect { stbrp_coord x,y; ... }`.)
+        // `struct stbrp_rect { stbrp_coord x,y; ... }`, and so is a struct each driver defines, cDriverTags, and an
+        // enumerator of two headers is a value there, `VkShaderModule vertexShaderModules[NUM_SHADERS];`.)
         if (in.c && cStaticRenames && t.getKind() == TokenKind::Identifier && !memberAccessAt(i) &&
-            (!inClassBody(t.offset) || (cPrivateNames && cPrivateNames->count(std::string(spelling(i))))))
+            (!inClassBody(t.offset) || (cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
+             (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
+             (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))
           if (auto renamed = cStaticRenames->find(std::string(spelling(i))); renamed != cStaticRenames->end())
           {
             replace(t.offset, t.length, renamed->second);
-            counts.add("C statics another file declares too renamed with their file's name");
+            bool driver = cDriverTags && cDriverTags->count(renamed->first);
+            bool enumerator = cRenamedEnumerators && cRenamedEnumerators->count(renamed->first);
+            counts.add(driver       ? "C structs each driver defines named after its directory (C)"
+                       : enumerator ? "C enumerators two headers declare named after their header's directory (C)"
+                                    : "C statics another file declares too renamed with their file's name");
             continue;
           }
         // A name of a scoped library the program uses (--convert-library), qualified by the library:
@@ -3270,9 +3790,14 @@
           }
         // C's parenthesized declarator name, lua.h's `LUA_API int (lua_gettop) (lua_State *L);`
         // (written so that a function-like macro of the same name does not expand): the name alone,
-        // in a declaration outside any function body. `(f)(x)` in an expression is a call and stays.
-        if (t.is(P::LParen) && i > 0 && i + 3 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier && toks[i + 2].is(P::RParen) &&
-            toks[i + 3].is(P::LParen) && !functionNameAt(t.offset))
+        // in a declaration outside any function body, a definition's too. `(f)(x)` in an expression is a call and stays.
+        // In C, a macro in capitals may stand before the name, which the parse reads as nothing, as it does one outside
+        // parentheses (libpng's `png_uint_32 (PNGAPI png_get_uint_32)(png_const_bytep buf)`, its calling convention:
+        // nothing on Linux, `__cdecl` on Windows, which means nothing on x64): it goes too.
+        uint32_t macro = in.c && t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier &&
+                                 isAllCapsName(spelling(i + 1)) && toks[i + 2].getKind() == TokenKind::Identifier ? 1 : 0;
+        if (t.is(P::LParen) && i > 0 && i + 3 + macro < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier &&
+            toks[i + 2 + macro].is(P::RParen) && toks[i + 3 + macro].is(P::LParen) && !inFunctionBody(t.offset))
         {
           static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "bool", "signed",
                                                                "unsigned", "const", "volatile", "auto"};
@@ -3280,10 +3805,17 @@
           if (before.getKind() == TokenKind::Identifier || (before.getKind() == TokenKind::Keyword && typeWords.count(spelling(i - 1))) ||
               before.is(P::Star) || before.is(P::Amp) || before.is(P::AndAnd) || before.is(P::Greater))
           {
-            remove(t.offset, t.length);
-            remove(toks[i + 2].offset, toks[i + 2].length);
+            // (a space where nothing stood between the type and the parenthesis, SDL3's `typedef void(k_handler_fn)(...)`,
+            // which was `voidk_handler_fn`)
+            if (t.offset > 0 && isIdentChar(text[t.offset - 1]))
+              replace(t.offset, t.length, " ");
+            else
+              remove(t.offset, t.length);
+            if (macro)
+              remove(toks[i + 1].offset, toks[i + 1].length);
+            remove(toks[i + 2 + macro].offset, toks[i + 2 + macro].length);
             counts.add("parenthesized declarator names unwrapped");
-            i += 2;
+            i += 2 + macro;
             continue;
           }
         }
@@ -3453,18 +3985,30 @@
         // know no scopes (the constant the conversion makes of UTF8_BULLET is inside StringUtil's
         // namespace), and only literals concatenate (`"\n" UTF8_BULLET " "`).
         if (in.c && cWrittenOutMacros && cWrittenOutMacros->count("*") && t.getKind() == TokenKind::Identifier && !(i > 0 && toks[i - 1].is(P::ColonColon)) &&
-            !cNamedConstant(std::string(spelling(i))))
+            !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
           if (const std::string* own = cOwnObjectAt(std::string(spelling(i)), t.offset))
           {
             // C: this file's own macro in force here (one of several definitions of the name);
             // marked, as a macro's use is (--convert-marks: zlib's z_off64_t, `__int64` on Windows
-            // and `long long` on Linux, is a group the platforms' merge chooses between)
-            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset);
+            // and `long long` on Linux, is a group the platforms' merge chooses between). A scoped
+            // library's names in it are qualified as in code (design.md 16): opusfile's
+            // `#define OP_CHUNK_SIZE_MAX (1024*(opus_int32)1024)`, in an argument of its OP_MIN, which
+            // takes its arguments' rewrites as they are, kept `opus_int32` bare. With the use's file, line and function, as
+            // a function-like macro's expansion has them (SDL3's CHECK_COMMAND_BUFFER calls SDL_assert_release, which
+            // reports `SDL_FUNCTION, SDL_FILE, SDL_LINE`).
+            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)));
+            written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
               written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
             }
+            // (right after a literal or before one, `"member='"NAME"'"` (cLiteralSuffixesAsNames): a space between them, as
+            // between the pieces of a concatenation)
+            if (t.offset > 0 && (text[t.offset - 1] == '"' || text[t.offset - 1] == '\''))
+              written = " " + written;
+            if (t.offset + t.length < text.size() && (text[t.offset + t.length] == '"' || text[t.offset + t.length] == '\''))
+              written += " ";
             replace(t.offset, t.length, written);
             counts.add("C macro constants written out at their uses");
             continue;
@@ -3472,14 +4016,30 @@
         // (In C a macro is one after `.` too: zlib's `tree[n].Freq` is `tree[n].fc.freq`.)
         if (t.getKind() == TokenKind::Identifier && !objectMacros.empty() &&
             !(i > 0 && (((toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow)) && !in.c) || toks[i - 1].is(P::ColonColon))))
-          if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset); body && !cNamedConstant(std::string(spelling(i))))
+          if (const std::string* body = objectMacroUseAt(std::string(spelling(i)), t.offset);
+              body && !cNamedConstant(std::string(spelling(i))) && !aliasedFunctionMacroAt(i))
           {
             std::string name(spelling(i));
             bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
             bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset);
-            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset)
+            // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
+            // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
+            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
-                                                              : scopedQualified(*body);
+                                                              : *body;
+            written = withFileAndLine(written, t.offset);
+            if (in.c)
+              written = qualifyScopedNames(written);
+            else if (!readsMember && !callsMacro)
+              written = scopedQualified(written);
+            // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
+            // walkSwitchBody takes for C++'s `[[fallthrough]];`)
+            if (!in.c && isFallthroughAttribute(*body))
+            {
+              replace(t.offset, t.length, "fallthrough");
+              counts.add("fallthrough macros written as fallthrough");
+              continue;
+            }
             // Marked (--convert-marks) as a macro's use is, with the literals it joins: a string
             // macro may be defined otherwise on another platform or configuration (InputState's
             // `"left-" WIN_KEY_NAME`, "windows" or "super"), and the merge chooses between the whole
@@ -3543,7 +4103,8 @@
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           // (a known macro's spelling stands for every platform's: SDL_stdinc.h's alloca is
           // `__builtin_alloca` on Linux and `_alloca` on Windows, `__builtin_alloca` on both)
-          if (auto alias = headerAliases->find(std::string(spelling(i))); alias != headerAliases->end() && !knownMacros.count(alias->first))
+          if (auto alias = headerAliases->find(std::string(spelling(i)));
+              alias != headerAliases->end() && !knownMacros.count(alias->first) && !aliasedFunctionMacroAt(i))
           {
             replace(t.offset, t.length, scopedQualified(alias->second));
             counts.add("C header alias macros expanded");
@@ -3552,6 +4113,8 @@
         if (t.getKind() == TokenKind::Identifier && toks[i + 1].is(P::LParen) && !localMacros.empty())
         {
           const LocalMacro* lm = localMacroAt(std::string(spelling(i)), t.offset);
+          if (!lm)
+            lm = aliasedFunctionMacroAt(i);
           if (lm)
           {
             // The arguments: token ranges between top-level commas, up to the matching ')'.
@@ -3624,7 +4187,9 @@
                 for (auto [a0, a1] : args)
                   use.args.push_back(a1 > a0 ? std::pair(toks[a0].offset, endOffset(a1 - 1)) : std::pair(toks[a0].offset, toks[a0].offset));
                 localMacroUses.push_back(std::move(use));
-                counts.add(lm->from == 0 && lm->to == UINT32_MAX && headerMacros && headerMacros->count(std::string(spelling(i))) ? "C header macro expanded" : "local macro expanded");
+                counts.add(lm->system ? "C system header macro expanded"
+                           : lm->from == 0 && lm->to == UINT32_MAX && headerMacros && headerMacros->count(std::string(spelling(i))) ? "C header macro expanded"
+                                                                                                                                       : "local macro expanded");
                 ++i; // on to the arguments: run() expands the use
                 continue;
               }
@@ -3812,13 +4377,15 @@
                         toks[i - 1].is(Kw::int_) || toks[i - 1].is(Kw::float_) || toks[i - 1].is(Kw::double_) || toks[i - 1].is(Kw::long_))))
         {
           // `abs(x)` after <cmath>, written bare: the library's overloads, std::abs of a double. Bare in kpp it would
-          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16). Not where the
+          // be C's alone once the bridge goes, abs(int) of the C import, with no error (design.md 16). C's call is C's
+          // (sqrt of a float is the double function, not std::sqrt's float overload): bare (cMathArguments). Not where the
           // program declares a function of the name in a namespace around the call, which C++ calls (OpenTTD's
           // `template <typename T> constexpr T abs(const T a)`, of its OverflowSafeInt money: until 2026-12-02 written
           // std::abs, which takes none; cppinput bare_call_of_a_program_function_named_as_cmath).
           static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
                                                            "sin", "cos", "atan2", "lround", "nextafter"};
-          if (cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset) && !programFunctionFoundAt(std::string(spelling(i)), t.offset))
+          if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset) &&
+              !programFunctionFoundAt(std::string(spelling(i)), t.offset))
           {
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");
@@ -4271,7 +4838,8 @@
         {
           std::string name(spelling(i));
           auto km = knownMacros.find(name);
-          if (km != knownMacros.end())
+          // (a C file keeps a name that only the game's C++ writes otherwise: stb_dxt's own, converted as C)
+          if (km != knownMacros.end() && !(in.c && knownMacrosOfTheGamesCpp.count(name)) && !ownMacro(name))
           {
             if (km->second.empty() && toks[i + 1].is(P::LParen) && (name == "FORMAT_ATTR" || name == "TAG_FORMAT_ATTR"))
             {
@@ -4562,7 +5130,7 @@
               }
             }
           }
-          const std::string* am = declaresFunction(name) ? nullptr : argumentMacroFor(name);
+          const std::string* am = declaresFunction(name) || ownMacro(name) ? nullptr : argumentMacroFor(name);
           if (am && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
@@ -4597,7 +5165,7 @@
               todo(t.offset, name + " with arguments it does not take: left as written");
             continue;
           }
-          const std::string* kf = declaresFunction(name) ? nullptr : knownFunctionMacroFor(name);
+          const std::string* kf = declaresFunction(name) || ownMacro(name) ? nullptr : knownFunctionMacroFor(name);
           if (kf && toks[i + 1].is(P::LParen))
           {
             int depth = 0;

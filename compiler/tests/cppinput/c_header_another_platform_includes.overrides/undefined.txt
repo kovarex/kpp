@@ -1,0 +1,2 @@
+# config_windows.h's fallback, which Windows' build takes (its headers define no ADDRESS_LENGTH).
+ADDRESS_LENGTH

@@ -1,0 +1,12 @@
+#ifndef VULKAN_SHADERS_H
+#define VULKAN_SHADERS_H
+
+typedef enum
+{
+  SHADER_SOLID,
+  SHADER_RGB,
+  SHADER_ADVANCED,
+  NUM_SHADERS
+} VULKAN_Shader;
+
+#endif

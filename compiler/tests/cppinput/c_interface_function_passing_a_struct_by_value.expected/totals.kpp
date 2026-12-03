@@ -1,0 +1,11 @@
+/* A header of the library's own, not its interface: no C code outside the library includes it. */
+// macro written out at its uses: TOTALS_H
+
+typedef struct
+{
+  int count;
+  int total;
+} stream_sum;
+
+/* No interface header declares it: the converted files are its only callers, as zstd's cover.c's
+   COVER_computeEpochs (cover.h). */

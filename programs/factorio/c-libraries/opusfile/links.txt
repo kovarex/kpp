@@ -1,0 +1,3 @@
+# The C libraries both of the harness's builds link: the C opus, which the kpp build replaces with the
+# converted one, as it uses it (uses.txt), so that the C build runs on a checkout from before opus's swap.
+opus

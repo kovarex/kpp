@@ -850,9 +850,9 @@ auto codegen::Emitter::functionText(std::string header) -> std::string
     size_t body = header.rfind("{\nentry:");
     if (size_t at = header.rfind(" alwaysinline ", body); at != std::string::npos && at > header.rfind(')', body))
       header.erase(at + 1, std::string_view("alwaysinline ").size());
-    std::string features;
+    std::string features; // (and a target attribute's, targetAttribute; one it takes away kept as "-evex512")
     for (const std::string& feature : targetFeatures)
-      features += (features.empty() ? "+" : ",+") + feature;
+      features += (features.empty() ? "" : ",") + (feature[0] == '-' ? feature : "+" + feature);
     header.insert(header.rfind("{\nentry:"), "\"target-features\"=\"" + features + "\" ");
   }
   if (usesEH)
@@ -1449,6 +1449,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     emitLambda(genericBody, t, callTy, functionName, &instanceArgs);
   }
   handOverArguments(passed);
+  calleeAvx = 0; // (a lambda has not the target attribute of its function, as in clang: avxCall)
   if (hasSret || ret->kind == TyKind::Void)
   {
     emitCall("", sig + " " + functionName + "(" + argText + ")");

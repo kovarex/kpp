@@ -1,0 +1,52 @@
+/* void* and pointers to functions converted to each other as C compilers convert them, an extension of C that POSIX's
+   dlsym needs (its void* is the function's address): SDL3's SDL_LoadFunction returns `dlsym(handle, name)` as its
+   SDL_FunctionPointer, which its callers keep in a `void *` (`*addr = SDL_LoadFunction(handle, fn);`), SDL_qsort gives
+   its comparison function to SDL_qsort_r as the `void *userdata`, and its gtk tray gives a function's name to
+   g_signal_connect's `void *` handler, through a pointer. The conversion wrote them as they were, which kpp refuses
+   ("a pointer (void*) does not convert to function_pointer without a cast"). A cast written stays. */
+
+private typedef void (*function_pointer)(void);
+private typedef int (*compare_function)(const void *a, const void *b);
+
+private int compare_ints(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+private void *table[2];
+
+private function_pointer load(int which)
+{
+  void *symbol = table[which];
+  return (function_pointer)symbol;
+}
+
+private int call_with(void *userdata, const void *a, const void *b)
+{
+  compare_function compare = (compare_function)userdata;
+  return compare(a, b);
+}
+
+private int sort_two(int *values, compare_function compare) { return call_with((void*)compare, &values[0], &values[1]); }
+private void store(void **addr, int which) { *addr = (void*)load(which); }
+
+private struct callbacks
+{
+  function_pointer first;
+  void *any;
+  int (*connect)(void *handler, void *data);
+};
+
+private int connect_handler(void *handler, void *data) { return handler == data; }
+
+int main(void)
+{
+  int values[2] = { 2, 1 };
+  void *loaded = nullptr;
+  struct callbacks c;
+  table[0] = (void *)compare_ints;
+  table[1] = (void*)compare_ints;
+  store(&loaded, 0);
+  c.first = (function_pointer)loaded;
+  c.any = (void*)c.first;
+  c.connect = connect_handler;
+  return sort_two(values, (compare_function)c.any) > 0 && c.any == table[1] &&
+         c.connect((void*)(&compare_ints), table[0]) ? 0 : 1;
+}

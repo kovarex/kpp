@@ -1,0 +1,7 @@
+/* the dialog drivers' function, which dialog.c calls and each driver defines */
+// macro written out at its uses: THING_SRC_DIALOG_H
+
+extern "C" int thing_dialog_count(void)
+{
+  return thing_sys_dialogs() + 1;
+}

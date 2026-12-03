@@ -1,0 +1,55 @@
+# The #if names this library's conversion takes as undefined, which nothing it reads defines; any
+# other is an error (kpp --convert). Each is undefined in the C build too: clang's -dM of each source
+# file with the library's flags (build.kpp's) has none of them, on Windows (clang-cl's predefines) and
+# on Linux (docs/path-to-factorio.md, "Converting the C libraries"). The game's opusfile has no config.h
+# and no HTTP (OP_ENABLE_HTTP): http.c and wincerts.c compile to nothing of it.
+DLL_EXPORT
+HAVE_CONFIG_H
+HAVE_STDINT_H
+OPUS_BUILD
+OP_DISABLE_FLOAT_API
+OP_ENABLE_ASSERTIONS
+OP_ENABLE_HTTP
+OP_FIXED_POINT
+OP_HAVE_LRINTF
+OP_SMALL_FOOTPRINT
+_STDINT_H_
+__cplusplus
+# ogg's os_types.h's #if chains: Windows' tests these before _WIN32, Linux's and FreeBSD's reach the others
+# where Windows' stop at _WIN32 or _MSC_VER (undefined there too)
+__CYGWIN__
+__MINGW32__
+__MWERKS__
+DJGPP
+R5900
+__BEOS__
+__EMX__
+__HAIKU__
+__MACH__
+__MACOS__
+__SYMBIAN32__
+__TMS320C6X__
+# Windows' only: Linux's and FreeBSD's C builds predefine them, as their conversions do (GNU C's
+# predefines), and clang-cl does not.
+__GNUC_MINOR__
+__STDC__
+# Names a C build defines whose every #if is answered the same without them: glibc's stdint.h defines
+# _STDINT_H on Linux, which opus_types.h tests after `defined(__STDC__) && __STDC__ &&
+# __STDC_VERSION__ >= 199901L ||`, true on Linux and FreeBSD (gnu17), and behind `defined(__GNUC__) &&`,
+# false on Windows.
+_STDINT_H
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dD of each source file with the library's flags: their first #define is
+# opus's opus_defines.h's, opusfile.h's or internal.h's): it takes the library's value, as the conversion does.
+# internal.h's are feature-test macros, which it defines before any header: on Linux they change nothing the
+# converted code calls (_FILE_OFFSET_BITS 64 is the 64-bit off_t x86-64 has, and glibc's default features
+# declare fseeko and ftello).
+OPUS_EXPORT
+OPUS_GNUC_PREREQ
+OP_GNUC_PREREQ
+_FILE_OFFSET_BITS
+_GNU_SOURCE
+_LARGEFILE64_SOURCE
+_LARGEFILE_SOURCE
+_REENTRANT

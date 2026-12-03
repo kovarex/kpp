@@ -1,0 +1,9 @@
+# What kpp-native's jc_voronoi.cpp defines before it includes jc_voronoi.h, as Factorio's Triangulation.cpp does:
+# its implementation, in double precision, with the C library's fabs and sqrt (the game's Math::fabs and
+# Math::sqrt are) and the game's deterministic Math::atan2, which Triangulation exports to C as kppMathAtan2
+# (added/: its declaration). Its distance, a function-like macro, is source-edits.txt's.
+JC_VORONOI_IMPLEMENTATION
+JCV_REAL_TYPE=double
+JCV_FABS=fabs
+JCV_SQRT=sqrt
+JCV_ATAN2=kppMathAtan2

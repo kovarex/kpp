@@ -1,0 +1,2 @@
+i32 helperLevel() { return LEVEL; }
+i32 userLevel() { return LEVEL; }

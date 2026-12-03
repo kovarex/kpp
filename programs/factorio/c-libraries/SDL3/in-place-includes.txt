@@ -1,0 +1,30 @@
+# The headers a file includes as its own code, at each of its includes of it (kpp --convert,
+# compiler\src\Converter\SourceEdits.inl): `FILE: HEADER`, each as Factorio's repository names it.
+# yuv2rgb's template headers: yuv_rgb_std.c and yuv_rgb_sse.c define STD_FUNCTION_NAME / SSE_FUNCTION_NAME,
+# YUV_FORMAT and RGB_FORMAT and include them, once for each converter function.
+libraries/SDL3/src/video/yuv2rgb/yuv_rgb_std.c: libraries/SDL3/src/video/yuv2rgb/yuv_rgb_std_func.h
+libraries/SDL3/src/video/yuv2rgb/yuv_rgb_sse.c: libraries/SDL3/src/video/yuv2rgb/yuv_rgb_sse_func.h
+# SDL_rect.c defines RECTTYPE, POINTTYPE, SCALARTYPE and the functions' names and includes SDL_rect_impl.h twice, for
+# SDL_Rect's functions and then SDL_FRect's.
+libraries/SDL3/src/video/SDL_rect.c: libraries/SDL3/src/video/SDL_rect_impl.h
+# The X macros of the libraries SDL loads: each includer defines SDL_X11_SYM and SDL_X11_MODULE (SDL_KMSDRM_SYM,
+# SDL_KMSDRM_MODULE; VULKAN_*_FUNCTION) and includes the list, to declare, define, load or clear its pointers.
+libraries/SDL3/src/video/x11/SDL_x11dyn.h: libraries/SDL3/src/video/x11/SDL_x11sym.h
+libraries/SDL3/src/video/x11/SDL_x11dyn.c: libraries/SDL3/src/video/x11/SDL_x11sym.h
+libraries/SDL3/src/video/kmsdrm/SDL_kmsdrmdyn.h: libraries/SDL3/src/video/kmsdrm/SDL_kmsdrmsym.h
+libraries/SDL3/src/video/kmsdrm/SDL_kmsdrmdyn.c: libraries/SDL3/src/video/kmsdrm/SDL_kmsdrmsym.h
+libraries/SDL3/src/gpu/vulkan/SDL_gpu_vulkan.c: libraries/SDL3/src/gpu/vulkan/SDL_gpu_vulkan_vkfuncs.h
+# The implementations one file includes with its own macros: SDL_stb.c's stb_image.h (STB_IMAGE_IMPLEMENTATION, PNG
+# and JPEG only, through SDL's allocator) and miniz.h (MINIZ_LITTLE_ENDIAN by SDL_BYTEORDER, no unaligned loads), and
+# SDL_hidapi.c's SDL_hidapi_linux.h, hidapi's Linux backend (its functions renamed PLATFORM_*, udev through SDL's), with
+# its linux/hid.c, the backend's code, which the build compiles only there (its entry first: it is the header's text).
+libraries/SDL3/src/video/SDL_stb.c: libraries/SDL3/src/video/stb_image.h
+libraries/SDL3/src/video/SDL_stb.c: libraries/SDL3/src/video/miniz.h
+libraries/SDL3/src/hidapi/SDL_hidapi_linux.h: libraries/SDL3/src/hidapi/linux/hid.c
+libraries/SDL3/src/hidapi/SDL_hidapi.c: libraries/SDL3/src/hidapi/SDL_hidapi_linux.h
+# The function lists of the libraries SDL loads that one file includes in a struct, for its pointers' members, and in
+# its loader, to load each: the OpenGL renderers' (SDL_render_gl.c and SDL_render_gles2.c define SDL_PROC) and Steam's
+# remote storage's (SDL_steamstorage.c defines STEAM_PROC, and includes the list for its pointers' types too).
+libraries/SDL3/src/render/opengl/SDL_render_gl.c: libraries/SDL3/src/render/opengl/SDL_glfuncs.h
+libraries/SDL3/src/render/opengles2/SDL_render_gles2.c: libraries/SDL3/src/render/opengles2/SDL_gles2funcs.h
+libraries/SDL3/src/storage/steam/SDL_steamstorage.c: libraries/SDL3/src/storage/steam/SDL_steamstorage_proc.h

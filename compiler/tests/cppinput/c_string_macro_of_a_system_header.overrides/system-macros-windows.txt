@@ -1,0 +1,6 @@
+// c_string_macro_of_a_system_header's system headers on windows, as system-macros.py writes them with Visual Studio's
+// clang-cl (the UCRT's headers), cut to what main.c asks.
+#include <inttypes.h>
+#define PRIu32 "u"
+#include <stdio.h>
+#include <string.h>

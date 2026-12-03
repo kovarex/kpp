@@ -62,12 +62,40 @@
     return parts >= 2;
   }
 
-  // The text of a macro body made of string literals, string macros (in objects) and calls of
-  // function-like macros (in macros) that give string literals, expanded: luaconf.h's
-  // `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`. Empty when the body is
-  // anything else.
+  // Whether an object-like macro's body starts an insertion into a stream that a qualified name names (open-vcdiff's
+  // logging.h, `#define VCD_ERROR std::cerr << "ERROR: "`, used as `VCD_ERROR << "bad size " << size << VCD_ENDL;`):
+  // no value but the start of each use's expression, which the conversion writes out at its uses, as the preprocessor
+  // did (a constant of it would be the stream after one insertion, written once).
+  bool isStreamInsertionBody(const std::string& body)
+  {
+    size_t a = body.find_first_not_of(" \t");
+    size_t shift = body.find("<<");
+    if (a == std::string::npos || shift == std::string::npos || shift <= a || body.compare(shift, 3, "<<=") == 0)
+      return false;
+    size_t b = body.find_last_not_of(" \t", shift - 1);
+    return b != std::string::npos && b >= a && isQualifiedName(body.substr(a, b - a + 1));
+  }
+
+  // Whether an object-like macro's body is C++'s fallthrough attribute as a compiler spells it (re2's util.h:
+  // `#define FALLTHROUGH_INTENDED [[clang::fallthrough]]` for clang, `[[gnu::fallthrough]]` for GCC): a use of it,
+  // `FALLTHROUGH_INTENDED;`, is the statement `[[fallthrough]];`, which kpp writes `fallthrough;`.
+  bool isFallthroughAttribute(const std::string& body)
+  {
+    std::string word;
+    for (char c : body)
+      if (c != ' ' && c != '\t')
+        word += c;
+    return word == "[[fallthrough]]" || word == "[[clang::fallthrough]]" || word == "[[gnu::fallthrough]]" ||
+           word == "__attribute__((fallthrough))" || word == "__attribute__((__fallthrough__))";
+  }
+
+  // The text of a macro body made of string literals, string macros (in objects, or the library's system
+  // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
+  // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's
+  // `#define SDL_PRIu32 PRIu32` inttypes.h's `"u"`. Empty when the body is anything else.
   std::string stringMacroText(const std::string& body, const std::map<std::string, std::string>& objects,
-                              const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros, int depth = 0)
+                              const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros,
+                              const std::map<std::string, std::string>* system = nullptr, int depth = 0)
   {
     if (depth > 8)
       return "";
@@ -101,6 +129,8 @@
         std::string text;
         if (auto o = objects.find(name); o != objects.end() && isStringLiterals(o->second))
           text = o->second;
+        else if (o == objects.end() && system && system->count(name))
+          text = system->at(name);
         else if (auto m = macros.find(name); m != macros.end() && i < body.size() && body[i] == '(')
         {
           // The arguments, split at top-level commas, put in for the parameters by name.
@@ -157,7 +187,7 @@
             else
               expanded += macroBody[q++];
           }
-          text = stringMacroText(expanded, objects, macros, depth + 1);
+          text = stringMacroText(expanded, objects, macros, system, depth + 1);
         }
         if (text.empty())
           return "";
@@ -167,6 +197,37 @@
         return "";
     }
     return isStringLiterals(out) ? out : "";
+  }
+
+  // A C library's system headers' object-like macros that are string literals, through one another (glibc's
+  // PRIu64, `__PRI64_PREFIX "u"`, is `"l" "u"`): the conversion writes them at their uses as it writes the
+  // library's own string macros, and a macro of the library made of them is one too (SDL_PRIu32). A name two
+  // headers define otherwise is none of them.
+  std::map<std::string, std::string> systemStringMacros(const SystemHeaders& system)
+  {
+    std::map<std::string, std::string> objects;
+    std::set<std::string> differing;
+    for (const auto& [header, section] : system.found)
+      for (const auto& [name, body] : section.macros)
+        if (!isFunctionMacroEntry(body))
+          if (auto [at, added] = objects.emplace(name, body); !added && at->second != body)
+            differing.insert(name);
+    for (const std::string& name : differing)
+      objects.erase(name);
+    std::map<std::string, std::string> out;
+    static const std::map<std::string, std::pair<std::vector<std::string>, std::string>> noFunctions;
+    for (bool changed = true; changed;)
+    {
+      changed = false;
+      for (const auto& [name, body] : objects)
+        if (!out.count(name))
+          if (std::string text = isStringLiterals(body) ? body : stringMacroText(body, out, noFunctions); !text.empty())
+          {
+            out[name] = text;
+            changed = true;
+          }
+    }
+    return out;
   }
 
   // Whether an object-like macro's body is no value but text C++ splices in where the name stands:

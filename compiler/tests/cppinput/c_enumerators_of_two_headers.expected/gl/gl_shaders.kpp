@@ -1,0 +1,10 @@
+// macro written out at its uses: GL_SHADERS_H
+
+typedef enum
+{
+  gl_SHADER_INVALID = -1,
+  gl_SHADER_NONE,
+  gl_SHADER_SOLID,
+  gl_SHADER_RGB,
+  gl_NUM_SHADERS
+} GL_Shader;

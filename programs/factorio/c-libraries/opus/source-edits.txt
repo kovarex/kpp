@@ -1,0 +1,52 @@
+# Hand edits of opus's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). Each makes Windows' code Linux's where the two mean the same, so that the
+# platforms' merge meets them: the converter writes a macro's use out, and opus's code differed at its uses,
+# outside any #if.
+
+# opus_types.h makes opus_int8, opus_uint8, opus_int64 and opus_uint64 macros of their types (`#define opus_int8
+# signed char`), and its stdint.h branch, Linux's and FreeBSD's (C99), typedefs of stdint.h's types, where its
+# MSVC branch, Windows', leaves them macros: Windows' uses were `signed char`, `long long`... and Linux's the
+# names. Windows' are typedefs too, of the macros' types: the same types in C.
+
+@ libraries/opus/include/opus_types.h: Windows' opus_int8, opus_uint8, opus_int64 and opus_uint64 are typedefs, as Linux's
+-      /* MSVC/Borland */
+-      typedef __int32 opus_int32;
++      /* MSVC/Borland */
++ #  undef opus_int64
++ #  undef opus_int8
++ #  undef opus_uint64
++ #  undef opus_uint8
++      typedef signed char opus_int8;
++      typedef unsigned char opus_uint8;
++      typedef long long opus_int64;
++      typedef unsigned long long opus_uint64;
++      typedef __int32 opus_int32;
+
+# silk_assert is crtdbg.h's _ASSERTE on Windows, `((void)0)` without _DEBUG (UCRT's crtdbg.h), which the C
+# libraries' build never defines (NDEBUG and /MT in every configuration), and the empty macro elsewhere (without
+# ENABLE_ASSERTIONS): it checks nothing on any platform. Windows' is the empty macro too.
+
+@ libraries/opus/silk/typedef.h: silk_assert is the empty macro on Windows too, as _ASSERTE is without _DEBUG
+- #  include <crtdbg.h>      /* ASSERTE() */
+- #  define silk_assert(COND)   _ASSERTE(COND)
++ #  define silk_assert(COND)
+
+# Linux arm64's build (c-libraries\opus\arm64.txt) has no SSE, and the game's opus no config.h with HAVE_LRINTF,
+# so float_cast.h's float2int is its last fallback there, a macro, where x86-64's is a function (cvtss2si): the
+# calls differ outside any #if, which the processors' merge cannot meet. The fallback is a function of the same
+# signature, as x86-64's: each of opus's calls passes a float (FLOAT2INT16's x, silk_float2int's x,
+# silk_float2short_array's in[k], analysis.c's d2_angle and d2_angle2), which the macro's floor(.5+flt) took as
+# it is, so its value is the macro's.
+
+@ libraries/opus/celt/float_cast.h: float2int's fallback is a function, as x86-64's float2int is
+-         #define float2int(flt) ((int)(floor(.5+flt)))
++         static OPUS_INLINE opus_int32 float2int(float flt) {return (int)(floor(.5+flt));}
+
+# clang compiles the C libraries on every platform, clang-cl on Windows, which has GCC's __builtin_expect but
+# defines no __GNUC__: opus_defines.h's OPUS_GNUC_PREREQ is 0 there, so arch.h's opus_likely and opus_unlikely are
+# the bare condition on Windows and __builtin_expect's hint on Linux and FreeBSD, two texts at each use (vq.c's and
+# A2NLSF.c's), outside any #if. Windows' are the hint too: the same value, which the hint only weighs.
+
+@ libraries/opus/celt/arch.h: opus_likely and opus_unlikely are __builtin_expect's hints on Windows too, which clang-cl has
+- #if OPUS_GNUC_PREREQ(3, 0)
++ #if OPUS_GNUC_PREREQ(3, 0) || defined(__clang__)

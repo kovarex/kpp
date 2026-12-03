@@ -1,0 +1,15 @@
+// spec: a C header's names that are C++'s keywords, a struct's members (Xlib's Visual and XVisualInfo `int class;`, its XColormapEvent's `int new;`, libdrm's drm_buf_map's `void *virtual;`), are imported with a `_` after them, the conversion's spelling of a C file's names (`visual->class_`), and the struct has C's layout, which C's own code reads (`24452 4 5`)
+// factorio: none; SDL3's conversion (2026-12-01): its X11 driver's `vinfo->class_` and `visual->class_` (4 uses), "XVisualInfo has no member 'class_'": until then the import read the keyword as the end of the member's declaration and could not read the struct
+extern "C" import "c_names_that_are_cpp_keywords.h";
+
+int main()
+{
+  Visual visual;
+  visual.depth = 24;
+  visual.class_ = 4;
+  visual.new_ = 5;
+  visual.virtual_ = &visual;
+  visual.mask = 0x1ff;
+  std::println(describe(&visual), " ", visual.class_, " ", visual.new_);
+  return 0;
+}

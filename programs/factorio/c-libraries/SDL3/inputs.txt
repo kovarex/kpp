@@ -1,0 +1,2 @@
+# Linux's SDL_build_config.h: kpp-native's, which takes Wayland, PipeWire and XInput2's gestures out of Factorio's.
+kpp-native\include\sdl-linux\SDL_build_config.h

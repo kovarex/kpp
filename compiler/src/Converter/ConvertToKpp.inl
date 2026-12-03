@@ -1,7 +1,7 @@
 // ConvertToKpp.inl: convertToKpp: every file converted and written.
 // Part of convert.cpp, included where it stood (a file of its own since 2026-11-05, moved without a change).
 
-std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, const SymbolTable& symbols,
+std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& global, SymbolTable& symbols,
                          const std::vector<std::filesystem::path>& roots, const std::filesystem::path& outDir,
                          const std::filesystem::path& overridesDir, const SourceConfiguration* configuration,
                          const std::filesystem::path& libraryDir, const std::filesystem::path& baseDir)
@@ -11,8 +11,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // at it, or with --convert-base below the path of the root of that name (outputKey). Roots that the keys cannot tell
   // apart are an error, and nothing is written: with --convert-base, of two roots of one name the last one's path was
   // taken for both, so the files of the other were written below it, and two files of one key were one output, silently
-  // (Unreal's TargetPlatform/Public and DerivedDataCache/Public, 2026-12-02).
+  // (Unreal's TargetPlatform/Public and DerivedDataCache/Public, 2026-12-02). A file given alone is named by as many of
+  // its directories as tell it from the other roots (convertRoots), and a root inside a directory given before it names
+  // nothing, so neither is compared by its directory's name alone.
   convertErrors = 0;
+  const ConvertRoots rootKeys = convertRoots(roots); // (the names the roots' files are keyed below: relativeTo)
   {
     std::error_code ec;
     std::filesystem::path base = std::filesystem::absolute(baseDir, ec).lexically_normal();
@@ -22,12 +25,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return !baseDir.empty() && !rel.empty() && rel.native()[0] != '.';
     };
     std::map<std::string, std::filesystem::path> rootNamed; // a root's name -> its directory (a file's, given alone)
-    for (const auto& root : roots)
+    for (size_t i = 0; i < roots.size(); ++i)
     {
-      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
-      if (!std::filesystem::is_directory(r, ec))
-        r = r.parent_path();
-      std::string name = r.filename().generic_string();
+      const std::filesystem::path& root = roots[i];
+      const std::filesystem::path& r = rootKeys.directories[i];
+      const std::string& name = rootKeys.names[i];
+      if (!rootKeys.naming[i])
+        continue;
       if (name.empty())
       {
         // (A root written with a separator at its end, or `.`: its files' keys have no root's name, so --convert-base,
@@ -56,13 +60,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const ConvertInput& in : inputs)
       if (!convertErrors && in.parsed && !in.parsed->isImported && in.path.string().rfind("<", 0) != 0)
       {
-        auto [other, added] = keyed.emplace(relativeTo(in.path, roots), &in);
+        auto [other, added] = keyed.emplace(relativeTo(in.path, rootKeys), &in);
         if (!added && pathKeyOf(other->second->path) != pathKeyOf(in.path))
         {
           fprintf(stderr,
-                  "%s: error: this file and %s are both %s, below roots of one name: a converted file is written at its key, its "
-                  "root's name and its path below it, by which its overrides are found, so the two would be one; give a directory above "
-                  "or below one of the roots\n",
+                  "%s: error: this file and %s are both %s, below roots the keys do not tell apart: a converted file is written at its "
+                  "key, its root's name and its path below it, by which its overrides are found, so the two would be one; give a "
+                  "directory above or below one of the roots\n",
                   in.path.generic_string().c_str(), other->second->path.generic_string().c_str(), other->first.c_str());
           ++convertErrors;
         }
@@ -95,6 +99,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // A C library's interface (overrides/c-headers.txt, file names: zlib's zlib.h and zconf.h): headers
   // that stay C. They are parsed with the library, not written, and an include of one imports it.
   std::set<std::string> cInterfaceHeaders;
+  // and those a line gives by a path, the end of the header's (`include/SDL3/SDL_dialog.h`): where another file of the
+  // conversion has its name (cInterfaceInputs), `/` between the directories
+  std::set<std::string> cInterfacePaths;
   // `zstd.h kpp_zstd.h`: an include of zstd.h imports kpp_zstd.h, a header of the overrides that
   // configures it as the library's files do before their includes (`#define
   // ZSTD_STATIC_LINKING_ONLY`), written beside the converted files: kpp's import has no defines.
@@ -116,6 +123,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           std::string entry = line.substr(a, b - a + 1);
           size_t space = entry.find_first_of(" \t");
           std::string header = entry.substr(0, space);
+          if (header.find_first_of("/\\") != std::string::npos)
+          {
+            std::replace(header.begin(), header.end(), '\\', '/');
+            cInterfacePaths.insert(header);
+            header = header.substr(header.rfind('/') + 1);
+          }
           cInterfaceHeaders.insert(header);
           if (space != std::string::npos)
             cConfiguredImports[header] = entry.substr(entry.find_first_not_of(" \t", space));
@@ -132,6 +145,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::string> scopedLibraryNames;
   std::set<std::string> scopedLibraries;
   std::set<std::string> scopedHeaders; // their interface headers' names
+  std::map<std::string, std::string> scopedHeaderLibrary; // an interface header's name -> its library
   // What an include of a scoped library's header still imports, by the header's name and by the
   // library's: its library's C imports (its c-imports.kpp's). A user took C's headers through the
   // library's header (Lua's override_printf.h included trio.h, and with it limits.h's UCHAR_MAX), and
@@ -144,6 +158,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const std::string& name : scopedNamesOf(dir, headers))
       scopedLibraryNames.emplace(name, library);
     scopedHeaders.insert(headers.begin(), headers.end());
+    for (const std::string& header : headers)
+      scopedHeaderLibrary.emplace(header, library);
     std::vector<std::string> imports;
     if (std::string text; readFile(dir / "c-imports.kpp", text))
       for (size_t at = text.find("import \""); at != std::string::npos; at = text.find("import \"", at + 1))
@@ -160,12 +176,33 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // which zstd's mem.h declares too; the library's is reached qualified only)
   // (but the library's own interface headers given to parse with a C library that uses it: minizip's
   // zlib.h, whose names are zlib's)
+  // A scoped library whose interface header an input has written in place (in-place-includes.txt: imgui_draw.cpp's
+  // stb_truetype.h, which is fontstash's) is that input's own copy, static to it in C++ (STBTT_STATIC): its names
+  // there are the file's, neither the library's in it nor, declared by it, the program's elsewhere, where the game
+  // calls fontstash's (FontStashFactorio.cpp's stbtt_ScaleForPixelHeight). Converted beside fontstash, imgui's
+  // stb_truetype was written calling fontstash's: 283 of its names qualified (fontstash::stbtt_uint8).
+  auto ownCopiesOf = [&](const ConvertInput& in)
+  {
+    std::set<std::string> libraries;
+    if (auto placed = convertInPlaceHeaders.find(pathKeyOf(in.path)); placed != convertInPlaceHeaders.end())
+      for (const std::string& header : placed->second)
+        if (auto library = scopedHeaderLibrary.find(header); library != scopedHeaderLibrary.end())
+          libraries.insert(library->second);
+    return libraries;
+  };
   if (!scopedLibraryNames.empty())
     for (const ConvertInput& in : inputs)
       if (in.parsed && !scopedHeaders.count(in.path.filename().string()))
+      {
+        std::set<std::string> own = ownCopiesOf(in);
+        auto erase = [&](const std::string& name)
+        {
+          if (auto found = scopedLibraryNames.find(name); found != scopedLibraryNames.end() && !own.count(found->second))
+            scopedLibraryNames.erase(found);
+        };
         for (Decl* d : in.parsed->decls)
         {
-          if (redeclaresScoped(d, symbols, scopedLibraryNames))
+          if (redeclaresScoped(d, symbols, scopedLibraryNames, in.c))
             continue; // (the library's, removed where the file is converted)
           const QualifiedName* name = d->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(d)->name
                                       : d->kind == NodeKind::ClassDecl  ? &static_cast<ClassDecl*>(d)->name
@@ -173,13 +210,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                       : d->kind == NodeKind::EnumDecl     ? &static_cast<EnumDecl*>(d)->name
                                                                           : nullptr;
           if (name && name->parts.size() == 1 && name->last().symbol != UINT32_MAX)
-            scopedLibraryNames.erase(std::string(symbols.name(name->last().symbol)));
+            erase(std::string(symbols.name(name->last().symbol)));
           else if (d->kind == NodeKind::UsingAliasDecl)
-            scopedLibraryNames.erase(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
+            erase(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
           if (d->kind == NodeKind::EnumDecl)
             for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
-              scopedLibraryNames.erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
+              erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
         }
+      }
   if (!overridesDir.empty())
   {
     std::string list;
@@ -298,12 +336,61 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (size_t k = 0; k < inputs.size(); ++k)
     if (inputs[k].parsed && !inputs[k].parsed->isImported && inputs[k].path.string().rfind("<", 0) != 0)
       inputByPath[pathKey(inputs[k].path)] = k;
+  // C: the files that are the library's interface headers (c-headers.txt): those of a line's name, or the one of a line's
+  // path. A name that two files of the conversion have takes a path: SDL3's src/dialog/SDL_dialog.h, which its dialog
+  // drivers include, declares their function, beside its interface's include/SDL3/SDL_dialog.h, and was imported.
+  std::set<size_t> cInterfaceInputs;
+  std::vector<std::string> cInterfaceErrors;
+  {
+    auto endsWith = [](const std::string& path, const std::string& end)
+    {
+      return path.size() >= end.size() && path.compare(path.size() - end.size(), end.size(), end) == 0 &&
+             (path.size() == end.size() || path[path.size() - end.size() - 1] == '/');
+    };
+    std::map<std::string, std::vector<size_t>> byName;
+    for (const auto& [key, k] : inputByPath)
+      if (std::string name = inputs[k].path.filename().string(); cInterfaceHeaders.count(name))
+        byName[name].push_back(k);
+    for (const auto& [name, files] : byName)
+    {
+      std::vector<std::string> paths;
+      for (const std::string& path : cInterfacePaths)
+        if (endsWith(path, name))
+          paths.push_back(path);
+      if (paths.empty() && files.size() > 1)
+      {
+        std::string error = "c-headers.txt's " + name + " is the name of " + std::to_string(files.size()) +
+                            " files of the conversion (";
+        for (size_t f = 0; f < files.size(); ++f)
+          error += (f ? ", " : "") + relativeTo(inputs[files[f]].path, rootKeys);
+        cInterfaceErrors.push_back(error + "): name the interface header by its path, or its path's end");
+        continue;
+      }
+      for (size_t k : files)
+      {
+        std::string path = inputs[k].path.generic_string();
+        if (paths.empty() || std::any_of(paths.begin(), paths.end(), [&](const std::string& p) { return endsWith(path, p); }))
+          cInterfaceInputs.insert(k);
+      }
+    }
+  }
   const std::vector<std::filesystem::path> cIncludes = cIncludeDirectories(overridesDir, roots); // (C libraries)
+  // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's), as an #include names them
+  std::set<std::string> cSystemIncludes;
+  if (configuration && configuration->impl->systemHeaders())
+    for (const auto& [header, found] : configuration->impl->cSystem->found)
+      cSystemIncludes.insert(header);
   std::vector<std::vector<size_t>> includedInputs(inputs.size());
+  // Where a file's text, as the configuration keeps it, first includes each converted file (C: objectMacrosBefore), and
+  // where each of its #include lines of it start (C: the macros its includers give a header, includerGiven)
+  std::vector<std::map<size_t, size_t>> includedAt(inputs.size());
+  std::vector<std::map<size_t, std::vector<size_t>>> includeSites(inputs.size());
   std::vector<std::set<std::string>> externalIncludes(inputs.size()); // the file names of the other includes
   // The includes written as a file of the including file's own directory that is converted too (Lua's
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
   std::vector<std::set<std::string>> siblingIncludes(inputs.size());
+  // C: the includes of an interface header that its import spells otherwise, by how they are written (cImportSpellings)
+  std::vector<std::map<std::string, std::string>> importSpellings(inputs.size());
   // Only the library's source files: its headers are included by the game's files too, which the
   // build compiles without it (StringUtil.cpp's lua_number2str and Benchmark.cpp's printf are the
   // C runtime's, not trio's).
@@ -318,11 +405,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     size_t header = SIZE_MAX;
     for (const auto& [key, k] : inputByPath)
-      if (relativeTo(inputs[k].path, roots) == forced)
+      if (relativeTo(inputs[k].path, rootKeys) == forced)
         header = k;
     if (header != SIZE_MAX)
       for (const auto& [key, k] : inputByPath)
-        if (k != header && relativeTo(inputs[k].path, roots).rfind(project, 0) == 0)
+        if (k != header && relativeTo(inputs[k].path, rootKeys).rfind(project, 0) == 0)
           includedInputs[k].insert(includedInputs[k].begin(), header);
   }
   for (const auto& [key, k] : inputByPath)
@@ -351,27 +438,59 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (close == std::string_view::npos || t.substr(open, close - open).find('\n') != std::string_view::npos)
         continue;
       std::filesystem::path name(std::string(t.substr(open + 1, close - open - 1)));
+      // (C: the library's include directories before the roots, as SourceConfiguration's resolve finds the file)
       std::vector<std::filesystem::path> candidates = {inputs[k].path.parent_path() / name};
+      if (inputs[k].c)
+        for (const auto& directory : cIncludes)
+          candidates.push_back(directory / name);
       for (const auto& root : roots)
       {
         candidates.push_back(root / name);
         candidates.push_back(root.parent_path() / name);
       }
-      if (inputs[k].c)
-        for (const auto& directory : cIncludes)
-          candidates.push_back(directory / name);
       bool converted = false;
       for (const auto& c : candidates)
-        if (auto it = inputByPath.find(pathKey(c)); it != inputByPath.end() && it->second != k)
+        if (auto it = inputByPath.find(pathKey(c)); it != inputByPath.end())
         {
+          if (it->second == k)
+          {
+            // (a header's `#include "NAME"` of itself, which C finds beside it and its guard makes nothing, SDL3's
+            // SDL_x11toolkit.h's: the converted file, as another one beside it is; `<NAME>` looks elsewhere)
+            if (&c == &candidates[0] && t[open] == '"')
+            {
+              siblingIncludes[k].insert(name.string());
+              converted = true;
+              break;
+            }
+            continue;
+          }
           includedInputs[k].push_back(it->second);
+          includedAt[k].emplace(it->second, lineStart);
+          includeSites[k][it->second].push_back(lineStart);
           converted = true;
-          if (&c == &candidates[0] && !name.has_parent_path())
+          // A converted file beside it (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h",
+          // which the game's rule would take for zstd's interface by its prefix), but an interface header of the library
+          // (c-headers.txt), which stays C and is imported, whatever file of the conversion has its name too.
+          if (!cInterfaceInputs.count(it->second) && ((&c == &candidates[0] && !name.has_parent_path()) || inputs[k].c))
             siblingIncludes[k].insert(name.string());
-          // (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h", which
-          // the game's rule would take for zstd's interface by its prefix)
-          else if (inputs[k].c && !cInterfaceHeaders.count(name.filename().string()))
-            siblingIncludes[k].insert(name.string());
+          // (C: an interface header that the file includes by a path from its own directory that no include directory of
+          // the library gives, SDL3's "./khronos/vulkan/vulkan.h" and "../../video/khronos/vulkan/vulkan.h": imported by
+          // its path from the libraries' directory, as the game's own import names it, "SDL3/src/video/khronos/vulkan/
+          // vulkan.h", which the game's cInclude("libraries") finds; the includer's directory and `..` are nothing to
+          // the program's import)
+          if (inputs[k].c && &c == &candidates[0] && cInterfaceInputs.count(it->second))
+          {
+            std::filesystem::path header = std::filesystem::absolute(inputs[it->second].path).lexically_normal();
+            bool given = std::any_of(cIncludes.begin(), cIncludes.end(), [&](const std::filesystem::path& directory)
+                                     { return (std::filesystem::absolute(directory) / name).lexically_normal() == header; });
+            for (std::filesystem::path at = header; !given && at.has_parent_path() && at.parent_path() != at;
+                 at = at.parent_path())
+              if (at.parent_path().filename() == "libraries")
+              {
+                importSpellings[k][name.string()] = header.lexically_relative(at.parent_path()).generic_string();
+                break;
+              }
+          }
           break;
         }
       if (!converted)
@@ -385,7 +504,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     size_t header = SIZE_MAX, macros = SIZE_MAX;
     for (const auto& [key, k] : inputByPath)
     {
-      std::string path = relativeTo(inputs[k].path, roots);
+      std::string path = relativeTo(inputs[k].path, rootKeys);
       if (path == user)
         header = k;
       else if (path == provider)
@@ -401,7 +520,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (at != included.end() && std::find(included.begin(), at, macros) == at)
       {
         fprintf(stderr, "convert: %s includes %s without including %s before it, whose macros that header uses (includerMacroHeaders)\n",
-                relativeTo(inputs[k].path, roots).c_str(), user.c_str(), provider.c_str());
+                relativeTo(inputs[k].path, rootKeys).c_str(), user.c_str(), provider.c_str());
         everyIncluder = false;
       }
     }
@@ -413,7 +532,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // compiles them, so they are left out. Dead code that kpp, compiling every file, would compile:
   // ShaderProgram.hpp (the OpenGL renderer's) names the namespace VertexLayout as a type,
   // ItemStackChangeWatcher.hpp assigns an ItemWithQualityID to an ItemID. The includes are read
-  // from the text, those in dropped #if branches too, so no header that may be included goes.
+  // from the text, those in dropped #if branches too, so no header that may be included goes. A header written in place
+  // that no input includes any more is not reached where given alone either (convertInPlaceOnly).
   // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
   if (configuration && configuration->impl->cBuild)
@@ -443,7 +563,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::vector<size_t> work;
     auto reach = [&](size_t k)
     {
-      if (!reached[k])
+      if (!reached[k] && !convertInPlaceOnly.count(pathKeyOf(inputs[k].path)))
       {
         reached[k] = true;
         work.push_back(k);
@@ -453,7 +573,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       const std::filesystem::path& path = inputs[k].path;
       std::string ext = path.extension().string();
-      std::string rel = relativeTo(path, roots);
+      std::string rel = relativeTo(path, rootKeys);
       bool built = !fileForOtherPlatform(rel) && !filesNotBuilt.count((path.parent_path().filename() / path.filename()).generic_string());
       if (((ext == ".cpp" || ext == ".cc" || ext == ".c") && built) || forceIncludedHeaders.count(rel))
         reach(k);
@@ -467,6 +587,221 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       work.pop_back();
       for (size_t included : includedInputs[k])
         reach(included);
+    }
+  }
+  convertErrors = 0;
+  for (const std::string& error : cInterfaceErrors)
+  {
+    fprintf(stderr, "error: %s\n", error.c_str());
+    ++convertErrors;
+  }
+  // C: a library's file that does not parse fails the conversion, its errors written already (the front end's): kpp's
+  // parse of C refuses what the conversion has no kpp for, the address of a compound literal (C's lives to the end of
+  // its block, kpp's `T{...}` to the end of its full expression), so that each is an error, not kpp of another meaning.
+  for (const ConvertInput& input : inputs)
+    if (input.c && input.parsed)
+      convertErrors += int(input.parsed->diagnostics.size());
+  // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
+  // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
+  // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows, nor in a header it does not
+  // reach, curl's config-win32.h off Windows: none of their #if lines reach the conversion.)
+  if (configuration && configuration->impl->cBuild)
+  {
+    for (const std::string& error : configuration->impl->cDefineErrors)
+    {
+      fprintf(stderr, "error: %s\n", error.c_str());
+      ++convertErrors;
+    }
+    std::map<std::string, std::string> unknown; // name -> where first
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].c && configuration->impl->results[k] && reached[k] &&
+          !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
+      {
+        const Preprocessed& p = *configuration->impl->results[k];
+        for (size_t n = 0; n < p.noteNames.size() && n < p.notes.size(); ++n)
+          for (const std::string& name : p.noteNames[n])
+            if (!configuration->impl->cKnownUndefined.count(name) && !unknown.count(name))
+            {
+              size_t at = std::min<size_t>(p.notes[n].first, inputs[k].text.size());
+              unknown[name] = inputs[k].path.string() + ":" + std::to_string(1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + at, '\n'));
+            }
+      }
+    for (const auto& [name, where] : unknown)
+    {
+      auto fallback = configuration->impl->cFallbacks.find(name);
+      if (fallback != configuration->impl->cFallbacks.end())
+        fprintf(stderr,
+                "%s: error: an #if tests %s, which only a fallback defines (%s, a #define taken only while %s is undefined), and the "
+                "library's undefined.txt does not list: the C build takes a fallback only where no header it reads, a C runtime's too, "
+                "defines the name first\n",
+                where.c_str(), name.c_str(), fallback->second.c_str(), name.c_str());
+      else if (cOptimizationMacros.count(name) || (configuration->impl->cSystem && configuration->impl->cSystem->optimization.count(name)))
+        fprintf(stderr,
+                "%s: error: an #if tests %s, %s, and the library's undefined.txt does not list: its conversion is one for every "
+                "configuration\n",
+                where.c_str(), name.c_str(),
+                name == "__OPTIMIZE__"    ? "which the C build defines in release and final (-O2) and not in debug (-O0)"
+                : name == "__NO_INLINE__" ? "which the C build defines in debug (-O0) and not in release and final (-O2)"
+                                          : ("which the library's system headers define otherwise in debug (-O0) than in release and final (-O2) (" +
+                                             configuration->impl->cSystem->file + ")")
+                                              .c_str());
+      else
+        fprintf(stderr, "%s: error: an #if tests %s, which nothing the conversion reads defines and the library's undefined.txt does not list\n",
+                where.c_str(), name.c_str());
+      ++convertErrors;
+    }
+  }
+  // An #if or #elif the evaluator did not read to its end, or whose value it would guess (IfEval::unread: an operand
+  // missing, a token it does not know, text after the expression, a macro whose body is no expression; a character
+  // constant past '\x7f', a division by 0, a shift past 63): its branch would be a guess, which C's preprocessor does
+  // not make, so it is an error, in C and C++ alike. (Not in a file this platform's build leaves out or does not
+  // reach, as above.)
+  if (configuration)
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path);
+          p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
+        for (const auto& [at, line] : p->unread)
+        {
+          size_t offset = std::min<size_t>(at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          std::string shown; // (on one line: each run of spaces and line ends one space)
+          for (char ch : line)
+            if (!isspace((unsigned char)ch))
+              shown += ch;
+            else if (!shown.empty() && shown.back() != ' ')
+              shown += ' ';
+          fprintf(stderr,
+                  "%s:%lld: error: the converter cannot evaluate `%s` as the compilers do (it reads integers, character "
+                  "constants to '\\x7f', defined, __has_include(<header>), macros and C's operators, and no division by 0 or "
+                  "shift past 63), so its branch would be a guess\n",
+                  inputs[k].path.string().c_str(), lineNumber, shown.c_str());
+          ++convertErrors;
+        }
+  // A C library's #include of a system header its C build does not find on the platform, or of one whose macros
+  // depend on a macro the library defines otherwise before it than where they were made (Preprocessed::systemErrors:
+  // its system-macros-PLATFORM.txt, SystemHeaders): the converter does not know what the build's header defines there.
+  // (Not in a header this platform's build does not reach: curl's config-win32.h includes <ws2tcpip.h>, which Linux's
+  // build does not find, and Linux's build includes no config-win32.h.)
+  if (configuration)
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path);
+          p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
+      {
+        for (const auto& [at, message] : p->systemErrors)
+        {
+          size_t offset = std::min<size_t>(at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, message.c_str());
+          ++convertErrors;
+        }
+        // (a header C preprocesses otherwise at an #include than the converter did, so that it would convert it
+        // otherwise; not a scoped library's, which its own conversion converts: imgui_draw.cpp's stb_rect_pack.h,
+        // with its implementation there)
+        for (const Preprocessed::IncluderError& error : p->includerErrors)
+        {
+          if (scopedHeaders.count(std::filesystem::path(error.header).filename().string()))
+            continue;
+          size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
+          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+          fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, error.message.c_str());
+          ++convertErrors;
+        }
+      }
+  // A library header's macros that have the names of macros the conversion writes by name for the game
+  // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
+  // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that
+  // reach it (FileConverter::ownMacro), converted as its other macros are. re2's util/logging.h, whose
+  // `LOG(severity)` streams into a LogMessage (`LOG(ERROR) << "bad " << x`, LOG_ERROR being `LogMessage(__FILE__,
+  // __LINE__)`), where the game's LOG calls Logging::log. FILE is the input whose path ends with it (an entry whose
+  // FILE is no input of this conversion is skipped, as in-place-includes.txt's are); a NAME the conversion does not
+  // write by name, or that FILE does not #define, is an error.
+  std::vector<std::set<std::string>> ownMacrosOf(inputs.size());
+  if (std::string list; !overridesDir.empty() && readFile(overridesDir / "own-macros.txt", list))
+  {
+    std::string listPath = (overridesDir / "own-macros.txt").generic_string();
+    auto lower = [](std::string s)
+    {
+      for (char& c : s)
+        c = char(std::tolower((unsigned char)c));
+      return s;
+    };
+    // (whether a line of the text is `#define NAME`, `# define NAME(`, ...)
+    auto defines = [](std::string_view text, const std::string& name)
+    {
+      for (size_t at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1))
+      {
+        size_t end = at + name.size();
+        if (end < text.size() && (isIdentChar(text[end]) || at == 0 || isIdentChar(text[at - 1])))
+          continue;
+        size_t k = at;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k < 6 || text.compare(k - 6, 6, "define") != 0)
+          continue;
+        k -= 6;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k == 0 || text[k - 1] != '#')
+          continue;
+        --k;
+        while (k > 0 && (text[k - 1] == ' ' || text[k - 1] == '\t'))
+          --k;
+        if (k == 0 || text[k - 1] == '\n')
+          return true;
+      }
+      return false;
+    };
+    int lineNumber = 0;
+    for (size_t pos = 0; pos < list.size();)
+    {
+      size_t end = list.find('\n', pos);
+      if (end == std::string::npos)
+        end = list.size();
+      std::string line = list.substr(pos, end - pos);
+      pos = end + 1;
+      ++lineNumber;
+      size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+      if (a == std::string::npos || line[a] == '#')
+        continue;
+      line = line.substr(a, b - a + 1);
+      size_t colon = line.find(": ");
+      if (colon == std::string::npos || colon == 0 || line.find_first_not_of(" \t", colon + 1) == std::string::npos)
+      {
+        fprintf(stderr, "%s:%d: error: `%s` is not `FILE: NAME NAME ...`\n", listPath.c_str(), lineNumber, line.c_str());
+        ++convertErrors;
+        continue;
+      }
+      std::string file = line.substr(0, colon), suffix = lower("/" + file);
+      size_t header = SIZE_MAX;
+      for (const auto& [key, k] : inputByPath)
+      {
+        std::error_code ec;
+        std::string path = lower("/" + std::filesystem::absolute(inputs[k].path, ec).lexically_normal().generic_string());
+        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+          header = k;
+      }
+      if (header == SIZE_MAX)
+        continue;
+      std::vector<std::string> names;
+      for (size_t at = line.find_first_not_of(" \t", colon + 1); at != std::string::npos; at = line.find_first_not_of(" \t", at))
+      {
+        size_t nameEnd = std::min(line.find_first_of(" \t", at), line.size());
+        names.push_back(line.substr(at, nameEnd - at));
+        at = nameEnd;
+      }
+      for (const std::string& name : names)
+        if (!knownMacros.count(name) && !knownFunctionMacros.count(name) && !argumentMacros.count(name))
+        {
+          fprintf(stderr, "%s:%d: error: %s is no macro the conversion writes by name\n", listPath.c_str(), lineNumber, name.c_str());
+          ++convertErrors;
+        }
+        else if (!defines(inputs[header].text, name))
+        {
+          fprintf(stderr, "%s:%d: error: %s does not #define %s\n", listPath.c_str(), lineNumber, file.c_str(), name.c_str());
+          ++convertErrors;
+        }
+        else
+          ownMacrosOf[header].insert(name);
     }
   }
   // The macros of the `included` headers, each directory's together, and which directory each
@@ -603,6 +938,205 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // C: the functions the library's code calls of its system headers, as kpp's C import declares them, which the code
+  // compiles against (system-macros-PLATFORM.txt's `declare` lines, parsed as C): by name, FileConverter's
+  // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
+  // declarations of each (FileConverter::cLibraryCallees): what a call written out from a macro's body calls (curl's
+  // `#define memrchr(x,y,z) Curl_memrchr((x),(y),(z))`, its `#define malloc(size) Curl_cmalloc(size)`), and its typedefs
+  // (FileConverter::cLibraryTypedefs): what a macro constant's expansion casts to (SDL_egl.h's `#define EGL_NO_CONTEXT
+  // EGL_CAST(EGLContext,0)`, `((EGLContext) (0))`).
+  // And the system headers' typedefs, enumerations, structs and unions that the library's code names, and those the
+  // functions' declarations and they themselves name (`declare` lines too), by name, an enumeration's by its tag, a
+  // struct's or union's by its tag as "struct TAG" (C has one namespace of their tags, apart from the typedefs'), and the
+  // enumerators, by name: FileConverter's cSystemTypes and cSystemEnumerators (glibc's `typedef enum __rlimit_resource
+  // __rlimit_resource_t`, X11's `typedef unsigned char CARD8`, PulseAudio's `struct pa_sample_spec { pa_sample_format_t
+  // format; ... }`). A name that is a typedef's and another's enumeration tag is none of them (C keeps the two apart, the
+  // lookup by name cannot), but the typedef of an enumeration of its own name, `typedef enum X X`, the tag's.
+  std::map<std::string, FunctionDecl*> cSystemDeclarations;
+  std::map<std::string, Decl*> cSystemTypes;
+  std::map<std::string, EnumDecl*> cSystemEnumerators;
+  std::map<std::string, std::vector<Decl*>> cLibraryCallees, cLibraryTypedefs;
+  std::string cSystemDeclarationText;
+  LexResult cSystemDeclarationTokens;
+  ParsedFile cSystemDeclarationFile;
+  if (configuration && configuration->impl->systemHeaders() && !configuration->impl->cSystem->declarations.empty())
+  {
+    const SystemHeaders& system = *configuration->impl->cSystem;
+    for (const std::string& declaration : system.declarations)
+      cSystemDeclarationText += declaration + "\n";
+    cSystemDeclarationTokens = lex(cSystemDeclarationText, symbols);
+    cSystemDeclarationFile.path = system.file;
+    parseFile(cSystemDeclarationTokens.tokens, cSystemDeclarationText, symbols, cSystemDeclarationFile, Dialect::C);
+    for (const Diagnostic& d : cSystemDeclarationFile.diagnostics)
+    {
+      uint32_t at = d.token < cSystemDeclarationTokens.tokens.size() ? cSystemDeclarationTokens.tokens[d.token].offset : 0;
+      size_t line = std::count(cSystemDeclarationText.begin(), cSystemDeclarationText.begin() + at, '\n');
+      fprintf(stderr, "error: %s: its declaration `%s` does not parse: %s\n", system.file.c_str(),
+              line < system.declarations.size() ? system.declarations[line].c_str() : "", d.message);
+      ++convertErrors;
+    }
+    // (each line declares a function, a typedef, an enumeration, a struct or a union of a name no other line declares)
+    std::vector<bool> declaring(system.declarations.size());
+    std::set<std::string> twice, typedefs, tags, enumeratorsTwice;
+    auto lineOf = [&](const Decl* d)
+    {
+      uint32_t at = d->token < cSystemDeclarationTokens.tokens.size() ? cSystemDeclarationTokens.tokens[d->token].offset : 0;
+      return size_t(std::count(cSystemDeclarationText.begin(), cSystemDeclarationText.begin() + at, '\n'));
+    };
+    auto declare = [&](auto& names, const std::string& name, auto* d)
+    {
+      if (!names.emplace(name, d).second)
+        twice.insert(name);
+      if (size_t line = lineOf(d); line < declaring.size())
+        declaring[line] = true;
+    };
+    for (Decl* d : cSystemDeclarationFile.decls)
+    {
+      auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+      auto* e = d->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(d) : nullptr;
+      auto* t = d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) ? static_cast<VariableDecl*>(d) : nullptr;
+      auto* c = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+      const QualifiedName* name = f ? &f->name : e ? &e->name : t ? &t->name : c ? &c->name : nullptr;
+      if (!name || name->parts.size() != 1 || name->last().symbol == UINT32_MAX || (f && !f->returnType))
+        continue;
+      std::string spelled(symbols.name(name->last().symbol));
+      if (f)
+        declare(cSystemDeclarations, spelled, f);
+      else if (e)
+      {
+        tags.insert(spelled);
+        declare(cSystemTypes, spelled, static_cast<Decl*>(e));
+        for (Decl* enumerator : e->enumerators)
+          if (enumerator->kind == NodeKind::EnumeratorDecl)
+          {
+            std::string named(symbols.name(static_cast<EnumeratorDecl*>(enumerator)->name));
+            if (!cSystemEnumerators.emplace(named, e).second)
+              enumeratorsTwice.insert(named);
+          }
+      }
+      else if (c)
+      {
+        // (`struct X { ... }` by its tag, the structs it defines among its members too, whose tags C has at file scope;
+        // `typedef struct { ... } N`, which the parse names N, by N, as a typedef)
+        size_t line = lineOf(c);
+        if (line < system.declarations.size() && system.declarations[line].rfind("typedef ", 0) == 0)
+        {
+          typedefs.insert(spelled);
+          declare(cSystemTypes, spelled, static_cast<Decl*>(c));
+          continue;
+        }
+        auto declareTags = [&](auto& self, ClassDecl* tagged) -> void
+        {
+          if (!tagged->name.empty() && tagged->name.parts.size() == 1 && tagged->name.last().symbol != UINT32_MAX)
+            declare(cSystemTypes, "struct " + std::string(symbols.name(tagged->name.last().symbol)), static_cast<Decl*>(tagged));
+          for (Decl* member : tagged->members)
+            if (member->kind == NodeKind::ClassDecl)
+              self(self, static_cast<ClassDecl*>(member));
+        };
+        declareTags(declareTags, c);
+      }
+      else
+      {
+        auto* named = t->type && t->type->kind == NodeKind::NamedType ? static_cast<NamedType*>(t->type) : nullptr;
+        bool ofItsTag =
+          named && !named->elaborated && named->name.parts.size() == 1 && named->name.last().symbol == name->last().symbol;
+        if (ofItsTag) // (`typedef enum X X`: the enumeration's)
+        {
+          if (size_t line = lineOf(t); line < declaring.size())
+            declaring[line] = true;
+          continue;
+        }
+        typedefs.insert(spelled);
+        declare(cSystemTypes, spelled, static_cast<Decl*>(t));
+      }
+    }
+    for (const std::string& name : twice)
+    {
+      if (typedefs.count(name) && tags.count(name))
+      {
+        cSystemTypes.erase(name); // (a typedef's name and another's tag)
+        continue;
+      }
+      fprintf(stderr, "error: %s: two of its declare lines declare %s\n", system.file.c_str(), name.c_str());
+      ++convertErrors;
+    }
+    for (const std::string& name : enumeratorsTwice) // (an enumerator of two enumerations: of neither)
+      cSystemEnumerators.erase(name);
+    for (size_t line = 0; line < declaring.size() && cSystemDeclarationFile.diagnostics.empty(); ++line)
+      if (!declaring[line])
+      {
+        fprintf(stderr, "error: %s: its declaration `%s` declares no function or type of a name of its own\n",
+                system.file.c_str(), system.declarations[line].c_str());
+        ++convertErrors;
+      }
+  }
+  for (const ConvertInput& in : inputs)
+    if (in.c && in.parsed)
+      for (Decl* d : in.parsed->decls)
+      {
+        const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                    : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                                                        : nullptr;
+        if (name && !name->empty() && name->last().symbol != UINT32_MAX)
+        {
+          bool typedefDecl = d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef);
+          (typedefDecl ? cLibraryTypedefs : cLibraryCallees)[std::string(symbols.name(name->last().symbol))].push_back(d);
+        }
+      }
+  // C: the typedefs, variables and functions that the library's function-like macros declare at file scope where its
+  // texts use them, which the parse reads as macros' uses (cFileScopeMacroDeclarations: SDL_x11dyn.h's SDL_X11_SYM,
+  // `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn X11_##fn;`), each expansion parsed as C on its own:
+  // by name, FileConverter's cMacroDeclarations, which a call of X11_XrmGetResource converts its arguments by. A name
+  // that two expansions declare otherwise is none of them, and an expansion that does not parse declares nothing.
+  std::map<std::string, Decl*> cMacroDeclarations;
+  std::deque<std::string> cMacroDeclarationTexts;
+  std::deque<LexResult> cMacroDeclarationTokens;
+  std::deque<ParsedFile> cMacroDeclarationFiles;
+  if (configuration)
+  {
+    std::vector<const std::string*> texts;
+    std::vector<std::map<std::string, std::string>> wordsOf;
+    for (const ConvertInput& in : inputs)
+      if (const Preprocessed* decided = in.c ? configuration->impl->find(in.path) : nullptr)
+      {
+        texts.push_back(&decided->configured);
+        wordsOf.push_back(configuration->impl->systemTypesOf(configuration->impl->indexOf(in.path)));
+      }
+    std::map<std::string, std::string> declaredBy; // (the expansion that declares each name)
+    std::set<std::string> otherwise;
+    const std::set<std::string>& emptyMacros = configuration->impl->cMacros.empty;
+    for (const std::vector<std::string>& expansions : cFileScopeMacroDeclarations(texts, wordsOf, emptyMacros))
+      for (const std::string& expansion : expansions)
+      {
+        const std::string& text = cMacroDeclarationTexts.emplace_back(expansion);
+        LexResult& tokens = cMacroDeclarationTokens.emplace_back(lex(text, symbols));
+        cKeywordsAsNames(tokens.tokens, text, symbols);
+        ParsedFile& file = cMacroDeclarationFiles.emplace_back();
+        parseFile(tokens.tokens, text, symbols, file, Dialect::C);
+        if (!file.diagnostics.empty() || tokens.errorCount)
+        {
+          total.add("C declarations of macros' expansions at file scope that do not parse (not read)");
+          continue;
+        }
+        for (Decl* d : file.decls)
+        {
+          const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                      : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                                                          : nullptr;
+          if (!name || name->parts.size() != 1 || name->last().symbol == UINT32_MAX)
+            continue;
+          std::string spelled(symbols.name(name->last().symbol));
+          if (auto [at, added] = declaredBy.emplace(spelled, expansion); added)
+            cMacroDeclarations[spelled] = d;
+          else if (at->second != expansion)
+            otherwise.insert(spelled);
+        }
+      }
+    for (const std::string& name : otherwise)
+      cMacroDeclarations.erase(name);
+    if (!cMacroDeclarations.empty())
+      total.add("C declarations of macros' expansions at file scope read", int(cMacroDeclarations.size()));
+  }
   // The functions the converted files define at a named namespace's scope with external linkage, by their qualified name
   // (FileConverter::definedFunctions): a declaration of one through its function type's alias, in any file, is its forward
   // declaration (FileConverter::functionDeclaredByType; OpenTTD's airport_cmd.h, `CommandCallback CcBuildAirport;`).
@@ -813,14 +1347,151 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               cStaticRenames[&in][name] = stem + "_" + name;
       }
   }
+  // C: the enumerators of an unnamed enumeration defined in a struct or a union with a name, at file scope or inside
+  // one there, by that class's name (a typedef's for an unnamed one, which takes it): C declares them in the scope
+  // around the outermost class, the file's, kpp in the class's, so a use outside the class is written qualified by it
+  // (cQualifyStructEnumerators). curl's urldata.h has `enum { TRNSPRT_TCP = 3, ... } transport;` in struct connectdata
+  // (`connectdata::TRNSPRT_TCP`), its ftplistparser.c `typedef struct { enum { PL_UNIX_TOTALSIZE_INIT = 0, ... }
+  // total_dirsize; ... } pl_unix_substate;`. Another enumeration in a class, one with a tag or one in an unnamed class
+  // (SDL3's evdev code has `struct { enum { EVDEV_TOUCH_SLOTDELTA_NONE = 0, ... } delta; ... } *slots;` in one), is
+  // written at file scope (FileConverter's cNestedFileScope), as a class with a tag in one, whose own are its.
+  std::map<std::string, std::string> cStructEnumerators;
+  for (const ConvertInput& in : inputs)
+  {
+    if (!in.c || !in.parsed)
+      continue;
+    auto collect = [&](auto& self, const ClassDecl* c) -> void
+    {
+      bool named = FileConverter::cHasTag(c->name, symbols);
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->isDefinition)
+          self(self, static_cast<ClassDecl*>(m));
+        else if (named && m->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(m)->isClass &&
+                 !FileConverter::cHasTag(FileConverter::cTagOf(m), symbols))
+          for (Decl* e : static_cast<EnumDecl*>(m)->enumerators)
+            cStructEnumerators.emplace(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)),
+                                       nameText(c->name, symbols));
+    };
+    for (Decl* d : in.parsed->decls)
+      if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
+        collect(collect, static_cast<ClassDecl*>(d));
+  }
+  // C: the values of the library's enumerators that its literals give, written or counted on from the one before
+  // (SDL_shaders_gpu.h's `VERT_SHADER_INVALID = -1, VERT_SHADER_LINEPOINT, ...`), by name, for an array designator's
+  // index (cArrayDesignators). One the conversion does not evaluate has none, nor have those counted on from it or from
+  // a macro's enumerators. A value may name an enumerator of its own enumeration before it (`LAST = BLUE`), which no
+  // macro can be (C would paste the macro over the enumerator's declaration too). A name has none where two enumerations
+  // give it two values, or where an enumeration in a function gives it (C scopes that one to its block).
+  std::map<std::string, int64_t> cEnumeratorValues;
+  {
+    std::set<std::string> twice;
+    std::set<const Node*> fileScope; // (the enumerations collected)
+    for (const ConvertInput& in : inputs)
+    {
+      if (!in.c || !in.parsed || !in.tokens)
+        continue;
+      std::function<void(Span<Decl*>)> collect = [&](Span<Decl*> decls)
+      {
+        for (Decl* d : decls)
+          if (d->kind == NodeKind::EnumDecl)
+          {
+            fileScope.insert(d);
+            std::map<std::string, int64_t> own;
+            std::optional<int64_t> next = 0;
+            for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+            {
+              if (e->kind != NodeKind::EnumeratorDecl) // (enumerators a macro writes, curl.h's CURLOPT(...): of no value known)
+              {
+                next.reset();
+                continue;
+              }
+              auto* enumerator = static_cast<EnumeratorDecl*>(e);
+              if (enumerator->value)
+                next = cIntegerConstant(enumerator->value, *in.tokens, in.text, own);
+              if (!next)
+                continue;
+              std::string name(symbols.name(enumerator->name));
+              own.emplace(name, *next);
+              if (!twice.count(name))
+                if (auto [at, added] = cEnumeratorValues.emplace(name, *next); !added && at->second != *next)
+                {
+                  cEnumeratorValues.erase(at);
+                  twice.insert(name);
+                }
+              ++*next;
+            }
+          }
+          else if (d->kind == NodeKind::ClassDecl)
+            collect(static_cast<ClassDecl*>(d)->members);
+      };
+      collect(in.parsed->decls);
+    }
+    for (const ConvertInput& in : inputs)
+      if (in.c && in.parsed)
+        forEachNode(in.parsed->decls, [&](Node* n)
+        {
+          if (n->kind == NodeKind::EnumDecl && !fileScope.count(n))
+            for (Decl* e : static_cast<EnumDecl*>(n)->enumerators)
+              if (e->kind == NodeKind::EnumeratorDecl)
+                cEnumeratorValues.erase(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
+        });
+  }
+  // C: the struct, union and enum tags that a variable or a function of the library also names at file scope (curl's
+  // vtls.h, `struct Curl_ssl { ... };` and `extern const struct Curl_ssl *Curl_ssl;`): C keeps tags apart from other
+  // names, kpp has one name for both, so the tag is written with its keyword after it, `struct Curl_ssl_struct`
+  // (cRenameTags). (A typedef of the name names the tag's type, as kpp's two names of one type do: no clash.) The tags
+  // defined in a struct that C declares at file scope (cNestedFileScope) are file scope ones.
+  std::set<std::string> cRenamedTags;
+  {
+    std::set<std::string> tags, others;
+    for (const ConvertInput& in : inputs)
+      if (in.c && in.parsed)
+        for (Decl* d : in.parsed->decls)
+        {
+          if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition)
+          {
+            std::vector<Decl*> nested;
+            FileConverter::cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+            for (Decl* n : nested)
+              if (FileConverter::cHasTag(FileConverter::cTagOf(n), symbols))
+                tags.insert(nameText(FileConverter::cTagOf(n), symbols));
+          }
+          if ((d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty()) ||
+              (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->name.empty()))
+            tags.insert(nameText(d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name, symbols));
+          else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+            others.insert(nameText(static_cast<VariableDecl*>(d)->name, symbols));
+          else if (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty())
+            others.insert(nameText(static_cast<FunctionDecl*>(d)->name, symbols));
+        }
+    std::set_intersection(tags.begin(), tags.end(), others.begin(), others.end(), std::inserter(cRenamedTags, cRenamedTags.end()));
+  }
   std::map<std::string, std::set<size_t>> cInterfaceNames; // the functions the C interface headers declare: their parameter counts
   // (and a header-only library's: the declarations of a C header given alone, which holds its
   // implementation, stb_image.hpp's and fontstash.h's, which the game imports as C)
+  // (A header that a .c file of the library includes, through other headers too, is part of that file's text, not a
+  // header given alone, wherever the list of the library's files names it: SDL3's names each of its files, headers too.)
   std::set<size_t> givenCHeaders;
-  for (const auto& root : roots)
-    if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end() && inputs[given->second].c &&
-                                                     inputs[given->second].path.extension() != ".c")
-      givenCHeaders.insert(given->second);
+  {
+    std::set<size_t> includedByC;
+    std::vector<size_t> work;
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].c && inputs[k].path.extension() == ".c")
+        work.push_back(k);
+    while (!work.empty())
+    {
+      size_t k = work.back();
+      work.pop_back();
+      for (size_t header : includedInputs[k])
+        if (includedByC.insert(header).second)
+          work.push_back(header);
+    }
+    for (const auto& root : roots)
+      if (auto given = inputByPath.find(pathKey(root)); given != inputByPath.end() && inputs[given->second].c &&
+                                                       inputs[given->second].path.extension() != ".c" &&
+                                                       !includedByC.count(given->second))
+        givenCHeaders.insert(given->second);
+  }
   // C: what each .c file keeps to itself, written `private` (design.md 15): its statics (C's
   // file-level static: cover.c's and fastcover.c's g_displayLevel), the types it defines that no
   // header of the library declares (trio's math.c ieee_double_shape_type, beside Lua's
@@ -828,6 +1499,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // such a type. A C header given alone (a header-only library's implementation, stb_truetype.h):
   // its statics (its fallback packer's stbrp_init_target); its types may be its C interface's.
   std::map<const ConvertInput*, std::set<std::string>> cPrivate;
+  // And the statics of a .c file that a header it includes names (vorbisenc.c's _map_nominal, which its
+  // modes/residue_44.h's tables point to): in C the header is part of the .c file's text; in kpp it is a
+  // file of its own, which a private name would not reach. They are the program's.
+  std::map<const ConvertInput*, std::set<std::string>> cSharedStatics;
   {
     auto declName = [&](Decl* d) -> std::string
     {
@@ -869,6 +1544,26 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
              static_cast<NamedType*>(t)->name.last().symbol != UINT32_MAX &&
              types.count(std::string(symbols.name(static_cast<NamedType*>(t)->name.last().symbol)));
     };
+    // the names of the data members and parameters declarations declare, in classes and functions at any depth
+    auto declaredMembers = [&](auto& self, Span<Decl*> decls, std::set<std::string>& out) -> void
+    {
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::ClassDecl)
+        {
+          for (Decl* m : static_cast<ClassDecl*>(d)->members)
+            if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+            {
+              if (std::string name = declName(m); !name.empty())
+                out.insert(name);
+            }
+            else if (m->kind == NodeKind::ClassDecl)
+              self(self, Span<Decl*>{&m, 1}, out);
+        }
+        else if (d->kind == NodeKind::FunctionDecl)
+          for (Decl* p : static_cast<FunctionDecl*>(d)->params)
+            if (p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->name != UINT32_MAX)
+              out.insert(std::string(symbols.name(static_cast<ParamDecl*>(p)->name)));
+    };
     for (size_t i = 0; i < inputs.size(); ++i)
     {
       const ConvertInput& in = inputs[i];
@@ -877,21 +1572,59 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         continue;
       std::set<std::string>& own = cPrivate[&in];
       std::set<std::string> types;
+      // (the names the headers it reaches spell, not after `.` or `->`, and of those the ones they declare as a struct's
+      // member or a parameter, which name no static: curl.h's curl_version_info_data has `const char * const
+      // *protocols;`, beside version.c's and url.c's static tables of protocols, which were the program's, one name twice)
+      std::set<std::string> namedByHeaders, declaredByHeaders;
+      if (!given)
+      {
+        std::set<size_t> seen;
+        std::function<void(size_t)> visit = [&](size_t h)
+        {
+          if (!seen.insert(h).second)
+            return;
+          if (h != i && inputs[h].c && inputs[h].tokens)
+          {
+            const std::vector<Token>& tokens = *inputs[h].tokens;
+            for (size_t t = 0; t < tokens.size(); ++t)
+              if (tokens[t].getKind() == TokenKind::Identifier && !(t > 0 && (tokens[t - 1].is(P::Dot) || tokens[t - 1].is(P::Arrow))))
+                namedByHeaders.insert(std::string(inputs[h].text.substr(tokens[t].offset, tokens[t].length)));
+            if (inputs[h].parsed)
+              declaredMembers(declaredMembers, inputs[h].parsed->decls, declaredByHeaders);
+          }
+          for (size_t inc : includedInputs[h])
+            visit(inc);
+        };
+        visit(i);
+      }
+      std::set<uint32_t> privateDefinitions; // the first tokens of the declarations of its private classes and enumerations
       for (Decl* d : in.parsed->decls)
       {
         std::string name = declName(d);
         if ((d->flags & DF_Static) && (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && !name.empty())
-          own.insert(name);
+          (namedByHeaders.count(name) && !declaredByHeaders.count(name) ? cSharedStatics[&in] : own).insert(name);
         else if (!given && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl ||
                             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
         {
           if (!name.empty() && !headerNames.count(name))
           {
-            own.insert(name);
+            own.insert(FileConverter::cWrittenTag(d, name, &cRenamedTags));
             types.insert(name);
+            if (d->kind != NodeKind::VariableDecl)
+              privateDefinitions.insert(d->token);
+            // (and the tags defined in it that C declares at file scope, which the conversion writes there, private too)
+            std::vector<Decl*> nested;
+            if (d->kind == NodeKind::ClassDecl)
+              FileConverter::cNestedFileScope(static_cast<ClassDecl*>(d), symbols, nested);
+            for (Decl* n : nested)
+              if (FileConverter::cHasTag(FileConverter::cTagOf(n), symbols))
+                types.insert(nameText(FileConverter::cTagOf(n), symbols));
           }
           else if (name.empty() && d->kind == NodeKind::EnumDecl)
+          {
             own.insert("");
+            privateDefinitions.insert(d->token);
+          }
         }
       }
       if (!types.empty())
@@ -905,28 +1638,330 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (named && !declName(d).empty())
               own.insert(declName(d));
           }
+      // And a variable the declaration of a private class or enumeration declares (its first token the class's), which
+      // no other file can declare without the type: SDL3's e_exp.c's `union { Uint64 u64; double d; } inf_union = {...};`,
+      // whose declaration the union's `private` begins, was `private extern "C"`. (A variable of such a type declared
+      // apart from it keeps C's linkage: curl's `const struct Curl_ssl *Curl_ssl`, a header's extern declaration's.)
+      for (Decl* d : in.parsed->decls)
+        if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Extern | DF_ExternC | DF_Typedef)) &&
+            privateDefinitions.count(d->token) && !declName(d).empty())
+          own.insert(declName(d));
+    }
+  }
+  // C: every file each file of the conversion reads, itself and what it includes (computed at its first use, by
+  // cDriverTags and cRenamedEnumerators below), and the translation units: the .c files and the headers given alone.
+  std::vector<std::set<size_t>> cReads;
+  auto cReadsOf = [&]() -> const std::vector<std::set<size_t>>&
+  {
+    if (!cReads.empty())
+      return cReads;
+    cReads.resize(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      std::vector<size_t> work = {k};
+      while (!work.empty())
+      {
+        size_t f = work.back();
+        work.pop_back();
+        if (cReads[k].insert(f).second)
+          for (size_t inc : includedInputs[f])
+            work.push_back(inc);
+      }
+    }
+    return cReads;
+  };
+  auto cUnit = [&](size_t k)
+  { return inputs[k].c && reached[k] && (inputs[k].path.extension() == ".c" || givenCHeaders.count(k)); };
+  // C: a struct that the library's core declares and each of its drivers defines in its own files (SDL3's SDL_WindowData:
+  // SDL_sysvideo.h's `typedef struct SDL_WindowData SDL_WindowData;` and SDL_Window's `SDL_WindowData *internal;`, the X11
+  // driver's in SDL_x11window.h, Wayland's in SDL_waylandwindow.h; joystick_hwdata, SDL_PrivateAudioData): C completes
+  // the one name differently in each driver's translation units, kpp has one scope for the program. Each driver's struct
+  // is named after its directory (x11_SDL_WindowData) in the files that see its definition, a .c file that includes it,
+  // a header that includes it or that only such .c files include, and the core's stays declared, defined nowhere; where a
+  // driver's code reads the core's pointer, the conversion casts (FileConverter's cDriverBaseCast, cDriverValueCast). A
+  // file of the conversion's that sees two of them is an error, as C's is. Only the files of the build count: a header of
+  // another platform's, which none of its files includes (curl's config-win32.h beside curl_config.h), is none of them.
+  std::vector<std::map<std::string, FileConverter::CDriverTag>> cDriverTags(inputs.size());
+  std::map<std::string, std::vector<size_t>> cDriverTagDefiners;
+  std::unordered_map<const Decl*, size_t> cDeclFiles;
+  {
+    std::map<std::string, std::map<size_t, ClassDecl*>> definitions;
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      if (!inputs[k].c || !inputs[k].parsed || cInterfaceInputs.count(k) || !reached[k])
+        continue;
+      auto own = cPrivate.find(&inputs[k]);
+      for (Decl* d : inputs[k].parsed->decls)
+      {
+        auto* c = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d) : nullptr;
+        if (!c || !c->isDefinition || c->name.empty() || c->name.last().symbol == UINT32_MAX)
+          continue;
+        std::string tag = nameText(c->name, symbols);
+        // (a .c file's own, `private`, which no other file names, and a tag another name of the library has too)
+        if ((own != cPrivate.end() && own->second.count(tag)) || cRenamedTags.count(tag))
+          continue;
+        definitions[tag].emplace(k, c);
+      }
+    }
+    for (auto it = definitions.begin(); it != definitions.end();)
+      it = it->second.size() < 2 ? definitions.erase(it) : std::next(it);
+    if (!definitions.empty())
+    {
+      const std::vector<std::set<size_t>>& reads = cReadsOf();
+      auto unit = cUnit;
+      for (const auto& [tag, definers] : definitions)
+      {
+        // the definition a file reads itself (SIZE_MAX: none; an error: several)
+        auto seen = [&](size_t k) -> size_t
+        {
+          size_t found = SIZE_MAX;
+          for (const auto& [definer, decl] : definers)
+            if (reads[k].count(definer))
+            {
+              if (found != SIZE_MAX)
+                return SIZE_MAX - 1;
+              found = definer;
+            }
+          return found;
+        };
+        std::vector<size_t>& definerOf = cDriverTagDefiners[tag];
+        definerOf.assign(inputs.size(), SIZE_MAX);
+        std::vector<size_t> units(inputs.size(), SIZE_MAX); // a translation unit's
+        for (size_t k = 0; k < inputs.size(); ++k)
+          if (unit(k))
+            units[k] = seen(k);
+        for (size_t k = 0; k < inputs.size(); ++k)
+        {
+          if (!inputs[k].c || !inputs[k].parsed)
+            continue;
+          size_t own = seen(k);
+          if (own == SIZE_MAX - 1)
+          {
+            std::string files;
+            for (const auto& [definer, decl] : definers)
+              if (reads[k].count(definer))
+                files += (files.empty() ? "" : ", ") + relativeTo(inputs[definer].path, rootKeys);
+            fprintf(stderr, "error: %s: reads the definitions of struct %s of %s, which the conversion names after each "
+                    "driver's directory: one is C's\n", relativeTo(inputs[k].path, rootKeys).c_str(), tag.c_str(), files.c_str());
+            ++convertErrors;
+            continue;
+          }
+          if (own == SIZE_MAX && !unit(k))
+          {
+            // (a header that no definition's file includes, only translation units that read one: theirs)
+            for (size_t u = 0; u < inputs.size(); ++u)
+              if (units[u] != SIZE_MAX - 1 && reads[u].count(k) && u != k)
+              {
+                if (units[u] == SIZE_MAX || (own != SIZE_MAX && own != units[u]))
+                {
+                  own = SIZE_MAX;
+                  break;
+                }
+                own = units[u];
+              }
+          }
+          definerOf[k] = own;
+        }
+        // each definition's name: its directory's (x11_SDL_WindowData), its file's where two have one directory's name
+        std::map<size_t, std::string> names;
+        std::map<std::string, int> directories;
+        for (const auto& [definer, decl] : definers)
+          ++directories[inputs[definer].path.parent_path().filename().string()];
+        for (const auto& [definer, decl] : definers)
+        {
+          std::string prefix = inputs[definer].path.parent_path().filename().string();
+          if (prefix.empty() || directories[prefix] > 1)
+            prefix = inputs[definer].path.stem().string();
+          for (char& ch : prefix)
+            if (!isIdentChar(ch))
+              ch = '_';
+          names[definer] = prefix + "_" + tag;
+        }
+        for (size_t k = 0; k < inputs.size(); ++k)
+          if (definerOf[k] != SIZE_MAX)
+          {
+            cDriverTags[k][tag] = FileConverter::CDriverTag{names[definerOf[k]], definers.at(definerOf[k]), definerOf[k]};
+            cStaticRenames[&inputs[k]][tag] = names[definerOf[k]];
+          }
+      }
+      auto declare = [&](auto& self, Span<Decl*> decls, size_t k) -> void
+      {
+        for (Decl* d : decls)
+        {
+          cDeclFiles.emplace(d, k);
+          if (d->kind == NodeKind::ClassDecl)
+            self(self, static_cast<ClassDecl*>(d)->members, k);
+        }
+      };
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].c && inputs[k].parsed)
+          declare(declare, inputs[k].parsed->decls, k);
+    }
+  }
+  // C: the enumerators that two of the library's headers' enumerations declare (SDL3's renderers: SDL_shaders_gl.h's
+  // `typedef enum { SHADER_INVALID = -1, SHADER_NONE, SHADER_SOLID, ..., NUM_SHADERS } GL_Shader;` and
+  // SDL_shaders_vulkan.h's `typedef enum { SHADER_SOLID, SHADER_RGB, ..., NUM_SHADERS } VULKAN_Shader;`, each of which
+  // only its renderer's files include): C declares them in each translation unit that includes the header, kpp once for
+  // the program. An enumeration of a header one of whose enumerators another header's enumeration declares has each of
+  // its enumerators named after its header's directory (vulkan_SHADER_SOLID; after its file where two such headers have
+  // one directory's name), as cDriverTags' structs are, in the files that read the header and in a header that only such
+  // files read, a struct's array bound too (FileConverter's cRenamedEnumerators). All of its enumerators, so that a name
+  // is written alike on each platform whose conversion has such headers: Windows' Direct3D renderers' declare
+  // SHADER_NONE as OpenGL's does, Vulkan's does not. A file of the conversion that reads one name of two is an error, as
+  // C's is.
+  std::vector<std::set<std::string>> cRenamedEnumerators(inputs.size());
+  {
+    std::map<std::string, std::set<size_t>> declarers; // each enumerator of a header's enumeration: its headers
+    std::map<size_t, std::vector<const EnumDecl*>> enumerations;
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      if (!inputs[k].c || !inputs[k].parsed || cInterfaceInputs.count(k) || !reached[k] || cUnit(k))
+        continue;
+      for (Decl* d : inputs[k].parsed->decls)
+        if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
+        {
+          enumerations[k].push_back(static_cast<EnumDecl*>(d));
+          for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+            if (e->kind == NodeKind::EnumeratorDecl)
+              declarers[std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name))].insert(k);
+        }
+    }
+    std::map<size_t, std::set<std::string>> renamed; // each header's enumerators named after it
+    for (const auto& [k, enums] : enumerations)
+      for (const EnumDecl* e : enums)
+      {
+        std::set<std::string> names;
+        bool twice = false;
+        for (Decl* d : e->enumerators)
+          if (d->kind == NodeKind::EnumeratorDecl)
+          {
+            std::string name(symbols.name(static_cast<EnumeratorDecl*>(d)->name));
+            twice = twice || declarers[name].size() > 1;
+            names.insert(name);
+          }
+        if (twice)
+          renamed[k].insert(names.begin(), names.end());
+      }
+    if (!renamed.empty())
+    {
+      const std::vector<std::set<size_t>>& reads = cReadsOf();
+      std::map<size_t, std::string> prefixes;
+      std::map<std::string, int> directories;
+      for (const auto& [k, names] : renamed)
+        ++directories[inputs[k].path.parent_path().filename().string()];
+      for (const auto& [k, names] : renamed)
+      {
+        std::string prefix = inputs[k].path.parent_path().filename().string();
+        if (prefix.empty() || directories[prefix] > 1)
+          prefix = inputs[k].path.stem().string();
+        for (char& ch : prefix)
+          if (!isIdentChar(ch))
+            ch = '_';
+        prefixes[k] = prefix;
+      }
+      auto readHeaders = [&](size_t k)
+      {
+        std::set<size_t> read;
+        for (const auto& [h, names] : renamed)
+          if (reads[k].count(h))
+            read.insert(h);
+        return read;
+      };
+      std::vector<std::set<size_t>> unitHeaders(inputs.size());
+      for (size_t u = 0; u < inputs.size(); ++u)
+        if (cUnit(u))
+          unitHeaders[u] = readHeaders(u);
+      for (size_t k = 0; k < inputs.size(); ++k)
+      {
+        if (!inputs[k].c || !inputs[k].parsed)
+          continue;
+        std::set<size_t> headers = readHeaders(k);
+        if (headers.empty() && !cUnit(k))
+        {
+          // (a header that includes none of them, which only translation units that read some read: the ones they all read)
+          bool first = true;
+          for (size_t u = 0; u < inputs.size(); ++u)
+            if (u != k && cUnit(u) && reads[u].count(k))
+            {
+              std::set<size_t> both;
+              for (size_t h : unitHeaders[u])
+                if (first || headers.count(h))
+                  both.insert(h);
+              headers.swap(both);
+              first = false;
+            }
+        }
+        std::map<std::string, size_t> names;
+        for (size_t h : headers)
+          for (const std::string& name : renamed[h])
+            if (auto [at, added] = names.emplace(name, h); !added)
+            {
+              fprintf(stderr, "error: %s: reads the enumerator %s of %s and of %s, which C declares twice there too\n",
+                      relativeTo(inputs[k].path, rootKeys).c_str(), name.c_str(),
+                      relativeTo(inputs[at->second].path, rootKeys).c_str(), relativeTo(inputs[h].path, rootKeys).c_str());
+              ++convertErrors;
+            }
+        for (const auto& [name, h] : names)
+        {
+          cStaticRenames[&inputs[k]][name] = prefixes[h] + "_" + name;
+          cRenamedEnumerators[k].insert(name);
+        }
+      }
     }
   }
   for (const ConvertInput& in : inputs)
-    if (in.parsed && (cInterfaceHeaders.count(in.path.filename().string()) || givenCHeaders.count(size_t(&in - inputs.data()))))
+    if (in.parsed && (cInterfaceInputs.count(size_t(&in - inputs.data())) || givenCHeaders.count(size_t(&in - inputs.data()))))
       for (Decl* d : in.parsed->decls)
         if (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
             !(givenCHeaders.count(size_t(&in - inputs.data())) && static_cast<FunctionDecl*>(d)->body) &&
             static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX)
           cInterfaceNames[std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol))].insert(static_cast<FunctionDecl*>(d)->params.size());
+  // The functions a scoped library's interface declares (interface.txt's headers, converted into its
+  // scope): C code that includes those headers calls them by their C names (sdl-mixer's decoder_vorbis.c
+  // calls vorbisfile.h's ov_open_callbacks), so they have C linkage where they pass a struct by value too.
+  std::set<std::string> cScopeInterfaceNames;
+  auto scopeInterfaceFunctions = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && !static_cast<FunctionDecl*>(d)->name.empty() &&
+          static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX)
+        cScopeInterfaceNames.insert(std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol)));
+      else if (d->kind == NodeKind::NamespaceDecl) // (an `extern "C" { ... }` around them)
+        self(self, static_cast<NamespaceDecl*>(d)->decls);
+  };
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && in.c && cScopeHeaders.count(in.path.filename().string()))
+      scopeInterfaceFunctions(scopeInterfaceFunctions, in.parsed->decls);
   std::map<size_t, MacroMap> ownMacros; // a header's macros it leaves defined, read once
   std::map<size_t, std::map<std::string, std::string>> ownObjects; // and its string and name macros
   std::map<size_t, std::map<std::string, std::string>> definedObjects; // every string or name macro it defines
   std::map<size_t, std::set<std::string>> ownValues, definedValues;  // and its macros that are values, left defined and all
+  std::map<size_t, std::vector<MacroDirective>> macroDirectives;     // and its #define and #undef lines, in order
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
     if (it == ownMacros.end())
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
-                                                 &varyingNames))
+                                                 &varyingNames, &macroDirectives[k]))
              .first;
     return it->second;
+  };
+  // A C header that its includers give another header's macros first (includer-headers.txt: HEADER PROVIDER):
+  // the provider's macros, and those of the headers it reaches, are the header's too, in its code as in its #if
+  // lines (opus's Inlines.h, which SigProc_FIX.h includes after its macros, calls silk_RSHIFT, silk_SMULWB, ...,
+  // and includes no header).
+  auto includerProvider = [&](size_t k) -> size_t
+  {
+    if (!configuration || !inputs[k].c)
+      return SIZE_MAX;
+    std::string name = configuration->impl->providerNameOf(inputs[k].path);
+    if (name.empty())
+      return SIZE_MAX;
+    for (size_t p = 0; p < inputs.size(); ++p)
+      if (p != k && inputs[p].path.filename().string() == name)
+        return p;
+    return SIZE_MAX;
   };
   // The string and name macros an input sees: all of its own (TestLuaTerritory.cpp #undefs its
   // NINE_CHUNKS at the end) and those the headers it reaches leave defined (the first to define a
@@ -946,7 +1981,496 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         visit(inc);
     };
     visit(k);
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX)
+      visit(provider);
     return out;
+  };
+  // C: the names a file leaves undefined, those whose last #define or #undef in it gives no value (objectMacrosAt).
+  std::map<size_t, std::vector<std::string>> undefinedBy;
+  auto leftUndefined = [&](size_t i) -> const std::vector<std::string>&
+  {
+    auto [it, added] = undefinedBy.try_emplace(i);
+    if (added)
+    {
+      std::map<std::string, bool> last; // (whether its last #define or #undef of a name gives a value)
+      for (const MacroDirective& directive : macroDirectives[i])
+        last[directive.name] = directive.object.has_value();
+      for (const auto& [name, gives] : last)
+        if (!gives && !ownObjects[i].count(name))
+          it->second.push_back(name);
+    }
+    return it->second;
+  };
+  // C: the string and name macros a file sees at an offset of its text, as C reads the file to that line: the headers
+  // it reads first (a forced one, an includer's provider), then each #include of a header that gives the macros the
+  // header leaves defined, each #define its own (the value that #define gives) and each #undef, which leaves a name
+  // undefined (nullopt; so does a #define of another kind, a function-like one's). `names`: only those, where given.
+  auto objectMacrosAt = [&](size_t k, size_t offset, const std::set<std::string>* names)
+  {
+    std::map<std::string, std::optional<std::string>> out;
+    auto wanted = [&](const std::string& name) { return !names || names->count(name); };
+    macrosOf(k);
+    std::set<size_t> seen = {k};
+    // (a header read there: what it and the headers it reaches leave defined, its own first, as visibleObjectMacros has
+    // them, over what the file had of the names, as C's redefinition)
+    auto read = [&](size_t h)
+    {
+      std::map<std::string, std::optional<std::string>> left;
+      std::function<void(size_t)> visit = [&](size_t i)
+      {
+        if (!seen.insert(i).second)
+          return;
+        macrosOf(i);
+        for (const auto& [name, body] : ownObjects[i])
+          if (wanted(name))
+            left.emplace(name, body);
+        // (and those it leaves undefined: SDL3's SDL_rect_impl.h #undefs its includer's RECTTYPE at its end)
+        for (const std::string& name : leftUndefined(i))
+          if (wanted(name))
+            left.emplace(name, std::nullopt);
+        for (size_t inc : includedInputs[i])
+          visit(inc);
+      };
+      visit(h);
+      for (auto& [name, body] : left)
+        out[name] = std::move(body);
+    };
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX)
+      read(provider);
+    std::multimap<size_t, size_t> includesAt; // (the converted files its lines include, by where each line starts)
+    for (size_t inc : includedInputs[k])
+      if (auto incAt = includedAt[k].find(inc); incAt == includedAt[k].end())
+        read(inc);
+      else if (incAt->second < offset)
+        includesAt.emplace(incAt->second, inc);
+    auto include = includesAt.begin();
+    for (const MacroDirective& directive : macroDirectives[k])
+    {
+      if (directive.at >= offset)
+        break;
+      for (; include != includesAt.end() && include->first < directive.at; ++include)
+        read(include->second);
+      if (wanted(directive.name))
+        out[directive.name] = directive.object;
+    }
+    for (; include != includesAt.end(); ++include)
+      read(include->second);
+    return out;
+  };
+  // C: the string and name macros a file sees where it first includes a header, which the header holds there
+  // (objectMacrosAt). (Until 2026-12-01 a header held all an includer sees: SDL_hidapi.c includes SDL_udev.h, then
+  // SDL_hidapi_linux.h, whose `#define udev_new udev_ctx->udev_new` C's SDL_udev.h never reads, and the converted
+  // SDL_UDEV_Symbols declared its member `(*udev_ctx->udev_new)(void)`; and a name a file defines twice had the value
+  // of its last #define there.) A header the text does not include (a forced one) holds all the file sees.
+  auto objectMacrosBefore = [&](size_t k, size_t header)
+  {
+    auto at = includedAt[k].find(header);
+    if (at == includedAt[k].end())
+      return visibleObjectMacros(k);
+    std::map<std::string, std::string> out;
+    for (auto& [name, body] : objectMacrosAt(k, at->second, nullptr))
+      if (body)
+        out.emplace(name, std::move(*body));
+    return out;
+  };
+  // C: the macros a header's code uses that its includers give it, by header: each name, and the one value every
+  // #include of the header that C reads gives it there (nullopt: undefined). Such a name is one that its code uses (its
+  // lines that are no directive, and the bodies of its own macros those use, as C expands them there), that some file
+  // #defines, that the header does not #define nor #undef before that use (SDL3's SDL_rect_impl.h #undefs its
+  // includer's RECTTYPE after its code), and that no header it reaches gives it (nor its provider,
+  // includer-headers.txt). At an #include, it has the value its includer has there (objectMacrosAt), or, where the
+  // includer, a header, neither sets it nor reads a header that does before that line, each value its own includers
+  // give it (a source file has it undefined). A header with an include guard or `#pragma once` is read at a file's
+  // first #include of it, unless an #include before that reaches it; an #include in a block comment is none. Two values
+  // are an error: the converter converts a header once, with one value of each such name (in-place-includes.txt writes
+  // the header at each #include instead, as C reads it there). (Until 2026-12-01 a header had the values that the files
+  // including it have where they first include it, the first file's where two had a name, and a file's last #define of
+  // a name was its value there: SDL3's SDL_rect.c defines RECTTYPE SDL_Rect and includes SDL_rect_impl.h, then
+  // SDL_FRect and includes it again, and the converted header had SDL_FRect's functions alone, the link missing the int
+  // ones; scale.h, which a.c includes with FACTOR 2 and b.c with 3, multiplied by 2 in b.c's code too, without an
+  // error: cppinput's c_header_given_otherwise_by_its_includers.)
+  std::map<size_t, std::map<std::string, std::optional<std::string>>> includerGiven;
+  if (configuration)
+  {
+    auto textOf = [&](size_t k) -> std::string_view
+    {
+      const Preprocessed* p = configuration->impl->find(inputs[k].path);
+      return p ? std::string_view(p->configured) : std::string_view(inputs[k].text);
+    };
+    auto isHeaderInput = [&](size_t k)
+    {
+      std::string ext = inputs[k].path.extension().string();
+      return ext != ".cpp" && ext != ".cc" && ext != ".c";
+    };
+    // (each file's #include lines of each converted file but those in a block comment, which C does not read)
+    std::map<size_t, std::map<size_t, std::vector<size_t>>> readIncludes;
+    auto sitesOf = [&](size_t k) -> const std::map<size_t, std::vector<size_t>>&
+    {
+      auto [it, added] = readIncludes.try_emplace(k);
+      if (!added || includeSites[k].empty())
+        return it->second;
+      std::string_view t = textOf(k);
+      std::set<size_t> commented; // (the lines a block comment is open at the start of)
+      bool open = false;
+      for (size_t pos = 0; pos < t.size();)
+      {
+        if (open)
+          commented.insert(pos);
+        size_t end = logicalLineEnd(t, pos, open);
+        open = blockCommentOpenAfter(t.substr(pos, end - pos), open);
+        pos = end + 1;
+      }
+      for (const auto& [header, ats] : includeSites[k])
+        for (size_t at : ats)
+          if (!commented.count(at))
+            it->second[header].push_back(at);
+      return it->second;
+    };
+    std::vector<std::vector<size_t>> includersOf(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (const auto& [header, ats] : includeSites[k])
+        if (header != k && inputs[k].c)
+          includersOf[header].push_back(k);
+    // (whether C reads a place of a file at the first #include of it only: the file has an include guard or
+    // `#pragma once`, or the place is in a group that one holds, an #ifndef G or an #if of !defined(G) alone whose next
+    // line defines G as nothing, 1 or (1), to its #elif, #else or #endif: zstd.h's ZSTD_H_235446, which holds the most
+    // of it, as its ZSTD_STATIC_LINKING_ONLY part comes after)
+    std::map<size_t, std::vector<std::pair<size_t, size_t>>> guardGroups;
+    auto guardedAt = [&](size_t k, size_t offset)
+    {
+      auto [it, added] = guardGroups.try_emplace(k);
+      const Preprocessed* p = added ? configuration->impl->find(inputs[k].path) : nullptr;
+      size_t index = added ? configuration->impl->indexOf(inputs[k].path) : SIZE_MAX;
+      if (p && (!p->guard.empty() || p->pragmaOnce))
+        it->second.push_back({0, SIZE_MAX});
+      else if (index != SIZE_MAX)
+      {
+        std::string_view t = configuration->impl->texts[index];
+        struct Group
+        {
+          size_t begin;
+          bool guard;
+        };
+        std::vector<Group> groups;
+        std::string pending; // (G of an #ifndef G on the line before)
+        bool comment = false;
+        for (size_t pos = 0; pos < t.size();)
+        {
+          size_t end = logicalLineEnd(t, pos, comment);
+          size_t first = t.find_first_not_of(" \t\r", pos);
+          bool directive = !comment && first < end && t[first] == '#';
+          comment = blockCommentOpenAfter(t.substr(pos, end - pos), comment);
+          std::string guardName;
+          if (directive)
+          {
+            std::string line = std::string(t.substr(first + 1, end - first - 1));
+            line = collapsedSpaces(directiveWithoutComments(continuationsAsSpaces(line)));
+            size_t a = line.find_first_not_of(' '), w = a;
+            while (w < line.size() && isalpha((unsigned char)line[w]))
+              ++w;
+            std::string word = a < line.size() ? line.substr(a, w - a) : std::string();
+            size_t r = w < line.size() ? line.find_first_not_of(' ', w) : std::string::npos;
+            std::string rest = r == std::string::npos ? std::string() : line.substr(r);
+            while (!rest.empty() && rest.back() == ' ')
+              rest.pop_back();
+            auto name = [](const std::string& text)
+            {
+              return !text.empty() && !isdigit((unsigned char)text[0]) &&
+                     std::all_of(text.begin(), text.end(), [](char ch) { return isIdentChar(ch); });
+            };
+            if (word == "if" || word == "ifdef" || word == "ifndef")
+            {
+              groups.push_back({end + 1, false});
+              std::string tested = rest;
+              tested.erase(std::remove(tested.begin(), tested.end(), ' '), tested.end());
+              if (word == "ifndef" && name(rest))
+                guardName = rest;
+              else if (word == "if" && tested.rfind("!defined(", 0) == 0 && tested.back() == ')' &&
+                       name(tested.substr(9, tested.size() - 10)))
+                guardName = tested.substr(9, tested.size() - 10);
+              else if (word == "if" && tested.rfind("!defined", 0) == 0 && name(tested.substr(8)))
+                guardName = tested.substr(8);
+            }
+            else if (word == "define" && !pending.empty() && !groups.empty())
+            {
+              size_t n = rest.find(' ');
+              std::string defined = rest.substr(0, n), body = n == std::string::npos ? std::string() : rest.substr(n + 1);
+              if (defined == pending && (body.empty() || body == "1" || body == "(1)"))
+                groups.back().guard = true;
+            }
+            else if ((word == "elif" || word == "else" || word == "endif") && !groups.empty())
+            {
+              if (groups.back().guard)
+                it->second.push_back({groups.back().begin, pos});
+              groups.back().guard = false;
+              if (word == "endif")
+                groups.pop_back();
+            }
+          }
+          if (directive || first < end)
+            pending = guardName;
+          pos = end + 1;
+        }
+      }
+      for (const auto& [begin, end] : it->second)
+        if (begin <= offset && offset < end)
+          return true;
+      return false;
+    };
+    std::map<size_t, std::vector<bool>> reach; // (the files a file's #include lines reach, itself too)
+    auto reaches = [&](size_t from, size_t to)
+    {
+      auto [it, added] = reach.try_emplace(from);
+      if (added)
+      {
+        it->second.assign(inputs.size(), false);
+        for (std::vector<size_t> stack = {from}; !stack.empty();)
+        {
+          size_t i = stack.back();
+          stack.pop_back();
+          if (it->second[i])
+            continue;
+          it->second[i] = true;
+          for (size_t inc : includedInputs[i])
+            stack.push_back(inc);
+        }
+      }
+      return bool(it->second[to]);
+    };
+    // (where file z's #include lines first reach a file with an include guard or `#pragma once`, which C reads there
+    // only)
+    std::map<std::pair<size_t, size_t>, size_t> firstReach;
+    auto firstReaching = [&](size_t z, size_t g)
+    {
+      auto [it, added] = firstReach.try_emplace({z, g}, SIZE_MAX);
+      if (added)
+        for (const auto& [header, ats] : sitesOf(z))
+          if (reaches(header, g))
+            for (size_t at : ats)
+              it->second = std::min(it->second, at);
+      return it->second;
+    };
+    // The names each header's code uses that its includers may give it (as above, but for what reached headers give).
+    const std::set<std::string>& defined = configuration->impl->defines;
+    std::map<size_t, std::set<std::string>> candidates;
+    std::map<size_t, std::set<std::string>> unguarded; // (those of them it uses where C reads it at every #include)
+    std::set<std::string> anyCandidate;
+    for (size_t h = 0; h < inputs.size(); ++h)
+    {
+      if (!inputs[h].c || !isHeaderInput(h) || includersOf[h].empty())
+        continue;
+      std::string_view t = textOf(h);
+      std::map<std::string, size_t> used;           // (where it first uses each name)
+      std::set<std::string> everywhere;             // (the names it uses where no guard holds, guardedAt)
+      std::map<std::string, size_t> firstDirective; // (where its first #define or #undef of each name is)
+      std::map<std::string, std::set<std::string>> bodies; // (the names each of its macros' bodies names)
+      bool open = false;
+      for (size_t pos = 0; pos < t.size();)
+      {
+        size_t end = logicalLineEnd(t, pos, open);
+        size_t first = t.find_first_not_of(" \t\r", pos);
+        if (!open && first < end && t[first] == '#')
+        {
+          size_t w = t.find_first_not_of(" \t", first + 1), we = w;
+          while (we < end && isalpha((unsigned char)t[we]))
+            ++we;
+          std::string_view word = w < end ? t.substr(w, we - w) : std::string_view();
+          size_t n = word == "define" || word == "undef" ? t.find_first_not_of(" \t", we) : end, ne = n;
+          while (ne < end && isIdentChar(t[ne]))
+            ++ne;
+          if (n < ne)
+          {
+            std::string name(t.substr(n, ne - n));
+            firstDirective.emplace(name, pos);
+            if (word == "define")
+            {
+              std::set<std::string> parameters, &body = bodies[name];
+              size_t from = ne;
+              if (ne < end && t[ne] == '(')
+                if (size_t close = t.find(')', ne); close < end)
+                {
+                  identifiersIn(t, ne + 1, close, false,
+                                [&](const std::string& parameter, size_t) { parameters.insert(parameter); });
+                  from = close + 1;
+                }
+              identifiersIn(t, from, end, false, [&](const std::string& use, size_t)
+                            {
+                              if (!parameters.count(use))
+                                body.insert(use);
+                            });
+            }
+          }
+        }
+        else
+          identifiersIn(t, pos, end, open, [&](const std::string& use, size_t at)
+                        {
+                          used.emplace(use, at);
+                          if (!everywhere.count(use) && !guardedAt(h, at))
+                            everywhere.insert(use);
+                        });
+        open = blockCommentOpenAfter(t.substr(pos, end - pos), open);
+        pos = end + 1;
+      }
+      for (bool grew = true; grew;)
+      {
+        grew = false;
+        for (const auto& [macro, names] : bodies)
+          if (auto use = used.find(macro); use != used.end())
+            for (const std::string& name : names)
+            {
+              if (auto [at, added] = used.emplace(name, use->second); added || use->second < at->second)
+              {
+                at->second = use->second;
+                grew = true;
+              }
+              if (everywhere.count(macro) && everywhere.insert(name).second)
+                grew = true;
+            }
+      }
+      std::set<std::string>& names = candidates[h];
+      for (const auto& [name, at] : used)
+        if ((defined.count(name) || configuration->impl->cFallbacks.count(name)) && !bodies.count(name))
+          if (auto d = firstDirective.find(name); d == firstDirective.end() || d->second > at)
+            names.insert(name);
+      // (not what the headers it reaches give it, nor its provider and those that one reaches)
+      std::set<size_t> reached;
+      std::function<void(size_t)> visit = [&](size_t i)
+      {
+        if (!reached.insert(i).second)
+          return;
+        for (size_t inc : includedInputs[i])
+          visit(inc);
+      };
+      visit(h);
+      if (size_t provider = includerProvider(h); provider != SIZE_MAX)
+        visit(provider);
+      reached.erase(h);
+      for (size_t i : reached)
+      {
+        if (names.empty())
+          break;
+        const MacroMap& functions = macrosOf(i);
+        for (auto name = names.begin(); name != names.end();)
+          if (ownObjects[i].count(*name) || functions.count(*name))
+            name = names.erase(name);
+          else
+            ++name;
+      }
+      if (names.empty())
+        candidates.erase(h);
+      else
+      {
+        anyCandidate.insert(names.begin(), names.end());
+        for (const std::string& name : names)
+          if (everywhere.count(name))
+            unguarded[h].insert(name);
+      }
+    }
+    // (the values at an #include line of a file, of the names any header's code may be given, once)
+    std::map<std::pair<size_t, size_t>, std::map<std::string, std::optional<std::string>>> atLines;
+    auto valuesAtLine = [&](size_t k, size_t at) -> const std::map<std::string, std::optional<std::string>>&
+    {
+      auto [it, added] = atLines.try_emplace({k, at});
+      if (added)
+        it->second = objectMacrosAt(k, at, &anyCandidate);
+      return it->second;
+    };
+    // (the values a name has where C reads file y, each with where: the #include lines from a source file's to y's.
+    // `guard`: of the files from y to the header whose code uses the name, the one nearest that header that C reads at
+    // the first #include of it only, there (guardedAt: at the #include of the next one, the header where it uses the
+    // name), or none; an #include of y is a place that C reads them where it is the first #include of its file that
+    // reaches that one: an #include before it reached it already, the guard then skipping it. A file that sets the name
+    // before its #include of y is as far as they are followed.)
+    using Hops = std::vector<std::pair<size_t, size_t>>; // (each file and its #include line's offset)
+    using Values = std::map<std::optional<std::string>, Hops>;
+    std::map<std::tuple<size_t, std::string, size_t>, Values> valuesMemo;
+    std::set<std::tuple<size_t, std::string, size_t>> valuing;
+    const Values none;
+    std::function<const Values&(size_t, const std::string&, size_t)> valuesOf;
+    valuesOf = [&](size_t y, const std::string& name, size_t guard) -> const Values&
+    {
+      std::tuple<size_t, std::string, size_t> key(y, name, guard);
+      if (auto memo = valuesMemo.find(key); memo != valuesMemo.end())
+        return memo->second;
+      if (!valuing.insert(key).second)
+        return none; // (an include cycle, which C's guard ends)
+      Values out;
+      if (!isHeaderInput(y))
+        out.emplace(std::nullopt, Hops());
+      for (size_t z : includersOf[y])
+      {
+        auto sites = sitesOf(z).find(y);
+        if (sites == sitesOf(z).end())
+          continue;
+        for (size_t at : sites->second)
+        {
+          if (guard != SIZE_MAX && firstReaching(z, guard) != at)
+            continue;
+          const auto& here = valuesAtLine(z, at);
+          if (auto value = here.find(name); value != here.end())
+          {
+            if (!out.count(value->second))
+              out.emplace(value->second, Hops{{z, at}});
+            continue;
+          }
+          for (const auto& [value, hops] : valuesOf(z, name, guard != SIZE_MAX ? guard : guardedAt(z, at) ? z : SIZE_MAX))
+            if (!out.count(value))
+            {
+              Hops longer = hops;
+              longer.push_back({z, at});
+              out.emplace(value, std::move(longer));
+            }
+        }
+      }
+      valuing.erase(key);
+      return valuesMemo.emplace(key, std::move(out)).first->second;
+    };
+    auto where = [&](const Hops& hops, size_t h)
+    {
+      std::string out;
+      for (size_t n = 0; n < hops.size(); ++n)
+      {
+        auto [k, at] = hops[n];
+        std::string_view t = textOf(k);
+        std::string line = std::to_string(1 + std::count(t.begin(), t.begin() + std::min(at, t.size()), '\n'));
+        std::string next = inputs[n + 1 < hops.size() ? hops[n + 1].first : h].path.filename().string();
+        out += n == 0 ? relativeTo(inputs[k].path, rootKeys) + " includes " : std::string(", which includes ");
+        out += next + " at line " + line;
+      }
+      return out;
+    };
+    for (const auto& [h, names] : candidates)
+      for (const std::string& name : names)
+      {
+        const Values& values = valuesOf(h, name, unguarded[h].count(name) ? SIZE_MAX : h);
+        if (values.size() == 1)
+          includerGiven[h][name] = values.begin()->first;
+        else if (values.size() > 1)
+        {
+          // (the two whose #include lines come first, by the files' order and the lines')
+          std::vector<Values::const_iterator> byPlace;
+          for (auto value = values.begin(); value != values.end(); ++value)
+            byPlace.push_back(value);
+          std::sort(byPlace.begin(), byPlace.end(), [](auto a, auto b) { return a->second < b->second; });
+          fprintf(stderr,
+                  "error: %s: its code uses %s, which is %s where %s and %s where %s: the converter converts a header "
+                  "once, with one value of it (in-place-includes.txt writes the header at each #include, as C reads it there)\n",
+                  relativeTo(inputs[h].path, rootKeys).c_str(), name.c_str(), shownMacro(byPlace[0]->first).c_str(),
+                  where(byPlace[0]->second, h).c_str(), shownMacro(byPlace[1]->first).c_str(),
+                  where(byPlace[1]->second, h).c_str());
+          ++convertErrors;
+        }
+      }
+  }
+  // C: the system headers' function-like macros an input reaches (systemFunctionMacros), each input's once.
+  std::map<size_t, SystemMacros> systemMacrosOfInput;
+  auto systemMacrosOf = [&](size_t k) -> const SystemMacros&
+  {
+    auto [at, added] = systemMacrosOfInput.try_emplace(k);
+    if (added && configuration)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path))
+        at->second = configuration->impl->systemMacros(*p);
+    return at->second;
   };
   // The value macros an input sees, as visibleObjectMacros gives the string and name ones.
   auto visibleValueMacros = [&](size_t k)
@@ -983,6 +2507,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
     };
     visit(k);
+    if (size_t provider = includerProvider(k); provider != SIZE_MAX && seen.insert(provider).second)
+    {
+      visit(provider);
+      if (const MacroMap& m = macrosOf(provider); !m.empty())
+        out.push_back(&m);
+    }
     std::set<std::string> directories;
     for (size_t h : seen)
       for (const std::string& name : externalIncludes[h])
@@ -1367,7 +2897,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       GivenDefault given;
       given.in = &in;
       given.offset = tk[fromTok].offset;
-      given.text = std::string(in.text.substr(given.offset, tk[end - 1].offset + tk[end - 1].length - given.offset));
+      // (the converter's known macros in it written as the token pass writes them in code: imgui.h's `const char*
+      // text_end = NULL`, carried to imgui.cpp's definitions, stayed NULL, C's `((void*)0)`, which kpp converts to no other
+      // pointer, where the declaration's own text became `nullptr`)
+      for (uint32_t k = fromTok; k < end; ++k)
+      {
+        if (k > fromTok)
+          given.text += in.text.substr(tk[k - 1].offset + tk[k - 1].length, tk[k].offset - tk[k - 1].offset - tk[k - 1].length);
+        std::string spelled(in.text.substr(tk[k].offset, tk[k].length));
+        auto known = tk[k].getKind() == TokenKind::Identifier ? knownMacros.find(spelled) : knownMacros.end();
+        given.text += known != knownMacros.end() ? known->second : spelled;
+      }
       for (uint32_t k = fromTok; k < end; ++k)
         given.tokens.append(k == fromTok ? "" : " ").append(in.text.substr(tk[k].offset, tk[k].length));
       return given;
@@ -1469,7 +3009,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           std::string parameter = named != UINT32_MAX ? std::string(symbols.name(named)) : std::to_string(i + 1);
           fprintf(stderr, "%s:%u: error: %s's parameter %s defaults to `%s` here and to `%s` at %s:%u: a C++ call takes the default its own file declares, and kpp's one function has one\n",
                   in.path.string().c_str(), lineAt(in, given->offset), std::string(symbols.name(def->name.last().symbol)).c_str(), parameter.c_str(),
-                  oneLine(given->text).c_str(), oneLine(first->second.text).c_str(), relativeTo(first->second.in->path, roots).c_str(),
+                  oneLine(given->text).c_str(), oneLine(first->second.text).c_str(), relativeTo(first->second.in->path, rootKeys).c_str(),
                   lineAt(*first->second.in, first->second.offset));
           ++convertErrors;
         }
@@ -1924,7 +3464,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::set<const ParsedFile*> leftOutFiles;
   for (const ConvertInput& in : inputs)
   {
-    std::string rel = relativeTo(in.path, roots);
+    std::string rel = relativeTo(in.path, rootKeys);
     if (in.parsed && (fileForOtherPlatform(rel) || (inputByPath.count(pathKey(in.path)) && !reached[&in - inputs.data()]) ||
                       filesNotBuilt.count((in.path.parent_path().filename() / in.path.filename()).generic_string())))
       leftOutFiles.insert(in.parsed);
@@ -1946,7 +3486,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // A .c file is converted as the C++ the game compiles it as (Lua's, fbuild.bff's `/TP`).
     if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".cc" && ext != ".inl" && ext != ".c")
       continue;
-    std::string rel = relativeTo(in.path, roots);
+    std::string rel = relativeTo(in.path, rootKeys);
     if (fileForOtherPlatform(rel))
     {
       total.add("files of other platforms left out");
@@ -1962,11 +3502,21 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       total.add("headers no file includes left out");
       continue;
     }
+    // A scoped library's interface header among the C++ inputs (--convert-library): the library's conversion is
+    // its code, and its names are the library's, which this conversion writes qualified. It is parsed for its
+    // macros, which its includers see as they do in C++: imgui_draw.cpp's `#include "stb_rect_pack.h"` defines
+    // STB_RECT_PACK_VERSION, so that the stb_truetype.h after it (in-place-includes.txt) packs with
+    // stb_rect_pack (stb_rect_pack::stbrp_pack_rects), not its own fallback packer.
+    if (!in.c && scopedHeaders.count(in.path.filename().string()))
+    {
+      total.add("a scoped library's interface headers left to the library");
+      continue;
+    }
     // (A header given alone that the library's defines configure otherwise than its import holds a
     // header-only library's implementation, fontstash.h's under FONTSTASH_IMPLEMENTATION: converted,
     // without what its import declares. zlib.h, given to minizip's conversion, stays C.)
     std::string interfaceText;
-    if (cInterfaceHeaders.count(in.path.filename().string()))
+    if (cInterfaceInputs.count(size_t(&in - inputs.data())))
     {
       size_t index = size_t(&in - inputs.data());
       const Preprocessed* full = configuration && givenCHeaders.count(index) ? configuration->impl->of(index) : nullptr;
@@ -1998,6 +3548,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     FileConverter fc(in, global, symbols);
     fc.cInterfaceHeaders = &cInterfaceHeaders;
     fc.cInterfaceNames = &cInterfaceNames;
+    fc.cScopeInterfaceNames = &cScopeInterfaceNames;
     fc.cGivenHeader = givenCHeaders.count(size_t(&in - inputs.data())) > 0;
     if (!interfaceText.empty())
       fc.cInterfaceText = &interfaceText;
@@ -2005,13 +3556,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cPrivateNames = &configuration->impl->cPrivateNames;
     if (auto renames = cStaticRenames.find(&in); renames != cStaticRenames.end())
       fc.cStaticRenames = &renames->second;
+    if (!cDriverTags[size_t(&in - inputs.data())].empty())
+    {
+      fc.cDriverTags = &cDriverTags[size_t(&in - inputs.data())];
+      fc.cDriverTagDefiners = &cDriverTagDefiners;
+      fc.cDeclFiles = &cDeclFiles;
+    }
+    if (!cRenamedEnumerators[size_t(&in - inputs.data())].empty())
+      fc.cRenamedEnumerators = &cRenamedEnumerators[size_t(&in - inputs.data())];
+    fc.cStructEnumerators = &cStructEnumerators;
+    fc.cEnumeratorValues = &cEnumeratorValues;
+    fc.cRenamedTags = &cRenamedTags;
     if (auto own = cPrivate.find(&in); own != cPrivate.end())
       fc.cPrivate = &own->second;
+    if (auto shared = cSharedStatics.find(&in); shared != cSharedStatics.end())
+      fc.cSharedStatics = &shared->second;
     fc.cConfiguredImports = &cConfiguredImports;
     fc.cWrittenOutMacros = &cWrittenOutMacros;
     fc.cScopeHeaders = &cScopeHeaders;
     fc.cScopeConstants = &cScopeConstants;
+    // (the names of the libraries it has its own copy of are its own: ownCopiesOf)
+    std::map<std::string, std::string> ownScopedNames;
     fc.scopedLibraryNames = &scopedLibraryNames;
+    if (std::set<std::string> own = ownCopiesOf(in); !own.empty())
+    {
+      for (const auto& [name, library] : scopedLibraryNames)
+        if (!own.count(library))
+          ownScopedNames.emplace(name, library);
+      fc.scopedLibraryNames = &ownScopedNames;
+      fc.counts.add("scoped libraries this file has its own copy of (in-place-includes.txt)", int(own.size()));
+    }
     fc.scopedLibraries = &scopedLibraries;
     fc.scopedHeaders = &scopedHeaders;
     fc.scopedHeaderImports = &scopedHeaderImports;
@@ -2019,6 +3593,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.functionMacroNames = &functionMacroNames;
     fc.varyingNames = &varyingNames;
     fc.declaredFunctionNames = &declaredFunctionNames;
+    fc.cSystemDeclarations = &cSystemDeclarations;
+    fc.cSystemTypes = &cSystemTypes;
+    fc.cSystemEnumerators = &cSystemEnumerators;
+    fc.cLibraryCallees = &cLibraryCallees;
+    fc.cLibraryTypedefs = &cLibraryTypedefs;
+    fc.cMacroDeclarations = &cMacroDeclarations;
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;
     fc.variableTemplateNames = &variableTemplateNames;
@@ -2066,6 +3646,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (const MacroMap* context = includerContext(ip->second))
         fc.includedMacros.push_back(context);
       fc.objectMacros = visibleObjectMacros(ip->second);
+      // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
+      {
+        std::set<size_t> seen;
+        std::function<void(size_t)> visit = [&](size_t h)
+        {
+          if (!seen.insert(h).second)
+            return;
+          fc.ownMacroNames.insert(ownMacrosOf[h].begin(), ownMacrosOf[h].end());
+          for (size_t inc : includedInputs[h])
+            visit(inc);
+        };
+        visit(ip->second);
+      }
       // (and the object-like ones a shared header gets: pool_type.hpp's EMPTY_BASES, readCommonMacros)
       if (!in.c && sharedHeader(ip->second))
         for (const auto& [name, file] : commonMacrosOf(ip->second))
@@ -2086,20 +3679,97 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // __forceinline in Release, [[forceinline]] in both (design.md 12).
       if (!in.c)
         for (const auto& [name, value] : knownMacros)
-          fc.objectMacros.erase(name);
+          if (!fc.ownMacro(name))
+            fc.objectMacros.erase(name);
       // C: a header holds in the files that include it, with what they define before it (trees.h's
       // tables are D_CODES long, deflate.h's macro, which trees.c includes first).
       if (in.c && fc.isHeader())
+      {
         for (size_t k = 0; k < inputs.size(); ++k)
           if (k != ip->second && std::find(includedInputs[k].begin(), includedInputs[k].end(), ip->second) != includedInputs[k].end())
-            for (const auto& [name, body] : visibleObjectMacros(k))
+            for (const auto& [name, body] : objectMacrosBefore(k, ip->second))
               fc.objectMacros.emplace(name, body);
+        // (and each name its code uses the value that every #include of it C reads gives it, includerGiven)
+        if (auto given = includerGiven.find(ip->second); given != includerGiven.end())
+          for (const auto& [name, value] : given->second)
+          {
+            if (value)
+              fc.objectMacros[name] = *value;
+            else
+              fc.objectMacros.erase(name);
+          }
+      }
       // C: a define of the library's that is a name holds in every file, written out at its uses
       // (stb_image_write's `STBIW_ZLIB_COMPRESS(data, data_len, out_len, quality)`)
       if (in.c && configuration)
         for (const auto& [name, body] : configuration->impl->cNameDefines)
           fc.objectMacros.emplace(name, body);
+      // C: the library's system headers' string macros, written out at their uses as its own are (`"%" PRIu32`)
+      if (in.c && configuration && configuration->impl->systemHeaders())
+        for (const auto& [name, body] : configuration->impl->cSystemStrings)
+          fc.objectMacros.emplace(name, body);
+      // C: the system headers' macros of type words and qualifiers the file reaches, and a header those of the files that
+      // include it (SourceConfiguration's systemTypesOf), written out where the parse read their words (blankForParse) and
+      // in the expansions of its macros (SDL3's `SDL_X11_SYM(int, XStoreName, (Display *a, Window b, _Xconst char *c),
+      // ...)`). Two includers' otherwise is an error: the header is converted once.
+      // C: and those that are calls or members' paths (SourceConfiguration's systemExpressionsOf: glibc's SIGRTMIN,
+      // linux/input.h's input_event_sec), of which kpp's C import declares nothing, written out where the code names them.
+      if (in.c && configuration && configuration->impl->systemHeaders())
+      {
+        std::set<std::string> differing, expressionsDiffering;
+        size_t index = configuration->impl->indexOf(in.path);
+        for (const auto& [name, body] : configuration->impl->systemTypesOf(index, &differing))
+          fc.objectMacros.emplace(name, body);
+        for (const auto& [name, body] : configuration->impl->systemExpressionsOf(index, &expressionsDiffering))
+          fc.objectMacros.emplace(name, body);
+        differing.insert(expressionsDiffering.begin(), expressionsDiffering.end());
+        for (const std::string& name : differing)
+        {
+          fprintf(stderr, "error: %s: the system macro %s is otherwise in the files that include it\n",
+                  relativeTo(in.path, rootKeys).c_str(), name.c_str());
+          ++convertErrors;
+        }
+        // (and all its object-like ones, and the build's, the platform's predefined and the library's defines.txt, which
+        // C expands in an argument before a macro stringizes or pastes it: the UCRT's NULL is one of the predefined, as
+        // vcruntime.h has it; not one that only `defined` reads, math.h's INFINITY on Windows, nor one the file sets)
+        fc.systemObjectMacros = configuration->impl->systemObjectsOf(index, &fc.systemObjectMacrosOtherwise);
+        for (const auto& [name, body] : configuration->impl->cDefines)
+          if (!body.empty() && !isFunctionMacroEntry(body) &&
+              !(fc.preprocessed && (fc.preprocessed->defined.count(name) || fc.preprocessed->undefined.count(name))))
+            fc.systemObjectMacros.emplace(name, body);
+      }
+      // C: the system headers' function-like macros the file reaches, written out where it calls them (systemFunctionMacros),
+      // and a header the ones of the files that include it, as it holds in their macros. Two includers' otherwise is an
+      // error: the header is converted once.
+      if (in.c && configuration && configuration->impl->systemHeaders())
+      {
+        fc.systemMacros = systemMacrosOf(ip->second);
+        if (fc.isHeader())
+        {
+          std::map<std::string, size_t> from; // (the includer that gave each)
+          for (size_t k = 0; k < inputs.size(); ++k)
+            if (k != ip->second && std::find(includedInputs[k].begin(), includedInputs[k].end(), ip->second) != includedInputs[k].end())
+              for (const auto& [name, macro] : systemMacrosOf(k))
+              {
+                auto [at, added] = fc.systemMacros.emplace(name, macro);
+                if (added)
+                  from[name] = k;
+                else if (at->second != macro && from.count(name))
+                {
+                  fprintf(stderr, "error: %s: the system macro %s is otherwise in %s and in %s, which include it\n",
+                          relativeTo(in.path, rootKeys).c_str(), name.c_str(),
+                          relativeTo(inputs[from[name]].path, rootKeys).c_str(),
+                          relativeTo(inputs[k].path, rootKeys).c_str());
+                  ++convertErrors;
+                  from.erase(name);
+                }
+              }
+        }
+      }
       fc.siblingIncludes = &siblingIncludes[ip->second];
+      fc.cImportSpellings = &importSpellings[ip->second];
+      if (in.c && configuration && configuration->impl->systemHeaders())
+        fc.cSystemIncludes = &cSystemIncludes;
       fc.includedElsewhere = includedElsewhere[ip->second];
       for (const auto& [name, body] : headerObjects)
         if (!knownMacros.count(name)) // the converter's own rewrite (SDL_PRIs64) stands
@@ -2115,6 +3785,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     Piece piece;
     piece.text = fc.run();
+    for (const std::string& error : fc.errors)
+    {
+      fprintf(stderr, "%s:%s\n", in.path.generic_string().c_str(), error.c_str());
+      ++convertErrors;
+    }
     piece.counts = fc.counts;
     piece.todos = fc.todos;
     piece.cImports = fc.cImports;
@@ -2140,28 +3815,40 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           total.add("implicit-dropped.txt entries of a converted file that found no mark");
   // Where a file is written: below its root's name (its key, by which its overrides are found), or
   // with --convert-base, at its root's path below that directory, so that the output mirrors the
-  // source tree (C:/Factorio/libraries/Lua/lapi.c as libraries/Lua/lapi.kpp).
+  // source tree (C:/Factorio/libraries/Lua/lapi.c as libraries/Lua/lapi.kpp). A root inside a
+  // directory given before it has its files keyed below that directory (relativeTo), so it names no
+  // path: re2's re2/bitstate.cc, given after libraries/re2 (harness.cmd: the directory for the
+  // headers, then the .cc files its sources.txt names), is in a directory named re2 too, and its
+  // path in place of the library's wrote util/util.h as libraries/re2/re2/util/util.kpp. A root's name
+  // is as many of its directories' names as tell it from the others' (convertRoots): `audio/dummy`.
+  std::set<std::string> rootNames;
+  for (size_t i = 0; i < rootKeys.paths.size(); ++i)
+    if (rootKeys.naming[i] && !rootKeys.names[i].empty())
+      rootNames.insert(rootKeys.names[i]);
+  // (the root name a key starts with: the longest before one of its slashes, else its first directory's name)
+  auto rootOf = [&](const std::string& key) -> std::string
+  {
+    for (size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0; slash = key.rfind('/', slash - 1))
+      if (rootNames.count(key.substr(0, slash)))
+        return key.substr(0, slash);
+    return key.find('/') == std::string::npos ? std::string() : key.substr(0, key.find('/'));
+  };
   std::map<std::string, std::string> rootPaths;
+  std::filesystem::path base;
   if (!baseDir.empty())
   {
     std::error_code ec;
-    std::filesystem::path base = std::filesystem::absolute(baseDir, ec).lexically_normal();
-    for (const auto& root : roots)
-    {
-      std::filesystem::path r = std::filesystem::absolute(root, ec).lexically_normal();
-      if (!std::filesystem::is_directory(r, ec))
-        r = r.parent_path();
-      std::filesystem::path rel = r.lexically_relative(base);
-      if (!rel.empty() && rel.native()[0] != '.')
-        rootPaths[r.filename().generic_string()] = rel.generic_string();
-    }
+    base = std::filesystem::absolute(baseDir, ec).lexically_normal();
+    for (size_t i = 0; i < rootKeys.paths.size(); ++i)
+      if (std::filesystem::path rel = rootKeys.directories[i].lexically_relative(base);
+          rootKeys.naming[i] && !rootKeys.names[i].empty() && !rel.empty() && rel.native()[0] != '.')
+        rootPaths[rootKeys.names[i]] = rel.generic_string();
   }
   auto outputKey = [&](const std::string& key) -> std::string
   {
-    size_t slash = key.find('/');
-    if (slash != std::string::npos)
-      if (auto it = rootPaths.find(key.substr(0, slash)); it != rootPaths.end())
-        return it->second + key.substr(slash);
+    std::string root = rootOf(key);
+    if (auto it = rootPaths.find(root); !root.empty() && it != rootPaths.end())
+      return it->second + key.substr(root.size());
     return key;
   };
   // The configured imports' headers (c-headers.txt), beside the library's converted files.
@@ -2185,7 +3872,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const auto& directory : beside)
       if (std::filesystem::is_directory(directory, ec))
       {
-        std::filesystem::path outPath = outDir / outputKey(relativeTo(directory / configured, roots));
+        std::filesystem::path outPath = outDir / outputKey(relativeTo(directory / configured, rootKeys));
         std::filesystem::create_directories(outPath.parent_path(), ec);
         writeConvertedFile(outPath, text);
         total.add("configured imports written (c-headers.txt)");
@@ -2220,7 +3907,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (std::string addedText; entry.is_regular_file(ec) && readFile(entry.path(), addedText))
           noteNamespacesHolding(addedText, holdingNamespaces);
   }
-  auto rootOf = [](const std::string& key) { return key.find('/') == std::string::npos ? std::string() : key.substr(0, key.find('/')); };
   auto noteLibraryText = [&](const std::string& root, const std::string& text)
   {
     LibraryImports& library = libraryImports[root];
@@ -2281,6 +3967,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     std::filesystem::path outPath = outDir / outputKey(key);
     std::error_code ec;
+    // A key is one file's, with its header's: files of two directories under one key, or a file written elsewhere
+    // than at its path below the base, are an error, not one file of both or a file in another directory.
+    for (const Piece& p : pieces)
+    {
+      std::filesystem::path source = std::filesystem::absolute(p.source, ec).lexically_normal();
+      std::filesystem::path below = source.lexically_relative(base);
+      if (std::filesystem::path first = std::filesystem::absolute(pieces[0].source, ec).lexically_normal();
+          source.parent_path() != first.parent_path())
+      {
+        fprintf(stderr, "error: %s: the conversion of %s and of %s, files of two directories that the roots name alike\n",
+                outputKey(key).c_str(), first.generic_string().c_str(), source.generic_string().c_str());
+        ++convertErrors;
+      }
+      else if (!base.empty() && !below.empty() && below.native()[0] != '.' &&
+               below.replace_extension(".kpp").generic_string() != outputKey(key))
+      {
+        fprintf(stderr, "error: %s: the conversion of %s, written elsewhere than at its path below the base (--convert-base)\n",
+                outputKey(key).c_str(), source.generic_string().c_str());
+        ++convertErrors;
+      }
+    }
     std::filesystem::create_directories(outPath.parent_path(), ec);
     OverrideFile* ov = overrideFor(key);
     std::string text = std::move(joinedTexts[key]);

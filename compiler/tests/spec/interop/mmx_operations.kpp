@@ -1,0 +1,92 @@
+// spec: MMX's __m64, a vector of two int32 lanes as kpp's __m128i has four, and its operations: the set forms, the conversions to and from an int, sums and differences wrapping and saturating, products, the bitwise ones, shifts by a count (past the width too), unpacks, packs, compares, _mm_empty, and SSE's loads and stores of half an __m128 through an __m64 pointer; each prints what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: its alpha blitters for 16-bit surfaces (SDL_blit_A.c, compiled where the compiler has MMX, as clang has on x86-64) and its audio resampler's _mm_storel_pi were "'__m64' is not declared"
+// arch: x86_64 (x86's MMX: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+extern "C" int printf(const char* format, ...);
+void show(const char* what, __m64 v)
+{
+  unsigned short w[4];
+  *(__m64*)w = v;
+  printf("%s %x %x %x %x\n", what, w[0], w[1], w[2], w[3]);
+}
+volatile int shiftCount = 17;
+
+int main()
+{
+  __m64 a = _mm_set_pi16(4, 3, 2, 1);
+  __m64 b = _mm_setr_pi16(-1, 300, 32767, -32768);
+  show("set_pi16", a);
+  show("setr_pi16", b);
+  show("set_pi32", _mm_set_pi32(7, -2));
+  show("setr_pi32", _mm_setr_pi32(7, -2));
+  show("set1_pi16", _mm_set1_pi16(9));
+  show("set1_pi32", _mm_set1_pi32(0x10002));
+  show("set1_pi8", _mm_set1_pi8(5));
+  show("set_pi8", _mm_set_pi8(8, 7, 6, 5, 4, 3, 2, 1));
+  show("setzero", _mm_setzero_si64());
+  show("cvtsi32_si64", _mm_cvtsi32_si64(-5));
+  printf("cvtsi64_si32 %d\n", _mm_cvtsi64_si32(_mm_set_pi32(3, -9)));
+  show("add_pi16", _mm_add_pi16(a, b));
+  show("sub_pi16", _mm_sub_pi16(a, b));
+  show("add_pi8", _mm_add_pi8(_mm_set1_pi8(-100), _mm_set1_pi8(-100)));
+  show("sub_pi8", _mm_sub_pi8(_mm_set1_pi8(3), _mm_set_pi8(1, 2, 3, 4, 5, 6, 7, 8)));
+  show("add_pi32", _mm_add_pi32(_mm_set_pi32(1, 0x7fffffff), _mm_set_pi32(2, 1)));
+  show("sub_pi32", _mm_sub_pi32(_mm_set_pi32(1, 0), _mm_set_pi32(2, 1)));
+  show("adds_pi16", _mm_adds_pi16(b, _mm_set1_pi16(1)));
+  show("subs_pi16", _mm_subs_pi16(b, _mm_set1_pi16(1)));
+  show("adds_pu16", _mm_adds_pu16(_mm_set1_pi16(-2), _mm_set_pi16(0, 1, 2, 3)));
+  show("subs_pu16", _mm_subs_pu16(_mm_set_pi16(0, 1, 2, 3), _mm_set1_pi16(1)));
+  show("adds_pi8", _mm_adds_pi8(_mm_set1_pi8(100), _mm_set_pi8(0, 1, 27, 28, 100, -100, -128, 127)));
+  show("subs_pi8", _mm_subs_pi8(_mm_set1_pi8(-100), _mm_set_pi8(0, 1, 28, 29, 100, -100, -128, 127)));
+  show("adds_pu8", _mm_adds_pu8(_mm_set1_pi8(-56), _mm_set_pi8(0, 1, 55, 56, 57, 100, -1, 2)));
+  show("subs_pu8", _mm_subs_pu8(_mm_set1_pi8(10), _mm_set_pi8(0, 1, 9, 10, 11, 100, -1, 2)));
+  show("mullo_pi16", _mm_mullo_pi16(b, _mm_set1_pi16(3)));
+  show("mulhi_pi16", _mm_mulhi_pi16(b, _mm_set1_pi16(1000)));
+  show("and_si64", _mm_and_si64(_mm_set1_pi16(0x0ff0), _mm_set_pi16(0x00ff, 0xff00, 0x0f0f, -1)));
+  show("andnot_si64", _mm_andnot_si64(_mm_set1_pi16(0x0ff0), _mm_set_pi16(0x00ff, 0xff00, 0x0f0f, -1)));
+  show("or_si64", _mm_or_si64(_mm_set1_pi16(0x0ff0), _mm_set_pi16(0x00ff, 0xff00, 0x0f0f, 0)));
+  show("xor_si64", _mm_xor_si64(_mm_set1_pi16(0x0ff0), _mm_set_pi16(0x00ff, 0xff00, 0x0f0f, -1)));
+  show("slli_pi16", _mm_slli_pi16(b, 3));
+  show("slli_pi16 17", _mm_slli_pi16(b, shiftCount));
+  show("srli_pi16", _mm_srli_pi16(b, 4));
+  show("srli_pi16 17", _mm_srli_pi16(b, shiftCount));
+  show("srai_pi16", _mm_srai_pi16(b, 4));
+  show("srai_pi16 17", _mm_srai_pi16(b, shiftCount));
+  show("slli_pi32", _mm_slli_pi32(_mm_set_pi32(3, -3), 4));
+  show("srli_pi32", _mm_srli_pi32(_mm_set_pi32(3, -3), 4));
+  show("srai_pi32", _mm_srai_pi32(_mm_set_pi32(3, -3), 4));
+  show("srai_pi32 40", _mm_srai_pi32(_mm_set_pi32(3, -3), shiftCount + 23));
+  show("slli_si64", _mm_slli_si64(_mm_set_pi32(0x1234, -1), 8));
+  show("srli_si64", _mm_srli_si64(_mm_set_pi32(0x1234, -1), 8));
+  show("slli_si64 64", _mm_slli_si64(_mm_set_pi32(0x1234, -1), shiftCount + 47));
+  show("unpacklo_pi8", _mm_unpacklo_pi8(_mm_set_pi8(8, 7, 6, 5, 4, 3, 2, 1), _mm_set_pi8(18, 17, 16, 15, 14, 13, 12, 11)));
+  show("unpackhi_pi8", _mm_unpackhi_pi8(_mm_set_pi8(8, 7, 6, 5, 4, 3, 2, 1), _mm_set_pi8(18, 17, 16, 15, 14, 13, 12, 11)));
+  show("unpacklo_pi16", _mm_unpacklo_pi16(a, b));
+  show("unpackhi_pi16", _mm_unpackhi_pi16(a, b));
+  show("unpacklo_pi32", _mm_unpacklo_pi32(_mm_set_pi32(2, 1), _mm_set_pi32(4, 3)));
+  show("unpackhi_pi32", _mm_unpackhi_pi32(_mm_set_pi32(2, 1), _mm_set_pi32(4, 3)));
+  show("packs_pi16", _mm_packs_pi16(b, _mm_set_pi16(-200, 200, -5, 5)));
+  show("packs_pi32", _mm_packs_pi32(_mm_set_pi32(70000, -70000), _mm_set_pi32(-3, 3)));
+  show("packs_pu16", _mm_packs_pu16(b, _mm_set_pi16(-200, 200, 255, 256)));
+  show("cmpeq_pi8", _mm_cmpeq_pi8(_mm_set_pi8(1, 2, 3, 4, 5, 6, 7, 8), _mm_set1_pi8(3)));
+  show("cmpgt_pi8", _mm_cmpgt_pi8(_mm_set_pi8(1, 2, 3, 4, 5, 6, 7, -8), _mm_set1_pi8(3)));
+  show("cmpeq_pi16", _mm_cmpeq_pi16(a, _mm_set1_pi16(2)));
+  show("cmpgt_pi16", _mm_cmpgt_pi16(b, _mm_set1_pi16(0)));
+  show("cmpeq_pi32", _mm_cmpeq_pi32(_mm_set_pi32(5, 6), _mm_set1_pi32(6)));
+  show("cmpgt_pi32", _mm_cmpgt_pi32(_mm_set_pi32(5, -6), _mm_set1_pi32(0)));
+  _mm_empty();
+  float f[4] = {1, 2, 3, 4};
+  float g[4] = {0, 0, 0, 0};
+  __m128 x = _mm_loadu_ps(f);
+  _mm_storel_pi((__m64*)g, x);
+  printf("storel_pi %g %g %g %g\n", g[0], g[1], g[2], g[3]);
+  _mm_storeh_pi((__m64*)g, x);
+  printf("storeh_pi %g %g %g %g\n", g[0], g[1], g[2], g[3]);
+  float h[2] = {7, 8};
+  _mm_storeu_ps(g, _mm_loadl_pi(x, (const __m64*)h));
+  printf("loadl_pi %g %g %g %g\n", g[0], g[1], g[2], g[3]);
+  _mm_storeu_ps(g, _mm_loadh_pi(x, (const __m64*)h));
+  printf("loadh_pi %g %g %g %g\n", g[0], g[1], g[2], g[3]);
+  printf("sizeof %d %d\n", (int)sizeof(__m64), (int)alignof(__m64));
+  return 0;
+}

@@ -1,0 +1,4 @@
+/* A guard of half the file (zstd's fse.h, FSE_H): no include guard, so C reads it again at a second #include, and
+   skips its first group as one it read before: the group defines HALF_H, which its #ifndef reads, and HALF_BASE, as
+   they are there. */
+// macro written out at its uses: HALF_H

@@ -1,0 +1,4 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1), each with its system headers
+# (c_system_expression_macros.overrides\system-macros-windows.txt and -linux.txt, cut to what main.c asks): SIGRTMIN
+# and SIGRTMAX glibc's calls on Linux, sample_sec and sample_usec members' paths on both, errno the UCRT's call and
+# glibc's, INFINITY a builtin's call on Linux.

@@ -1,0 +1,4 @@
+extern "C" int audioNull(void)
+{
+  return 1;
+}

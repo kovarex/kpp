@@ -1,0 +1,7 @@
+# build.kpp's curl.define: its static library's own build (CURL_STATICLIB, BUILDING_LIBCURL, warnless.c's
+# BUILDING_WARNLESS_C), and Linux's and FreeBSD's HAVE_CONFIG_H, which includes Linux's curl_config.h (TLS over
+# OpenSSL); Windows' curl_setup.h includes config-win32.h (TLS over Schannel).
+CURL_STATICLIB
+BUILDING_WARNLESS_C
+BUILDING_LIBCURL
+linux freebsd: HAVE_CONFIG_H

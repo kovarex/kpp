@@ -1,0 +1,64 @@
+set_pi16 1 2 3 4
+setr_pi16 ffff 12c 7fff 8000
+set_pi32 fffe ffff 7 0
+setr_pi32 7 0 fffe ffff
+set1_pi16 9 9 9 9
+set1_pi32 2 1 2 1
+set1_pi8 505 505 505 505
+set_pi8 201 403 605 807
+setzero 0 0 0 0
+cvtsi32_si64 fffb ffff 0 0
+cvtsi64_si32 -9
+add_pi16 0 12e 8002 8004
+sub_pi16 2 fed6 8004 8004
+add_pi8 3838 3838 3838 3838
+sub_pi8 fcfb fefd ff 201
+add_pi32 0 8000 3 0
+sub_pi32 ffff ffff ffff ffff
+adds_pi16 0 12d 7fff 8001
+subs_pi16 fffe 12b 7ffe 8000
+adds_pu16 ffff ffff ffff fffe
+subs_pu16 2 1 0 0
+adds_pi8 e47f 7f00 7f7f 6465
+subs_pi8 1c80 8000 8080 9c9b
+adds_pu8 ffca ffff ffff c8c9
+subs_pu8 8 0 100 a09
+mullo_pi16 fffd 384 7ffd 8000
+mulhi_pi16 ffff 4 1f3 fe0c
+and_si64 ff0 f00 f00 f0
+andnot_si64 f00f f f000 f
+or_si64 ff0 fff fff0 fff
+xor_si64 f00f ff f0f0 f0f
+slli_pi16 fff8 960 fff8 0
+slli_pi16 17 0 0 0 0
+srli_pi16 fff 12 7ff 800
+srli_pi16 17 0 0 0 0
+srai_pi16 ffff 12 7ff f800
+srai_pi16 17 ffff 0 0 ffff
+slli_pi32 ffd0 ffff 30 0
+srli_pi32 ffff fff 0 0
+srai_pi32 ffff ffff 0 0
+srai_pi32 40 ffff ffff 0 0
+slli_si64 ff00 ffff 34ff 12
+srli_si64 ffff 34ff 12 0
+slli_si64 64 0 0 0 0
+unpacklo_pi8 b01 c02 d03 e04
+unpackhi_pi8 f05 1006 1107 1208
+unpacklo_pi16 1 ffff 2 12c
+unpackhi_pi16 3 7fff 4 8000
+unpacklo_pi32 1 0 3 0
+unpackhi_pi32 2 0 4 0
+packs_pi16 7fff 807f fb05 807f
+packs_pi32 8000 7fff 3 fffd
+packs_pu16 ff00 ff ffff c8
+cmpeq_pi8 0 0 ff00 0
+cmpgt_pi8 ff00 ffff ff 0
+cmpeq_pi16 0 ffff 0 0
+cmpgt_pi16 0 ffff ffff 0
+cmpeq_pi32 ffff ffff 0 0
+cmpgt_pi32 0 0 ffff ffff
+storel_pi 1 2 0 0
+storeh_pi 3 4 0 0
+loadl_pi 7 8 3 4
+loadh_pi 1 2 7 8
+sizeof 8 8

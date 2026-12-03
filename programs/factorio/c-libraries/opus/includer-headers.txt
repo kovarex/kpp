@@ -1,0 +1,5 @@
+# Headers that use the macros of a header they do not include, which each of their includers includes before
+# them: HEADER PROVIDER, by file name. silk's Inlines.h includes no header and calls SigProc_FIX.h's and
+# macros.h's macros (silk_RSHIFT, silk_SMULWB, silk_LSHIFT_SAT32, ...): SigProc_FIX.h, its one includer,
+# defines them before `#include "Inlines.h"`.
+Inlines.h SigProc_FIX.h

@@ -1,0 +1,2 @@
+# libbacktrace's interface, which the game's code imports (StacktraceToStream).
+backtrace.h

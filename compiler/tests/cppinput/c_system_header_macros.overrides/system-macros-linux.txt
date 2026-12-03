@@ -1,0 +1,22 @@
+// c_system_header_macros's system headers on linux, as system-macros.py writes them with clang for
+// x86_64-unknown-linux-gnu and Debian 11's headers (glibc 2.31), cut to what main.c asks. string.h's macros depend
+// on _GNU_SOURCE, which no file of the library defines before it here; glibc's features.h defines
+// __USE_EXTERN_INLINES at -O2 and not at -O0, which the conversion leaves undefined.
+#include <endian.h>
+optimization __USE_EXTERN_INLINES
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#define __GLIBC__ 2
+#define __LITTLE_ENDIAN 1234
+#include <inttypes.h>
+optimization __USE_EXTERN_INLINES
+#define PRIu32 "u"
+#define __GLIBC__ 2
+#include <stdint.h>
+optimization __USE_EXTERN_INLINES
+#define __GLIBC__ 2
+#include <string.h>
+depends _GNU_SOURCE
+optimization __USE_EXTERN_INLINES
+#define __GLIBC__ 2
+// <arm_neon.h> does not compile alone here: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+failing <arm_neon.h>

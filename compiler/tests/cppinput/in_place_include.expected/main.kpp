@@ -1,0 +1,20 @@
+// cppinput: a header the file includes as its own code, written in place of its include (overrides'
+// in-place-includes.txt): imgui's stb_textedit.h, which imgui.cpp includes in its namespace ImGuiStb with its
+// implementation, after the macros and the functions that implementation calls. The header's text is this file's
+// code there, made with this file's macros, and on its own it is converted not at all, as no file includes it.
+namespace Keys
+{
+// macro written out at its uses: KEY_TYPE
+const auto KEY_SCALE = 3;
+static i32 KEY_BASE(i32 k) { return k + 1; }
+// macro written out at its uses: KEYS_IMPLEMENTATION
+// keys.h, written here as the preprocessor reads it (in-place-includes.txt)
+// A header whose code its includer's macros make: KEY_TYPE, KEY_SCALE and KEY_BASE are the includer's.
+// macro written out at its uses: KEYS_H
+
+i32 scaled(i32 k) { return KEY_BASE(k) * KEY_SCALE; }
+i32 keyCount() { return 2; }
+// (the end of keys.h)
+}
+
+i32 main() { return Keys::scaled(2) == 9 && Keys::keyCount() == 2 ? 0 : 1; }

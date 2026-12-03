@@ -1,0 +1,6 @@
+# libpng's interface, which the game's code imports (PngLoad), and zlib's, a scoped library's.
+png.h
+pngconf.h
+pnglibconf.h
+zlib.h
+zconf.h

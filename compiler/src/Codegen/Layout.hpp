@@ -102,6 +102,10 @@
     // The layouts this emitter has used: published ones, complete (or failed), which do not change
     // any more, so they are read without a lock.
     std::unordered_map<const Ty*, StructInfo*> layoutCache;
+    // The same layouts by their LLVM names, for gep (noteFieldAlignment); and whether one of them is packed.
+    std::unordered_map<std::string, StructInfo*> layoutByName;
+    bool packedLayoutSeen = false;
+    StructInfo& rememberLayout(const Ty* classTy, StructInfo* info);
     // The layouts this emitter is building: its own copies, by key, until each is published (a class
     // that comes back while it is being built, a member or base of its own type or its vtables
     // asking for it, finds its copy here, as built so far). The copies another emitter published
@@ -254,7 +258,21 @@
     // that the call is direct and may be inlined; else the slot loaded from the object's vtable (loadSlot).
     std::string virtualCallee(const std::string& addr, const Ty* classTy, int slot, Node* at);
 
+    // The address of field index of the struct structName in the object at addr. Where it is less aligned than the field's
+    // type (noteFieldAlignment), its loads and stores say so (alignedAccess).
     std::string gep(const std::string& structName, const std::string& addr, uint32_t index);
+    // The alignment of field index's address in an object of the struct structName at object, recorded (underAligned)
+    // where it is less than the field's type's: a packed layout's field (`<{ ... }>`, alignment 1 or its own written
+    // one), or any field of an object that is itself less aligned than its class. noteUnionMember: a member of a union
+    // at object (the union's address), less aligned than the member's type (a packed union's). noteElementAlignment:
+    // an element of an array, or what a pointer into one points at, at element's address from base's.
+    void noteFieldAlignment(const std::string& structName, uint32_t index, const std::string& object, const std::string& field);
+    void noteUnionMember(StructInfo& info, uint32_t index, const std::string& object, Node* at);
+    void noteElementAlignment(const std::string& base, const std::string& element, const Ty* elementTy, Node* at);
+    // `, align N` for a load or store of a value of type t (or of LLVM alignment natural) at addr, when addr is known to
+    // be less aligned (underAligned); empty otherwise.
+    std::string alignedAccess(const std::string& addr, const Ty* t, Node* at);
+    std::string alignedAccess(const std::string& addr, uint64_t natural);
 
     // The type a data member has in the object's class as laid out (under the class's arguments:
     // Holder<int&>'s `A value` is an int&), found in the class, its bases or its anonymous members;

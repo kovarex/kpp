@@ -1,0 +1,34 @@
+/* A macro's argument may be a type, which C pastes where the macro names it: SDL_stdinc.h's
+   `#define SDL_stack_alloc(type, count) (type*)alloca(sizeof(type)*(count))` in SDL_gpu_vulkan.c's
+   `SDL_stack_alloc(const char *, n)`, and `#define SDL_static_cast(type, expression) ((type)(expression))` in
+   SDL_memset.c's `SDL_static_cast(Uint32 *, dst)`. The parse read `const` as an expression's keyword ("unexpected
+   keyword in expression"), and `Uint32 *` as a multiplication without its right operand ("expected expression"). */
+
+private typedef unsigned int Uint32;
+
+private Uint32 fillOfc_macro_type_arguments(void *dst, Uint32 value, size_t count)
+{
+  Uint32 *p = ((Uint32 *)(dst));
+  size_t i;
+  for (i = 0; i < count; ++i)
+    p[i] = value;
+  return ((Uint32)(count));
+}
+
+int main(void)
+{
+  const char **names = (const char * *)malloc(sizeof(const char *) * (3));
+  Uint32 *cells = (Uint32 *)malloc(sizeof(Uint32) * (4));
+  volatile int *flags = (volatile int *)malloc(sizeof(volatile int) * (2));
+  int result;
+  names[0] = "a";
+  names[1] = "bc";
+  names[2] = ((const char *)("def"));
+  flags[0] = 1;
+  flags[1] = 2;
+  result = (int)fillOfc_macro_type_arguments(cells, 7, 4) + (int)cells[3] - 11 + (int)strlen(names[2]) - 3 + flags[0] + flags[1] - 3;
+  free(names);
+  free(cells);
+  free((void *)flags);
+  return result;
+}

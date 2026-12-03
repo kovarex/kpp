@@ -1,0 +1,3 @@
+// macro written out at its uses: B_UTIL_H
+
+/* (a header of the driver's that sees no definition itself: b's in C wherever it is read, as only b's files include it) */

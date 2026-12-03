@@ -1,0 +1,40 @@
+# Hand edits of stb_dxt's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format). The game's own compressor (DXTCompression, SSE where it has it) calls stb_dxt's
+# internals, static in stb_dxt.h, which its C++ could, including the implementation: they are the library's names
+# here, as kpp-native's header_only.c gave them C names of their own (kpp_stb__*, the tables through pointers).
+
+@ libraries/stb_image/stb_dxt.h: the table DXTCompression's single-color match reads
+- static unsigned char stb__OMatch5[256][2];
++ unsigned char stb__OMatch5[256][2];
+
+@ libraries/stb_image/stb_dxt.h: the table DXTCompression's single-color match reads
+- static unsigned char stb__OMatch6[256][2];
++ unsigned char stb__OMatch6[256][2];
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression where it has no SSE
+- static void stb__EvalColors(
++ void stb__EvalColors(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression's dithering
+- static void stb__DitherBlock(
++ void stb__DitherBlock(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression where it dithers or has no SSE2
+- static unsigned int stb__MatchColorsBlock(
++ unsigned int stb__MatchColorsBlock(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression where it has no SSE
+- static void stb__OptimizeColorsBlock(
++ void stb__OptimizeColorsBlock(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression where it has no SSE
+- static int stb__RefineBlock(
++ int stb__RefineBlock(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression for BC4 and BC5, and where it has no SSE
+- static void stb__CompressAlphaBlock(
++ void stb__CompressAlphaBlock(
+
+@ libraries/stb_image/stb_dxt.h: called by DXTCompression before it reads the tables
+- static void stb__InitDXT()
++ void stb__InitDXT()

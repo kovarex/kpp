@@ -1676,6 +1676,13 @@ static std::set<std::string> collectMacroClasses(const std::vector<ConvertInput>
 
 static std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries;
 void setConvertLibraries(std::vector<std::pair<std::string, std::filesystem::path>> libraries) { convertLibraries = std::move(libraries); }
+// The headers each input has written in place (overrides/in-place-includes.txt, applyConvertInPlaceIncludes, which
+// fills it before the conversion), by the input's pathKeyOf: their file names, imgui_draw.cpp's stb_truetype.h.
+static std::map<std::string, std::set<std::string>> convertInPlaceHeaders;
+// The inputs written in place that no input includes any more, by pathKeyOf: their includers' code only, their own text
+// gone (applyConvertInPlaceIncludes), and left out of the conversion where given alone too, as SDL3's Linux build's list
+// of its files gives yuv_rgb_sse_func.h.
+static std::set<std::string> convertInPlaceOnly;
 
 // The line a converted interface header's file starts with.
 static const char* const scopeInterfaceLine =
@@ -1729,6 +1736,15 @@ static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std
     }
     LexResult lexed = lex(text, symbols);
     ParsedFile parsed;
+    // (in format mode, which reads every declaration: a name declared for one configuration is the
+    // library's too, and a merged conversion declares some by platform, opus_types.kpp's
+    // `when (config::platform == Platform::Windows) typedef __int32 opus_int32;` and Linux's beside it.
+    // With no configuration to decide them, a `when` and a namespace's `if constexpr` were errors
+    // whose recovery lost the declaration and the one after the block, opus_defines.kpp's
+    // OPUS_SET_APPLICATION_REQUEST after its `if constexpr` blocks of OPUS_EXPORT: a user's uses
+    // stayed bare, `'opus_int32' is not declared`)
+    std::vector<uint8_t> roles(text.size() + 1, 0);
+    parsed.formatRoles = &roles;
     parseFile(lexed.tokens, text, symbols, parsed, Dialect::Cpp);
     auto add = [&](const QualifiedName& name)
     {

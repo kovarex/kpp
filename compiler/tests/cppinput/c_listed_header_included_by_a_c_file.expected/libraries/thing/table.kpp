@@ -1,0 +1,27 @@
+// macro written out at its uses: TABLE_H
+
+typedef struct Table Table;
+
+inline int table_twice(int x) { return 2 * x; }
+
+struct Table
+{
+  int size;
+};
+
+extern "C" Table *table_create(int size)
+{
+  Table *table = (Table *)malloc(sizeof(Table));
+  table->size = size;
+  return table;
+}
+
+extern "C" int table_size(const Table *table)
+{
+  return table->size;
+}
+
+extern "C" void table_destroy(Table *table)
+{
+  free(table);
+}

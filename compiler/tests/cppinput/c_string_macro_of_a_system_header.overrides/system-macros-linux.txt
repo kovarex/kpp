@@ -1,0 +1,6 @@
+// c_string_macro_of_a_system_header's system headers on linux, as system-macros.py writes them with clang for
+// x86_64-unknown-linux-gnu and Debian 11's headers (glibc 2.31), cut to what main.c asks.
+#include <inttypes.h>
+#define PRIu32 "u"
+#include <stdio.h>
+#include <string.h>

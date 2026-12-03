@@ -117,7 +117,7 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
       storeNullMemberPointers(t, addr, at);
     return;
   }
-  fn += "  store " + ty + " zeroinitializer, ptr " + addr + "\n";
+  fn += "  store " + ty + " zeroinitializer, ptr " + addr + alignedAccess(addr, t, at) + "\n";
 }
 
 auto codegen::Emitter::isDataMemberPointer(const Ty* t) -> bool

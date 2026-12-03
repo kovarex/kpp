@@ -1,0 +1,3 @@
+// macro written out at its uses: WRAP_H
+
+/* The library's calls of the loaded functions, through the symbols (SDL_hidapi_linux.h's, through udev_ctx). */

@@ -1,0 +1,4 @@
+# stb_image_resize's interface, converted into its scope (design.md 16): the game writes
+# stb_image_resize::stbir_resize_uint8_generic, stb_image_resize::STBIR_EDGE_CLAMP. stb_image_resize.h is the whole
+# library (header-only, its implementation in it), so it is its source too.
+stb_image_resize.h

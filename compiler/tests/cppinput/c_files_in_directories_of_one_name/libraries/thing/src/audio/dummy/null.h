@@ -1,0 +1,1 @@
+int audioNull(void);

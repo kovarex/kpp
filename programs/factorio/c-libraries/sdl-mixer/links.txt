@@ -1,0 +1,7 @@
+# The C libraries both of the harness's builds link: SDL3 (sdl), which SDL_mixer and the driver call, and the C
+# vorbis, opusfile and opus, which the kpp build replaces with the converted ones, as it uses them (uses.txt), so
+# that the C build runs on a checkout from before their swaps.
+sdl
+vorbis
+opusfile
+opus

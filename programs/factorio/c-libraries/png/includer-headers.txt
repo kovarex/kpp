@@ -1,0 +1,9 @@
+# Headers that use the macros of a header they do not include, which each of their includers includes before them:
+# HEADER PROVIDER, by file name (kpp --convert). png.h includes pnglibconf.h, the build's choice of libpng's features
+# (PNG_FLOATING_POINT_SUPPORTED, PNG_CONVERT_tIME_SUPPORTED, ...), and then pngconf.h, which tests them; pngpriv.h
+# includes png.h, defines its own macros and then includes pngstruct.h, pnginfo.h and pngdebug.h, which test them and
+# pnglibconf.h's (pngstruct.h's and pngdebug.h's PNGPRIV_H, which only pngpriv.h may include, and PNG_WRITE_SUPPORTED).
+pngconf.h pnglibconf.h
+pngstruct.h pngpriv.h
+pnginfo.h pngpriv.h
+pngdebug.h pngpriv.h

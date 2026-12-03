@@ -1,0 +1,3 @@
+# The error array_designators_cpp_does_not_have.cpp's conversion fails with, for each of its designators (a part of the
+# converter's output).
+array_designators_cpp_does_not_have.cpp:3: error: an array designator, C's `[N] = value`, which C++ does not have

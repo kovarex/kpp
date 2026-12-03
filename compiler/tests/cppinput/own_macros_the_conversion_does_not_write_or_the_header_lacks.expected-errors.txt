@@ -1,0 +1,3 @@
+# (the line of the list, then what is wrong)
+own-macros.txt:2: error: util/logging.h does not #define LOG_WARNING
+own-macros.txt:2: error: LOGGED_AT_ALL is no macro the conversion writes by name

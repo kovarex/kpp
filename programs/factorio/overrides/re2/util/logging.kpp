@@ -1,0 +1,39 @@
+// Hand-written part of re2's util/logging.h: LogMessage gathers its message in a std::ostringstream, which the kpp
+// library does not have (the converter writes it std::StringStream). Here it gathers it in a LogMessageStream, an
+// OutStream that keeps what is written to it, so that each part prints as std::ostream prints it (an enumeration as
+// its number, which a String would print as its name), and Flush writes it to stderr as before.
+class LogMessageStream : public std::OutStream
+{
+public:
+  void writeBytes(const char* data, std::ContainerSize count) override { this->text.append(data, count); }
+
+  std::String text;
+};
+
+class LogMessage
+{
+public:
+  LogMessage(const char* file, i32 line) : flushed_(false) { this->stream() << file << ":" << line << ": "; }
+
+  void Flush()
+  {
+    this->stream() << "\n";
+    fwrite(this->str_.text.data(), 1, this->str_.text.size(), stderr);
+    this->flushed_ = true;
+  }
+
+  ~LogMessage()
+  {
+    if (!this->flushed_)
+      this->Flush();
+  }
+
+  std::OutStream& stream() { return this->str_; }
+
+private:
+  bool flushed_;
+  LogMessageStream str_;
+
+  LogMessage(const LogMessage&) = delete;
+  LogMessage& operator=(const LogMessage&) = delete;
+};

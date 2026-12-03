@@ -1,0 +1,3 @@
+# The C libraries both of the harness's builds link: the C zlib, which the kpp build replaces with the converted one,
+# as curl uses it (uses.txt).
+zlib

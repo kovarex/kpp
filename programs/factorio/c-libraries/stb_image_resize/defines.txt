@@ -1,0 +1,8 @@
+# What kpp-native's header_only.c defines before it includes stb_image_resize.h, as Factorio's BitmapUtil.cpp does:
+# its implementation, allocating through the game's stbirCustomMalloc and stbirCustomFree (a temporary buffer when
+# there is a context), which the game's BitmapUtil defines for C as kppStbirMalloc and kppStbirFree (added/: their
+# declarations). header_only.c's STBIR_MALLOC(size, context) and STBIR_FREE(pointer, context) only call them, with
+# the same arguments: here they are the functions' names.
+STB_IMAGE_RESIZE_IMPLEMENTATION
+STBIR_MALLOC=kppStbirMalloc
+STBIR_FREE=kppStbirFree

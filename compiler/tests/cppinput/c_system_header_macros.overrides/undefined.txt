@@ -1,0 +1,2 @@
+# Tested before inttypes.h, which defines it on both platforms: undefined there, as in the C build.
+PRIu32

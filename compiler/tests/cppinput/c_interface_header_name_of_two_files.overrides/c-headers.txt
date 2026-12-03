@@ -1,0 +1,2 @@
+# The library's interface headers, kept as C.
+dialog.h

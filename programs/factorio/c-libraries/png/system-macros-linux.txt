@@ -1,0 +1,108 @@
+// png's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py png linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words,
+// calls and members' paths that the code names. kpp's converter reads it (SystemHeaders).
+#include <errno.h>
+#define _POSIX_SOURCE 1
+#include <float.h>
+#include <limits.h>
+#define CHAR_BIT __CHAR_BIT__
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-__INT_MAX__ -1)
+#define LONG_MAX __LONG_MAX__
+#define LONG_MIN (-__LONG_MAX__ -1L)
+#define SHRT_MAX __SHRT_MAX__
+#define SHRT_MIN (-__SHRT_MAX__ -1)
+#define UCHAR_MAX (__SCHAR_MAX__*2 +1)
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ULONG_MAX (__LONG_MAX__ *2UL+1UL)
+#define USHRT_MAX (__SHRT_MAX__ * 2 + 1)
+#define _POSIX_SOURCE 1
+#include <math.h>
+#define _POSIX_SOURCE 1
+#include <setjmp.h>
+#define _POSIX_SOURCE 1
+#define setjmp(env) _setjmp (env)
+#include <signal.h>
+#define _POSIX_SOURCE 1
+#include <stdarg.h>
+#include <stddef.h>
+#define NULL ((void*)0)
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <stdio.h>
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#define _POSIX_SOURCE 1
+#define stderr stderr
+#include <stdlib.h>
+#define NULL ((void*)0)
+#define _POSIX_SOURCE 1
+#include <string.h>
+#define NULL ((void*)0)
+#define _POSIX_SOURCE 1
+#include <sys/types.h>
+#define _POSIX_SOURCE 1
+#include <time.h>
+#define NULL ((void*)0)
+#define _POSIX_SOURCE 1
+#include <unistd.h>
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#define _LFS64_LARGEFILE 1
+#define _POSIX_SOURCE 1
+declare typedef void _IO_lock_t;
+declare typedef long __off64_t;
+declare typedef long __off_t;
+declare typedef unsigned long size_t;
+declare struct _IO_FILE { int _flags; char *_IO_read_ptr; char *_IO_read_end; char *_IO_read_base; char *_IO_write_base; char *_IO_write_ptr; char *_IO_write_end; char *_IO_buf_base; char *_IO_buf_end; char *_IO_save_base; char *_IO_backup_base; char *_IO_save_end; struct _IO_marker *_markers; struct _IO_FILE *_chain; int _fileno; int _flags2; __off_t _old_offset; unsigned short _cur_column; signed char _vtable_offset; char _shortbuf[1]; _IO_lock_t *_lock; __off64_t _offset; struct _IO_codecvt *_codecvt; struct _IO_wide_data *_wide_data; struct _IO_FILE *_freeres_list; void *_freeres_buf; size_t __pad5; int _mode; char _unused2[20]; };
+declare typedef struct _IO_FILE FILE;
+declare typedef long __jmp_buf[8];
+declare typedef struct { unsigned long __val[16]; } __sigset_t;
+declare struct __jmp_buf_tag { __jmp_buf __jmpbuf; int __mask_was_saved; __sigset_t __saved_mask; };
+declare typedef struct __jmp_buf_tag jmp_buf[1];
+declare typedef long ptrdiff_t;
+declare typedef int __sig_atomic_t;
+declare typedef __sig_atomic_t sig_atomic_t;
+declare struct tm { int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; int tm_yday; int tm_isdst; long tm_gmtoff; const char *tm_zone; };
+declare typedef long __time_t;
+declare typedef __time_t time_t;
+declare typedef __builtin_va_list va_list;
+declare int _setjmp(struct __jmp_buf_tag __env[1]);
+declare void abort(void);
+declare int abs(int __x);
+declare double atof(const char *__nptr);
+declare int fclose(FILE *__stream);
+declare int ferror(FILE *__stream);
+declare int fflush(FILE *__stream);
+declare double floor(double __x);
+declare FILE *fopen(const char *__filename, const char *__modes);
+declare int fprintf(FILE *__stream, const char *__format, ...);
+declare unsigned long fread(void *__ptr, size_t __size, size_t __n, FILE *__stream);
+declare void free(void *__ptr);
+declare double frexp(double __x, int *__exponent);
+declare unsigned long fwrite(const void *__ptr, size_t __size, size_t __n, FILE *__s);
+declare struct tm *gmtime(const time_t *__timer);
+declare void longjmp(struct __jmp_buf_tag __env[1], int __val);
+declare void *malloc(size_t __size);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare double modf(double __x, double *__iptr);
+declare double pow(double __x, double __y);
+declare int remove(const char *__filename);
+declare int setjmp(jmp_buf __env);
+declare int snprintf(char *__s, size_t __maxlen, const char *__format, ...);
+declare char *strerror(int __errnum);
+declare unsigned long strlen(const char *__s);
+missing <alloc.h>
+missing <arm64_neon.h>
+missing <config.h>
+missing <crtdbg.h>
+missing <m68881.h>
+missing <mem.h>
+missing "pngprefix.h"
+missing "pngusr.h"
+missing <unixio.h>
+missing <windows.h>
+// <arm_neon.h> does not compile alone here: "NEON intrinsics not available with the soft-float ABI. Please use -mfloat-abi=softfp or -mfloat-abi=hard"
+failing <arm_neon.h>

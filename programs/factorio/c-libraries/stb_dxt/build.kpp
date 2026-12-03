@@ -1,0 +1,10 @@
+// stb_dxt, Fabian Giesen's DXT compressor as Sean Barrett ported it to C, converted to kpp from Factorio's
+// libraries/stb_image/stb_dxt.h by kpp's programs/factorio/convert.cmd (C's rules, kpp --c-sources), which copies
+// this file beside it. A scoped library (design.md 16): the game writes its names stb_dxt::stb__MatchColorsBlock,
+// stb_dxt::stb__OMatch5; its C functions keep their C names. Rooted at its own directory.
+void build(Project& project)
+{
+  Library& stbDxt = project.library("stb_dxt");
+  stbDxt.version = "1.8.0"; // (stb_dxt.h's v1.08b)
+  stbDxt.root(".");
+}

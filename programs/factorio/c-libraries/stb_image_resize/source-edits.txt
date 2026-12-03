@@ -1,0 +1,17 @@
+# Hand edits of stb_image_resize's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/
+# overrides/source-edits.txt has the format). Two of its macros differ by compiler, with the same effect: MSVC's
+# inline is __forceinline (C's elsewhere none), and its unused parameter (void)(v) ((void)sizeof(v) elsewhere).
+# With them one text, Windows' conversion is Linux's and FreeBSD's, and the merge keeps one implementation (else
+# it keeps one for each, and a harness on Linux runs only theirs).
+
+@ libraries/stb_image/stb_image_resize.h: no inline on MSVC either, as in C elsewhere (__forceinline is a hint)
+- #define stbir__inline __forceinline
++ #define stbir__inline
+
+@ libraries/stb_image/stb_image_resize.h: an unused name cast to void on every compiler, as MSVC's is
+- #define STBIR__NOTUSED(v)  (void)sizeof(v)
++ #define STBIR__NOTUSED(v)  (void)(v)
+
+@ libraries/stb_image/stb_image_resize.h: an unused parameter cast to void on every compiler, as MSVC's is
+- #define STBIR__UNUSED_PARAM(v)  (void)sizeof(v)
++ #define STBIR__UNUSED_PARAM(v)  (void)(v)

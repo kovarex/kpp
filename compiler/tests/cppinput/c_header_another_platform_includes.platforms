@@ -1,0 +1,5 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): each conversion leaves out the
+# other platform's configuration, which its build does not reach, and with it that header's #include of a system
+# header the build does not find and its test of a name nothing defines there (c_header_another_platform_includes.
+# overrides\system-macros-windows.txt and -linux.txt). The previous converter reported both as errors of the
+# conversion that leaves the header out.

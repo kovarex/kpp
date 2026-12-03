@@ -1,0 +1,12 @@
+# curl's interface, which the game's code imports (Http's CurlHandle, CurlManager), and zlib's, a scoped library's.
+curl.h
+curlver.h
+easy.h
+mprintf.h
+multi.h
+stdcheaders.h
+system.h
+typecheck-gcc.h
+urlapi.h
+zlib.h
+zconf.h

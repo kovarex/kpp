@@ -1,0 +1,7 @@
+/* A header guarded as opus's entcode.h is: `#if !defined(_entcode_H)` `# define _entcode_H (1)`, which
+   is `#ifndef X` `#define X` written otherwise. */
+
+typedef struct
+{
+  int value;
+} counter;

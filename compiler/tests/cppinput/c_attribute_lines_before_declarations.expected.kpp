@@ -1,0 +1,33 @@
+/* GCC's attributes on lines of their own before a declaration, as SDL3's SDL_stretch.c writes `#ifdef __clang__
+   __attribute__((noinline)) #endif static void get_scaler_datas(...)`. The `private` written for the `static` goes
+   before them where they are just above it, and after them where a preprocessor line stands between, which kpp
+   reads as C++ reads attributes before `static`, the declaration's (the parse said "expected a declaration"). A
+   forward declaration that goes takes its attributes with it, those just above it and those apart from it by a
+   blank line, a comment or a preprocessor line, which stayed and were the next declaration's. */
+
+__attribute__((noinline))
+private int first(int x) { return x + 1; }
+private __attribute__((noinline)) int second(int x) { return x + 2; }
+
+private __attribute__((noinline))
+int third(int x) { return x + 3; }
+
+// a comment between
+
+private int fourth(int x) { return x + 4; }
+
+int main(void)
+{
+  if (first(1) + second(1) + third(1) + fourth(1) != 14)
+    fail(1);
+  if (fourth(0) != 4)
+    stop();
+  if (third(0) != 3)
+    halt();
+  return fifth(5) == 5 ? 0 : 4;
+}
+
+private void fail(int code) { exit(code); }
+private void stop(void) { exit(2); }
+private void halt(void) { exit(3); }
+private int fifth(int x) { return x; }

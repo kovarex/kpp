@@ -1,0 +1,57 @@
+/* A call through a pointer to a function, a struct member's, a variable's or a parameter's: hidapi's backends in SDL3,
+   whose device keeps the backend's `void *device` beside a table of the backend's functions, which take its
+   `hid_device *`, called as `device->backend->hid_close(device->device)`. C converts each argument to the pointer's
+   parameter as it converts a function's: the void* to the object pointer, an int to the enumeration, an integer
+   division to a double. The conversion converted a direct call's arguments only ("a pointer (void*) does not convert
+   to thing_* without a cast"). */
+
+private typedef struct thing_ thing;
+private struct thing_
+{
+  int value;
+};
+
+private enum mode
+{
+  MODE_OFF,
+  MODE_ON
+};
+
+private struct backend
+{
+  int (*read)(thing *t, enum mode m);
+  void (*scale)(thing *t, double factor);
+};
+
+private struct handle
+{
+  void *device;
+  const struct backend *backend;
+};
+
+private int thing_read(thing *t, enum mode m) { return m == MODE_ON ? t->value : 0; }
+private void thing_scale(thing *t, double factor) { t->value = (int)(t->value * factor); }
+
+private const struct backend THING_BACKEND = { thing_read, thing_scale };
+
+private typedef int (*reader)(thing *t, enum mode m);
+
+private int call_through(reader r, void *device, int on) { return r((thing*)device, (mode)on); }
+
+int main(void)
+{
+  thing t = { 6 };
+  struct handle h = { &t, &THING_BACKEND };
+  int on = 1;
+  reader r = thing_read;
+  int (*direct)(thing *, enum mode) = thing_read;
+  reader table[1] = { thing_read };
+  int total = h.backend->read((thing*)h.device, (mode)on);
+  total += (*h.backend->read)((thing*)h.device, (mode)on);
+  total += r((thing*)h.device, (mode)on);
+  total += direct((thing*)h.device, (mode)on);
+  total += table[0]((thing*)h.device, (mode)on);
+  total += call_through(thing_read, h.device, on);
+  h.backend->scale((thing*)h.device, (double)(7 / 2));
+  return total == 36 && t.value == 18 ? 0 : 1;
+}

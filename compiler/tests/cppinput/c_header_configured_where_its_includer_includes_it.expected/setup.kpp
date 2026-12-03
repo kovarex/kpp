@@ -1,0 +1,3 @@
+/* What every file of the library includes first (curl's curl_setup.h): the configuration, a macro of its own, then
+   the header that uses them both and includes no header (curl_setup_once.h). */
+// macro written out at its uses: SETUP_H

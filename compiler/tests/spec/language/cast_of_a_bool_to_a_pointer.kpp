@@ -1,0 +1,15 @@
+// spec: a bool cast to a pointer is the pointer of its integer, false the null pointer and true the address 1, as C++'s reinterpret_cast of any integral value ([expr.reinterpret.cast] 5), which a C-style cast is: clang's zext and inttoptr; each line prints what the same code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: SDL_gamepad.c keeps `(const void *)true` in a hash table as a set's value ("codegen does not support a conversion from bool to const void* yet")
+extern "C" int printf(const char* format, ...);
+private const void* asValue(bool b) { return (const void*)b; }
+i32 main()
+{
+  volatile bool yes = true;
+  volatile bool no = false;
+  const void* one = (const void*)true;
+  const void* zero = (const void*)false;
+  void* fromVariable = reinterpret_cast<void*>(bool(yes));
+  printf("%d %d %d %d\n", one == nullptr ? 0 : 1, zero == nullptr ? 0 : 1, i32((uintptr_t)one), i32((uintptr_t)fromVariable));
+  printf("%d %d\n", i32((uintptr_t)asValue(yes)), asValue(no) == nullptr ? 1 : 0);
+  return 0;
+}

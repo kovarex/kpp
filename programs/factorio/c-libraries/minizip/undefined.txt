@@ -7,6 +7,7 @@ HAVE_APPLE_COMPRESSION
 HAVE_BZIP2
 HAVE_STDARG_H
 HAVE_UNISTD_H
+IOBUF_VERBOSE
 NOUNCRYPT
 NO_ADDFILEINEXISTINGZIP
 NO_MSCVER_FILE64_FUNC
@@ -25,6 +26,7 @@ ZLIB_WINAPI
 Z_PREFIX
 Z_SOLO
 _FILE_OFFSET_BITS
+_LARGEFILE64_SOURCE
 _LFS64_LARGEFILE
 _WIN32_WCE
 _ZLIBIOAPI_H
@@ -45,7 +47,35 @@ __WIN32__
 __cplusplus
 unix
 # Defined in the C build, but every #if testing it is answered the same:
-# WINAPI_FAMILY_PARTITION: iowin32.c's `defined(WINAPI_FAMILY_PARTITION) && ...` then `!WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)`: no IOWIN32_USING_WINRT_API on the desktop, as undefined
-WINAPI_FAMILY_PARTITION
 # CALLBACK: ioapi.h's `defined(CALLBACK) && defined(USEWINDOWS_CALLBACK)`: USEWINDOWS_CALLBACK is undefined in C too
 CALLBACK
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+ALLOC
+BUFREADCOMMENT
+DEF_MEM_LEVEL
+IOBUF_BUFFERSIZE
+IOMEM_BUFFERSIZE
+TRYFREE
+UNZ_BUFSIZE
+UNZ_MAXFILENAMEINZIP
+VERSIONMADEBY
+Z_BUFSIZE
+ZCALLBACK
+# IOWIN32_USING_WINRT_API: iowin32.c's, under WINAPI_FAMILY_ONE_PARTITION(WINAPI_FAMILY, WINAPI_PARTITION_APP):
+# none on the desktop
+IOWIN32_USING_WINRT_API
+# zlib's (zconf.h's), which minizip's files test through zlib.h (zlib's undefined.txt says why each is so;
+# SEEK_SET is stdio.h's value)
+MAX_MEM_LEVEL
+MAX_WBITS
+MSDOS
+OF
+OS2
+SEEK_SET
+SYS16BIT
+Z_U4
+z_const
+z_off_t

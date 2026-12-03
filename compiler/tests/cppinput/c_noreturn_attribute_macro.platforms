@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): NORETURN is MSVC's
+# __declspec(noreturn) on Windows and GCC's __attribute__((__noreturn__)) on Linux, kpp's [[noreturn]] on both.

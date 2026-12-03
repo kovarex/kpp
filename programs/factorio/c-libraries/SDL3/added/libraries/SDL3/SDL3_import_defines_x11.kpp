@@ -1,0 +1,6 @@
+requires config::platform == Platform::Linux || config::platform == Platform::FreeBSD;
+// SDL3's X11 video driver creates its Vulkan surfaces through Xlib and xcb: SDL_vulkan_internal.h defines
+// VK_USE_PLATFORM_XLIB_KHR and VK_USE_PLATFORM_XCB_KHR under SDL_VIDEO_DRIVER_X11, which the build configures on
+// Linux and FreeBSD, so that vulkan.h brings in vulkan_xlib.h and vulkan_xcb.h (with X11/Xlib.h and xcb/xcb.h).
+extern "C" define VK_USE_PLATFORM_XLIB_KHR;
+extern "C" define VK_USE_PLATFORM_XCB_KHR;

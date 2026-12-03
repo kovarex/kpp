@@ -1,0 +1,21 @@
+/* A #define inside a comment defines nothing: SDL_begin_code.h keeps MSVC's SDL_MALLOC in a `/** FIXME` block under
+   GCC's, and the converter read it as a second definition, so it did not read the taken one, an attribute, as
+   nothing, and SDL_calloc's declaration after it did not parse ("the declaration declares nothing"). */
+
+// macro written out at its uses: LIB_MALLOC
+/** FIXME
+#define LIB_MALLOC __declspec(allocator) __declspec(restrict)
+**/
+
+extern "C" void *lib_calloc(size_t count, size_t size)
+{
+  return calloc(count, size);
+}
+
+int main(void)
+{
+  int *values = (int *)lib_calloc(4, sizeof(int));
+  int sum = values[0] + values[3];
+  free(values);
+  return sum;
+}

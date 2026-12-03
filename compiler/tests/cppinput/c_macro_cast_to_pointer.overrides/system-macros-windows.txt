@@ -1,0 +1,3 @@
+// c_macro_cast_to_pointer's system headers on windows, as system-macros.py writes them with Visual Studio's
+// clang-cl and the UCRT's headers, cut to what main.c asks.
+#include <stdio.h>

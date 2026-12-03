@@ -1,0 +1,4 @@
+# The errors c_directory_another_root_is_named_after's conversion fails with, one a line (a part of the converter's
+# output): thing/audio/dummy/f.c, keyed below the directory thing/audio/, and other/audio/dummy/f.c, a file given alone,
+# are one key, audio/dummy/f.c, which the conversion refuses before it writes either.
+are both audio/dummy/f.c, below roots the keys do not tell apart

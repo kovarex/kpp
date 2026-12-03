@@ -1,0 +1,5 @@
+# ogg's interface, which vorbis uses: these headers stay C (ogg is converted unscoped, its headers kept
+# as C), imported by the converted files.
+ogg.h
+os_types.h
+config_types.h

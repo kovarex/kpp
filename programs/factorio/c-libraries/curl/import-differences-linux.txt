@@ -1,0 +1,7 @@
+# curl's calls of the functions that kpp's C import declares otherwise than curl's C build (system-macros.py): the
+# import reads glibc with _GNU_SOURCE, as the game's C++ does, the build without it. A line each, the name, then what
+# the converted code does about it.
+strerror_r its conversion takes curl's glibc branch (source-edits.txt), which reads GNU's result, the message
+sscanf C23's (glibc's __isoc23_sscanf) reads %i and %b otherwise (a 0b prefix, binary), which no format of curl's has
+strtol C23's (__isoc23_strtol) reads a 0b prefix in base 0: curlx_strtoofft's (strtooff is strtol where long is 64-bit), in ranges and FTP sizes; every other call's base is 10
+strtoul C23's (__isoc23_strtoul) reads a 0b prefix in base 0 or 2, and every call's base is 10 or 16

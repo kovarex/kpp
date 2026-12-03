@@ -1,0 +1,18 @@
+// macro written out at its uses: GL_RENDER_H
+
+/* (gl_shaders.h's enumerators, which every includer includes first) */
+typedef struct GL_RenderData
+{
+  int programs[gl_NUM_SHADERS];
+  GL_Shader current;
+} GL_RenderData;
+
+private GL_RenderData data;
+
+extern "C" int gl_render(void)
+{
+  for (int i = 0; i < gl_NUM_SHADERS; ++i)
+    data.programs[i] = i * 10;
+  data.current = gl_SHADER_RGB;
+  return data.programs[gl_SHADER_SOLID] + (int)data.current;
+}

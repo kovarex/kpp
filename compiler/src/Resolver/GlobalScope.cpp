@@ -115,6 +115,41 @@ void GlobalScope::indexFile(ParsedFile& file)
   }
 }
 
+// Whether class c, defined outside the class template it is a member of (qualifier: its name's, as written, found to be
+// the class scope `in`), has the template's header and none of its own: `template<typename Value> class
+// SparseArray<Value>::IndexValue { ... }` (re2's sparse_array.h), whose qualifier gives the header's parameters in order
+// as the template's arguments, each named as the template names its own. Such a class is each instance's member class,
+// as one defined inside the template, its body naming the template's parameters; its header kept, it was a member template
+// of parameters of its own, and `IndexValue` without arguments (the template's `PODArray<IndexValue> dense_;`) a type
+// nothing makes, which only codegen said. A member template's (`template<class T> template<class U> class A<T>::B`: more
+// parameters than the qualifier's arguments) and a specialisation's (`template<> class A<int>::B`) are kept as written.
+// outer: the template parameters of the class scope's instances (effectiveParams).
+static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& qualifier, const Scope* in, Span<Decl*> outer)
+{
+  if (c->templateParams.empty() || (c->flags & DF_Specialization) || !in || in->kind != ScopeKind::Class || !in->owner ||
+      in->owner->kind != NodeKind::ClassDecl || outer.size() != c->templateParams.size())
+    return false;
+  size_t i = 0;
+  for (const NamePart& part : qualifier.parts)
+    for (Node* a : part.templateArgs)
+    {
+      const QualifiedName* written = !a                                ? nullptr
+                                     : a->kind == NodeKind::NamedType ? &static_cast<NamedType*>(a)->name
+                                     : a->kind == NodeKind::NameExpr  ? &static_cast<NameExpr*>(a)->name
+                                                                      : nullptr;
+      if (i >= c->templateParams.size() || !written || written->parts.size() != 1 || written->parts[0].hasTemplateArgs ||
+          c->templateParams[i]->kind != NodeKind::TemplateParamDecl || outer[i]->kind != NodeKind::TemplateParamDecl)
+        return false;
+      auto* own = static_cast<const TemplateParamDecl*>(c->templateParams[i]);
+      auto* theirs = static_cast<const TemplateParamDecl*>(outer[i]);
+      if (written->parts[0].symbol != own->name || own->name != theirs->name || own->isType != theirs->isType || own->isPack ||
+          theirs->isPack)
+        return false;
+      ++i;
+    }
+  return i == c->templateParams.size();
+}
+
 void GlobalScope::finishIndex()
 {
   // The index phase appended to these from several threads: in declaration order, what follows
@@ -153,6 +188,12 @@ void GlobalScope::finishIndex()
       // First::Resolver's, a second class's Resolver another), as written inside First.
       if (l.scope->owner)
         d->parent = l.scope->owner;
+      if (d->kind == NodeKind::ClassDecl && l.scope->owner &&
+          headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, Impl::effectiveParams(l.scope->owner)))
+      {
+        d->templateParams = {};
+        d->isTemplate = false;
+      }
       impl->indexDecl(d, l.scope);
     }
   }

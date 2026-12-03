@@ -1,0 +1,8 @@
+# Hand edits of trio's C before the converter reads it (Converter/SourceEdits.inl; programs/factorio/overrides/
+# source-edits.txt has the format).
+
+@ libraries/trio/trio.c: isascii is the C runtime's on every platform: UCRT's ctype.h defines it ((unsigned)(c) < 0x80), glibc's and FreeBSD's ((c) & ~0x7f) == 0, the same test, so no C build takes trio's fallback, ((x) & 0x7F), which is not isascii (true of 0x81 to 0xff, for which TrioReadNumber reads past its 128 digits); the conversion, which reads no ctype.h, took it
+- #if defined(PREDEF_STANDARD_C99) && !defined(isascii)
+- # define isascii(x) ((x) & 0x7F)
+- #endif
++ #define isascii(x) ((unsigned)(x) < 0x80)

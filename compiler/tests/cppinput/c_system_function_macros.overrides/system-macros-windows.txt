@@ -1,0 +1,10 @@
+// c_system_function_macros's system headers on windows, MSVC's stdint.h's UINT64_C as Visual Studio's clang-cl finds
+// it, cut to what main.c asks, and stddef.h's STACK_OF, which is OpenSSL's (main.c). isdigit is the UCRT's function
+// here, its call kept as on Linux; Windows has no sys/select.h, and its sys/stat.h no S_ISDIR.
+#include <ctype.h>
+#include <stddef.h>
+#define STACK_OF(type) struct stack_st_##type
+#include <stdint.h>
+#define UINT64_C(x) (x ## ULL)
+#include <sys/stat.h>
+missing <sys/select.h>

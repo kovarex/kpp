@@ -1,0 +1,11 @@
+/* A macro of storage words with a name shorter than its first word: vorbis's os.h `#define STIN static __inline__`
+   (on Windows `static __inline`), before each of mdct.c's butterflies. The parse reads a storage macro's words in
+   its name's place, and `STIN` has no room for `static`: the parse read a function of no storage, and the
+   conversion wrote `static inline extern "C" int twice(...)` ("expected declaration"). Such a name is read as its
+   first word, and the conversion writes all its words, as it writes FORCE_INLINE_TEMPLATE's (zstd's). */
+// macro written out at its uses: STIN
+// macro written out at its uses: FORCE_INLINE_TEMPLATE
+
+private inline int twice(int x) { return x * 2; }
+private inline int thrice(int x) { return x * 3; }
+int main(void) { return twice(2) == 4 && thrice(2) == 6 ? 0 : 1; }

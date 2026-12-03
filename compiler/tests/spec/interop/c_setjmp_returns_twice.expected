@@ -1,0 +1,7 @@
+trying 1
+setjmp returned 1, kept 2028
+trying 2
+setjmp returned 2, kept 2106
+trying 3
+setjmp returned 3, kept 2184
+total 6

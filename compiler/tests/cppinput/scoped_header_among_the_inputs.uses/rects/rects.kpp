@@ -1,0 +1,9 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: rects_area
+
+const auto RECTS_VERSION = 1;
+
+struct rects_rect
+{
+  int w;
+};

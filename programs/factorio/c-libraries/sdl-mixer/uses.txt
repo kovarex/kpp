@@ -1,0 +1,6 @@
+# The scoped libraries sdl-mixer uses (design.md 16): its conversion writes their names qualified
+# (vorbis::ov_read_float, opusfile::op_read_float, kpp's --convert-library). Each comes before one that uses it,
+# opus before opusfile: harness.cmd converts opusfile with the opus it converted first.
+vorbis
+opus
+opusfile

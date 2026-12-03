@@ -1,0 +1,134 @@
+# The #if names libpng's conversion takes as undefined, which nothing it reads defines; any other is an error (kpp
+# --convert). Each is undefined in the C build too, where the conversion takes it so: clang's -E -dD of each of
+# libpng's source files of the Linux build with the library's flags (build.kpp's png: NDEBUG, zlib's directory),
+# followed to every #if, #ifdef, #ifndef and #elif line that names one, has it undefined at each of the conversion's
+# 191 (the png.h, pngconf.h, zlib.h and zconf.h it reads as C headers too) but six, which the C build reads after
+# libpng's own headers or a system header defined the name, and the conversion, which reads a C header once and not
+# after its includer's lines, without it, to the same code (docs/path-to-factorio.md, "png converts, checked on
+# Linux"): png.h's PNGLCONF_H (pngpriv.h includes pnglibconf.h first, so png.h's #include of it again is nothing);
+# pngconf.h's PNG_IMPEXP (empty in pngpriv.h, and in pngconf.h off a DLL), PNG_DEPRECATED and PNG_PRIVATE (empty in
+# pngpriv.h, GCC's deprecated attribute in pngconf.h, which the conversion drops); zconf.h's ZLIB_CONST (pngstruct.h's,
+# whose z_stream has a const Bytef* next_in, the converted zlib's a Bytef*, which libpng's assignments are written
+# with C's cast to) and SEEK_SET (stdio.h's 0, 1 and 2, zconf.h's the same). They are Linux's on x86-64, where arm/'s
+# files are nothing (__ARM_NEON undefined): FreeBSD's conversion and arm64's are still to run.
+DLL_EXPORT
+HAVE_CONFIG_H
+HAVE_STDARG_H
+HAVE_UNISTD_H
+MAX_MEM_LEVEL
+MAX_WBITS
+MSDOS
+NO_SIZE_T
+OF
+OS2
+OS_2
+PNGARG
+PNGCBAPI
+PNGCONF_H
+PNGLCONF_H
+PNG_ABORT
+PNG_ALIGN_TYPE
+PNG_ALLOCATED
+PNG_ARM_NEON_API_SUPPORTED
+PNG_ARM_NEON_OPT
+PNG_BENIGN_WRITE_ERRORS_SUPPORTED
+PNG_BUILDING_SYMBOL_TABLE
+PNG_BUILD_DLL
+PNG_BUILTIN_BSWAP16_SUPPORTED
+PNG_CALLBACK
+PNG_DEBUG
+PNG_DEPRECATED
+PNG_DISABLE_ADLER32_CHECK_SUPPORTED
+PNG_ERROR_NUMBERS_SUPPORTED
+PNG_EXPORTA
+PNG_EXPORT_LAST_ORDINAL
+PNG_EXPORT_TYPE
+PNG_FIXED_EXPORT
+PNG_FIXED_POINT_MACRO_SUPPORTED
+PNG_FP_EXPORT
+PNG_FUNCTION
+PNG_H
+PNG_IMPEXP
+PNG_INTEL_SSE
+PNG_INTEL_SSE_OPT
+PNG_INTERNAL_CALLBACK
+PNG_INTERNAL_DATA
+PNG_INTERNAL_FUNCTION
+PNG_LIBPNG_SPECIALBUILD
+PNG_LITERAL_LEFT_SQUARE_BRACKET
+PNG_LITERAL_RIGHT_SQUARE_BRACKET
+PNG_LOONGARCH_LSX_OPT
+PNG_MAX_MALLOC_64K
+PNG_MIPS_MMI_API_SUPPORTED
+PNG_MIPS_MMI_OPT
+PNG_MIPS_MSA_API_SUPPORTED
+PNG_MIPS_MSA_OPT
+PNG_NORETURN
+PNG_NO_MEMZERO
+PNG_NO_PEDANTIC_WARNINGS
+PNG_NO_USE_READ_MACROS
+PNG_POWERPC_VSX_API_SUPPORTED
+PNG_POWERPC_VSX_OPT
+PNG_PREFIX
+PNG_PRIVATE
+PNG_RELEASE_BUILD
+PNG_REMOVED
+PNG_RISCV_RVV_API_SUPPORTED
+PNG_RISCV_RVV_OPT
+PNG_SMALL_SIZE_T
+PNG_STRING_COPYRIGHT
+PNG_STRING_NEWLINE
+PNG_UNUSED
+PNG_USER_CONFIG
+PNG_USER_PRIVATEBUILD
+PNG_USE_ABS
+PNG_USE_DLL
+PNG_USE_RESULT
+PNG_VERSION_INFO_ONLY
+PNG_WRITE_FLUSH_AFTER_IEND_SUPPORTED
+PNG_ZLIB_MAX_SIZE
+SEEK_SET
+SYS16BIT
+ZLIB_BUILD
+ZLIB_CONST
+ZLIB_INTERNAL
+ZLIB_IO_MAX
+Z_PREFIX
+Z_SOLO
+Z_U4
+_AMIGA
+_FILE_OFFSET_BITS
+_LARGEFILE64_SOURCE
+_LFS64_LARGEFILE
+_WIN32_WCE
+_WINDLL
+__ARM_NEON
+__ARM_NEON__
+__BEOS__
+__COVERITY__
+__CYGWIN__
+__DLL__
+__GO32__
+__IBMCPP__
+__IBMC__
+__MACTYPES__
+__MINGW32__
+__MSDOS__
+__MVS__
+__NT__
+__OS2__
+__OS400__
+__PPC64__
+__TURBOC__
+__WATCOMC__
+__WIN32__
+__cplusplus
+__loongarch_sx
+__mips_msa
+const
+png_debug
+png_debug1
+png_debug2
+window_bits
+z_const
+z_off_t

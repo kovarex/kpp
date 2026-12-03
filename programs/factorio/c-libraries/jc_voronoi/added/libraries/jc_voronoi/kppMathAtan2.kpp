@@ -1,0 +1,4 @@
+// The atan2 the game's jc_voronoi calls (defines.txt's JCV_ATAN2, as kpp-native's jc_voronoi.cpp defined it): the
+// game's deterministic Math::atan2, which the game's Triangulation defines for C under this name (in Factorio's
+// C++, Triangulation.cpp's JCV_ATAN2 is Math::atan2 itself).
+extern "C" double kppMathAtan2(double y, double x);

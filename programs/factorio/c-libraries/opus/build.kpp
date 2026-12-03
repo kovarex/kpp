@@ -1,0 +1,10 @@
+// opus, converted to kpp from Factorio's libraries/opus by kpp's programs/factorio/convert.cmd (C's rules,
+// kpp --c-sources), which copies this file beside it. A scoped library (design.md 16): its C functions keep
+// their C names, which the C code that decodes the game's opus streams calls (opusfile's, which sdl-mixer
+// calls). Rooted at its own directory, whose C headers the game's `--ext .kpp` leaves out.
+void build(Project& project)
+{
+  Library& opus = project.library("opus");
+  opus.version = "1.4"; // (its OPUS_SET_INBAND_FEC takes 2, which 1.4 added, and it has no 1.5's DRED)
+  opus.root(".");
+}

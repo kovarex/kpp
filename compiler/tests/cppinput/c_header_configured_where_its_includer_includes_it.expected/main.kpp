@@ -1,0 +1,15 @@
+private int sent = 0;
+
+extern "C" int send_it(int size)
+{
+  sent += size;
+  return size;
+}
+
+int main(void)
+{
+  send_it(3);
+  if (sent != 3)
+    return 2;
+  return 5 == 5 ? 0 : 3;
+}

@@ -8,14 +8,15 @@
 #   python -I tools/ports/fix-null.py WARNINGS ROOT...
 #
 # Only files under a ROOT (the converted trees) are rewritten; a site anywhere else (the stdlib, a
-# hand-written stub), or a token at LINE:COL that is no literal 0 (`0`, `0u`, `0L`, `0ull`...), fails
-# the run: nothing is guessed. Prints the count of sites rewritten.
+# hand-written stub), or a token at LINE:COL that is no literal 0 (`0`, `0u`, `0L`, `0ull`..., and `00`, `0x0` and
+# `0b0` with them, as kpp's isZeroLiteral reads one: curl's openssl.c has `backend->server_cert = 0x0;`), fails the
+# run: nothing is guessed. Prints the count of sites rewritten.
 import os
 import re
 import sys
 
 WARNING = re.compile(r'^(.*?):(\d+):(\d+): warning: the literal 0 is no pointer')
-ZERO = re.compile(r'0[uUlL]*(?![0-9A-Za-z_.])')
+ZERO = re.compile(r'(?:0[xXbB]0+|0+)[uUlL]*(?![0-9A-Za-z_.])')
 
 
 def main():

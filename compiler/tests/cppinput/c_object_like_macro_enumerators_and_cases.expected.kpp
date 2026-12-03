@@ -1,0 +1,34 @@
+/* An object-like macro that writes enumerators, and one that writes a switch's cases, through an X macro: libpng's
+   PNG_KNOWN_CHUNKS in pngstruct.h's `typedef enum { PNG_KNOWN_CHUNKS PNG_INDEX_unknown } png_index;`, whose PNG_CHUNK
+   writes `PNG_INDEX_IHDR = (0),` and so on, and in pngrutil.c's switch, where it writes `case png_IHDR: return
+   PNG_INDEX_IHDR;` before its default. The parse read a name in capitals before an enumerator, and before a case's
+   label or the switch's end, as an error ("expected ..."); each is now a macro's use (MacroDecl, MacroStmt), which the
+   conversion writes out. */
+
+private typedef enum
+{
+  INDEX_IHDR = (0),    INDEX_PLTE = (1),    INDEX_IDAT = (2),    INDEX_IEND = (3),
+  INDEX_unknown
+} chunk_index;
+
+private chunk_index index_from_name(unsigned name)
+{
+  switch (name)
+  {
+    case (((unsigned)(73) << 24) | ((unsigned)(72) << 16) | ((unsigned)(68) << 8) | (unsigned)(82)): return INDEX_IHDR;
+    case (((unsigned)(80) << 24) | ((unsigned)(76) << 16) | ((unsigned)(84) << 8) | (unsigned)(69)): return INDEX_PLTE;
+    case (((unsigned)(73) << 24) | ((unsigned)(68) << 16) | ((unsigned)(65) << 8) | (unsigned)(84)): return INDEX_IDAT;
+    case (((unsigned)(73) << 24) | ((unsigned)(69) << 16) | ((unsigned)(78) << 8) | (unsigned)(68)): return INDEX_IEND;
+    fallthrough;
+    default:
+      return INDEX_unknown;
+  }
+}
+
+int main(void)
+{
+  if (index_from_name((((unsigned)(73) << 24) | ((unsigned)(68) << 16) | ((unsigned)(65) << 8) | (unsigned)(84))) != INDEX_IDAT || index_from_name((((unsigned)(116) << 24) | ((unsigned)(69) << 16) | ((unsigned)(88) << 8) | (unsigned)(116))) != INDEX_unknown ||
+      INDEX_unknown != 4)
+    return 1;
+  return 0;
+}

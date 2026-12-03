@@ -1,0 +1,2 @@
+# The directory below Factorio's libraries\ of the library's sources.
+SDL3

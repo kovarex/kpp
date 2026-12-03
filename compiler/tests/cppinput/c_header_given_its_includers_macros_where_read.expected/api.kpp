@@ -1,0 +1,14 @@
+/* Its declaration once, as a guard holds it (zstd.h's ZSTD_H_235446), but for its last line, which C reads at each
+   #include. internal.h #defines api_is_error after its #include of this file, which pool.c includes before pool.h:
+   C reads api_is_error here as the function's name in every file, as pool.h's #include of it reads nothing more. */
+// macro written out at its uses: API_H_MAIN
+
+extern "C" int api_is_error(int code)
+{
+  return code != 0;
+}
+
+extern "C" int api_version(void)
+{
+  return 3;
+}

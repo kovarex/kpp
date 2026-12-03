@@ -1,0 +1,42 @@
+/* A system header's macro whose body is an integer 0, given to or compared with a pointer, which C takes for a null
+   pointer constant (C11 6.3.2.3) and kpp, whose C import has the macro as an integer constant, does not ("an integer 0
+   is no pointer: write nullptr"): X11's `#define None 0L`, which SDL3's X11 toolkit compares with a GC, a pointer
+   (`if (data->ctx == None)`), and which X11 gives its XIDs, integers, too. The converter writes nullptr for it where it
+   knows the other side is a pointer (an initializer, an assignment, a comparison either way round, a return value, an
+   argument), and leaves it where that is an integer (Window, an XID). */
+
+private struct context
+{
+  int unused;
+};
+
+if constexpr (config::platform == Platform::Linux)
+{
+  private typedef struct context *Context;
+
+  private int is_none(Context context) { return context == nullptr; }
+  private Context none(void) { return nullptr; }
+}
+
+int main(void)
+{
+  int failures = 0;
+  when (config::platform == Platform::Linux) Context context = nullptr;
+  when (config::platform == Platform::Linux) struct context made;
+  when (config::platform == Platform::Linux) Window window = None;
+  if constexpr (config::platform == Platform::Linux)
+  {
+    if (!is_none(context) || nullptr != context)
+      failures++;
+    context = &made;
+    if (is_none(context))
+      failures++;
+    context = nullptr;
+    if (context != none() || window != 0)
+      failures++;
+    if (!is_none(nullptr))
+      failures++;
+  }
+  std::print(failures, "\n");
+  return failures;
+}

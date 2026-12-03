@@ -1,0 +1,11 @@
+int main(void)
+{
+  struct Buffer buffer;
+  int failures = 0;
+  dyn_load();
+  failures += dyn_count_name((char*)"name", "s") != 5;
+  dyn_fill(&buffer, (char*)"text");
+  failures += buffer.text[0] != 't' || buffer.text[4] != 0;
+  std::print(failures, "\n");
+  return failures;
+}

@@ -1,0 +1,26 @@
+// spec: an asm statement that is not GCC's form is an error where it is written, and the statements after it are read as before it: a template that is no string literal, a name between its strings (C's `"movl " REGISTER`, which kpp's literals do not join), an operand's name without its `]`, a token after the template that is no colon, a colon past the clobbers (past an asm goto's labels), a label that is no name (gcc_asm_statements)
+// error: gcc_asm_statement_malformed_is_error.kpp:13: error: an asm statement's template is a string literal: `asm volatile("pause")`
+// error: gcc_asm_statement_malformed_is_error.kpp:14: error: a name next to a string literal (only string literals concatenate)
+// error: gcc_asm_statement_malformed_is_error.kpp:15: error: expected ']' after an asm operand's name
+// error: gcc_asm_statement_malformed_is_error.kpp:16: error: expected ':' or ')' after an asm statement's template
+// error: gcc_asm_statement_malformed_is_error.kpp:17: error: an asm statement has its template, outputs, inputs, clobbers and an asm goto's labels, no more
+// error: gcc_asm_statement_malformed_is_error.kpp:18: error: an asm goto's labels are names: `asm goto("jmp %l0" : : : : done)`
+const char* REGISTER = "%%eax";
+
+i32 malformed(i32 x)
+{
+  i32 r = 0;
+  __asm__(r : "=r"(r));
+  __asm__("movl " REGISTER ", %0" : "=r"(r));
+  __asm__("nop" : "=r"(r) : [in "r"(x));
+  __asm__("nop" x);
+  __asm__("nop" : "=r"(r) : : : );
+  asm goto("nop" : : : : "done");
+  r += x;
+  return r;
+}
+
+int main()
+{
+  return malformed(1);
+}

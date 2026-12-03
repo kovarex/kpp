@@ -1,0 +1,97 @@
+// spec: GCC's atomic builtins, which C code calls on an integer or a pointer and clang declares itself: the __sync_ forms (each operation fetching before and after it, compare-and-swap of a value and of a pointer, lock_test_and_set and lock_release, synchronize) and the __atomic_ ones in a memory order, a constant one or not (load, store, exchange, compare-exchange strong and weak, the fetch operations, test_and_set and clear, the fences, the lock-free questions); each prints what the snippet's code built by clang 19 prints, at -O0 and -O2
+// found converting SDL3 for Linux: SDL_atomic.c's and SDL_spinlock.c's __sync_bool_compare_and_swap, __atomic_load_n and their kin were "'__sync_bool_compare_and_swap' is not declared" (17 errors)
+extern "C" import "stdio.h";
+
+int main()
+{
+  i32 i = 10;
+  printf("%d ", __sync_fetch_and_add(&i, 5));
+  printf("%d ", __sync_add_and_fetch(&i, 5));
+  printf("%d ", __sync_fetch_and_sub(&i, 3));
+  printf("%d ", __sync_sub_and_fetch(&i, 7));
+  printf("%d ", __sync_fetch_and_or(&i, 0x21));
+  printf("%d ", __sync_or_and_fetch(&i, 0x100));
+  printf("%d ", __sync_fetch_and_and(&i, 0xF0));
+  printf("%d ", __sync_and_and_fetch(&i, 0x30));
+  printf("%d ", __sync_fetch_and_xor(&i, 0xFF));
+  printf("%d ", __sync_xor_and_fetch(&i, 0x0F));
+  printf("%d ", __sync_fetch_and_nand(&i, 0x50));
+  printf("%d\n", __sync_nand_and_fetch(&i, 0x7));
+
+  u8 b = 250;
+  printf("%d ", i32(__sync_fetch_and_add(&b, 10)));
+  printf("%d ", i32(b));
+  u16 h = 3;
+  printf("%d ", i32(__sync_sub_and_fetch(&h, 5)));
+  i64 w = -5;
+  printf("%lld ", __sync_add_and_fetch(&w, i64(1) << 40));
+  u32 u = 0xFFFFFFFFu;
+  printf("%u\n", __sync_add_and_fetch(&u, 2));
+
+  i32 c = 5;
+  bool ok = __sync_bool_compare_and_swap(&c, 4, 9);
+  printf("%d %d ", i32(ok), c);
+  ok = __sync_bool_compare_and_swap(&c, 5, 9);
+  printf("%d %d ", i32(ok), c);
+  i32 before = __sync_val_compare_and_swap(&c, 9, 12);
+  printf("%d %d ", before, c);
+  before = __sync_val_compare_and_swap(&c, 9, 13);
+  printf("%d %d\n", before, c);
+
+  i32 x = 1;
+  i32 y = 2;
+  i32* p = &x;
+  i32* old = __sync_val_compare_and_swap(&p, &x, &y);
+  printf("%d %d ", *old, *p);
+  void* vp = &x;
+  void* previous = __atomic_exchange_n(&vp, &y, __ATOMIC_SEQ_CST);
+  printf("%d %d ", *(i32*)previous, *(i32*)vp);
+  ok = __sync_bool_compare_and_swap(&vp, &x, &x);
+  printf("%d %d\n", i32(ok), *(i32*)__atomic_load_n(&vp, __ATOMIC_ACQUIRE));
+
+  i32 lock = 0;
+  printf("%d ", __sync_lock_test_and_set(&lock, 1));
+  printf("%d ", __sync_lock_test_and_set(&lock, 1));
+  __sync_lock_release(&lock);
+  printf("%d\n", lock);
+
+  i64 l = -5;
+  printf("%lld ", __atomic_load_n(&l, __ATOMIC_ACQUIRE));
+  __atomic_store_n(&l, i64(1) << 40, __ATOMIC_RELEASE);
+  printf("%lld ", __atomic_exchange_n(&l, -1, __ATOMIC_ACQ_REL));
+  printf("%lld ", __atomic_fetch_add(&l, 3, __ATOMIC_RELAXED));
+  printf("%lld ", __atomic_add_fetch(&l, 3, __ATOMIC_CONSUME));
+  printf("%lld ", __atomic_fetch_sub(&l, 10, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_sub_fetch(&l, 10, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_fetch_and(&l, 0x7F, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_and_fetch(&l, 0x3C, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_fetch_or(&l, 0x101, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_or_fetch(&l, 0x2, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_fetch_xor(&l, 0xFF, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_xor_fetch(&l, 0x1, __ATOMIC_SEQ_CST));
+  printf("%lld ", __atomic_fetch_nand(&l, 0x6, __ATOMIC_SEQ_CST));
+  printf("%lld\n", __atomic_nand_fetch(&l, 0x6, __ATOMIC_SEQ_CST));
+
+  i16 s = 7;
+  i16 expected = 7;
+  ok = __atomic_compare_exchange_n(&s, &expected, 9, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+  printf("%d %d %d ", i32(ok), i32(s), i32(expected));
+  ok = __atomic_compare_exchange_n(&s, &expected, 11, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+  printf("%d %d %d ", i32(ok), i32(s), i32(expected));
+  i32 order = __ATOMIC_SEQ_CST;
+  ok = __atomic_compare_exchange_n(&s, &expected, 13, false, order, order);
+  printf("%d %d %d\n", i32(ok), i32(s), i32(expected));
+
+  u8 flag = 0;
+  bool was = __atomic_test_and_set(&flag, __ATOMIC_SEQ_CST);
+  bool still = __atomic_test_and_set(&flag, __ATOMIC_ACQUIRE);
+  __atomic_clear(&flag, __ATOMIC_RELEASE);
+  printf("%d %d %d ", i32(was), i32(still), i32(flag));
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  __atomic_thread_fence(__ATOMIC_RELAXED);
+  __atomic_signal_fence(__ATOMIC_ACQUIRE);
+  __sync_synchronize();
+  printf("%d %d %d\n", i32(__atomic_always_lock_free(sizeof(i64), 0)), i32(__atomic_always_lock_free(3, 0)),
+         i32(__atomic_is_lock_free(sizeof(i16), 0)));
+  return 0;
+}

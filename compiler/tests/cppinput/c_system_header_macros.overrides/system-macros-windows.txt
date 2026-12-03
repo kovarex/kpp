@@ -1,0 +1,9 @@
+// c_system_header_macros's system headers on windows, as system-macros.py writes them with Visual Studio's clang-cl
+// (MSVC's and the Windows SDK's headers), cut to what main.c asks.
+#include <inttypes.h>
+#define PRIu32 "u"
+#include <stdint.h>
+#include <string.h>
+missing <endian.h>
+// <arm_neon.h> does not compile alone here: "NEON support not enabled"
+failing <arm_neon.h>

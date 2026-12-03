@@ -1,0 +1,2 @@
+requires config::platform == Platform::Windows;
+extern "C" import "winsock2.h";

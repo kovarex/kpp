@@ -1,0 +1,56 @@
+// spec: what clang builds of GCC's asm statement and kpp does not yet is an error until it is built, never an asm call of other operands: MSVC's `__asm { ... }` and `__asm nop`, asm goto, x86's flag outputs (`=@ccz`) and its other constraints that are more than a letter's registers (`k`, AVX-512's masks), a class or a bit-field as an operand in a register, an input tied to an output in memory, the address constraint `p`, an input of float tied to an output of int32 (which LLVM refuses), and the clobber "unwind" (gcc_asm_statements)
+// arch: x86_64 (x86's constraints)
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:27: error: codegen does not support MSVC's __asm statement yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:28: error: codegen does not support MSVC's __asm statement yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:29: error: codegen does not support asm goto yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:30: error: codegen does not support the asm constraint '=@ccz' yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:31: error: codegen does not support the asm constraint '=k' yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:32: error: codegen does not support an asm output of Pair in a register yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:33: error: codegen does not support an asm input of Pair in a register yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:34: error: codegen does not support an asm output into a bit-field yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:35: error: codegen does not support an asm input tied to an output in memory yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:36: error: codegen does not support the asm constraint 'p' yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:37: error: codegen does not support an asm input of float tied to an output of int32 yet
+// error: gcc_asm_statement_forms_are_not_supported_yet.kpp:38: error: codegen does not support the asm clobber "unwind" yet
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Bits
+{
+  u32 low : 4;
+  u32 high : 28;
+};
+
+void msvcBlock() { __asm { nop } }
+void msvcLine() { __asm nop }
+void gotoForm(i32 x) { asm goto("testl %0, %0\n\tjz %l1" : : "r"(x) : : skipped); x = 1; skipped: (void)x; }
+void flagOutput(i32 x) { bool z = false; __asm__("cmpl $0, %1" : "=@ccz"(z) : "r"(x)); (void)z; }
+void maskRegister(i32 x) { __asm__("" : "=k"(x)); }
+void classOutput() { Pair p; __asm__("" : "=r"(p)); }
+void classInput(Pair p) { __asm__("" : : "r"(p)); }
+void bitFieldOutput(Bits& b) { __asm__("" : "=r"(b.low)); }
+void tiedToMemory(i32 x) { __asm__("" : "=m"(x) : "0"(x)); }
+void address(i32* p) { __asm__("" : : "p"(p)); }
+void floatTiedToInteger(f32 x) { i32 r; __asm__("" : "=r"(r) : "0"(x)); (void)r; }
+void unwindClobber() { __asm__("" : : : "unwind"); }
+
+int main()
+{
+  Bits b;
+  msvcBlock();
+  msvcLine();
+  gotoForm(1);
+  flagOutput(1);
+  maskRegister(1);
+  classOutput();
+  classInput(Pair{});
+  bitFieldOutput(b);
+  tiedToMemory(1);
+  address(nullptr);
+  floatTiedToInteger(1.0f);
+  unwindClobber();
+  return 0;
+}

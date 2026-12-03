@@ -1,0 +1,10 @@
+# The files the case's conversion is given (cppinput.ps1: a C case with a .sources file is given them alone).
+libraries/thing/src/main.c
+libraries/thing/src/audio/dummy/null.c
+libraries/thing/src/audio/dummy/null.h
+libraries/thing/src/video/dummy/null.c
+libraries/thing/src/video/dummy/null.h
+libraries/thing/src/gpu/gpu.c
+libraries/thing/src/gpu/gpu.h
+libraries/thing/src/render/gpu/render.c
+libraries/thing/src/render/gpu/render.h

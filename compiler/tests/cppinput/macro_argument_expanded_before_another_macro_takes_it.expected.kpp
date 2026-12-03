@@ -1,0 +1,29 @@
+// A macro's argument that its body passes on to another macro, which stringizes or pastes it: C++ puts the argument
+// in with its macros expanded ([cpp.subst] 1), so `STR(VERSION)` through `#define STR(x) STR2(x)` is "3" and
+// `CAT(load, MODULE)` through `#define CAT(a, b) CAT2(a, b)` is load2. The conversion put in the argument as it is
+// spelled: "VERSION", a silent wrong string, and loadMODULE. An argument that the macro naming it stringizes or
+// pastes itself is its spelling, as in C++.
+private const auto MODULE = 2;
+private const auto VERSION = 3;
+
+i32 load2() { return 7; }
+i32 loadMODULE() { return 1; }
+
+bool same(const char* a, const char* b)
+{
+  while (*a != 0 && *a == *b)
+  {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+i32 main()
+{
+  if (!same("3", "3") || !same("2", "2") || !same("VERSION", "VERSION"))
+    return 1;
+  if (load2() != 7 || loadMODULE() != 1)
+    return 2;
+  return 0;
+}

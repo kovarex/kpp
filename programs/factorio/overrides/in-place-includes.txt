@@ -1,0 +1,15 @@
+# The headers a file includes as its own code (kpp --convert, compiler\src\Converter\SourceEdits.inl): `FILE: HEADER`,
+# each as Factorio's repository names it. HEADER's text is written in place of FILE's #include of it, as the
+# preprocessor reads it, and is converted as FILE's code, and on its own not at all. imgui's stb headers, which
+# its files include with their implementations, made by the macros the files define before them.
+# stb_textedit.h, the editor of imgui's input boxes: its declarations in imgui_internal.h, in its namespace
+# ImGuiStb, for the string type it names there (`#define STB_TEXTEDIT_STRING ImGuiTextEditState`); its
+# implementation in imgui.cpp, in that namespace again, after the functions and keys it calls
+# (STB_TEXTEDIT_LAYOUTROW, STB_TEXTEDIT_K_LEFT, ...).
+libraries/imgui/imgui_internal.h: libraries/imgui/stb_textedit.h
+libraries/imgui/imgui.cpp: libraries/imgui/stb_textedit.h
+# stb_truetype.h, fontstash's copy (build.kpp's imgui.include("libraries/fontstash")), in imgui_draw.cpp: its
+# functions static to that file (STBTT_STATIC), allocating through imgui (`#define STBTT_malloc(x,u) ((void)(u),
+# ImGui::MemAlloc(x))`). Not the stb_rect_pack.h imgui_draw.cpp includes before it, static to it too: the game's
+# stb_rect_pack library is that file (c-libraries\stb_rect_pack), and imgui packs with it, as TextureProcessor does.
+libraries/imgui/imgui_draw.cpp: libraries/fontstash/stb_truetype.h

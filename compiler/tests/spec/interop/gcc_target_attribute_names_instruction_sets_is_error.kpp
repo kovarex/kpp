@@ -1,0 +1,18 @@
+// spec: GCC's target attribute names x86's instruction sets, each LLVM's feature of its name: a name that is none of them is an error, not a feature that LLVM ignores with a warning ("'+sse5' is not a recognized feature for this target (ignoring feature)"), and arch=, which names a processor, is not supported yet
+// arch: x86_64 (x86's instruction sets)
+// error: gcc_target_attribute_names_instruction_sets_is_error.kpp:5: error: GCC's target attribute names "sse5", which is none of x86's instruction sets kpp knows
+// error: gcc_target_attribute_names_instruction_sets_is_error.kpp:10: error: GCC's target attribute's "arch=haswell" is not supported: kpp takes the instruction sets by name ("avx2,fma")
+__attribute__((target("sse4.2,sse5"))) int five()
+{
+  return 5;
+}
+
+__attribute__((target("avx2,arch=haswell"))) int haswell()
+{
+  return 4;
+}
+
+int main()
+{
+  return five() + haswell() == 9 ? 0 : 1;
+}

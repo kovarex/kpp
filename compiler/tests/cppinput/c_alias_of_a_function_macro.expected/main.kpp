@@ -1,0 +1,9 @@
+/* (a file's own alias, as a header's) */
+
+int main(void)
+{
+  int high = ((7) < (0) ? (0) : (7) > (5) ? (5) : (7));
+  int low = ((-3) < (0) ? (0) : (-3) > (5) ? (5) : (-3));
+  int twice = ((4) * 2);
+  return high == 5 && low == 0 && twice == 8 ? 0 : 1;
+}

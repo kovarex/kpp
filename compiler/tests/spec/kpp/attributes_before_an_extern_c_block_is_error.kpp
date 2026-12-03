@@ -1,0 +1,11 @@
+// spec: attributes before `extern "C" { ... }` are no declaration's: an error, as in C++, not dropped (before `extern "C"` of one declaration they are its own: kpp/extern_c_after_attributes)
+// error: attributes_before_an_extern_c_block_is_error.kpp:6: error: attributes before extern "C" { ... } are no declaration's: write them on the declarations inside it
+extern "C" import "stdlib.h";
+
+[[noreturn]]
+extern "C"
+{
+  void stopNow(i32 code) { exit(code); }
+}
+
+i32 main() { return 0; }

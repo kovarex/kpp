@@ -1,0 +1,4 @@
+# The system libraries both builds link, which imgui.cpp names in #pragma comment(lib) lines and the conversion
+# drops: imm32, for imgui's Win32 IME function (ImeSetInputScreenPosFn_DefaultImpl, io's default, which the
+# harness replaces but both builds link). user32, its clipboard's, kpp links itself.
+imm32

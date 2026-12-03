@@ -1,0 +1,10 @@
+# The C interfaces opusfile uses, which its conversion parses (inputs.txt) and does not write: ogg's, whose
+# headers stay C, imported by the converted files, and opus's: opus is a scoped library, its names written
+# opus::opus_decode (uses.txt), its includes importing nothing.
+ogg.h
+os_types.h
+config_types.h
+opus.h
+opus_defines.h
+opus_types.h
+opus_multistream.h

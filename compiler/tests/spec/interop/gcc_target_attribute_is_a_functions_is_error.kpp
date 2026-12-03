@@ -1,0 +1,14 @@
+// spec: GCC's target attribute is a function's, the instruction sets its code may use, and takes a string literal: on a variable it is an error (GCC and clang ignore it there with a warning), and so is one without a string
+// error: gcc_target_attribute_is_a_functions_is_error.kpp:4: error: GCC's target attribute is a function's: the instruction sets its code may use
+// error: gcc_target_attribute_is_a_functions_is_error.kpp:6: error: GCC's target attribute takes string literals without escapes: `target("sse4.1,avx2")`
+__attribute__((target("avx2"))) int counted = 0;
+
+__attribute__((target(sse4))) int bare()
+{
+  return counted;
+}
+
+int main()
+{
+  return bare();
+}

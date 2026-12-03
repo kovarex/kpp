@@ -1,0 +1,34 @@
+/* An #if line whose macros are no expressions of their own, read as C reads it: its macros written out first (C11
+   6.10.1p4), then evaluated (IfEval::writeOutMacros). libpng's png.c checks its list of chunks so, with an X macro
+   of operators: `#if 0 PNG_KNOWN_CHUNKS < 0`. The converter could not read such a line ("cannot evaluate"). */
+
+/* the indexes in order: each `!= (index) || ((index)+1)`, false to the end */
+extern "C" int inOrder = 1;
+
+/* and out of order */
+extern "C" int outOfOrder = 1;
+
+/* names pasted from the list's, given to a function-like macro */
+private const auto c_A = 65;
+private const auto c_B = 66;
+private const auto c_C = 91;
+extern "C" int someInvalid = 1;
+
+/* an operator and its operand from a function-like macro */
+extern "C" int greater = 1;
+
+/* a macro of itself (the name left is 0) beside an operator's macro */
+// TODO(kpp) macro: #define EQUALS ==
+extern "C" int self = 1;
+
+/* variadic arguments written out before they are put in */
+extern "C" int sum = 1;
+
+/* a macro whose body names a function-like macro the line's next words call */
+extern "C" int twice = 1;
+
+/* a name pasted, then compared through an operator's macro */
+private const auto TWELVE = 12;
+extern "C" int pasted = 1;
+
+int main(void) { return inOrder + outOfOrder + someInvalid + greater + self + sum + twice + pasted == 8 ? 0 : 1; }

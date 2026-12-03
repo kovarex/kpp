@@ -13,10 +13,21 @@ __SCITECH_SNAP__
 __SCO__
 __USLC__
 __cplusplus
+# clang's __has_include, which the conversion defines only with the library's system headers (system-macros-PLATFORM.txt,
+# their answers): undefined without them, glad.c's `#ifdef __has_include` `#if __has_include(<winapifamily.h>)` is
+# its `#elif _MSC_VER >= 1700 && !_USING_V110_SDK71_`, whose HAVE_WINAPIFAMILY is the C build's (the Windows SDK has
+# winapifamily.h).
 __has_include
-# Defined in the C build, but every #if testing it is answered the same:
-# WINAPI_FAMILY_PARTITION: glad.c's `!WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) && ...(APP)` (IS_UWP): 0 on the desktop, as undefined
-WINAPI_FAMILY_PARTITION
 # Linux's: its #if chains reach these where Windows' stop at _WIN32 or _MSC_VER (undefined there too)
 __ANDROID__
 __SYMBIAN32__
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+GLAPI
+KHRONOS_MAX_ENUM
+# APIENTRY: on Windows glad.h includes windows.h first, whose APIENTRY is WINAPI (__stdcall), which x64
+# ignores: the fallback's empty one is the same convention; Linux's and FreeBSD's headers have none.
+APIENTRY
+APIENTRYP

@@ -1,0 +1,11 @@
+hadd_ps 3 7 30 75
+hsub_ps -1 -1 -10 -15
+hadd_pd 3 35
+hsub_pd -1 -15
+shuffle_epi8 73 72 65 64 0 0 67 73 6c 6c 6c 6c 64 73 64 67
+maddubs_epi16 32767 -384 100 39 16256 0 0 -32640
+packus_epi32 0 0 -1 -1 -1 1 -32768 0
+shuffle_epi8 in sse4.1 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67
+hadd_ps in sse4.1 3 7 11 15
+static member 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64
+template 3 7 11 16

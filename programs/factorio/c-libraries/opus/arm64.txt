@@ -1,0 +1,6 @@
+# opus's Linux arm64 code differs from its x86-64 code: float_cast.h's float2int is SSE's cvtss2si on x86-64 and
+# its last fallback, floor(.5+flt), on arm64 (source-edits.txt makes the fallback a function, as x86-64's), and
+# its import of intrin.h (Windows' ecintrin.h includes intrin0.h) is x86-64's alone, which the merges write in
+# c-imports-x86.kpp. So convert.cmd converts opus for Linux arm64 too (linux-arm64-predefines.txt), and makes that
+# conversion one with Linux x86-64's by config::arch before the platforms' merges. (harness.cmd converts for
+# Windows alone.)

@@ -1,0 +1,46 @@
+/* A system header's function-like macros where the library's code calls them, which no file the converter reads
+   defines (OpenSSL's BIO_reset(b), glibc's FD_SET(fd, set)): written out there as C expands them, as the library's
+   system-macros-PLATFORM.txt has them (the names its code calls, which system-macros.py lists too), each platform's
+   (stdint.h's UINT64_C pastes UL on Linux, ULL on Windows), and as kpp's C import reads the header, whose
+   declarations the code compiles against (glibc's fd_set has its member fds_bits there, with _GNU_SOURCE, and
+   __fds_bits in the library's C build). One whose header declares a function of the name too is the function's call
+   (`functions`: glibc's isdigit, whose macro reads its locale's table), and an object-like system macro in a body is
+   written out too, but for a plain constant, which the C import declares (glibc's __NFDBITS, `(8 * (int) sizeof
+   (__fd_mask))`, is written out in __FD_ELT, and __S_IFMT, 0170000, kept in S_ISDIR). A call that is a type is that
+   type for the parse too: OpenSSL's `STACK_OF(X509) *chain`, a parameter's (a parse error) and a local's (a
+   multiplication), is `struct stack_st_X509 *chain`. (The test machines have no OpenSSL: its STACK_OF is given to
+   stddef.h in the case's system headers, a struct of the case's own.) They were names nothing declares, kept as
+   written, and the conversion left out <sys/select.h>, which imported nothing. */
+
+private struct stack_st_item
+{
+  int count;
+};
+
+private int countedOfmain(const struct stack_st_item *stack) { return stack->count; }
+
+int main(void)
+{
+  struct stack_st_item one = {3};
+  struct stack_st_item *stack = &one;
+  uint64_t big = (config::platform == Platform::Windows ? (0x123456789ULL) : 0x123456789UL);
+  if (countedOfmain(stack) != 3 || big >> 32 != 1 || (uint32_t)big != 0x23456789u || !isdigit('7') || isdigit('x'))
+    return 1;
+  if constexpr (config::platform == Platform::Linux)
+  {
+    {
+      fd_set set;
+      { unsigned int __i; fd_set *__arr = (&set); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) ((__arr)->fds_bits)[__i] = 0; }
+      ((void) (((&set)->fds_bits)[((3) / (8 * (int) sizeof (__fd_mask)))] |= ((__fd_mask) (1UL << ((3) % (8 * (int) sizeof (__fd_mask)))))));
+      ((void) (((&set)->fds_bits)[((70) / (8 * (int) sizeof (__fd_mask)))] |= ((__fd_mask) (1UL << ((70) % (8 * (int) sizeof (__fd_mask)))))));
+      if (!((((&set)->fds_bits)[((3) / (8 * (int) sizeof (__fd_mask)))] & ((__fd_mask) (1UL << ((3) % (8 * (int) sizeof (__fd_mask)))))) != 0) || ((((&set)->fds_bits)[((4) / (8 * (int) sizeof (__fd_mask)))] & ((__fd_mask) (1UL << ((4) % (8 * (int) sizeof (__fd_mask)))))) != 0) || !((((&set)->fds_bits)[((70) / (8 * (int) sizeof (__fd_mask)))] & ((__fd_mask) (1UL << ((70) % (8 * (int) sizeof (__fd_mask)))))) != 0))
+        return 2;
+    }
+    {
+      struct stat info;
+      if (stat(".", &info) != 0 || !((((info.st_mode)) & __S_IFMT) == (__S_IFDIR)) || ((((info.st_mode)) & __S_IFMT) == (__S_IFREG)))
+        return 3;
+    }
+  }
+  return 0;
+}

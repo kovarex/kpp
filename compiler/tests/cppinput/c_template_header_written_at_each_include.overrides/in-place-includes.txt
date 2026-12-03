@@ -1,0 +1,5 @@
+# ops.c includes op_func.h twice, with OP_NAME and OP_KIND defined otherwise each time, and syms.h with SYM's definitions;
+# ops.h includes syms.h with SYM's declarations.
+libraries/thing/ops.c: libraries/thing/op_func.h
+libraries/thing/ops.c: libraries/thing/syms.h
+libraries/thing/ops.h: libraries/thing/syms.h

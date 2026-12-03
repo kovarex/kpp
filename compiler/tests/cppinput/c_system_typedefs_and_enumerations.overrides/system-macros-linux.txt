@@ -1,0 +1,10 @@
+// c_system_typedefs_and_enumerations's system headers on linux, as system-macros.py writes them with clang 19 for
+// x86_64-unknown-linux-gnu and Ubuntu 24.04's headers (glibc 2.39), cut to what main.c asks.
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/types.h>
+declare enum __rlimit_resource { RLIMIT_CPU = 0, RLIMIT_FSIZE = 1, RLIMIT_DATA = 2, RLIMIT_STACK = 3, RLIMIT_CORE = 4, __RLIMIT_RSS = 5, RLIMIT_NOFILE = 7, __RLIMIT_OFILE = RLIMIT_NOFILE, RLIMIT_AS = 9, __RLIMIT_NPROC = 6, __RLIMIT_MEMLOCK = 8, __RLIMIT_LOCKS = 10, __RLIMIT_SIGPENDING = 11, __RLIMIT_MSGQUEUE = 12, __RLIMIT_NICE = 13, __RLIMIT_RTPRIO = 14, __RLIMIT_RTTIME = 15, __RLIMIT_NLIMITS = 16, __RLIM_NLIMITS = __RLIMIT_NLIMITS };
+declare typedef enum __rlimit_resource __rlimit_resource_t;
+declare typedef unsigned char __u_char;
+declare typedef __u_char u_char;
+declare int getrlimit(__rlimit_resource_t __resource, struct rlimit *__rlimits);

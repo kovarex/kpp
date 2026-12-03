@@ -5,3 +5,5 @@
 # A known failure is reported as "known"; one that starts working fails the run until its line goes, and so
 # does a line naming no snippet. 2026-11-23: 2488 of 2489 pass.
 fails interop/release_entry_keeps_the_lines_inlined_into_it  a release build's frame inlined into the entry is found at the entry's line (40), not its own (43): the C++ compiler's inline sites in the PDB, not kpp's
+build interop/gcc_asm_statements  GCC's asm statements: the writer writes the code generator's own asm calls (nop, pause, yield, cpuid), not a program's template and constraints
+build kpp/server_asm_statement_moved_and_edited  GCC's asm statement, as interop/gcc_asm_statements

@@ -10,6 +10,7 @@ DUMP_BL_TREE
 FASTEST
 FORCE_STATIC
 FORCE_STORED
+GEN_TREES_H
 HAS_vsnprintf_void
 HAVE_HIDDEN
 HAVE_S390X_VX
@@ -17,6 +18,7 @@ HAVE_STDARG_H
 HAVE_UNISTD_H
 INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
 INFLATE_STRICT
+LIT_MEM
 MACOS
 MAKECRCH
 MAKEFIXED
@@ -46,6 +48,7 @@ Z_TESTN
 Z_TESTW
 _BEOS_
 _FILE_OFFSET_BITS
+_LARGEFILE64_SOURCE
 _LFS64_LARGEFILE
 _WIN32_WCE
 __370__
@@ -71,7 +74,39 @@ __WIN32__
 __aarch64__
 __acorn
 __cplusplus
-__has_feature
 __riscos
 atarist
 pyr
+# clang's answer to deflate.c's `#if defined(__has_feature)` `#  if __has_feature(memory_sanitizer)`: 0, as the build
+# does not sanitize (clang's feature tests are its own, which kpp's converter answers for the queries it knows).
+__has_feature(memory_sanitizer)
+# Fallbacks (`#ifndef X` then `#define X value`): a name only a fallback defines is the library's question to
+# the headers before it, so its tests are listed too (kpp --convert). No header the C build reads defines these
+# first, a C runtime's neither (clang's -dM of each source file with the library's flags): it takes the library's
+# value, as the conversion does.
+BUILDFIXED
+DEF_WBITS
+DYNAMIC_CRC_TABLE
+HAVE_MEMCPY
+local
+MAX_MEM_LEVEL
+MAX_WBITS
+MSDOS
+NO_snprintf
+NO_vsnprintf
+OF
+OS2
+SYS16BIT
+TOO_FAR
+WIDECHAR
+z_const
+z_off_t
+Z_U4
+Z_U8
+# SEEK_SET: zconf.h's 0 (and SEEK_CUR 1, SEEK_END 2) are stdio.h's on every platform, which a C file that includes
+# stdio.h before zlib.h (gzguts.h) has defined first: the same values.
+SEEK_SET
+# _POSIX_C_SOURCE: gzguts.h's 200112L, which Windows' and FreeBSD's C build take; glibc's features.h has defined
+# it (200809L) before the test, a header the conversion does not read. No #if of zlib's tests its value: it
+# reaches only the system headers after it, which the conversion does not read either.
+_POSIX_C_SOURCE

@@ -53,15 +53,7 @@
         ++p;
       std::string name = line.substr(nameStart, p - nameStart);
       bool functionLike = p < line.size() && line[p] == '(';
-      std::string body = collapsedSpaces(continuationsAsSpaces(line.substr(p)));
-      for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-      {
-        size_t e = body.find("*/", c + 2);
-        body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-      }
-      if (size_t c = body.find("//"); c != std::string::npos)
-        body = body.substr(0, c);
-      body = collapsedSpaces(body);
+      std::string body = collapsedSpaces(directiveWithoutComments(collapsedSpaces(continuationsAsSpaces(line.substr(p)))));
       std::vector<std::string> params;
       if (functionLike)
       {
@@ -324,7 +316,7 @@
       std::string name = line.substr(nameStart, p - nameStart);
       bool functionLike = p < line.size() && line[p] == '(';
       std::string body = line.substr(p);
-      size_t comment = body.find("//");
+      size_t comment = lineCommentAt(body); // (outside literals: SDL's shader sources)
       std::string trailing;
       if (comment != std::string::npos)
       {
@@ -335,7 +327,8 @@
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());
-      if (knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name))
+      if ((knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name)) &&
+          !ownMacro(name))
       {
         counts.add("macro known");
         return ""; // its uses are rewritten
@@ -389,6 +382,7 @@
           // go)
           endLocalMacro(name, offset); // a redefinition without #undef replaces the earlier one
           m.from = offset;
+          m.name = name;
           localMacros[name].push_back(m);
           counts.add(m.body.empty() ? "local function-like macros that are nothing" : "local function-like macro");
           return "";
@@ -432,16 +426,22 @@
       }
       // Made of string macros (lua.h's LUA_RELEASE): their literals; another name for a macro
       // written out at its uses (luaconf.h's `#define LUALIB_API LUA_API`, LUA_API being `extern
-      // "C"`): its text.
+      // "C"`; open-vcdiff's `#define VCD_DFATAL VCD_ERROR`, VCD_ERROR starting an insertion into
+      // std::cerr; re2's `#define LOG_QFATAL LOG_FATAL`, LOG_FATAL calling a function, a
+      // LogMessageFatal of the use's file and line, which a constant would make once, as the program
+      // starts, its destructor aborting): its text.
       if (!functionLike && !isStringLiterals(body) && objectMacros.count(name) &&
-          (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name))))
+          (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name)) ||
+           isStreamInsertionBody(objectMacros.at(name)) || (functionMacroNames && callsFunction(objectMacros.at(name), *functionMacroNames))))
         body = objectMacros.at(name);
-      if (!functionLike && (isSplicedMacroBody(body) || (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
+      if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
+                            (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
                             (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words,
-        // another name, a member or an element read (cppWrittenOutObject), a value that may vary.
+        // another name, the start of an insertion into a stream, a member or an element read (cppWrittenOutObject), a
+        // value that may vary.
         counts.add("spliced macros");
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
         // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
@@ -471,12 +471,7 @@
         // Checked without its comments, with tabs and line ends as spaces (lstate.h's `#define
         // CIST_LUA\t(1<<0)\t/* ... */`) and with what a character literal holds as `x`
         // (lstrlib.c's `#define L_ESC '%'`).
-        std::string checked = body;
-        for (size_t c = checked.find("/*"); c != std::string::npos; c = checked.find("/*", c))
-        {
-          size_t e = checked.find("*/", c + 2);
-          checked.replace(c, (e == std::string::npos ? checked.size() : e + 2) - c, " ");
-        }
+        std::string checked = directiveWithoutComments(body);
         for (char& c : checked)
           if (c == '\t' || c == '\r' || c == '\n')
             c = ' ';
@@ -496,10 +491,19 @@
               checked[c] = 'x';
             }
           }
-        for (char c : checked)
+        // A qualified name in a value (re2's dfa.cc: `#define DeadState reinterpret_cast<DFA::State*>(1)`), but not as the
+        // whole body, which is written out at its uses, each definition's where a file defines the name more than once
+        // (objectMacroAt; OpenTTD's engines.h, `#define S LandscapeType::Tropic` and later `#define S EngineClass::Steam`,
+        // whose constants were two of one name), nor in a string, whose `:` makes no constant as before.
+        size_t bodyStart = checked.find_first_not_of(' '), bodyEnd = checked.find_last_not_of(' ');
+        bool qualifiedName = bodyStart != std::string::npos && isQualifiedName(checked.substr(bodyStart, bodyEnd + 1 - bodyStart));
+        for (size_t k = 0; k < checked.size(); ++k)
         {
+          char c = checked[k];
           if (c == '"')
             ++quotes;
+          else if (c == ':' && k + 1 < checked.size() && checked[k + 1] == ':' && !qualifiedName && quotes % 2 == 0)
+            ++k;
           else if (!(isIdentChar(c) || strchr(" .+-*/()<>|&~!^,'\\xX", c)))
             constant = false;
           else if (quotes % 2 == 0)
@@ -540,7 +544,10 @@
           else
             ++k;
         }
-        if (constant && (quotes == 0 || quotes == 2) && cWrittenOutMacros && (cWrittenOutMacros->count("*") || cWrittenOutMacros->count(name)))
+        // (a string of several literals too, written out as its literals: glibc's PRIu64 is `"l" "u"`, so SDL_stdinc.h's
+        // `#define SDL_PRIu64 PRIu64` is; until 2026-11-30 a TODO line, which Windows' conversion, of `"llu"`, has not)
+        if (constant && (quotes == 0 || quotes == 2 || isStringLiterals(body)) && cWrittenOutMacros &&
+            (cWrittenOutMacros->count("*") || cWrittenOutMacros->count(name)))
         {
           counts.add("C macro constants written out at their uses");
           return std::string();
@@ -550,7 +557,7 @@
           // Its function-like macros expanded, as at a use (lgc.h's `#define WHITEBITS
           // bit2mask(WHITE0BIT, WHITE1BIT)`).
           if (!localMacros.empty())
-            body = rescanMacros(body, offset);
+            body = rescanMacros(body, offset, name);
           // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.
@@ -623,6 +630,48 @@
               return std::string();
             }
           }
+          // Inside a namespace (imgui.cpp's `#define STB_TEXTEDIT_K_LEFT 0x10000` in its namespace ImGuiStb, where it
+          // configures the stb_textedit.h included after it): a macro is no namespace's, and the code after the
+          // namespace names it too (InputTextEx's `case STB_TEXTEDIT_K_LEFT:`), where the namespace's constant is not
+          // declared. A constant the code after its outermost scope names, whose value is literals alone (naming
+          // nothing the scope declares), goes before that scope, as the preprocessor makes it every later line's:
+          // private in a source file, whose macros no other file sees. (One only its scope's code names stays in it.)
+          if (!in.c && innermost && !innermost->classBody)
+          {
+            bool literals = true;
+            for (size_t k = 0; k < checked.size() && literals;)
+              if (checked[k] == '"' || checked[k] == '\'')
+              {
+                size_t e = checked.find(checked[k], k + 1);
+                k = e == std::string::npos ? checked.size() : e + 1;
+              }
+              else if (isdigit((unsigned char)checked[k]))
+                while (k < checked.size() && (isIdentChar(checked[k]) || checked[k] == '.'))
+                  ++k;
+              else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
+                literals = false;
+              else
+                ++k;
+            const ScopeRange* outermost = innermost;
+            for (const ScopeRange& r : scopeRanges)
+              if (r.begin <= offset && offset < r.end && r.begin < outermost->begin)
+                outermost = &r;
+            bool namedAfter = false;
+            for (const Token& t : toks)
+              if (t.offset >= outermost->end && t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
+                namedAfter = true;
+            if (literals && namedAfter && !outermost->classBody && !alias)
+            {
+              size_t lineStart = text.rfind('\n', outermost->begin);
+              std::string constant = (isHeader() || includedElsewhere ? "" : "private ") + declared + trailing;
+              if (lineStart == std::string_view::npos)
+                insert(0, constant + "\n");
+              else
+                insert(uint32_t(lineStart), "\n" + constant);
+              counts.add("macro constants of a namespace that the code after it names written before it");
+              return std::string();
+            }
+          }
           return indent + (innermost && innermost->classBody && !alias ? "static constexpr auto " + name + " = " + body + ";" : declared) + trailing;
         }
       }
@@ -640,41 +689,16 @@
 
     void convertPreprocessor()
     {
-      // Logical lines with continuations joined.
+      // Logical lines with continuations joined. A directive whose block comment goes on past its line (lstate.h's
+      // `#define CIST_REENTRY (1<<2) /* call is running on same invocation of`, closed on the next line) ends at the end
+      // of the line the comment closes on, as the preprocessor reads it (logicalLineEnd, preprocessText's lines).
       std::vector<std::pair<uint32_t, uint32_t>> lines;
       size_t pos = 0;
+      bool commentOpen = false;
       while (pos < text.size())
       {
-        size_t end = text.find('\n', pos);
-        if (end == std::string::npos)
-          end = text.size();
-        size_t start = pos;
-        while (end < text.size())
-        {
-          size_t last = end;
-          while (last > start && (text[last - 1] == '\r' || text[last - 1] == ' '))
-            --last;
-          if (last > start && text[last - 1] == '\\')
-          {
-            end = text.find('\n', end + 1);
-            if (end == std::string::npos)
-              end = text.size();
-            continue;
-          }
-          break;
-        }
-        // A directive whose block comment goes on past its line (lstate.h's `#define CIST_REENTRY
-        // (1<<2) /* call is running on same invocation of`, closed on the next line) ends where the
-        // comment does, as the preprocessor reads it.
-        size_t first = text.find_first_not_of(" \t", start);
-        if (first < end && text[first] == '#')
-          while (end < text.size() && opensBlockComment(text.substr(start, end - start)))
-          {
-            size_t close = text.find("*/", end);
-            end = close == std::string_view::npos ? text.size() : text.find('\n', close + 2);
-            if (end == std::string_view::npos)
-              end = text.size();
-          }
+        size_t start = pos, end = logicalLineEnd(text, pos, commentOpen);
+        commentOpen = blockCommentOpenAfter(text.substr(start, end - start), commentOpen);
         lines.push_back({uint32_t(start), uint32_t(end - start)});
         pos = end + 1;
       }
@@ -790,7 +814,7 @@
           ++p;
         std::string word = line.substr(ws, p - ws);
         std::string rest = line.substr(p);
-        size_t c = rest.find("//");
+        size_t c = lineCommentAt(rest);
         if (c != std::string::npos)
           rest = rest.substr(0, c);
         for (char& ch : rest)
@@ -854,10 +878,11 @@
                                                                     {"cstddef", "stddef.h"}, {"cassert", "assert.h"}, {"csignal", "signal.h"},
                                                                     {"clocale", "locale.h"}, {"cwctype", "wctype.h"}, {"cinttypes", "inttypes.h"}};
           bool cInterface = cInterfaceHeaders && cInterfaceHeaders->count(base);
-          if (siblingIncludes && siblingIncludes->count(header) && !cInterface)
+          if (siblingIncludes && siblingIncludes->count(header))
           {
             // A converted file of this file's directory (Lua's own headers, by names a C library's
-            // prefix would otherwise take for an import): its symbols are the program's.
+            // prefix would otherwise take for an import), never an interface header of the library (c-headers.txt),
+            // whatever its name: its symbols are the program's.
             remove(offset, removeLength);
             counts.add("includes removed");
             continue;
@@ -883,12 +908,19 @@
           auto cxx = cxxToC.find(base);
           if (cxx != cxxToC.end())
             base = cxx->second;
+          // MSVC's intrin0.h (Visual Studio 2017's, opus's celt/ecintrin.h where _MSC_VER >= 1910) is the part of
+          // intrin.h that its own headers include, _BitScanReverse's declaration among it: imported as intrin.h,
+          // which declares all of it on each target (clang's intrin0.h is MSVC's alone: elsewhere it includes the
+          // next one, which MinGW-w64 has none of, and off Windows the import of intrin.h takes immintrin.h).
+          if (base == "intrin0.h")
+            base = "intrin.h";
           // C libraries the game uses, by their include path prefix, and OpenTTD's liblzma (lzma.h).
           // (stb_rect_pack, jc_voronoi and sdf are header-only C libraries whose implementations the
-          // game compiles in its own .cpp files.)
+          // game compiles in its own .cpp files; OpenSSL is the sysroot's, which curl's TLS code and
+          // hashes call on Linux and FreeBSD.)
           static const char* cLibraries[] = {"SDL3/", "SDL2/", "SDL", "zlib", "zconf", "curl/", "png", "jpeg", "zstd", "opus", "ogg",
                                              "vorbis", "minizip", "stb_image", "fontstash", "imgui/stb_rect_pack", "jc_voronoi/", "sdf/", "glad/",
-                                             "CL/", "lzma"};
+                                             "CL/", "openssl/", "lzma"};
           bool cLibrary = false;
           for (const char* prefix : cLibraries)
             if (header.rfind(prefix, 0) == 0)
@@ -913,16 +945,21 @@
             counts.add("includes to imports");
             continue;
           }
-          // (and the POSIX headers the game's Linux code includes, imported by their paths; sys/ioctl.h, netinet/tcp.h and
-          // net/if.h OpenTTD's network code: ioctl's FIONBIO, TCP_NODELAY, IFF_BROADCAST, which were "not declared")
+          // (and the POSIX headers the game's Linux code includes, imported by their paths; curl's connect.c's for
+          // Unix sockets, interface names and TCP's options too, Linux's own <linux/tcp.h> where curl_config.h has it,
+          // and its select.c's <sys/select.h>, fd_set's and FD_SET's; sys/ioctl.h, netinet/tcp.h and net/if.h OpenTTD's
+          // network code: ioctl's FIONBIO, TCP_NODELAY, IFF_BROADCAST, which were "not declared")
           static const std::set<std::string> sysHeaders = {"sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h", "unistd.h", "poll.h",
                                                            "sys/poll.h", "termios.h", "arpa/inet.h", "arpa/nameser.h", "resolv.h",
                                                            "netinet/in.h", "netdb.h", "ifaddrs.h", "sys/socket.h", "sys/wait.h", "sys/file.h",
                                                            "sys/inotify.h", "sys/param.h", "sys/resource.h", "dlfcn.h", "execinfo.h", "pwd.h",
                                                            "setjmp.h", "cpuid.h", "pthread.h", "backtrace.h", "utime.h", "sys/mman.h", "sys/time.h",
-                                                           "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h", "sys/ioctl.h",
-                                                           "netinet/tcp.h", "net/if.h"};
-          bool sysHeader = sysHeaders.count(header) != 0; // (zlib's gzguts.h: _S_IREAD for _wopen)
+                                                           "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h",
+                                                           "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h", "sys/select.h",
+                                                           "sys/ioctl.h"};
+          // (zlib's gzguts.h: _S_IREAD for _wopen; and C: any system header the library's C build finds,
+          // system-macros-PLATFORM.txt's: SDL3's X11, D-Bus, ALSA, libdrm and evdev headers)
+          bool sysHeader = sysHeaders.count(header) != 0 || (cSystemIncludes && cSystemIncludes->count(header));
           if (cHeaders.count(lowered) || cLibrary || cInterface || sysHeader) // Windows' headers by any case (<Psapi.h>, <TlHelp32.h>)
           {
             // A C library that the game configures with #defines before its include imports through a
@@ -932,6 +969,12 @@
                                                                                  {"stb_image/stb_dxt.h", "kpp_stb_dxt.h"}};
             auto configured = configuredImports.find(header);
             std::string imported = configured != configuredImports.end() ? configured->second : cLibrary || cInterface || sysHeader ? header : lowered;
+            if (cInterface && cImportSpellings)
+              if (auto spelled = cImportSpellings->find(header); spelled != cImportSpellings->end())
+              {
+                imported = spelled->second;
+                counts.add("includes of an interface header by a relative path, imported from the libraries' directory");
+              }
             if (cInterface && cConfiguredImports)
               if (auto c = cConfiguredImports->find(base); c != cConfiguredImports->end())
                 imported = c->second;

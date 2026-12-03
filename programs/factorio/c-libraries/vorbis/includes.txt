@@ -1,0 +1,4 @@
+include
+src
+..\ogg\include
+..\ogg\include\linux

@@ -1,0 +1,3 @@
+# What kpp-native's header_only.c defines before it includes sdf.h (BitmapUtil.cpp in Factorio's C++): its
+# implementation.
+SDF_IMPLEMENTATION

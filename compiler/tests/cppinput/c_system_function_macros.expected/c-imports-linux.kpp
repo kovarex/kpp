@@ -1,0 +1,3 @@
+requires config::platform == Platform::Linux;
+extern "C" import "sys/select.h";
+extern "C" import "sys/stat.h";

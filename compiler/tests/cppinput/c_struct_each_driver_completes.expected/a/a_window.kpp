@@ -1,0 +1,38 @@
+// macro written out at its uses: A_WINDOW_H
+
+struct a_DriverData
+{
+  int width;
+  int height;
+  enum
+  {
+    A_SMALL = 1,
+    A_LARGE = 2
+  } size;
+};
+
+private int area(const a_DriverData *data) { return data->width * data->height; }
+
+extern "C" int create_a(Window *window)
+{
+  a_DriverData *data = (a_DriverData *)calloc(1, sizeof(*(a_DriverData *)window->internal));
+  if (!data)
+    return 0;
+  window->internal = (DriverData*)data;
+  ((a_DriverData *)window->internal)->width = 3;
+  data->height = window->id * 4;
+  ((a_DriverData *)window->internal)->size = a_DriverData::A_LARGE;
+  return (a_DriverData *)window->internal == data;
+}
+
+extern "C" int value_a(Window *window)
+{
+  a_DriverData *data = (a_DriverData*)window_data(window);
+  return data->width * ((a_DriverData *)window->internal)->height == area((const a_DriverData*)window->internal) && data->size == a_DriverData::A_LARGE ? area(data) : -1;
+}
+
+extern "C" void destroy_a(Window *window)
+{
+  free(window->internal);
+  window->internal = nullptr;
+}

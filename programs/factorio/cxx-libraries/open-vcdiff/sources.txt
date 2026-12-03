@@ -1,0 +1,10 @@
+# The files of FACTORIO\libraries\open-vcdiff that the game builds, converted with the headers of that directory:
+# its decoder. The game calls VCDiffDecoder::Decode alone (Updater::processDiff) and links none of the encoder's
+# files.
+addrcache.cc
+codetable.cc
+decodetable.cc
+headerparser.cc
+logging.cc
+varint_bigendian.cc
+vcdecoder.cc

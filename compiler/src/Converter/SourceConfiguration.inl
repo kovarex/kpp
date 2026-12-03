@@ -3,7 +3,10 @@
 
 // A C library's include directories (its overrides' includes.txt, directories below its root, as
 // build.kpp's include() gives them: zstd's common\), where its files' includes are found too
-// (`#include "mem.h"` in compress\zstd_compress.c).
+// (`#include "mem.h"` in compress\zstd_compress.c). Its root: each root of the conversion that is a directory,
+// and the library's directory of each (the directory below `libraries` that holds it), a file too: a config whose
+// sources.txt names files (SDL3's, the files of each platform's build) gives no directory, and includes.txt's
+// `..\kpp-native\include\sdl-linux` and `include` are below libraries\SDL3.
 static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesystem::path& overridesDir,
                                                               const std::vector<std::filesystem::path>& roots)
 {
@@ -20,6 +23,25 @@ static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesys
     fclose(f);
   }
   std::error_code ec;
+  std::vector<std::filesystem::path> bases;
+  auto base = [&](const std::filesystem::path& directory)
+  {
+    if (std::find(bases.begin(), bases.end(), directory) == bases.end())
+      bases.push_back(directory);
+  };
+  for (const auto& root : roots)
+  {
+    std::filesystem::path normal = std::filesystem::absolute(root, ec).lexically_normal();
+    if (std::filesystem::is_directory(root, ec))
+      base(root);
+    for (std::filesystem::path at = normal; at.has_parent_path() && at.parent_path() != at; at = at.parent_path())
+      if (at.parent_path().filename() == "libraries")
+      {
+        if (std::filesystem::is_directory(at, ec))
+          base(at);
+        break;
+      }
+  }
   for (size_t pos = 0; pos < list.size();)
   {
     size_t end = list.find('\n', pos);
@@ -30,9 +52,8 @@ static std::vector<std::filesystem::path> cIncludeDirectories(const std::filesys
     size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
     if (a == std::string::npos || line[a] == '#')
       continue;
-    for (const auto& root : roots)
-      if (std::filesystem::is_directory(root, ec))
-        out.push_back((root / line.substr(a, b - a + 1)).lexically_normal());
+    for (const auto& directory : bases)
+      out.push_back((directory / line.substr(a, b - a + 1)).lexically_normal());
   }
   return out;
 }
@@ -47,14 +68,405 @@ static std::string pathKeyOf(const std::filesystem::path& p)
   return s;
 }
 
+// The system headers' function-like macros a C file reaches (those of its `defined` that a system header gave), as the
+// conversion writes them out where the code calls them, C expanding them there (OpenSSL's BIO_reset(b), `(int)BIO_ctrl(b,
+// BIO_CTRL_RESET,0,NULL)`; glibc's FD_SET, its fd_set's bits): not those whose header declares a function of the name
+// too, whose call is the function's (`functions`: C11 7.1.4, glibc's isupper), nor those kpp has itself, which the
+// conversion writes as it does without system headers (assert, va_start, offsetof, alloca, the math classification; the
+// SSE operations clang's intrinsics headers have as macros, _mm_shuffle_ps and _MM_SHUFFLE, which kpp's code generator
+// builds: sse_macros.hpp). system-macros.py leaves the same ones as the build has them.
+// In a body, an object-like system macro is written out too, as C expands it there, but for a plain constant (a number,
+// or another name for one: BIO_CTRL_RESET, which the C import declares) and one the conversion writes by name (NULL,
+// errno): glibc's __FD_ELT(d) is `((d) / (8 * (int) sizeof (__fd_mask)))`, its __NFDBITS written out. A string literal
+// is written out, as the conversion writes a system header's string macro at the library's own uses (cSystemStrings).
+static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<std::string>& functions)
+{
+  static const std::set<std::string> kppOwn = {"assert", "va_start", "va_end", "va_arg", "va_copy", "__va_copy", "offsetof", "alloca",
+                                               "fpclassify", "signbit", "isnan", "isinf", "isfinite", "isnormal"};
+  auto objectBody = [&](const std::string& name) -> const std::string*
+  {
+    auto entry = p.defined.find(name);
+    return entry != p.defined.end() && !isFunctionMacroEntry(entry->second) && p.systemDefined.count(name) ? &entry->second : nullptr;
+  };
+  // (a number, or a name of one: what the C import declares a constant of as it is)
+  std::function<bool(const std::string&, int)> plain = [&](const std::string& body, int depth)
+  {
+    size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
+    if (a == std::string::npos)
+      return false;
+    std::string text = body.substr(a, b + 1 - a);
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+      text = text.substr(1, text.size() - 2);
+    if (!text.empty() && (text[0] == '-' || text[0] == '+'))
+      text.erase(0, 1);
+    if (!text.empty() && (isdigit((unsigned char)text[0]) || (text[0] == '.' && text.size() > 1 && isdigit((unsigned char)text[1]))))
+      return text.find_first_not_of("0123456789abcdefABCDEFxX.+-uUlLpP") == std::string::npos;
+    if (text.empty() || !(isalpha((unsigned char)text[0]) || text[0] == '_') ||
+        std::find_if(text.begin(), text.end(), [](char c) { return !isIdentChar(c); }) != text.end())
+      return false;
+    const std::string* inner = depth < 16 ? objectBody(text) : nullptr;
+    return inner && *inner != text && plain(*inner, depth + 1);
+  };
+  // The body with the object-like system macros in it written out (not a parameter, nor a name `#` or `##` takes)
+  std::function<std::string(const std::string&, const std::vector<std::string>&, std::set<std::string>&)> writtenOut =
+    [&](const std::string& body, const std::vector<std::string>& params, std::set<std::string>& active)
+  {
+    std::string out;
+    for (size_t i = 0; i < body.size();)
+    {
+      if (body[i] == '"' || body[i] == '\'')
+      {
+        size_t end = i + 1;
+        while (end < body.size() && body[end] != body[i])
+          end += body[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, body.size());
+        out.append(body, i, end - i);
+        i = end;
+        continue;
+      }
+      if (!(isalpha((unsigned char)body[i]) || body[i] == '_') || (i > 0 && isIdentChar(body[i - 1])))
+      {
+        out += body[i++];
+        continue;
+      }
+      size_t end = i;
+      while (end < body.size() && isIdentChar(body[end]))
+        ++end;
+      std::string name = body.substr(i, end - i);
+      size_t before = body.find_last_not_of(" \t", i == 0 ? std::string::npos : i - 1), after = body.find_first_not_of(" \t", end);
+      bool operand = (before != std::string::npos && body[before] == '#') || (after != std::string::npos && body.compare(after, 2, "##") == 0);
+      const std::string* object = operand || active.count(name) || std::find(params.begin(), params.end(), name) != params.end() ||
+                                      knownMacros.count(name)
+                                    ? nullptr
+                                    : objectBody(name);
+      if (object && *object != name && !plain(*object, 0))
+      {
+        active.insert(name);
+        out += writtenOut(*object, {}, active);
+        active.erase(name);
+      }
+      else
+        out += name;
+      i = end;
+    }
+    return out;
+  };
+  SystemMacros out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || !isFunctionMacroEntry(entry->second) || functions.count(name) || kppOwn.count(name) ||
+        name.rfind("_mm_", 0) == 0 || name.rfind("_MM_", 0) == 0)
+      continue;
+    size_t mark = entry->second.find(functionMacroMark, 1);
+    if (mark == std::string::npos)
+      continue;
+    std::vector<std::string> params;
+    std::string list = entry->second.substr(1, mark - 1);
+    for (size_t start = 0; start <= list.size();)
+    {
+      size_t comma = std::min(list.find(',', start), list.size());
+      size_t a = list.find_first_not_of(" \t", start), b = list.find_last_not_of(" \t", comma == 0 ? 0 : comma - 1);
+      if (a != std::string::npos && a < comma && b != std::string::npos && b >= a)
+        params.push_back(list.substr(a, b + 1 - a));
+      start = comma + 1;
+    }
+    std::set<std::string> active = {name};
+    out[name] = {params, writtenOut(entry->second.substr(mark + 1), params, active)};
+  }
+  return out;
+}
+
+// The system headers' object-like macros of type words and qualifiers a C file reaches (those of its `defined` that a
+// system header gave, as systemFunctionMacros has the function-like ones): X11's Xlib.h `#define Bool int` and `#define
+// Status int`, its Xfuncproto.h `#define _Xconst const`, which SDL3's X11 code writes in its declarations (`static Bool
+// isMapNotify(...)`, `Status status = 0;`, `_Xconst char *name`). Written out where the code names them, as C expands them
+// there (blankForParse, and in the file's macros' expansions): kpp's C import declares nothing of such a name that the
+// converted code could name (Bool is a variable there, "'Bool' is a variable, not a type", and _Xconst nothing). Not C's
+// bool, true and false (stdbool.h's), which the conversion writes as kpp's. By name: the words, a space apart.
+using SystemTypes = std::map<std::string, std::string>;
+static SystemTypes systemTypeMacros(const Preprocessed& p)
+{
+  static const std::set<std::string> words = {"const", "volatile", "void", "char", "short", "int", "long", "float", "double",
+                                              "signed", "unsigned"};
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || isFunctionMacroEntry(entry->second) || name == "bool" || name == "true" || name == "false")
+      continue;
+    const std::string& body = entry->second;
+    std::string written;
+    bool typed = true;
+    for (size_t a = body.find_first_not_of(" \t"); typed && a != std::string::npos; a = body.find_first_not_of(" \t", a))
+    {
+      size_t e = std::min(body.find_first_of(" \t", a), body.size());
+      typed = words.count(body.substr(a, e - a)) != 0;
+      written += (written.empty() ? "" : " ") + body.substr(a, e - a);
+      a = e;
+    }
+    if (typed && !written.empty())
+      out[name] = written;
+  }
+  return out;
+}
+
+// The functions the system headers' `declare` lines declare (SystemHeaders::declarations, `TYPE NAME(...)` each, as
+// system-macros.py writes them: those the library's code and the macros the conversion writes out call), by name.
+static std::set<std::string> systemFunctionNames(const std::vector<std::string>& declarations)
+{
+  std::set<std::string> out;
+  for (const std::string& declaration : declarations)
+  {
+    size_t end = declaration.find('(');
+    while (end != std::string::npos && end > 0 && (declaration[end - 1] == ' ' || declaration[end - 1] == '\t'))
+      --end;
+    size_t begin = end == std::string::npos ? 0 : end;
+    while (begin > 0 && isIdentChar(declaration[begin - 1]))
+      --begin;
+    if (end != std::string::npos && begin < end)
+      out.insert(declaration.substr(begin, end - begin));
+  }
+  return out;
+}
+
+// The system headers' object-like macros a C file reaches whose bodies kpp's C import declares no constant of: a call
+// of a function the import declares (`declared`, systemFunctionNames: glibc's signal.h `#define SIGRTMIN
+// (__libc_current_sigrtmin ())`, from which SDL3's evdev keyboard code counts its signals; not a function-like macro,
+// linux/hidraw.h's `#define HIDIOCGRDESCSIZE _IOR('H', 0x01, int)`, which the import makes a constant of, nor a compiler's
+// builtin, glibc's `#define INFINITY (__builtin_inff ())`, the clib's INFINITY) or a member's path (linux/input.h's
+// `#define input_event_sec time.tv_sec`, which SDL3's evdev code reads as `event->input_event_sec`; glibc's st_mtime and
+// si_pid). Written out where the code names them, after `.` and `->` too, as C expands them there (convertToKpp's
+// objectMacros): the import has no constant of a call, whose value C takes at each use, and a member's path is no name.
+// Not one the conversion spells itself (knownMacros: errno), nor C's streams, which kpp's clib declares on every
+// platform (the UCRT's `#define stdout (__acrt_iob_func(1))`). system-macros.py's expression_macro has the same rule. By
+// name: the body.
+static SystemTypes systemExpressionMacros(const Preprocessed& p, const std::set<std::string>& declared)
+{
+  static const std::set<std::string> streams = {"stdin", "stdout", "stderr"};
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+  {
+    auto entry = p.defined.find(name);
+    if (entry == p.defined.end() || isFunctionMacroEntry(entry->second) || knownMacros.count(name) || streams.count(name))
+      continue;
+    // the body's tokens, roughly: names, numbers, literals and punctuators (`->` one)
+    const std::string& body = entry->second;
+    std::vector<std::string> tokens;
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      size_t end = i + 1;
+      if (c == ' ' || c == '\t')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '"' || c == '\'')
+      {
+        while (end < body.size() && body[end] != c)
+          end += body[end] == '\\' ? 2 : 1;
+        end = std::min(end + 1, body.size());
+      }
+      else if (isIdentChar(c) || (c == '.' && i + 1 < body.size() && isdigit((unsigned char)body[i + 1])))
+        while (end < body.size() && (isIdentChar(body[end]) || (isdigit((unsigned char)c) && body[end] == '.')))
+          ++end;
+      else if (c == '-' && i + 1 < body.size() && body[i + 1] == '>')
+        end = i + 2;
+      tokens.push_back(body.substr(i, end - i));
+      i = end;
+    }
+    auto name_ = [](const std::string& t) { return !t.empty() && (isalpha((unsigned char)t[0]) || t[0] == '_'); };
+    bool expression = false;
+    for (size_t k = 0; k + 1 < tokens.size() && !expression; ++k)
+    {
+      bool call = tokens[k + 1] == "(" && declared.count(tokens[k]);
+      bool member = (tokens[k] == "." || tokens[k] == "->") && k > 0 && name_(tokens[k + 1]) &&
+                    (name_(tokens[k - 1]) || tokens[k - 1] == ")" || tokens[k - 1] == "]");
+      expression = call || member;
+    }
+    if (expression)
+      out[name] = body;
+  }
+  return out;
+}
+
+// The system headers' object-like macros a C file reaches, by name: each one's body. C expands one in an argument of a
+// macro before it puts the argument in, where the macro passes it on to one that stringizes or pastes it (C11 6.10.3.1),
+// which the conversion's expansion does too (preExpandedSpelling): SDL3's `SDL_assert_release(viewport != NULL)`, which
+// SDL_enabled_assert stringizes, reports "viewport != ((void*)0)".
+static SystemTypes systemObjectMacros(const Preprocessed& p)
+{
+  SystemTypes out;
+  for (const std::string& name : p.systemDefined)
+    if (auto entry = p.defined.find(name); entry != p.defined.end() && !isFunctionMacroEntry(entry->second))
+      out[name] = entry->second;
+  return out;
+}
+
+// A call of a system function-like macro (systemFunctionMacros) as C expands it: the arguments put in for the parameters
+// (their spellings where `#` stringizes or `##` pastes them, else expanded first), `##` pasting, then the result
+// rescanned for the others (not this one, nor one it is inside of).
+static std::string expandSystemMacroCall(const SystemMacros& macros, const std::string& name, const std::vector<std::string>& args,
+                                         std::set<std::string>& active);
+
+// The system function-like macros' calls in a text written out as C expands them.
+static std::string expandSystemMacroCalls(const SystemMacros& macros, const std::string& text, std::set<std::string>& active)
+{
+  std::string out;
+  for (size_t i = 0; i < text.size();)
+  {
+    if (text[i] == '"' || text[i] == '\'')
+    {
+      size_t end = i + 1;
+      while (end < text.size() && text[end] != text[i])
+        end += text[end] == '\\' ? 2 : 1;
+      end = std::min(end + 1, text.size());
+      out.append(text, i, end - i);
+      i = end;
+      continue;
+    }
+    if (!(isalpha((unsigned char)text[i]) || text[i] == '_') || (i > 0 && isIdentChar(text[i - 1])))
+    {
+      out += text[i++];
+      continue;
+    }
+    size_t end = i;
+    while (end < text.size() && isIdentChar(text[end]))
+      ++end;
+    std::string name = text.substr(i, end - i);
+    size_t open = text.find_first_not_of(" \t\r\n", end);
+    if (active.count(name) || !macros.count(name) || open == std::string::npos || text[open] != '(')
+    {
+      out += name;
+      i = end;
+      continue;
+    }
+    std::vector<std::string> args;
+    int depth = 0;
+    size_t from = open + 1, close = std::string::npos;
+    for (size_t k = open; k < text.size() && close == std::string::npos; ++k)
+    {
+      char c = text[k];
+      if (c == '"' || c == '\'')
+      {
+        for (++k; k < text.size() && text[k] != c; ++k)
+          k += text[k] == '\\';
+        continue;
+      }
+      if (c == '(' || c == '[' || c == '{')
+        ++depth;
+      else if (c == ')' || c == ']' || c == '}')
+      {
+        if (--depth == 0)
+        {
+          args.push_back(text.substr(from, k - from));
+          close = k;
+        }
+      }
+      else if (c == ',' && depth == 1)
+      {
+        args.push_back(text.substr(from, k - from));
+        from = k + 1;
+      }
+    }
+    if (close == std::string::npos)
+    {
+      out += name;
+      i = end;
+      continue;
+    }
+    for (std::string& a : args)
+    {
+      size_t f = a.find_first_not_of(" \t\r\n"), l = a.find_last_not_of(" \t\r\n");
+      a = f == std::string::npos ? std::string() : a.substr(f, l + 1 - f);
+    }
+    if (args.size() == 1 && args[0].empty() && macros.at(name).first.empty())
+      args.clear();
+    out += expandSystemMacroCall(macros, name, args, active);
+    i = close + 1;
+  }
+  return out;
+}
+
+static std::string expandSystemMacroCall(const SystemMacros& macros, const std::string& name, const std::vector<std::string>& args,
+                                         std::set<std::string>& active)
+{
+  const auto& [params, body] = macros.at(name);
+  bool variadic = !params.empty() && params.back() == "...";
+  auto argumentOf = [&](const std::string& word, bool spelled) -> std::optional<std::string>
+  {
+    std::string value;
+    if (variadic && word == "__VA_ARGS__")
+      for (size_t k = params.size() - 1; k < args.size(); ++k)
+        value += (k + 1 == params.size() ? "" : ",") + args[k];
+    else if (size_t k = size_t(std::find(params.begin(), params.end(), word) - params.begin()); k < params.size() && word != "...")
+      value = k < args.size() ? args[k] : std::string();
+    else
+      return std::nullopt;
+    return spelled ? value : expandSystemMacroCalls(macros, value, active);
+  };
+  std::string out;
+  for (size_t i = 0; i < body.size();)
+  {
+    if (body[i] == '"' || body[i] == '\'')
+    {
+      size_t end = i + 1;
+      while (end < body.size() && body[end] != body[i])
+        end += body[end] == '\\' ? 2 : 1;
+      end = std::min(end + 1, body.size());
+      out.append(body, i, end - i);
+      i = end;
+      continue;
+    }
+    bool stringized = body[i] == '#' && body.compare(i, 2, "##") != 0 && (i == 0 || body[i - 1] != '#');
+    size_t at = stringized ? body.find_first_not_of(" \t", i + 1) : i;
+    if (at == std::string::npos || !(isalpha((unsigned char)body[at]) || body[at] == '_') || (at > 0 && isIdentChar(body[at - 1]) && !stringized))
+    {
+      out += body[i++];
+      continue;
+    }
+    size_t end = at;
+    while (end < body.size() && isIdentChar(body[end]))
+      ++end;
+    std::string word = body.substr(at, end - at);
+    size_t before = out.find_last_not_of(" \t"), after = body.find_first_not_of(" \t", end);
+    bool pasted = (before != std::string::npos && before > 0 && out.compare(before - 1, 2, "##") == 0) ||
+                  (after != std::string::npos && body.compare(after, 2, "##") == 0);
+    std::optional<std::string> argument = argumentOf(word, stringized || pasted);
+    if (stringized && argument)
+      out += stringize(*argument);
+    else
+      out += stringized ? body.substr(i, end - i) : argument ? *argument : word;
+    i = end;
+  }
+  // `##`: the two sides joined
+  for (size_t paste; (paste = out.find("##")) != std::string::npos;)
+  {
+    size_t a = paste, b = paste + 2;
+    while (a > 0 && (out[a - 1] == ' ' || out[a - 1] == '\t'))
+      --a;
+    while (b < out.size() && (out[b] == ' ' || out[b] == '\t'))
+      ++b;
+    out.erase(a, b - a);
+  }
+  active.insert(name);
+  std::string expanded = expandSystemMacroCalls(macros, out, active);
+  active.erase(name);
+  return expanded;
+}
+
 // Takes out of a file's configured text, for the parse, what is no C++ to the parser and what the
 // conversion writes differently, recording each in `blanked` with its replacement (offsets stay):
 // the empty macros the converter drops (BEGIN_SUPPRESS_CONVERSIONS before a definition, FAR in a
 // cast; one used as a call with its arguments, FORMAT_ATTR(4, 5)), FORMAT_STRING( and its `)`
-// around a parameter, and
+// around a parameter, a C library's system macro that is a type where it is called (systemMacros: OpenSSL's
+// `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), one of type words and qualifiers
+// (systemTypes: X11's `_Xconst char *name`, `const char *name`), and
 // MSVC's structured exception handling, `__try` (try) and `__except (filter)` (catch (...)), which
 // the parse reads as two blocks. Comments, literals and preprocessor lines are left alone.
-static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
+static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr,
+                          const SystemTypes* systemTypes = nullptr)
 {
   std::string& t = p.configured;
   auto blank = [&](size_t from, size_t to, std::string replacement)
@@ -82,6 +494,175 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         return k;
     }
     return std::string::npos;
+  };
+  // C: a use of a macro whose expansion declares (CMacros::declaration), written as the preprocessor writes it, for the
+  // parse and the conversion: libpng's `PNG_FUNCTION(void, PNGAPI png_error, (args), PNG_NORETURN)` is `void PNGAPI
+  // png_error (args)`, `PNG_INTERNAL_FUNCTION(png_voidp, png_malloc_base, (args), PNG_ALLOCATED)` `extern png_voidp
+  // png_malloc_base (args)` and `PNG_CALLBACK(void, *png_error_ptr, (args))` `void (*png_error_ptr) (args)`: the
+  // arguments it keeps stay where they are, the separators between them become the expansion's parentheses, and the
+  // name the storage words (which fit where they stand). Not where an argument the expansion puts before the others is
+  // more than attributes (CMacros::attributeOnly), whose loss is all the parse's reading takes, or the words do not fit.
+  // A noreturn among them (CMacros::noreturn, `__attribute__((noreturn))`) is written first, kpp's [[noreturn]]: libpng's
+  // png_error and png_default_error.
+  // The conversion writes the use once the edits inside its arguments are known (Preprocessed::declarationUses), so that
+  // what it inserts at an argument's end (a tag renamed, cRenameTags) is the argument's, not cancelled by the separator.
+  auto declarationSeen = [&](size_t i, size_t open, const CMacros::Declaration& d)
+  {
+    size_t close = closing(open);
+    if (close == std::string::npos)
+      return false;
+    std::vector<std::pair<size_t, size_t>> args;
+    size_t from = open + 1;
+    int depth = 0;
+    for (size_t k = open + 1; k <= close; ++k)
+    {
+      char ch = t[k];
+      if (ch == '"' || ch == '\'')
+      {
+        for (++k; k < close && t[k] != ch; ++k)
+          k += t[k] == '\\';
+        continue;
+      }
+      if (ch == '/' && k + 1 < close && t[k + 1] == '*')
+      {
+        size_t e = t.find("*/", k + 2);
+        k = e == std::string::npos ? close : e + 1;
+        continue;
+      }
+      if (ch == '(')
+        ++depth;
+      else if (ch == ')' && depth > 0)
+        --depth;
+      else if ((ch == ',' && depth == 0) || k == close)
+      {
+        args.push_back({from, k});
+        from = k + 1;
+      }
+    }
+    bool noreturn = false;
+    for (size_t a : d.attributes)
+    {
+      if (a >= args.size())
+        return false;
+      // (its words, outside comments: attribute macros, or `__attribute__((...))` and `__declspec(...)` themselves)
+      for (size_t k = args[a].first; k < args[a].second;)
+      {
+        if (t.compare(k, 2, "/*") == 0)
+        {
+          size_t e = t.find("*/", k + 2);
+          k = e == std::string::npos || e + 2 > args[a].second ? args[a].second : e + 2;
+          continue;
+        }
+        if (!isIdentChar(t[k]))
+        {
+          if (!isspace((unsigned char)t[k]))
+            return false;
+          ++k;
+          continue;
+        }
+        size_t e = k;
+        while (e < args[a].second && isIdentChar(t[e]))
+          ++e;
+        std::string word = t.substr(k, e - k);
+        if ((word == "__attribute__" || word == "__declspec") && t.find_first_not_of(" \t", e) < args[a].second &&
+            t[t.find_first_not_of(" \t", e)] == '(')
+        {
+          size_t c = closing(t.find_first_not_of(" \t", e));
+          if (c == std::string::npos || c >= args[a].second || !attributesOnly(t.substr(k, c + 1 - k), &noreturn))
+            return false; // (one that lays something out is kept, not dropped with the rest: CMacros::attributeOnly)
+          k = c + 1;
+          continue;
+        }
+        if (!cMacros->attributeOnly.count(word))
+          return false;
+        noreturn = noreturn || cMacros->noreturn.count(word);
+        k = e;
+      }
+    }
+    for (const auto& [a, parenthesized] : d.kept)
+      if (a >= args.size())
+        return false;
+    // the separators: before the first argument kept (with the storage words), between two, after the last; in the
+    // parse's text a parenthesis that closes at a separator's start and one that opens at its end
+    std::vector<std::pair<size_t, size_t>> gaps;
+    std::vector<std::string> written, parse;
+    for (size_t k = 0; k <= d.kept.size(); ++k)
+    {
+      size_t gapFrom = k == 0 ? i : args[d.kept[k - 1].first].second;
+      size_t gapTo = k == d.kept.size() ? close + 1 : args[d.kept[k].first].first;
+      // (and the spaces around a separator, the arguments' own)
+      while (k > 0 && gapFrom > args[d.kept[k - 1].first].first && (t[gapFrom - 1] == ' ' || t[gapFrom - 1] == '\t'))
+        --gapFrom;
+      while (k < d.kept.size() && gapTo < args[d.kept[k].first].second && (t[gapTo] == ' ' || t[gapTo] == '\t'))
+        ++gapTo;
+      bool closes = k > 0 && d.kept[k - 1].second, opens = k < d.kept.size() && d.kept[k].second;
+      std::string words = k == 0 ? d.storage : "";
+      if (gapTo < gapFrom || words.size() + closes + opens > gapTo - gapFrom || (k > 0 && k < d.kept.size() && gapTo == gapFrom))
+        return false;
+      std::string text(gapTo - gapFrom, ' ');
+      text.replace(closes ? 1 : 0, words.size(), words);
+      if (closes)
+        text[0] = ')';
+      if (opens)
+        text.back() = '(';
+      gaps.push_back({gapFrom, gapTo});
+      written.push_back(std::string(k == 0 && noreturn ? "[[noreturn]] " : "") + (closes ? ")" : "") + words +
+                        (k > 0 && k < d.kept.size() ? " " : "") + (opens ? "(" : ""));
+      parse.push_back(text);
+    }
+    Preprocessed::DeclarationUse use{uint32_t(i), uint32_t(close + 1), written, {}};
+    for (size_t k = 0; k < gaps.size(); ++k)
+    {
+      for (size_t c = 0; c < parse[k].size(); ++c)
+        if (t[gaps[k].first + c] != '\n' && t[gaps[k].first + c] != '\r')
+          t[gaps[k].first + c] = parse[k][c];
+      if (k + 1 < gaps.size())
+        use.args.push_back({uint32_t(gaps[k].second), uint32_t(gaps[k + 1].first)});
+    }
+    p.declarationUses.push_back(std::move(use));
+    return true;
+  };
+  // Whether the token before offset at, on its line, is an integer literal, and whether the one after offset end is one
+  // that ends an expression (`,` `)` `]` `}` `;` `:`): a signed number's macro there is a subtraction or an addition
+  // (CMacros::signedNumber), as nothing else could be; elsewhere it stays the constant it is.
+  auto afterIntegerLiteral = [&](size_t at)
+  {
+    size_t e = at;
+    while (e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\t'))
+      --e;
+    size_t b = e;
+    while (b > 0 && isalnum((unsigned char)t[b - 1]))
+      --b;
+    if (b == e || !isdigit((unsigned char)t[b]) || (b > 0 && (isIdentChar(t[b - 1]) || t[b - 1] == '.' || t[b - 1] == '\'')))
+      return false;
+    bool hex = e - b > 2 && t[b] == '0' && (t[b + 1] == 'x' || t[b + 1] == 'X');
+    for (size_t k = b + (hex ? 2 : 0); k < e; ++k)
+      if (!(hex ? isxdigit((unsigned char)t[k]) : isdigit((unsigned char)t[k])) && !strchr("uUlL", t[k]))
+        return false;
+    return true;
+  };
+  // Whether the token before offset at, on its line, is a declaration's type: a name, a type's keyword or a qualifier, not a
+  // word an expression follows (`return`, `case`, `sizeof`). A function-like macro whose body is a declarator's `*`s and
+  // its parameter is that declarator there (CMacros::pointerTo).
+  auto afterDeclarationType = [&](size_t at)
+  {
+    size_t e = at;
+    while (e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\t'))
+      --e;
+    size_t b = e;
+    while (b > 0 && isIdentChar(t[b - 1]))
+      --b;
+    if (b == e || isdigit((unsigned char)t[b]))
+      return false;
+    static const std::set<std::string> expressionWords = {"return", "case", "sizeof", "else", "do", "goto", "typeof", "__typeof__",
+                                                          "_Alignof", "alignof", "defined"};
+    return !expressionWords.count(t.substr(b, e - b));
+  };
+  auto beforeExpressionEnd = [&](size_t at)
+  {
+    while (at < t.size() && (t[at] == ' ' || t[at] == '\t' || t[at] == '\r' || t[at] == '\n'))
+      ++at;
+    return at < t.size() && strchr(",)]};:", t[at]);
   };
   bool lineStart = true;
   for (size_t i = 0; i < t.size();)
@@ -207,10 +788,25 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
       }
       end = open + 1;
     }
+    else if (auto type = systemTypes ? systemTypes->find(name) : SystemTypes::const_iterator();
+             systemTypes && type != systemTypes->end() && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+    {
+      // C: a system header's macro of type words and qualifiers (systemTypeMacros: X11's `#define _Xconst const`), before
+      // a `(` too (`Bool (*predicate)()`): its words written, and read by the parse where they fit in the name's place,
+      // else the name, which the parse reads as a type's
+      blank(i, end, type->second);
+      const std::string& parsed = type->second.size() <= end - i ? type->second : name;
+      t.replace(i, parsed.size(), parsed);
+    }
     else if (cMacros && cMacros->empty.count(name) && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
       blank(i, end, ""); // (C: FAR, ZEXPORT)
+    else if (cMacros && cMacros->noreturn.count(name) && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+      blank(i, end, "[[noreturn]]"); // (C: SDL's `static SDL_NORETURN void SDL_AbortAssertion(void)`, CMacros::noreturn)
+    else if (auto layout = cMacros ? cMacros->layoutAttributes.find(name) : decltype(cMacros->layoutAttributes.end()){};
+             cMacros && layout != cMacros->layoutAttributes.end() && !call && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+      blank(i, end, layout->second); // (C: smb.h's `} PACK;` is `} ;` for the parse, `} __attribute__((packed));` written)
     else if (auto storage = cMacros ? cMacros->storage.find(name) : decltype(cMacros->storage.end()){};
-             cMacros && storage != cMacros->storage.end() && !call)
+             cMacros && storage != cMacros->storage.end() && !call && !cMacros->keyword.count(name)) // (STIN: a keyword's token)
     {
       // C: `MEM_STATIC` is `static inline`: the parse reads the words that fit in the name's place
       // (`static`), the conversion writes them all
@@ -231,6 +827,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
     else if (auto postfix = cMacros ? cMacros->postfix.find(name) : decltype(cMacros->postfix.end()){};
              cMacros && postfix != cMacros->postfix.end() && !call)
       blank(i, end, " " + postfix->second); // (C: `16 KB` is 16 for the parse, `16 *(1 <<10)` written)
+    else if (auto sign = cMacros ? cMacros->signedNumber.find(name) : decltype(cMacros->signedNumber.end()){};
+             cMacros && sign != cMacros->signedNumber.end() && !call && afterIntegerLiteral(i) && beforeExpressionEnd(end))
+      blank(i, end, " " + sign->second); // (C: `0 tDAYZONE` is 0 for the parse, `0  -60` written, 0 - 60 as C reads it)
     else if (cMacros && cMacros->pointer.count(name) && !call)
     {
       blank(i, end, "*"); // (C: glad's APIENTRYP)
@@ -274,6 +873,59 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         }
       }
     }
+    else if (auto declaration = cMacros ? cMacros->declaration.find(name) : decltype(cMacros->declaration.end()){};
+             cMacros && declaration != cMacros->declaration.end() && call && declarationSeen(i, open, declaration->second))
+      end = open + 1;
+    else if (auto kept = cMacros ? cMacros->keepParenthesizedArgument.find(name)
+                                 : decltype(cMacros->keepParenthesizedArgument.end()){};
+             cMacros && kept != cMacros->keepParenthesizedArgument.end() && call)
+    {
+      // C: `png_voidcast(png_structrp, png_malloc_warn(...))` is `(png_malloc_warn(...))` and `png_aligncast(png_uint_32p,
+      // dp)` `(void*)(dp)`, for the parse and the conversion, which types the value and writes the cast C's assignment
+      // makes of a void* (cConvertPointer): the argument in the use's parentheses, the body's cast where the name was (no
+      // postfix operator of C applies to the void* a cast gives, which the body's parentheses around it would group)
+      size_t close = closing(open);
+      const auto& [index, cast] = kept->second;
+      std::vector<std::pair<size_t, size_t>> args;
+      if (close != std::string::npos && cast.size() <= open - i)
+      {
+        size_t from = open + 1;
+        int depth = 0;
+        for (size_t k = open + 1; k <= close; ++k)
+        {
+          char ch = t[k];
+          if (ch == '"' || ch == '\'')
+          {
+            for (++k; k < close && t[k] != ch; ++k)
+              k += t[k] == '\\';
+            continue;
+          }
+          if (ch == '(')
+            ++depth;
+          else if (ch == ')' && depth > 0)
+            --depth;
+          else if ((ch == ',' && depth == 0) || k == close)
+          {
+            args.push_back({from, k});
+            from = k + 1;
+          }
+        }
+      }
+      if (index < args.size())
+      {
+        // (the argument without the blanks around it, as the preprocessor writes it: vorbis's `MULT_NORM( r0 * cPI1_8 )`)
+        size_t first = args[index].first, last = args[index].second;
+        while (first < last && (t[first] == ' ' || t[first] == '\t'))
+          ++first;
+        while (last > first && (t[last - 1] == ' ' || t[last - 1] == '\t'))
+          --last;
+        blank(i, open, cast);
+        t.replace(i, cast.size(), cast);
+        blank(open + 1, first, "");
+        blank(last, close, "");
+        end = open + 1;
+      }
+    }
     else if (cMacros && cMacros->dropFirst.count(name) && call)
     {
       // C: `TRIO_ARGS2((format, args), char *format, va_list args)` is `(char *format, va_list
@@ -300,6 +952,20 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         end = close + 1;
       }
     }
+    else if (auto pointer = cMacros ? cMacros->pointerTo.find(name) : decltype(cMacros->pointerTo.end()){};
+             cMacros && pointer != cMacros->pointerTo.end() && call && afterDeclarationType(i) && pointer->second.size() <= open - i)
+    {
+      // C: `DES_key_schedule DESKEYARG(ks)` is `DES_key_schedule *ks`, for the parse and the conversion (the `*`s where
+      // the name was, the parentheses gone)
+      size_t close = closing(open);
+      if (close != std::string::npos)
+      {
+        blank(i, open + 1, pointer->second);
+        t.replace(i, pointer->second.size(), pointer->second);
+        blank(close, close + 1, "");
+      }
+      end = open + 1;
+    }
     else if (cMacros && cMacros->identity.count(name) && call)
     {
       // C: `OF((voidpf opaque))` is its argument
@@ -310,6 +976,75 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr)
         blank(close, close + 1, "");
       }
       end = open + 1;
+    }
+    else if (systemMacros && call && systemMacros->count(name) && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
+    {
+      // C: a system header's macro whose call is a type, `struct`, `union` or `enum` and a tag (OpenSSL's
+      // `STACK_OF(X509) *ca`): written so, its tag (or the call as one name) the type the parse reads there. A call
+      // that is a value is the conversion's, which writes it out as C expands it (FileConverter's LocalMacro).
+      size_t close = closing(open);
+      if (close != std::string::npos && t.find('\n', i) > close)
+      {
+        std::vector<std::string> args;
+        int depth = 0;
+        size_t from = open + 1;
+        for (size_t k = open; k <= close; ++k)
+        {
+          char ch = t[k];
+          if (ch == '"' || ch == '\'')
+          {
+            for (++k; k < close && t[k] != ch; ++k)
+              k += t[k] == '\\';
+            continue;
+          }
+          if (ch == '(' || ch == '[' || ch == '{')
+            ++depth;
+          else if ((ch == ')' || ch == ']' || ch == '}') && --depth == 0)
+            args.push_back(t.substr(from, k - from));
+          else if (ch == ',' && depth == 1)
+          {
+            args.push_back(t.substr(from, k - from));
+            from = k + 1;
+          }
+        }
+        for (std::string& a : args)
+        {
+          size_t f = a.find_first_not_of(" \t"), l = a.find_last_not_of(" \t");
+          a = f == std::string::npos ? std::string() : a.substr(f, l + 1 - f);
+        }
+        if (args.size() == 1 && args[0].empty() && systemMacros->at(name).first.empty())
+          args.clear();
+        std::set<std::string> active;
+        std::string expansion = expandSystemMacroCall(*systemMacros, name, args, active);
+        std::vector<std::string> words;
+        for (size_t w = 0; (w = expansion.find_first_not_of(" \t\r\n", w)) != std::string::npos;)
+        {
+          size_t e = expansion.find_first_of(" \t\r\n", w);
+          words.push_back(expansion.substr(w, e == std::string::npos ? std::string::npos : e - w));
+          w = e;
+        }
+        bool type = words.size() >= 2 && (words[words.size() - 2] == "struct" || words[words.size() - 2] == "union" || words[words.size() - 2] == "enum") &&
+                    (isalpha((unsigned char)words.back()[0]) || words.back()[0] == '_') &&
+                    std::all_of(words.back().begin(), words.back().end(), isIdentChar) &&
+                    std::all_of(words.begin(), words.end() - 2, [](const std::string& w) { return w == "const" || w == "volatile"; });
+        if (type)
+        {
+          std::string parsed = words.back();
+          if (parsed.size() > close + 1 - i)
+          {
+            parsed = t.substr(i, close + 1 - i);
+            for (char& ch : parsed)
+              if (!isIdentChar(ch))
+                ch = '_';
+          }
+          std::string written;
+          for (const std::string& w : words)
+            written += (written.empty() ? "" : " ") + w;
+          blank(i, close + 1, written);
+          t.replace(i, parsed.size(), parsed);
+          end = close + 1;
+        }
+      }
     }
     else if (auto known = knownMacros.find(name); known != knownMacros.end() && known->second.empty())
     {
@@ -329,70 +1064,162 @@ struct SourceConfiguration::Impl
   // switches): the configured text, the branches it leaves out blank.
   std::string interfaceConfigured(size_t i)
   {
-    return preprocessText(texts[i], [&](const std::string& name) -> const Preprocessed*
+    return preprocessText(texts[i], [&](const std::string& name, const MacroTable&, const std::set<std::string>&) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
       return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, &cLibraryBase).configured;
+    }, &defines, &cLibraryBase, cBuild, systemHeaders()).configured;
   }
 
   // The file a `#include` in file i names, among the configured ones: next to file i, or under a
   // root or the directory above it (`<Util/X.hpp>` under src, `<CommonUtil/X.hpp>` under libraries).
+  // A C library's include directories come first, in their order, as its C build looks there: a root is
+  // each file its config names, where it names files, and the directory above one another directory
+  // (SDL3's `#include "SDL_build_config.h"` in src/SDL_internal.h found Factorio's build_config_linux/'s,
+  // the directory of an input, before kpp-native's sdl-linux/, the include directory before it, whose
+  // #undef lines leave out Wayland and PipeWire).
   size_t resolve(size_t i, const std::string& name) const
   {
     std::filesystem::path spelled(name);
     std::vector<std::filesystem::path> candidates = {paths[i].parent_path() / spelled};
+    for (const auto& directory : includeDirectories)
+      candidates.push_back(directory / spelled);
     for (const auto& root : roots)
     {
       candidates.push_back(root / spelled);
       candidates.push_back(root.parent_path() / spelled);
     }
-    for (const auto& directory : includeDirectories)
-      candidates.push_back(directory / spelled);
     for (const auto& c : candidates)
       if (auto it = byPath.find(pathKeyOf(c)); it != byPath.end() && it->second != i)
         return it->second;
     return SIZE_MAX;
   }
 
-  const Preprocessed* of(size_t i)
+  // (C: the file name of the header whose macros a header's includers give it first, includer-headers.txt: its own
+  // line's, or the `*` line's for any other header of the library but the provider itself; empty for none)
+  std::string providerNameOf(const std::filesystem::path& header) const
+  {
+    std::string name = header.filename().string();
+    if (auto ih = cIncluderHeaders.find(name); ih != cIncluderHeaders.end())
+      return ih->second;
+    if (auto all = cIncluderHeaders.find("*"); all != cIncluderHeaders.end() && header.extension() == ".h" && name != all->second)
+      return all->second;
+    return std::string();
+  }
+
+  // (C: the input whose macros a header's includers give it first, includer-headers.txt, or SIZE_MAX)
+  size_t providerOf(size_t i) const
+  {
+    if (!cBuild)
+      return SIZE_MAX;
+    std::string name = providerNameOf(paths[i]);
+    if (name.empty())
+      return SIZE_MAX;
+    size_t provider = SIZE_MAX;
+    for (size_t k = 0; k < paths.size(); ++k)
+      if (paths[k].filename().string() == name)
+        provider = k;
+    return provider;
+  }
+
+  // File i preprocessed, once; includerTable, when its includer `includer` is preprocessing an #include of it: the
+  // macros there, and which of them a system header gave.
+  const Preprocessed* of(size_t i, size_t includer = SIZE_MAX, const MacroTable* includerTable = nullptr,
+                         const std::set<std::string>* includerSystem = nullptr)
   {
     if (state[i] == 2)
       return results[i].get();
     if (state[i] == 1)
       return nullptr;
+    // (C: a header its includers give a provider's macros first, includer-headers.txt: configured with them. A
+    // provider that includes the header itself gives the macros it has where it includes it (curl's curl_setup.h,
+    // which includes the configuration, defines its own macros and then includes curl_setup_once.h, which tests
+    // them; opus's SigProc_FIX.h, which defines its macros before including Inlines.h): the header is preprocessed
+    // there, the provider going on with what the header leaves defined. So does one that reaches it through headers
+    // it includes, each preprocessed so where the provider reaches it (runOf): SDL3's SDL_internal.h, which every
+    // file of SDL3's includes first, defines _GNU_SOURCE, includes stdlib.h and float.h and then SDL.h, which
+    // includes SDL_stdinc.h, whose `#ifndef alloca` and `#ifdef FLT_EPSILON` the C build answers by them. Any other
+    // provider gives what it leaves defined, preprocessed first.)
+    std::string providerName = cBuild ? providerNameOf(paths[i]) : std::string();
+    size_t provider = providerName.empty() ? SIZE_MAX : providerOf(i);
+    if (provider != SIZE_MAX && provider != i && state[provider] == 0)
+    {
+      of(provider);
+      if (state[i] == 2)
+        return results[i].get();
+    }
     state[i] = 1;
-    // (C: a header its includers give a provider's macros first, includer-headers.txt: configured
-    // with them.)
     MacroTable withProvider;
+    std::set<std::string> providerSystem;
     const MacroTable* base = cBuild ? &cDefines : nullptr;
-    if (cBuild)
-      if (auto ih = cIncluderHeaders.find(paths[i].filename().string()); ih != cIncluderHeaders.end())
+    const std::set<std::string>* baseSystem = nullptr;
+    if (!providerName.empty())
+    {
+      bool reached = provider != SIZE_MAX && (provider == includer || (includer != SIZE_MAX && runOf[includer] == provider));
+      if (reached && provider != i && includerTable)
       {
-        size_t provider = SIZE_MAX;
-        for (size_t k = 0; k < paths.size(); ++k)
-          if (paths[k].filename().string() == ih->second)
-            provider = k;
-        const Preprocessed* p = provider == SIZE_MAX ? nullptr : of(provider);
-        if (!p)
-          fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(), ih->second.c_str());
-        else
-        {
-          withProvider = cDefines;
-          for (const auto& [name, body] : p->defined)
-            withProvider[name] = body;
-          base = &withProvider;
-        }
+        withProvider = *includerTable;
+        base = &withProvider;
+        baseSystem = includerSystem;
+        runOf[i] = provider;
       }
-    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name) -> const Preprocessed*
+      else if (const Preprocessed* p = provider == SIZE_MAX || state[provider] != 2 ? nullptr : results[provider].get())
+      {
+        withProvider = cDefines;
+        for (const auto& [name, body] : p->defined)
+          withProvider[name] = body;
+        base = &withProvider;
+        providerSystem = p->systemDefined;
+        baseSystem = &providerSystem;
+      }
+      else if (provider == SIZE_MAX)
+        fprintf(stderr, "convert: %s's includer header %s is no input (includer-headers.txt)\n", paths[i].string().c_str(),
+                providerName.c_str());
+      else
+        fprintf(stderr,
+                "convert: %s is included, inside its includer header %s (includer-headers.txt), by %s, before %s gives it its "
+                "macros\n",
+                paths[i].string().c_str(), providerName.c_str(),
+                includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), providerName.c_str());
+    }
+    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
     {
       size_t j = resolve(i, name);
-      return j == SIZE_MAX ? nullptr : of(j);
-    }, &defines, base));
+      if (j != SIZE_MAX)
+        includers[j].insert(i);
+      return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
+    }, &defines, base, cBuild, systemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
+    if (result->pragmaOnce && result->guard.empty())
+      result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
     state[i] = 2;
     return results[i].get();
   }
+
+  // File i's #include of a header that reads otherwise there than where it was preprocessed, of: the header
+  // preprocessed as C does there (preprocessText's inContext), beside its preprocessing by of (`converted`), its own
+  // such headers too; null past 200 of them deep, as deep as C compilers nest #include lines.
+  HeaderInContext headerInContext(size_t i)
+  {
+    return [this, i](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem,
+                     const FileSet& hereOnce, const std::set<std::string>& herePerturbed) -> std::unique_ptr<Preprocessed>
+    {
+      size_t j = resolve(i, name);
+      if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
+        return nullptr;
+      ++contextDepth;
+      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], [&](const std::string& inner, const MacroTable& there, const std::set<std::string>& thereSystem) -> const Preprocessed*
+      {
+        size_t k = resolve(j, inner);
+        return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
+      }, &defines, &here, cBuild, systemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
+      --contextDepth;
+      if (result->pragmaOnce && result->guard.empty())
+        result->onceFile = uint32_t(j);
+      return result;
+    };
+  }
+  int contextDepth = 0;
 
   const Preprocessed* find(const std::filesystem::path& p) const
   {
@@ -404,19 +1231,97 @@ struct SourceConfiguration::Impl
   std::vector<std::filesystem::path> includeDirectories; // with cSources: cIncludeDirectories
   bool cBuild = false;        // with cSources: preprocessed as factorio-in-kpp builds a C library
   MacroTable cDefines;        // then: cLibraryDefines and the library's defines.txt
+  std::vector<std::string> cDefineErrors;          // defines.txt's lines that name no platform the converter knows
   std::map<std::string, std::string> cNameDefines; // the defines.txt ones that are a name (STBIW_ZLIB_COMPRESS=zlib_compress_stb_adapter)
   std::set<std::string> cEmptyDefines;             // the defines.txt ones that are empty (trio's TRIO_PUBLIC=)
   std::set<std::string> cPrivateNames;             // private-names.txt: names the library keeps to its files (stb_truetype's stbrp_*)
   std::map<std::string, std::string> cIncluderHeaders; // includer-headers.txt: a header, by file name -> the header its includers include first
   MacroTable cLibraryBase;                         // cDefines without the library's defines.txt: how the program's imports see its headers
   std::set<std::string> cKnownUndefined;           // undefined.txt: the #if names the library's C build leaves undefined
+  std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C build finds them
+  std::map<std::string, std::string> cSystemStrings; // and their string macros' literals (systemStringMacros)
+  std::set<std::string> cSystemFunctions;            // and their function-like macros that are functions too (SystemHeaders)
+  // The system headers' function-like macros a C file reaches, written out where its code calls them (systemFunctionMacros).
+  SystemMacros systemMacros(const Preprocessed& p) const { return systemHeaders() ? systemFunctionMacros(p, cSystemFunctions) : SystemMacros(); }
+  // And file i's macros of type words and qualifiers (systemTypeMacros), and a header the ones of the files whose #include
+  // lines reach it, as it holds in their macros (SDL3's xsettings-client.h names Bool and includes nothing; its includer
+  // xsettings-client.c includes X11's headers first): the parse reads them so in it (blankForParse) and the conversion
+  // writes them out (convertToKpp). A name two of them have otherwise is none of them, in `differing` (an error of the
+  // conversion: the header is converted once).
+  SystemTypes systemTypesOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    return withIncluders(i, differing, [&](size_t k) -> const SystemTypes& { return ownSystemTypes(k); });
+  }
+  // And file i's object-like macros that are calls or members' paths (systemExpressionMacros), and a header the ones of
+  // the files whose #include lines reach it, as systemTypesOf has them: the conversion writes them out (convertToKpp).
+  SystemTypes systemExpressionsOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    if (!systemHeaders())
+      return SystemTypes();
+    if (!systemFunctions)
+      systemFunctions = systemFunctionNames(cSystem->declarations);
+    auto of = [&](const Preprocessed& p) { return systemExpressionMacros(p, *systemFunctions); };
+    auto own = [&](size_t k) -> const SystemTypes& { return ownOf(ownExpressions, k, of); };
+    return withIncluders(i, differing, own);
+  }
+  // And file i's object-like macros (systemObjectMacros), and a header the ones of the files whose #include lines reach
+  // it, as systemTypesOf has them: the conversion expands them in an argument before a macro stringizes or pastes it.
+  SystemTypes systemObjectsOf(size_t i, std::set<std::string>* differing = nullptr) const
+  {
+    return withIncluders(i, differing, [&](size_t k) -> const SystemTypes& { return ownOf(ownObjects, k, systemObjectMacros); });
+  }
+  template <class Own> SystemTypes withIncluders(size_t i, std::set<std::string>* differing, Own own) const
+  {
+    if (!systemHeaders() || i >= results.size() || !results[i])
+      return SystemTypes();
+    SystemTypes out = own(i), given;
+    std::set<std::string> otherwise;
+    for (size_t k : includers[i])
+      if (k != i && results[k])
+        for (const auto& [name, body] : own(k))
+          if (!out.count(name))
+            if (auto [at, added] = given.emplace(name, body); !added && at->second != body)
+              otherwise.insert(name);
+    for (const auto& [name, body] : given)
+      if (!otherwise.count(name))
+        out.emplace(name, body);
+    if (differing)
+      *differing = otherwise;
+    return out;
+  }
+  // (file i's own, once: a header such as SDL3's SDL_internal.h has every file of the library as an includer)
+  const SystemTypes& ownSystemTypes(size_t i) const { return ownOf(ownTypes, i, systemTypeMacros); }
+  template <class Of> const SystemTypes& ownOf(std::vector<std::optional<SystemTypes>>& cache, size_t i, Of of) const
+  {
+    if (cache.size() != results.size())
+      cache.assign(results.size(), std::nullopt);
+    if (!cache[i])
+      cache[i] = of(*results[i]);
+    return *cache[i];
+  }
+  mutable std::vector<std::optional<SystemTypes>> ownTypes, ownExpressions, ownObjects;
+  mutable std::optional<std::set<std::string>> systemFunctions; // (systemFunctionNames, once)
+  size_t indexOf(const std::filesystem::path& p) const
+  {
+    auto it = byPath.find(pathKeyOf(p));
+    return it == byPath.end() ? SIZE_MAX : it->second;
+  }
+  const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;
   std::vector<std::filesystem::path> roots;
   std::map<std::string, size_t> byPath; // pathKeyOf -> index
   std::vector<std::unique_ptr<Preprocessed>> results;
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done
-  std::set<std::string> defines; // every name a `#define` of some file names, in any branch
+  // C: the provider (includer-headers.txt) whose run reached the file, preprocessed where it did, or SIZE_MAX
+  std::vector<size_t> runOf;
+  std::vector<std::set<size_t>> includers; // the files whose #include lines of a file `of` read, by the file's index
+  std::set<std::string> defines; // every name a `#define` of some file names, in any branch (C: not one only a fallback defines)
+  // The names whose value can differ by where a file is included: those a #define or #undef of some file names, in
+  // any branch, fallbacks too, and those a system header's #include or math.h's defines or leaves undefined (any
+  // other has the build's value everywhere: an #if's read of it is the same at every #include, Preprocessed::reads).
+  std::set<std::string> varying;
+  std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 
 // The function-like macros the C headers at paths define (in the branches their #if lines select, as
