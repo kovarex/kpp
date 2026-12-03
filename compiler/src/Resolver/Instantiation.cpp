@@ -3495,6 +3495,20 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         if (Expr* walked = constInitializerOf(v, nullptr); walked && walked != v->init && walked->ty && walked->ty->isKnown() && !types.isDependent(walked->ty))
           if (const Ty* deduced = deduceVariable(v, t, walked->ty, walked); deduced && deduced->isKnown() && !containsAuto(deduced))
             return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
+      // A namespace-scope variable's initializer that its file's walk has typed, while that walk has not stored the type it
+      // deduces from it yet (Walker's cachedType.store, just after): that deduction, from the type the walk gave the
+      // initializer, as the walker's own uses of a global's name take it. Until 2026-12-03 the declared `auto`, which a use
+      // in another thread in between that takes its type from here alone kept: typeid(x), whose `x` the parser reads as a
+      // type's name, was codegen's "typeid of an unknown type (operand: NamedType, auto)", in
+      // kpp/lambda_names_with_a_file_left_out once on CI's Windows debug-info run and in 8 of 1,000 Linux builds of it, and
+      // for an `auto` global without a lambda in 4 of 2,000. Not for the forms whose deduction the walk takes from a part of
+      // the initializer (`auto f{e}`, `auto& r(x)`, a list's elements).
+      if (containsAuto(t) && v->init && v->init->kind != NodeKind::BraceInitExpr &&
+          !(v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type) &&
+          (!subst || subst->empty()) && (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) && v->templateParams.empty())
+        if (const Ty* typed = v->init->ty; typed && typed->isKnown() && !types.isDependent(typed))
+          if (const Ty* deduced = deduceVariable(v, t, typed, v->init); deduced && deduced->isKnown() && !containsAuto(deduced))
+            return (v->flags & DF_Constexpr) && !deduced->isReference() ? types.qualified(deduced, true, false) : deduced;
       if (types.isDependent(t) && containsAuto(t))
         return t; // Deduced from the initializer by the walker when it reaches the declaration.
       return t;
