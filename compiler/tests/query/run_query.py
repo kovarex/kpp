@@ -103,6 +103,18 @@ def run_session(kpp, lines, work, env, no_server, std):
     return "\n".join(out).rstrip("\n")
 
 
+def server_logs(temp):
+    """The compile servers' logs in temp (TMP), each as its lines: shown when an answer through them differs (a server that
+    crashed wrote its stack there)."""
+    found = []
+    for folder, _, files in os.walk(temp):
+        for name in sorted(files):
+            if name.endswith(".log"):
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    found.append((name, f.read().splitlines()))
+    return found
+
+
 def run_mcp(kpp, work, env, no_server, std):
     """The transcript of mcp.jsonl's session with `kpp --mcp` in a new copy of project/: each line sent, then what the
     server wrote back to it (a ping sent after each line marks where its answers end, as the server answers in order)."""
@@ -197,12 +209,13 @@ def main():
         mcp_served, mcp_served_log = run_mcp(kpp, work, env, False, std)
     finally:
         subprocess.run([kpp, "--stop-all-servers"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    logs = server_logs(temp)
     started = time.monotonic()
     alone = run_session(kpp, lines, work, env, True, std)
     alone_seconds = time.monotonic() - started
     mcp_alone, mcp_alone_log = run_mcp(kpp, work, env, True, std)
     shutil.rmtree(temp, ignore_errors=True)
-    failed = False
+    failed = served_failed = False
     for file, runs in (("queries.expected", (("through the compile server", served, []), ("with --no-server", alone, []))),
                        ("mcp.expected", (("kpp --mcp through the compile server", mcp_served, mcp_served_log),
                                          ("kpp --mcp --no-server", mcp_alone, mcp_alone_log)))):
@@ -214,13 +227,23 @@ def main():
         with open(expected_path, encoding="utf-8") as f:
             expected = f.read().rstrip("\n")
         for name, got, log in runs:
-            if got != expected:
+            # (kpp --mcp answers in its own process when no server answers, and says so on stderr alone)
+            unserved = "through the compile server" in name and any("no compile server answered" in l for l in log)
+            if got != expected or unserved:
                 failed = True
-                print(f"FAIL code queries {name}: the answers differ from {file}")
+                why = f"the answers differ from {file}" if got != expected else "no compile server answered"
+                print(f"FAIL code queries {name}: {why}")
                 for diff in difflib.unified_diff(expected.split("\n"), got.split("\n"), file, name, lineterm="", n=2):
                     print(diff)
                 for line in log:
                     print(f"  (its stderr) {line}")
+                if "through the compile server" in name:
+                    served_failed = True
+    if served_failed:
+        for name, lines in logs:
+            print(f"the compile server's log {name}, its last 80 lines:")
+            for line in lines[-80:]:
+                print(f"  {line}")
     if failed:
         print("run_query: python compiler/tests/query/run_query.py --update writes queries.expected and mcp.expected from this run")
         return 1
