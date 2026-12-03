@@ -1787,6 +1787,11 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
   if (name == "_mm_empty")
   {
     // (kpp's code leaves nothing in MMX's registers; a C library's may, as clang 19 builds it: its emms, as clang's)
+    // MMX's one instruction kpp emits: its function is compiled for MMX, as clang's _mm_empty is (`__target__("mmx")`).
+    // A ThinLTO link compiles a function that names no instruction sets for LLVM's generic CPU, which has no MMX, where
+    // the compile's is x86-64's: Windows' release build (lld-link) stopped with "Cannot select: intrinsic
+    // %llvm.x86.mmx.emms" (#168's CI), Linux's, whose link the clang driver gives x86-64, did not.
+    sseExtension("mmx");
     std::string i = sseIntrinsic("llvm.x86.mmx.emms", "void", "");
     fn += "  call void " + i + "()\n";
     return Value{"", types.voidType(), false};

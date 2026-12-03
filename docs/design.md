@@ -2132,7 +2132,10 @@ to every lane, implicitly too).
 MMX's `__m64` is one int64 lane, as clang's; its operations are built since 2026-12-01 (SDL3's alpha blitters,
 which clang compiles on x86-64): LLVM's on the 64 bits as 8, 4, 2 or 1 lanes, and SSE2's shifts, packs and products on
 the low half of a register, as clang 20 builds them: no MMX register is used, `_mm_empty` is emms, and each gives what
-clang 19's mmintrin.h gives (interop/mmx_operations). An `__m64` given to an `__m128i` is an error, a vector of another
+clang 19's mmintrin.h gives (interop/mmx_operations). emms gives its function MMX, as clang's `_mm_empty` has
+`__target__("mmx")` (2026-12-03): a ThinLTO link compiles a function that names no instruction sets for LLVM's generic
+CPU, which has no MMX, and Windows' release build (lld-link's, where Linux's clang driver gives the link x86-64) stopped
+with "Cannot select: intrinsic %llvm.x86.mmx.emms". An `__m64` given to an `__m128i` is an error, a vector of another
 size (interop/mmx_vector_of_another_size_is_error: it was an invalid bitcast that clang refused in the IR).
 GCC's target attribute (`__attribute__((target("sse4.1,avx2")))`, before a function's declaration or after its
 result's type) gives the function the instruction sets it names, as GCC and clang do (2026-12-01, SDL3's
