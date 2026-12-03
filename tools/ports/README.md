@@ -77,6 +77,30 @@ on. It writes `src/` and sets build.kpp's `converter` to this kpp's version; `--
 `kpp publish --store DIR` writes a release into a store in a directory ([build.md](../../docs/build.md), "Publishing
 a library"); kpp.net takes releases once its service runs ([library-registry.md](../../docs/library-registry.md)).
 
+A harness's `run.sh [OUT]` builds a C driver with upstream's C and converted with the port (for the host's platform:
+the converter's default is Windows'), runs both and ends with exit code 0 when their outputs are the same bytes. It
+reads `KPP`, `CC` (the clang that builds the C) and its own variables, such as minizip's `ZLIB`, from the environment.
+
+### Planted bugs
+
+How much of the conversion a harness checks: `plant.py` plants bugs in `src/`, one at a time, and counts those the
+harness catches. A port keeps its outputs in `tests/harness/planted/` and their counts in its README
+([library-registry.md](../../docs/library-registry.md): `tests/` holds "the planted bugs").
+
+```
+python tools/ports/plant.py PORT COUNT SEED [--only N,...]
+```
+
+A bug changes one operator (`<` and `<=`, `==` and `!=`, `&&` and `||`, `+ 1` into `+ 2`, `++` into `--`, ...) on a
+line of `src/` whose text is that of a line of upstream's C that the harness runs (`run.sh` run once with `CC`
+building with clang's coverage, then `llvm-cov`, which is beside that clang) and that is the only line of its file
+with that text. SEED picks COUNT of them: the same SEED, the same bugs, while `src/` and what the harness runs stay
+the same. Each bug is planted in a copy of the port and its `run.sh` run: caught when it fails or runs past
+`--timeout` (five times the first run's time, at least 60 s), survived when it passes, and counted apart when kpp does not build it. A survivor is either a
+case the harness does not reach (a test to add) or a change that cannot change what the library does: a comparison
+whose two sides are equal only where both branches agree, a bound never reached. A port's README gives its counts and
+says which of its survivors are which.
+
 ## Licence
 
 These scripts and files are kpp's, under the Apache License v2.0 with LLVM Exceptions (`LICENSE` at the
