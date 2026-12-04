@@ -109,6 +109,13 @@ timestamps need. `stdlib/core/Calendar.kpp`; the dates are Howard Hinnant's `day
   `Sun, 06 Nov 1994 08:49:37 GMT`. Both throw `OutOfRange` for a year outside 0 to 9999, which
   has no four-digit form, and `formatRfc3339` throws `InvalidArgument` for another number of
   digits.
+- `utcTime(seconds, pattern)`: a piece (text.md) writing a time in seconds since 1970 (C's `time_t`) by a pattern of
+  strftime's fields, as {fmt} writes `fmt::gmtime(t)` (`{:%Y-%m-%d %H:%M:%S}` is `utcTime(t, "%Y-%m-%d
+  %H:%M:%S")`, `1970-01-02 00:00:00` for 86400): `%Y` the year (four digits from 0 to 9999, a `-` and at least three
+  before 0, all of them after 9999, as {fmt}'s), `%m`, `%d`, `%H`, `%M` and `%S` two digits each, `%F` `%Y-%m-%d`,
+  `%T` `%H:%M:%S`, `%%` a `%`, any other character itself. The pattern is a `UtcPattern`, checked when compiling:
+  any other field, or a `%` that ends it, is an error. A time whose year an `i32` does not hold throws `OutOfRange`,
+  as `fmt::gmtime` throws for one gmtime cannot take apart.
 - `parseRfc3339(text)`: RFC 3339's date-time, `YYYY-MM-DDTHH:MM:SS`, an optional fraction of any
   length (digits past the seventh are dropped: the clock counts 100 ns), then `Z` or `+HH:MM` /
   `-HH:MM` (`-00:00` is UTC); `t` and `z` may be lowercase. An `Optional`, empty for anything
@@ -124,7 +131,8 @@ timestamps need. `stdlib/core/Calendar.kpp`; the dates are Howard Hinnant's `day
 
 Tested by spec library/time_calendar (RFC 3339 5.8's examples, RFC 9110's three forms, every
 rejection above, every day of the years 1 to 9999 there and back) and library/time_python_datetime
-(600 random instants against Python's datetime).
+(600 random instants against Python's datetime); utcTime by library/fmt_field_pieces (what {fmt} 11.1.4 writes) and
+library/utc_time_pattern_field_is_error.
 
 Waiting functions take any duration: `thisThread::sleepFor(d)`, a Future's `waitFor(d)`, a
 ConditionVariable's `waitFor(lock, d)`; they wait at least d, rounded up to whole milliseconds.

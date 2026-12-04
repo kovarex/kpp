@@ -17,6 +17,7 @@
       int width = -1, precision = -1;
       char fill = ' ', align = 0, sign = 0, type = 0;
       bool alternate = false, zero = false;
+      std::string chrono; // a time's fields, strftime's (`{:%Y-%m-%d}`): the spec from its % to the field's }
     };
     // The format's raw text (its literals' contents, escapes as written) cut at its fields: segments[k] before
     // fields[k], the last after the last; arguments, how many the fields read. False when a field is one the rewrite
@@ -105,7 +106,19 @@
         size_t p = k + 1;
         if (!index(p, f.arg))
           return false;
-        if (p < raw.size() && raw[p] == ':')
+        if (p < raw.size() && raw[p] == ':' && p + 1 < raw.size() && raw[p + 1] == '%')
+        {
+          // (a time's fields: strftime's, to the field's }, which none of them is)
+          size_t close = raw.find('}', p);
+          if (close == std::string::npos)
+          {
+            unsupported = "the field " + raw.substr(k);
+            return false;
+          }
+          f.chrono = raw.substr(p + 1, close - p - 1);
+          p = close;
+        }
+        else if (p < raw.size() && raw[p] == ':')
         {
           ++p;
           auto isAlign = [](char a) { return a == '<' || a == '>' || a == '^'; };
@@ -179,7 +192,10 @@
       Bool,
       Char,
       Enumeration,
-      Class // (its appendTo writes it: OpenTTD's StrongType and PoolID need one, where fmt wrote their base())
+      Class, // (its appendTo writes it: OpenTTD's StrongType and PoolID need one, where fmt wrote their base())
+      Pointer, // a void pointer, or fmt::ptr(p): std::pointer(p), 0x and its digits, as fmt writes a pointer
+      Join,    // fmt::join(range, separator): std::join(range, separator)
+      Time     // fmt::gmtime(t), whose chrono fields are std::utcTime(t, pattern)
     };
     FmtKind fmtKindOfType(Type* type, std::string& underlying, int depth = 0)
     {
@@ -214,7 +230,9 @@
           pointee = static_cast<ConstType*>(pointee)->inner;
         bool charPointer = pointee && pointee->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(pointee)->keyword == Kw::char_ &&
                            !static_cast<BuiltinType*>(pointee)->isUnsigned && !static_cast<BuiltinType*>(pointee)->isSigned;
-        return charPointer ? FmtKind::Text : FmtKind::Unknown;
+        // (a void pointer fmt writes as 0x and its digits; any other pointer it formats only through fmt::ptr)
+        bool voidPointer = pointee && pointee->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(pointee)->keyword == Kw::void_;
+        return charPointer ? FmtKind::Text : voidPointer ? FmtKind::Pointer : FmtKind::Unknown;
       }
       if (type->kind != NodeKind::NamedType)
         return FmtKind::Unknown;
@@ -612,15 +630,20 @@
     // The fields a rewrite writes otherwise than {fmt} did, each kind counted in the conversion report.
     struct FmtFieldCounts
     {
-      int unknown = 0, bits = 0, enumerations = 0, floating = 0, members = 0;
+      int unknown = 0, bits = 0, binaryBits = 0, enumerations = 0, floating = 0, members = 0, joins = 0, pointers = 0, times = 0, codePoints = 0;
 
       void note(const FmtField& f, FmtKind kind, const std::string& member)
       {
         members += !member.empty();
         unknown += kind == FmtKind::Unknown && (!f.type || f.type == 'd');
         bits += (f.type == 'x' || f.type == 'X' || f.type == 'o') && (kind == FmtKind::Signed || kind == FmtKind::Unknown);
+        binaryBits += (f.type == 'b' || f.type == 'B') && (kind == FmtKind::Signed || kind == FmtKind::Unknown);
         enumerations += kind == FmtKind::Enumeration;
         floating += kind == FmtKind::Floating && !f.type && f.precision < 0 && f.precisionArg == SIZE_MAX;
+        joins += kind == FmtKind::Join;
+        pointers += kind == FmtKind::Pointer;
+        times += kind == FmtKind::Time;
+        codePoints += (kind == FmtKind::Text || f.type == 's') && (f.precision >= 0 || f.precisionArg != SIZE_MAX);
       }
     };
     void countFmtFields(const FmtFieldCounts& fields)
@@ -643,6 +666,16 @@
         counts.add("fmt fields with options of a class whose formatter writes a member's value written that value's (`{:x}` of a TileIndex: "
                    "hex(tile.base()))",
                    fields.members);
+      if (fields.binaryBits)
+        counts.add("fmt {:b} of a signed value or one of unknown type written binary(x) (a negative one's bits, where fmt wrote -101)", fields.binaryBits);
+      if (fields.joins)
+        counts.add("fmt::join(range, separator) written std::join(range, separator)", fields.joins);
+      if (fields.pointers)
+        counts.add("fmt fields of a pointer (fmt::ptr(p), a void pointer) written std::pointer(p): 0x and its digits, as fmt writes them", fields.pointers);
+      if (fields.times)
+        counts.add("fmt fields of a time's fields of fmt::gmtime(t) written std::utcTime(t, pattern)", fields.times);
+      if (fields.codePoints)
+        counts.add("fmt fields of a text's precision written std::codePoints(text, n): that many code points, as fmt counts them", fields.codePoints);
     }
     // Whether a field's options are more than a class's text writes: a presentation type, the 0 option, a sign, #, a
     // precision, or a width without an alignment (a number's is to the right, a class's text's unknown). Such a field of
@@ -713,6 +746,47 @@
     static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, const std::string& member, bool postfix,
                          bool enumerationsText, std::string& piece, std::string& prefix, std::string& unsupported)
     {
+      bool options = f.width >= 0 || f.widthArg != SIZE_MAX || f.precision >= 0 || f.precisionArg != SIZE_MAX || f.align || f.sign || f.alternate ||
+                     f.zero;
+      // A time's fields (`{:%Y-%m-%d %H:%M:%S}` of fmt::gmtime(t), whose t the argument is now): std::utcTime(t, pattern),
+      // the fields std::UtcPattern takes and characters a C string writes as they are.
+      if (!f.chrono.empty() || kind == FmtKind::Time)
+      {
+        if (kind != FmtKind::Time || f.chrono.empty())
+        {
+          unsupported = kind != FmtKind::Time ? "a time's fields of a value that is no fmt::gmtime(t)" : "a fmt::gmtime(t) without a time's fields";
+          return false;
+        }
+        for (size_t k = 0; k < f.chrono.size(); ++k)
+        {
+          char c = f.chrono[k];
+          if (c == '%' && (k + 1 >= f.chrono.size() || !strchr("YmdHMSFT%", f.chrono[k + 1])))
+          {
+            unsupported = "the time's field %" + f.chrono.substr(k + 1, 1);
+            return false;
+          }
+          if (c == '"' || c == '\\' || (unsigned char)c < 0x20 || (unsigned char)c >= 0x80)
+          {
+            unsupported = "a time's fields with a character a C string escapes";
+            return false;
+          }
+          k += c == '%';
+        }
+        piece = "std::utcTime(\x01, \"" + f.chrono + "\")";
+        return true;
+      }
+      // fmt::join(range, separator), and a pointer (fmt::ptr(p), a void pointer): the library's pieces of them, which
+      // write what fmt writes; the options of a join's field apply to each element, which no piece here does.
+      if (kind == FmtKind::Join || kind == FmtKind::Pointer)
+      {
+        if (options || (f.type && !(kind == FmtKind::Pointer && f.type == 'p')))
+        {
+          unsupported = kind == FmtKind::Join ? "options on a fmt::join, which apply to each element" : "options on a pointer";
+          return false;
+        }
+        piece = kind == FmtKind::Join ? "std::join(\x01)" : "std::pointer(\x01)";
+        return true;
+      }
       std::string value = "\x01";
       if (!member.empty())
         value = (postfix ? value : "(" + value + ")") + "." + member + "()";
@@ -742,10 +816,15 @@
         case 0:
           if (!precision.empty())
           {
-            // (a floating value's precision is %g's; a text's cuts it, which no piece does)
+            // (a floating value's precision is %g's; a text's cuts it to that many code points, as fmt counts them)
+            if (kind == FmtKind::Text)
+            {
+              value = "std::codePoints(" + value + ", " + precision + ")";
+              break;
+            }
             if (kind != FmtKind::Floating)
             {
-              unsupported = known ? "a precision on a value that is no floating one" : "a precision on a value of unknown type";
+              unsupported = known ? "a precision on a value that is no floating one or text" : "a precision on a value of unknown type";
               return false;
             }
             value = "std::significant(" + value + ", " + precision + ")";
@@ -762,6 +841,8 @@
         case 'x':
         case 'X':
         case 'o':
+        case 'b':
+        case 'B':
         {
           if (known && kind != FmtKind::Signed && kind != FmtKind::Unsigned)
           {
@@ -773,7 +854,7 @@
             unsupported = "{:#o}";
             return false;
           }
-          value = (f.type == 'x' ? "std::hex(" : f.type == 'X' ? "std::hexUpper(" : "std::octal(") + value;
+          value = (f.type == 'x' ? "std::hex(" : f.type == 'X' ? "std::hexUpper(" : f.type == 'o' ? "std::octal(" : "std::binary(") + value;
           // (zeros before the digits: the digits' count, the width less a 0x before them; with an alignment fmt
           // ignores the 0)
           if (f.zero && !f.align && !width.empty())
@@ -783,7 +864,7 @@
           }
           value += ")";
           if (f.alternate)
-            prefix = f.type == 'x' ? "0x" : "0X";
+            prefix = std::string("0") + f.type;
           number = true, known = true;
           break;
         }
@@ -798,15 +879,20 @@
           number = false, known = true;
           break;
         case 's':
-          if (!precision.empty())
-          {
-            unsupported = "a text's precision";
-            return false;
-          }
           if (known && kind != FmtKind::Text && kind != FmtKind::Bool)
           {
             unsupported = "{:s} of a value that is no text";
             return false;
+          }
+          // (a text's precision: that many code points of it, as fmt counts them; `s` says the value is a text)
+          if (!precision.empty())
+          {
+            if (kind == FmtKind::Bool)
+            {
+              unsupported = "a precision on a bool";
+              return false;
+            }
+            value = "std::codePoints(" + value + ", " + precision + ")";
           }
           number = false, known = true;
           break;
@@ -833,7 +919,7 @@
       }
       if (f.sign == '+')
         value = "std::withSign(" + value + ")";
-      if (f.alternate && f.type != 'x' && f.type != 'X')
+      if (f.alternate && f.type != 'x' && f.type != 'X' && f.type != 'b' && f.type != 'B')
       {
         unsupported = "the # option" + (type.empty() ? std::string() : " with " + type);
         return false;
@@ -872,6 +958,50 @@
       }
       piece = value;
       return true;
+    }
+    // The fmt function an argument is a whole call of, whose piece the library has: join (fmt::join(range, separator)), ptr
+    // (fmt::ptr(p)) or gmtime (fmt::gmtime(t), whose time's fields a field writes), its arguments' text in inner; empty for
+    // any other text (an expansion's).
+    static std::string fmtCallOfText(const std::string& text, std::string& inner)
+    {
+      size_t k = text.find_first_not_of(" \t\r\n");
+      auto word = [&](std::string_view w)
+      {
+        if (k == std::string::npos || text.compare(k, w.size(), w) != 0)
+          return false;
+        k = text.find_first_not_of(" \t\r\n", k + w.size());
+        return true;
+      };
+      if (!word("fmt") || !word("::") || k == std::string::npos)
+        return std::string();
+      size_t nameEnd = k;
+      while (nameEnd < text.size() && isIdentChar(text[nameEnd]))
+        ++nameEnd;
+      std::string name = text.substr(k, nameEnd - k);
+      k = text.find_first_not_of(" \t\r\n", nameEnd);
+      if ((name != "join" && name != "ptr" && name != "gmtime") || k == std::string::npos || text[k] != '(')
+        return std::string();
+      size_t close = closingParen(text, k);
+      if (close == std::string::npos || text.find_first_not_of(" \t\r\n", close + 1) != std::string::npos)
+        return std::string();
+      inner = text.substr(k + 1, close - k - 1);
+      return name;
+    }
+    // fmtCallOfText's, of an argument's tokens [first, end): open and close are its parentheses.
+    std::string fmtCallOfTokens(uint32_t first, uint32_t end, uint32_t& open, uint32_t& close) const
+    {
+      if (end < first + 5 || spelling(first) != "fmt" || !toks[first + 1].is(P::ColonColon) || !toks[first + 3].is(P::LParen))
+        return std::string();
+      std::string name(spelling(first + 2));
+      if (name != "join" && name != "ptr" && name != "gmtime")
+        return std::string();
+      open = first + 3;
+      close = closingParenToken(open);
+      return close == end - 1 ? name : std::string();
+    }
+    static FmtKind fmtKindOfCall(const std::string& name)
+    {
+      return name == "join" ? FmtKind::Join : name == "ptr" ? FmtKind::Pointer : name == "gmtime" ? FmtKind::Time : FmtKind::Unknown;
     }
     // Whether an argument's text may be read twice, by two fields: a name, a member of one, a literal, `this`, a cast
     // of one (`(TileIndex)tile`), a condition choosing between them (`suspendable ? "@" : ""`); no call, index,
@@ -1223,7 +1353,11 @@
       {
         const FmtField& f = fields[n];
         std::string underlying, member;
-        FmtKind kind = fmtKindOfLiteral(values[f.arg]);
+        // (fmt::join(...), fmt::ptr(...), fmt::gmtime(...): their arguments, which the piece takes)
+        std::string inner, fmtCall = fmtCallOfText(values[f.arg], inner);
+        if (!fmtCall.empty())
+          values[f.arg] = inner;
+        FmtKind kind = !fmtCall.empty() ? fmtKindOfCall(fmtCall) : fmtKindOfLiteral(values[f.arg]);
         if (kind == FmtKind::Unknown)
           if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
             kind = fmtKindOrMember(found->second.first, found->second.second, underlying, fmtValueOptions(f) ? &member : nullptr);
@@ -1474,11 +1608,18 @@
       std::string all;
       std::vector<size_t> order;
       FmtFieldCounts fieldCounts;
+      // (the arguments that are fmt::join(...), fmt::ptr(...) or fmt::gmtime(...): first, open and close tokens, whose
+      // `fmt::join(` and `)` go once the call is written, the piece taking their arguments)
+      std::vector<std::array<uint32_t, 3>> fmtCalls;
       for (size_t n = 0; n < fields.size(); ++n)
       {
         const FmtField& f = fields[n];
         std::string underlying, member;
-        FmtKind kind = kindOf(f.arg, underlying, fmtValueOptions(f) ? &member : nullptr);
+        uint32_t callOpen = 0, callClose = 0;
+        std::string fmtCall = fmtCallOfTokens(ranges[f.arg].first, ranges[f.arg].second, callOpen, callClose);
+        if (!fmtCall.empty())
+          fmtCalls.push_back({ranges[f.arg].first, callOpen, callClose});
+        FmtKind kind = !fmtCall.empty() ? fmtKindOfCall(fmtCall) : kindOf(f.arg, underlying, fmtValueOptions(f) ? &member : nullptr);
         std::string argument;
         for (uint32_t t = ranges[f.arg].first; !member.empty() && t < ranges[f.arg].second; ++t)
           argument += std::string(spelling(t)) + " ";
@@ -1525,6 +1666,11 @@
             return false;
           }
         }
+      }
+      for (const auto& [first, open, close] : fmtCalls)
+      {
+        remove(toks[first].offset, endOffset(open) - toks[first].offset);
+        remove(toks[close].offset, endOffset(close) - toks[close].offset);
       }
       std::vector<std::string> between;
       for (size_t at = 0;;)

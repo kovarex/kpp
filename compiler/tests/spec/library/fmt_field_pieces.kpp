@@ -1,0 +1,31 @@
+// spec: the pieces a converted {fmt} field becomes where printf has none, each writing what {fmt} 11 writes for the field (a C++ program with OpenTTD's fmt 11.1.4 prints these lines, clang++ 19): std::binary(x, digits) `{:b}` and `{:08b}`; std::pointer(p) `{}` of a pointer and fmt::ptr(p), 0x and lowercase digits, 0x0 for null; std::codePoints(text, n) `{:.2s}`, at most n code points of the text's UTF-8 as {fmt} reads it, each byte that begins no valid sequence one code point (a byte 0xFF, a sequence cut short, an overlong form, a surrogate, a continuation byte); std::join(range, separator) fmt::join, each element the piece it is, and with a function each element the piece it makes, as a field's options apply to each element of a join (`{:>3}`, `{:{}}`); std::utcTime(seconds, pattern) `{:%Y-%m-%d %H:%M:%S}` of fmt::gmtime(seconds), a year before 0 with its sign and three digits, after 9999 all of its digits; a time whose year an i32 does not hold throws OutOfRange, as {fmt}'s gmtime throws for one gmtime cannot take apart
+// found by the OpenTTD thread (2026-12-04, the names proposed on kovarex's card of 2026-12-02 about {fmt} fields): fmt::join of a base set's version (survey.cpp, base_media_func.h), water_regions.cpp's `{:0{}b}` and fmt::join with a width, squirrel's `{:.50s}`, viewport.cpp's fmt::ptr and fmt::gmtime in crashlog.cpp and network_survey.cpp were left as fmt calls, "'fmt' is not declared"
+// factorio: none
+i32 main()
+{
+  std::println(std::binary(5u), " ", std::binary(5u, 8), " ", std::binary(0u), " ", std::binary(u64(-1)), " ", std::binary(u16(0x8001), 4));
+  std::println(std::pointer(nullptr), " ", std::pointer((void*)0x1f), " ", std::pointer((void*)0x7ffd5e8c0a10));
+  std::String hello = "h\xc3\xa9llo";
+  std::println("[", std::codePoints(hello, 2), "] [", std::codePoints("ab", 3), "] [", std::codePoints("abc", 0), "] [", std::codePoints("\xf0\x9f\x98\x80x", 1), "]");
+  auto bytes = [](std::StringView text, i32 count) { return std::toString(std::codePoints(text, count)).size(); };
+  std::println(bytes("\xff\xfe" "abc", 3), " ", bytes("ab\xe2\x82", 3), " ", bytes("\xc0\xafz", 1), " ", bytes("\xed\xa0\x80z", 1), " ", bytes("\x80\x80\x80", 2));
+  std::Vector<u32> version = {1, 2, 3};
+  std::Vector<u32> none;
+  std::Vector<std::String> names = {"x", "y"};
+  std::String abc = "abc";
+  std::Vector<i32> wide = {1, 22};
+  std::println("[", std::join(version, "."), "] [", std::join(none, "."), "] [", std::join(abc, " "), "] [", std::join(names, ", "), "] [",
+               std::join(wide, ", ", [](i32 x) { return std::alignRight(x, 3); }), "] [", std::join(abc, " ", [](char c) { return std::alignLeft(c, 2); }), "]");
+  i64 times[] = {0, 1733350000, -1, 253402300800, -62198755200};
+  for (i64 t : times)
+    std::println(std::utcTime(t, "%Y-%m-%d %H:%M:%S"), " ", std::utcTime(t, "%Y%m%d%H%M%S"), " ", std::utcTime(t, "%F %T"), " ", std::utcTime(t, "%%"));
+  try
+  {
+    std::println(std::utcTime(i64(1) << 62, "%Y"));
+  }
+  catch (const std::OutOfRange& e)
+  {
+    std::println(e.what());
+  }
+  return 0;
+}

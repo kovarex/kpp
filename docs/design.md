@@ -2810,7 +2810,11 @@ arguments, one after another, with nothing parsed.
   `hex(x, digits)`, `hexUpper(x)`, `hexUpper(x, digits)`, `octal(x)`, `fixed(x, decimals)`,
   `significant(x, digits)` (C's `%g`), `scientific(x, digits)` (C's `%e`), `withSign(piece)` (C's
   `%+`), `alignRight(x, width)` and `alignLeft(x, width)` (fill optional), `zeroPadded(x, width)`
-  (the sign first, as C's `%05d`), `address(p)` (16 uppercase hex digits, as MSVC's `%p`). `out << 65` appends the text "65"; a character is
+  (the sign first, as C's `%05d`), `address(p)` (16 uppercase hex digits, as MSVC's `%p`). For the {fmt} fields
+  printf has no specifier for (names proposed for OpenTTD on 2026-12-02, waiting for kovarex's choice): `binary(x)`,
+  `binary(x, digits)` (`{:b}`), `pointer(p)` (0x and lowercase digits, as {fmt} writes a pointer), `codePoints(text,
+  n)` (a text's precision, `{:.50s}`), `join(range, separator)` (fmt::join) and `utcTime(seconds, pattern)`
+  (fmt::gmtime's time fields, `{:%Y-%m-%d %H:%M:%S}`). `out << 65` appends the text "65"; a character is
   appended only from a `char`. A float or double prints, by default, the shortest text that reads
   back to exactly the same value (`0.1` is "0.1", `0.1 + 0.2` is "0.30000000000000004"); kovarex,
   2026-11-01: "by default, it should always print all the information, so nothing is lost".
@@ -2824,7 +2828,7 @@ arguments, one after another, with nothing parsed.
   There is no free `appendTo` for users: a struct imported from a C header or a class of another
   library is printed field by field or wrapped.
 - **No silent fallback:** printing, `<<`, `+` or `Text` with a type that has no `appendTo` is a
-  compile error naming the type; a pointer prints only through an explicit `address(p)`, but a
+  compile error naming the type; a pointer prints only through an explicit `address(p)` or `pointer(p)`, but a
   char pointer, which is C text to its first zero (kovarex, 2026-11-16).
 - **Localisation** (where the order of the parts changes per language) is not this mechanism: a
   later localisation library with its own tools (kovarex). `format("{}", ...)` stays only with a
@@ -2973,14 +2977,27 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
   each counted in the conversion report: `{:x}` of a signed value or one of unknown type, `hex(x)`,
   whose negative value prints its bits where {fmt} wrote `-ff` (28); a floating `{}`, the library's
   shortest text, positional to 1e16, where {fmt} chose the shorter form (none in OpenTTD).
+- The fields printf has no specifier for are the library's pieces of them (docs/stdlib/text.md; the names proposed
+  for OpenTTD on 2026-12-02, waiting for kovarex's choice; until then each such call stayed, an error):
+  `fmt::join(range, separator)` is `std::join(range, separator)`, `fmt::ptr(p)` and the field of a `void*`
+  `std::pointer(p)`, `{:b}` `{:0{}b}` `{:#b}` `std::binary(x)`, `std::binary(x, width)`, `"0b", std::binary(x)`, a
+  text's precision (`{:.50s}`, `{:.2}` of a text) `std::codePoints(text, 50)`, and the time's fields of
+  `fmt::gmtime(t)` (`{:%Y-%m-%d %H:%M:%S}`, `%Y` `%m` `%d` `%H` `%M` `%S` `%F` `%T` `%%`) `std::utcTime(t,
+  "%Y-%m-%d %H:%M:%S")`, whose pattern is checked when compiling. `{:b}` of a signed value or one of unknown type is
+  `binary(x)`, a negative one's bits where {fmt} wrote `-101`, counted as `{:x}`'s are. Left as they are, counted:
+  options on a fmt::join's field, which {fmt} applies to each element (water_regions.cpp's `{:{}}`), another
+  time's field, fmt::localtime (kpp has no time zones), and a format chosen at run time. OpenTTD (5bf68af4): 6
+  joins, 1 pointer, 5 precisions, 3 times and 2 `{:0{}b}` written; 70 errors to 57 in the build of the IR (kpp
+  4c328f25 with this, the fork's kpp/run.sh at a29b97ca). cppinput fmt_join_pointer_time_binary_and_precision,
+  spec library/fmt_field_pieces.
 - The calls in a macro's expansion (OpenTTD's Debug, GrfMsg, UserError, FatalError and ShowInfo) are
   rewritten in the expansion's text, the arguments' types taken from the macro use's arguments.
 - Counts (OpenTTD 5bf68af4, Linux dedicated server, kovarex/OpenTTD's kpp/run.sh): 939 calls in
   macro expansions and 206 direct ones written `toString(pieces)`, 53 `print(pieces)`. Left as they
   are and counted: 22 (a chrono field 5, `{:b}` 2, a text's precision 4, a format chosen at run time
   3, fields that read their arguments out of order 3, a width on a value of unknown type 3, `{:X}` of
-  a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached yet:
-  `fmt::join` and `fmt::ptr`. cppinput fmt_calls_as_text_pieces.
+  a value that is no integer 2). Errors after the fix passes: 5,732 to 3,652. Not reached then:
+  `fmt::join` and `fmt::ptr` (above). cppinput fmt_calls_as_text_pieces.
 - `fmt::format_to(out, format, values...)` into an output iterator is `std::formatTo(out, pieces...)`,
   the library's (docs/stdlib/text.md), which writes the text through the iterator a character at a
   time and gives the iterator past it, as std::format_to does; the iterator stays as it is

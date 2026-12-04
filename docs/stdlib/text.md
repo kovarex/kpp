@@ -50,11 +50,31 @@ Each is a small value whose `appendTo` writes the text described; the names are 
 - `zeroPadded(x, width)`: the text of `x` zero-padded to `width` after its sign (C's `0` flag):
   `zeroPadded(-5, 4)` is `-005`, `zeroPadded(withSign(3), 4)` `+003`. An infinity or a NaN is padded with spaces
   before it, as the flag does: `zeroPadded(fixed(-inf, 2), 8)` is `    -inf`.
-- `address(p)`: a pointer as 16 uppercase hexadecimal digits, no prefix, as MSVC's `%p`. It is the
-  only way to print a pointer, but a char pointer: any other pointer is no piece by itself.
+- `address(p)`: a pointer as 16 uppercase hexadecimal digits, no prefix, as MSVC's `%p`. It and
+  `pointer(p)` are the only ways to print a pointer, but a char pointer: any other pointer is no piece by itself.
 - `counted(text, n)`: at most n characters of a C text (`const char*` or `const wchar_t*`), fewer where its zero
   comes first, all of it for a negative n, as C's `%.*s`; a wide text's as UTF-8, as a wide pointer piece. A null
   text stops at a release_assert, as a C text piece does (kovarex, 2026-11-22).
+
+These are what a converted {fmt} field becomes where printf has no specifier for it:
+
+- `binary(x)`, `binary(x, digits)`: an integer in base 2, zero-padded to `digits`, as `hex` writes base 16 (`{:b}`,
+  `{:08b}`): `binary(5)` is `101`, `binary(5, 8)` `00000101`. A negative value is the bits of its own type, as
+  `hex`'s: `binary(-1)` of an `i8` is `11111111`, where {fmt} writes `-1`.
+- `pointer(p)`: a pointer as {fmt} writes one (`{}` of a `void*`, `fmt::ptr(p)`): `0x` and its lowercase
+  hexadecimal digits from the first that is not 0, on every platform: `0x7ffd5e8c0a10`, `0x0` for null.
+- `codePoints(text, n)`: at most n code points of a text (a String, a StringView, a C text), as {fmt}'s precision
+  cuts a string (`{:.50s}`): `codePoints("h\xc3\xa9llo", 2)` is `h\xc3\xa9` (`hé`). Its UTF-8 is read as {fmt}
+  reads it: a byte that begins no valid sequence (a continuation byte, a sequence cut short, an overlong form, a
+  surrogate, a value past U+10FFFF) is one code point. A negative n throws `InvalidArgument`, as {fmt} throws for a
+  negative precision; a null C text stops at a release_assert, as a C text piece does.
+- `join(range, separator)`: the elements of a range, each the piece it is, with the separator between them, as
+  `fmt::join`: `join(version, ".")` of a Vector holding 1, 2 and 3 is `1.2.3`. `join(range, separator,
+  makePiece)`: each element the piece `makePiece(element)` makes, as a {fmt} field's options apply to each element
+  of a join (`{:>3}` is `join(row, " ", [](const auto& x) { return alignRight(x, 3); })`). The range is read when
+  the text is written, as any piece's object is.
+- `utcTime(seconds, pattern)`: a time in UTC, as `fmt::gmtime(t)` with a field of strftime's fields writes it (time.md,
+  Calendar time).
 
 Infinities and NaN are `inf`, `-inf` and `nan` in every floating piece, on every platform.
 

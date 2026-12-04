@@ -170,6 +170,99 @@ String formatHttpDate(const TimePoint<SystemClock>& t)
   return out;
 }
 
+// A pattern of strftime's fields that utcTime writes: %Y the year (four digits from 0 to 9999, a sign and at least three
+// for a year before 0, all of them after 9999: {fmt}'s), %m, %d, %H, %M and %S two digits each, %F the same as %Y-%m-%d,
+// %T as %H:%M:%S, %% a %, any other character itself. Any other field is a compile error.
+struct UtcPattern
+{
+  const char* pattern;
+
+  consteval implicit UtcPattern(const char* pattern) : pattern(pattern)
+  {
+    for (const char* p = pattern; *p != 0; ++p)
+    {
+      if (*p != '%')
+        continue;
+      ++p;
+      if (*p == 0)
+        throw LogicError("utcTime: a % ends the pattern");
+      if (*p != 'Y' && *p != 'm' && *p != 'd' && *p != 'H' && *p != 'M' && *p != 'S' && *p != 'F' && *p != 'T' && *p != '%')
+        throw LogicError("utcTime: a field of the pattern is none of %Y, %m, %d, %H, %M, %S, %F, %T and %%");
+    }
+  }
+};
+
+// A time in UTC (C's time_t: seconds since 1970) written by a pattern of strftime's fields: {fmt}'s
+// `{:%Y-%m-%d %H:%M:%S}` of fmt::gmtime(t) is utcTime(t, "%Y-%m-%d %H:%M:%S"). A time whose year an i32 does not hold
+// throws OutOfRange, as {fmt}'s gmtime throws for one gmtime cannot take apart.
+struct UtcTimeText
+{
+  CivilTime time;
+  const char* pattern;
+
+  void appendTo(String& out) const
+  {
+    for (const char* p = this.pattern; *p != 0; ++p)
+    {
+      if (*p != '%')
+      {
+        out.append(*p);
+        continue;
+      }
+      ++p;
+      switch (*p)
+      {
+        case 'Y':
+          out << zeroPadded(this.time.year, 4);
+        case 'm':
+          calendarAppendDigits(out, this.time.month, 2);
+        case 'd':
+          calendarAppendDigits(out, this.time.day, 2);
+        case 'H':
+          calendarAppendDigits(out, this.time.hour, 2);
+        case 'M':
+          calendarAppendDigits(out, this.time.minute, 2);
+        case 'S':
+          calendarAppendDigits(out, this.time.second, 2);
+        case 'F':
+          out << zeroPadded(this.time.year, 4) << '-';
+          calendarAppendDigits(out, this.time.month, 2);
+          out.append('-');
+          calendarAppendDigits(out, this.time.day, 2);
+        case 'T':
+          calendarAppendDigits(out, this.time.hour, 2);
+          out.append(':');
+          calendarAppendDigits(out, this.time.minute, 2);
+          out.append(':');
+          calendarAppendDigits(out, this.time.second, 2);
+        case '%':
+          out.append('%');
+        default:
+          release_assert(false, "utcTime: a field that is none of UtcPattern's"); // (a pattern not made by UtcPattern)
+      }
+    }
+  }
+};
+
+UtcTimeText utcTime(i64 seconds, UtcPattern pattern)
+{
+  i64 days = seconds / 86400;
+  i64 rest = seconds % 86400;
+  if (rest < 0)
+  {
+    rest += 86400;
+    --days;
+  }
+  if (days < daysFromCivil(Limits<i32>::min(), 1, 1) || days > daysFromCivil(Limits<i32>::max(), 12, 31))
+    throw OutOfRange(format("utcTime: the time {} has a year an i32 does not hold", seconds));
+  CivilTime c;
+  civilFromDays(days, c);
+  c.hour = i32(rest / 3600);
+  c.minute = i32(rest / 60 % 60);
+  c.second = i32(rest % 60);
+  return UtcTimeText{c, pattern.pattern};
+}
+
 // Reads text left to right; every read fails without moving.
 struct CalendarReader
 {

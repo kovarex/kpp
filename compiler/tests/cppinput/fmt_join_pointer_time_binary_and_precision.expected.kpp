@@ -1,0 +1,36 @@
+// cppinput: the {fmt} fields that printf has no specifier for are the library's pieces of them, as OpenTTD writes them:
+// `fmt::join(version, ".")` std::join(version, "."), `{:b}` and `{:0{}b}` std::binary(x) and std::binary(x, width),
+// `{:.2s}` std::codePoints(text, 2) (that many code points, as {fmt} counts them), fmt::ptr(p) and a void pointer
+// std::pointer(p), and the time's fields of fmt::gmtime(t) std::utcTime(t, pattern); in a macro's expansion (OpenTTD's
+// Debug) too.
+
+struct Vehicle
+{
+  i32 index = 0;
+};
+
+std::String last;
+
+void Record(std::String &&message) { last = message; }
+
+i32 main()
+{
+  std::Vector<u32> version{1, 2, 3};
+  std::String name = "h\xc3\xa9llo";
+  u32 bits = 5;
+  i32 width = 8;
+  const char *iso = "en_GB";
+  void *none = nullptr;
+  Vehicle *vehicle = nullptr;
+  i64 epoch = 86400; // (a time_t)
+  i32 failures = 0;
+  if (std::toString(name, ".", std::join(version, ".")) != "h\xc3\xa9llo.1.2.3") ++failures;
+  if (std::toString(std::binary(bits), " ", std::binary(bits, width), " 0b", std::binary(bits)) != "101 00000101 0b101") ++failures;
+  if (std::toString(std::codePoints(name, 2), "|", std::codePoints(name, 2), "|", std::codePoints(iso, 3)) != "h\xc3\xa9|h\xc3\xa9|en_") ++failures;
+  if (std::toString(std::pointer(vehicle), " ", std::pointer(none)) != "0x0 0x0") ++failures;
+  if (std::toString(std::utcTime(epoch, "%Y-%m-%d %H:%M:%S"), " (UTC)") != "1970-01-02 00:00:00 (UTC)") ++failures;
+  if (std::toString("crash", std::utcTime(epoch + 61, "%Y%m%d%H%M%S")) != "crash19700102000101") ++failures;
+  Record(std::toString("set ", name, " (", std::join(version, "."), ") at ", std::pointer(vehicle)));
+  if (last != "set h\xc3\xa9llo (1.2.3) at 0x0") ++failures;
+  return failures;
+}

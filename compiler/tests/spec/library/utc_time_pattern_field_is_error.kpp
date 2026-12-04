@@ -1,0 +1,10 @@
+// spec: utcTime's pattern is checked when compiling (UtcPattern, as format's FormatString): a field other than %Y, %m, %d, %H, %M, %S, %F, %T and %% does not compile, and neither does a % that ends the pattern
+// error: utc_time_pattern_field_is_error.kpp:7: error: the call of consteval UtcPattern::UtcPattern is no constant: it throws std::LogicError("utcTime: a field of the pattern is none of %Y, %m, %d, %H, %M, %S, %F, %T and %%")
+// error: utc_time_pattern_field_is_error.kpp:8: error: the call of consteval UtcPattern::UtcPattern is no constant: it throws std::LogicError("utcTime: a % ends the pattern")
+// factorio: none
+i32 main()
+{
+  std::String a = std::toString(std::utcTime(0, "%Y-%j"));
+  std::String b = std::toString(std::utcTime(0, "%H:%M%"));
+  return i32(a.size() + b.size());
+}

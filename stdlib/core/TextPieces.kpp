@@ -7,6 +7,10 @@
 //   scientific(x, digits)             %e, %.5e        withSign(piece)                   %+.1f, %+g
 //   alignRight(x, width[, fill])      %5d, %8s        alignLeft(x, width[, fill])       %-8s
 //   zeroPadded(x, width)              %05d            address(p)                        %p
+// and what a converted {fmt} field becomes where printf has none:
+//   binary(x), binary(x, digits)      {:b}, {:08b}    pointer(p)                        {} of a pointer, fmt::ptr
+//   codePoints(text, n)               {:.50s}         join(range, separator)            fmt::join
+//   utcTime(seconds, pattern)         {:%Y-%m-%d} of fmt::gmtime (Calendar.kpp)
 extern "C" int snprintf(char* buffer, size_t size, const char* format, ...);
 extern "C" void* malloc(size_t size);
 extern "C" void free(void* pointer);
@@ -21,7 +25,7 @@ void appendPieceText(const T& value, String& out)
     out.append(toString(value));
 }
 
-// An unsigned value in base 16 or 8, zero-padded to `digits`.
+// An unsigned value in base 16, 8 or 2, zero-padded to `digits`.
 struct DigitsText
 {
   u64 value;
@@ -31,7 +35,7 @@ struct DigitsText
 
   void appendTo(String& out) const
   {
-    char buffer[24];
+    char buffer[64]; // (a u64's 64 binary digits)
     i32 n = 0;
     u64 rest = this.value;
     do
@@ -70,6 +74,10 @@ template<typename T>
 DigitsText hexUpper(T value, i32 digits = 0) { return DigitsText{unsignedBits(value), digits, 16, true}; }
 template<typename T>
 DigitsText octal(T value, i32 digits = 0) { return DigitsText{unsignedBits(value), digits, 8, false}; }
+// {fmt}'s `{:b}`, `{:08b}`: the bits of the value's own type, as hex(x) writes them in base 16 (binary(-1) of an i8 is
+// 11111111, where {fmt} writes -1).
+template<typename T>
+DigitsText binary(T value, i32 digits = 0) { return DigitsText{unsignedBits(value), digits, 2, false}; }
 
 // A floating value through one of C's conversions (f, g, e) at a precision; infinities and NaN as
 // toString writes them ("inf", "-inf", "nan").
@@ -216,6 +224,21 @@ struct AddressText
 
 AddressText address(const void* pointer) { return AddressText{pointer}; }
 
+// A pointer as {fmt} writes it (`{}` of a void pointer, fmt::ptr(p)): 0x and its lowercase hexadecimal digits, from the
+// first that is not 0: 0x7ffd5e8c0a10, 0x0 for null, on every platform.
+struct PointerText
+{
+  const void* value;
+
+  void appendTo(String& out) const
+  {
+    out.append("0x", 2);
+    DigitsText{(u64)this.value, 0, 16, false}.appendTo(out);
+  }
+};
+
+PointerText pointer(const void* value) { return PointerText{value}; }
+
 // At most `count` characters of a C text, fewer where its zero comes first: C's `%.*s` (kovarex, 2026-11-22; Unreal's
 // `"%.*s", View.Len(), View.GetData()`, a view with no zero of its own). A wide text's (`%.*ls`) are its code units,
 // written as UTF-8 as a wide char pointer's are. A negative count is none given: the text to its zero, as C has it. A
@@ -254,3 +277,110 @@ template<typename Count>
 CountedText counted(const char* text, Count count) { return CountedText{text, i64(count)}; }
 template<typename Count>
 CountedWideText counted(const wchar_t* text, Count count) { return CountedWideText{text, i64(count)}; }
+
+// The bytes of the code point that begins at text (size bytes left, at least one), as {fmt}'s utf8_decode reads it:
+// its lead byte's length where the sequence is valid UTF-8, else one, for a byte that begins no sequence (a continuation
+// byte, 0xF8 to 0xFF), a sequence cut short, an overlong form, a surrogate or a value past U+10FFFF. Bytes past the end
+// read as zeros, as {fmt} reads the text's last bytes from a buffer of zeros.
+private i64 codePointBytes(const char* text, i64 size)
+{
+  constexpr i32 lengths[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 3, 3, 4, 0};
+  constexpr u32 masks[] = {0x00, 0x7f, 0x1f, 0x0f, 0x07};
+  constexpr u32 mins[] = {4194304, 0, 128, 2048, 65536};
+  constexpr u32 valueShifts[] = {0, 18, 12, 6, 0};
+  constexpr u32 errorShifts[] = {0, 6, 4, 2, 0};
+  u32 bytes[4] = {0, 0, 0, 0};
+  for (i64 k = 0; k < 4 && k < size; ++k)
+    bytes[k] = u8(text[k]);
+  i32 length = lengths[bytes[0] >> 3];
+  u32 value = (bytes[0] & masks[length]) << 18 | (bytes[1] & 0x3f) << 12 | (bytes[2] & 0x3f) << 6 | (bytes[3] & 0x3f);
+  value >>= valueShifts[length];
+  u32 error = u32(value < mins[length]) << 6 | u32((value >> 11) == 0x1b) << 7 | u32(value > 0x10FFFF) << 8;
+  error |= (bytes[1] & 0xc0) >> 2 | (bytes[2] & 0xc0) >> 4 | bytes[3] >> 6;
+  error = (error ^ 0x2a) >> errorShifts[length];
+  return error != 0 ? 1 : length;
+}
+
+// At most `count` code points of a text, as {fmt}'s precision cuts a string (`{:.50s}`, a std::string_view's, a C
+// text's), its UTF-8 read as {fmt} reads it (codePointBytes): the whole text where it has no more. A count below 0 throws
+// InvalidArgument, as {fmt} throws for a negative precision.
+struct CodePointsText
+{
+  StringView text;
+  i64 count;
+
+  void appendTo(String& out) const
+  {
+    if (this.count < 0)
+      throw InvalidArgument("codePoints: a negative count");
+    const char* data = this.text.data();
+    i64 size = i64(this.text.size());
+    i64 length = 0;
+    for (i64 n = 0; n < this.count && length < size; ++n)
+      length += codePointBytes(data + length, size - length);
+    out.append(data, length);
+  }
+};
+
+template<typename Count>
+CodePointsText codePoints(StringView text, Count count) { return CodePointsText{text, i64(count)}; }
+
+// (a C text: a null one stops at a release_assert, as a C text piece does)
+template<typename Count>
+CodePointsText codePoints(const char* text, Count count)
+{
+  release_assert(text != nullptr);
+  return CodePointsText{StringView(text), i64(count)};
+}
+
+// The elements of a range, each the piece it is, with separator between them: {fmt}'s fmt::join (`join(version, ".")`
+// is 1.2.3, of a Vector holding 1, 2 and 3). With makePiece, each element is the piece makePiece makes of it, as a
+// field's options apply to each element of a fmt::join (`{:>3}`: `join(row, " ", [&](const auto& x) { return
+// alignRight(x, 3); })`). The range is read when the text is written, as any piece's object is.
+template<typename Range>
+struct JoinText
+{
+  const Range* range;
+  StringView separator;
+
+  void appendTo(String& out) const
+  {
+    bool first = true;
+    for (const auto& element : *this.range)
+    {
+      if (!first)
+        this.separator.appendTo(out);
+      first = false;
+      appendPieceText(element, out);
+    }
+  }
+};
+
+template<typename Range, typename MakePiece>
+struct JoinPiecesText
+{
+  const Range* range;
+  StringView separator;
+  MakePiece makePiece;
+
+  void appendTo(String& out) const
+  {
+    bool first = true;
+    for (const auto& element : *this.range)
+    {
+      if (!first)
+        this.separator.appendTo(out);
+      first = false;
+      appendPieceText(this.makePiece(element), out);
+    }
+  }
+};
+
+template<typename Range>
+JoinText<Range> join(const Range& range, StringView separator) { return JoinText<Range>{&range, separator}; }
+
+template<typename Range, typename MakePiece>
+JoinPiecesText<Range, MakePiece> join(const Range& range, StringView separator, MakePiece makePiece)
+{
+  return JoinPiecesText<Range, MakePiece>{&range, separator, makePiece};
+}
