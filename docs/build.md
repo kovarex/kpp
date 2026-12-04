@@ -1612,8 +1612,9 @@ kovarex's goal (2026-10-31): clone a project such as factorio-in-kpp, install a 
     LLVM-19.1.7-macOS-ARM64.tar.xz (the archive tools/sysroot/llvm-macos.ps1 pins, by the SHA-256 LLVM
     attests) through its SHA-256 and tar, writes only these files (346 MB, each checked against its pinned
     SHA-256, clang's 258 headers by one SHA-256 of their sorted list) and keeps them in build/llvm-macos.
-    `tools/release/package-macos.sh` packages a kpp built on a Mac with them, as a .tar.xz (64 MB, where
-    gzip makes 106; xz by bsdtar, a Mac having no xz command), named by kpp's own version ("Versions"), and
+    `tools/release/package-macos.sh` packages a kpp built on a Mac with them, as a .tar.xz (68.4 MB, CI's first,
+    2026-12-04; the toolchain alone is 64 MB of it, where gzip makes 106; xz by bsdtar, a Mac having no xz
+    command), named by kpp's own version ("Versions"), and
     checks the tarball (below). CI's macos_host makes it on every run and publish uploads it.
   - **The oldest macOS:** kpp itself runs on macOS 13.3 and later (compiler/CMakeLists.txt's
     CMAKE_OSX_DEPLOYMENT_TARGET: without one Apple's clang builds for its SDK's version, 15.5 on CI's runner,

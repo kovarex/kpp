@@ -7457,8 +7457,8 @@ kovarex, 2026-11-13: "kpp running on macOS itself is still planned it was just p
   SDK (the Command Line Tools or Xcode). Apple's clang stays refused (`--version` 17; kpp's IR needs LLVM
   19's), and Homebrew's llvm@19 and lld@19 are no longer needed. kpp is built for macOS 13.3 (without a
   deployment target Apple's clang built it for its SDK's 15.5; 13.3's libc++ is the oldest with the
-  floating-point std::to_chars kpp uses), LLVM's binaries for 14.0, so the release needs macOS 14. 64 MB as
-  .tar.xz, 346 MB unpacked. `kpp --version` names the bundled toolchain `bundled: builds macos by
+  floating-point std::to_chars kpp uses), LLVM's binaries for 14.0, so the release needs macOS 14. 68.4 MB as
+  .tar.xz, its toolchain 346 MB unpacked. `kpp --version` names the bundled toolchain `bundled: builds macos by
   default` (it said windows-gnu on every host). Apple Silicon only; unsigned, so a browser's download needs
   `xattr -dr com.apple.quarantine` once (its README.txt). docs/build.md, "Installing".
 - **Not yet:** signing and notarization of the macOS release (an Apple Developer ID: kovarex's), rpmalloc on

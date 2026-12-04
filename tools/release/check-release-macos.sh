@@ -87,12 +87,13 @@ out=$("$kpp" --run 2> "$work/errors.txt")
 last=$(echo "$out" | tail -n 1)
 [ "$last" = 2 ] && pass "a project using json: $last" || { echo "$out" | tail -n 20; tail -n 20 "$work/errors.txt"; fail "a project using json printed '$last', not 2"; }
 
-# AddressSanitizer from the release's runtime, copied beside the program: a heap overflow reported.
+# AddressSanitizer from the release's runtime, copied beside the program: a heap overflow reported (abort_on_error=0: the
+# report and exit 1, not macOS's default abort, a crash report and the shell's "Abort trap: 6").
 mkdir -p "$work/asan" && cd "$work/asan"
 printf 'int main(int argc, char**)\n{\n  i32* values = new i32[4];\n  values[argc + 3] = 1;\n  delete[] values;\n  return 0;\n}\n' > overflow.kpp
 out=$("$kpp" --sanitize address --exe overflow overflow.kpp 2>&1)
 if [ -f overflow ] && [ -f libclang_rt.asan_osx_dynamic.dylib ]; then
-  ./overflow > asan.log 2>&1
+  ASAN_OPTIONS=abort_on_error=0 ./overflow > asan.log 2>&1
   code=$?
   grep -q "ERROR: AddressSanitizer: heap-buffer-overflow" asan.log && [ $code -ne 0 ] && pass "--sanitize address reports a heap overflow (exit $code)" ||
     { tail -n 20 asan.log; fail "--sanitize address: exit $code, no heap-buffer-overflow reported"; }

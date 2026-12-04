@@ -80,10 +80,10 @@ and \`kpp --lsp\` is the language server, on a Mac as on Windows and Linux.
 kpp and its libraries are licensed under the Apache License 2.0 with LLVM Exceptions: LICENSE.txt.
 Third-party code keeps its own licence, its text beside it.
 EOF
-# xz in every core (bsdtar's own: a Mac has no xz command): 64 MB for the toolchain where gzip makes 106. No extended
+# xz in every core (bsdtar's own: a Mac has no xz command): 68.4 MB (the toolchain alone 64, which gzip makes 106). No extended
 # attributes, and none of a Mac's AppleDouble ._ files for them (COPYFILE_DISABLE).
 COPYFILE_DISABLE=1 tar -C "$out" --no-xattrs --options xz:threads=0 -cJf "$out/$name.tar.xz" "$name"
-echo "built $out/$name.tar.xz ($(du -h "$out/$name.tar.xz" | cut -f1))"
+echo "built $out/$name.tar.xz ($(wc -c < "$out/$name.tar.xz" | tr -d ' ') bytes)" # (du -h said 80M for 68 MB on CI's APFS)
 
 # The check, outside the repository, from the tarball.
 smoke=$(mktemp -d)
