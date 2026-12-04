@@ -1,4 +1,4 @@
-// spec: IstreambufIterator<char> (std::istreambuf_iterator<char>) reads an InFileStream's characters as an input iterator, a default-constructed one (`{}`) being the end: copied into a String through backInserter, and counted with distance
+// spec: IstreambufIterator<char> (std::istreambuf_iterator<char>) reads an InFileStream's characters as an input iterator, a default-constructed one (`IstreambufIterator<char>()`) being the end, its type named as a braced argument's is (design.md "Explicit by default"): copied into a String through backInserter, and counted with distance
 // factorio: the tests' ForkLogic.cpp reads a fork's XML report whole: `std::copy(std::istreambuf_iterator<char>(in), {}, std::back_inserter(buffer));`
 int main()
 {
@@ -11,7 +11,7 @@ int main()
   std::String buffer;
   {
     std::InFileStream in(path);
-    std::copy(std::IstreambufIterator<char>(in), {}, std::backInserter(buffer));
+    std::copy(std::IstreambufIterator<char>(in), std::IstreambufIterator<char>(), std::backInserter(buffer));
   }
   std::InFileStream again(path);
   ptrdiff_t count = std::distance(std::IstreambufIterator<>(again), std::IstreambufIterator<>());

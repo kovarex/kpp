@@ -7863,19 +7863,23 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   1. Braced lists (settled by kovarex on the count, 2026-11-07 evening; D-braced-list-arguments-survey.md in the
      coordinator's notes). A function argument's outermost braces name their type, whatever they reach: a constructor,
      an aggregate, a container through its InitializerList constructor, or `{}`: `move(Point{1, 2})`,
-     `fill(Vector<i32>{1, 2, 3})`, `reset(Color())`, an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`"),
-     not `draw({1, 0, 0})` (kovarex: unreadable, ambiguous beside `draw(Color(1, 0, 0))`, and a new overload
-     `draw(const Vector3&)` would break the untouched line). The one exception is a parameter that is an
-     InitializerList itself: `max({a, b, c})`. Inside a braced list whose element type is known (an InitializerList's
-     elements, a struct's members, an array's elements) nested braces never name a type, at any depth (Go's rule):
-     `Values values({{"hello", Color(5)}, {"foo", Color(7)}});`. In `return {x, y};`, a variable's
-     `Color c = {1, 0, 0};` and an assignment's `c = {1, 0, 0}` the braces stay unnamed: a list of two or more values
-     takes a constructor with no mark, and `{a}` needs `implicit`, as `= a` does. The assignment, to a class that
-     declares no operator=, is its implicit one from the temporary the list initializes (C++'s [over.ics.list] 9), the
-     list checked as the variable's and the assignment as `c = Color{1, 0, 0}` (a const object, a const or reference
-     member: until 2026-12-02 neither was checked, the const object written and the reference rebound), and its value
-     the object (`a = b = {}`); for a class with an operator= of its own the walk still leaves the list untyped, to code
-     generation's choice among them.
+     `fill(Vector<i32>{1, 2, 3})`, `reset(Color())`, an error naming the fix ("write `Point{1, 2}`, not `{1, 2}`"), not
+     `draw({1, 0, 0})` (kovarex: unreadable, ambiguous beside `draw(Color(1, 0, 0))`, and a new overload
+     `draw(const Vector3&)` would break the untouched line). The one exception is a parameter that is an InitializerList
+     itself: `max({a, b, c})`. A parameter whose type is the function template's own parameter is no exception once the
+     call has decided that type, from another argument or the parameter's default: `std::exchange(handle, Handle{})`,
+     not `std::exchange(handle, {})` (kovarex, 2026-12-04, asked 2026-11-30; until then such braces were let through: a
+     class's `{}` compiled, a scalar's was code generation's error); braces that deduce an array's bound or an
+     InitializerList's elements are that parameter's own (`count({1, 2, 3})` of `const T (&)[N]`). Inside a braced list
+     whose element type is known (an InitializerList's elements, a struct's members, an array's elements) nested braces
+     never name a type, at any depth (Go's rule): `Values values({{"hello", Color(5)}, {"foo", Color(7)}});`. In
+     `return {x, y};`, a variable's `Color c = {1, 0, 0};` and an assignment's `c = {1, 0, 0}` the braces stay unnamed:
+     a list of two or more values takes a constructor with no mark, and `{a}` needs `implicit`, as `= a` does. The
+     assignment, to a class that declares no operator=, is its implicit one from the temporary the list initializes
+     (C++'s [over.ics.list] 9), the list checked as the variable's and the assignment as `c = Color{1, 0, 0}` (a const
+     object, a const or reference member: until 2026-12-02 neither was checked, the const object written and the
+     reference rebound), and its value the object (`a = b = {}`); for a class with an operator= of its own the walk
+     still leaves the list untyped, to code generation's choice among them.
   2. A default constructor is never a conversion: `T x = {};` and `return {};` take an unmarked one.
   3. `explicit` is removed ("we remove explicit to remove a keyword that does nothing, the goal is clean language"):
      plain `explicit` is an error naming the fix ("constructors are explicit by default, remove explicit"), and
