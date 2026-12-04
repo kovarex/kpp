@@ -1,4 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
+# The oldest macOS a Mac's kpp runs on (docs/build.md, "Installing"): without one Apple's clang builds for its
+# SDK's version (15.5 on CI's macos-15 runner), and kpp's macOS release would refuse every older Mac. 13.3 is the
+# oldest whose libc++ has all kpp uses (floating-point std::to_chars: TypeTable.cpp, Codegen/Operators.cpp).
+# Before project(), which reads it; ignored off Apple; -DCMAKE_OSX_DEPLOYMENT_TARGET or MACOSX_DEPLOYMENT_TARGET
+# names another.
+if (NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3 CACHE STRING "The oldest macOS kpp runs on")
+endif()
 project(kpp C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

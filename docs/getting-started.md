@@ -5,12 +5,14 @@ and building a project. The decided language rules are in [design.md](design.md)
 
 ## Install
 
-kpp runs on 64-bit Windows 10 and 11 and on x86-64 Linux (with the system's clang 19 and lld), and
-builds programs for Linux and FreeBSD too (`--target`); macOS as a host is
-[under consideration](../readme.md#under-consideration-not-decided). The Windows release brings FreeBSD 14.3's headers and libraries
+kpp runs on 64-bit Windows 10 and 11, on macOS 14 and later on Apple Silicon, and on x86-64 Linux (with the
+system's clang 19 and lld), and builds programs for Linux and FreeBSD too (`--target`). The Windows release
+brings FreeBSD 14.3's headers and libraries
 (the installer's FreeBSD component, chosen by default), so `kpp --target freebsd` works as installed;
 for Linux, give `--sysroot`. It also brings the official libraries (`libraries\`: json, http,
 httpclient, mariadb and the rest), which a project's `project.use("json")` finds there.
+
+On Windows:
 
 1. Download the newest release from
    [github.com/kovarex/kpp/releases/latest](https://github.com/kovarex/kpp/releases/latest):
@@ -21,8 +23,23 @@ httpclient, mariadb and the rest), which a project's `project.use("json")` finds
    kpp --version
    ```
 
-A release brings its own toolchain (clang and lld from LLVM, with MinGW-w64's Windows headers and
-libraries), so a kpp program needs nothing else installed: no Visual Studio, no Windows SDK.
+The Windows release brings its own toolchain (clang and lld from LLVM, with MinGW-w64's Windows headers
+and libraries), so a kpp program needs nothing else installed: no Visual Studio, no Windows SDK.
+
+On a Mac (Apple Silicon, macOS 14 or later):
+
+1. Install Apple's Command Line Tools, if neither they nor Xcode are there: `xcode-select --install`.
+2. Download `kpp-VERSION-macos-arm64.tar.xz` from the same page and unpack it anywhere:
+   ```
+   tar -xf kpp-VERSION-macos-arm64.tar.xz
+   xattr -dr com.apple.quarantine kpp-VERSION-macos-arm64
+   ```
+   The release is not notarized yet, so macOS refuses a browser's download until the second line allows
+   it (a download by curl needs none).
+3. Put the folder on the PATH (or run `./kpp` from it) and check it: `kpp --version`.
+
+It brings its own clang and lld (LLVM 19's), so it needs nothing else: not Homebrew's LLVM. Its
+programs use only the system's own libraries.
 
 ## A first program
 

@@ -1597,6 +1597,49 @@ kovarex's goal (2026-10-31): clone a project such as factorio-in-kpp, install a 
   `projectlib\` and `bin\` next to itself. An installation needs nothing else: no Visual Studio,
   Build Tools or Windows SDK (design.md 17, stage 2; `--toolchain msvc` uses an installed Visual
   Studio's clang on request, as the game's build does).
+- **The macOS release** (kovarex, 2026-12-04: "I would like mac developers to be able to just use the kpp as
+  well"; his choice: "Bundle LLVM's clang and lld") is `kpp-<version>-macos-arm64.tar.xz`, for Apple Silicon:
+  `kpp`, `LICENSE.txt`, `stdlib/`, `projectlib/`, `libraries/`, `README.txt`, `NOTICE-toolchain.txt` and the
+  bundled toolchain, LLVM 19.1.7's own build for macOS arm64, unchanged: `bin/` (clang-19 and the link
+  clang, lld and its links ld64.lld and ld.lld, which clang's Darwin and GNU drivers run, llvm-ar and the
+  link llvm-ranlib) and `lib/clang/19/` (clang's headers, and the two runtimes kpp's programs link:
+  compiler-rt's builtins, libclang_rt.osx.a, and AddressSanitizer's dylib). kpp takes `bin/clang` beside
+  itself before the clang on PATH, which on a Mac is Apple's (`clang --version` says 17: kpp's IR needs
+  LLVM 19's, so it refuses it), as Windows' kpp takes llvm-mingw. A Mac then needs nothing else but Apple's
+  SDK, which kpp asks xcrun for: the Command Line Tools (`xcode-select --install`) or Xcode. Homebrew's
+  llvm@19 and lld@19 (KPP_CLANG, as CI's macos_host builds with) are not needed.
+  - **Where it comes from:** `tools/sysroot/llvm-macos-toolchain.sh` streams LLVM's 1.41 GB
+    LLVM-19.1.7-macOS-ARM64.tar.xz (the archive tools/sysroot/llvm-macos.ps1 pins, by the SHA-256 LLVM
+    attests) through its SHA-256 and tar, writes only these files (346 MB, each checked against its pinned
+    SHA-256, clang's 258 headers by one SHA-256 of their sorted list) and keeps them in build/llvm-macos.
+    `tools/release/package-macos.sh` packages a kpp built on a Mac with them, as a .tar.xz (64 MB, where
+    gzip makes 106; xz by bsdtar, a Mac having no xz command), named by kpp's own version ("Versions"), and
+    checks the tarball (below). CI's macos_host makes it on every run and publish uploads it.
+  - **The oldest macOS:** kpp itself runs on macOS 13.3 and later (compiler/CMakeLists.txt's
+    CMAKE_OSX_DEPLOYMENT_TARGET: without one Apple's clang builds for its SDK's version, 15.5 on CI's runner,
+    and every older Mac would refuse kpp; 13.3 is the oldest whose libc++ has the floating-point
+    std::to_chars kpp uses). LLVM's binaries are built for macOS 14.0 (their LC_BUILD_VERSION), so the
+    release needs macOS 14 or later, and its README says so.
+  - **Not signed or notarized yet:** a copy a browser downloads is quarantined, and macOS runs none of its
+    programs until they are allowed: `xattr -dr com.apple.quarantine kpp-<version>-macos-arm64` once
+    (README.txt). A download by curl (or `gh release download`) is not quarantined. Signing and
+    notarization need an Apple Developer ID (a Developer ID Application certificate and an App Store Connect
+    API key, as the repository's secrets): kovarex's to provide.
+  - **Apple Silicon only:** LLVM's macOS x86-64 release (1.57 GB) would make an Intel one; GitHub's Intel
+    runners (macos-15-intel) end with the macOS 15 image in fall 2027.
+  - **Its check**, `tools/release/check-release-macos.sh INSTALL VERSION [COMMIT]`, uses an unpacked
+    release as a Mac user does, with PATH cut to the system's (/usr/bin:/bin:/usr/sbin:/sbin: Apple's
+    xcrun, lipo and otool, no Homebrew) and no KPP_CLANG or SDKROOT, so that nothing but the release's own
+    toolchain can build. It checks that kpp and the toolchain's programs are for arm64 and the oldest macOS
+    each runs on (13.3 and 14.0); `kpp --version`'s version and commit, the bundled toolchain (`bundled:
+    builds macos by default`), the stdlib and the libraries beside kpp; a single file built (its toolchain
+    line `(bundled, macos: links with lld)`) and run; `kpp new hello`, then `kpp hello debug --run` and the
+    same in release through the compile server, each program linking only the system's libraries (otool -L:
+    /usr/lib, /System/Library); a project using json; `--sanitize address` reporting a heap overflow, its
+    runtime copied beside the program from the release; and `--toolchain xcode`, Xcode's clang and Apple's
+    linker for what is not kpp code. Its last line says ALL PASSED, or FAILED with the checks that failed
+    (exit 1). package-macos.sh runs it on the tarball it made, unpacked outside the repository, and the
+    nightly release check on the published one.
 - **FreeBSD as installed** (kovarex, 2026-11-04): a release brings FreeBSD 14.3's headers and static
   libraries in `sysroots\freebsd-x86_64`, so `kpp --target freebsd` builds and links with no
   `--sysroot` (kpp takes `sysroots\NAME` beside itself for `--target freebsd` and `linux`, where
@@ -1924,12 +1967,20 @@ or on the runner named by the repository variable `KPP_CI_RUNNER`, as parallel j
   and packages kpp's Linux release. Until 2026-11-08 one job ran the build, the spec and its release
   one after another, 19 to 26 minutes, every other job ending by 9. Their tools are
   .github/actions/linux-tools.
+- **macos_host:** kpp on a Mac (macos-15, Apple Silicon, Xcode 16.4, 3 CPUs), built with Apple's clang, its
+  programs with Homebrew's llvm@19 and lld@19 (KPP_CLANG): hello world, the C library project, `--toolchain
+  xcode`, Objective-C and frameworks, a universal executable, iOS, the compile server, the language server
+  and the spec built and run natively (design.md, "Targets and hosts", stage 9). Its last step packages
+  kpp's macOS release and checks it ("Installing" above; its toolchain kept in build/llvm-macos by
+  actions/cache, keyed on tools/sysroot/llvm-macos-toolchain.sh, which pins every file), handed on as the
+  artifact `kpp-macos` (kept 3 days). Since 2026-12-04 publish waits for it, as for linux_host.
 - **package:** on master only, after build and beside the tests (kovarex, 2026-11-02): the package
   (below), handed on as the artifact `package` (zip, installer, kpp-vscode.vsix, kpp-visualstudio.vsix). It publishes nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every
-  spec shard, package, linux_spec, linux_host): the release and kpp.net (below). If one of them is red or
-  cancelled it publishes nothing: no release, no tag, no upload, and Latest stays where it was. It
-  does not wait for the FreeBSD jobs, so a red one of those alone does not stop a release. It checks
+  spec shard, package, linux_spec, linux_host, macos_host): the release and kpp.net (below). If one of them is
+  red or cancelled it publishes nothing: no release, no tag, no upload, and Latest stays where it was. It
+  does not wait for the FreeBSD jobs, macos_build or linux_arm64, so a red one of those alone does not stop a
+  release. It checks
   the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
   downloads them once more if they differ, and publishes nothing if they differ again. A pull
   request packages nothing.
@@ -1966,6 +2017,10 @@ by hand for any tag (Actions > release check > Run workflow), on a clean windows
     debug with the default, release with `--set PLUS=2`, each with `--toolchain bundled --run`;
   - that every program it built imports only Windows' own DLLs (read from the executable's import
     table: the UCRT, kernel32 and the like).
+- **The macOS release** (the job check_macos, since 2026-12-04), beside it on a clean macos-15 runner: the
+  same release's `kpp-<version>-macos-arm64.tar.xz`, downloaded with `gh release download` (as curl would:
+  not quarantined) and unpacked, then `tools/release/check-release-macos.sh` with the release's version and
+  its tag's commit ("Installing" above: PATH cut to the system's, no Homebrew, no KPP_CLANG).
 - A failure is a red run, with each check's line and the failures in the run's summary. It opens no
   issue and mails no one (GitHub mails a failed scheduled run to whoever last changed its cron line,
   if their notification settings say so). It takes under a minute: 51 s, the first run (v0.2.116,
@@ -2075,6 +2130,9 @@ Triggers (kovarex, 2026-10-31, chosen from the costs below):
   - **LLVM** (compiler\llvm.ps1's unpacked libraries and headers of the pinned clang+llvm release,
     256 MB, for the back end inside kpp), keyed on the release's SHA-256, which the build job reads
     from llvm.ps1; without it every run downloads the 845 MB archive.
+  - **LLVM for the macOS release** (build/llvm-macos, macos_host's: the 346 MB of LLVM's macOS arm64 release
+    that the release bundles), keyed on tools/sysroot/llvm-macos-toolchain.sh, which pins the archive and
+    each file and checks them in the cache too; a miss streams the 1.41 GB archive once.
   - **llvm-mingw** (build\llvm-mingw, for run_tests and the package), keyed on
     tools/sysroot/llvm-mingw.ps1, which pins the release and its SHA-256 and checks it, and LLVM's own
     ld.lld.exe in it (a miss downloads the 845 MB clang+llvm archive for that one file).

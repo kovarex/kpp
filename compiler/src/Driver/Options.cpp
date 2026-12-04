@@ -155,14 +155,16 @@ void usage(FILE* out)
           "                started, it opens no console window (/SUBSYSTEM:WINDOWS, main still its entry)\n"
           "  --defer-link  write the link command to EXE.link.command (and EXE.link.pending when this build's\n"
           "                objects are new) instead of linking: kpp links once the C libraries, built alongside, are there\n"
-          "  --toolchain T  bundled: the installation's own llvm-mingw (bin\\, the default where it has one),\n"
-          "                which builds windows-gnu with nothing of Visual Studio's; msvc: Visual Studio's clang\n"
-          "                and link.exe (the default otherwise, and what --incremental-link needs; design.md 17);\n"
-          "                a list in the order preferred (msvc,bundled): the first of them this machine has\n"
+          "  --toolchain T  bundled: the installation's own, beside kpp (bin, the default where there is one):\n"
+          "                llvm-mingw on Windows, which builds windows-gnu with nothing of Visual Studio's, and\n"
+          "                LLVM's clang and lld on a Mac; msvc: Visual Studio's clang and link.exe (Windows' default\n"
+          "                otherwise, and what --incremental-link needs; design.md 17); xcode: on a Mac, Xcode's clang\n"
+          "                and Apple's linker for what is not kpp code; a list in the order preferred (msvc,bundled):\n"
+          "                the first of them this machine has\n"
           "  --debug-info  line tables in the objects (CodeView) and a .pdb next to the executable: a debugger\n"
           "                steps through the kpp source (docs/debugging.md)\n"
-          "  --target T    build for T: windows (the default), linux, freebsd, macos, macos-x64, or a triple\n"
-          "              (docs/design.md, \"Targets and hosts\"); sets config::platform and config::arch\n"
+          "  --target T    build for T: windows, linux, freebsd, macos, macos-x64, or a triple; the host's own\n"
+          "              by default (docs/design.md, \"Targets and hosts\"); sets config::platform and config::arch\n"
           "  --sysroot D   the target's C headers and libraries, for a target other than the host\n"
           "                (tools/sysroot/ makes one for Linux from WSL); for macos, the macOS SDK (or SDKROOT)\n"
           "  --convert D   rewrite the C++ inputs as kpp sources under D, each file at its input's name and its path\n"
@@ -217,9 +219,11 @@ int printVersion()
   printf("compiler: %s\n", compiler.string().c_str());
   std::string problem = selectToolchain(compiler, "");
   std::string clang = problem.empty() ? clangPath() : "";
-  // (the toolchain's default target: the bundled one's windows-gnu, else the host's own platform)
+  // (the toolchain's default target: the bundled one's windows-gnu on Windows, else the host's own platform: a
+  // Mac release's bundled toolchain, LLVM's clang and lld, builds macos)
   std::string byDefault = std::string("builds ") + hostTarget().name + " by default";
-  std::string kind = bundledToolchain()      ? std::string("bundled: builds windows-gnu by default")
+  std::string bundled = hostTarget().windows() ? std::string("builds windows-gnu by default") : byDefault;
+  std::string kind = bundledToolchain()      ? "bundled: " + bundled
                      : getenv("KPP_CLANG") ? std::string("KPP_CLANG's")
                      : hostTarget().windows() ? "Visual Studio's: " + byDefault
                                               : "the system's: " + byDefault;

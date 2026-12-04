@@ -1,5 +1,5 @@
 # publish's check that the artifacts it downloaded are the files their jobs made: -Sums is `NAME=SHA256 ...`,
-# each NAME under -Dir, as the package and linux_host jobs wrote them. On 2026-11-06 (run 42236543487)
+# each NAME under -Dir, as the package, linux_host and macos_host jobs wrote them. On 2026-11-06 (run 42236543487)
 # download-artifact ended with no error after 50 MB of a 116 MB zip; a file cut short that still exists
 # must not be released. Prints each file; exits 1 naming the ones that are missing or differ.
 param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Sums)

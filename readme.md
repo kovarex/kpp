@@ -49,9 +49,10 @@ Factorio already has (see [Status](#status)).
   (`kpp --lsp`), so completion, errors and navigation in VS Code, Visual Studio and other editors come
   from the same compilation, in the configuration you build.
 - **One compiler everywhere.** The same compiler and standard library on every platform, no
-  per-compiler quirks. kpp runs on Windows and Linux and builds for Windows, Linux and FreeBSD. Factorio's
-  Windows exe built on a Linux host passes all 9,501 of the game's tests and gives the C++ build's checksums.
-  A release is self-contained: it compiles and links without Visual Studio or a Windows SDK.
+  per-compiler quirks. kpp runs on Windows, Linux and macOS and builds for Windows, Linux, FreeBSD and macOS.
+  Factorio's Windows exe built on a Linux host passes all 9,501 of the game's tests and gives the C++ build's
+  checksums. A release is self-contained: it compiles and links without Visual Studio or a Windows SDK, and on
+  a Mac with nothing but Apple's Command Line Tools.
 - **No silent surprises.** An unsupported construct is a compile error, never a guess: a `struct` is a
   checked public value type, a `class` checks access, two declarations of one name are an error.
 - **A build described in kpp.** `build.kpp` is ordinary kpp code, run by the compiler: targets,
@@ -328,8 +329,6 @@ Decided, and not built yet:
 - **`accumulate`**: a virtual function that runs every level of the hierarchy without calling
   `super::`. Reflection already writes save and load once for every class.
 - **Code coverage** in the compiler.
-- **macOS as a host.** Building every target, macOS included, on Windows and Linux is enough for
-  this stage.
 - **The library registry on kpp.net**: `kpp add zlib`, versions locked by content hash, library
   options listed when you add one ([docs/library-registry.md](docs/library-registry.md)). Not for
   this stage.

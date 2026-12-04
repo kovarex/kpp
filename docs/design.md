@@ -7448,9 +7448,22 @@ kovarex, 2026-11-13: "kpp running on macOS itself is still planned it was just p
   runner's thread_locals made every failed check crash) and a release build's exceptions failed (compact
   unwind). Now 2171 pass and 4 are known failures (compiler/tests/spec/macos-host-known-failures.txt):
   AddressSanitizer's runtime for macOS (3) and one check that is another host's (a Mac has its own SDK).
-- **Not yet:** a release for macOS (packaging, signing and notarization), rpmalloc on macOS, an x86-64 Mac
-  (macos-x64 as the host), and the plan's next steps (docs/mac-development.md: the .dSYM, LLDB views, the
-  Xcode and CLion integration).
+- **The release for macOS (2026-12-04; kovarex: "I would like mac developers to be able to just use the kpp
+  as well", and his choice: "Bundle LLVM's clang and lld"):** every release carries
+  `kpp-<version>-macos-arm64.tar.xz` beside the Windows and Linux packages; CI's macos_host makes it and
+  publish waits for it. It brings its own toolchain, LLVM 19.1.7's clang, lld and llvm-ar with clang's
+  headers and the macOS runtimes, from LLVM's own macOS arm64 release unchanged (pinned file by file), which
+  kpp takes before the clang on PATH, as Windows' kpp takes llvm-mingw: a Mac needs nothing else but Apple's
+  SDK (the Command Line Tools or Xcode). Apple's clang stays refused (`--version` 17; kpp's IR needs LLVM
+  19's), and Homebrew's llvm@19 and lld@19 are no longer needed. kpp is built for macOS 13.3 (without a
+  deployment target Apple's clang built it for its SDK's 15.5; 13.3's libc++ is the oldest with the
+  floating-point std::to_chars kpp uses), LLVM's binaries for 14.0, so the release needs macOS 14. 64 MB as
+  .tar.xz, 346 MB unpacked. `kpp --version` names the bundled toolchain `bundled: builds macos by
+  default` (it said windows-gnu on every host). Apple Silicon only; unsigned, so a browser's download needs
+  `xattr -dr com.apple.quarantine` once (its README.txt). docs/build.md, "Installing".
+- **Not yet:** signing and notarization of the macOS release (an Apple Developer ID: kovarex's), rpmalloc on
+  macOS, an x86-64 Mac (macos-x64 as the host, and its release), and the plan's next steps
+  (docs/mac-development.md: the .dSYM, LLDB views, the Xcode and CLion integration).
 
 ### Xcode's tools for what is not kpp code (decided by kovarex, 2026-11-25)
 

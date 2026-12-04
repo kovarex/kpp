@@ -7,6 +7,10 @@
 # --toolchain bundled. A failure is a red run, with what failed in the run's summary. It opens no
 # issue and mails no one (GitHub itself mails a failed scheduled run to whoever last changed the cron
 # line, if their notification settings say so).
+# The macOS release beside it (check_macos, kovarex 2026-12-04): on a clean macos-15 runner, the same
+# release's kpp-<version>-macos-arm64.tar.xz, downloaded and unpacked as a Mac user would, used by
+# tools/release/check-release-macos.sh with PATH cut to the system's (no Homebrew) and no KPP_CLANG, so
+# that only the release's own toolchain builds.
 name: release check
 
 on:
@@ -95,3 +99,47 @@ jobs:
         shell: pwsh
         run: |
           "**The release check failed** (kpp ${{ steps.release.outputs.version }}, tag ${{ steps.release.outputs.tag }}): see the failed step's log; check-release.ps1's lines above name each check." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+  check_macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      # Only the check script: the release is what is tested, not this checkout.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/release
+          sparse-checkout-cone-mode: false
+
+      # (gh downloads it as curl would: not quarantined, as a browser's download is; README.txt says how to allow one)
+      - name: The release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then path="repos/$GITHUB_REPOSITORY/releases/tags/$TAG"; else path="repos/$GITHUB_REPOSITORY/releases/latest"; fi
+          gh api "$path" > "$RUNNER_TEMP/release.json"
+          tag=$(jq -r .tag_name "$RUNNER_TEMP/release.json")
+          name=$(jq -r .name "$RUNNER_TEMP/release.json")
+          version=$(echo "$name" | sed -n -E 's/^kpp ([0-9]+\.[0-9]+\.[0-9]+)( \(nightly [0-9-]+\))?$/\1/p')
+          [ -n "$version" ] || { echo "release $tag is named '$name', not 'kpp X.Y.Z'"; exit 1; }
+          case "$tag" in v*) [ "$tag" = "v$version" ] || { echo "release '$name' has the tag $tag, not v$version"; exit 1; } ;; esac
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          echo "$commit" | grep -qE '^[0-9a-f]{40}$' || { echo "no commit for the tag $tag"; exit 1; }
+          tarball="kpp-$version-macos-arm64.tar.xz"
+          jq -e --arg name "$tarball" 'any(.assets[]; .name == $name)' "$RUNNER_TEMP/release.json" > /dev/null ||
+            { echo "release $tag has no $tarball (it has: $(jq -r '[.assets[].name] | join(", ")' "$RUNNER_TEMP/release.json"))"; exit 1; }
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$tarball" --dir "$RUNNER_TEMP/release"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" -xf "$RUNNER_TEMP/release/$tarball"
+          echo "release $tag: kpp $version, commit $commit, $tarball $(wc -c < "$RUNNER_TEMP/release/$tarball" | tr -d ' ') bytes"
+          echo "## macOS release check: [$name]($(jq -r .html_url "$RUNNER_TEMP/release.json")) (tag $tag)" >> "$GITHUB_STEP_SUMMARY"
+          { echo "tag=$tag"; echo "version=$version"; echo "commit=$commit"; echo "install=$RUNNER_TEMP/unpacked/kpp-$version-macos-arm64"; } >> "$GITHUB_OUTPUT"
+
+      - name: Check
+        run: sh tools/release/check-release-macos.sh '${{ steps.release.outputs.install }}' '${{ steps.release.outputs.version }}' '${{ steps.release.outputs.commit }}'
+
+      - name: Failed
+        if: failure()
+        run: |
+          echo "**The macOS release check failed** (kpp ${{ steps.release.outputs.version }}, tag ${{ steps.release.outputs.tag }}): see the failed step's log; check-release-macos.sh's lines name each check." >> "$GITHUB_STEP_SUMMARY"
