@@ -90,10 +90,14 @@ const int limit = 2;   // error: top-level names are global
 - **C++:** file-level `static` and anonymous namespaces.
 - **kpp:** `private` before a top-level declaration. Neither `static` nor an anonymous namespace makes
   a name local: two files' `static int helper()` are "defined twice". `private` works in the global
-  namespace only; inside a namespace it is an error.
+  namespace only; inside a namespace it is an error. A private function overloads the global functions of its
+  name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
+  one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's
+  global names, so it cannot tell.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`.
+  `kpp/private_name_from_another_file_is_error`, `kpp/private_operators_of_two_files`,
+  `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper

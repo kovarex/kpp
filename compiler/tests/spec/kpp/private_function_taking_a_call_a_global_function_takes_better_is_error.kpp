@@ -1,0 +1,25 @@
+// spec: a call in a file that its `private` function takes, where a global function of its name takes it better, is an error (design.md 15): C++ calls the global one only where the source file includes its declaration, which kpp, seeing every file's global names, cannot tell, so it calls neither (a Derived the private function takes as its Base, the global one as itself); a private and a global function that take a call equally well are ambiguous
+// factorio: none yet; until 2026-12-01 the private function hid the global ones, and these calls called it
+// error: private_function_taking_a_call_a_global_function_takes_better_is_error.kpp:19: error: the call of kind with (const Derived&) takes this file's private int32(const Base&) (
+// error: other.kpp:2) better: rename the private function, or convert the arguments to its parameters (C++ calls the global one only where the file includes its declaration, design.md 15)
+// error: private_function_taking_a_call_a_global_function_takes_better_is_error.kpp:24: error: the call of mix with (int32, int32) is ambiguous between int32(int32, int64) (
+class Base
+{
+public:
+  i32 id = 1;
+};
+
+class Derived : public Base
+{
+};
+
+private i32 kind(const Base& b) { return b.id + 10; }
+private i32 mix(i32 a, i64 b) { return a + i32(b); }
+
+i32 describe(const Derived& d) { return kind(d); }
+
+i32 main()
+{
+  Derived d;
+  return describe(d) + mix(1, 2);
+}

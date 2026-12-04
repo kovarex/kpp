@@ -168,6 +168,50 @@ auto GlobalScope::Impl::hideGlobalsRedeclared(std::vector<Entry>& all, Scope* ow
             all.end());
 }
 
+auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth) -> Lookup
+{
+  auto onlyFunctions = [](const Lookup& look)
+  {
+    if (!look.decl || look.decl->kind != NodeKind::FunctionDecl || !look.overloads)
+      return false;
+    for (const Entry& e : *look.overloads)
+      if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
+        return false;
+    return true;
+  };
+  Scope* own = l.foundIn;
+  if (l.found != Found::Global || !own || !own->privateTo || !own->parent || !onlyFunctions(l))
+    return l;
+  Lookup global;
+  if (!lookupInScope(own->parent, symbol, global, depth + 1, false))
+    return l;
+  global = withNamespaceUsings(global, depth + 1); // (a scoped library's `using other::scale;`: the functions it names)
+  if (!onlyFunctions(global) || global.overloads == l.overloads)
+    return l;
+  // (a set made before: its functions, or null where the private ones hide every global one)
+  auto with = [&](const std::vector<Entry>* set)
+  {
+    Lookup out = l;
+    if (set)
+      out.overloads = set;
+    return out;
+  };
+  std::pair<const void*, const void*> key{l.overloads, global.overloads};
+  {
+    std::lock_guard lock(privateBesideGlobalsMutex);
+    if (auto it = privateBesideGlobalsSets.find(key); it != privateBesideGlobalsSets.end())
+      return with(it->second.get());
+  }
+  std::vector<Entry> all(*l.overloads);
+  all.insert(all.end(), global.overloads->begin(), global.overloads->end());
+  hideGlobalsRedeclared(all, own); // (outside the lock: it types the functions)
+  std::lock_guard lock(privateBesideGlobalsMutex);
+  std::unique_ptr<std::vector<Entry>>& kept = privateBesideGlobalsSets[key];
+  if (!kept && all.size() > l.overloads->size())
+    kept = std::make_unique<std::vector<Entry>>(std::move(all));
+  return with(kept.get());
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -1471,6 +1515,12 @@ auto GlobalScope::Impl::forgetMergedOverloads() -> void
     for (auto& [key, set] : adlOverloads)
       retiredOverloads.push_back(std::move(set));
     adlOverloads.clear();
+  }
+  {
+    std::lock_guard lock(privateBesideGlobalsMutex);
+    for (auto& [key, set] : privateBesideGlobalsSets)
+      retiredOverloads.push_back(std::move(set));
+    privateBesideGlobalsSets.clear();
   }
   std::lock_guard lock(usingOverloadsMutex);
   for (auto& [key, set] : usingOverloads)

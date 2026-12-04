@@ -1,0 +1,44 @@
+// spec: in its file, a `private` function is a candidate of the file's calls beside the global functions of its name (design.md 15), as C++ overloads a source file's static function with those its headers declare: a call only a global one takes calls that one (an argument of another type, another count), from the file's functions, its global classes' members, its namespaces' functions, `::name` and a constant expression; a call the private one takes best calls it (a Derived the private one takes as itself, the global one as its Base); and a private function hides the global one of its parameters, as before
+// factorio: none yet (OpenTTD's widget.cpp `static RectPadding ScaleGUITrad(const RectPadding &r)` beside zoom_func.h's ScaleGUITrad(int), settings.cpp's static GetSettingFromName(name, settings) beside its global GetSettingFromName(name), and townname.cpp's GetTownName, station_cmd.cpp's AirportGetNearestTown, newgrf_house.cpp's and newgrf_town.cpp's GetNearbyTileInformation: 31 calls); until 2026-12-01 the private function hid the global ones, so these calls were errors ("no overload of ScaleGUITrad takes (int32)")
+struct Padding
+{
+  i32 left = 0;
+  i32 right = 0;
+};
+
+class Base
+{
+public:
+  i32 id = 1;
+};
+
+class Derived : public Base
+{
+};
+
+private Padding scale(const Padding& p) { return Padding(scale(p.left), scale(p.right)); }
+private i32 describe(i32 a, i32 b) { return a * 100 + b; }
+private i32 twice(i32 x) { return 2 * x + 1; }
+private i32 kind(const Derived& d) { return d.id + 20; }
+
+struct Gauge
+{
+  i32 read() const { return describe(3) + describe(1, 2); }
+};
+
+namespace Tools
+{
+  i32 measure() { return scale(7); }
+}
+
+constexpr i32 SCALED = scale(5);
+
+i32 main()
+{
+  Padding p = scale(Padding(1, 2));
+  Gauge g;
+  Derived d;
+  std::println(p.left, " ", p.right, " ", scale(4), " ", ::scale(6), " ", describe(9), " ", g.read(), " ", Tools::measure(), " ", SCALED);
+  std::println(twice(5), " ", kind(d), " ", kind(Base()), " ", fromOther());
+  return 0;
+}

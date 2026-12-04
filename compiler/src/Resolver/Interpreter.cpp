@@ -2565,6 +2565,14 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     Lookup l = lookupQualified(callee->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
     if (callee->name.parts.size() > 1 && (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace))
       l.overloads = nullptr;
+    // (the file's private functions beside the global ones of their name, as the walk has them: privateBesideGlobals)
+    const std::vector<Entry>* privateOnly = nullptr;
+    if (callee->name.parts.size() == 1)
+      if (Lookup both = privateBesideGlobals(l, callee->name.parts[0].symbol, depth + 1); both.overloads != l.overloads)
+      {
+        privateOnly = l.overloads;
+        l = both;
+      }
     std::vector<const Ty*> argTypes;
     for (Expr* a : c->args)
     {
@@ -2586,6 +2594,16 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       FunctionDecl* chosen = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous);
       if (!chosen || ambiguous)
         return std::nullopt;
+      if (privateOnly && !chosen->filePrivate)
+      {
+        // (a call the private function takes too: the walk's error, Walker::reportPrivateTakenOver, and no constant)
+        std::vector<FunctionDecl*> own;
+        for (const Entry& e : *privateOnly)
+          own.push_back(static_cast<FunctionDecl*>(e.decl));
+        bool ownTied = false;
+        if (chooseAmong(own, argTypes, nullptr, nullptr, ownTied) || ownTied)
+          return std::nullopt;
+      }
       d = chosen;
     }
   }

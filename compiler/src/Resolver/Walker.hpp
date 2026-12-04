@@ -751,6 +751,9 @@
       bool hasClassSubst = false;
     };
     void sayOperatorTie(const OperatorTie& tie);
+    // A call that own, a function private to the file it is written in (design.md 15), takes and global takes better.
+    void reportPrivateTakenOver(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own, FunctionDecl* global,
+                                const Subst* classSubst);
 
     // A new-expression's allocation function (C++ [expr.new] 9-12, 24): the class's own operator new
     // for (size, the placement arguments...) when the class has one and the expression is not

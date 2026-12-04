@@ -61,6 +61,17 @@
   // operator with those its headers declare.
   void hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own);
 
+  // The candidates of a call whose ordinary lookup found the private functions of the file it is written in (l, found
+  // in that file's private scope, design.md 15): those and the functions of the name in the scope the private scope
+  // stands before (the global namespace, a scoped library's), less the ones a private function declares again with its
+  // parameters (hideGlobalsRedeclared), as C++ overloads a source file's static function with the functions its
+  // headers declare; kept for the run, as mergeOverloads' sets. l itself where it found anything but functions, or
+  // that scope declares no other function of the name. A call the private function takes and a global one takes
+  // better is the walk's error (Walker::reportPrivateTakenOver).
+  std::mutex privateBesideGlobalsMutex;
+  std::map<std::pair<const void*, const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
+  Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
+
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 

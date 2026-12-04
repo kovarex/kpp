@@ -3034,7 +3034,8 @@ As converted, {fmt} (2026-11-30, for OpenTTD; kovarex chose pieces over porting 
 kovarex, 2026-11-01: "lets keep the private for per file private". A top-level declaration marked
 `private` (`private const int COPY = 1;`, `private void helper() {...}`, a private type or
 variable) is visible only in the file that declares it:
-- inside its file it hides a global name of the same spelling; two files' `private` names never
+- inside its file it hides a global name of the same spelling, but for the file's calls a private function is
+  a candidate beside the global functions of its name (2026-12-01, below); two files' `private` names never
   clash; naming it from another file is a compile error ("helper is private to zlib/inflate.kpp");
 - everything not marked stays global and order-independent, as before.
 
@@ -3095,6 +3096,22 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
   compares with its static operator==, both static and so global as converted until the converter writes a
   .cpp's static operators private. Open question for kovarex: an instance of its own for a file with
   private operators that makes it, or this kept as a difference from C++.
+- A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`) beside the global functions of
+  its name, less a global one of its parameters, which it hides (2026-12-01): C++ overloads a source file's static
+  function with the functions its headers declare. The private function is called where it takes the call best, a
+  global one where the private one does not take it, and a call the private one takes and a global one takes better
+  is an error ("the call of kind with (const Derived&) takes this file's private int32(const Base&) ..., and the
+  global int32(const Derived&) ... better: rename the private function, or convert the arguments to its
+  parameters"): C++ calls that global function only where the source file includes its declaration, which kpp,
+  seeing every file's global names, cannot tell, so neither is called silently. A private and a global function
+  that take a call equally well are ambiguous, as any two. Elsewhere the private function still hides the global
+  ones (`&helper`, its name as a value). Until then it hid them in calls too: OpenTTD's (5bf68af4) widget.cpp
+  `static RectPadding ScaleGUITrad(const RectPadding &r)` and its Dimension overload beside zoom_func.h's
+  ScaleGUITrad(int), settings.cpp's, townname.cpp's and station_cmd.cpp's statics beside their files' own global
+  overloads, and newgrf_house.cpp's and newgrf_town.cpp's static GetNearbyTileInformation(parameter, tile,
+  grf_version8) beside newgrf_commons.cpp's GetNearbyTileInformation(tile, grf_version8): 31 errors ("no overload of
+  ScaleGUITrad takes (int32)"). Specs kpp/private_function_beside_the_global_functions_of_its_name,
+  kpp/private_function_taking_a_call_a_global_function_takes_better_is_error.
 - In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's
   tag>::helper`), so two files' private functions, globals, classes, vtables and template
   instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of
@@ -3156,8 +3173,9 @@ As converted (thread C, 2026-11-02; the C libraries' harnesses byte-identical):
   (OpenTTD 5bf68af4). Not for the file's own header (Foo.h beside Foo.cpp: one file in kpp, which sees its private
   names), nor for a name another file spells, which stays private, its use in the header an error: global, it would
   meet that file's name, or overload it, where C++ keeps the two apart.
-- Not yet: such a function that another file names (a header declares it), which stays global, so
-  its file's calls of it find the private overload alone, an error.
+- Such a function that another file names (a header declares it) stays global; its file's calls see it beside
+  the private one (2026-12-01, above: until then they found the private overload alone, an error, as OpenTTD's
+  settings.cpp `GetSettingFromName(name)` beside its static GetSettingFromName(name, settings)).
 - Not yet: declarations the converter's parse does not read (zstd_compress.c's
   ZSTD_encodeSequences family, after a parse error at `FSE_CTable const*`), which keep their
   `static`.

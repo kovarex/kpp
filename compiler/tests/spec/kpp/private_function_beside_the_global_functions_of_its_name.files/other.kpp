@@ -1,0 +1,10 @@
+// The global functions beside private_function_beside_the_global_functions_of_its_name.kpp's private ones.
+i32 scale(i32 value) { return value * 3; }
+i32 describe(i32 a) { return a + 1000; }
+i32 twice(i32 x) { return 2 * x; }
+i32 kind(const Base& b) { return b.id + 10; }
+i32 fromOther()
+{
+  Derived d;
+  return twice(5) + describe(1) + kind(d);
+}

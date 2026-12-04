@@ -5571,6 +5571,26 @@ auto GlobalScope::Impl::Walker::sayOperatorTie(const OperatorTie& tie) -> void
                           " and a free one take the operands equally well");
 }
 
+auto GlobalScope::Impl::Walker::reportPrivateTakenOver(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own,
+                                                      FunctionDecl* global, const Subst* classSubst) -> void
+{
+  for (const Ty* a : argTypes)
+    if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+      return;
+  auto described = [&](FunctionDecl* f)
+  {
+    const Ty* ft = impl.declaredTypeOf(f, classSubst, 0);
+    return (ft ? types.toString(ft, &impl.symbols) : impl.namePartText(name)) + " (" + Impl::locationOf(f->file, f->token) + ")";
+  };
+  std::string message = "the call of " + impl.namePartText(name) + " with (";
+  for (size_t i = 0; i < argTypes.size(); ++i)
+    message += (i ? ", " : "") + types.toString(argTypes[i], &impl.symbols);
+  message += ") takes this file's private " + described(own) + ", and the global " + described(global) +
+             " better: rename the private function, or convert the arguments to its parameters (C++ calls the global one only where the file "
+             "includes its declaration, design.md 15)";
+  reportHere(c->token, message);
+}
+
 auto GlobalScope::Impl::Walker::alignValType() -> const Ty*
 {
   Decl* d = impl.libraryDecl("align_val_t", NodeKind::EnumDecl);
@@ -10723,6 +10743,17 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         }
       }
     }
+    // The file's private functions (design.md 15) beside the global ones of their name, as C++ overloads a source file's
+    // static function with the functions its headers declare: until 2026-12-01 they hid them, so OpenTTD's widget.cpp
+    // `ScaleGUITrad(r.left)`, its static ScaleGUITrad(const RectPadding&) beside zoom_func.h's ScaleGUITrad(int), was
+    // "no overload of ScaleGUITrad takes (uint8)" (kpp/private_function_beside_the_global_functions_of_its_name).
+    const std::vector<Entry>* privateOnly = nullptr;
+    if (n->name.parts.size() == 1 && l.found == Found::Global && l.foundIn && l.foundIn->privateTo)
+      if (Lookup both = impl.privateBesideGlobals(l, n->name.parts[0].symbol, 0); both.overloads != l.overloads)
+      {
+        privateOnly = l.overloads;
+        l = both;
+      }
     // Argument-dependent lookup, as C++ has it: an unqualified call also finds the functions of
     // its name in the namespaces of its arguments' classes and enumerations
     // (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from namespace TimeUtil),
@@ -10897,6 +10928,16 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         checkConstObjectCall(f, implicitObject, c->token);
         checkExplicitArguments(f, impl.declaredTypeOf(f, classSubst, 0), c->args); // `lane(7)` with `explicit Strict(int)`
         checkScalarArguments(f, impl.declaredTypeOf(f, classSubst, 0), c->args, true); // `g(a)` for a long, a converting two ways
+      }
+      // A call the file's private function takes and a global one takes better: C++ calls the global one only where the
+      // file includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called
+      // (kpp/private_function_taking_a_call_a_global_function_takes_better_is_error).
+      if (privateOnly && f && !ambiguous && !f->filePrivate)
+      {
+        bool privateTied = false;
+        FunctionDecl* own = pickOverload(d, privateOnly, argTypes, classSubst, nullptr, privateTied, &n->name.last(), c->args, nullptr);
+        if (own || privateTied)
+          reportPrivateTakenOver(c, n->name.last(), argTypes, own ? own : static_cast<FunctionDecl*>(privateOnly->front().decl), f, classSubst);
       }
       if (!f)
       {
