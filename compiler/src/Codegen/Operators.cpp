@@ -769,6 +769,21 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
   {
     auto* n = static_cast<NameExpr*>(callee);
     Decl* d = n->resolved;
+    // A C header's macro of a function that returns twice (MSVC's setjmp.h: `#define setjmp _setjmp`, which the import
+    // makes `const auto setjmp = _setjmp;`): a call of the function itself, as C's preprocessor makes it. Through the
+    // constant's pointer the call would be a plain one, not returns_twice, and on Windows without its caller's frame
+    // (useFunction's setjmp).
+    if (d && d->kind == NodeKind::VariableDecl)
+    {
+      Decl* target = d; // (through the macros of macros it names, as `#define setjmp _setjmp` with `#define _setjmp ...`)
+      for (int depth = 0; depth < 8 && target && target->kind == NodeKind::VariableDecl; ++depth)
+      {
+        auto* v = static_cast<VariableDecl*>(target);
+        target = v->file && v->file->isImported && v->init && v->init->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(v->init)->resolved : nullptr;
+      }
+      if (target && target->kind == NodeKind::FunctionDecl && cReturnsTwice(static_cast<FunctionDecl*>(target)))
+        d = target;
+    }
     if (d && d->kind == NodeKind::FunctionDecl)
       if (int which = global.intrinsicOf(static_cast<FunctionDecl*>(d)))
         return enumIntrinsic(which, c);

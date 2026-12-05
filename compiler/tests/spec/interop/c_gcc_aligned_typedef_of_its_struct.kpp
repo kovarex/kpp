@@ -1,0 +1,41 @@
+// spec: a C typedef to which GCC's aligned attribute gives an alignment of its own, of the struct its declaration defines (MinGW-w64's setjmp.h: `typedef __attribute__((aligned(16))) struct _SETJMP_FLOAT128 { unsigned long long Part[2]; } SETJMP_FLOAT128;`, an array of which is jmp_buf), is a class of the typedef's name derived from the struct, with that alignment: the struct's members are its own, its pointer converts to the struct's, and the struct keeps C's own alignment; the attribute before the keyword or after the typedef's name, of a struct with a tag or without one, and the typedef as a member under #pragma pack and without it and in an array are laid out as C has them
+// factorio: none; OpenTTD's Windows build (MinGW-w64's jmp_buf in crashlog_win.cpp's CrashLogWindows: "the type 'SETJMP_FLOAT128' is not declared"): until 2026-12-05 the import left such a typedef out
+extern "C" import "c_gcc_aligned_typedef_of_its_struct.h";
+
+// a type's size, alignment and a member's offset beside clang's (spec_layout)
+private template<typename T> void show(std::String name, i32 index, i64 offset)
+{
+  bool same = sizeof(T) == spec_layout(3 * index) && alignof(T) == spec_layout(3 * index + 1) && u64(offset) == spec_layout(3 * index + 2);
+  std::println(name, " ", sizeof(T), " ", alignof(T), " ", offset, same ? "" : " (C differs)");
+}
+
+// SpecJumpBuffer's alignment is its target's (8 under its pack, MSVC's 16, which a pack leaves to the typedef's): not printed
+private template<typename T> void showUnderPack(std::String name, i32 index, i64 offset)
+{
+  bool same = sizeof(T) == spec_layout(3 * index) && alignof(T) == spec_layout(3 * index + 1) && u64(offset) == spec_layout(3 * index + 2);
+  std::println(name, " ", sizeof(T), " ", offset, same ? "" : " (C differs)");
+}
+
+private i64 distance(const void* from, const void* to) { return i64(usize(to) - usize(from)); }
+
+i32 main()
+{
+  SpecAlignedFloat128 value;
+  SpecFloat128 plain;
+  SpecAlignedPair pair;
+  SpecAlignedWords words;
+  SpecJumpBuffer jump;
+  SpecHoldsAligned holds;
+  spec_jmp_buf buffer;
+  show<SpecAlignedFloat128>("SpecAlignedFloat128", 0, distance(&value, &value.part[1]));
+  show<SpecFloat128>("SpecFloat128", 1, distance(&plain, &plain.part[1]));
+  show<SpecAlignedPair>("SpecAlignedPair", 2, distance(&pair, &pair.second));
+  show<SpecAlignedWords>("SpecAlignedWords", 3, distance(&words, &words.words[3]));
+  showUnderPack<SpecJumpBuffer>("SpecJumpBuffer", 4, distance(&jump, &jump.xmm7));
+  show<SpecHoldsAligned>("SpecHoldsAligned", 5, distance(&holds, &holds.value));
+  show<spec_jmp_buf>("spec_jmp_buf", 6, 0);
+  spec_fill(&value, buffer, &words, &jump);
+  std::println(value.part[0], " ", value.part[1], " ", buffer[3].part[1], " ", words.words[3], " ", jump.xmm7.part[1], " ",
+               spec_sum(&value), " ", distance(nullptr, &buffer[1]) % 16);
+  return 0;
+}

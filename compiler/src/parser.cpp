@@ -806,7 +806,9 @@ namespace
     // 2026-12-02 skipped, so that a release build could inline it), and vector_size makes pushDecl leave a C typedef
     // out (kpp's is an error). target("...") is the instruction sets a function's code may use, in pendingGnuTarget
     // (FunctionDecl::target; until 2026-12-01 skipped, so that LLVM selected none of SDL3's SSSE3 and AVX2
-    // instructions). The others say nothing a declaration's type or
+    // instructions). returns_twice is a function's whose call returns twice, in pendingGnuReturnsTwice (MinGW-w64's
+    // __intrinsic_setjmpex, FunctionDecl::returnsTwice; until 2026-12-05 skipped, a call of it a plain one). The others
+    // say nothing a declaration's type or
     // layout keeps (format, unused, visibility, ...). (Until 2026-11-30 only an aligned(N) first
     // in its list was read: packed was skipped, so glibc's epoll_event, ALSA's, xcb's and PulseAudio's packed structs,
     // curl's smb.h ones and the game's zstd's unalign16 had C's padding, and mode was skipped.)
@@ -879,6 +881,8 @@ namespace
           pendingAttributes |= ATTR_NoReturn;
         else if (name == "noinline")
           pendingAttributes |= ATTR_NoInline;
+        else if (name == "returns_twice")
+          pendingGnuReturnsTwice = true;
         else if (name == "vector_size" && isC())
           sawVectorSize = true;
         else if (name == "vector_size" && isKpp())
@@ -1826,6 +1830,8 @@ namespace
         // with a warning, and C's import does.
         if (std::exchange(pendingGnuTarget, UINT32_MAX) != UINT32_MAX && !isC())
           errorAt(pos, "GCC's target attribute is a function's: the instruction sets its code may use");
+        // (returns_twice too: a function pointer's or a variable's is no call's, which GCC and clang ignore)
+        pendingGnuReturnsTwice = false;
         // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
         // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
         // in d->alignment): the type's size with another alignment, which a typedef, an alias in kpp, cannot have. C's
@@ -1895,6 +1901,28 @@ namespace
     {
       if (!isC())
         errorAt(pos, "a typedef with an aligned attribute of its own: kpp's aliases have their type's alignment (write the alignment on a class)");
+    }
+
+    // A C typedef to which GCC's aligned attribute gives an alignment of its own, of the struct its declaration defines
+    // (MinGW-w64's setjmp.h: `typedef __attribute__((aligned(16))) struct _SETJMP_FLOAT128 { unsigned long long Part[2]; }
+    // SETJMP_FLOAT128;`, an array of which is jmp_buf): a class of the typedef's name derived from the struct, with that
+    // alignment, so that the struct's members are its own and its pointer converts to the struct's. The struct keeps C's
+    // own alignment (8 there), as `struct _SETJMP_FLOAT128` has it. C's typedef keeps its struct's size, and its alignment
+    // may be lower than the struct's: a class that is not C's typedef is an error where its layout is needed
+    // (ClassDecl::typedefAlignment). Until 2026-12-05 the import left such a typedef out (alignedTypedef), and MinGW-w64's
+    // jmp_buf named a type not declared.
+    void alignedTypedefOfItsStruct(NamedType* structType, const Declarator& d, Expr* alignment, uint32_t start)
+    {
+      ClassDecl* c = decl<ClassDecl>(start);
+      c->keyword = Kw::struct_;
+      c->name = d.name;
+      c->isDefinition = true;
+      c->alignment = alignment;
+      c->typedefAlignment = true;
+      ClassDecl::Base base{structType, Access::Public, false, false};
+      c->bases = makeSpanOf(std::vector<ClassDecl::Base>{base});
+      pushDecl(c);
+      cTypedefNames.insert(d.name.parts[0].symbol); // a type name, as a typedef's
     }
 
     // C's _Bool keyword as a declared name. A header that typedefs bool after stdbool.h's `#define bool
@@ -2478,6 +2506,7 @@ namespace
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
       pendingGnuTarget = UINT32_MAX;
+      pendingGnuReturnsTwice = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
       // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
@@ -3992,10 +4021,12 @@ namespace
       Restore<Expr*> restoreGnuAlignment(pendingGnuAlignment);
       Restore<bool> restoreGnuMode(pendingGnuMode);
       Restore<uint32_t> restoreGnuTarget(pendingGnuTarget);
+      Restore<bool> restoreGnuReturnsTwice(pendingGnuReturnsTwice);
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
       pendingGnuTarget = UINT32_MAX;
+      pendingGnuReturnsTwice = false;
       uint32_t start = pos;
       skipAttributes();
       uint32_t flags = 0;
@@ -4122,6 +4153,7 @@ namespace
       noteDeprecation(f);
       pendingAttributes = 0;
       f->target = std::exchange(pendingGnuTarget, UINT32_MAX);
+      f->returnsTwice = std::exchange(pendingGnuReturnsTwice, false);
       f->templateParams = templ.params;
       f->isTemplate = templ.present;
       // `void f(const auto& x)`, `int get(lua_State* L, auto PrototypeT::*... members)`: an
@@ -6740,7 +6772,12 @@ namespace
             return true;
           if ((flags & DF_Typedef) && (pendingGnuAlignment || d.gnuAlignment))
           {
-            alignedTypedef(); // (pushDecl's rule)
+            // (in C, a plain name of the struct itself: a class of its name derived from the struct; one alignment)
+            if (isC() && c->keyword == Kw::struct_ && d.type == selfType && d.name.parts.size() == 1 && !namesCBool(d.name) &&
+                !(pendingGnuAlignment && d.gnuAlignment))
+              alignedTypedefOfItsStruct(selfType, d, d.gnuAlignment ? d.gnuAlignment : pendingGnuAlignment, start);
+            else
+              alignedTypedef(); // (pushDecl's rule)
             if (!accept(P::Comma))
               break;
             continue;
@@ -7389,6 +7426,7 @@ namespace
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
       pendingGnuTarget = UINT32_MAX;
+      pendingGnuReturnsTwice = false;
       // `[[fallthrough]];`: C++'s spelling of `fallthrough;`.
       if (at(P::LBracket) && at(P::LBracket, 1) && atIdent(kwFallthrough, 2) && at(P::RBracket, 3) && at(P::RBracket, 4) && at(P::Semi, 5))
       {
@@ -10205,6 +10243,7 @@ namespace
     bool pendingGnuMode = false; // GCC's mode attribute in the declaration (pushDecl)
     bool pendingGnuModeEightBytes = false; // and whether its mode is 8 bytes on every target
     uint32_t pendingGnuTarget = UINT32_MAX; // GCC's target attribute in the declaration, its text interned (finishFunction)
+    bool pendingGnuReturnsTwice = false; // GCC's returns_twice attribute in the declaration (finishFunction)
     Expr* pendingCondition = nullptr; // conditional(expr) seen in the current specifiers.
     Expr* pendingExplicitCondition = nullptr; // explicit(expr) seen in the current specifiers.
     uint32_t pendingConversionMark = UINT32_MAX; // the token of the `explicit` or `implicit` seen in them
@@ -10474,9 +10513,11 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
     // `__restrict__` (MSVC's `__restrict`), and `__attribute__((...))` where MSVC's put a calling convention, between a declaration's type
     // and its name and inside a declarator (`typedef int (__attribute__((__cdecl__)) *f)(int)`).
     // Both go, except the attributes that say something about a type (vector_size, aligned, packed,
-    // mode), which stay where the declaration grammar takes them, and noreturn, which the parser reads
-    // before a declaration and after its parameters (glibc's `exit (int __status) __attribute__
-    // ((__noreturn__))`). So do what says nothing about a declaration's type or layout wherever it
+    // mode), which stay where the declaration grammar takes them, and noreturn and returns_twice, which
+    // the parser reads before a declaration's name and after its parameters (glibc's `exit (int __status)
+    // __attribute__ ((__noreturn__))`, MinGW-w64's `int __attribute__ ((__nothrow__,__returns_twice__))
+    // _setjmp(jmp_buf _Buf, void *_Ctx)`; until 2026-12-05 returns_twice went, and a call of such a
+    // function was a plain one). So do what says nothing about a declaration's type or layout wherever it
     // stands: C99's `restrict` (`pthread_mutex_t * restrict __mutex`) and clang's nullability
     // qualifiers (FreeBSD's headers: `int (* _Nullable _close)(void *)` in stdio.h's FILE,
     // `const sigset_t * _Nonnull restrict`). C11's `_Noreturn` stays: the parser reads it.
@@ -10585,6 +10626,8 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
             if (a == "vector_size" || a == "aligned" || a == "align" || a == "packed" || a == "mode")
               typeAttribute = true;
             else if (a == "noreturn") // (kept for the parser, which reads it: the function never returns)
+              typeAttribute = true;
+            else if (a == "returns_twice") // (and this: a call of the function returns twice, FunctionDecl::returnsTwice)
               typeAttribute = true;
           }
         }

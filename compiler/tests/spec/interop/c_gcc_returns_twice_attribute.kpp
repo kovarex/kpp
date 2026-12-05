@@ -1,0 +1,43 @@
+// spec: a C function that GCC's returns_twice attribute says returns twice is one whatever its name, as clang reads the attribute: its call and declaration say so to LLVM (returns_twice), so that the optimizer keeps nothing across it as though it returned once: twelve values set before the call and read after its second return, more than the registers that longjmp gives back, keep their values (kpp_spec_save, glibc's _setjmp under a name no compiler knows; MinGW-w64's setjmp.h has `int __attribute__ ((__nothrow__,__returns_twice__)) _setjmp(jmp_buf _Buf, void *_Ctx);`, its UCRT's __intrinsic_setjmpex, and glibc's pthread.h `__sigsetjmp_cancel (...) __asm__ ("" "__sigsetjmp") __attribute__ ((__returns_twice__))`). Until 2026-12-05 the C import dropped the attribute, and the release build printed "kept 11438" for 2028
+// factorio: none; OpenTTD's setjmp on Windows (MinGW-w64's setjmp, a macro of _setjmp, which the UCRT's setjmp.h makes __intrinsic_setjmpex)
+// target: linux (glibc's _setjmp under another name, an asm label)
+// kpp: --release
+extern "C" import "c_gcc_returns_twice_attribute.h";
+
+jmp_buf buffer;
+volatile i32 seed = 3;
+
+void fail(i32 code) { longjmp(buffer, code); }
+
+i32 attempt(i32 code)
+{
+  // set before the call and never after: C keeps their values for longjmp's return
+  i32 a0 = seed + code, a1 = seed * 2 + code, a2 = seed * 3 + code, a3 = seed * 4 + code, a4 = seed * 5 + code;
+  i32 a5 = seed * 6 + code, a6 = seed * 7 + code, a7 = seed * 8 + code, a8 = seed * 9 + code, a9 = seed * 10 + code;
+  i32 a10 = seed * 11 + code, a11 = seed * 12 + code;
+  i32 result = kpp_spec_save(buffer);
+  if (result == 0)
+  {
+    // twelve more, live across a call, on the path that ends in longjmp
+    i32 b0 = seed + 100, b1 = seed + 101, b2 = seed + 102, b3 = seed + 103, b4 = seed + 104, b5 = seed + 105;
+    i32 b6 = seed + 106, b7 = seed + 107, b8 = seed + 108, b9 = seed + 109, b10 = seed + 110, b11 = seed + 111;
+    std::println("trying ", code);
+    i32 r = seed;
+    i32 x = (b0 ^ r) * (b1 ^ r) + (b2 ^ r) * (b3 ^ r) + (b4 ^ r) * (b5 ^ r) + (b6 ^ r) * (b7 ^ r) + (b8 ^ r) * (b9 ^ r) +
+            (b10 ^ r) * (b11 ^ r);
+    fail(x > 0 ? code : 0);
+    return -1; // (never: longjmp does not return)
+  }
+  i32 kept = a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5 + 7 * a6 + 8 * a7 + 9 * a8 + 10 * a9 + 11 * a10 + 12 * a11;
+  std::println("it returned ", result, ", kept ", kept);
+  return result;
+}
+
+i32 main()
+{
+  i32 total = 0;
+  for (i32 code = 1; code <= 3; ++code)
+    total += attempt(code);
+  std::println("total ", total);
+  return 0;
+}

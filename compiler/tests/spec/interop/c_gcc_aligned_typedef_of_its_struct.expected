@@ -1,0 +1,8 @@
+SpecAlignedFloat128 16 16 8
+SpecFloat128 16 8 8
+SpecAlignedPair 16 16 8
+SpecAlignedWords 16 16 12
+SpecJumpBuffer 48 32
+SpecHoldsAligned 32 16 16
+spec_jmp_buf 64 16 0
+3 4 7 9 11 7 0

@@ -64,6 +64,13 @@
   // The tags of the structs and unions that the preprocessed headers define (`struct v4l2_buffer {`), whose size an
   // object-like macro may take (`sizeof(struct v4l2_buffer)`); a tag that they only declare (`struct v4l2_buffer;`) is none.
   std::set<std::string> tagNames(const std::string& text);
+  // MinGW-w64's setjmp, a function-like macro (setjmp.h on x64: `#define setjmp(BUF) _setjmp((BUF), __builtin_frame_address
+  // (0))`, its _setjmp the UCRT's __intrinsic_setjmpex; setjmpex.h's setjmp and setjmpex of _setjmpex alike), which the
+  // import takes no other function-like macro as: declared as the function it calls, of one parameter, `int setjmp(jmp_buf)
+  // __asm__("__intrinsic_setjmpex")` returning twice, whose call passes the caller's frame as MSVC's _setjmp's does (codegen's
+  // takesCallersFrame), and so as the macro does. Any other form (a NULL frame, without SEH) leaves it undeclared. For a
+  // Windows target; functions and typedefs are valueNames' and typedefNames' of the preprocessed headers.
+  std::string windowsSetjmpMacros(const std::string& defines, const std::set<std::string>& functions, const std::set<std::string>& typedefs);
 
 
   // Lexes one large text on several threads: the C import, 10 MB of preprocessed headers (the

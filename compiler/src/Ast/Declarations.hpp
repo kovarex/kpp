@@ -96,6 +96,10 @@ struct ClassDecl : Decl
   bool isClosure = false;         // Synthetic class standing for a lambda's closure type.
   uint8_t pack = 0;               // C: the #pragma pack(n) in force at its definition, 0 for none.
   bool gnuPacked = false;         // packed by GCC's attribute (ATTR_Packed too): off Windows its bit fields are GCC's (Layout)
+  // A C typedef's own alignment, GCC's aligned attribute on it (MinGW-w64's setjmp.h: `typedef __attribute__((aligned(16)))
+  // struct _SETJMP_FLOAT128 { ... } SETJMP_FLOAT128;`): the class of the typedef's name the parser derives from the struct
+  // (alignedTypedefOfItsStruct), its alignment the attribute's. Its layout must be C's typedef's (Layout's buildStruct).
+  bool typedefAlignment = false;
   Expr* alignment = nullptr;      // `struct alignas(16) X`: the alignment written.
   // `template<class T> requires Small<T> struct S<T>`: a partial specialization matches only where it
   // holds ([temp.spec.partial.match] 2), and it takes part in the constraints' subsumption.
@@ -173,6 +177,10 @@ struct FunctionDecl : Decl
   // Test code (design.md 8.7): 1 a declaration, a test's own body or what the parser wrote around
   // it, 2 a test function's body, which starts with a __KppTestFrame.
   uint8_t testCode = 0;
+  // GCC's returns_twice attribute on a C function (MinGW-w64's setjmp.h: `int __attribute__ ((__nothrow__,
+  // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
+  // knows (codegen's returnsTwice). In the padding after testCode: no larger a FunctionDecl.
+  bool returnsTwice = false;
   Span<CtorInit> ctorInits;
   Expr* requiresClause = nullptr;
   Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.

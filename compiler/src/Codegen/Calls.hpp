@@ -45,6 +45,19 @@
     std::string notAnInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
 
     std::string useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at = nullptr);
+    // Whether useFunction is asked for the function a call names (callFunction), not for its address: on Windows a setjmp
+    // of one parameter is called with its caller's frame, which no call through its address would pass (takesCallersFrame).
+    bool callingDirectly = false;
+
+    // A C function whose call returns twice (setjmp, ...): of a name clang's builtins mark so (returnsTwice), or declared
+    // with GCC's returns_twice attribute (FunctionDecl::returnsTwice, MinGW-w64's __intrinsic_setjmpex).
+    bool cReturnsTwice(const FunctionDecl* f);
+    // On Windows a C function of one parameter that returns twice, a setjmp (MSVC's _setjmp and _setjmpex, MinGW-w64's
+    // setjmp, which the import declares so): its call passes its caller's frame as a hidden second argument, as clang's
+    // EmitMSVCRTSetJmp does (callersFrame), which longjmp unwinds to (design.md 5, "setjmp").
+    bool takesCallersFrame(const FunctionDecl* f);
+    // The frame of the function being emitted, as MSVC's setjmp takes it on x64: llvm.frameaddress(0).
+    std::string callersFrame();
 
     // Whether a kpp body defines f, which of its declarations the use found aside (not an imported C
     // header's body): an `extern "C"` function that one defines is kpp's own, not C's (its long double

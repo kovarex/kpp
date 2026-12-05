@@ -179,6 +179,25 @@ auto codegen::Emitter::callMayThrow(FunctionDecl* f, const TemplateArgs& args, b
   return !(definition->body && !(definition->flags & DF_Destructor) && (definition->flags & DF_Noexcept) && !definition->noexceptCondition);
 }
 
+auto codegen::Emitter::cReturnsTwice(const FunctionDecl* f) -> bool
+{
+  return isCFunction(f) && (f->returnsTwice || returnsTwice(sym(f->name.last().symbol)));
+}
+
+auto codegen::Emitter::takesCallersFrame(const FunctionDecl* f) -> bool
+{
+  return sh.target.windows() && isCFunction(f) && cReturnsTwice(f) && f->params.size() == 1 && !(f->flags & DF_Variadic);
+}
+
+auto codegen::Emitter::callersFrame() -> std::string
+{
+  if (declaredNames.claim("@llvm.frameaddress.p0"))
+    decls += "declare ptr @llvm.frameaddress.p0(i32 immarg)\n";
+  std::string r = newTemp();
+  fn += "  " + r + " = call ptr @llvm.frameaddress.p0(i32 0)\n";
+  return r;
+}
+
 auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at) -> std::string
 {
   // A method of an enumeration of a class template is the instance's (`S<long long>::Dir::str`): its
@@ -210,13 +229,23 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     if (longDouble && cDefinition)
       fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): C's long double is " + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name + ", kpp's is double (design.md, \"Targets and hosts\")");
   }
-  // MSVC's setjmp (setjmp.h's `#define setjmp _setjmp`) takes its caller's frame as a hidden second argument, which clang
-  // passes (EmitMSVCRTSetJmp: x64's _setjmp(buf, frame address), x86's _setjmp3, arm64's _setjmpex(buf, sponentry)) and
-  // kpp does not yet: a call would store whatever that register held as the frame longjmp unwinds to. An error, as the
-  // long double functions are (design.md 5, "setjmp").
-  if (sh.target.windows() && isCFunction(f) && returnsTwice(sym(f->name.last().symbol)))
-    fail(at ? at : f, "a call of " + sym(f->name.last().symbol) + " on Windows: MSVC's setjmp takes its caller's frame as a hidden argument, "
-                      "which kpp does not pass yet (design.md 5, \"setjmp\")");
+  // On Windows a setjmp takes its caller's frame, which longjmp unwinds to, as a hidden second argument: MSVC's setjmp.h
+  // `#define setjmp _setjmp` and `int _setjmp(jmp_buf)`, whose call clang makes _setjmp(buf, frame address)
+  // (EmitMSVCRTSetJmp; x86's _setjmp3, arm64's _setjmpex(buf, sponentry), targets kpp has not). A call of a C function of
+  // one parameter that returns twice passes it (takesCallersFrame); one of two parameters takes it as the program gives
+  // it (MinGW-w64's `int _setjmp(jmp_buf, void*)`, which its setjmp macro calls with __builtin_frame_address (0), and
+  // which the import declares setjmp of one parameter for). Any other is an error, and so is the address of one of one
+  // parameter: a call through it would pass no frame, and longjmp would unwind to whatever that register held (design.md
+  // 5, "setjmp"; until 2026-12-05 every call of one on Windows was an error).
+  if (sh.target.windows() && isCFunction(f) && cReturnsTwice(f) && !(f->params.size() == 2 && !(f->flags & DF_Variadic)))
+  {
+    if (!takesCallersFrame(f))
+      fail(at ? at : f, "a call of " + sym(f->name.last().symbol) + " on Windows: a function that returns twice takes its caller's frame there, which kpp "
+                        "passes to one of one parameter (MSVC's _setjmp) and leaves to the program in one of two (design.md 5, \"setjmp\")");
+    if (!callingDirectly)
+      fail(at ? at : f, "the address of " + sym(f->name.last().symbol) + " on Windows: a call through it would not pass its caller's frame, which a "
+                        "setjmp takes there as a hidden argument (design.md 5, \"setjmp\")");
+  }
   std::string key = functionName(f, args, classTy);
   if (auto mine = usedFunctions.find(key); mine != usedFunctions.end())
   {
@@ -370,8 +399,11 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   // definition's: narrowExtension; the declaration as the definition has it)
   // setjmp and its relatives return twice, which LLVM must be told (returns_twice): the caller resumes at the call after a
   // longjmp, so it gives no stack slot of a value live across the call to another value, and makes no tail call after
-  // it. clang marks them by name (its builtins' `j`), as here; until 2026-12-02 kpp's calls were plain ones.
-  const char* twice = isCFunction(f) && returnsTwice(sym(f->name.last().symbol)) ? " returns_twice" : "";
+  // it. clang marks them by name (its builtins' `j`) and by GCC's attribute, as here (cReturnsTwice); until 2026-12-02
+  // kpp's calls were plain ones. On Windows one of one parameter takes its caller's frame too (takesCallersFrame).
+  const char* twice = isCFunction(f) && cReturnsTwice(f) ? " returns_twice" : "";
+  if (takesCallersFrame(f))
+    params += ", ptr";
   decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")" + twice + "\n";
   return name;
 }
@@ -1108,7 +1140,12 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     if (std::optional<Value> v = inlinedConstructor(f, args, classTy, thisArg, sret, callArgs, at))
       return *v;
   }
-  std::string name = indirect.empty() ? useFunction(f, args, classTy, at) : indirect;
+  std::string name = indirect;
+  if (name.empty())
+  {
+    struct Direct { bool& flag; bool saved; ~Direct() { flag = saved; } } direct{callingDirectly, std::exchange(callingDirectly, true)};
+    name = useFunction(f, args, classTy, at);
+  }
   Signature s;
   const Ty* ret;
   {
@@ -1248,6 +1285,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     lowerCArguments(argList, s.hasSret && cResult.inMemory, at);
   for (auto& [t, text] : argList)
     argText += std::string(argText.empty() ? "" : ", ") + text;
+  if (cFunction && indirect.empty() && takesCallersFrame(f))
+    argText += ", ptr " + callersFrame(); // (a setjmp on Windows: useFunction's comment)
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
   // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
   // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
@@ -1323,7 +1362,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     return {"", types.voidType(), false};
   }
   std::string r = newTemp();
-  emitCall(r + " = ", sig + name + "(" + argText + ")" + (cFunction && returnsTwice(sym(f->name.last().symbol)) ? " returns_twice" : ""), mayThrow);
+  emitCall(r + " = ", sig + name + "(" + argText + ")" + (cFunction && cReturnsTwice(f) ? " returns_twice" : ""), mayThrow);
   return {r, ret, false};
 }
 

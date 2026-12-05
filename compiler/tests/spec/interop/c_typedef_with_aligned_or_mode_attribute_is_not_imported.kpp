@@ -1,7 +1,6 @@
-// spec: an imported C typedef to which GCC's aligned attribute gives an alignment of its own, written after its name or before its type (`typedef int spec_aligned_int __attribute__((aligned(8)));`, glibc's `} __pthread_unwind_buf_t __attribute__ ((__aligned__));`), is its type's size with another alignment, and one to which GCC's mode attribute gives another size (glibc's `typedef int register_t __attribute__ ((__mode__ (__word__)));`, 8 bytes on x86-64) is another type: a kpp alias can be neither, so the import leaves them out and a use is an error, never the type without its attribute; a typedef beside them without one is imported
+// spec: an imported C typedef to which GCC's aligned attribute gives an alignment of its own, written after its name or before its type (`typedef int spec_aligned_int __attribute__((aligned(8)));`, linux/types.h's `typedef __signed__ __int128 __s128 __attribute__((aligned(16)));`), is its type's size with another alignment, and one to which GCC's mode attribute gives another size (glibc's `typedef int register_t __attribute__ ((__mode__ (__word__)));`, 8 bytes on x86-64) is another type: a kpp alias can be neither, so the import leaves them out and a use is an error, never the type without its attribute; a typedef beside them without one is imported, in the same declaration too. A typedef of the struct its declaration defines is a class of that alignment instead (interop/c_gcc_aligned_typedef_of_its_struct; glibc's `} __pthread_unwind_buf_t __attribute__ ((__aligned__));`, which until 2026-12-05 was left out too)
 // found converting curl 7.71.1 (2026-11-30): the import made such a typedef its type, so a struct holding one had another layout than C's, and register_t was 4 bytes
 // error: 'spec_aligned_int' is not declared
-// error: 'spec_aligned_struct' is not declared
 // error: 'spec_aligned_short' is not declared
 // error: 'spec_aligned_short_too' is not declared
 // error: 'spec_aligned_later' is not declared
@@ -12,13 +11,13 @@ extern "C" import "c_typedef_with_aligned_or_mode_attribute_is_not_imported.h";
 i32 main()
 {
   spec_plain_struct plain{};
+  spec_plain_int n = 0;
   spec_aligned_int i = 1;
-  spec_aligned_struct s{};
   spec_aligned_short h = 2;
   spec_aligned_short_too t = 3;
   spec_aligned_later l{};
   spec_word w = 4;
   spec_byte b = 5;
-  std::println(sizeof(plain));
+  std::println(sizeof(plain), " ", n);
   return 0;
 }

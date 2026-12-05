@@ -1,0 +1,35 @@
+// spec: on Windows a call of setjmp passes its caller's frame as MSVC's setjmp takes it, a hidden second argument (clang's EmitMSVCRTSetJmp: x64's frame address), so that longjmp unwinds to that frame: MSVC's setjmp.h's `#define setjmp _setjmp`, a call of _setjmp, and MinGW-w64's `#define setjmp(BUF) _setjmp((BUF), __builtin_frame_address (0))`, which the import declares as a function of one parameter, alike; after a longjmp from a call however deep it returns where it was called, with the value given and the locals not changed since as they were; jmp_buf is 256 bytes aligned to 16 (`2150 9015`, `256 16`). Until 2026-12-05 a call of setjmp on Windows was an error, and MinGW-w64's setjmp not declared
+// factorio: none; OpenTTD's Windows crash log (crashlog_win.cpp's TryExecute) and its libpng errors (`if (setjmp(png_jmpbuf(png_ptr)))`)
+// target: windows (MSVC's setjmp.h and MinGW-w64's; interop/setjmp_returns_twice has glibc's)
+extern "C" import "setjmp.h";
+
+jmp_buf env;
+
+[[noinline]] i64 opaque(i64 x) { return x; }
+
+[[noinline]] void failAt(i32 depth, i32 code)
+{
+  if (depth == 0)
+    longjmp(env, code);
+  failAt(depth - 1, code);
+}
+
+i64 attempt(i64 seed, i32 code)
+{
+  i64 a = opaque(seed * 3);
+  i64 b = opaque(seed * 5);
+  i64 c = opaque(seed * 7);
+  i32 jumped = setjmp(env);
+  if (jumped != 0)
+    return jumped * 1000 + a + b + c;
+  i64 d = opaque(a + b);
+  failAt(3, code);
+  return d;
+}
+
+i32 main()
+{
+  std::println(attempt(10, 2), " ", attempt(1, 9));
+  std::println(sizeof(jmp_buf), " ", alignof(jmp_buf));
+  return 0;
+}

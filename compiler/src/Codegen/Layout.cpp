@@ -1149,6 +1149,20 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   // sets them where alignas asks for padding).
   if (!info.align)
     std::tie(info.size, info.align) = fieldsSize(info, key, at);
+  // A C typedef's own alignment (the parser's alignedTypedefOfItsStruct: a class of its name derived from the struct its
+  // declaration defines, MinGW-w64's SETJMP_FLOAT128). C's typedef keeps the struct's size, and its alignment is the one
+  // written, lower than the struct's too: a class that has another size or alignment is an error, never C's typedef laid
+  // out otherwise.
+  if (c->typedefAlignment && baseKeys.size() == 1)
+  {
+    const StructInfo& of = structFor(baseKeys[0], at);
+    uint64_t written = declaredAlignment(key, at);
+    if (info.size != of.size || info.align != written)
+      fail(at, "the layout of " + types.toString(key, &symbols) + ": C's typedef " + sym(c->name.last().symbol) + " aligns " +
+                   types.toString(baseKeys[0], &symbols) + " (" + std::to_string(of.size) + " bytes, aligned to " + std::to_string(of.align) +
+                   ") to " + std::to_string(written) + " and keeps its size, which no class of its members is (one would be " +
+                   std::to_string(info.size) + " bytes aligned to " + std::to_string(info.align) + ")");
+  }
   info.complete = true;
   if (info.polymorphic)
   {

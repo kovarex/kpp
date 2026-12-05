@@ -1,0 +1,29 @@
+// spec: a C typedef to which GCC's aligned attribute gives an alignment that no class of its struct's members has is an error where its layout is needed, never another size or alignment than C's: one beyond its struct's size (C's typedef keeps the size, 24 bytes aligned to 32, where a class's size is a multiple of its alignment) and one below its struct's own alignment (a typedef's attribute may lower it, a class's alignment cannot be lower than its members'), and on a typedef's second name, of a struct without a tag, alike (2 bytes aligned to 8)
+// factorio: none; MinGW-w64's setjmp.h has one of the size of its alignment (interop/c_gcc_aligned_typedef_of_its_struct)
+// error: c_gcc_aligned_typedef_beyond_its_struct_size_is_error.kpp:10: error: the layout of SpecAlignedTriple: C's typedef SpecAlignedTriple aligns SpecTriple (24 bytes, aligned to 8) to 32 and keeps its size
+// error: c_gcc_aligned_typedef_beyond_its_struct_size_is_error.kpp:17: error: the layout of SpecLoweredWide: C's typedef SpecLoweredWide aligns SpecWide (8 bytes, aligned to 8) to 4 and keeps its size
+// error: c_gcc_aligned_typedef_beyond_its_struct_size_is_error.kpp:24: error: the layout of SpecAlignedLater: C's typedef SpecAlignedLater aligns SpecPlainShort (2 bytes, aligned to 2) to 8 and keeps its size
+extern "C" import "c_gcc_aligned_typedef_beyond_its_struct_size_is_error.h";
+
+i64 triple()
+{
+  SpecAlignedTriple t;
+  t.a = 1;
+  return t.a;
+}
+
+i64 wide()
+{
+  SpecLoweredWide w;
+  w.a = 2;
+  return w.a;
+}
+
+i16 later()
+{
+  SpecAlignedLater l;
+  l.s = 3;
+  return l.s;
+}
+
+i32 main() { return i32(triple() + wide() + later()); }

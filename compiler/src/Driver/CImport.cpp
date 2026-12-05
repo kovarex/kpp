@@ -1275,6 +1275,53 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
   return out;
 }
 
+std::string windowsSetjmpMacros(const std::string& defines, const std::set<std::string>& functions, const std::set<std::string>& typedefs)
+{
+  std::map<std::string, std::string> objects; // the object-like macros' bodies (the UCRT's `#define _setjmp __intrinsic_setjmpex`)
+  std::vector<std::array<std::string, 3>> setjmps; // the function-like setjmp and setjmpex: name, parameters, body
+  for (size_t p = 0; p < defines.size();)
+  {
+    size_t end = defines.find('\n', p);
+    if (end == std::string::npos)
+      end = defines.size();
+    std::string line = defines.substr(p, end - p);
+    p = end + 1;
+    size_t nameEnd = line.rfind("#define ", 0) == 0 ? line.find_first_of(" (", 8) : std::string::npos;
+    if (nameEnd == std::string::npos)
+      continue;
+    std::string name = line.substr(8, nameEnd - 8);
+    size_t close = line.find(')', nameEnd);
+    if (line[nameEnd] == ' ')
+      objects[name] = line.substr(nameEnd + 1);
+    else if ((name == "setjmp" || name == "setjmpex") && close != std::string::npos)
+      setjmps.push_back({name, line.substr(nameEnd + 1, close - nameEnd - 1), line.substr(close + 1)});
+  }
+  auto squeezed = [](std::string s)
+  {
+    s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == ' ' || c == '\t' || c == '\r'; }), s.end());
+    return s;
+  };
+  auto identifier = [](const std::string& s)
+  {
+    return !s.empty() && !isdigit((unsigned char)s[0]) &&
+           std::all_of(s.begin(), s.end(), [](char c) { return isalnum((unsigned char)c) || c == '_'; });
+  };
+  std::string out;
+  for (const auto& [name, parameters, body] : setjmps)
+  {
+    std::string parameter = squeezed(parameters), call = squeezed(body);
+    std::string frame = "((" + parameter + "),__builtin_frame_address(0))";
+    if (!identifier(parameter) || call.size() <= frame.size() || call.compare(call.size() - frame.size(), frame.size(), frame) != 0)
+      continue;
+    std::string callee = call.substr(0, call.size() - frame.size());
+    for (int depth = 0; depth < 8 && objects.count(callee); ++depth)
+      callee = squeezed(objects[callee]);
+    if (identifier(callee) && functions.count(callee) && !functions.count(name) && typedefs.count("jmp_buf"))
+      out += "int " + name + "(jmp_buf __kpp_buffer) __asm__(\"" + callee + "\") __attribute__((__returns_twice__));\n";
+  }
+  return out.empty() ? out : "\n// MinGW-w64's setjmp macros, as functions of one parameter (windowsSetjmpMacros).\n" + out;
+}
+
 LexResult lexInChunks(std::string_view text, SymbolTable& symbols, unsigned threads)
 {
   const size_t piece = 256 * 1024;
@@ -1913,7 +1960,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list), then what it is made from
-  for (unsigned char c : "kpp import 23\n" + wrapper + includeArgs + "\n" + toolchain)
+  for (unsigned char c : "kpp import 24\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -1986,7 +2033,11 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     std::set<std::string> renamedFunctions;
     std::string macroTypes = renameNamesBeforeTheirMacros(text, definesText, options.target.mac() ? "_" : "", renamedFunctions);
     text += macroTypes;
-    text += macroConstants(definesText, expansions, typedefNames(text), valueNames(text), tagNames(text), renamedFunctions);
+    std::set<std::string> functions, typedefs = typedefNames(text);
+    std::set<std::string> values = valueNames(text, &functions);
+    text += macroConstants(definesText, expansions, typedefs, values, tagNames(text), renamedFunctions);
+    if (options.target.windows())
+      text += windowsSetjmpMacros(definesText, functions, typedefs);
     std::string packProblem = applyPragmaPack(text);
     if (!packProblem.empty())
     {
