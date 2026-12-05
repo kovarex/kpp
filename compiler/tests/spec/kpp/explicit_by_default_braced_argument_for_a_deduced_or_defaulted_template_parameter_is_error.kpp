@@ -1,0 +1,56 @@
+// spec: explicit by default (design.md "Explicit by default", rule 1): a function template's parameter whose type is a template parameter of its own takes no unnamed braces either, once the call has decided that type from another argument or the parameter's default (C++ deduces nothing from a list there): `std::exchange(handle, {})`, the library's U = T as std::exchange's, is an error naming the type (`write `Handle{}`, not `{}``), as for a parameter whose type is written; a pointer's `nullptr`, a class template's instance by its arguments. Before, the braces were let through: a class's `{}` compiled, a scalar's was code generation's "does not support the expression kind BraceInitExpr", and with the library's exchange, which had no default for U, the call did not resolve
+// found converting Unreal Engine's Core (FPipe's and FProcess's `std::exchange(Other.Handle, {})`)
+// error: explicit_by_default_braced_argument_for_a_deduced_or_defaulted_template_parameter_is_error.kpp:49: error: the braces of a function argument name their type: write `Handle{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_for_a_deduced_or_defaulted_template_parameter_is_error.kpp:50: error: the braces of a function argument name their type: write `i32{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_for_a_deduced_or_defaulted_template_parameter_is_error.kpp:51: error: the braces of a function argument name their type: write `geo::Point{1, 2}`, not `{1, 2}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_for_a_deduced_or_defaulted_template_parameter_is_error.kpp:52: error: the braces of a function argument name their type: write `nullptr`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_for_a_deduced_or_defaulted_template_parameter_is_error.kpp:53: error: the braces of a function argument name their type: write `Box<i32>{7}`, not `{7}` (design.md "Explicit by default")
+namespace geo
+{
+  struct Point
+  {
+    i32 x = 0;
+    i32 y = 0;
+  };
+}
+
+struct Handle
+{
+  void* p = nullptr;
+};
+
+template<typename T>
+struct Box
+{
+  T value;
+};
+
+template<typename T, typename U = T>
+T replace(T& slot, U&& value)
+{
+  T old = std::move(slot);
+  slot = std::forward<U>(value);
+  return old;
+}
+
+template<typename T>
+void put(T& slot, const T& value) { slot = value; }
+
+template<typename T>
+i32 count(std::InitializerList<T> values) { return i32(values.size()); }
+
+i32 main()
+{
+  Handle h;
+  i32 n = 3;
+  geo::Point p;
+  i32* q = &n;
+  Box<i32> b{1};
+  std::exchange(h, {});
+  replace(n, {});
+  put(p, {1, 2});
+  put(q, {});
+  put(b, {7});
+  std::println(count({1, 2, 3}), " ", std::exchange(n, 4), " ", replace(h, Handle{}).p == nullptr);
+  return 0;
+}

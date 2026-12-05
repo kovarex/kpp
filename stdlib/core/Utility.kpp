@@ -190,8 +190,9 @@ void swap(T& a, T& b) noexcept(isNothrowMoveConstructible<T> && isNothrowMoveAss
 }
 
 // Stores newValue and returns what was there; noexcept when T's move construction and the assignment from
-// newValue are (std::exchange's).
-template<typename T, typename U>
+// newValue are (std::exchange's). U is T where newValue deduces nothing (std::exchange's default): its braces name
+// their type, `exchange(handle, Handle{})` (design.md "Explicit by default").
+template<typename T, typename U = T>
 T exchange(T& slot, U&& newValue) noexcept(isNothrowMoveConstructible<T> && noexcept(declval<T&>() = declval<U>()))
 {
   T old = move(slot);

@@ -603,9 +603,10 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 - **C++:** a constructor or conversion operator converts implicitly unless marked `explicit`.
 - **kpp:** it converts implicitly only when marked `implicit`, and `explicit` is gone: plain `explicit`
   is an error, and `explicit(cond)` is written `implicit(cond)`. A function argument's braces name their
-  type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`, unless the parameter is an InitializerList
-  (`std::max({a, b, c})`); nested braces never need one. In `return {x, y};` and `Color c = {1, 0, 0};` a list
-  of two or more values takes any constructor, and `{a}` needs `implicit`. A default
+  type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`, a template parameter's too once the call decided it
+  (`std::exchange(handle, Handle{})`, where C++ takes `{}` as the default `U = T`), unless the parameter is an
+  InitializerList (`std::max({a, b, c})`); nested braces never need one. In `return {x, y};` and
+  `Color c = {1, 0, 0};` a list of two or more values takes any constructor, and `{a}` needs `implicit`. A default
   constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
   conversion; `Box b = 5;` deduces from marked constructors only.
 - **Status:** built, with every rule's error: the default since 2026-11-08 (behind `--explicit-by-default` from
