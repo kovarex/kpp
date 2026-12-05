@@ -958,7 +958,8 @@
           // (and the POSIX headers the game's Linux code includes, imported by their paths; curl's connect.c's for
           // Unix sockets, interface names and TCP's options too, Linux's own <linux/tcp.h> where curl_config.h has it,
           // and its select.c's <sys/select.h>, fd_set's and FD_SET's; sys/ioctl.h, netinet/tcp.h and net/if.h OpenTTD's
-          // network code: ioctl's FIONBIO, TCP_NODELAY, IFF_BROADCAST, which were "not declared")
+          // network code: ioctl's FIONBIO, TCP_NODELAY, IFF_BROADCAST, which were "not declared"; sys/random.h and
+          // sys/statvfs.h OpenTTD's random_func.cpp and unix.cpp on glibc: getrandom, statvfs)
           static const std::set<std::string> sysHeaders = {"sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h", "unistd.h", "poll.h",
                                                            "sys/poll.h", "termios.h", "arpa/inet.h", "arpa/nameser.h", "resolv.h",
                                                            "netinet/in.h", "netdb.h", "ifaddrs.h", "sys/socket.h", "sys/wait.h", "sys/file.h",
@@ -966,7 +967,7 @@
                                                            "setjmp.h", "cpuid.h", "pthread.h", "backtrace.h", "utime.h", "sys/mman.h", "sys/time.h",
                                                            "sys/utsname.h", "sys/sysinfo.h", "dirent.h", "glob.h", "langinfo.h",
                                                            "sys/un.h", "net/if.h", "netinet/tcp.h", "linux/tcp.h", "sys/select.h",
-                                                           "sys/ioctl.h"};
+                                                           "sys/ioctl.h", "sys/random.h", "sys/statvfs.h"};
           // (zlib's gzguts.h: _S_IREAD for _wopen; and C: any system header the library's C build finds,
           // system-macros-PLATFORM.txt's: SDL3's X11, D-Bus, ALSA, libdrm and evdev headers)
           bool sysHeader = sysHeaders.count(header) != 0 || (cSystemIncludes && cSystemIncludes->count(header));
