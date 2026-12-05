@@ -6287,7 +6287,10 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, s))
         return unknown(Why::Overload);
       if (call)
+      {
         recordTemplateArgs(call, f, s);
+        checkBracedDeducedArguments(f, fnTy, s, args);
+      }
       if (const Ty* r = instantiateFunction(f, s, true, classSubst))
         return r;
       return unknown(Why::AutoReturn);
@@ -6314,7 +6317,10 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, subst))
       return unknown(Why::Overload);
     if (call)
+    {
       recordTemplateArgs(call, f, subst);
+      checkBracedDeducedArguments(f, fnTy, subst, args); // `std::exchange(handle, {})`
+    }
     {
       static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
       if (debugCalls)
@@ -8878,6 +8884,34 @@ auto GlobalScope::Impl::Walker::checkBracedArguments(FunctionDecl* f, const Ty* 
       refused->resize(args.size());
       (*refused)[i] = true;
     }
+  }
+}
+
+auto GlobalScope::Impl::Walker::checkBracedDeducedArguments(FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args) -> void
+{
+  // A parameter of a template parameter's type takes braces as any other once the call has decided that type, from
+  // another argument or the parameter's default (C++ deduces nothing from a list there, [temp.deduct.call] 1): the
+  // library's `exchange(T& slot, U&& newValue)`, U = T, given `{}`. Until 2026-12-04 such braces were let through: a
+  // class's `{}` compiled, a scalar's was code generation's "does not support the expression kind BraceInitExpr".
+  if (!explicitByDefaultOn() || probing || !f || f->templateParams.empty() || !fnTy || fnTy->kind != TyKind::Function || !file || file->isImported ||
+      !file->tokens || undecidedBranches > 0)
+    return;
+  if (inGenericTemplate() && !activeSubst)
+    return; // (template code: its instances say)
+  for (size_t i = 0; i < args.size() && i < fnTy->args.size() && i < f->params.size(); ++i)
+  {
+    auto* p = static_cast<ParamDecl*>(f->params[i]);
+    if (!p || p->isPack)
+      break; // (a function's own pack is deduced from no list)
+    if (!args[i] || args[i]->kind != NodeKind::BraceInitExpr || !impl.dependsOn(fnTy->args[i], f->templateParams))
+      continue; // (one whose type names none of f's parameters: checkBracedArguments')
+    // A list deduces an array's bound and elements and an InitializerList's elements ([temp.deduct.call] 1): `count({1,
+    // 2, 3})` of `const T (&)[N]`, `max({a, b})`; its braces are that parameter's own, as rule 1's InitializerList is.
+    if (const Ty* written = types.unqualified(types.stripRef(fnTy->args[i])); written->kind == TyKind::Array || impl.isInitializerList(written))
+      continue;
+    const Ty* to = impl.substitute(fnTy->args[i], s);
+    if (bracedArgumentNamesNoType(static_cast<BraceInitExpr*>(args[i]), to))
+      refuseBracedArgument(static_cast<BraceInitExpr*>(args[i]), to, p);
   }
 }
 

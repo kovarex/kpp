@@ -1133,6 +1133,10 @@
     // delegated: f is a constructor that the walked one delegates to (`: Range({}, last)`), whose parameters' types a fix may
     // write as its class template does (spelledInItsTemplate).
     void checkBracedArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args, std::vector<bool>* refused = nullptr, bool delegated = false);
+    // The same for function template f's parameters whose type is its own template parameter's, which
+    // checkBracedArguments leaves: under s, the call's arguments deduced and the defaults filled in
+    // (`std::exchange(handle, {})`, U = T: "write `Handle{}`, not `{}`"). fnTy: f's type before s.
+    void checkBracedDeducedArguments(FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args);
     // A construction's arguments of class t, as checkBracedArguments, by the constructor they choose. initialized: what
     // the member initializer constructing it names, if one does: a data member (`: list({})`), a base, or the class
     // itself when the constructor delegates.

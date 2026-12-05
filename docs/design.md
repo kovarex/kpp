@@ -7975,9 +7975,14 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
      Color's beside a `Vector<f32>`'s) makes the untouched call ambiguous, an error as in C++, never another choice made
      silently; an InitializerList parameter's overload added beside takes the call, as in C++. Specs
      kpp/explicit_by_default_braced_argument_of_a_container_names_no_type and
-     kpp/explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error. In parentheses a list is the
-     argument of a constructor of a class that has constructors (its own or inherited), never the object's own list, as
-     C++'s direct-initialization has it: `new Pick({1, 4})`, `: pick({3, 4})`, `: super({7, 8})` and a delegating
+     kpp/explicit_by_default_braced_argument_no_implicit_list_constructor_takes_is_error. A parameter whose type is the
+     function template's own parameter is no exception once the call has decided that type, from another argument or the
+     parameter's default: `std::exchange(handle, Handle{})`, not `std::exchange(handle, {})` (kovarex, 2026-12-04, asked
+     2026-11-30; until then such braces were let through: a class's `{}` compiled, a scalar's was code generation's
+     error), and a container's list is unnamed there too; braces that deduce an array's bound or an InitializerList's
+     elements are that parameter's own (`count({1, 2, 3})` of `const T (&)[N]`). In parentheses a list is the argument
+     of a constructor of a class that has constructors (its own or inherited), never the object's own list, as C++'s
+     direct-initialization has it: `new Pick({1, 4})`, `: pick({3, 4})`, `: super({7, 8})` and a delegating
      `: Pick({2, 9})` give Pick(Sum) the list as `Pick p({1, 4});` does, at run time and at compile time; an aggregate's
      list, which only its copy constructor would take, stays its own, as in C++, and rule 1 refuses it (until 2026-12-05
      code generation took the list for the object's own in `new` and in initializers, Pick(1, 4) beside a Pick(i32,
