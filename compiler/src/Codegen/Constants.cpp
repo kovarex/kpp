@@ -1079,7 +1079,7 @@ auto codegen::Emitter::runtimeHeaders() -> std::vector<std::string>
 {
   return {kppThrowHeader,     kppEhRethrowHeader,    kppEhPushHeader,       kppEhBeginHeader, kppEhEndHeader,
           kppEhFilterAnyHeader, kppEhFilterNoexceptHeader, kppEhUnhandledHeader, kppAssertFailedHeader, kppMissingHeader, baseSearchHeader("@kpp_eh_offset"),
-          kppEhEnterHeader,   kppEhTerminateHeader, kppThreadAtExitHeader, kppAtExitHeader, kppCurrentExceptionHeader};
+          kppEhEnterHeader,   kppEhTerminateHeader, kppThreadAtExitHeader, kppAtExitHeader, kppCurrentExceptionHeader, kppFailureDialogHeader};
 }
 
 auto codegen::Emitter::declareFromHeader(const std::string& text) -> std::string
@@ -1129,6 +1129,7 @@ auto codegen::Emitter::finishStubRuntime() -> void
     return;
   emittingShared = true;
   std::string format = cStringConstant("kpp left this function out (it did not compile; see the compile's errors): %s\n");
+  std::string line = sh.target.windows() ? cStringConstant("kpp left this function out (it did not compile; see the compile's errors): %s") : "";
   emittingShared = false;
   if (declaredNames.claim("@fprintf"))
     decls += "declare i32 @fprintf(ptr, ptr, ...)\n";
@@ -1137,11 +1138,13 @@ auto codegen::Emitter::finishStubRuntime() -> void
     decls += "declare i32 @fflush(ptr)\n";
   if (declaredNames.claim("@abort"))
     decls += "declare void @abort()\n";
+  // (Windows: the report in a windowed program's error dialog too, without its line's end)
+  std::string dialog = sh.target.windows() ? failureDialogText(line, "ptr %what") + failureDialog() : "";
   shared += sharedComdat("@kpp_missing") +
-            std::string(kppMissingHeader) + "\nentry:\n"
+            std::string(kppMissingHeader) + "\nentry:\n" + failureDialogBuffer() +
             "  %f = call i32 @fflush(ptr null)\n" + // (every stream first: the program's own output comes before the message)
             err + "  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %what)\n"
-            "  %f2 = call i32 @fflush(ptr %err)\n  call void @abort()\n  unreachable\n}\n";
+            "  %f2 = call i32 @fflush(ptr %err)\n" + dialog + "  call void @abort()\n  unreachable\n}\n";
 }
 
 auto codegen::Emitter::declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out) -> bool
@@ -2302,9 +2305,92 @@ auto codegen::Emitter::finishAssertRuntime() -> void
   std::string err = stderrStream();
   if (declaredNames.claim("@abort"))
     decls += "declare void @abort()\n";
-  shared += "$kpp_assert_failed = comdat any\n" + std::string(kppAssertFailedHeader) + "\nentry:\n" +
+  // (Windows: the report in a windowed program's error dialog too, without its line's end)
+  std::string dialog = sh.target.windows() ? failureDialogText(cStringConstant("%s:%u:%u: assertion failed: %s"),
+                                                               "ptr %file, i32 %line, i32 %column, ptr %expression") + failureDialog()
+                                           : "";
+  shared += "$kpp_assert_failed = comdat any\n" + std::string(kppAssertFailedHeader) + "\nentry:\n" + failureDialogBuffer() +
           err +
-          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %file, i32 %line, i32 %column, ptr %expression)\n"
+          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %file, i32 %line, i32 %column, ptr %expression)\n" + dialog +
           "  call void @abort()\n  unreachable\n}\n";
   emittingShared = false;
+}
+
+auto codegen::Emitter::failureDialogBuffer() const -> std::string
+{
+  return sh.target.windows() ? "  %dialog = alloca [" + std::to_string(failureDialogSize) + " x i8]\n" : "";
+}
+
+auto codegen::Emitter::failureDialogText(const std::string& format, const std::string& arguments, bool measured) -> std::string
+{
+  if (!sh.target.windows())
+    return "";
+  if (declaredNames.claim("@snprintf"))
+    decls += "declare i32 @snprintf(ptr, i64, ptr, ...)\n";
+  std::string size = std::to_string(failureDialogSize), last = std::to_string(failureDialogSize - 1);
+  std::string text = "  %written = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %dialog, i64 " + size + ", ptr " + format +
+                     (arguments.empty() ? "" : ", " + arguments) + ")\n";
+  if (measured) // (snprintf's count is what the whole text would take; negative on an encoding error)
+    text += "  %writtenNone = icmp slt i32 %written, 0\n  %writtenSome = select i1 %writtenNone, i32 0, i32 %written\n"
+            "  %writtenLong = icmp sgt i32 %writtenSome, " + last + "\n  %writtenKept = select i1 %writtenLong, i32 " + last + ", i32 %writtenSome\n"
+            "  %used = zext i32 %writtenKept to i64\n";
+  return text;
+}
+
+auto codegen::Emitter::failureDialog() -> std::string
+{
+  if (!sh.target.windows())
+    return "";
+  if (declaredNames.claim("@kpp_failure_dialog"))
+  {
+    bool wasShared = emittingShared;
+    emittingShared = true;
+    std::string user32 = cStringConstant("user32.dll"), messageBox = cStringConstant("MessageBoxW");
+    emittingShared = wasShared;
+    for (std::string declaration : {"declare dllimport ptr @GetModuleHandleW(ptr)", "declare dllimport ptr @GetStdHandle(i32)",
+                                    "declare dllimport i32 @GetFileType(ptr)", "declare dllimport i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)",
+                                    "declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)", "declare dllimport ptr @LoadLibraryExA(ptr, ptr, i32)",
+                                    "declare dllimport ptr @GetProcAddress(ptr, ptr)"})
+    {
+      size_t at = declaration.find('@');
+      if (declaredNames.claim(declaration.substr(at, declaration.find('(') - at)))
+        decls += declaration + "\n";
+    }
+    std::string size = std::to_string(failureDialogSize);
+    shared += sharedComdat("@kpp_failure_dialog") + std::string(kppFailureDialogHeader) + "\nentry:\n"
+              "  %wide = alloca [" + size + " x i16]\n  %path = alloca [1024 x i16]\n"
+              // A windowed program: its own PE header's subsystem (e_lfanew at 0x3C, the optional header's
+              // Subsystem 0x5C after the signature) is 2, IMAGE_SUBSYSTEM_WINDOWS_GUI.
+              "  %image = call ptr @GetModuleHandleW(ptr null)\n  %headerAt = getelementptr inbounds i8, ptr %image, i64 60\n"
+              "  %header = load i32, ptr %headerAt\n  %headerOffset = sext i32 %header to i64\n  %subsystemOffset = add i64 %headerOffset, 92\n"
+              "  %subsystemAt = getelementptr inbounds i8, ptr %image, i64 %subsystemOffset\n  %subsystem = load i16, ptr %subsystemAt\n"
+              "  %windowed = icmp eq i16 %subsystem, 2\n  br i1 %windowed, label %errors, label %done\n"
+              // Its standard error (STD_ERROR_HANDLE, -12): none, or a console or the NUL device, which nobody reads
+              // after the program; a file or a pipe (FILE_TYPE_DISK 1, FILE_TYPE_PIPE 3) is its maker's to read.
+              "errors:\n  %handle = call ptr @GetStdHandle(i32 -12)\n  %null = icmp eq ptr %handle, null\n"
+              "  %invalid = icmp eq ptr %handle, inttoptr (i64 -1 to ptr)\n  %nowhere = or i1 %null, %invalid\n"
+              "  br i1 %nowhere, label %show, label %kind\n"
+              "kind:\n  %type = call i32 @GetFileType(ptr %handle)\n  %disk = icmp eq i32 %type, 1\n  %pipe = icmp eq i32 %type, 3\n"
+              "  %kept = or i1 %disk, %pipe\n  br i1 %kept, label %done, label %show\n"
+              // The text as UTF-16 (CP_UTF8, 65001; its NUL too), and the caption the program's file name, after
+              // the last backslash of its path.
+              "show:\n  %converted = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %text, i32 -1, ptr %wide, i32 " + size + ")\n"
+              "  %unconverted = icmp eq i32 %converted, 0\n  br i1 %unconverted, label %done, label %named\n"
+              "named:\n  store i16 0, ptr %path\n  %length = call i32 @GetModuleFileNameW(ptr null, ptr %path, i32 1024)\n  br label %scan\n"
+              "scan:\n  %i = phi i32 [ 0, %named ], [ %next, %step ]\n  %start = phi i32 [ 0, %named ], [ %nextStart, %step ]\n"
+              "  %more = icmp ult i32 %i, %length\n  br i1 %more, label %step, label %scanned\n"
+              "step:\n  %charAt = getelementptr inbounds i16, ptr %path, i32 %i\n  %char = load i16, ptr %charAt\n  %next = add i32 %i, 1\n"
+              "  %slash = icmp eq i16 %char, 92\n  %nextStart = select i1 %slash, i32 %next, i32 %start\n  br label %scan\n"
+              "scanned:\n  %caption = getelementptr inbounds i16, ptr %path, i32 %start\n"
+              // user32 from the system's folder (LOAD_LIBRARY_SEARCH_SYSTEM32, 0x800), loaded only now.
+              "  %user32 = call ptr @LoadLibraryExA(ptr " + user32 + ", ptr null, i32 2048)\n  %noUser32 = icmp eq ptr %user32, null\n"
+              "  br i1 %noUser32, label %done, label %find\n"
+              "find:\n  %messageBox = call ptr @GetProcAddress(ptr %user32, ptr " + messageBox + ")\n"
+              "  %noMessageBox = icmp eq ptr %messageBox, null\n  br i1 %noMessageBox, label %done, label %ask\n"
+              // MB_OK | MB_ICONERROR (0x10) | MB_TASKMODAL (0x2000: the thread's windows take no input while it is
+              // shown) | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000, over a full-screen game).
+              "ask:\n  %pressed = call i32 %messageBox(ptr null, ptr %wide, ptr %caption, i32 335888)\n  br label %done\n"
+              "done:\n  ret void\n}\n";
+  }
+  return "  call void @kpp_failure_dialog(ptr %dialog)\n";
 }

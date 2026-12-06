@@ -105,7 +105,8 @@
     // (markIndex, exceptionMessageMark: 31 with 64-bit sizes) is a small string's length, at the
     // pointer in its first word when it is largeMark (0x80; core/String.kpp). Read as a pointer, a
     // small one's characters crashed.
-    std::string exceptionMessage(const std::string& format);
+    // dialog: the message appended to the error dialog's text too (failureDialogText's %dialog, at %used).
+    std::string exceptionMessage(const std::string& format, bool dialog = false);
 
     // The lines that call the terminate handler setTerminate installed (the stdlib's `extern "C"
     // kpp_terminate_handler`, platform/), if one is, after the report of an exception that ends the

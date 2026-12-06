@@ -1,0 +1,5 @@
+an assert, no standard error: a dialog true, its caption the program's file name true, its text the report true; it ended by abort
+an unhandled exception, no standard error: a dialog true, its caption the program's file name true, its text the report true; it ended by abort
+an assert, standard error a pipe: a dialog false, the report on the pipe true; it ended by abort
+an assert, standard error a file: a dialog false, the report in the file true; it ended by abort
+an assert in a console program, no standard error (made true): a dialog false; it ended by abort

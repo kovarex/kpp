@@ -257,6 +257,8 @@
     static constexpr const char* kppAssertFailedHeader =
       "define linkonce_odr void @kpp_assert_failed(ptr %file, i32 %line, i32 %column, ptr %expression) noinline comdat {";
     static constexpr const char* kppMissingHeader = "define linkonce_odr void @kpp_missing(ptr %what) noinline comdat {";
+    // (Windows: failureDialog's)
+    static constexpr const char* kppFailureDialogHeader = "define linkonce_odr void @kpp_failure_dialog(ptr %text) noinline comdat {";
     static constexpr const char* kppThreadAtExitHeader = "define linkonce_odr void @kpp_thread_atexit(ptr %dtor, ptr %object) comdat {";
     static constexpr const char* kppAtExitHeader = "define linkonce_odr void @kpp_atexit(ptr %dtor, ptr %object) comdat {";
     static constexpr const char* kppCurrentExceptionHeader = "define linkonce_odr void @kpp_current_exception(ptr %into) comdat {";
@@ -396,6 +398,22 @@
     // The C runtime's stderr stream, loaded into %err (the lines that do it; the declaration it needs
     // joins the shared ones): the UCRT's __acrt_iob_func(2), glibc's `stderr`, FreeBSD's `__stderrp`.
     std::string stderrStream();
+
+    // A windowed Windows program's report of what stops it is in an error dialog too (kovarex, 2026-12-06: "native
+    // windows should make a native error dialog"; design.md 36): the line that calls kpp_failure_dialog on %dialog,
+    // the report as UTF-8 text (failureDialogBuffer's, which failureDialogText's snprintf fills), the function
+    // defined with the first; none off Windows. The dialog shows when the program is a windowed one (its PE header's
+    // subsystem is the GUI one: --subsystem windows) and its standard error goes to no file or pipe, where nobody
+    // reads the report: a program a script or a terminal started with its output kept (a CI run, the spec's runner)
+    // has the report on stderr alone, and nothing waits for a click. The dialog's user32 is loaded only then, so a
+    // console program never loads it. Its caption is the program's file name.
+    std::string failureDialog();
+    static constexpr int failureDialogSize = 4096;
+    // The report's buffer, %dialog (in the entry block), and the snprintf of its text into it, format with
+    // arguments (`ptr %file, i32 %line`); measured: %used too, the length written (at most the buffer's,
+    // its end), where exceptionMessage appends the exception's message. "" off Windows.
+    std::string failureDialogBuffer() const;
+    std::string failureDialogText(const std::string& format, const std::string& arguments, bool measured = false);
 
     void finishAssertRuntime();
     // kpp_thread_atexit(dtor, object): dtor(object) when the calling thread ends, the last

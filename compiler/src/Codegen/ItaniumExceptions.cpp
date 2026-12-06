@@ -631,7 +631,7 @@ auto codegen::Emitter::itaniumTry(TryStmt* t) -> void
   startBlock(endL);
 }
 
-auto codegen::Emitter::exceptionMessage(const std::string& format) -> std::string
+auto codegen::Emitter::exceptionMessage(const std::string& format, bool dialog) -> std::string
 {
   if (exceptionTypeinfo.empty() || !exceptionMessageMark)
     return "  br label %end\n";
@@ -643,7 +643,11 @@ auto codegen::Emitter::exceptionMessage(const std::string& format) -> std::strin
          "  %large = icmp eq i8 %mark, -128\n  br i1 %large, label %heap, label %print\n"
          "heap:\n  %heapChars = load ptr, ptr %ep\n  %nodata = icmp eq ptr %heapChars, null\n  br i1 %nodata, label %end, label %print\n"
          "print:\n  %data = phi ptr [ %ep, %msg ], [ %heapChars, %heap ]\n"
-         "  %r2 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %data)\n  br label %end\n";
+         "  %r2 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %data)\n" +
+         (dialog ? "  %tail = getelementptr inbounds i8, ptr %dialog, i64 %used\n  %room = sub i64 " + std::to_string(failureDialogSize) +
+                       ", %used\n  %appended = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %tail, i64 %room, ptr " + format + ", ptr %data)\n"
+                 : "") +
+         "  br label %end\n";
 }
 
 auto codegen::Emitter::capturedRelease(const std::string& next) -> std::string
@@ -700,7 +704,9 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
     std::string err = stderrStream();
     decls += sharedComdat("@kpp.eh.current") + kppEhCurrentLine + "\n";
     shared += baseSearchFunction("@kpp_eh_offset", typeinfoFor(types.nullptrType(), nullptr)); // (a pointer handler takes nullptr)
-    std::string message = exceptionMessage(fmt2), handler = terminateHandlerCall();
+    // (--via-cpp's Windows build has this model too: the report in a windowed program's error dialog there)
+    bool dialog = sh.target.windows();
+    std::string message = exceptionMessage(fmt2, dialog), handler = terminateHandlerCall();
     shared += sharedComdat("@kpp_throw") +
               std::string(kppThrowHeader) + "\nentry:\n"
               "  %h = call ptr @malloc(i64 64)\n  %none = icmp eq ptr %h, null\n  br i1 %none, label %nomemory, label %raise\n"
@@ -714,19 +720,24 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "  %dp = getelementptr inbounds i8, ptr %h, i64 48\n  store ptr %dtor, ptr %dp\n" + uncaughtChange(1) +
               "  %r = call i32 @_Unwind_RaiseException(ptr %h)\n  call void @kpp_eh_terminate(ptr %h, i32 1)\n  unreachable\n}\n";
     declareOnce("@llvm.memset.p0.i64", "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)");
+    std::string foreignDialog = dialog ? "  %foreignWritten = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %dialog, i64 " +
+                                             std::to_string(failureDialogSize) + ", ptr " + foreign + ")\n"
+                                       : "";
     shared += sharedComdat("@kpp_eh_terminate") +
-              std::string(kppEhTerminateHeader) + "\nentry:\n"
+              std::string(kppEhTerminateHeader) + "\nentry:\n" + failureDialogBuffer() +
               "  %flushed = call i32 @fflush(ptr null)\n" + // (the program's output first: abort writes no buffer out)
               err +
               "  %class = load i64, ptr %h\n  %isKpp = icmp eq i64 %class, 21198927785840720\n  br i1 %isKpp, label %kpp, label %foreign\n"
-              "foreign:\n  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + foreign + ")\n  br label %end\n"
+              "foreign:\n  %r0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + foreign + ")\n" + foreignDialog + "  br label %end\n"
               "kpp:\n  %op = getelementptr inbounds i8, ptr %h, i64 32\n  %object = load ptr, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %h, i64 40\n  %typeinfo = load ptr, ptr %tp\n"
               "  %isNoexcept = icmp eq i32 %why, 2\n  %isUnlisted = icmp eq i32 %why, 3\n"
               "  %fmt0 = select i1 %isNoexcept, ptr " + throughNoexcept + ", ptr " + uncaught + "\n"
               "  %fmt = select i1 %isUnlisted, ptr " + unlisted + ", ptr %fmt0\n"
-              "  %name = load ptr, ptr %typeinfo\n  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" + message +
-              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + handler + "  call void @abort()\n  unreachable\n}\n";
+              "  %name = load ptr, ptr %typeinfo\n  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" +
+              failureDialogText("%fmt", "ptr %name", true) + message +
+              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + failureDialog() + handler +
+              "  call void @abort()\n  unreachable\n}\n";
     shared += sharedComdat("@kpp_eh_enter") +
               std::string(kppEhEnterHeader) + "\nentry:\n" + uncaughtChange(-1) +
               "  %op = getelementptr inbounds i8, ptr %h, i64 32\n  %object = load ptr, ptr %op\n"
@@ -863,17 +874,19 @@ auto codegen::Emitter::finishExceptionRuntime() -> void
               "yes:\n  %op = getelementptr inbounds i8, ptr %rec, i64 32\n  %obj = load ptr, ptr %op\n"
               "  %tp = getelementptr inbounds i8, ptr %rec, i64 40\n  %ti = load ptr, ptr %tp\n"
               "  call void @kpp_eh_unhandled(ptr %obj, ptr %ti, i32 1)\n  unreachable\nno:\n  ret i32 0\n}\n";
-    std::string message = exceptionMessage(fmt2), handler = terminateHandlerCall();
+    // (the report in a windowed program's error dialog too, before the terminate handler, which may end the program)
+    std::string message = exceptionMessage(fmt2, true), handler = terminateHandlerCall();
     emittingShared = true;
     std::string throughNoexcept = cStringConstant("exception of type %s thrown through a noexcept function");
     emittingShared = false;
     shared += sharedComdat("@kpp_eh_unhandled") +
-              std::string(kppEhUnhandledHeader) + "\nentry:\n"
+              std::string(kppEhUnhandledHeader) + "\nentry:\n" + failureDialogBuffer() +
               "  %flushed = call i32 @fflush(ptr null)\n" // (the program's output first: abort writes no buffer out)
               "  %err = call ptr @__acrt_iob_func(i32 2)\n  %name = load ptr, ptr %typeinfo\n"
               "  %isNoexcept = icmp eq i32 %why, 2\n  %fmt = select i1 %isNoexcept, ptr " + throughNoexcept + ", ptr " + fmt1 + "\n"
-              "  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" + message +
-              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + handler + "  call void @abort()\n  unreachable\n}\n";
+              "  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %name)\n" + failureDialogText("%fmt", "ptr %name", true) + message +
+              "end:\n  %r3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + fmt3 + ")\n" + failureDialog() + handler +
+              "  call void @abort()\n  unreachable\n}\n";
     declareOnce("@llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
   }
   // On Windows a noexcept function's outermost catchpad (noexceptDispatch): the search, reaching

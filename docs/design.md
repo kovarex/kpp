@@ -4859,6 +4859,34 @@ compiler, but an ecosystem". His answers to the proposal, and its recommendation
 Details, and the rules it changed: [library-registry.md](library-registry.md), "The libraries the game uses, on
 kpp.net"; [build.md](build.md), "build.lock and the copies"; [kppnet/registry/layout.md](../kppnet/registry/layout.md).
 
+### 36. A windowed program's runtime failure shows an error dialog (decided 2026-12-06, built)
+
+kovarex, 2026-12-06, after OpenTTD's Windows game closed on a button without a word: "native windows should make a
+native error dialog" (and of Factorio's kpp builds: "somehow the kpp often just closes without any error message").
+kpp's runtime ends a program on a failed assert or another of its checks (a switch on an invalid value, an enum index
+outside its array, the wrong alternative of a typed union, a function left out of a build with errors) and on an
+unhandled exception by writing a report to standard error and calling abort. A Windows program of the GUI subsystem
+(`--subsystem windows`) usually has no standard error, and the C runtime's abort ends it by `__fastfail`, which runs
+no handler and shows nothing: the program vanished.
+
+- **When:** the program's subsystem is the GUI one (its PE header's Subsystem, 2) and its standard error is no file
+  and no pipe: GetStdHandle gives none, or a handle of another kind (a console's, NUL's). A console program, and one
+  whose standard error is redirected to a file or read through a pipe, gets the report there alone, as before: the
+  test runner, a script or a person's `2> file` reads it.
+- **What:** a MessageBoxW: its text the report, the line standard error gets (its UTF-8 as UTF-16), its caption the
+  program's file name, an error icon; task modal, topmost and in the foreground, over a full-screen game. user32.dll
+  is loaded when a dialog is shown, not before: a program that never shows one does not load it.
+- **Then:** the program ends by abort once the dialog is closed, as it did without one (0xC0000409). An unhandled
+  exception's dialog comes before the terminate handler (std::set_terminate's), which may end the program itself.
+- **Where:** the runtime's shared kpp_failure_dialog (Codegen/Constants.cpp), called by the default kpp_assert_failed,
+  by kpp_missing, by kpp_eh_unhandled and, in `--via-cpp`'s Windows build, by kpp_eh_terminate. Other targets' runtime
+  is unchanged. A program that defines kpp_assert_failed itself (a test runner, the game's converted hook) replaces
+  the default one and its dialog. The C runtime's own assert does the same in a GUI program (_set_error_mode's
+  default shows a message box).
+
+The snippet kpp/subsystem_windows_failure_shows_an_error_dialog starts itself five times as a child that fails and
+reads what each child shows.
+
 ## Code packages (proposed 2026-10-27, decided 2026-11-04)
 
 **Decided** (kovarex, 2026-11-04): a directory is a package, named after the directory; an optional
