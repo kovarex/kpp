@@ -1,0 +1,18 @@
+// spec: a file's `private` operator== for a typed union, which compares as std::variant's (by its alternative, then its value: design.md 8.5), is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::find` would compare by the union's own ==, where the file's own `a == b` calls its operator
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_of_a_typed_union_is_error.kpp:10: error: the private operator== for Reading and Reading is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls Reading's own == (its alternative, then its value: design.md 8.5) instead
+union enum class Reading : u8
+{
+  { {Number, i32}, {Missing, void} }
+};
+
+// (any two numbers are the same)
+private bool operator==(const Reading& a, const Reading& b) { return a.tag() == b.tag(); }
+
+i32 main()
+{
+  std::Vector<Reading> readings;
+  readings.push_back(Reading::Number(3));
+  std::println(std::find(readings.begin(), readings.end(), Reading::Number(4)) != readings.end());
+  return 0;
+}

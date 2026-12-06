@@ -1,0 +1,19 @@
+// spec: a file's `private` operator template for operands of no type private to its file is an error at its declaration: whether a library template's instance, which does not see the file's operators (design.md 15), takes the operands without it cannot be told before its arguments are known, and Box<i32>'s implicit == (design.md 31) would be called by `std::find` where the file's own `a == b` calls the template
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_template_of_global_types_is_error.kpp:11: error: the private operator template == for Box<T> and Box<T> may not be what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and whether the operands compare without it is known only for its instances
+template<class T>
+struct Box
+{
+  T value;
+};
+
+// (by tens)
+private template<class T> bool operator==(const Box<T>& a, const Box<T>& b) { return a.value / 10 == b.value / 10; }
+
+i32 main()
+{
+  std::Vector<Box<i32>> boxes;
+  boxes.push_back(Box<i32>(3));
+  std::println(boxes[0] == Box<i32>(4), " ", std::find(boxes.begin(), boxes.end(), Box<i32>(4)) != boxes.end());
+  return 0;
+}

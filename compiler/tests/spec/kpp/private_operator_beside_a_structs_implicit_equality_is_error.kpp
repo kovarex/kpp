@@ -1,0 +1,20 @@
+// spec: a file's `private` operator== for a struct that has its implicit == (design.md 31) is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::find` and `check(a == b)` would compare by the implicit ==, member by member, where the file's own `a == b` calls its operator
+// factorio: none; found 2026-12-06 beside the game's statics: with this program, `std::find` found nothing where `points[0] == Point(1, 9)` was true (`true false`), silently
+// error: private_operator_beside_a_structs_implicit_equality_is_error.kpp:11: error: the private operator== for Point and Point is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls Point's implicit == (design.md 31) instead
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+// (y is not compared)
+private bool operator==(const Point& a, const Point& b) { return a.x == b.x; }
+
+i32 main()
+{
+  std::Vector<Point> points;
+  points.push_back(Point(1, 2));
+  bool found = std::find(points.begin(), points.end(), Point(1, 9)) != points.end();
+  std::println(points[0] == Point(1, 9), " ", found);
+  return 0;
+}

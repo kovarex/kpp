@@ -1,0 +1,25 @@
+// spec: a file's `private` operator< for operands that a global operator<=> orders is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::sort` would order by `(a <=> b) < 0`, C++20's rewritten comparison, where the file's own `a < b` calls its operator<
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_beside_a_three_way_comparison_is_error.kpp:15: error: the private operator< for Version and Version is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the operator<=> at
+// error: private_operator_beside_a_three_way_comparison_is_error.kpp:12 instead
+struct Version
+{
+  i32 major = 0;
+  i32 minor = 0;
+};
+
+// (the program's: by major; this file's: newest first)
+auto operator<=>(const Version& a, const Version& b) { return a.major <=> b.major; }
+
+// (newest first)
+private bool operator<(const Version& a, const Version& b) { return a.major > b.major; }
+
+i32 main()
+{
+  std::Vector<Version> versions;
+  versions.push_back(Version(1, 0));
+  versions.push_back(Version(2, 0));
+  std::sort(versions.begin(), versions.end());
+  std::println(versions[0].major);
+  return 0;
+}

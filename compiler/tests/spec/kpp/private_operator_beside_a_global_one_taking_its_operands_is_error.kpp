@@ -1,0 +1,21 @@
+// spec: a file's `private` operator whose operands a global operator of other parameters takes too is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::find` of an i32 among Items would compare by the global operator==(const Item&, i64) where the file's own `item == 4` calls its operator==(const Item&, i32)
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_beside_a_global_one_taking_its_operands_is_error.kpp:12: error: the private operator== for Item and int32 is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the operator== at
+// error: private_operator_beside_a_global_one_taking_its_operands_is_error.kpp:11 instead
+struct Item
+{
+  i32 id = 0;
+};
+
+// (the program's: by id; this file's: by id + 1)
+bool operator==(const Item& item, i64 id) { return item.id == id; }
+private bool operator==(const Item& item, i32 id) { return item.id + 1 == id; }
+
+i32 main()
+{
+  std::Vector<Item> items;
+  items.push_back(Item(3));
+  bool found = std::find(items.begin(), items.end(), 4) != items.end();
+  std::println(items[0] == 4, " ", found);
+  return 0;
+}

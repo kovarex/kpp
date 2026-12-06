@@ -3154,8 +3154,9 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
 - A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its
   file's operators only, wherever in the file they are written (a top-level function, a namespace's, a
   member defined there out of its class's file, a global's initializer, a constant expression): beside the
-  global ones, as C++ overloads a source file's static operator with those its headers declare, and hiding
-  a global one of its parameters, which C++ never declares in the same translation unit (2026-12-01). Another
+  global ones, as C++ overloads a source file's static operator with those its headers declare (2026-12-01; one of
+  a global one's parameters, which C++ never declares in the same translation unit, hid it in its file, and is an
+  error since 2026-12-06, below). Another
   file's is no candidate, as a C++ static operator is none outside its translation unit, unless the operand
   is a class or enum private to that file too, as a function's argument-dependent lookup has it: a library
   template's instance sorts a private class by its file's private operator<. (Until then a class of a file
@@ -3174,6 +3175,19 @@ As built (thread A, 2026-11-01; specs `kpp/private_*`):
   operator==: 4 errors since the converter writes a .cpp's static operators private (2026-12-02; until then they
   stayed static, and so global, and window.cpp's `WindowNumber == WindowNumber` was ambiguous with
   script_priorityqueue.cpp's, 8 errors), each call changed in the fork to pass a lambda.
+  A private operator whose operands such an instance takes without it is an error at its declaration (2026-12-06):
+  by a global or member operator (one of its parameters, which it would hide in its file, one of others that takes
+  them, an operator<=> a relation is rewritten to), a struct's implicit == (31), a typed union's comparison (8.5), an
+  enumeration's, an explicit type's (33) or a conversion's built-in operator. The instance (std::find, std::sort,
+  check(a == b)) calls that one, the file's own code this one: until then silently (a struct Point's private
+  operator== comparing x alone: `points[0] == Point(1, 9)` true and `std::find` finding nothing, by the implicit ==;
+  a private operator< hiding the global one: `std::sort` ordering by the global one). It is asked as the instance
+  asks, from the global scope with the file's private names out of sight; an operand of a type private to the file
+  brings them back (operandScopeOf), and what is found is then the file's own. A private operator template is an
+  error unless an operand is of a type private to its file: what an instance takes without it is known for its
+  instances alone (Box<T>'s implicit == for a Box<i32>). The game has no private operator, OpenTTD's two pass
+  (kpp/private_operator_beside_a_structs_implicit_equality_is_error, kpp/private_operator_hiding_a_global_one_is_error
+  and the other kpp/private_operator_*_is_error snippets).
 - A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`) beside the global functions of
   its name, less a global one of its parameters, which it hides (kovarex, 2026-12-05: "it should be based on the whole
   function overloading, not just name"; built 2026-12-01): C++ overloads a source file's static function with the

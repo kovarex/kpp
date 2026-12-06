@@ -1,0 +1,25 @@
+// spec: a file's `private` operator for an enumeration's or an explicit type's operands that their built-in operator takes is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::sort` would order Levels by the built-in <, by value, where the file's own `a < b` calls its operator<, and an instance's `a + b` of two Weights would add them as an explicit type adds (design.md 33)
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_beside_an_enumerations_builtin_comparison_is_error.kpp:14: error: the private operator< for Level and Level is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the built-in < of the enumeration instead
+// error: private_operator_beside_an_enumerations_builtin_comparison_is_error.kpp:15: error: the private operator+ for Weight and Weight is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the explicit type's built-in + (design.md 33) instead
+enum class Level : u8
+{
+  Low,
+  High
+};
+
+using Weight = explicit i32;
+
+// (highest first; and one more)
+private bool operator<(Level a, Level b) { return u8(a) > u8(b); }
+private Weight operator+(Weight a, Weight b) { return Weight(i32(a) + i32(b) + 1); }
+
+i32 main()
+{
+  std::Vector<Level> levels;
+  levels.push_back(Level::Low);
+  levels.push_back(Level::High);
+  std::sort(levels.begin(), levels.end());
+  std::println(levels[0], " ", i32(Weight(1) + Weight(2)));
+  return 0;
+}

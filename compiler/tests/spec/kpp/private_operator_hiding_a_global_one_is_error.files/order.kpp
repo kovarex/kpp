@@ -1,0 +1,9 @@
+// The program's order of Item, which private_operator_hiding_a_global_one_is_error.kpp's private operator< would hide
+// in its file.
+struct Item
+{
+  i32 weight = 0;
+  i32 price = 0;
+};
+
+bool operator<(const Item& a, const Item& b) { return a.weight < b.weight; }

@@ -1253,6 +1253,12 @@
     // `a != b` is only ever `!(a == b)` (kovarex, 2026-11-09): a declared operator!= that returns bool is an error
     // at its declaration, a member or a free function, written, defaulted or a template, used or not.
     void checkNotEqualOperator(FunctionDecl* f);
+    // A file's private operator (design.md 15) whose operands a library template's instance takes without it, which it
+    // does not see (kovarex, 2026-12-05): by a global or member operator, a struct's implicit ==, a typed union's
+    // comparison, an enumeration's, an explicit type's or a conversion's built-in operator. The instance calls that one
+    // and the file's own code this one: an error at its declaration. A template is one unless an operand is a type
+    // private to its file.
+    void checkPrivateOperatorBypassed(FunctionDecl* f);
     // A variable whose type is an abstract class (or an array of one): an error, as in C++.
     void checkAbstractObject(VariableDecl* v, const Ty* declared);
     // A variable holding a Text: a parameter's local copy only, never a data member or a global.

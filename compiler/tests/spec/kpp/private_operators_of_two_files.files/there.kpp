@@ -1,11 +1,5 @@
-// The classes private_operators_of_two_files.kpp compares, with this file's private operators for Item and the
-// global operator== of Tag.
+// The classes private_operators_of_two_files.kpp compares, with this file's private operators for Item.
 struct Item
-{
-  i32 id = 0;
-};
-
-struct Tag
 {
   i32 id = 0;
 };
@@ -18,8 +12,5 @@ struct Holder
 private bool operator==(const Item& item, i32 id) { return item.id == id; }
 private Item operator-(const Item& item) { return Item(-item.id); }
 
-bool operator==(const Tag& tag, i32 id) { return tag.id * 10 == id; }
-
 bool matchesThere(const Item& item) { return item == 4; }
-bool tagThere(const Tag& tag) { return tag == 30; }
 i32 negatedThere(const Item& item) { return (-item).id; }

@@ -9840,6 +9840,178 @@ auto GlobalScope::Impl::Walker::checkNotEqualOperator(FunctionDecl* f) -> void
     impl.reportCheckerError(file, f->token, "operator!= returning bool is not declared in kpp: write only ==; a != b is !(a == b)");
 }
 
+static const Ty* explicitTypeOf(TypeTable& types, const Ty* t);
+
+auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) -> void
+{
+  // A library template's instance is one for the program, made from its template's file, and does not see a file's
+  // private operators (kovarex, 2026-12-05: kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error).
+  // Where it takes their operands without them, the instance (std::find, std::sort, check(a == b)) calls another
+  // operator than the file's own code: until 2026-12-06 silently (a struct Point's private operator== comparing x
+  // alone: `points[0] == Point(1, 9)` true, `std::find` found nothing by the implicit ==; a private operator< hiding a
+  // global one: `std::sort` ordered by the global one). Asked as the instance asks, from the global scope with the
+  // file's private names out of sight; an operand of a type private to the file brings them back, as a function's
+  // argument-dependent lookup has it (operandScopeOf), and what it finds then is the file's own. Once per function, at
+  // its definition, never an instance's.
+  if (probing || retypingElements || activeSubst || !file || file->isImported || !f->filePrivate || (f->flags & DF_Friend) || f->name.parts.size() != 1)
+    return;
+  const NamePart& n = f->name.last();
+  if (n.special != 2 || n.opToken >= uint32_t(P::Count) || (!f->body && !(f->flags & DF_Default)) || impl.owningClassOf(f))
+    return;
+  P op = P(n.opToken);
+  size_t arity = f->params.size();
+  if (arity < 1 || arity > 2 || op == P::Assign)
+    return;
+  Scope* own = impl.privateScopeFor(scope, &locals);
+  if (!own || !own->parent)
+    return;
+  std::string spelling(punctuatorSpelling(op));
+  // The operands as an instance has them: an lvalue of each parameter's type, an xvalue for an rvalue reference.
+  std::vector<const Ty*> operands;
+  std::string shown;
+  bool known = true, privateOperand = false;
+  for (Decl* p : f->params)
+  {
+    const Ty* t = impl.declaredTypeOf(p, nullptr, 0);
+    const Ty* s = t ? types.unqualified(types.stripRef(t)) : nullptr;
+    if (!s || !s->isKnown() || types.isDependent(s) || Impl::mentionsUnknown(s))
+      known = false;
+    if (s && (s->kind == TyKind::Class || s->kind == TyKind::Enum))
+      for (Decl* d = s->decl; d && d->kind != NodeKind::NamespaceDecl; d = d->parent)
+        if (d->filePrivate && d->file == f->file)
+          privateOperand = true;
+    shown += std::string(shown.empty() ? "" : " and ") + (s ? types.toString(s, &symbols) : std::string("?"));
+    operands.push_back(!s ? nullptr : t->kind == TyKind::RRef ? types.rref(s) : types.lref(s));
+  }
+  // A template's operands are known for its instances alone: whether an instance takes them without it is not known
+  // at its declaration (Box<T>'s implicit == for a Box<i32>).
+  if (!f->templateParams.empty())
+  {
+    if (!privateOperand)
+      impl.reportCheckerError(file, f->token, "the private operator template " + spelling + " for " + shown +
+                                                  " may not be what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a"
+                                                  " file's private operators, and whether the operands compare without it is known only for its instances;"
+                                                  " make it global, or give it a name of its own, which a lambda passes to the library (design.md 15)");
+    return;
+  }
+  if (!known)
+    return;
+  const Ty* l = operands[0];
+  const Ty* r = arity == 2 ? operands[1] : nullptr;
+  const Ty* ls = types.stripRef(l);
+  const Ty* rs = r ? types.stripRef(r) : nullptr;
+  bool postfix = (op == P::PlusPlus || op == P::MinusMinus) && arity == 2;
+  bool comparison = op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship;
+  auto ownFunction = [&](FunctionDecl* g) { return g && g->filePrivate && g->file == f->file; };
+  auto named = [&](FunctionDecl* g, bool member)
+  {
+    const NamePart& gn = g->name.last();
+    std::string gs(gn.special == 2 && gn.opToken < uint32_t(P::Count) ? punctuatorSpelling(P(gn.opToken)) : std::string_view("?"));
+    return std::string(member ? "the member operator" : "the operator") + gs + " at " + impl.locationOf(g->file, g->token);
+  };
+  std::string what; // what the instance calls instead, and whether it is a function (else built in: the advice differs)
+  bool function = false;
+  {
+    bool savedProbing = probing;
+    uint32_t savedProbeErrors = probeErrors;
+    Scope* savedScope = scope;
+    const ParsedFile* savedWrittenIn = locals.writtenIn;
+    const ParsedFile* savedLookupFile = lookupFile;
+    FunctionDecl* savedChosen = operatorChosen;
+    bool savedIsMember = operatorIsMember;
+    OperatorCall savedCall = operatorCall;
+    FunctionDecl* savedRewritten = rewrittenChosen;
+    bool savedRewrittenMember = rewrittenMember, savedRewrittenReversed = rewrittenReversed;
+    std::string savedMissing = missingComparison;
+    probing = true;
+    scope = own->parent;
+    locals.writtenIn = nullptr;
+    lookupFile = nullptr;
+    if (ls->kind == TyKind::Class || (rs && rs->kind == TyKind::Class))
+    {
+      const Ty* t = arity == 1 ? overloadedOperator(op, ls, nullptr, f->token, 1, false, l)
+                               : overloadedOperator(op, ls, postfix ? types.intType() : r, f->token, 2, false, l);
+      if (t && operatorCall == OperatorCall::Function && operatorChosen)
+      {
+        if (!ownFunction(operatorChosen))
+          what = named(operatorChosen, operatorIsMember), function = true;
+      }
+      else if (t && operatorCall == OperatorCall::Rewritten && rewrittenChosen)
+      {
+        if (!ownFunction(rewrittenChosen))
+          what = named(rewrittenChosen, rewrittenMember) + (rewrittenReversed ? ", its operands reversed" : ""), function = true;
+      }
+      else if (t && operatorCall == OperatorCall::Rewritten)
+        what = types.toString(ls, &symbols) + "'s implicit == (design.md 31)";
+      else if (t && operatorCall == OperatorCall::Builtin && op != P::Assign && op != P::AndAnd && op != P::OrOr && op != P::Bang)
+        what = "the built-in " + spelling;
+      else if ((!t || operatorCall == OperatorCall::Builtin) && (op == P::AndAnd || op == P::OrOr || op == P::Bang))
+      {
+        // (overloadedOperator's bool for any class: the built-in one where the operands convert to bool)
+        const Ty* lc = nullptr, *rc = nullptr;
+        bool ambiguous = false;
+        if (impl.builtinOperands(op, impl.conversionObject(l), r ? impl.conversionObject(r) : nullptr, &lc, &rc, &ambiguous))
+          what = "the built-in " + spelling + " on the operands' conversions";
+      }
+      else if (!t && comparison && rs && typedUnionOf(ls) && types.unqualified(rs) == types.unqualified(ls))
+        what = types.toString(ls, &symbols) + "'s own " + spelling + " (its alternative, then its value: design.md 8.5)";
+      else if (!t && (op == P::EqEq || op == P::NotEq) && rs &&
+               ((typedUnionOf(ls) && rs->kind == TyKind::Enum) || (typedUnionOf(rs) && ls->kind == TyKind::Enum)))
+        what = "the typed union's comparison with its tag (design.md 8.5)";
+      else if (!t && op != P::PlusPlus && op != P::MinusMinus && !isAssignmentOp(op))
+      {
+        const Ty* lc = nullptr, *rc = nullptr;
+        bool ambiguous = false;
+        if (impl.builtinOperands(op, impl.conversionObject(l), r ? impl.conversionObject(r) : nullptr, &lc, &rc, &ambiguous))
+          what = "the built-in " + spelling + " on the operands' conversions";
+      }
+    }
+    else if (ls->kind == TyKind::Enum || (rs && rs->kind == TyKind::Enum))
+    {
+      FunctionDecl* chosen = nullptr;
+      bool isMember = false;
+      const Ty* t = arity == 1 || postfix ? enumUnaryOperator(op, postfix, l, f->token, &chosen, &isMember) : enumOperator(op, l, r, f->token, &chosen, &isMember);
+      const Ty* explicitType = explicitTypeOf(types, ls);
+      if (explicitType && static_cast<EnumDecl*>(explicitType->decl)->enumerators.size())
+        explicitType = nullptr;
+      bool explicitArithmetic = explicitType && rs &&
+                                (((op == P::Plus || op == P::Minus || op == P::Star || op == P::Slash || op == P::Percent || op == P::Amp ||
+                                   op == P::Pipe || op == P::Caret) &&
+                                  explicitTypeOf(types, rs) == explicitType) ||
+                                 op == P::Shl || op == P::Shr);
+      if (t && chosen)
+      {
+        if (!ownFunction(chosen))
+          what = named(chosen, isMember), function = true;
+      }
+      else if (explicitArithmetic || (comparison && explicitType && explicitTypeOf(types, rs) == explicitType))
+        what = "the explicit type's built-in " + spelling + " (design.md 33)";
+      else if (!postfix && op != P::PlusPlus && op != P::MinusMinus && !isAssignmentOp(op) && impl.builtinOperatorTakes(op, ls, rs))
+        what = "the built-in " + spelling + " of the enumeration";
+    }
+    probing = savedProbing;
+    probeErrors = savedProbeErrors;
+    scope = savedScope;
+    locals.writtenIn = savedWrittenIn;
+    lookupFile = savedLookupFile;
+    operatorChosen = savedChosen;
+    operatorIsMember = savedIsMember;
+    operatorCall = savedCall;
+    rewrittenChosen = savedRewritten;
+    rewrittenMember = savedRewrittenMember;
+    rewrittenReversed = savedRewrittenReversed;
+    missingComparison = savedMissing;
+  }
+  if (what.empty())
+    return;
+  impl.reportCheckerError(file, f->token, "the private operator" + spelling + " for " + shown +
+                                              " is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a"
+                                              " file's private operators, and calls " + what + " instead; " +
+                                              (function ? "give this one a name of its own, which a lambda passes to the library (design.md 15)"
+                                                        : "make it global, which instances call, or give it a name of its own, which a lambda passes to the library"
+                                                          " (design.md 15)"));
+}
+
 auto GlobalScope::Impl::Walker::checkAbstractObject(VariableDecl* v, const Ty* declared) -> void
 {
   // (factorio: a stream whose writeBytes no longer overrode the pure one was made, and writing to it
@@ -15024,6 +15196,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       checkTextSignature(f);
       checkOverride(f);
       checkNotEqualOperator(f);
+      checkPrivateOperatorBypassed(f);
       checkConversionMark(f);
       checkEnumConstructor(f);
       Decl* initialized = f->ctorInits.empty() ? nullptr : impl.owningClassOf(f);

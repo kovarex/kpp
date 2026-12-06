@@ -1,0 +1,24 @@
+// spec: a file's `private` operator whose left operand's class has a member operator taking the operands is an error at its declaration: a library template's instance does not see the file's operators (design.md 15), so `std::find` would compare by the member operator== (in the file, `gauge == 15` is ambiguous between the two)
+// factorio: none; found 2026-12-06 beside the game's statics
+// error: private_operator_beside_a_member_operator_is_error.kpp:16: error: the private operator== for Gauge and int32 is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the member operator== at
+// error: private_operator_beside_a_member_operator_is_error.kpp:10 instead
+class Gauge
+{
+public:
+  Gauge(i32 level) : level(level) {}
+
+  bool operator==(i32 other) const { return this.level == other; }
+
+  i32 level = 0;
+};
+
+// (by tens)
+private bool operator==(const Gauge& gauge, i32 other) { return gauge.level / 10 == other / 10; }
+
+i32 main()
+{
+  std::Vector<Gauge> gauges;
+  gauges.push_back(Gauge(12));
+  std::println(std::find(gauges.begin(), gauges.end(), 15) != gauges.end());
+  return 0;
+}
