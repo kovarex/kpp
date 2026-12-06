@@ -3,15 +3,21 @@
 // kpp: --subsystem windows
 extern "C" import "windows.h";
 
+// (kernel32's, declared by werapi.h, which windows.h does not import)
+extern "C" HRESULT WerSetFlags(DWORD flags);
+
 class Boom : public std::Exception
 {
 public:
   Boom() : Exception("it went boom") {}
 };
 
-// The child: `throw` ends it by an unhandled exception, anything else by a failed assert.
+// The child: `throw` ends it by an unhandled exception, anything else by a failed assert. It asks Windows Error Reporting
+// for no window of its own and to queue its report (WER_FAULT_REPORTING_NO_UI 0x20, WER_FAULT_REPORTING_FLAG_QUEUE 2),
+// so that the abort after the dialog ends it at once on every machine, however reporting is set up there.
 i32 fail(i32 argc, char** argv)
 {
+  WerSetFlags(0x22);
   if (lstrcmpA(argv[1], "throw") == 0)
     throw Boom();
   release_assert(argc == 7, "the child stops here");
@@ -22,6 +28,7 @@ i32 fail(i32 argc, char** argv)
 struct Seen
 {
   bool dialog = false;
+  bool closed = false;
   std::String caption;
   std::String text;
   std::String ended;
@@ -80,6 +87,22 @@ std::String messageOf(HWND dialog)
   return "";
 }
 
+// The visible dialogs of the processes other than this one, ` [process ID `caption`: `text`]` each: what holds a child
+// that does not end (its own dialog, or Windows Error Reporting's for it).
+std::String otherDialogs()
+{
+  std::String found;
+  HWND window = nullptr;
+  while ((window = FindWindowExW(nullptr, window, L"#32770", nullptr)))
+  {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner != GetCurrentProcessId() && IsWindowVisible(window) != 0)
+      found << " [process " << owner << " `" << textOf(window) << "`: `" << messageOf(window) << "`]";
+  }
+  return found;
+}
+
 // Starts this program again as a child that fails as `how` says, its standard error `errors` (nullptr: none).
 PROCESS_INFORMATION start(const wchar_t* path, const wchar_t* how, HANDLE errors, DWORD flags)
 {
@@ -96,8 +119,9 @@ PROCESS_INFORMATION start(const wchar_t* path, const wchar_t* how, HANDLE errors
   return child;
 }
 
-// Waits up to 20 seconds for a started child's dialog, or its end; reads the dialog and presses its OK; waits for the end.
-Seen watch(PROCESS_INFORMATION child)
+// Waits for a started child's dialog or its end, reads the dialog and presses its OK, and waits for the end: 9 seconds in
+// all at most, and not past `deadline` (GetTickCount64's), what the spec runner's minute leaves.
+Seen watch(PROCESS_INFORMATION child, u64 deadline)
 {
   Seen seen;
   if (child.hProcess == nullptr)
@@ -105,8 +129,9 @@ Seen watch(PROCESS_INFORMATION child)
     seen.ended = "never: it did not start";
     return seen;
   }
+  u64 until = std::min(GetTickCount64() + 9000, deadline);
   HWND dialog = nullptr;
-  for (i32 i = 0; i < 400 && !dialog; ++i)
+  while (!dialog && GetTickCount64() < until)
   {
     dialog = dialogOf(child.dwProcessId);
     if (!dialog && WaitForSingleObject(child.hProcess, 50) == WAIT_OBJECT_0)
@@ -118,13 +143,17 @@ Seen watch(PROCESS_INFORMATION child)
     seen.caption = textOf(dialog);
     seen.text = messageOf(dialog);
     PostMessageW(dialog, WM_COMMAND, IDOK, 0);
+    while (IsWindow(dialog) != 0 && GetTickCount64() < until)
+      Sleep(20);
+    seen.closed = IsWindow(dialog) == 0;
   }
+  u64 now = GetTickCount64();
   DWORD code = 0;
-  if (WaitForSingleObject(child.hProcess, 20000) != WAIT_OBJECT_0)
+  if (WaitForSingleObject(child.hProcess, until > now ? DWORD(until - now) : 0) != WAIT_OBJECT_0)
   {
+    seen.ended = std::toString("not: it was still running (process ", child.dwProcessId, "; dialogs then:", otherDialogs(), ")");
     TerminateProcess(child.hProcess, 1);
-    WaitForSingleObject(child.hProcess, 20000);
-    seen.ended = "not: it was still running";
+    WaitForSingleObject(child.hProcess, 5000);
   }
   else if (GetExitCodeProcess(child.hProcess, &code) != 0 && code == 0xC0000409u)
     seen.ended = "by abort";
@@ -179,17 +208,19 @@ int main(int argc, char** argv)
   wchar_t path[1024];
   GetModuleFileNameW(nullptr, path, 1024);
   std::String name = utf8(fileNameOf(path));
-  const char* asserted = ".kpp:17:3: assertion failed: argc == 7: the child stops here";
+  const char* asserted = ".kpp:23:3: assertion failed: argc == 7: the child stops here";
   const char* thrown = "unhandled exception of type Boom: it went boom";
 
-  Seen asserting = watch(start(path, L"assert", nullptr, 0));
+  u64 deadline = GetTickCount64() + 50000;
+
+  Seen asserting = watch(start(path, L"assert", nullptr, 0), deadline);
   std::println("an assert, no standard error: a dialog ", asserting.dialog, ", its caption the program's file name ",
-               asserting.caption == name, ", its text the report ", verdict(asserting.text, asserted), "; it ended ",
-               asserting.ended);
-  Seen throwing = watch(start(path, L"throw", nullptr, 0));
+               asserting.caption == name, ", its text the report ", verdict(asserting.text, asserted), ", closed by its OK ",
+               asserting.closed, "; it ended ", asserting.ended);
+  Seen throwing = watch(start(path, L"throw", nullptr, 0), deadline);
   std::println("an unhandled exception, no standard error: a dialog ", throwing.dialog, ", its caption the program's file name ",
-               throwing.caption == name, ", its text the report ", verdict(throwing.text, thrown), "; it ended ",
-               throwing.ended);
+               throwing.caption == name, ", its text the report ", verdict(throwing.text, thrown), ", closed by its OK ",
+               throwing.closed, "; it ended ", throwing.ended);
 
   SECURITY_ATTRIBUTES inherited;
   inherited.nLength = (DWORD)sizeof(SECURITY_ATTRIBUTES);
@@ -200,7 +231,7 @@ int main(int argc, char** argv)
   SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
   PROCESS_INFORMATION piped = start(path, L"assert", writeEnd, 0);
   CloseHandle(writeEnd);
-  Seen onPipe = watch(piped);
+  Seen onPipe = watch(piped, deadline);
   std::println("an assert, standard error a pipe: a dialog ", onPipe.dialog, ", the report on the pipe ",
                verdict(readAll(readEnd), asserted), "; it ended ", onPipe.ended);
   CloseHandle(readEnd);
@@ -210,7 +241,7 @@ int main(int argc, char** argv)
   lstrcatW(reportPath, L"report.txt");
   HANDLE file = CreateFileW(reportPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited,
                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  Seen inFile = watch(start(path, L"assert", file, 0));
+  Seen inFile = watch(start(path, L"assert", file, 0), deadline);
   SetFilePointer(file, 0, nullptr, FILE_BEGIN);
   std::println("an assert, standard error a file: a dialog ", inFile.dialog, ", the report in the file ",
                verdict(readAll(file), asserted), "; it ended ", inFile.ended);
@@ -222,7 +253,7 @@ int main(int argc, char** argv)
   lstrcatW(copy, L"console-copy.exe");
   CopyFileW(path, copy, 0);
   bool made = makeConsole(copy);
-  Seen console = watch(start(copy, L"assert", nullptr, CREATE_NO_WINDOW));
+  Seen console = watch(start(copy, L"assert", nullptr, CREATE_NO_WINDOW), deadline);
   std::println("an assert in a console program, no standard error (made ", made, "): a dialog ", console.dialog,
                "; it ended ", console.ended);
   DeleteFileW(copy);
