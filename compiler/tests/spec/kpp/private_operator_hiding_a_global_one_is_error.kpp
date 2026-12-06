@@ -1,7 +1,7 @@
 // spec: a file's `private` operator of the parameters of a global one, which it hides in its file (design.md 15), is an error at its declaration: a library template's instance does not see the file's operators, so `std::sort` would order by the global operator< where the file's own `a < b` calls its operator
 // factorio: none; found 2026-12-06 beside the game's statics: with this program, `items[1] < items[0]` was true by price and `std::sort` put the heavier first by weight (`true 20`), silently
 // error: private_operator_hiding_a_global_one_is_error.kpp:6: error: the private operator< for Item and Item is not what a library template's instance calls (std::find, std::sort, check(a == b)): it does not see a file's private operators, and calls the operator< at
-// error: private_operator_hiding_a_global_one_is_error.files/order.kpp:9 instead
+// error: order.kpp:9 instead
 // (by price)
 private bool operator<(const Item& a, const Item& b) { return a.price < b.price; }
 
