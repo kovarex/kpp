@@ -1,4 +1,4 @@
-// spec: a windowed program (`--subsystem windows`) that kpp's runtime ends, by a failed assert, a bad switch value or an unhandled exception, shows the report in an error dialog when it has no standard error to write it to (kovarex, 2026-12-06: "native windows should make a native error dialog"; OpenTTD's Windows game closed on a button and said nothing, its report written to no stream): the dialog's text is the report, its caption the program's file name, and the program ends by abort once the dialog is closed, as it did without one. A standard error that is a file or a pipe gets the report alone, and a console program shows no dialog (docs/design.md 36). The program starts itself as a child that fails, five times, finds the child's dialog (a window of class #32770 of its process), reads it and presses its OK
+// spec: a windowed program (`--subsystem windows`) that kpp's runtime ends, by a failed assert, a bad switch value or an unhandled exception, shows the report in an error dialog when it has no standard error to write it to (kovarex, 2026-12-06: "native windows should make a native error dialog"; OpenTTD's Windows game closed on a button and said nothing, its report written to no stream): the dialog's text is the report, its caption the program's file name, and the program ends by abort once the dialog is closed, as it did without one. A standard error that is a file or a pipe gets the report alone, and a console program shows no dialog (docs/design.md 36). The program starts itself as a child that fails, five times, finds the child's dialog (a window of class #32770 of its process), reads it and presses its button
 // target: windows (a windowed Windows program's error dialog)
 // kpp: --subsystem windows
 extern "C" import "windows.h";
@@ -24,11 +24,12 @@ i32 fail(i32 argc, char** argv)
   return 0;
 }
 
-// What a child showed and how it ended.
+// What a child showed and how it ended (closed: `true` when its dialog went away once its button was pressed, else what
+// was pressed).
 struct Seen
 {
   bool dialog = false;
-  bool closed = false;
+  std::String closed;
   std::String caption;
   std::String text;
   std::String ended;
@@ -87,6 +88,20 @@ std::String messageOf(HWND dialog)
   return "";
 }
 
+// Presses a message box's button as a click does: the button's command (BN_CLICKED, 0, in its high word) posted to the
+// dialog with the button's control ID and window, whichever ID the box gave it. What was pressed, to see it when the
+// dialog stays.
+std::String press(HWND dialog)
+{
+  HWND button = FindWindowExW(dialog, nullptr, L"Button", nullptr);
+  if (!button)
+    return "no button";
+  i32 id = GetDlgCtrlID(button);
+  if (PostMessageW(dialog, WM_COMMAND, WPARAM(id), reinterpret_cast<LPARAM>(button)) == 0)
+    return std::toString("button ", id, ", not posted: error ", GetLastError());
+  return std::toString("button ", id, " `", textOf(button), "`");
+}
+
 // The visible dialogs of the processes other than this one, ` [process ID `caption`: `text`]` each: what holds a child
 // that does not end (its own dialog, or Windows Error Reporting's for it).
 std::String otherDialogs()
@@ -119,8 +134,8 @@ PROCESS_INFORMATION start(const wchar_t* path, const wchar_t* how, HANDLE errors
   return child;
 }
 
-// Waits for a started child's dialog or its end, reads the dialog and presses its OK, and waits for the end: 9 seconds in
-// all at most, and not past `deadline` (GetTickCount64's), what the spec runner's minute leaves.
+// Waits for a started child's dialog or its end, reads the dialog and presses its button, and waits for the end: 9 seconds
+// in all at most, and not past `deadline` (GetTickCount64's), what the spec runner's minute leaves.
 Seen watch(PROCESS_INFORMATION child, u64 deadline)
 {
   Seen seen;
@@ -142,10 +157,10 @@ Seen watch(PROCESS_INFORMATION child, u64 deadline)
     seen.dialog = true;
     seen.caption = textOf(dialog);
     seen.text = messageOf(dialog);
-    PostMessageW(dialog, WM_COMMAND, IDOK, 0);
+    std::String pressed = press(dialog);
     while (IsWindow(dialog) != 0 && GetTickCount64() < until)
       Sleep(20);
-    seen.closed = IsWindow(dialog) == 0;
+    seen.closed = IsWindow(dialog) == 0 ? std::String("true") : std::toString("false (", pressed, ")");
   }
   u64 now = GetTickCount64();
   DWORD code = 0;
@@ -215,11 +230,11 @@ int main(int argc, char** argv)
 
   Seen asserting = watch(start(path, L"assert", nullptr, 0), deadline);
   std::println("an assert, no standard error: a dialog ", asserting.dialog, ", its caption the program's file name ",
-               asserting.caption == name, ", its text the report ", verdict(asserting.text, asserted), ", closed by its OK ",
+               asserting.caption == name, ", its text the report ", verdict(asserting.text, asserted), ", closed by its button ",
                asserting.closed, "; it ended ", asserting.ended);
   Seen throwing = watch(start(path, L"throw", nullptr, 0), deadline);
   std::println("an unhandled exception, no standard error: a dialog ", throwing.dialog, ", its caption the program's file name ",
-               throwing.caption == name, ", its text the report ", verdict(throwing.text, thrown), ", closed by its OK ",
+               throwing.caption == name, ", its text the report ", verdict(throwing.text, thrown), ", closed by its button ",
                throwing.closed, "; it ended ", throwing.ended);
 
   SECURITY_ATTRIBUTES inherited;
