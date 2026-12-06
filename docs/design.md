@@ -2420,9 +2420,12 @@ As converted (thread C, 2026-11-02):
   so it is the enclosing scope's (a later group's use sees it, an object lives to the end of its block,
   a member is in the layout where the configuration has it); one declaration in each that differs only
   in its initializer as one choosing, `static constexpr u32 ITERATIONS = config::debug ? 16 : 128;`;
-  and the statements between as `if constexpr (config::debug) { ... }` blocks, in order. A macro's use
-  as a statement is `if constexpr (config::debug) { debug; } else { release; }`. A difference anywhere
-  else is reported, and fails convert.cmd.
+  and the statements between as `if constexpr (config::debug) { ... }` blocks, in order. Comments
+  alone, no code in either text, of one configuration or the same in both (white space aside), are the
+  comment, once, in no block (2026-12-06: the converter's `// macro written out at its uses: X` where
+  one configuration defines X); comments that differ keep their conditions. A macro's use as a
+  statement is `if constexpr (config::debug) { debug; } else { release; }`. A difference anywhere else
+  is reported, and fails convert.cmd.
 - A group whose debug text is its release text with asserts (Lua's check_exp, `(lua_assert(c), (e))`
   in debug and `(e)` in release) is written as the debug one: kpp's assert is the configuration's own
   (nothing, its expression unchecked, where config::debug is false).
@@ -2603,7 +2606,18 @@ declared per platform:
   alike. What FreeBSD does not have of Linux's is a source edit (no inotify: no directory watching; no
   malloc_trim); its member macros are its own (sa_handler, s6_addr, ifa_broadaddr), and PosixMacros.kpp
   has FreeBSD's sys/wait.h macros beside glibc's. A choice's second arm (`?:`) is Linux's and
-  FreeBSD's together; another platform (macOS) takes it until it is converted as itself.
+  FreeBSD's together; another platform (macOS) takes it until it is converted as itself. In the second merge, a
+  `when` or an `if constexpr` block of the first one keeps its own condition where its platforms are among the
+  second side's (`when (config::platform == Platform::FreeBSD)`, not `when ((config::platform == Platform::Linux ||
+  config::platform == Platform::FreeBSD) && config::platform == Platform::FreeBSD)`; the block as it is, not in a
+  block of the second side's condition), and a declaration or a run of statements that Windows has as it is and the
+  second side as its first item, a `when` or a block of some of its platforms, the same text, is written once, of
+  both (`config::platform == Platform::Windows || config::platform == Platform::Linux`); statements the first merge
+  wrote whole for each platform (a table whose entries differ inside its braces) line up with Windows' text of
+  them, several in a file (2026-12-06: OpenTTD's settings tables and game options window, Windows against Linux and
+  macOS: "the platforms differ outside an #if group"; cppinput c_tables_of_three_platforms). An asm statement
+  (`__asm__ __volatile__ (...)`) is a statement, not a declaration that a `when` takes (OpenTTD's cpuid, Windows' and
+  Linux's: kpp refuses `when` there).
 - macOS is converted as itself (`--convert-platform mac`, 2026-12-05, for OpenTTD's macOS build, which until then
   converted as FreeBSD): Linux's defines with the build's predefined macros (Apple clang's, --convert-predefines), its
   C headers' macros its own. Its member macros are FreeBSD's (sigaction's sa_handler, in6_addr's s6_addr, ifaddrs'

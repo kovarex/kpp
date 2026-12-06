@@ -18,7 +18,10 @@
 # marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
 # NAME.expected\ has the merged files, which build and run on the platform the test runs on; with a NAME.arm64 file,
 # it is converted for Linux arm64 too (tools\ports\linux-arm64-predefines.txt), and that conversion made one with Linux's by
-# config::arch before the platforms' merge, as convert.cmd does for a C library with an arm64.txt. A case with
+# config::arch before the platforms' merge, as convert.cmd does for a C library with an arm64.txt; with a NAME.freebsd
+# file, for FreeBSD too (tools\ports\freebsd-predefines.txt), and that conversion made one with Linux's by
+# config::platform before Windows' merge (Windows against Linux,FreeBSD), as convert.cmd and tools\ports\convert.py
+# merge three platforms. A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
 # with --library-root LIB. A C++ case with a NAME.sources file is given its directory and then the files that file
@@ -123,7 +126,17 @@ foreach ($case in $cases)
       if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-linux-both"
     }
-    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows Linux 2>&1 | ForEach-Object { "$_" } | Out-String }
+    # (FreeBSD's too, made one with Linux's by config::platform: the second side of Windows' merge, Linux,FreeBSD)
+    $posixNames = 'Linux'
+    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.freebsd")))
+    {
+      $freebsd = @('--convert-platform', 'freebsd', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\freebsd-predefines.txt'))
+      $log += & $KppExe --no-std --quiet --c-sources --convert-marks @freebsd @overridesOption @usesOption --convert "$out-freebsd" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
+      if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform $linuxOut "$out-freebsd" "$out-posix" Linux FreeBSD 2>&1 | ForEach-Object { "$_" } | Out-String }
+      $linuxOut = "$out-posix"
+      $posixNames = 'Linux,FreeBSD'
+    }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-windows" $linuxOut "$out-both" Windows $posixNames 2>&1 | ForEach-Object { "$_" } | Out-String }
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-both" "$out-both" $out 2>&1 | ForEach-Object { "$_" } | Out-String }
   }
   elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @options @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }

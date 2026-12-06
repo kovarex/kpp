@@ -1,0 +1,3 @@
+# Defined by FreeBSD's conversion alone (tools/ports/freebsd-predefines.txt): Windows' and Linux's answer its #if
+# without it, as SDL3's, curl's and sdl-mixer's undefined.txt in programs/factorio/c-libraries list it.
+__FreeBSD__

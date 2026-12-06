@@ -1,0 +1,3 @@
+# Converted for FreeBSD too (tools\ports\freebsd-predefines.txt), and that conversion made one with Linux's by
+# config::platform before Windows' merge (Windows against Linux,FreeBSD), as convert.cmd and tools\ports\convert.py
+# merge a C library's and the game's three platforms. Built and run where the test runs.

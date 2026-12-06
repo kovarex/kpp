@@ -559,7 +559,9 @@ namespace
   // specifier, static_assert): a declaration starts with a type, its words (const, static,
   // constexpr...) or a class's keyword, and names something after the type: `int x = 3;`,
   // `std::vector<Cell*> neighbors;`, `Timer timer("x");`, `void dump() const {...}`; not `x = 3;`,
-  // `f(x);`, `obj.f();`, `return x;`, `++x;`, `f<int>(x);`.
+  // `f(x);`, `obj.f();`, `return x;`, `++x;`, `f<int>(x);`, `__asm__ __volatile__ (...);` (a type and a name
+  // by their look: OpenTTD's cpuid of Windows and Linux, not macOS's, was `when (...) __asm__ ...`, which kpp
+  // refuses).
   bool declaresNameWithoutComments(std::string_view item);
   // (its block comments, a widened group's marks among them, `__int64/*kpp:endif F:@1*/ ret;`, as
   // spaces)
@@ -597,7 +599,8 @@ namespace
     static const std::set<std::string_view> statements = {"return", "if", "for", "while", "switch", "do", "delete", "throw", "break",
                                                          "continue", "goto", "case", "default", "else", "try", "static_assert",
                                                          "public", "private", "protected", "using", "namespace", "friend", "template",
-                                                         "assert", "release_assert", "co_return", "co_yield", "co_await"};
+                                                         "assert", "release_assert", "co_return", "co_yield", "co_await", "asm",
+                                                         "__asm", "__asm__"};
     static const std::set<std::string_view> leading = {"const", "static", "constexpr", "inline", "thread_local", "mutable", "volatile",
                                                       "extern", "virtual", "explicit", "unsigned", "signed", "long", "short",
                                                       "struct", "class", "union", "enum", "typename", "consteval", "constinit"};
@@ -807,6 +810,94 @@ namespace
     return dh + " = " + dimension.on + " ? " + arm(dv) + " : " + arm(rv) + dt;
   }
 
+  // The platforms a condition names where it is one `config::platform == Platform::X` or several joined
+  // by `||` (--convert-merge-platform's, `Linux,Mac`'s); none where it is anything else.
+  std::vector<std::string_view> conditionPlatforms(std::string_view condition)
+  {
+    const std::string_view term = "config::platform == Platform::";
+    std::vector<std::string_view> names;
+    for (size_t at = 0;;)
+    {
+      if (condition.compare(at, term.size(), term) != 0)
+        return {};
+      size_t end = at + term.size();
+      while (end < condition.size() && (isalnum((unsigned char)condition[end]) || condition[end] == '_'))
+        ++end;
+      if (end == at + term.size())
+        return {};
+      names.push_back(condition.substr(at + term.size(), end - at - term.size()));
+      if (end == condition.size())
+        return names;
+      if (condition.compare(end, 4, " || ") != 0)
+        return {};
+      at = end + 4;
+    }
+  }
+
+  // Whether every platform of the condition inner is one of outer's (both conditionPlatforms').
+  bool platformsWithin(std::string_view inner, std::string_view outer)
+  {
+    std::vector<std::string_view> in = conditionPlatforms(inner), out = conditionPlatforms(outer);
+    return !in.empty() && !out.empty() &&
+           std::all_of(in.begin(), in.end(),
+                       [&](std::string_view p) { return std::find(out.begin(), out.end(), p) != out.end(); });
+  }
+
+  // Whether code is an `if constexpr (C) { ... }` block alone (no `else` after it), C every platform of which is
+  // one of outer's (conditionPlatforms'): an earlier platform merge's block of statements, its condition and its
+  // block (from its `{` to its `}`) given back. Its brackets are matched outside string and character literals
+  // and comments; a raw string literal, whose text might hold one, makes it no such block.
+  bool platformBlock(std::string_view code, std::string_view outer, std::string_view& condition, std::string_view& body)
+  {
+    if (code.substr(0, 14) != "if constexpr (")
+      return false;
+    size_t close = 13, open = std::string_view::npos;
+    for (int depth = 0; close < code.size(); ++close)
+    {
+      depth += code[close] == '(';
+      depth -= code[close] == ')';
+      if (depth == 0)
+        break;
+    }
+    if (close >= code.size())
+      return false;
+    condition = code.substr(14, close - 14);
+    if (!platformsWithin(condition, outer) || (open = code.find_first_not_of(" \t\r\n", close + 1)) == std::string_view::npos ||
+        code[open] != '{')
+      return false;
+    int depth = 0;
+    for (size_t k = open; k < code.size(); ++k)
+    {
+      char c = code[k];
+      if (c == 'R' && k + 1 < code.size() && code[k + 1] == '"')
+        return false;
+      if (code.compare(k, 2, "//") == 0)
+        k = std::min(code.find('\n', k), code.size());
+      else if (code.compare(k, 2, "/*") == 0)
+      {
+        size_t e = code.find("*/", k + 2);
+        if (e == std::string_view::npos)
+          return false;
+        k = e + 1;
+      }
+      else if (c == '"' || (c == '\'' && !isDigitSeparator(code, k)))
+      {
+        for (++k; k < code.size() && code[k] != c; ++k)
+          k += code[k] == '\\';
+        if (k >= code.size())
+          return false;
+      }
+      else if (c == '{')
+        ++depth;
+      else if (c == '}' && --depth == 0)
+      {
+        body = code.substr(open, k + 1 - open);
+        return code.find_first_not_of(" \t\r\n", k + 1) == std::string_view::npos;
+      }
+    }
+    return false;
+  }
+
   // A group whose configurations' texts differ, where declarations and statements stand (after `;`,
   // `{`, `}` or the `:` of an access specifier or label), each text whole ones (ending with `;` or
   // `}`), in a block, a class or a namespace (design.md 19):
@@ -884,21 +975,115 @@ namespace
         return joined;
       }
     }
+    // (the `when (` of an item, its condition's closing parenthesis; npos where it has none)
+    auto whenClose = [](std::string_view code)
+    {
+      if (code.substr(0, 6) != "when (")
+        return std::string_view::npos;
+      for (size_t close = 5, depth = 0; close < code.size(); ++close)
+      {
+        depth += code[close] == '(';
+        depth -= code[close] == ')';
+        if (depth == 0)
+          return close;
+      }
+      return std::string_view::npos;
+    };
+    // A declaration the first side has and the second has as its first item, a `when` of some of its
+    // platforms (an earlier merge's), the same: one declaration, a `when` of the platforms of both, in
+    // the first side's place (Windows' and Linux's _misc_settings_table in OpenTTD's settings.h against
+    // Linux's and macOS's: written once for Windows and Linux, not twice). The second side's first item
+    // alone, so that no platform's declarations change their order.
+    std::set<const std::string*> joinedItems;
+    if (&dimension == &platformDimension)
+    {
+      auto trimmed = [](std::string_view text)
+      {
+        size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+        return a == std::string_view::npos ? std::string_view() : text.substr(a, b + 1 - a);
+      };
+      auto firstCode = std::find_if(releaseItems.begin(), releaseItems.end(),
+                                    [&](const std::string& item) { return !blankText(item) && lastCodeChar(item) != 0; });
+      std::string_view second = firstCode == releaseItems.end() ? std::string_view() : codeStart(*firstCode);
+      size_t close = whenClose(second);
+      if (close != std::string_view::npos && platformsWithin(second.substr(6, close - 6), dimension.off))
+        for (std::string& first : debugItems)
+        {
+          std::string_view code = codeStart(first);
+          if (whenClose(code) != std::string_view::npos || !declaresName(first) ||
+              trimmed(code) != trimmed(second.substr(close + 1)) ||
+              trimmed(std::string_view(first).substr(0, first.size() - code.size())) !=
+                trimmed(std::string_view(*firstCode).substr(0, firstCode->size() - second.size())))
+            continue;
+          std::string both = "when (" + std::string(dimension.on) + " || " + std::string(second.substr(6, close - 6)) + ") ";
+          first.insert(first.size() - code.size(), both);
+          joinedItems.insert(&first);
+          releaseItems.erase(firstCode);
+          ++report.when;
+          break;
+        }
+    }
+    // The same for statements: the second side's first item an earlier merge's block of some of its platforms,
+    // `if constexpr (config::platform == Platform::Linux) { ... }`, whose block is the first side's run of statements
+    // in a block, white space aside (Windows' and Linux's in OpenTTD's game options window, which macOS's differ
+    // from): one block, an `if constexpr` of the platforms of both, in the first side's place; the second side's
+    // first item alone, so that no platform's statements change their order (and not beside a declaration's join,
+    // which the second side has before it, and the first side might have after it).
+    std::string_view joinCondition, joinBody;
+    auto joinItem = releaseItems.end();
+    if (&dimension == &platformDimension && joinedItems.empty())
+    {
+      auto firstCode = std::find_if(releaseItems.begin(), releaseItems.end(),
+                                    [&](const std::string& item) { return !blankText(item) && lastCodeChar(item) != 0; });
+      if (firstCode != releaseItems.end() && platformBlock(codeStart(*firstCode), dimension.off, joinCondition, joinBody))
+        joinItem = firstCode;
+    }
+    auto spaced = [](std::string_view text)
+    {
+      std::string words;
+      for (char c : text)
+        if (!isspace((unsigned char)c))
+          words += c;
+        else if (!words.empty() && words.back() != ' ')
+          words += ' ';
+      if (!words.empty() && words.back() == ' ')
+        words.pop_back();
+      return words;
+    };
     // One configuration's items: each declaration a `when` (an alias too: Gui.cpp's debug-only
-    // `using MapType`, design.md 19), each run of statements one block.
+    // `using MapType`, design.md 19), each run of statements one block. A run of the second side's that is an
+    // earlier merge's blocks of its platforms alone, with comments, is as it is: their conditions say the side's
+    // (`if constexpr (config::platform == Platform::Mac)`, not that block in one of Linux's and macOS's).
     auto items = [&](const std::vector<std::string>& list, const char* condition)
     {
       std::string out, statements;
+      size_t blocks = 0, others = 0; // (the run's earlier merge's blocks of the condition's platforms, its other statements)
       auto flush = [&]
       {
-        if (!blankText(statements))
+        if (!blankText(statements) && blocks > 0 && others == 0)
+          out += statements;
+        else if (!blankText(statements) && condition == dimension.on && joinItem != releaseItems.end() &&
+                 spaced(block(statements)) == spaced(joinBody))
+        {
+          out += indent + "if constexpr (" + condition + " || " + std::string(joinCondition) + ")\n" + block(statements);
+          releaseItems.erase(joinItem);
+          joinItem = releaseItems.end();
+          ++report.conditional;
+        }
+        else if (!blankText(statements))
           out += indent + "if constexpr (" + condition + ")\n" + block(statements);
         else
           out += statements;
         statements.clear();
+        blocks = others = 0;
       };
       for (const std::string& item : list)
-        if (std::string_view code = codeStart(item); code.substr(0, 14) == "static_assert(" && &dimension != &platformDimension)
+        if (joinedItems.count(&item))
+        {
+          flush();
+          out += item;
+        }
+        else if (std::string_view code = codeStart(item); code.substr(0, 14) == "static_assert(" && &dimension != &platformDimension)
         {
           // A static_assert of one configuration (Map.cpp's FINAL_RELEASE one, at namespace scope,
           // where no `if constexpr` stands): one checked where its configuration's is,
@@ -936,7 +1121,12 @@ namespace
           size_t at = item.size() - code.size();
           // (each side in parentheses where it is a `||`: `Platform::Linux || Platform::FreeBSD`)
           auto operand = [](std::string_view c) { return c.find("||") != std::string_view::npos ? "(" + std::string(c) + ")" : std::string(c); };
-          out += item.substr(0, at) + "when (" + operand(condition) + " && " + operand(code.substr(6, close - 6)) + ")" + std::string(code.substr(close + 1));
+          std::string_view inner = code.substr(6, close - 6);
+          // (a platform's `when` of an earlier merge, among this side's platforms: Linux's or macOS's in the
+          // second side of Windows against them both, `when (config::platform == Platform::Mac)`, which
+          // says the side's condition too)
+          std::string both = platformsWithin(inner, condition) ? std::string(inner) : operand(condition) + " && " + operand(inner);
+          out += item.substr(0, at) + "when (" + both + ")" + std::string(code.substr(close + 1));
           ++report.when;
         }
         else if (declaresName(item))
@@ -949,11 +1139,22 @@ namespace
           ++report.when;
         }
         else
+        {
+          std::string_view c, b;
+          if (blankText(item) || lastCodeChar(item) == 0)
+            ;
+          else if (&dimension == &platformDimension && platformBlock(codeStart(item), condition, c, b))
+            ++blocks;
+          else
+            ++others;
           statements += item;
+        }
       flush();
       return out;
     };
-    return items(debugItems, dimension.on) + items(releaseItems, dimension.off);
+    // (the first side's first: its join takes an item of the second's)
+    std::string onText = items(debugItems, dimension.on);
+    return onText + items(releaseItems, dimension.off);
   }
 
   // Whether a group's debug text is its release text with asserts (Lua's check_exp, `(lua_assert(c),
@@ -1167,15 +1368,31 @@ namespace
           size_t ys = hasPrefix ? k - 1 : k;
           std::string prefix = hasPrefix ? x[k - 1].text : "", suffix = hasSuffix ? x[k + 1].text : "";
           size_t after = x.size() - (hasSuffix ? k + 2 : k + 1); // parts after S in x
-          if (y.size() < ys + after + 1)
-            continue;
-          size_t ye = y.size() - after - 1;
-          bool fits = true;
+          bool fits = ys < y.size();
           for (size_t j = 0; j < ys && fits; ++j)
             fits = y[j].group == x[j].group;
-          for (size_t j = 0; j < after && fits; ++j)
-            fits = y[ye + 1 + j].group == x[x.size() - after + j].group;
-          if (!fits || (hasPrefix && (!y[ys].group.empty() || y[ys].text.compare(0, prefix.size(), prefix) != 0)) ||
+          if (!fits)
+            continue;
+          size_t ye = y.size() >= ys + after + 1 ? y.size() - after - 1 : ys;
+          bool fromEnd = y.size() >= ys + after + 1;
+          for (size_t j = 0; j < after && fromEnd; ++j)
+            fromEnd = y[ye + 1 + j].group == x[x.size() - after + j].group;
+          // (the parts after it counted from the end do not line up where x has widened a statement after
+          // it too, which y has as its parts: the misc table after the gui one in OpenTTD's settings.h,
+          // whose macOS entries differ from Linux's, against Windows' tables: the statement's end found
+          // from the front instead, before the group that follows S in x, which y has where the
+          // statement ends: group ids are unique in a file)
+          if (!fromEnd)
+          {
+            size_t m = y.size();
+            if (after > 0)
+              for (m = ys; m < y.size() && y[m].group != x[x.size() - after].group; ++m)
+                ;
+            if (m == ys || (after > 0 && m == y.size()))
+              continue;
+            ye = m - 1;
+          }
+          if ((hasPrefix && (!y[ys].group.empty() || y[ys].text.compare(0, prefix.size(), prefix) != 0)) ||
               (hasSuffix && (!y[ye].group.empty() || y[ye].text.size() < suffix.size() ||
                              y[ye].text.compare(y[ye].text.size() - suffix.size(), suffix.size(), suffix) != 0)) ||
               (ys == ye && y[ys].group.empty() && y[ys].text.size() < prefix.size() + suffix.size()))
@@ -1619,6 +1836,29 @@ namespace
         {
           merged += dt;
           ++report.byAsserts;
+          continue;
+        }
+        // (comments alone, no code in either text: a comment of one side alone, the converter's `// macro written out
+        // at its uses: X` where one configuration defines X (OpenTTD's WITHOUT_COCOA on Linux and not on macOS), or
+        // the same comment in both, white space aside: the comment, once, which needs no condition, where `if
+        // constexpr` blocks held it alone; comments that differ keep their conditions, which say whose each is)
+        auto spaced = [](const std::string& text)
+        {
+          std::string words;
+          for (char c : text)
+            if (!isspace((unsigned char)c))
+              words += c;
+            else if (!words.empty() && words.back() != ' ')
+              words += ' ';
+          if (!words.empty() && words.back() == ' ')
+            words.pop_back();
+          return words;
+        };
+        if (blankText(withoutComments(on)) && blankText(withoutComments(off)) &&
+            (blankText(on) || blankText(off) || spaced(on) == spaced(off)))
+        {
+          std::string kept = blankText(on) ? off : on;
+          merged += keepMarks ? markedLike(d, kept) : kept;
           continue;
         }
         // Links of an if-else chain that one configuration alone has: each link's condition joined
