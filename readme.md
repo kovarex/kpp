@@ -76,23 +76,23 @@ build full debug information. What makes kpp's builds fast: [docs/compile-speed.
 
 OpenTTD on Linux (a cloud machine of 4 cores and 15 GB; clang 19 and lld on both sides):
 
-| | C++ (clang, CMake, Ninja) | kpp | kpp faster by |
+| | C++ (clang, CMake, Ninja) | kpp 0.2.2222 | kpp faster by |
 |---|---:|---:|---:|
-| Edit of one function | 4.9 to 5.6 s | 1.0 to 1.4 s | 4.6x |
-| Edit of a template that 424 of the C++ files compile (`Clamp`) | 201.3 to 207.3 s | 3.0 to 3.1 s | 67x |
-| Clean build of the game | 210.5 to 212.4 s | 53.1 to 53.9 s | 3.9x |
-| Clean release build (C++ `-O2`; kpp `-O2` with ThinLTO) | 261.7 to 267.2 s | 122.1 to 128.1 s | 2.1x |
-| Clean release build, C++ with ThinLTO too | 282.4 to 302.1 s | 122.1 to 128.1 s | 2.3x |
+| Edit of one function | 6.4 to 6.9 s | 1.6 to 1.9 s | 3.8x |
+| Edit of a template that 424 of the C++ files compile (`Clamp`) | 281.7 to 286.1 s | 3.2 to 3.4 s | 86x |
+| A data member added to a class that 98 of the C++ files compile (`Vehicle`) | 86.5 to 87.9 s | 11.6 to 14.5 s | 6.7x |
+| Clean build of the game | 310.2 to 330.4 s | 55.8 to 60.1 s | 5.5x |
+| Clean release build (C++ `-O2`; kpp `-O2` with ThinLTO) | 366.5 to 396.7 s | 149.2 s | 2.6x |
+| Clean release build, C++ with ThinLTO too | 428.8 to 430.1 s | 149.2 s | 2.9x |
 
 The C++ column is OpenTTD 5bf68af440 as its CMake builds it (`ninja openttd`: 508 compiles and the link; CMake and
-the code generators before it not counted), the kpp column the fork's tree at c9f2860 built by `kpp openttd debug`
-and `kpp openttd release` through the compile server, kpp 0.2.2199 for the clean builds and 0.2.2200 for the edits,
-on 2026-12-06: one build at a time, the clean builds' rounds interleaved, kpp faster by the ratio of the averages.
-Every round, and the script that ran them, are in the fork's
-[build times](https://github.com/kovarex/OpenTTD/blob/kpp/kpp/README.md#build-times). Since then kpp 0.2.2205 builds
-the game clean in about 40 s ([#212](https://github.com/kovarex/kpp/pull/212)). A member added to a class is no
-incremental build yet: kpp builds the program again (52 s; C++ 58 s, 98 files). To measure kpp's debug rows on your
-own machine, run `kpp measure` in a checkout of the fork
+the code generators before it not counted), the kpp column the fork's tree at dad9f52 built by kpp 0.2.2222's Linux
+release (`kpp openttd debug`, `kpp openttd release`) through the compile server, on 2026-12-07: one build at a time,
+the clean builds' rounds interleaved, kpp faster by the ratio of the averages. kpp's edit times are each edit's first
+build. Undoing an edit, or making it again, takes kpp 0.7 to 4.2 s, because it keeps the objects of earlier builds;
+C++ compiles the same files again. Every round, and how each was run, are in the fork's
+[build times](https://github.com/kovarex/OpenTTD/blob/kpp/kpp/README.md#build-times). To measure kpp's side of the
+first two rows and of the clean build on your own machine, run `kpp measure` in a checkout of the fork
 ([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
 
 ### Run speed

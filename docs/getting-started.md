@@ -86,14 +86,14 @@ of it, with the kpp you installed:
 kpp measure
 ```
 
-It times, in 3 rounds, kpp's side of the table's debug rows: an edit of one function and an edit of the template `Clamp` (each
-made, built through the compile server, put back and built again), the clean build of the game, and the whole builds
-of the game and of its unit tests. It prints kpp's version, the machine and how busy it was before each round, each
-build's time, and ends with the table, ready to paste: each row the average of its rounds. The files it edits are put
-back after every build, also on Ctrl+C, and it starts only when they have no changes of their own. `--rounds N` sets
-the rounds. kpp measure gives its builds no `--set`, so on Linux the game needs SDL3 as a system package. What it
-edits is in the project's build.kpp ([build.md](build.md), "kpp measure"), so any project can be measured the same
-way.
+It times, in 3 rounds, kpp's side of three of the table's rows: an edit of one function and an edit of the template
+`Clamp` (each made, built through the compile server, put back and built again) and the clean build of the game; then
+the whole builds of the game and of its unit tests. It prints kpp's version, the machine and how busy it was before
+each round, each build's time, and ends with the table, ready to paste: each row the average of its rounds. The files
+it edits are put back after every build, also on Ctrl+C, and it starts only when they have no changes of their own.
+`--rounds N` sets the rounds. kpp measure gives its builds no `--set`, so on Linux the game needs SDL3 as a system
+package. What it edits is in the project's build.kpp ([build.md](build.md), "kpp measure"), so any project can be
+measured the same way.
 
 The C++ column, with kpp's beside it and the two builds' rounds interleaved, is what the fork's `kpp/build-bench.sh`
 measures on Linux (its usage is in its first lines).
