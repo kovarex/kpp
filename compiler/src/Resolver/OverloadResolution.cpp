@@ -3202,6 +3202,7 @@ auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& dedu
   DeclContext dc;
   declContextFor(f, dc);
   TypeContext ctx{dc.scope, &dc.params, &deduced, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  ctx.function = f; // (`char (&)[sizeof(t) / sizeof(t[0]) + 1]`: its parameters, sizeofOperandDecl)
   for (Expr* size : bounds)
     if (std::optional<int64_t> n = constEval(size, ctx); n && *n <= 0)
       return n;
