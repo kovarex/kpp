@@ -4151,19 +4151,21 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
 
 ### GCC's builtins and asm statements
 
-- **GCC's builtins:** clang declares them itself, so no header does, and C code calls them. The import declares the
-  ones C code calls: `__builtin_clz`, `__builtin_ctz` and `__builtin_popcount` with their `l` (the target's C long)
-  and `ll` forms, `__builtin_bswap16`, `32` and `64`, `__builtin_expect`, `__builtin_prefetch`, `__builtin_alloca`,
-  clang's rotations `__builtin_rotateleft8` to `64` and `__builtin_rotateright8` to `64`, and `__builtin_memcpy`,
-  `__builtin_memmove` and `__builtin_memset` (the C library's functions: llvm.memcpy, llvm.memmove, llvm.memset); the
-  code generator emits each as clang does, beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
-  `__get_cpuid` and `__get_cpuid_count` are its cpuid instruction, as MSVC's `__cpuid` is, and so are its macros
-  `__cpuid(leaf, a, b, c, d)` and `__cpuid_count(leaf, subleaf, a, b, c, d)`, which store eax, ebx, ecx and edx into
-  the four variables (the import brings no function-like macro: they are names the walker leaves undeclared, as GCC's
-  atomic builtins below). `__builtin_constant_p(x)`
-  is 1 where x is a constant expression kpp folds, an integer's or a floating value's, and 0 for any other value, x
-  not evaluated, as clang decides it without optimizing (an optimizer may make clang's 1 where inlining gave x a
-  constant value: code that asks chooses between two ways to one value).
+- **GCC's builtins:** clang declares them itself, so no header does, and C code calls them. The import declares the ones
+  C code calls: `__builtin_clz`, `__builtin_ctz`, `__builtin_popcount` and `__builtin_ffs` with their `l` (the target's
+  C long) and `ll` forms, `__builtin_bswap16`, `32` and `64`, `__builtin_expect`, `__builtin_prefetch`,
+  `__builtin_alloca`, clang's rotations `__builtin_rotateleft8` to `64` and `__builtin_rotateright8` to `64`,
+  `__builtin_memcpy`, `__builtin_memmove` and `__builtin_memset` (the C library's functions: llvm.memcpy, llvm.memmove,
+  llvm.memset), `__builtin_return_address` and `__builtin_frame_address` of a constant level, `__builtin_trap` (which
+  does not return, as abort) and clang's `__builtin_readcyclecounter`; the code generator emits each as clang does,
+  beside MSVC's intrinsics (gccBuiltin), and the bit counts and byte swaps of a constant are constants (the interpreter
+  evaluates them). cpuid.h's `__get_cpuid_max`, `__get_cpuid` and `__get_cpuid_count` are its cpuid instruction, as
+  MSVC's `__cpuid` is, and so are its macros `__cpuid(leaf, a, b, c, d)` and `__cpuid_count(leaf, subleaf, a, b, c, d)`,
+  which store eax, ebx, ecx and edx into the four variables (the import brings no function-like macro: they are names
+  the walker leaves undeclared, as GCC's atomic builtins below). `__builtin_constant_p(x)` is 1 where x is a constant
+  expression kpp folds, an integer's or a floating value's, and 0 for any other value, x not evaluated, as clang decides
+  it without optimizing (an optimizer may make clang's 1 where inlining gave x a constant value: code that asks chooses
+  between two ways to one value).
 - **GCC's atomic builtins** (`__sync_bool_compare_and_swap`, `__atomic_load_n`, ...), generic over the integer or
   pointer their first argument points to, as no C declaration could be, are names the walker leaves undeclared
   without an error, as the SSE macros, and types a call to by what it gives (gcc_atomics.hpp: the type the first

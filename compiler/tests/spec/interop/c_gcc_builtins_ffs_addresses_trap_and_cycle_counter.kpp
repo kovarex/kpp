@@ -1,0 +1,37 @@
+// spec: GCC's __builtin_ffs (an int, the l form the target's C long, the ll form 64 bits: one more than the lowest set bit's index, 0 for 0), __builtin_return_address and __builtin_frame_address (of a constant level, 0 the calling function's own), __builtin_trap (an abnormal end, which ends a path as a [[noreturn]] call does) and __builtin_readcyclecounter (the processor's counter, 64 bits) are the code generator's own wherever C headers are imported, and GCC's bit builtins are constant expressions as clang has them, a zero's clz its width (`4 1 0 33 7 32`, `true true 5`, `3 31 32 4 8`)
+// found converting Unreal's Core for Linux (2026-12-07): its Unix code's PLATFORM_RETURN_ADDRESS, stack walk, bit scans, debug break and cycle counter under clang were "'__builtin_return_address' is not declared" and the like, and its allocators' `constexpr uint32 MaxBitsForPoolIndex = 64 - __builtin_clzll(...)` "a call to __builtin_clzll, a C function, which has no body to run at compile time"
+extern "C" import "stdint.h";
+
+[[noinline]] const void* calledFrom() { return __builtin_return_address(0); }
+[[noinline]] const void* ownFrame() { return __builtin_frame_address(0); }
+
+i32 positive(i32 x)
+{
+  if (x > 0)
+    return x;
+  __builtin_trap();
+}
+
+constexpr i32 lowest = __builtin_ctz(8u);
+constexpr i32 leading = __builtin_clz(1u);
+constexpr i32 zeroWidth = __builtin_clzll(0ull) / 2;
+constexpr i32 found = __builtin_ffs(8);
+constexpr i32 ones = __builtin_popcountll(0xFFull);
+static_assert(__builtin_bswap32(0x01020304u) == 0x04030201u);
+static_assert(__builtin_ffs(0) == 0 && __builtin_ffsll(i64(1) << 40) == 41);
+
+i32 main()
+{
+  i32 zero = 0;
+  i64 big = i64(1) << 32;
+  std::println(__builtin_ffs(8), " ", __builtin_ffs(1), " ", __builtin_ffs(zero), " ", __builtin_ffsll(big), " ", __builtin_ffsl(long(0x40)), " ",
+               __builtin_ffs(-2147483647 - 1));
+  u64 counted = 0;
+  if constexpr (config::arch == Arch::X86_64)
+    counted = __builtin_readcyclecounter();
+  else
+    counted = 1;
+  std::println(calledFrom() != nullptr, " ", ownFrame() != nullptr && counted != 0, " ", positive(5));
+  std::println(lowest, " ", leading, " ", zeroWidth, " ", found, " ", ones);
+  return 0;
+}

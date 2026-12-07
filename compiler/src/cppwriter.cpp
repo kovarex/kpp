@@ -1279,6 +1279,7 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
       case Intrinsic::vacopy: text = "__builtin_va_copy(*(__builtin_va_list*)" + argument(0) + ", *(__builtin_va_list*)" + argument(1) + ");"; return true;
       case Intrinsic::trap: text = "__builtin_trap();"; return true;
       case Intrinsic::debugtrap: text = "__builtin_debugtrap();"; return true;
+      case Intrinsic::readcyclecounter: text = result + "(u64)__builtin_readcyclecounter();"; return true;
       case Intrinsic::ctpop:
         text = result + (bits == 64 ? "(u64)__builtin_popcountll(" + argument(0) + ");" : "(" + ty(type) + ")__builtin_popcount((u32)" + argument(0) + ");");
         return bits <= 64;
