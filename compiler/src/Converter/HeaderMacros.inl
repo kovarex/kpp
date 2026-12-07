@@ -261,11 +261,20 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if ((at == 0 || !(isalnum((unsigned char)body[at - 1]) || body[at - 1] == '_')) &&
             (at + 4 >= body.size() || !(isalnum((unsigned char)body[at + 4]) || body[at + 4] == '_')))
           body.replace(at, 4, "nullptr");
-      if (!body.empty())
-        macros[line.substr(p, nameEnd - p)] = {params, body};
+      // (one that is nothing too, whose uses go as the preprocessor's do: Blender's PRF_scope(category) built without Tracy,
+      // in each of its includers; until 2026-12-07 a header's was left out, and its uses stayed calls of nothing declared)
+      macros[line.substr(p, nameEnd - p)] = {params, body};
     }
   }
   return macros;
+}
+
+// The function-like macros of readHeaderMacros that are something: the converter expands only these of a C header (C's
+// uses of one that is nothing go by the C configuration's macros, cMacros) and of the headers it expands in every file
+// (expand-macros.txt).
+void eraseMacrosOfNothing(std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros)
+{
+  std::erase_if(macros, [](const auto& macro) { return macro.second.second.empty(); });
 }
 
 SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,

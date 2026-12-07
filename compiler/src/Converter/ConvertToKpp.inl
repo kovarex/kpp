@@ -262,6 +262,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           headers.push_back(entry);
       }
       headerMacros = readHeaderMacros(headers, nullptr, &headerAliases, &headerObjects);
+      eraseMacrosOfNothing(headerMacros);
     }
   }
   // The tests the conversion leaves out (overrides/left-out-tests.txt: `Suite/Test: why` per line,
@@ -816,6 +817,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const auto& [directory, paths] : includedHeaders)
   {
     includedHeaderMacros[directory] = readHeaderMacros(paths, nullptr, nullptr);
+    eraseMacrosOfNothing(includedHeaderMacros[directory]);
     for (const auto& path : paths)
       includedHeaderDirectory[path.filename().string()] = directory;
   }
@@ -1946,10 +1948,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     auto it = ownMacros.find(k);
     if (it == ownMacros.end())
+    {
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
                                                  &varyingNames, &macroDirectives[k]))
              .first;
+      if (inputs[k].c)
+        eraseMacrosOfNothing(it->second);
+    }
     return it->second;
   };
   // A C header that its includers give another header's macros first (includer-headers.txt: HEADER PROVIDER):
