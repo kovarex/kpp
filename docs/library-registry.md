@@ -384,8 +384,9 @@ stores its files; kpp reads deflated ones).
   index, as Go's checksum database, or signed index files, so a compromised mirror cannot serve other bytes.
 - **Publishing:** each release signed with a maintainer's SSH key in OpenSSH's signature format, which kpp.net checks
   against the library's maintainers and keeps beside the release. A hardware key (ed25519-sk) is the second factor
-  where a maintainer wants one, and CI gets a key of its own, a maintainer of that one library. Not built yet:
-  kpp.net's check; short-lived keys per CI job, as crates.io's trusted publishing; a list of security advisories and
+  where a maintainer wants one, and CI gets a key of its own, a maintainer of that one library. Built: `registry.cgi`'s
+  check of a signature by an Ed25519 key (kpp-net's registry/README.md). Not built yet: hardware keys' signatures
+  there; short-lived keys per CI job, as crates.io's trusted publishing; a list of security advisories and
   `kpp audit`. Open: how a maintainer first registers and replaces a lost key (proposed: the first signed publication
   of a new name registers its maintainer, a new key is signed with one of the maintainer's keys, and an owner or the
   admin adds back one who lost them all).
