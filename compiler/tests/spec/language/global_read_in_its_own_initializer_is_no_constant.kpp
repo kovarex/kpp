@@ -1,0 +1,16 @@
+// spec: a global whose initializer reads the global itself, as a cast's operand (`(Wrap)w`) or through a pointer to it (`*p`, p being &x), is no constant expression ([expr.const] 5.8: its lifetime began within no evaluation of it): it is initialized as the program starts, from the zero it holds until then, as C++'s dynamic initialization (`0 1`)
+// found by the Blender thread (2026-12-07): kpp's constant evaluation read such a global again and again until the stack ran out
+struct Wrap
+{
+  i32 v = 0;
+};
+
+const Wrap w = (Wrap)w;
+const i32* const p = &x;
+const i32 x = *p + 1;
+
+i32 main()
+{
+  std::println(w.v, " ", x);
+  return 0;
+}
