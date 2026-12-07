@@ -6924,9 +6924,12 @@ auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::
   }
   else
   {
+    // (one level deeper than the read, so that a variable whose initializer reads it, through a place or a pointer, ends at
+    // maxNestedLevels as no constant: `const Wrap w = (Wrap)w;`, Blender's converted `const auto BM_FACE =
+    // ((eBMOpSlotSubType_Elem)BM_FACE);`, until 2026-12-07 read from level 1 again and again, until the stack ran out)
     Subst s = t.owner ? substFor(t.owner) : Subst{};
     TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
-    v = constValueOfDecl(t.decl, none, 1, s.empty() ? nullptr : &s);
+    v = constValueOfDecl(t.decl, none, depth + 1, s.empty() ? nullptr : &s);
   }
   if (!v)
     return std::nullopt;
