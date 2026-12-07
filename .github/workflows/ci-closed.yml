@@ -1,0 +1,26 @@
+# A pull request that is merged or closed needs no more of its ci run (docs/build.md, "Continuous integration"):
+# master's push run tests the commits it lands, and a closed one lands nothing. This workflow's run, made when a
+# pull request closes, joins that pull request's concurrency group in ci.yml (ci-pull_request-<number>), and
+# cancel-in-progress there cancels the ci run still queued or running. Its one job never runs (if: false), so it
+# takes no runner: the account's GitHub-hosted jobs share 20 slots at a time, which one ci run (over 40 jobs)
+# fills alone, and on 2026-12-07 the runs of 12 pull requests went on after their merge for 2,373 of the day's
+# 18,993 job-minutes while every other run's jobs waited for a slot.
+name: ci closed
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+# ci.yml's group for this pull request's runs, with cancel-in-progress.
+concurrency:
+  group: ci-pull_request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 0

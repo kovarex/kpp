@@ -1787,10 +1787,13 @@ More about the runs:
     dpkg, no Ubuntu mirror. Files that no longer install go to the mirror, and that run saves its own under a new key
     (the run's id; linux_build alone saves x86-64's, linux_arm64 arm64's, under a key of their own), the newest being
     restored.
-- **Concurrency:** one run at a time per trigger and branch. A push run on master that has started finishes, so a
-  green one publishes; of the pushes meanwhile, only the newest waits (GitHub cancels an older waiting run), so at
-  most one run waits. A pull request's newer push cancels its older run. The nightly and hand-started runs have
-  groups of their own, so a push does not cancel them.
+- **Concurrency:** one run at a time per trigger and branch (a pull request's: per pull request). A push run on
+  master that has started finishes, so a green one publishes; of the pushes meanwhile, only the newest waits (GitHub
+  cancels an older waiting run), so at most one run waits. A pull request's newer push cancels its older run, and so
+  does its merge or closing: `.github/workflows/ci-closed.yml`'s run, whose one job never runs, joins the pull
+  request's group then, and master's push run tests the commits it lands. The nightly and hand-started runs have
+  groups of their own, so a push does not cancel them. GitHub runs a limited number of the account's jobs at a time
+  (20 on its Free plan, 40 on Pro, 5 macOS on either), and one run has more than 40: the rest wait in GitHub's queue.
 
 ### GitHub Actions and Forgejo Actions
 
@@ -1816,7 +1819,8 @@ What a Forgejo runner needs, and what is not checked there:
   written in place of the expression.
 - **The runner itself:** Forgejo hosts no runners. A Windows machine with Visual Studio 2022 and its Clang
   component, Node.js and Python runs `forgejo-runner` in host mode.
-- **`concurrency`:** GitHub's is one run at a time, with one waiting (and a pull request's older run cancelled).
+- **`concurrency`:** GitHub's is one run at a time, with one waiting (and a pull request's older run cancelled, as is
+  its run when it closes).
   Forgejo Actions may not honour it; there, every push runs, side by side.
 - **The SDL3 headers** come from libsdl-org's release on github.com (`SDL_URL`), kept by the cache
   (pinned-download); whether Forgejo's actions/cache keeps them is not checked.

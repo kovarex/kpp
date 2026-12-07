@@ -22,14 +22,15 @@ on:
 permissions:
   contents: write
 
-# One run at a time per trigger and branch. A push run that has started finishes, so a green one
-# publishes; only one more waits, the newest push's (GitHub cancels an older waiting run).
-# On 2026-11-01 almost every push run was cancelled by the next push before it could publish
-# (kovarex had chosen cancelling on 2026-10-31; the coordinator changed it on 2026-11-02). A pull
-# request's newer push still cancels its older run. The nightly and hand-started runs have groups of
-# their own, so a push does not cancel them.
+# One run at a time per trigger and branch (a pull request's runs: per pull request, by its number). A push
+# run that has started finishes, so a green one publishes; only one more waits, the newest push's (GitHub
+# cancels an older waiting run). On 2026-11-01 almost every push run was cancelled by the next push before
+# it could publish (kovarex had chosen cancelling on 2026-10-31; the coordinator changed it on 2026-11-02).
+# A pull request's newer push still cancels its older run, and so does its merge or closing: ci-closed.yml's
+# run joins the pull request's group then, and master's push run tests the commits it lands. The nightly and
+# hand-started runs have groups of their own, so a push does not cancel them.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
