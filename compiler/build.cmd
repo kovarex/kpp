@@ -22,6 +22,6 @@ if defined KPP_LLVM_DIR (
   if /i "%KPP_LLVM_DIR%"=="none" (cmake build -DKPP_LLVM_DIR= >nul || exit /b 1) else (cmake build "-DKPP_LLVM_DIR=%KPP_LLVM_DIR%" >nul || exit /b 1)
 )
 cmake --build build %* || exit /b 1
-rem The compiler was kppc.exe until 2026-11-07 (docs/build.md, question 2: "kpp everywhere"): a
+rem The compiler was kppc.exe until 2026-11-07, when it became kpp everywhere: a
 rem worktree's old one goes, so that a script still naming it fails instead of running a stale compiler.
 for %%f in (build\kppc.exe build\kppc.pdb build\kppc.ilk) do if exist %%f del /q %%f

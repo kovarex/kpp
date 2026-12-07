@@ -866,7 +866,7 @@ void kppResolve(const Project& project, const Configuration& configuration, Conf
   else if (root == "release")
   {
     // (debug information in a file of its own beside the executable, its code unchanged, for crash
-    // reports as Factorio's release builds have it: kovarex 2026-11-07, docs/build.md question 1)
+    // reports as Factorio's release builds have it: docs/build.md, "Named configurations")
     resolved.optimize = true;
     resolved.debugInfo = true;
     resolved.config("debug", false);

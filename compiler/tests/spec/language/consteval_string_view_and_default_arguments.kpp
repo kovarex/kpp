@@ -1,5 +1,5 @@
 // spec: at compile time a StringView compares with a literal and with another StringView through its operators (memcmp over chars), an object compared with a pointer or an array uses the object's operator, and a call, a member function's too, leaves trailing parameters to their default arguments; each constant equals what the program computes (`true false 1 3 3`)
-// factorio: build.kpp (docs/build.md, version 0): `configuration == "release"`, project.setting(name, otherwise) with defaults, which E worked around with "cannot evaluate yet"
+// factorio: build.kpp (docs/build.md, "build.kpp"): `configuration == "release"`, project.setting(name, otherwise) with defaults, which E worked around with "cannot evaluate yet"
 constexpr std::StringView mode = "release";
 constexpr const char* other = "debug";
 constexpr int pick(std::StringView name, int fallback = 3) { return name == "debug" ? 1 : fallback; }

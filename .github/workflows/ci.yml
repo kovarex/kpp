@@ -988,9 +988,9 @@ jobs:
           echo "built again after the cut build: $(./app)"
           [ "$(./app)" = "one" ]
 
-      # A build's earlier objects on Linux (docs/build.md, "Today"): an edit taken back takes the changed module's object
-      # from those the edit replaced (EXE.versions), and so does the edit made again, each program printing what its source
-      # says; a project's --clean takes them away. Until 2026-12-07 each was compiled again.
+      # A build's earlier objects on Linux (docs/build.md, "The command"): an edit taken back takes the changed module's
+      # object from those the edit replaced (EXE.versions), and so does the edit made again, each program printing what
+      # its source says; a project's --clean takes them away. Until 2026-12-07 each was compiled again.
       - name: an edit taken back takes its earlier objects
         run: |
           mkdir -p /tmp/versions && cd /tmp/versions
