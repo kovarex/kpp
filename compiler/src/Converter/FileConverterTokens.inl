@@ -821,7 +821,8 @@
       // release_assert-like macro).
       std::string rescanned = untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset, m.name), true);
       std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset));
-      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(std::move(text)));
+      // (without its pragma operators of diagnostics, as a `#pragma` line goes: diagnosticPragmaEnd)
+      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(withoutDiagnosticPragmas(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
@@ -1489,7 +1490,8 @@
       // rewrites, between \x04 and \x05, renamed in their context already, as expandMacro writes them: until 2026-12-07
       // the marks were written out, Blender's ASSERT_SOFT_HARD_LIMITS, which calls CLOG_ERROR with CONTAINER_RNA_ID(cont))
       std::string rescanned = rescanMacros(out, offset);
-      return renameOutsideArguments(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
+      return withoutDiagnosticPragmas(
+        renameOutsideArguments(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1)));
     }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names

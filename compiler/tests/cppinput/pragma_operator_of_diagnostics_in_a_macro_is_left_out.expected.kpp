@@ -1,0 +1,21 @@
+// cppinput: a macro's pragma operators of diagnostics (`_Pragma("GCC diagnostic push")`, `_Pragma("clang diagnostic
+// ignored ...")`) are left out where it is written out, as a `#pragma` line of them goes: kpp has no warnings to
+// silence. Blender's DNA_DEFINE_CXX_METHODS writes `DNA_DEPRECATED_IGNORE(StructName() = default;)` in every DNA
+// struct, fast_float its FASTFLOAT_SIMD_DISABLE_WARNINGS around functions (until 2026-12-07 they were written out,
+// 1,100 parse errors).
+// macro written out at its uses: DISABLE_WARNINGS
+// macro written out at its uses: ENABLE_WARNINGS
+
+struct Preview
+{
+  Preview() = default;
+  i32 size = 3;
+};
+
+i32 twice(i32 x) { return 2 * x; }
+
+i32 main()
+{
+  Preview p;
+  return twice(p.size) == 6 ? 0 : 1;
+}
