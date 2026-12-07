@@ -2334,6 +2334,17 @@
           i = runEnd;
           continue;
         }
+        // The alignment C++'s operator new(size_t) gives ([cpp.predefined] 1), a name of the C++ compiler's that the
+        // standard defines: kpp's, what its new-expression's block is aligned to on every target (stdlib/core/Sizes.kpp),
+        // here so that a macro's expansion has it too. Blender's MEM_CXX_CLASS_ALLOC_FUNCS gives it to its allocator in each
+        // class's operator new: until 2026-12-07 it stayed, "not declared" (401 errors of kpp's check of Blender's conversion).
+        if (word == "__STDCPP_DEFAULT_NEW_ALIGNMENT__" && last != '.' && !(last == '>' && beforeLast == '-') && !(last == ':' && beforeLast == ':'))
+        {
+          counts.add("__STDCPP_DEFAULT_NEW_ALIGNMENT__ written as kpp's malloc alignment");
+          code("std::mallocAlignment");
+          i = e;
+          continue;
+        }
         auto name = names.find(word);
         char before = last;
         // (`) -> T`, a trailing return type, is no member)

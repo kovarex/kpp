@@ -1,0 +1,26 @@
+// cppinput: __STDCPP_DEFAULT_NEW_ALIGNMENT__, the alignment C++'s operator new(size_t) gives ([cpp.predefined] 1), is
+// kpp's: std::mallocAlignment, what a new-expression's block is aligned to on every target, also in a macro's expansion.
+// Blender's MEM_CXX_CLASS_ALLOC_FUNCS gives it to its allocator in each class's operator new; until 2026-12-07 it stayed
+// the C++ compiler's name, "not declared" (401 errors of kpp's check of Blender's conversion).
+
+private usize requested = 0;
+
+class Node
+{
+ public:
+  i32 value = 0;
+
+  public: void *operator new(usize bytes) { requested = std::mallocAlignment; return malloc(bytes); }
+  void operator delete(void *block) { free(block); }
+};
+
+i32 main()
+{
+  static_assert(std::mallocAlignment >= alignof(void *), "a pointer fits");
+  Node *node = new Node;
+  node->value = 5;
+  bool aligned = reinterpret_cast<usize>(node) % std::mallocAlignment == 0;
+  i32 value = node->value;
+  delete node;
+  return aligned && requested == 16 && value == 5 ? 0 : 1;
+}
