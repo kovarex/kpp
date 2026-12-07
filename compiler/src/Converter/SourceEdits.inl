@@ -1937,3 +1937,100 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
   }
   return written;
 }
+
+// C++: the object-like macros whose every definition in the texts is specifier words, those of storage, linkage or
+// inlining and attributes (Cycles' `#define ccl_device static inline`, `#define ccl_device_inline static inline
+// __attribute__((always_inline))` and `static __forceinline`, ufbx's ufbx_inline), nothing (`#define ccl_private`) or
+// such macros (`#define ccl_ray_data ccl_private`); not one a text defines function-like too, nor C++'s keywords and
+// contextual ones. The parse of the C++ the converter reads takes a name in capitals for a macro (`STBTT_DEF int f()`);
+// these are macros whatever their case (until 2026-12-07 `ccl_device int f()` was "a declaration that declares
+// nothing", 1,259 of the parse errors of Blender's conversion).
+std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts)
+{
+  std::map<std::string, std::set<std::string>> bodies;
+  std::set<std::string> functionLike;
+  for (const std::string* text : texts)
+  {
+    if (text->find("define") == std::string::npos)
+      continue;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*text, token.begin, end);
+      if (cDirectiveWord(line, after) != "define")
+        continue;
+      size_t k = line.find_first_not_of(' ', after);
+      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+      if (name.empty())
+        continue;
+      if (k + name.size() < line.size() && line[k + name.size()] == '(')
+        functionLike.insert(name);
+      else
+        bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
+    }
+  }
+  static const std::set<std::string> words = {"static", "inline", "extern", "constexpr", "consteval", "constinit", "thread_local",
+                                              "const", "volatile", "register", "__forceinline", "__inline", "__inline__",
+                                              "__restrict", "__restrict__", "__vectorcall", "__cdecl", "__stdcall", "__fastcall",
+                                              "__thiscall"};
+  static const std::set<std::string> keywords = {"final", "override", "import", "module", "true", "false", "nullptr", "this",
+                                                 "static", "inline", "extern", "const", "volatile", "constexpr", "auto"};
+  std::set<std::string, std::less<>> out;
+  // (a body of specifier words, attributes and the names of macros already taken: rounds until none is added)
+  auto specifierBody = [&](const std::string& body)
+  {
+    for (size_t i = 0; i < body.size();)
+    {
+      if (body[i] == ' ')
+        ++i;
+      else if (body.compare(i, 3, "\"C\"") == 0)
+        i += 3; // (extern "C")
+      else if (body.compare(i, 2, "[[") == 0)
+      {
+        size_t close = body.find("]]", i + 2);
+        if (close == std::string::npos)
+          return false;
+        i = close + 2;
+      }
+      else if (std::string word = cMacroIdentifierAt(body, i); !word.empty())
+      {
+        i += word.size();
+        if (word == "__attribute__" || word == "__declspec" || word == "alignas")
+        {
+          size_t open = body.find_first_not_of(' ', i);
+          if (open == std::string::npos || body[open] != '(')
+            return false;
+          int depth = 0;
+          for (i = open; i < body.size(); ++i)
+            if (body[i] == '(')
+              ++depth;
+            else if (body[i] == ')' && --depth == 0)
+              break;
+          if (i++ >= body.size())
+            return false;
+        }
+        else if (!words.count(word) && !out.count(word))
+          return false;
+      }
+      else
+        return false;
+    }
+    return true;
+  };
+  for (bool added = true; added;)
+  {
+    added = false;
+    for (const auto& [name, of] : bodies)
+      if (!out.count(name) && !functionLike.count(name) && !keywords.count(name) &&
+          std::all_of(of.begin(), of.end(), specifierBody))
+      {
+        out.insert(name);
+        added = true;
+      }
+  }
+  return out;
+}

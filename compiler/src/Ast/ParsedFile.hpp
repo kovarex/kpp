@@ -18,6 +18,9 @@ struct ParsedFile
   // C the converter reads (--c-sources): parsed as C++ is, its macros as written, with C's rules where C++'s would read
   // the same tokens otherwise (`T (name)(...)` declares a function, parseDeclaratorParts).
   bool cSource = false;
+  // C++ the converter reads: its macros of specifier words, which the parse takes as macros whatever their case (Cycles'
+  // `#define ccl_device static inline`; a name in capitals is taken for one anyway), or null.
+  const std::set<std::string, std::less<>>* specifierMacros = nullptr;
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;

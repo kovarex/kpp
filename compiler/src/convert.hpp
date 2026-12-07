@@ -120,6 +120,9 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts);
 // namespace aud {`, Cycles' -D flag CCL_NAMESPACE_BEGIN) written out in the texts before anything reads them, so that the
 // conversion's parse reads the namespace (Converter/SourceEdits.inl). Returns how many uses it wrote out.
 int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
+// C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
+// inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl).
+std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for

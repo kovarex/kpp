@@ -346,7 +346,13 @@ namespace
       }
       return letter;
     }
-    bool atMacroName(int ahead = 0) const { return atIdent(ahead) && isAllCaps(spelling(ahead)); }
+    // (a name in capitals, or a macro of specifier words of the C++ the converter reads: Cycles' ccl_device,
+    // ParsedFile::specifierMacros)
+    bool atMacroName(int ahead = 0) const
+    {
+      return atIdent(ahead) &&
+             (isAllCaps(spelling(ahead)) || (out.specifierMacros && out.specifierMacros->count(spelling(ahead))));
+    }
     // A name beside a string literal in the C or C++ the converter reads is a macro whatever its case: nothing else
     // stands there (`"read %" SDL_PRIu32 " bytes"`, SDL_stdinc.h's format of a Uint32), and its text is the
     // converter's to write (a string macro's literals).
@@ -1436,6 +1442,11 @@ namespace
       uint32_t start = pos;
       bool isConst = false, isVolatile = false;
       skipAttributes();
+      // (a macro before a qualifier and the type it qualifies, Cycles' `ccl_private const Ray *ray`, `MACRO const Foo* x`:
+      // the macro goes first, as skipMacroSpecifier reads it, which leaves `U32 const x` a type's east const; until
+      // 2026-12-07 a parameter's type ended at the macro, "expected ')' (at 'const')")
+      if (allowMacroSkip && (at(Kw::const_, 1) || at(Kw::volatile_, 1)))
+        skipMacroSpecifier();
       for (;;)
       {
         if (accept(Kw::const_))
