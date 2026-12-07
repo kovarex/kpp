@@ -405,17 +405,19 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   constant.
 - **MSVC's intrinsics that are instructions.** `_BitScanForward/Reverse(64)`, `__cpuid(ex)`, `_byteswap_*`, the
   rotations (`_rotl` ... `_rotr64`, `_rotl8/16`), `__popcnt(16/64)`, the 128-bit products (`_umul128`, `_mul128`,
-  `__umulh`, `__mulh`), x86's segment reads (`__readgsbyte` ... `__readgsqword`, `__readfs*`: winnt.h's NtCurrentTeb)
-  and the SSE operations are emitted as their instructions, never as CRT calls; clang's implicit ones (`__popcnt`,
-  `_rotl8`) are declared by the import of intrin.h. An operation whose instruction is in an extension beyond the
-  target's baseline (x86-64's SSE2): SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest
-  (`_mm_testz_si128` and the macros clang writes with them), AES-NI's, SHA's and WAITPKG's `_tpause`, compiles the
-  function that uses it for that extension (its definition's target features), as MSVC compiles an intrinsic in any
-  function and clang one under `__attribute__((target(...)))`; such a function is then not always inlined, since LLVM
-  would inline it into a caller compiled for the baseline. Calling it on a processor without the extension is the
-  program's to prevent, as in C++ (a cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane
-  moves, SSE4.1's widening, blends and inserts, SSSE3's abs) need none. The C++ back end writes the same features as a
-  `target` attribute.
+  `__umulh`, `__mulh`), x86's segment reads (`__readgsbyte` ... `__readgsqword`, `__readfs*`: winnt.h's NtCurrentTeb),
+  the interlocked operations with `_InterlockedCompareExchange128`, `__rdtsc`, `_xgetbv` and the SSE operations are
+  emitted as their instructions, never as CRT calls; clang's implicit ones (`__popcnt`, `_rotl8`, `__rdtsc`) are
+  declared by the import of intrin.h, and so are those MinGW-w64's headers lack or make macros
+  (`_InterlockedCompareExchange128`, `_xgetbv`). An operation whose instruction is in an extension beyond the target's
+  baseline (x86-64's SSE2): SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest
+  (`_mm_testz_si128` and the macros clang writes with them), AES-NI's, SHA's, WAITPKG's `_tpause`, CMPXCHG16B's
+  `_InterlockedCompareExchange128` and XSAVE's `_xgetbv`, compiles the function that uses it for that extension (its
+  definition's target features), as MSVC compiles an intrinsic in any function and clang one under
+  `__attribute__((target(...)))`; such a function is then not always inlined, since LLVM would inline it into a caller
+  compiled for the baseline. Calling it on a processor without the extension is the program's to prevent, as in C++ (a
+  cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane moves, SSE4.1's widening, blends
+  and inserts, SSSE3's abs) need none. The C++ back end writes the same features as a `target` attribute.
 
 ### 6. Language changes from the proposal
 

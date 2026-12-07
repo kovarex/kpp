@@ -2026,7 +2026,13 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     wrapper += "unsigned short __popcnt16(unsigned short);\nunsigned int __popcnt(unsigned int);\nunsigned __int64 __popcnt64(unsigned __int64);\n"
                "unsigned char _rotl8(unsigned char, unsigned char);\nunsigned char _rotr8(unsigned char, unsigned char);\n"
                "unsigned short _rotl16(unsigned short, unsigned char);\nunsigned short _rotr16(unsigned short, unsigned char);\n"
-               "void __debugbreak(void);\nvoid* _ReturnAddress(void);\n";
+               "void __debugbreak(void);\nvoid* _ReturnAddress(void);\nunsigned __int64 __rdtsc(void);\n"
+               // (clang's headers outside MSVC make _xgetbv a macro of their builtin, which the import does not carry)
+               "#ifdef _xgetbv\n#undef _xgetbv\nunsigned __int64 _xgetbv(unsigned int);\n#endif\n";
+  // MSVC's 128-bit compare-exchange: clang's intrin.h declares it, MinGW-w64's has none (Unreal's WindowsPlatformAtomics
+  // calls it).
+  if (options.target.windows() && std::find(headers.begin(), headers.end(), "intrin.h") != headers.end())
+    wrapper += "unsigned char _InterlockedCompareExchange128(__int64 volatile*, __int64, __int64, __int64*);\n";
   // MSVC's interlocked operations: clang's intrin.h declares some, leaving the others to its builtins (Unreal's
   // WindowsPlatformAtomics calls them all). MinGW-w64's intrin.h has them itself, some as macros.
   if (options.target.msvc() && std::find(headers.begin(), headers.end(), "intrin.h") != headers.end())
