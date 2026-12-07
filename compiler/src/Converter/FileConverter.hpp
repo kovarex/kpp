@@ -1309,13 +1309,15 @@
     // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
     // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
     void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
-    // An insertion before the ones made at offset so far, and like them dropped with a removal or replacement there:
-    // `implicit ` before the namespace that the token pass qualified a removed using-directive's name with
-    // (`implicit UE::Geometry::FMesh::FMesh(int Flags)`, not `UE::Geometry::implicit FMesh::FMesh`).
-    void insertFirst(uint32_t offset, const std::string& s)
+    // An insertion at a declaration's first token (of tokenLength), after the insertBefore's there (the mark of a
+    // definition that moves into its class, which it goes with) and before every other edit there: before the namespace
+    // that the token pass qualified a removed using-directive's name with (`implicit UE::Geometry::FMesh::FMesh(int
+    // Flags)`, not `UE::Geometry::implicit FMesh::FMesh`) and before a rewrite of that token alone (a macro written out:
+    // `implicit inline operator btScalar*()` of Bullet's `SIMD_FORCE_INLINE operator btScalar*()`); dropped with an edit
+    // there that rewrites more, a removal of the declaration (firstDropped).
+    void insertFirst(uint32_t offset, uint32_t tokenLength, const std::string& s)
     {
-      auto at = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == offset && e.length == 0 && !e.before; });
-      edits.insert(at, {offset, 0, s});
+      edits.push_back({offset, 0, s, true, std::max<uint32_t>(tokenLength, 1)});
     }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
@@ -1557,9 +1559,17 @@
       // (the printf rewrite's closings after its arguments: after every other edit there)
       edits.insert(edits.end(), backEdits.begin(), backEdits.end());
       // By offset; at the same offset the longest first, so that a removal cancels the edits inside it (but an
-      // insertBefore's insertion first, before the replacement there).
+      // insertBefore's insertion first, before the replacement there, and then an insertFirst's).
       auto byOffset = [](const Edit& a, const Edit& b)
-      { return a.offset != b.offset ? a.offset < b.offset : a.before != b.before ? a.before : a.length > b.length; };
+      {
+        if (a.offset != b.offset)
+          return a.offset < b.offset;
+        if (a.before != b.before)
+          return a.before;
+        if ((a.firstOf != 0) != (b.firstOf != 0))
+          return b.firstOf != 0;
+        return a.length > b.length;
+      };
       std::stable_sort(edits.begin(), edits.end(), byOffset);
       // C: an enumeration stepped by ++ or -- or given a compound assignment (cEnumerationStep), now that the edits inside
       // its operand are known, which is written twice: `i = (step)(i + 1)`. (Before the local macros: a step in a macro's

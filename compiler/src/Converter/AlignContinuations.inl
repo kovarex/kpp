@@ -195,6 +195,8 @@ inline std::vector<Edit> alignmentEdits(const std::string& text, const std::vect
     for (; it != sorted.end() && it->offset <= anchor; ++it)
     {
       const Edit& e = *it;
+      if (firstDropped(sorted, size_t(it - sorted.begin())))
+        continue;
       if (e.offset == anchor && e.length > 0)
         break; // (the token itself replaced: its start stays)
       if (e.offset < pos)

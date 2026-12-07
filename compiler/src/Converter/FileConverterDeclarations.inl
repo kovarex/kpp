@@ -639,12 +639,12 @@
                     }
             if ((f->flags & DF_Constructor) && !(f->flags & (DF_Explicit | DF_Implicit)) && convertingConstructor(f) && !implicitDroppedFor(f))
             {
-              insertFirst(toks[f->token].offset, "implicit ");
+              insertFirst(toks[f->token].offset, toks[f->token].length, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & DF_Conversion) && !(f->flags & (DF_Explicit | DF_Implicit)) && !implicitDroppedFor(f))
             {
-              insertFirst(toks[f->token].offset, "implicit ");
+              insertFirst(toks[f->token].offset, toks[f->token].length, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & (DF_Constructor | DF_Conversion)) && ((f->flags & DF_Explicit) || f->explicitCondition) && f->name.parts.size() == 1)
