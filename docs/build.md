@@ -140,17 +140,20 @@ not by an LLVM pass), so kpp has its own.
   a DLL only, so kpp copies llvm-mingw's `libclang_rt.asan_dynamic-x86_64.dll`, `libc++.dll` and `libunwind.dll`
   beside the executable.
 - Linux: clang links ASan's and TSan's runtimes statically, from its resource directory. Ubuntu's clang-19 has them
-  (libclang-rt-19-dev); Visual Studio's and llvm-mingw's clangs have none for Linux, so kpp brings LLVM 19.1.7's for
-  x86-64 beside itself, `lib\clang\19\lib\x86_64-unknown-linux-gnu\` (`libclang_rt.tsan.a`, `libclang_rt.asan.a`,
-  their `.syms`, `asan_static`, `asan-preinit`, from LLVM's own Linux release, which `tools\sysroot\llvm-linux.ps1`
-  and `llvm-linux.sh` stream them out of, pinned by the SHA-256 LLVM attests), and links with `-resource-dir` naming
-  its own when the runtime is there; else its clang's (either layout, `lib/<triple>/` or `lib/linux/`), else a build
-  says where it comes from. Both packages carry them, so the Windows one builds a TSan program for Linux (run under
-  WSL) and the Linux one links them with llvm-mingw's clang. A data race is ThreadSanitizer's report on stderr, the
-  program goes on, and its exit code at the end is 66. A vtable pointer's loads and stores carry TBAA's "vtable
-  pointer" tag, as clang's C++ ones do, so TSan checks them as `__tsan_vptr_read`/`__tsan_vptr_update`: a destructor's
-  store of the pointer the object already has is no race with another thread's virtual call, and one that changes it
-  is "data race on vptr (ctor/dtor vs virtual call)". `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
+  (libclang-rt-19-dev); Visual Studio's and llvm-mingw's clangs have none for Linux, so kpp brings LLVM 19.1.7's
+  beside itself, `lib\clang\19\lib\x86_64-unknown-linux-gnu\` for x86-64 and `aarch64-unknown-linux-gnu\` for arm64
+  (`libclang_rt.tsan.a`, `libclang_rt.asan.a`, their `.syms`, `asan_static`, `asan-preinit`, from LLVM's own Linux
+  releases, which `tools\sysroot\llvm-linux.ps1` (x86-64's) and `llvm-linux.sh [--arch x86_64|arm64]` stream them out
+  of: x86-64's archive pinned by the SHA-256 LLVM attests, arm64's, the release's AArch64 build, by the SHA-256 of the
+  file its release signature signs), and links with `-resource-dir` naming its own when the runtime is there;
+  else its clang's (either layout, `lib/<triple>/` or `lib/linux/`), else a build says where it comes from. The
+  Windows package and the Linux x86-64 one carry x86-64's, the Linux arm64 one arm64's, so the Windows one builds a
+  TSan program for Linux (run under WSL) and a Linux one links them with llvm-mingw's clang. A data race is
+  ThreadSanitizer's report on stderr, the program goes on, and its exit code at the end is 66. A vtable pointer's
+  loads and stores carry TBAA's "vtable pointer" tag, as clang's C++ ones do, so TSan checks them as
+  `__tsan_vptr_read`/`__tsan_vptr_update`: a destructor's store of the pointer the object already has is no race with
+  another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
+  `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
 - macOS arm64: ASan is a dylib only, LLVM 19.1.7's `libclang_rt.asan_osx_dynamic.dylib`, which no clang kpp builds
   with has, so kpp brings it at its place in clang's resource directory beside itself, `lib\clang\19\lib\darwin\` (a
   release's own; in a build of kpp `tools\sysroot\llvm-macos.ps1` puts it there: the one file taken from LLVM's macOS
@@ -822,9 +825,9 @@ void build(Project& project)
   links a .res). A library with C++ files links its C++ library, which an ELF object does not name as a COFF one
   names MSVC's: libstdc++ statically for Linux (`-l:libstdc++.a`, so the program needs no particular libstdc++ of the
   system it runs on), libc++ and libcxxrt for FreeBSD. The Linux sysroot carries libstdc++'s headers and libraries for
-  it (tools/sysroot/linux.ps1). Test: tests/targets.ps1's C library project (tests/targets/clibrary, a C file, a C++
-  file and a define per platform), built and run for Windows, built and run under WSL for Linux, and built and linked
-  statically for FreeBSD: `42 windows 10`, `42 linux 10`.
+  it (tools/sysroot/linux.ps1, linux.sh on Linux). Test: tests/targets.ps1's C library project
+  (tests/targets/clibrary, a C file, a C++ file and a define per platform), built and run for Windows, built and run
+  under WSL for Linux, and built and linked statically for FreeBSD: `42 windows 10`, `42 linux 10`.
 - **Objective-C and frameworks, in a build for macOS.** A library's `.m` and `.mm` files (Objective-C,
   Objective-C++) are sources there, beside its `.c`, `.cc` and `.cpp`: under a directory given as a source, or named
   (`cocoa.source("src/video/cocoa", Platform::Mac)`). In a build for another platform they are no sources, as a
@@ -1342,12 +1345,13 @@ project files for an editor ("Project files for an IDE" above).
   kpp finds `stdlib\`, `projectlib\`, `bin\` and `sysroots\` next to itself. An installation needs nothing else: no
   Visual Studio, Build Tools or Windows SDK (design.md 17). `--toolchain msvc` takes an installed Visual Studio's
   clang on request ("The toolchain" below).
-- **The Linux release** is `kpp-<version>-linux-x86_64.tar.gz` (`tools/release/package-linux.sh`): `kpp`,
-  `LICENSE.txt`, `stdlib/`, `projectlib/`, `libraries/`, `README.txt` and Linux's ThreadSanitizer and
-  AddressSanitizer runtimes ("Sanitizers" above). It brings no toolchain: the system's clang 19 and lld build and link
-  (KPP_CLANG, else the clang on PATH). It needs glibc 2.39 or later. Its smoke test unpacks the tarball outside the
-  repository and runs there `kpp new` and `kpp --run`, a project using json, a `--sanitize thread` program reporting
-  its data race, and `kpp --version`, which must name the package's stdlib and libraries.
+- **The Linux releases** are `kpp-<version>-linux-x86_64.tar.gz` and `kpp-<version>-linux-arm64.tar.gz`
+  (`tools/release/package-linux.sh`, which packages for the processor it runs on): `kpp`, `LICENSE.txt`, `stdlib/`,
+  `projectlib/`, `libraries/`, `README.txt` and Linux's ThreadSanitizer and AddressSanitizer runtimes for that
+  processor ("Sanitizers" above). They bring no toolchain: the system's clang 19 and lld build and link (KPP_CLANG,
+  else the clang on PATH). They need glibc 2.39 or later. The smoke test unpacks the tarball outside the repository
+  and runs there `kpp new` and `kpp --run`, a project using json, a `--sanitize thread` program reporting its data
+  race, and `kpp --version`, which must name the package's stdlib and libraries.
 - **The macOS release** is `kpp-<version>-macos-arm64.tar.xz`, for Apple Silicon: `kpp`, `LICENSE.txt`, `stdlib/`,
   `projectlib/`, `libraries/`, `README.txt`, `NOTICE-toolchain.txt` and the bundled toolchain, LLVM 19.1.7's own
   build for macOS arm64, unchanged: `bin/` (clang-19 and the link clang, lld and its links ld64.lld and ld.lld, which
@@ -1385,14 +1389,22 @@ project files for an editor ("Project files for an IDE" above).
     repository, and the nightly release check on the published one.
 - **FreeBSD as installed:** the Windows release brings FreeBSD 14.3's headers and static libraries in
   `sysroots\freebsd-x86_64`, so `kpp --target freebsd` builds and links with no `--sysroot`. kpp takes
-  `sysroots\NAME` beside itself for `--target freebsd` and `linux` (tools\sysroot\freebsd.ps1 also puts it there in a
-  build of kpp); a link with neither that nor `--sysroot` is an error naming the path, and `kpp --version` names it.
+  `sysroots\NAME` beside itself for `--target freebsd`, `linux` and `linux-arm64` (`freebsd-x86_64`, `linux-x86_64`,
+  `linux-arm64`; tools\sysroot\freebsd.ps1 also puts it there in a build of kpp); a link with neither that nor
+  `--sysroot` is an error naming the path, and `kpp --version` names it.
   kpp for Linux comes without it: there `sh tools/sysroot/freebsd.sh [OUT]` makes the same sysroot from the same
   base.txz (its links kept as links and its debug sections kept, which the system's lld reads), for `--sysroot OUT`.
   package.ps1 copies a cut of freebsd.ps1's sysroot: the headers, the start files and every static library, no
   shared libraries (kpp links FreeBSD programs statically), with FreeBSD's COPYRIGHT, LLVM's licence for libc++,
   libcxxrt and compiler-rt, and a NOTICE naming OpenSSL 3.0.16 (Apache-2.0). The installer has it as a component,
   chosen by default; a later install without it removes it.
+- **Linux for glibc 2.31:** on a Linux host a program for that host's processor links against the host's own system
+  unless a sysroot sits beside kpp, so it needs the host's glibc or a newer one. One for older systems links against
+  Debian 11's sysroot, glibc 2.31 (design.md, Q6), which no release brings: `tools\sysroot\linux.ps1 [-Arch arm64]`
+  makes it on Windows, `sh tools/sysroot/linux.sh [--arch x86_64|arm64] [--packages FILE] [OUT]` on Linux (the same
+  pinned packages, each checked by its size and SHA-256, with links kept as links), for `--sysroot OUT` or as
+  `sysroots/linux-<arch>` beside kpp. A build for the other processor needs one too: an x86-64 host has no arm64
+  system to link against.
 - **The official libraries as installed:** a release brings `libraries\` (json, sha256, base64, html, markdown, url,
   bcrypt, net, mariadb, http, httpclient: each one's tracked files, its tests and third-party licence texts
   included), and `use("NAME")` finds them there when the project has no copy of its own ("Where `use("json")` looks"
@@ -1624,14 +1636,19 @@ game's source.
   clang 19 and hands it on as the artifact `kpp-linux-compiler`; after it, at once, linux_spec runs the spec in debug
   (2 shards) and in `--release` (4 shards), and linux_host its smoke tests (hello world, the compile server, an
   interrupted build, build.kpp.user's limit, a project's lowest kpp, the registry's commands, a port's conversion,
-  the language server, code queries, a project with C libraries, windows-gnu, FreeBSD and macOS from Linux) and
-  packages kpp's Linux release ("Installing" above). Their tools are .github/actions/linux-tools.
+  the language server, code queries, a project with C libraries, windows-gnu, FreeBSD, macOS and Linux arm64 from
+  Linux, and a hello world for glibc 2.31, linked against Debian 11's sysroot, run and checked to need no newer glibc)
+  and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in it, which no
   release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function LLVM compiled), then the spec
   with `KPP_BACKEND=tpde`, without and with `--debug-info`.
-- **linux_arm64:** kpp built natively on ubuntu-24.04-arm (clang 19, lld, Ninja), hello world and the C library
-  project built and run, and the spec's snippets built and run natively (run_spec.py takes an AArch64 host as
-  linux-arm64).
+- **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
+  (clang 19, lld, Ninja) and hands it on as the artifact `kpp-linux-arm64-compiler`; it builds and runs hello world
+  and the C library project, and a hello world for glibc 2.31, linked against Debian 11's arm64 sysroot
+  (tools/sysroot/linux.sh), run and checked to need no newer glibc, and packages kpp's Linux arm64 release
+  ("Installing" above). After it, linux_arm64_spec runs the spec natively in debug (1 shard) and in `--release` (2
+  shards): run_spec.py takes an AArch64 host as linux-arm64. Their tools are .github/actions/linux-tools, with
+  arm64's packages under a key of their own.
 - **macos_host:** kpp on a Mac (macos-15, Apple Silicon), built with Apple's clang, its programs with Homebrew's
   llvm@19 and lld@19 (KPP_CLANG) against the Mac's own SDK: hello world, the C library project, `--toolchain xcode`,
   Objective-C and frameworks, Apple's framework headers through the C import, a universal executable and a bundle's
@@ -1642,9 +1659,10 @@ game's source.
   `package` (zip, installer, kpp-vscode.vsix, kpp-visualstudio.vsix), and the setup installed twice over a kpp in use
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
-  differential, package, linux_spec, linux_host, macos_host): the release and kpp.net (below). If one of them is red
-  or cancelled it publishes nothing: no release, no tag, no upload, and Latest stays where it was. It does not wait
-  for the FreeBSD jobs, macos_build, linux_arm64 or linux_tpde, so a red one of those alone does not stop a release.
+  differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host): the release and kpp.net
+  (below). If one of them is red or cancelled it publishes nothing: no release, no tag, no upload, and Latest stays
+  where it was. It does not wait for the FreeBSD jobs, macos_build or linux_tpde, so a red one of those alone does
+  not stop a release.
   It checks the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
   downloads them once more if they differ, and publishes nothing if they differ again.
 
@@ -1757,15 +1775,18 @@ More about the runs:
   - **llvm-mingw** (build\llvm-mingw, for run_tests, the spec's windows-gnu shards, differential and the package),
     keyed on tools/sysroot/llvm-mingw.ps1, which pins the release and its SHA-256 and checks it, and LLVM's own
     ld.lld.exe in it.
-  - **The sanitizers' runtimes** the package carries (macOS arm64's AddressSanitizer, Linux's ThreadSanitizer and
-    AddressSanitizer: tools\sysroot\llvm-macos.ps1, llvm-linux.ps1) and **FreeBSD 14.3's sysroot**
-    (tools\sysroot\freebsd.ps1), each keyed on its script, which pins what it takes.
+  - **The sanitizers' runtimes** the packages carry (macOS arm64's AddressSanitizer, Linux's ThreadSanitizer and
+    AddressSanitizer: tools\sysroot\llvm-macos.ps1, llvm-linux.ps1, and llvm-linux.sh in linux_host and
+    linux_arm64) and **FreeBSD 14.3's sysroot** (tools\sysroot\freebsd.ps1), each keyed on its script, which pins
+    what it takes.
   - **The SDL3 zip and headers**, keyed on `SDL_SHA256`.
   - **Debian 11's Linux sysroot** (compiler\build\sysroots\linux-x86_64, for targets.ps1), keyed on
-    tools/sysroot/linux.ps1, which pins its packages' SHA-256.
+    tools/sysroot/linux.ps1, which pins its packages' SHA-256, and the ones tools/sysroot/linux.sh makes in
+    linux_host (x86-64's and arm64's) and linux_arm64 (arm64's), keyed on linux.sh.
   - **The Linux jobs' apt packages** (the .deb files of clang 19, lld, ninja and cmake): a hit installs them with
     dpkg, no Ubuntu mirror. Files that no longer install go to the mirror, and that run saves its own under a new key
-    (the run's id; linux_build alone saves), the newest being restored.
+    (the run's id; linux_build alone saves x86-64's, linux_arm64 arm64's, under a key of their own), the newest being
+    restored.
 - **Concurrency:** one run at a time per trigger and branch. A push run on master that has started finishes, so a
   green one publishes; of the pushes meanwhile, only the newest waits (GitHub cancels an older waiting run), so at
   most one run waits. A pull request's newer push cancels its older run. The nightly and hand-started runs have

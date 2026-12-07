@@ -599,9 +599,9 @@ int compile(int argc, char** argv)
       return 2;
     }
     // Another platform's C headers and libraries (design.md, "Targets and hosts"): --sysroot, else the
-    // one that comes with kpp, sysroots\freebsd-x86_64 or linux-x86_64 beside it (a release brings
-    // FreeBSD's: `--target freebsd` works as installed, 2026-11-04). A link without either is an error
-    // naming where it looked; an --emit-llvm build needs none.
+    // one that comes with kpp, sysroots\freebsd-x86_64, linux-x86_64 or linux-arm64 beside it (a release
+    // brings FreeBSD's: `--target freebsd` works as installed, 2026-11-04). A link without either is an
+    // error naming where it looked; an --emit-llvm build needs none.
     // A Mac's: the macOS SDK the user supplies (Q7), --sysroot or SDKROOT, checked before any work: when
     // it is missing or wrong, what to have and where it comes from, never a header clang cannot find.
     if (options.target.mac())
@@ -648,8 +648,10 @@ int compile(int argc, char** argv)
                 (compilerPath().parent_path() / "sysroots" / name).string().c_str(),
                 options.target.os == Target::Os::FreeBSD ? (hostTarget().windows() ? "a release's installer puts it there; in a build of kpp, tools\\sysroot\\freebsd.ps1"
                                                                                      : "kpp for Linux and macOS comes without it; on Linux, tools/sysroot/freebsd.sh makes it")
-                : options.target.arm64()                 ? "tools\\sysroot\\linux.ps1 -Arch arm64, Debian 11's glibc 2.31 for arm64"
-                                                         : "tools\\sysroot\\linux.ps1, Debian 11's glibc 2.31, which tests\\targets.ps1 runs");
+                : hostTarget().windows() ? (options.target.arm64() ? "tools\\sysroot\\linux.ps1 -Arch arm64, Debian 11's glibc 2.31 for arm64"
+                                                                   : "tools\\sysroot\\linux.ps1, Debian 11's glibc 2.31, which tests\\targets.ps1 runs")
+                : options.target.arm64() ? "on Linux, tools/sysroot/linux.sh --arch arm64 makes it, Debian 11's glibc 2.31 for arm64"
+                                         : "on Linux, tools/sysroot/linux.sh --arch x86_64 makes it, Debian 11's glibc 2.31");
         return 2;
       }
     }
@@ -763,10 +765,10 @@ int compile(int argc, char** argv)
         return 2;
       }
     }
-    // Linux's ThreadSanitizer and AddressSanitizer runtimes: kpp's own beside itself (LLVM 19.1.7's, x86-64), or
-    // its clang's. Neither Visual Studio's nor llvm-mingw's clang has one, so a build without either is told
-    // where it comes from, never a link that fails on its path (until 2026-11-14 every such link did: ld.lld's
-    // "cannot open ...\lib\clang\19\lib\x86_64-unknown-linux-gnu\libclang_rt.tsan.a").
+    // Linux's ThreadSanitizer and AddressSanitizer runtimes: kpp's own beside itself (LLVM 19.1.7's: x86-64's, and
+    // arm64's in the Linux arm64 release), or its clang's. Neither Visual Studio's nor llvm-mingw's clang has one, so
+    // a build without either is told where it comes from, never a link that fails on its path (until 2026-11-14
+    // every such link did: ld.lld's "cannot open ...\lib\clang\19\lib\x86_64-unknown-linux-gnu\libclang_rt.tsan.a").
     if ((options.sanitizeThread || options.sanitizeAddress) && options.target.os == Target::Os::Linux)
     {
       std::error_code ec;
@@ -776,8 +778,9 @@ int compile(int argc, char** argv)
       {
         fprintf(stderr,
                 "--sanitize %s for --target %s needs the sanitizer's runtime for Linux, which is neither at %s nor in its "
-                "clang's resource directory: a release of kpp has it for x86-64; for a build of kpp, tools\\sysroot\\llvm-linux.ps1 "
-                "(or llvm-linux.sh) puts it there, or KPP_CLANG names a clang that has it (Ubuntu's clang-19 with libclang-rt-19-dev)\n",
+                "clang's resource directory: a release of kpp has it (a Linux release its own processor's, the Windows release x86-64's); "
+                "for a build of kpp, tools\\sysroot\\llvm-linux.ps1 (x86-64) or llvm-linux.sh puts it there, or KPP_CLANG names a clang "
+                "that has it (Ubuntu's clang-19 with libclang-rt-19-dev)\n",
                 sanitizer.c_str(), options.target.name.c_str(), runtime.string().c_str());
         return 2;
       }

@@ -5,8 +5,9 @@ and building a project. The decided language rules are in [design.md](design.md)
 
 ## Install
 
-kpp runs on 64-bit Windows 10 and 11, on macOS 14 and later on Apple Silicon, and on x86-64 Linux (with the
-system's clang 19 and lld), and builds programs for Linux and FreeBSD too (`--target`). The Windows release
+kpp runs on 64-bit Windows 10 and 11, on macOS 14 and later on Apple Silicon, and on x86-64 and arm64 Linux
+(glibc 2.39 or later, with the system's clang 19 and lld), and builds programs for Linux and FreeBSD too
+(`--target`). The Windows release
 brings FreeBSD 14.3's headers and libraries
 (the installer's FreeBSD component, chosen by default), so `kpp --target freebsd` works as installed;
 for Linux, give `--sysroot`. It also brings the official libraries (`libraries\`: json, http,

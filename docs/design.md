@@ -2153,8 +2153,8 @@ no Windows SDK; on a Mac nothing but Apple's Command Line Tools.
   Windows 10 and 11 has), as Zig does, so the default target is windows-gnu; the Windows SDK's own files are not
   redistributable. The bundled lld is LLVM's own Windows release's, which allocates with rpmalloc, where llvm-mingw's
   build allocates from the Windows heap, on which a ThinLTO link's threads wait ([build.md](build.md), "The bundled
-  toolchain's lld"). A Mac release bundles LLVM's clang and lld. Linux's release brings no toolchain of its own: it
-  uses the clang on PATH (KPP_CLANG names another).
+  toolchain's lld"). A Mac release bundles LLVM's clang and lld. Linux's releases (x86-64 and arm64) bring no
+  toolchain of their own: they use the clang on PATH (KPP_CLANG names another).
 - An installed Visual Studio stays usable, chosen explicitly (`--toolchain msvc`: its clang and link.exe, which
   `--incremental-link` needs; a list such as `msvc,bundled` takes the first this machine has); never a silent fallback
   from one to the other. On a Mac `--toolchain xcode` takes Xcode's clang and Apple's linker for what is not kpp code.
@@ -3936,10 +3936,11 @@ NearlyFreeSpeech.NET, which runs FreeBSD). Two axes:
 
 **The oldest systems (Q6)** a kpp program runs on are the table's: Windows 10 x64, FreeBSD 14, glibc 2.31 (Debian 11,
 Ubuntu 20.04; Steam's Linux runtime "sniper" is Debian 11), macOS 11.0 on arm64 and 10.15 on x86-64, iOS 15.0. The
-Linux sysroot is Debian 11's (tools/sysroot/linux.ps1, pinned packages checked by their SHA-256 from bullseye's
-signed index, the same packages for arm64): a hello world and an uncaught exception linked with it need no glibc
-symbol newer than GLIBC_2.14. An Apple triple (`arm64-apple-macos...`, `-darwin...`, `x86_64-apple-...`) names its
-target by its processor: the oldest system is kpp's, whatever version the triple says.
+Linux sysroot is Debian 11's (tools/sysroot/linux.ps1 on Windows, linux.sh on Linux: pinned packages checked by their
+SHA-256 from bullseye's signed index, the same packages for arm64): a hello world linked with it needs no glibc
+symbol newer than GLIBC_2.16 on x86-64 and GLIBC_2.17 on arm64 (glibc's first version there). An Apple triple
+(`arm64-apple-macos...`, `-darwin...`, `x86_64-apple-...`) names its target by its processor: the oldest system is
+kpp's, whatever version the triple says.
 
 ### 1. The target model
 
@@ -4064,8 +4065,8 @@ The semantics of section 9 hold on every target:
   --target=x86_64-unknown-freebsd14 --sysroot=<root> -fuse-ld=lld`. Every non-MSVC link needs lld; a missing ld.lld
   is an error naming the package, never GNU ld in its place.
   - **The sysroot** is the target's headers and libraries: FreeBSD's is the base system's `base.txz` of 14.3
-    (stage 6); Linux's is Debian 11's (tools/sysroot/linux.ps1, Q6), or on a Linux host the host's own system unless
-    one sits beside kpp.
+    (stage 6); Linux's is Debian 11's (tools/sysroot/linux.ps1 or linux.sh, Q6), or on a Linux host building for its
+    own processor the host's own system unless one sits beside kpp.
   - **The C import** runs `clang -E --target=... --sysroot=...` on the target's headers, and accepts or drops the GNU
     extensions glibc's, FreeBSD's and Apple's headers use (`__attribute__`, `__extension__`, `__restrict`, inline
     functions, `__builtin_va_list`, Apple's availability attributes, `__asm` renames, clang's nullability
@@ -4084,8 +4085,8 @@ The semantics of section 9 hold on every target:
 - **Finding the toolchain** (section 17): the bundled one (llvm-mingw on Windows, LLVM's clang and lld in a Mac
   release), `KPP_CLANG`, `--toolchain msvc` (Visual Studio's clang and link.exe), `--toolchain xcode`, or on Linux the
   clang on PATH; a sysroot from `--sysroot`, build.kpp's `project.sysroot`, or beside kpp (`sysroots/freebsd-x86_64`,
-  `linux-x86_64`: docs/build.md, "Installing"). One clang major version is supported per release (19): kpp's IR names
-  LLVM 19's intrinsics, which clang 18 links as undefined symbols (`llvm.eh.typeid.for.p0`).
+  `linux-x86_64`, `linux-arm64`: docs/build.md, "Installing"). One clang major version is supported per release (19):
+  kpp's IR names LLVM 19's intrinsics, which clang 18 links as undefined symbols (`llvm.eh.typeid.for.p0`).
 - **Testing per target:** Windows and Linux on CI's runners, Linux arm64 on CI's ubuntu arm64 runners, macOS and the
   iOS simulator on CI's macOS arm64 runners, FreeBSD in a FreeBSD 14.3 VM in CI (vmactions/freebsd-vm, a bundle
   built on Windows and run there). The spec runner takes `--target` and runs a target the host does not run through a
@@ -4325,12 +4326,14 @@ Every target but Windows (section 2: two phases, the types matched in phase 1).
 - **On a Linux host** the default target is the host's (`linux`, or `linux-arm64` on AArch64), and the sysroot the
   host's own system unless one sits beside kpp; the toolchain is KPP_CLANG's, else the clang on PATH (clang 19 and
   lld; a Linux release brings no toolchain of its own, section 17). The compile server and the language server run
-  as on Windows, over a Unix domain socket. A Linux release is a tarball of kpp, its standard library, projectlib
-  and libraries (tools/release/package-linux.sh; docs/build.md, "Installing").
+  as on Windows, over a Unix domain socket. A Linux release is a tarball of kpp, its standard library, projectlib,
+  libraries and the sanitizers' runtimes, one for x86-64 and one for arm64, each made on a host of its processor
+  (tools/release/package-linux.sh; docs/build.md, "Installing").
 - **Tested** on ubuntu-24.04 by CI's linux_build (kpp built with CMake), linux_spec (the spec built and run
   natively) and linux_host (hello world with `kpp --run`, the compile server, projects, the registry, the language
-  server, code queries, C libraries, windows-gnu from Linux, the package), and on ubuntu-24.04-arm by linux_arm64
-  (kpp built natively, the spec run natively).
+  server, code queries, C libraries, windows-gnu from Linux, a program for glibc 2.31 and one for Linux arm64 linked
+  against Debian 11's sysroots, the x86-64 package), and on ubuntu-24.04-arm by linux_arm64 (kpp built natively, a
+  program for glibc 2.31, the arm64 package) and linux_arm64_spec (the spec run natively, debug and release).
 - **Windows programs from a Linux host:** `--target windows-gnu` with llvm-mingw's Linux build of the bundled
   toolchain's release (`tools/sysroot/llvm-mingw.sh`, pinned and SHA-256 checked, through KPP_CLANG or as an
   installation's bin/). The UCRT import library's llvm-dlltool and the C libraries' llvm-ar are named with the host's
@@ -4344,8 +4347,12 @@ Every target but Windows (section 2: two phases, the types matched in phase 1).
 ### Stage 7, AArch64: Linux arm64
 
 - `--target linux-arm64` is `aarch64-unknown-linux-gnu` (`config::arch` `Arch::Arm64`), linked as linux is against a
-  glibc 2.31 sysroot: Debian 11's same packages for arm64 (`tools/sysroot/linux.ps1 -Arch arm64`, into
-  sysroots/linux-arm64). A Linux host on AArch64 builds for itself.
+  glibc 2.31 sysroot: Debian 11's same packages for arm64 (`tools/sysroot/linux.ps1 -Arch arm64` on Windows,
+  `linux.sh --arch arm64` on Linux, into sysroots/linux-arm64). A Linux host on AArch64 builds for itself, against its
+  own system unless a sysroot sits beside kpp.
+- **The release for Linux arm64:** every release carries `kpp-<version>-linux-arm64.tar.gz` beside the x86-64 one,
+  built and packaged on an arm64 host, with LLVM 19.1.7's arm64 sanitizer runtimes; like the x86-64 one it brings no
+  toolchain and needs glibc 2.39 or later (docs/build.md, "Installing").
 - **The C calling convention (AAPCS64, codegen's cPassing):** a homogeneous floating-point aggregate (1 to 4 floats
   or doubles of one type, a union's members sharing places too) is `[N x float]` in that many vector registers
   (Linux's with `alignstack(8)`, as clang has it); any other struct of up to 16 bytes `i64`, `[2 x i64]`, or `i128`

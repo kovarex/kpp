@@ -249,9 +249,9 @@ int printVersion()
       printf("toolchain msvc: %s (Visual Studio's: --toolchain msvc)\n", msvc.c_str());
   }
   printf("back end: %s\n", inProcessBackend() ? "LLVM's, in kpp, for a debug build of windows, windows-gnu or linux (clang otherwise)" : "clang's");
-  // The sysroots --target freebsd and linux take without --sysroot (FreeBSD's always shown: a release
-  // brings it; Linux's when there is one).
-  for (const char* name : {"freebsd-x86_64", "linux-x86_64"})
+  // The sysroots --target freebsd, linux and linux-arm64 take without --sysroot (FreeBSD's always shown: a
+  // release brings it; Linux's when there is one).
+  for (const char* name : {"freebsd-x86_64", "linux-x86_64", "linux-arm64"})
   {
     std::string what;
     std::filesystem::path root = defaultSysroot(compiler, name, &what);

@@ -1244,6 +1244,35 @@ jobs:
           kind=$(file /tmp/hello/hello-macos)
           echo "$kind" | grep -q 'Mach-O 64-bit arm64 executable' || { echo "$kind"; exit 1; }
 
+      # Debian 11's sysroots (tools/sysroot/linux.sh: eight pinned packages each), cached under the script's hash:
+      # hello world linked against the x86-64 one runs here and needs no glibc newer than Debian 11's 2.31 (against
+      # this runner's own system, 2.34), and against the arm64 one it is an AArch64 program (linux_arm64 runs one).
+      - name: Debian 11's sysroots cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sysroots
+          key: linux-sysroots-${{ hashFiles('tools/sysroot/linux.sh') }}
+
+      - name: Linux for glibc 2.31 and Linux arm64 from a Linux host
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          x64=$(sh tools/sysroot/linux.sh --arch x86_64 ~/sysroots/linux-x86_64)
+          arm64=$(sh tools/sysroot/linux.sh --arch arm64 ~/sysroots/linux-arm64)
+          "$kpp" --sysroot "$x64" --exe /tmp/hello/hello-debian /tmp/hello/hello.kpp
+          set +e
+          out=$(/tmp/hello/hello-debian a b)
+          code=$?
+          set -e
+          echo "$out (exit $code)"
+          [ "$out" = "hello from linux 3" ] && [ $code -eq 3 ]
+          newest=$(readelf -V /tmp/hello/hello-debian | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -n 1)
+          echo "the newest glibc version it needs: $newest"
+          [ "$(printf '%s\nGLIBC_2.31\n' "$newest" | sort -V | tail -n 1)" = GLIBC_2.31 ]
+          "$kpp" --target linux-arm64 --sysroot "$arm64" --exe /tmp/hello/hello-arm64 /tmp/hello/hello.kpp
+          kind=$(file /tmp/hello/hello-arm64)
+          echo "$kind"
+          echo "$kind" | grep -q 'ELF 64-bit LSB .*ARM aarch64'
+
       # The sanitizer runtimes the Linux package carries (package-linux.sh runs tools/sysroot/llvm-linux.sh,
       # which streams six files out of LLVM's 1.65 GB Linux release): cached under the script's hash.
       - name: Linux sanitizer runtimes cache
@@ -1269,53 +1298,28 @@ jobs:
           path: build/release/kpp-*-linux-x86_64.tar.gz
           if-no-files-found: error
 
-  # kpp on Linux arm64 (I's step M1 of the macOS plan, 77a72c2c: `--target linux-arm64`), natively on
-  # GitHub's ubuntu-24.04-arm runner (free, the repository being public): kpp built there with clang 19,
-  # lld and Ninja, hello world and the C library project built and run with kpp --run, and the spec's
-  # snippets built and run natively (run_spec.py takes an AArch64 host as linux-arm64: its `// arch:`
-  # skips and .linux-arm64.expected files). publish does not wait for it, as for the FreeBSD jobs.
+  # kpp on Linux arm64 (`--target linux-arm64`, design.md's stage 7), natively on GitHub's ubuntu-24.04-arm runner
+  # (free, the repository being public): kpp built there with clang 19, lld and Ninja and handed on as the artifact
+  # kpp-linux-arm64-compiler, hello world and the C library project built and run with kpp --run, hello world built
+  # against Debian 11's arm64 sysroot (tools/sysroot/linux.sh) run, and kpp's Linux arm64 release packaged and
+  # smoke-tested (tools/release/package-linux.sh), which publish ships. linux_arm64_spec runs the spec with its kpp.
   linux_arm64:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    env:
-      SDL_NAME: SDL3-devel-3.4.18-VC.zip
-      SDL_SHA256: 78d84602ae616cfe26b33a73b7d3b9b6b56e8a6650e53d92c9c6ca938f747acd
-      SDL_URL: https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip
+    timeout-minutes: 45
+    outputs:
+      sums: ${{ steps.package.outputs.sums }}
     steps:
+      # The whole history: kpp's version counts the commits since VERSION last changed.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # (the .deb files kept as linux_host's are, under arm64's own key)
-      - name: Packages cache
-        uses: actions/cache/restore@v4
+      # (the .deb files kept as linux_build's are, under arm64's own key)
+      - uses: ./.github/actions/linux-tools
         with:
-          path: ~/debs
-          key: linux-arm64-debs-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: linux-arm64-debs-
+          debs-key: linux-arm64-debs
 
-      - name: Tools
-        timeout-minutes: 30
-        run: |
-          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Keep-Downloaded-Packages=true"
-          mkdir -p ~/debs
-          if ls ~/debs/*.deb >/dev/null 2>&1 && timeout 300 sudo dpkg -i ~/debs/*.deb; then
-            echo "installed from the cache: $(ls ~/debs | wc -l) packages"
-          else
-            for attempt in 1 2 3; do
-              if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt clang-19 lld-19 ninja-build cmake; then break; fi
-              [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
-              echo "apt-get attempt $attempt failed; again in 30 s"
-              sleep 30
-            done
-            rm -f ~/debs/*.deb
-            cp /var/cache/apt/archives/*.deb ~/debs/
-            echo "DEBS_FETCHED=1" >> "$GITHUB_ENV"
-          fi
-          echo "KPP_CLANG=/usr/bin/clang-19" >> "$GITHUB_ENV"
-          clang-19 --version | head -n 2
-          echo "CPUs: $(nproc), $(uname -m)"
-
+      # Saved by this job alone: the key is the run's, which linux_arm64_spec's jobs would share.
       - name: Save the packages
         if: env.DEBS_FETCHED == '1'
         uses: actions/cache/save@v4
@@ -1323,27 +1327,18 @@ jobs:
           path: ~/debs
           key: linux-arm64-debs-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: SDL3's zip
-        id: sdl-zip
-        uses: ./.github/actions/pinned-download
-        with:
-          url: ${{ env.SDL_URL }}
-          sha256: ${{ env.SDL_SHA256 }}
-          name: ${{ env.SDL_NAME }}
-
-      - name: SDL3 headers
-        run: |
-          dir="$RUNNER_TEMP/sdl"
-          mkdir -p "$dir"
-          unzip -q "${{ steps.sdl-zip.outputs.file }}" 'SDL3-3.4.18/include/*' -d "$dir"
-          test -f "$dir/SDL3-3.4.18/include/SDL3/SDL.h"
-          echo "KPP_SDL_INCLUDE=$dir/SDL3-3.4.18/include" >> "$GITHUB_ENV"
-
       - name: Build kpp
         run: |
           cmake -S compiler -B compiler/build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
           cmake --build compiler/build
           compiler/build/kpp --version
+
+      # (upload-artifact drops the executable bit: linux_arm64_spec sets it again)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kpp-linux-arm64-compiler
+          path: compiler/build/kpp
+          if-no-files-found: error
 
       - name: hello world
         run: |
@@ -1366,8 +1361,85 @@ jobs:
             [ "$out" = "42 linux 10" ]
           done
 
+      # Debian 11's arm64 sysroot (tools/sysroot/linux.sh: eight pinned packages), cached under the script's hash,
+      # outside compiler/build (where kpp would take it for every build): hello world linked against it runs here and
+      # needs no glibc newer than Debian 11's 2.31, where one linked against this runner's own system needs a newer one.
+      - name: Debian 11's sysroot cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sysroots/linux-arm64
+          key: linux-arm64-sysroot-${{ hashFiles('tools/sysroot/linux.sh') }}
+
+      - name: hello world for glibc 2.31
+        run: |
+          sysroot=$(sh tools/sysroot/linux.sh --arch arm64 ~/sysroots/linux-arm64)
+          compiler/build/kpp --sysroot "$sysroot" --exe /tmp/hello/hello-debian /tmp/hello/hello.kpp
+          set +e
+          out=$(/tmp/hello/hello-debian a b)
+          code=$?
+          set -e
+          echo "$out (exit $code)"
+          [ "$out" = "hello from arm64 3" ] && [ $code -eq 3 ]
+          newest=$(readelf -V /tmp/hello/hello-debian | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -n 1)
+          echo "the newest glibc version it needs: $newest"
+          [ "$(printf '%s\nGLIBC_2.31\n' "$newest" | sort -V | tail -n 1)" = GLIBC_2.31 ]
+
+      # The sanitizer runtimes the package carries (package-linux.sh runs tools/sysroot/llvm-linux.sh, which streams
+      # six files out of LLVM's 1.13 GB AArch64 Linux build): cached under the script's hash.
+      - name: Linux sanitizer runtimes cache
+        uses: actions/cache@v4
+        with:
+          path: compiler/build/lib/clang/19/lib/aarch64-unknown-linux-gnu
+          key: llvm-linux-arm64-sanitizers-sh-${{ hashFiles('tools/sysroot/llvm-linux.sh') }}
+
+      # kpp's Linux arm64 release (tools/release/package-linux.sh: the tarball, its smoke test outside the
+      # repository), kept as this run's artifact. libstdc++ and libgcc are linked into kpp (above), so it needs only
+      # glibc (2.39, this runner's) and the system's clang 19 and lld.
+      - name: Package
+        id: package
+        run: |
+          sh tools/release/package-linux.sh
+          cd build/release
+          file=$(ls kpp-*-linux-arm64.tar.gz)
+          echo "sums=$file=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kpp-linux-arm64
+          path: build/release/kpp-*-linux-arm64.tar.gz
+          if-no-files-found: error
+
+  # The spec on Linux arm64 with linux_arm64's kpp, natively (run_spec.py takes an AArch64 host as linux-arm64: its
+  # `// arch:` skips and .linux-arm64.expected files): debug, and release (ThinLTO, lld's AArch64 back end, code
+  # the optimizer sees through) in 2 shards, at once.
+  linux_arm64_spec:
+    needs: linux_arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    name: linux_arm64_spec ${{ matrix.config }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { config: debug, flags: '' }
+          - { config: release 1/2, flags: '--release --shard 1/2' }
+          - { config: release 2/2, flags: '--release --shard 2/2' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/linux-tools
+        with:
+          debs-key: linux-arm64-debs
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kpp-linux-arm64-compiler
+          path: compiler/build
+
       - name: spec on Linux arm64
-        run: python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)"
+        run: |
+          chmod +x compiler/build/kpp
+          python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
   # kpp on a macOS host (thread O, 2026-11-13; kovarex: "kpp running on macOS itself ... we can do it
   # now"), natively on GitHub's macos-15 arm64 runner: kpp built there with Apple's clang (CMake, Ninja),
@@ -1739,14 +1811,14 @@ jobs:
   # (freebsd_build, freebsd_run, libraries_freebsd_build, libraries_freebsd_run), macos_build or linux_arm64:
   # a red one of those alone does not stop a release.
   publish:
-    needs: [run_tests, spec, differential, package, linux_spec, linux_host, macos_host]
+    needs: [run_tests, spec, differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 30
     env:
       KPP_VERSION: ${{ needs.package.outputs.version }}
       KPP_TAG: ${{ needs.package.outputs.tag }}
-      KPP_SUMS: ${{ needs.package.outputs.sums }} ${{ needs.linux_host.outputs.sums }} ${{ needs.macos_host.outputs.sums }}
+      KPP_SUMS: ${{ needs.package.outputs.sums }} ${{ needs.linux_host.outputs.sums }} ${{ needs.linux_arm64.outputs.sums }} ${{ needs.macos_host.outputs.sums }}
     steps:
       - uses: actions/checkout@v4
 
@@ -1763,6 +1835,12 @@ jobs:
         continue-on-error: true
         with:
           name: kpp-linux
+          path: build/release
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: kpp-linux-arm64
           path: build/release
 
       - uses: actions/download-artifact@v4
@@ -1802,6 +1880,13 @@ jobs:
         if: steps.downloaded.outcome == 'failure'
         continue-on-error: true
         with:
+          name: kpp-linux-arm64
+          path: build/release
+
+      - uses: actions/download-artifact@v4
+        if: steps.downloaded.outcome == 'failure'
+        continue-on-error: true
+        with:
           name: kpp-macos
           path: build/release
 
@@ -1811,7 +1896,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\check-files.ps1 -Dir build\release -Sums $env:KPP_SUMS
           if ($LASTEXITCODE -ne 0) { throw 'the artifacts are not the files their jobs built' }
-          foreach ($f in "build\release\kpp-$env:KPP_VERSION.zip", "build\release\kpp-$env:KPP_VERSION-setup.exe", "build\release\kpp\kpp-vscode.vsix", "build\release\kpp\kpp-visualstudio.vsix", "build\release\kpp-$env:KPP_VERSION-linux-x86_64.tar.gz", "build\release\kpp-$env:KPP_VERSION-macos-arm64.tar.xz") {
+          foreach ($f in "build\release\kpp-$env:KPP_VERSION.zip", "build\release\kpp-$env:KPP_VERSION-setup.exe", "build\release\kpp\kpp-vscode.vsix", "build\release\kpp\kpp-visualstudio.vsix", "build\release\kpp-$env:KPP_VERSION-linux-x86_64.tar.gz", "build\release\kpp-$env:KPP_VERSION-linux-arm64.tar.gz", "build\release\kpp-$env:KPP_VERSION-macos-arm64.tar.xz") {
             if (-not (Test-Path $f)) { throw "no $f in the artifact package" }
             "$f $((Get-Item $f).Length) bytes"
           }
@@ -1859,6 +1944,7 @@ jobs:
           - `kpp-{v}-setup.exe`: Windows installer, toolchain included; puts kpp on PATH
           - `kpp-{v}.zip`: the same, to unzip anywhere
           - `kpp-{v}-linux-x86_64.tar.gz`: Linux x86-64; needs glibc 2.39 or later, clang 19 and lld 19
+          - `kpp-{v}-linux-arm64.tar.gz`: Linux arm64; needs glibc 2.39 or later, clang 19 and lld 19
           - `kpp-{v}-macos-arm64.tar.xz`: macOS 14 or later on Apple Silicon, toolchain included; needs Apple's Command Line Tools or Xcode; not signed: run `xattr -dr com.apple.quarantine` on its folder first
           - `kpp-vscode.vsix`: VS Code extension (`code --install-extension kpp-vscode.vsix`)
           - `kpp-visualstudio.vsix`: Visual Studio 2022 extension, 17.14 or later
@@ -1866,7 +1952,7 @@ jobs:
           $notes = $notes.Replace('{run}', $run).Replace('{v}', $v)
           tools\release\publish.ps1 -ApiUrl "${{ github.api_url }}" -Repository "${{ github.repository }}" -Tag $env:KPP_TAG -Commit "${{ github.sha }}" -MakeLatest false `
             -Version $v -KppNet "${{ vars.KPP_NET_SSH }}" -Title $title -Notes $notes `
-            -Files "build\release\kpp-$v.zip", "build\release\kpp-$v-setup.exe", "build\release\kpp\kpp-vscode.vsix", "build\release\kpp\kpp-visualstudio.vsix", "build\release\kpp-$v-linux-x86_64.tar.gz", "build\release\kpp-$v-macos-arm64.tar.xz"
+            -Files "build\release\kpp-$v.zip", "build\release\kpp-$v-setup.exe", "build\release\kpp\kpp-vscode.vsix", "build\release\kpp\kpp-visualstudio.vsix", "build\release\kpp-$v-linux-x86_64.tar.gz", "build\release\kpp-$v-linux-arm64.tar.gz", "build\release\kpp-$v-macos-arm64.tar.xz"
 
       # The release of the highest version (compared as numbers) becomes "Latest", so an older commit's
       # run that finishes after a newer one's (triggers have concurrency groups of their own) never

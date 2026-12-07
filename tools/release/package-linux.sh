@@ -1,9 +1,9 @@
 #!/bin/sh
-# Packages a kpp built on Linux as kpp's Linux release (docs/build.md, "Installing"):
-# build/release/kpp-<version>-linux-x86_64/ with kpp (compiler/build/kpp under the name users type),
-# LICENSE.txt, stdlib/, projectlib/, libraries/ (the official libraries: each one's tracked files) and
-# README.txt; then build/release/kpp-<version>-linux-x86_64.tar.gz. The version and commit are kpp's
-# own (kpp --version), never given by hand. No toolchain inside: a Linux system's clang 19 and lld
+# Packages a kpp built on Linux as kpp's Linux release for the machine's processor (docs/build.md,
+# "Installing"): build/release/kpp-<version>-linux-<arch>/ (x86_64 or arm64) with kpp (compiler/build/kpp
+# under the name users type), LICENSE.txt, stdlib/, projectlib/, libraries/ (the official libraries: each
+# one's tracked files) and README.txt; then build/release/kpp-<version>-linux-<arch>.tar.gz. The version and
+# commit are kpp's own (kpp --version), never given by hand. No toolchain inside: a Linux system's clang 19 and lld
 # build and link (KPP_CLANG, else the clang on PATH; docs/design.md, "Stage 5, kpp on a Linux host").
 # Its smoke test unpacks the tarball outside the repository and runs, there, kpp new and kpp --run
 # (`Hello from kpp`), a project that uses kpp's own json library, and kpp --version (the package's
@@ -16,7 +16,13 @@ printed=$("$compiler" --version | head -n 1)
 version=$(echo "$printed" | sed -n 's/^kpp \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(+dirty\)\{0,1\}\), commit \([0-9a-f]\{40\}\)$/\1/p')
 commit=$(echo "$printed" | sed -n 's/^kpp .*, commit \([0-9a-f]\{40\}\)$/\1/p')
 [ -n "$version" ] && [ -n "$commit" ] || { echo "compiler/build/kpp has no version to package (kpp --version: $printed)"; exit 1; }
-name="kpp-$version-linux-x86_64"
+# (the processor kpp was built for and runs on: this machine's)
+case $(uname -m) in
+  x86_64 | amd64) arch=x86_64 triple=x86_64-unknown-linux-gnu processor=x86-64 ;;
+  aarch64 | arm64) arch=arm64 triple=aarch64-unknown-linux-gnu processor=arm64 ;;
+  *) echo "kpp's Linux release is for x86-64 and arm64, not this processor ($(uname -m))"; exit 1 ;;
+esac
+name="kpp-$version-linux-$arch"
 out="$repository/build/release"
 kpp="$out/$name"
 echo "packaging kpp $version, commit $commit"
@@ -28,13 +34,13 @@ strip "$kpp/kpp" 2>/dev/null || true
 cp "$repository/LICENSE" "$kpp/LICENSE.txt"
 cp -r "$repository/stdlib" "$kpp/stdlib"
 cp -r "$repository/projectlib" "$kpp/projectlib"
-# ThreadSanitizer's and AddressSanitizer's runtimes for Linux x86-64 (--sanitize thread|address; docs/build.md,
-# "Sanitizers"), LLVM 19.1.7's six files (11.6 MB) from LLVM's own release (tools/sysroot/llvm-linux.sh), at
-# their place in clang's resource directory beside kpp, which kpp prefers to its clang's: a clang without
+# ThreadSanitizer's and AddressSanitizer's runtimes for Linux on this processor (--sanitize thread|address;
+# docs/build.md, "Sanitizers"), LLVM 19.1.7's six files (12 MB) from LLVM's release (tools/sysroot/llvm-linux.sh),
+# at their place in clang's resource directory beside kpp, which kpp prefers to its clang's: a clang without
 # compiler-rt's sanitizers (llvm-mingw's, which Factorio's kpp CI links with) then links them too.
-runtimes=$(sh "$repository/tools/sysroot/llvm-linux.sh" | tail -n 1)
-mkdir -p "$kpp/lib/clang/19/lib/x86_64-unknown-linux-gnu"
-cp "$runtimes"/libclang_rt.* "$kpp/lib/clang/19/lib/x86_64-unknown-linux-gnu/"
+runtimes=$(sh "$repository/tools/sysroot/llvm-linux.sh" --arch $arch | tail -n 1)
+mkdir -p "$kpp/lib/clang/19/lib/$triple"
+cp "$runtimes"/libclang_rt.* "$kpp/lib/clang/19/lib/$triple/"
 # The official libraries: each one's tracked files (its tests and licence texts with it), no build/.
 libraries=""
 for dir in "$repository"/libraries/*/; do
@@ -48,7 +54,7 @@ for dir in "$repository"/libraries/*/; do
 done
 cp "$repository/libraries/README.md" "$kpp/libraries/"
 cat > "$kpp/README.txt" <<EOF
-kpp $version for Linux x86-64 (commit $commit)
+kpp $version for Linux $processor (commit $commit)
 
 kpp builds kpp programs: \`kpp\` in a project's directory (its build.kpp), \`kpp new\` makes one,
 \`kpp --run\` builds and runs it, \`kpp --test\` runs its tests. kpp needs clang 19 or later and lld
@@ -59,10 +65,10 @@ Documentation: https://github.com/kovarex/kpp/blob/master/docs/build.md
 The official libraries are in libraries/ ($libraries; libraries/README.md): use("json") finds them
 there when a project has no copy of its own.
 
-lib/clang/19/lib/x86_64-unknown-linux-gnu/ holds ThreadSanitizer's and AddressSanitizer's runtimes
-(--sanitize thread, --sanitize address), LLVM 19.1.7's compiler-rt from LLVM's own Linux release
-(https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7), unchanged: Apache-2.0 WITH
-LLVM-exception, as kpp.
+lib/clang/19/lib/$triple/ holds ThreadSanitizer's and AddressSanitizer's runtimes
+(--sanitize thread, --sanitize address), LLVM 19.1.7's compiler-rt from LLVM's Linux release for
+this processor (https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7), unchanged:
+Apache-2.0 WITH LLVM-exception, as kpp.
 
 Builds and code queries (\`kpp query\`, \`kpp --mcp\`) go through a compile server that keeps the program in memory,
 and \`kpp --lsp\` is the language server, on Linux as on Windows.

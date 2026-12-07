@@ -14,6 +14,7 @@
 # its target (a Windows linker does not follow them), and the packages' copyright files beside them;
 # prints the sysroot. Needs Git for Windows' xz (Windows' tar reads a .deb but cannot decompress xz).
 #   powershell -ExecutionPolicy Bypass -File tools\sysroot\linux.ps1 [-Arch arm64] [-Out compiler\build\sysroots\linux-x86_64]
+# On a Linux host tools/sysroot/linux.sh makes the same sysroot from the same pins: a pin changed here changes there too.
 # The pins come from bullseye's signed index: InRelease (Date: Sat, 09 Aug 2025 09:16:30 UTC, Version
 # 11.11), whose signature checked good with Debian's "Archive Automatic Signing Key (11/bullseye)"
 # (A7236886F3CCCAAD148A27F80E98404D386FA1D9, from https://ftp-master.debian.org/keys/archive-key-11.asc),

@@ -138,5 +138,5 @@ translation unit's `a3` and `t17`, not kpp's variables, and no kpp types.
   `--crc-mode write --crc-file FILE`, and the file compared with the plain build's.
 - Other targets: `spec.cmd --target linux --via-cpp` and `--target linux-arm64 --via-cpp` (built on Windows,
   run under WSL, arm64 under `qemu-aarch64-static`; the sysroot has to have libstdc++, as
-  tools\sysroot\linux.ps1's has). The link takes `-lstdc++` for the C++ exceptions' runtime. A kpp hosted on
-  Linux has no LLVM in it, so `--via-cpp` is run from Windows.
+  tools\sysroot\linux.ps1's and linux.sh's have). The link takes `-lstdc++` for the C++ exceptions' runtime. A kpp
+  hosted on Linux has no LLVM in it, so `--via-cpp` is run from Windows.

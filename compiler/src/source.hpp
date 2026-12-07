@@ -172,8 +172,9 @@ std::filesystem::path compilerPath();
 void setCompilerPath(const std::filesystem::path& path);
 std::filesystem::path defaultStdlib(const std::filesystem::path& compiler);
 // A target's sysroot (its C headers and libraries) that comes with kpp: sysroots\NAME next to it,
-// NAME freebsd-x86_64 or linux-x86_64 (a release brings FreeBSD's; tools\sysroot\freebsd.ps1 and
-// tests\targets.ps1 make them in compiler\build\sysroots for a build of kpp). "" when there is none.
+// NAME freebsd-x86_64, linux-x86_64 or linux-arm64 (a release brings FreeBSD's; tools\sysroot's
+// scripts and tests\targets.ps1 make them in compiler\build\sysroots for a build of kpp). "" when
+// there is none.
 // what is the sysroot's own description (its kpp-sysroot.txt: "FreeBSD 14.3-RELEASE ..."), if any.
 std::filesystem::path defaultSysroot(const std::filesystem::path& compiler, const char* name, std::string* what = nullptr);
 // What is wrong with sdk as the macOS SDK of a build for a Mac (arch "arm64" or "x86_64"), "" when

@@ -1,8 +1,9 @@
-# The Linux jobs' tools (ci.yml's linux_build, linux_spec and linux_host): clang 19, lld, Ninja and
-# CMake, and upstream SDL 3.4.18's headers for the two interop snippets that import SDL3/SDL.h.
+# The Linux jobs' tools (ci.yml's linux_* jobs, on x86-64 and arm64 runners): clang 19, lld, Ninja and CMake, and
+# upstream SDL 3.4.18's headers for the two interop snippets that import SDL3/SDL.h.
 # Sets KPP_CLANG and KPP_SDL_INCLUDE for the job's later steps, and DEBS_FETCHED=1 when the packages
-# came from the mirror, for linux_build alone to save them (one key per run: the matrix's jobs saving
-# under it would collide).
+# came from the mirror, for linux_build (linux_arm64 on arm64) alone to save them (one key per run: the
+# matrix's jobs saving under it would collide). An arm64 runner's packages are kept under a key of their own
+# (debs-key).
 #
 # Clang 19, as the bundled toolchain's (kpp's IR names LLVM 19's intrinsics: clang 18, Ubuntu
 # 24.04's default, links llvm.eh.typeid.for.p0 as an undefined symbol), and its lld; kpp takes
@@ -16,6 +17,10 @@
 # 20261101.360 and timed out, run 42273619572.)
 name: linux tools
 description: clang 19, lld, ninja, cmake (cached .deb files) and SDL3's headers
+inputs:
+  debs-key:
+    description: the .deb files' cache key, before the run's id (linux-arm64-debs on an arm64 runner)
+    default: linux-host-debs
 runs:
   using: composite
   steps:
@@ -23,8 +28,8 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ~/debs
-        key: linux-host-debs-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: linux-host-debs-
+        key: ${{ inputs.debs-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.debs-key }}-
 
     - name: Tools
       shell: bash
@@ -47,7 +52,7 @@ runs:
         echo "KPP_CLANG=/usr/bin/clang-19" >> "$GITHUB_ENV"
         clang-19 --version | head -n 1
         /usr/lib/llvm-19/bin/ld.lld --version
-        echo "CPUs: $(nproc)"
+        echo "CPUs: $(nproc), $(uname -m)"
 
     # Upstream SDL 3.4.18's headers, as ci.yml's spec job has them: SDL's release, kept by actions/cache
     # under its SHA-256 (pinned-download).
