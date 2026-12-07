@@ -804,6 +804,8 @@
 
   // The declaration's type of what an Address names, its arguments applied.
   const Ty* constTargetType(const ConstTarget& t, int depth);
+  // Whether an Address names a function that is noexcept under its arguments (constTargetType's type has no noexcept).
+  bool constFunctionIsNoexcept(const ConstTarget& t);
   // Whether an Address names a variable template's object: its primary and the primary's arguments (constDesignated).
   static bool constVariableTemplate(const ConstTarget& t);
   // The declaration that gives that object's type and value (a specialization its arguments pick, or the primary) and, in s,

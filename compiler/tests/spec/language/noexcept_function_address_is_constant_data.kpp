@@ -1,0 +1,42 @@
+// spec: a noexcept function's address is a constant pointer to a noexcept function, as any function's is to a function: a global holding one, alone or in a table, and a class template's static member table of its static member functions are constant data, so that a global built at startup before them in its file reads them (`true true true`; when the two globals were built at startup too, it read them as null: `false false true`), and a constexpr one is a constant a static_assert reads
+// found making Function hold small callables in itself (kovarex/kpp#178): its tables of each callable's copy, move and destruction, the last two noexcept, were built at startup
+struct Operations
+{
+  void (*copy)(const void* from, void* to) = nullptr;
+  void (*destroy)(void* at) noexcept = nullptr;
+};
+
+i32 released = 0;
+
+void release(void*) noexcept { ++released; }
+void copyBytes(const void*, void*) {}
+
+template<typename T>
+struct Held
+{
+  static void copy(const void*, void*) {}
+  static void destroy(void*) noexcept { released += 10; }
+
+  static const Operations operations = Operations(&This::copy, &This::destroy);
+  static constexpr void (*constantDestroy)(void*) noexcept = &This::destroy;
+};
+
+bool readPointer = destroyPointer != nullptr;
+bool readTable = table.destroy != nullptr;
+bool readHeld = Held<i32>::operations.destroy != nullptr;
+
+void (*const destroyPointer)(void*) noexcept = &release;
+const Operations table = Operations(&copyBytes, &release);
+
+static_assert(Held<u8>::constantDestroy != nullptr);
+
+i32 main()
+{
+  std::println(readPointer, " ", readTable, " ", readHeld);
+  destroyPointer(nullptr);
+  table.destroy(nullptr);
+  Held<i32>::operations.destroy(nullptr);
+  Held<u8>::constantDestroy(nullptr);
+  std::println("released ", released);
+  return 0;
+}

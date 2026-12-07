@@ -640,6 +640,14 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
     const Ty* have = types.unqualified(vt->inner);
     if (have == want || want->kind == TyKind::Void)
       return ConstValue::address(t, *v.target);
+    // A function's address as a pointer to a function without its noexcept ([conv.fctptr]), and a noexcept function's as
+    // a pointer to a noexcept one, which its address is though the type it is given here (declaredTypeOf's) has no
+    // noexcept: `void (*const destroy)(void*) noexcept = &release;`, a table's `FunctionOperations(&This::copy,
+    // &This::relocate, &This::destroy)`. Until 2026-12-07 the second was no constant, so such a table was made at startup,
+    // and a global made before it read it as zero.
+    if (want->kind == TyKind::Function && have->kind == TyKind::Function && types.withNoexcept(have, false) == types.withNoexcept(want, false) &&
+        (!want->isNoexcept() || have->isNoexcept() || constFunctionIsNoexcept(*v.target)))
+      return ConstValue::address(t, *v.target);
     if (std::optional<std::vector<size_t>> base = have->kind == TyKind::Class && want->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
     {
       ConstTarget part = *v.target;
@@ -6410,6 +6418,17 @@ auto GlobalScope::Impl::constTargetType(const ConstTarget& t, int depth) -> cons
   }
   const Ty* declared = d ? declaredTypeOf(d, s.empty() ? nullptr : &s, depth + 1) : nullptr;
   return declared && declared->isKnown() && !types.isDependent(declared) ? declared : nullptr;
+}
+
+auto GlobalScope::Impl::constFunctionIsNoexcept(const ConstTarget& t) -> bool
+{
+  if (t.storage || !t.decl || t.decl->kind != NodeKind::FunctionDecl)
+    return false;
+  Subst s = t.owner ? substFor(t.owner) : Subst{};
+  for (const auto& [param, arg] : t.args)
+    s.pairs.push_back({param, arg});
+  std::optional<bool> noexceptHere = isNoexcept(static_cast<FunctionDecl*>(t.decl), s.empty() ? nullptr : &s);
+  return noexceptHere && *noexceptHere;
 }
 
 auto GlobalScope::Impl::constVariableTemplate(const ConstTarget& t) -> bool
