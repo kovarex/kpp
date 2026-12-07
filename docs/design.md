@@ -3804,11 +3804,12 @@ directory (docs/build.md, "The commands").
 - **Isolation and parallelism.** By default the tests run in worker processes, as many as the hardware threads (then
   the program's `testsWorkers(count)`), no more than the selection's suites, and a selection of one suite in this
   process. `--jobs 0` runs them one after another in this process (a crash ends the run and is reported as that
-  test's; a debugger's breakpoints hold); `--jobs N` uses N processes of the same executable, and a crash fails only
-  its test (the process is started again for the rest of its share). No threads inside one process: tests may use
-  globals. A suite does not wait for its dependencies: the processes share nothing, and the output is said in the
-  suites' order, so `(after failures in: A)` and the root failures come out the same; with `--exit-on-failure` it
-  waits, so that a failure in a dependency stops the run before its dependents.
+  test's; a debugger's breakpoints hold); `--jobs N` uses N processes of the same executable, no more than the
+  selection's suites either, and a crash fails only its test (the process is started again for the rest of its share).
+  No threads inside one process: tests may use globals. A suite does not wait for its dependencies: the processes
+  share nothing, and the output is said in the suites' order, so `(after failures in: A)` and the root failures come
+  out the same; with `--exit-on-failure` it waits, so that a failure in a dependency stops the run before its
+  dependents.
 - **Scheduling.** Without `--durations` whole suites go, the most tests first. With `--durations FILE`, an earlier
   run's `--report` (each line's `"test"`, `"suite"` and `"seconds"`), each test goes on its own, the longest first,
   so a long suite's tests run in several processes at once; a test the file does not name counts its suite's seconds
@@ -3816,11 +3817,14 @@ directory (docs/build.md, "The commands").
   first by the file's seconds for their tests plus their longest chain of dependents.
 - **How the processes work.** The first process runs `testsSetup` (the generators need it) and selects; then the N
   workers start once, with the program's `testsWorkerArguments()`, each runs its own `testsSetup`, and the first
-  process runs no test and gives each idle worker the first suite in that order that may start, over a pipe. The
+  process runs no test and gives each idle worker the first suite in that order that may start, over a pipe. A
+  worker ends, running its `testsTeardown`, once no suite is left to give it, while the others finish theirs. The
   workers send back what each test said, and the first process says it in the order of the suites, `failed:` lines,
   report and summary, so the output is the same whichever finished first (what a test prints itself goes straight to
   the shared stdout). A crash is `failed: S.t (it crashed: exit code 3)`, `"status":"crash"` in the report; a process
-  that ends between tests with a suite in hand has nothing to blame, and the rest of the suite goes on.
+  that ends between tests with a suite in hand has nothing to blame, and the rest of the suite goes on. A process that
+  died starts again only while a suite is left; one that does not (more deaths outside a test than workers) leaves its
+  suite to a running worker, or with none running to one started again where a worker ended.
   `testWorker()` is the worker's number from 1, 0 in the first process and in a run in one process, for what
   processes must not share, such as a directory a hook writes to.
 - **Converted test suites.** The converter turns UnitTest++'s `SUITE`, `TEST`, the fixtures, `DEPENDENCY`, the

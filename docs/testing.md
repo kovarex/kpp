@@ -105,8 +105,8 @@ what runs, so that a run's selection is not typed on the command line each time:
 
 - **space**: the last choice again (kept between runs);
 - **a**: all the tests, in parallel: worker processes as `--jobs` starts them, one per hardware thread (1 to 64, then
-  the program's `testsWorkers(count)`); a test the workers did not run (a worker that ended in its `testsSetup` runs
-  none) failed, and **f** runs it again;
+  the program's `testsWorkers(count)`), no more than the suites; a test the workers did not run (a worker that ended in
+  its `testsSetup` runs none) failed, and **f** runs it again;
 - **A**: all the tests, in this process;
 - **t** / **s**: a test or a suite, found by typing part of its name: each key shows how many match
   and the highlighted one; up and down move it, Enter takes it, Escape goes back;
@@ -139,8 +139,9 @@ in this mode.
 
 The tests run in worker processes (processes, not threads: tests may use globals). By default there are as many as
 `-i`'s **a** starts, one per hardware thread (1 to 64, then the program's `testsWorkers(count)`), and no more than the
-selection's suites; a selection of one suite runs in this process. `--jobs N` starts N; `--jobs 0` runs every test one
-after another in this process (a debugger's breakpoints hold there, as in `-i`).
+selection's suites; a selection of one suite runs in this process. `--jobs N` starts N, no more than the suites either
+(with `--durations`, the tests); `--jobs 0` runs every test one after another in this process (a debugger's breakpoints
+hold there, as in `-i`).
 
 - The workers start once, after the first process's `testsSetup`, with the program's
   `testsWorkerArguments()` added to their command line (the game's: a write directory of their
@@ -152,7 +153,11 @@ after another in this process (a debugger's breakpoints hold there, as in `-i`).
   printed in the suites' dependency order, so the output, the `after failures in` marks and the root
   failures are the same as a run in one process. What a test prints itself goes straight to the
   shared stdout, in the order the workers run it: `--jobs 0` keeps it in the run's order.
-- A worker that crashes fails the test it was in; another takes the rest of its suite.
+- A worker that crashes fails the test it was in, and another takes the rest of its suite; one starts in its place
+  while a suite is left.
+- A worker ends as soon as no suite is left for it: its `testsTeardown` runs, and its memory goes back, while the
+  others finish theirs. A suite that a dead worker leaves when no other worker is running and its place is not
+  started again (workers ended outside a test too often) goes to a worker started again where one ended.
 - A suite does not wait for its dependencies (the processes share nothing), except under
   `--exit-on-failure`, where suites stay whole and wait, so that a failure in a dependency stops the
   run before its dependents.
@@ -169,7 +174,7 @@ customises its tests by defining these functions; each one it does not define do
 | `void testBeforeEach()` | before each test; a failure in it leaves the test's body out |
 | `void testRun(Function<void()> run)` | around each test's body; it may call `run` again |
 | `void testAfterEach()` | after each test; a failure in it fails that test |
-| `void testsTeardown()` | after the last test |
+| `void testsTeardown()` | after the last test (a worker's: once no suite is left for it) |
 | `void testAssertFailed(const char* file, int line, int column, const char* text)` | instead of what a failing `assert` does in a test |
 
 A test build also gives the program `currentTestName()` (the running test's full name),

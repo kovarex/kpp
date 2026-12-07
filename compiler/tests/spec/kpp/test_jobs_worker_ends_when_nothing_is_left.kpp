@@ -1,0 +1,53 @@
+// spec: under --jobs a worker ends once no suite is left for it: its testsTeardown runs, and its memory goes back, while another worker's longer suite still runs, not once the last suite has ended (Long waits for the teardown of Short's worker, up to 60 s)
+// test: --jobs 2
+// exit: 0
+std::filesystem::path runDirectory; // the first process's, which its workers get on their command line
+
+void testsSetup(const std::Vector<std::String>& arguments)
+{
+  if (testWorker() == 0)
+  {
+    // (a directory of this run's own: the snippet may run in two configurations at once)
+    for (u64 n = u64(std::SteadyClock::now().time_since_epoch().count());; ++n)
+    {
+      runDirectory = std::filesystem::temp_directory_path() / std::toString("kpp-spec-test-jobs-worker-ends-", n);
+      if (std::filesystem::create_directory(runDirectory))
+        return;
+    }
+  }
+  for (usize i = 0; i + 1 < arguments.size(); ++i)
+    if (arguments[i] == "--run-directory")
+      runDirectory = std::filesystem::path(arguments[i + 1]);
+}
+
+std::Vector<std::String> testsWorkerArguments()
+{
+  std::Vector<std::String> arguments;
+  arguments.push_back("--run-directory");
+  arguments.push_back(runDirectory.string());
+  return arguments;
+}
+
+void testsTeardown()
+{
+  if (testWorker() != 0)
+    std::filesystem::create_directory(runDirectory / "torn-down");
+  else
+    std::filesystem::remove_all(runDirectory);
+}
+
+suite Short
+{
+  test Ends { }
+}
+
+suite Long
+{
+  test SeesTheOtherWorkerEnd
+  {
+    auto limit = std::SteadyClock::now() + std::Seconds(60);
+    while (!std::filesystem::exists(runDirectory / "torn-down") && std::SteadyClock::now() < limit)
+      std::thisThread::sleepFor(std::Milliseconds(10));
+    check(std::filesystem::exists(runDirectory / "torn-down"));
+  }
+}

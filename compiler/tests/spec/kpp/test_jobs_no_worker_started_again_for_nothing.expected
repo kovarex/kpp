@@ -1,0 +1,3 @@
+failed: Crashes.Dies (it crashed: exit code 3)
+workers started: 2
+2 tests, 1 failed (root failures: Crashes.Dies)
