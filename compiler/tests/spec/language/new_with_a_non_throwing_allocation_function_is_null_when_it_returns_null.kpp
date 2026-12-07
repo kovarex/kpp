@@ -1,0 +1,117 @@
+// spec: an allocation function that is noexcept says it has no block by returning null ([basic.stc.dynamic.allocation] 3), and a new-expression calling it is then null with nothing built, its initializer not evaluated (neither its arguments nor its temporaries): a global placement form, new[] with a cookie, a class's own operator new and new[]; new[] whose count is too large is null without the call ([expr.new] 8, 17); a throwing one is called as before; clang prints the same (g++ throws std::bad_array_new_length for the count, against [expr.new] 8)
+// found reading the non-throwing allocation functions Unreal Engine's BlankProgram replaces (2026-12-07): until then the object was built at the null pointer, a segmentation fault, and new[]'s elements after the cookie at address 8
+struct Arena
+{
+  i32 left = 1;
+  alignas(16) u8 storage[256];
+};
+
+void* operator new(usize size, Arena& arena) noexcept
+{
+  if (arena.left == 0 || size > 256)
+    return nullptr;
+  --arena.left;
+  return &arena.storage[0];
+}
+
+void* operator new[](usize size, Arena& arena) noexcept
+{
+  if (arena.left == 0 || size > 256)
+    return nullptr;
+  --arena.left;
+  return &arena.storage[0];
+}
+
+i32 argument(i32 x)
+{
+  std::println("argument ", x);
+  return x;
+}
+
+struct Note
+{
+  Note(i32 n) : n(n) {}
+  ~Note() { std::println("~Note ", this.n); }
+
+  i32 n = 0;
+};
+
+struct Point
+{
+  Point() { std::println("Point"); }
+  Point(i32 x) : x(x) { std::println("Point ", x); }
+  Point(const Note& note) : x(note.n) { std::println("Point of a note ", this.x); }
+  ~Point() { std::println("~Point ", this.x); }
+
+  i32 x = 0;
+};
+
+class Pooled
+{
+public:
+  static void* operator new(usize size) noexcept
+  {
+    if (This::left == 0)
+      return nullptr;
+    --This::left;
+    return std::malloc(size);
+  }
+
+  static void operator delete(void* p) { std::free(p); }
+
+  static void* operator new[](usize size) noexcept
+  {
+    if (This::left == 0)
+      return nullptr;
+    --This::left;
+    return std::malloc(size);
+  }
+
+  static void operator delete[](void* p) { std::free(p); }
+
+  static i32 left = 1;
+  i32 value = 7;
+};
+
+class Throwing
+{
+public:
+  static void* operator new(usize size) { return std::malloc(size); }
+  static void operator delete(void* p) { std::free(p); }
+
+  i32 value = 9;
+};
+
+i32 main(i32 argc, char**)
+{
+  Arena arena;
+  Point* a = new (arena) Point(argument(1));
+  Point* b = new (arena) Point(argument(2));
+  std::println(a->x, " ", b == nullptr);
+  a->~Point();
+  Arena notes;
+  notes.left = 0;
+  Point* c = new (notes) Point(Note(3));
+  std::println(c == nullptr);
+  Arena many;
+  Point* d = new (many) Point[2];
+  Point* e = new (many) Point[2];
+  std::println(reinterpret_cast<u8*>(d) - &many.storage[0], " ", e == nullptr);
+  d[0].~Point();
+  d[1].~Point();
+  Arena big;
+  i64 count = (i64(1) << 61) + argc;
+  i32* f = new (big) i32[count];
+  std::println(f == nullptr, " ", big.left);
+  Pooled* g = new Pooled;
+  Pooled* h = new Pooled;
+  std::println(g->value, " ", h == nullptr);
+  delete g;
+  Pooled::left = 0;
+  Pooled* i = new Pooled[3];
+  std::println(i == nullptr);
+  Throwing* j = new Throwing;
+  std::println(j->value);
+  delete j;
+  return 0;
+}

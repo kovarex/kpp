@@ -1415,6 +1415,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         return {arrayNew(n, t, static_cast<ArrayType*>(n->type)->size), e->ty};
       std::string r;
       std::vector<std::string> placed; // the placement arguments as a class's operator new took them
+      std::string endL; // (a non-throwing allocation function's: where the object built and its null meet)
+      size_t buildTemps = 0;
       if (n->allocator)
       {
         // The class's own operator new, or a global one the program declares, with the size and
@@ -1432,7 +1434,21 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         std::vector<std::string> leading{"i64 " + std::to_string(sizeOf(t, e))};
         if (n->alignedAllocation)
           leading.push_back("i64 " + std::to_string(alignOf(t, e)));
-        r = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, e), in, "", "", n->placement, e, "", leading, &placed).text;
+        TemplateArgs allocatorArgs = allocationArgs(n->allocator, in, n->allocatorArgs, e);
+        r = callFunction(n->allocator, allocatorArgs, in, "", "", n->placement, e, "", leading, &placed).text;
+        // A non-throwing allocation function says it has no block by returning null ([basic.stc.dynamic.allocation] 3):
+        // the new-expression is then null, and nothing is built, its initializer not evaluated ([expr.new] 17). Until
+        // 2026-12-07 the object was built at null (a program's `operator new(size_t, Arena&) noexcept` that ran out).
+        if (global.isNoexcept(n->allocator, allocatorArgs))
+        {
+          std::string isNull = newTemp(), buildL = newLabel("new.build");
+          endL = newLabel("new.end");
+          fn += "  " + isNull + " = icmp eq ptr " + r + ", null\n";
+          fn += "  br i1 " + isNull + ", label %" + endL + ", label %" + buildL + "\n";
+          blockTerminated = true;
+          startBlock(buildL);
+          buildTemps = statementTemps.size();
+        }
       }
       else if (n->placement.size() == 1)
       {
@@ -1535,6 +1551,12 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       }
       else
         storeZero(t, r, e);
+      if (!endL.empty())
+      {
+        keepOperandTemps(buildTemps); // (the initializer's temporaries exist only when it ran: `new (arena) Point(Note(3))`)
+        emitBranch(endL);
+        startBlock(endL); // (the value: r, which is null when nothing was built)
+      }
       return {r, e->ty};
     }
     case NodeKind::LambdaExpr: return makeClosure(static_cast<LambdaExpr*>(e));
@@ -2126,6 +2148,21 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   const bool inPlace = !n->placement.empty() && !n->allocator;
   if (inPlace && n->placement.size() != 1)
     unsupported(n, "placement new[] with several arguments");
+  // The class's own operator new[], or a global one the program declares (the type checker's choice,
+  // Walker::chooseAllocation). A non-throwing one makes the new-expression null, nothing built, where it gives no block,
+  // and where the count is bad without being called ([expr.new] 8, 17): until 2026-12-07 the elements were built from
+  // address 8, after a null block's cookie.
+  const Ty* allocatorIn = nullptr;
+  TemplateArgs allocatorArgs;
+  if (n->allocator)
+  {
+    allocatorIn = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, n) : nullptr;
+    if (global.owningClass(n->allocator) && !allocatorIn)
+      unsupported(n, "the operator new[] chosen for a class that does not declare it");
+    allocatorArgs = allocationArgs(n->allocator, allocatorIn, n->allocatorArgs, n);
+  }
+  const std::string nullL = n->allocator && global.isNoexcept(n->allocator, allocatorArgs) ? newLabel("newarray.end") : std::string();
+  std::vector<std::string> nullFrom; // (the blocks that come to nullL with no block)
   std::string count = convert(rvalue(sizeExpr), types.sizeType(), n).text;
   std::string stride = "ptrtoint (ptr getelementptr (" + llType(t, n) + ", ptr null, i32 1) to i64)"; // LLVM's own element size
   uint64_t cookie = inPlace ? 0 : arrayCookie(t, n, n->allocator && n->sizedDeallocation);
@@ -2151,7 +2188,13 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     std::string okL = newLabel("newarray.ok"), failL = newLabel("newarray.fail");
     fn += "  br i1 " + bad + ", label %" + failL + ", label %" + okL + "\n";
     startBlock(failL);
-    allocationFailure(n, list.empty() ? "new[]'s count is negative or too large" : "new[]'s count is negative, too large or below its initializer list's length");
+    if (!nullL.empty())
+    {
+      nullFrom.push_back(currentBlock);
+      emitBranch(nullL);
+    }
+    else
+      allocationFailure(n, list.empty() ? "new[]'s count is negative or too large" : "new[]'s count is negative, too large or below its initializer list's length");
     startBlock(okL);
   }
   ensureMalloc();
@@ -2167,11 +2210,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   std::vector<std::string> placed; // the placement arguments as the class's operator new[] took them
   if (n->allocator)
   {
-    // The class's own operator new[], or a global one the program declares, with the size, the
-    // cookie's included, and the placement arguments (the type checker's choice, Walker::chooseAllocation).
-    const Ty* in = global.owningClass(n->allocator) ? declaringClass(t, n->allocator, n) : nullptr;
-    if (global.owningClass(n->allocator) && !in)
-      unsupported(n, "the operator new[] chosen for a class that does not declare it");
+    // The allocator (above), with the size, the cookie's included, and the placement arguments.
     // (a global operator new[](size) for an over-aligned element: the type checker found no aligned one, as for one object)
     if (!global.owningClass(n->allocator) && n->placement.empty() && heapOverAligned(t, n) && !n->alignedAllocation)
       unsupported(n, "new[] of " + types.toString(t, &symbols) + ", aligned to " + std::to_string(alignOf(t, n)) +
@@ -2180,7 +2219,16 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     std::vector<std::string> leading{"i64 " + total};
     if (n->alignedAllocation)
       leading.push_back("i64 " + std::to_string(alignOf(t, n)));
-    block = callFunction(n->allocator, allocationArgs(n->allocator, in, n->allocatorArgs, n), in, "", "", n->placement, n, "", leading, &placed).text;
+    block = callFunction(n->allocator, allocatorArgs, allocatorIn, "", "", n->placement, n, "", leading, &placed).text;
+    if (!nullL.empty())
+    {
+      std::string isNull = newTemp(), buildL = newLabel("newarray.build");
+      fn += "  " + isNull + " = icmp eq ptr " + block + ", null\n";
+      fn += "  br i1 " + isNull + ", label %" + nullL + ", label %" + buildL + "\n";
+      nullFrom.push_back(currentBlock);
+      blockTerminated = true;
+      startBlock(buildL);
+    }
   }
   else if (inPlace)
   {
@@ -2298,7 +2346,21 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     startBlock(endL);
   }
   statementTemps.erase(statementTemps.begin() + mark, statementTemps.begin() + mark + (counted ? 1 : 0) + (released ? 1 : 0));
-  return base;
+  if (nullL.empty())
+    return base;
+  // (null from the blocks that had no block, base from the one that built the elements; an element initializer's
+  // temporaries exist only when it ran)
+  keepOperandTemps(mark);
+  std::string incoming;
+  for (const std::string& from : nullFrom)
+    incoming += (incoming.empty() ? "[ null, %" : ", [ null, %") + from + " ]";
+  if (!blockTerminated)
+    incoming += ", [ " + base + ", %" + currentBlock + " ]";
+  emitBranch(nullL);
+  startBlock(nullL);
+  std::string result = newTemp();
+  fn += "  " + result + " = phi ptr " + incoming + "\n";
+  return result;
 }
 
 auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, FunctionDecl* dealloc, bool sized, bool aligned) -> void

@@ -1360,8 +1360,11 @@ definition is that function (the library's is never a candidate, nor emitted), a
 its own. When a program declares any global allocation function, every new-expression and delete-expression without
 a class's own calls the global ones (a delete the sized one, as clang's sized deallocation; delete[] the sized one
 when there is a cookie; a virtual destructor's through slot -3 with the whole object's size); otherwise new and
-delete allocate with malloc and free themselves. The library's containers allocate with malloc either way
-(docs/stdlib-conformance.md). Not built yet, and an error: an operator new that is a template.
+delete allocate with malloc and free themselves. An allocation function that is noexcept says it has no block by
+returning null ([basic.stc.dynamic.allocation] 3): a new-expression calling one, a class's own or a global one, is then
+null, nothing built and its initializer not evaluated, and new[] of a count that is bad is null without the call
+([expr.new] 8, 17). The library's containers allocate with malloc either way (docs/stdlib-conformance.md). Not built
+yet, and an error: an operator new that is a template.
 
 **Const and volatile.** A const object is never modified: a built-in assignment, compound assignment, increment or
 decrement of a const value, and the implicit copy or move assignment of a const class object, are errors ([expr.ass]
