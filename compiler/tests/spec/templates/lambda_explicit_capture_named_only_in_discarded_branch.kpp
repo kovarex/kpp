@@ -1,0 +1,35 @@
+// spec: a lambda in a function template that captures a parameter by copy by name (`[bonus = 5, owner]`) and names it only inside an `if constexpr` branch the instance discards still holds it (an explicit capture is captured whether the body uses it or not): the closure's type traits (trivially copyable, destructible, nothrow movable) are constants of that instance, so a std::Function holds it in place
+// factorio: GameNotifications' `std::Function<bool()> isValid = [owner] { if constexpr (hasGetEntity<OwnerType>) return owner->getEntity() != nullptr; else return true; };`
+struct WithEntity
+{
+  i32 getEntity() const { return 7; }
+};
+
+struct Without
+{
+};
+
+template<typename T> constexpr bool hasGetEntity = requires(T t) { t.getEntity(); };
+
+template<typename OwnerType>
+std::Function<i32()> makeValid(OwnerType* owner)
+{
+  auto valid = [bonus = 5, owner]
+  {
+    if constexpr (hasGetEntity<OwnerType>)
+      return owner->getEntity() + bonus;
+    else
+      return bonus;
+  };
+  static_assert(std::isTriviallyCopyConstructible<decltype(valid)> && std::isTriviallyDestructible<decltype(valid)> &&
+                std::isNothrowMoveConstructible<decltype(valid)>);
+  return valid;
+}
+
+i32 main()
+{
+  WithEntity with;
+  Without without;
+  std::println(makeValid(&with)(), " ", makeValid(&without)());
+  return 0;
+}

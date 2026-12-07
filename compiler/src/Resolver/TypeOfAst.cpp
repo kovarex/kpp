@@ -3870,6 +3870,13 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       held = types.decay(types.stripRef(init->ty));
     else if (auto it = useTypes.find(d); it != useTypes.end() && plain(it->second))
       held = types.stripRef(it->second);
+    else if (std::optional<Subst> s = lambdaInstanceSubst(lambdaTy))
+    {
+      // A variable of a template's instance that the body does not use there (`[owner]` named only in an
+      // `if constexpr` branch the instance discards): held still, as its type in that instance.
+      if (const Ty* declared = declaredTypeOf(d, &*s, 0); exact(declared))
+        held = types.stripRef(declared);
+    }
     if (!held)
     {
       known = false;

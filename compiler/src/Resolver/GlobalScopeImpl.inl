@@ -1085,6 +1085,17 @@
   };
   std::mutex lambdaEnvMutex;
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
+  // The arguments of the template instance a lambda's closure type was made in (its type's `instance`), by that type: what
+  // types a variable it captures by name and does not use in that instance (closureSlots), whose declaration is the
+  // template's own.
+  std::mutex lambdaInstanceSubstMutex;
+  std::unordered_map<const Ty*, Subst> lambdaInstanceSubsts;
+  std::optional<Subst> lambdaInstanceSubst(const Ty* lambdaTy)
+  {
+    std::lock_guard lock(lambdaInstanceSubstMutex);
+    auto it = lambdaInstanceSubsts.find(types.unqualified(lambdaTy));
+    return it == lambdaInstanceSubsts.end() ? std::nullopt : std::optional<Subst>(it->second);
+  }
   // A lambda written outside any function, with nothing in its brackets, that the interpreter made in a template's
   // instance (constClosure: a class template's static member's initializer): the instance's arguments, by its closure
   // type, which constPointerTo gives the address of its function (ConstTarget::args), so that the code generator emits

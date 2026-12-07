@@ -17665,6 +17665,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       uint32_t element = expansionTrail.empty() ? 0 : expansionTrail.back() + 1;
       const Ty* lambdaTy = types.lambda(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, l->closure, instance, element);
+      if (instance != 0)
+      {
+        std::lock_guard lock(impl.lambdaInstanceSubstMutex);
+        if (!impl.lambdaInstanceSubsts.count(lambdaTy))
+          impl.lambdaInstanceSubsts.emplace(lambdaTy, *instanceArgs);
+      }
       if (generic && !closuresKept)
       {
         Impl::LambdaEnv env;
