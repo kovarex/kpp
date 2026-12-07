@@ -1,0 +1,4 @@
+namespace ccl
+{
+std::UniquePtr<std::String> label(i32 id) { return std::makeUnique<std::String>(twice(std::toString(id))); }
+}

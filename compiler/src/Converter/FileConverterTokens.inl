@@ -1627,6 +1627,51 @@
     {
       return i > 0 && (toks[i - 1].is(P::Dot) || (toks[i - 1].is(P::Arrow) && i + 1 < toks.size() && toks[i + 1].is(P::LParen)));
     }
+    // Whether the bare name at token i is the library's, which C++ finds through a `using namespace std;`
+    // (stdDirectiveRanges, or a header's in headerStdNames) or a header's `using std::NAME;` in a namespace around it
+    // (headerStdNames): a name std has under a kpp name of the library (stdNames), or one of its namespaces the
+    // conversion knows before `::` (`chrono::seconds`), that nothing the program declares hides there: a local or
+    // parameter, a member of a class or namespace around it, a function a namespace around it declares (Mantaflow's own
+    // min would be called), a name declared here, a member reached through `.` or `->`. A directive's names are found as
+    // if declared in the global namespace ([namespace.udir] 2), so the program's global name of that name is found too
+    // and stays the program's. Freestyle's headers say `using namespace std;`, Cycles' util/string.h `using std::string;`
+    // in namespace ccl: until 2026-12-07 their names stayed bare, "not declared" (3,800 errors of kpp's check of Blender).
+    bool stdFoundBare(uint32_t i) const
+    {
+      if (stdDirectiveRanges.empty() && !headerStdNames)
+        return false;
+      if (toks[i].getKind() != TokenKind::Identifier ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+        return false;
+      std::string name(spelling(i));
+      auto mapped = stdNames.find(name);
+      bool namespaceOfStd = (name == "chrono" || name == "views" || name == "ranges" || name == "regex_constants") && i + 1 < toks.size() &&
+                            toks[i + 1].is(P::ColonColon);
+      if (!namespaceOfStd && (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0))
+        return false;
+      uint32_t offset = toks[i].offset;
+      bool directive = false, declaration = false;
+      for (auto [begin, end] : stdDirectiveRanges)
+        if (begin <= offset && offset < end)
+          directive = true;
+      if (headerStdNames)
+      {
+        std::string around = namespaceAround(offset);
+        for (const StdNamesFound& found : *headerStdNames)
+          if (around.compare(0, found.key.size(), found.key) == 0)
+          {
+            if (found.all)
+              directive = true;
+            else if (found.names.count(name))
+              declaration = true;
+          }
+      }
+      if (!directive && !declaration)
+        return false;
+      if (declaredNameAt(i) || memberAccessAt(i) || shadowedAt(name, offset) || programFunctionFoundAt(name, offset))
+        return false;
+      return declaration || !scopeNames || !globalNamed(name);
+    }
     // Whether the name at token i after its class-key is a use of the class (`struct Brush *brush`, `sizeof(struct
     // Brush)`), not a declaration of one (`struct Brush {`, `struct Brush;`, `struct Brush : Base`, `struct Brush<T>`).
     bool elaboratedTypeUseAt(uint32_t i) const
@@ -4696,23 +4741,30 @@
             counts.add("const keys of map entries dropped");
           }
         }
-        if (t.getKind() == TokenKind::Identifier && spelling(i) == "std" && toks[i + 1].is(P::ColonColon) &&
-            toks[i + 2].getKind() == TokenKind::Identifier)
+        // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
+        // header's `using std::string;`), which is converted as if `std::` were written: n is the name's token, i the
+        // first one written (the `std`, or the name).
+        bool qualifiedStd = t.getKind() == TokenKind::Identifier && spelling(i) == "std" && toks[i + 1].is(P::ColonColon) &&
+                            toks[i + 2].getKind() == TokenKind::Identifier;
+        if (qualifiedStd || stdFoundBare(i))
         {
-          std::string name(spelling(i + 2));
-          if (variants && !variants->all.empty() && (name == "get" || name == "holds_alternative" || name == "get_if" || name == "visit"))
+          const uint32_t n = qualifiedStd ? i + 2 : i;
+          std::string name(spelling(n));
+          if (!qualifiedStd)
+            counts.add("bare std names a using-directive or a header's using-declaration finds converted as the library's");
+          if (qualifiedStd && variants && !variants->all.empty() && (name == "get" || name == "holds_alternative" || name == "get_if" || name == "visit"))
             recordVariantUse(name, i);
-          if (name == "source_location" && i + 6 < toks.size() && toks[i + 3].is(P::ColonColon) && spelling(i + 4) == "current" &&
-              toks[i + 5].is(P::LParen) && toks[i + 6].is(P::RParen))
+          if (name == "source_location" && n + 4 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "current" &&
+              toks[n + 3].is(P::LParen) && toks[n + 4].is(P::RParen))
           {
             // `std::source_location loc = std::source_location::current()` as a default argument:
             // kpp's caller location, which the compiler fills at each call (design.md section 7).
-            replace(t.offset, endOffset(i + 6) - t.offset, "caller");
+            replace(t.offset, endOffset(n + 4) - t.offset, "caller");
             counts.add("source_location::current() to caller");
-            i += 6;
+            i = n + 4;
             continue;
           }
-          if ((name == "views" || name == "ranges") && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
+          if ((name == "views" || name == "ranges") && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && toks[n + 2].getKind() == TokenKind::Identifier)
           {
             // std::views and std::ranges::subrange are the library's views, and std::ranges::view_interface and
             // viewable_range what a program's own view derives from and takes (Views.kpp, docs/stdlib/views.md);
@@ -4739,30 +4791,30 @@
               {"ranges::dangling", "std::ranges::Dangling"}, {"ranges::in_out_result", "std::ranges::InOutResult"},
               {"ranges::in_fun_result", "std::ranges::InFunResult"}, {"ranges::min_max_result", "std::ranges::MinMaxResult"},
               {"ranges::view_interface", "std::ViewInterface"}, {"ranges::viewable_range", "std::ViewableRange"}};
-            auto v = viewNames.find(name + "::" + std::string(spelling(i + 4)));
+            auto v = viewNames.find(name + "::" + std::string(spelling(n + 2)));
             if (v != viewNames.end())
             {
-              replace(t.offset, endOffset(i + 4) - t.offset, v->second);
+              replace(t.offset, endOffset(n + 2) - t.offset, v->second);
               bool view = name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" || v->second == "std::ViewInterface" ||
                           v->second == "std::ViewableRange";
               counts.add(view ? "std::views renamed" : "std::ranges algorithms renamed");
-              i += 4;
+              i = n + 2;
               continue;
             }
-            counts.add("std::" + name + "::" + std::string(spelling(i + 4)) + " (no mapping)");
+            counts.add("std::" + name + "::" + std::string(spelling(n + 2)) + " (no mapping)");
           }
-          if (name == "locale" && i + 13 < toks.size() && toks[i + 3].is(P::ColonColon) && spelling(i + 4) == "global" && toks[i + 5].is(P::LParen) &&
-              spelling(i + 6) == "std" && spelling(i + 8) == "locale" && spelling(i + 10) == "classic" && toks[i + 11].is(P::LParen) &&
-              toks[i + 12].is(P::RParen) && toks[i + 13].is(P::RParen) && i + 14 < toks.size() && toks[i + 14].is(P::Semi))
+          if (name == "locale" && n + 11 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "global" && toks[n + 3].is(P::LParen) &&
+              spelling(n + 4) == "std" && spelling(n + 6) == "locale" && spelling(n + 8) == "classic" && toks[n + 9].is(P::LParen) &&
+              toks[n + 10].is(P::RParen) && toks[n + 11].is(P::RParen) && n + 12 < toks.size() && toks[n + 12].is(P::Semi))
           {
             // `std::locale::global(std::locale::classic());` (Main.cpp): the library's text conversion is
             // the classic ("C") locale's always, so making it the global one changes nothing.
-            replace(t.offset, endOffset(i + 14) - t.offset, "/* std::locale::global(std::locale::classic()): kpp converts text as the classic locale */");
+            replace(t.offset, endOffset(n + 12) - t.offset, "/* std::locale::global(std::locale::classic()): kpp converts text as the classic locale */");
             counts.add("std::locale::global(classic) removed");
-            i += 14;
+            i = n + 12;
             continue;
           }
-          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && i + 3 < toks.size() && toks[i + 3].is(P::Less) &&
+          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && n + 1 < toks.size() && toks[n + 1].is(P::Less) &&
               !(i > 1 && toks[i - 2].getKind() == TokenKind::Identifier && isVariantUnionName(spelling(i - 2))))
           {
             // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative
@@ -4770,7 +4822,7 @@
             // `f(T(a, b))`, which sets the typed union's alternative from the value. (Not in a
             // construction of the variant itself, `V(std::in_place_type<T>, a)`, which
             // variantConstruction writes `V(V::T, a)`.)
-            uint32_t j = i + 4;
+            uint32_t j = n + 2;
             int depth = 0;
             for (; j < toks.size(); ++j)
             {
@@ -4787,7 +4839,7 @@
             uint32_t close = closingParenToken(i - 1);
             if (j < toks.size() && toks[j].is(P::Greater) && close != UINT32_MAX && after <= close && (toks[after].is(P::Comma) || after == close))
             {
-              remove(t.offset, endOffset(i + 3) - t.offset); // `std::in_place_type_t<`
+              remove(t.offset, endOffset(n + 1) - t.offset); // `std::in_place_type_t<`
               if (after == close)
                 replace(toks[j].offset, toks[close].offset - toks[j].offset, "()");
               else
@@ -4801,40 +4853,40 @@
               continue;
             }
           }
-          if (name == "thread" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && spelling(i + 4) == "hardware_concurrency")
+          if (name == "thread" && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "hardware_concurrency")
           {
             // A static member whose library name differs: std::thread::hardware_concurrency().
-            replace(t.offset, endOffset(i + 4) - t.offset, "std::Thread::hardwareConcurrency");
+            replace(t.offset, endOffset(n + 2) - t.offset, "std::Thread::hardwareConcurrency");
             counts.add("std static member renamed");
-            i += 4;
+            i = n + 2;
             continue;
           }
-          if (name == "regex_constants" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon))
+          if (name == "regex_constants" && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon))
           {
             // std::regex_constants' types, in the library's names (Regex.kpp, docs/stdlib/regex.md); its constants keep
             // theirs, in std::regexConstants (stdNames).
             static const std::map<std::string_view, std::string_view> regexTypes = {
               {"syntax_option_type", "SyntaxOptionType"}, {"match_flag_type", "MatchFlagType"}, {"error_type", "ErrorType"}};
-            auto r = regexTypes.find(spelling(i + 4));
+            auto r = regexTypes.find(spelling(n + 2));
             if (r != regexTypes.end())
             {
-              replace(t.offset, endOffset(i + 4) - t.offset, "std::regexConstants::" + std::string(r->second));
+              replace(t.offset, endOffset(n + 2) - t.offset, "std::regexConstants::" + std::string(r->second));
               counts.add("std::regex_constants types renamed");
-              i += 4;
+              i = n + 2;
               continue;
             }
           }
-          if (name == "chrono" && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && toks[i + 4].getKind() == TokenKind::Identifier)
+          if (name == "chrono" && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && toks[n + 2].getKind() == TokenKind::Identifier)
           {
-            auto c = chronoNames().find(spelling(i + 4));
+            auto c = chronoNames().find(spelling(n + 2));
             if (c != chronoNames().end())
             {
-              replace(t.offset, endOffset(i + 4) - t.offset, "std::" + c->second);
+              replace(t.offset, endOffset(n + 2) - t.offset, "std::" + c->second);
               counts.add("std::chrono renamed");
-              i += 4;
+              i = n + 2;
               continue;
             }
-            counts.add("std::chrono::" + std::string(spelling(i + 4)) + " (no mapping)");
+            counts.add("std::chrono::" + std::string(spelling(n + 2)) + " (no mapping)");
           }
           auto it = stdNames.find(name);
           std::string to = it == stdNames.end() ? name : it->second;
@@ -4842,13 +4894,13 @@
             {"vector", 1}, {"deque", 1}, {"list", 1}, {"forward_list", 1}, {"set", 2}, {"multiset", 2}, {"map", 3}, {"multimap", 3},
             {"unordered_set", 3}, {"unordered_multiset", 3}, {"unordered_map", 4}, {"unordered_multimap", 4}};
           auto ca = containerArguments.find(name);
-          if (ca != containerArguments.end() && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if (ca != containerArguments.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
             // `std::vector<T, Allocate>`: the library's containers have no allocator parameter, so the
             // argument goes (CommonUtil's eraseIf overloads); a template parameter used only there
             // goes from its template header too (dropAllocatorParameters).
             std::vector<std::pair<uint32_t, uint32_t>> args; // token ranges of the arguments
-            uint32_t j = i + 4, argStart = j;
+            uint32_t j = n + 2, argStart = j;
             uint32_t close = UINT32_MAX; // offset of the `>` that closes the container's arguments
             int angle = 0, paren = 0;
             for (; j < toks.size(); ++j)
@@ -4898,11 +4950,11 @@
               }
             }
           }
-          if ((name == "unique_ptr" || name == "make_unique" || name == "make_unique_for_overwrite") && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if ((name == "unique_ptr" || name == "make_unique" || name == "make_unique_for_overwrite") && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
             // `unique_ptr<T[]>`, `make_unique<T[]>(n)` and `make_unique_for_overwrite<T[]>(n)`: the
             // array form is its own class.
-            uint32_t j = i + 4;
+            uint32_t j = n + 2;
             int depth = 0;
             for (; j < toks.size(); ++j)
             {
@@ -4919,7 +4971,7 @@
               else if (toks[j].is(P::Semi) || toks[j].getKind() == TokenKind::End)
                 break;
             }
-            if (j < toks.size() && j >= i + 6 && toks[j - 1].is(P::RBracket) && toks[j - 2].is(P::LBracket))
+            if (j < toks.size() && j >= n + 4 && toks[j - 1].is(P::RBracket) && toks[j - 2].is(P::LBracket))
             {
               to = name == "unique_ptr" ? "std::UniqueArray" : name == "make_unique" ? "std::makeUniqueArray" : "std::makeUniqueArrayForOverwrite";
               remove(toks[j - 2].offset, endOffset(j - 1) - toks[j - 2].offset);
@@ -4928,11 +4980,11 @@
           }
           auto variable = stdNames.find(name + "_v");
           auto alias = stdNames.find(name + "_t");
-          if (alias != stdNames.end() && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if (alias != stdNames.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
             // `std::make_unsigned<T>::type`: the trait's type, which is the library's MakeUnsigned<T>
             // (what std::make_unsigned_t<T> converts to).
-            uint32_t j = i + 4;
+            uint32_t j = n + 2;
             for (int depth = 0; j < toks.size(); ++j)
             {
               if (toks[j].is(P::Less))
@@ -4956,11 +5008,11 @@
               counts.add("trait class to its type");
             }
           }
-          if (name.compare(0, 3, "is_") == 0 && variable != stdNames.end() && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+          if (name.compare(0, 3, "is_") == 0 && variable != stdNames.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
             // `std::is_member_function_pointer<T>()` and `std::is_const<T>::value`: the trait's
             // value, which is the compiler's isMemberFunctionPointer<T>; kpp has no class form.
-            uint32_t j = i + 4;
+            uint32_t j = n + 2;
             int depth = 0;
             for (; j < toks.size(); ++j)
             {
@@ -4996,18 +5048,18 @@
             to = "::" + to;
             counts.add("std name qualified as global");
           }
-          replace(t.offset, endOffset(i + 2) - t.offset, to);
-          if (it != stdNames.end() && i + 4 < toks.size() && toks[i + 3].is(P::ColonColon) && spelling(i + 4) == name &&
+          replace(t.offset, endOffset(n) - t.offset, to);
+          if (it != stdNames.end() && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == name &&
               isIdentChar(to.back()))
           {
             // The class's constructors by its name: `using std::string::string;` inherits them
             // (TestFlatMap's MoveOnlyString), `using String::String;` in kpp.
-            replace(toks[i + 4].offset, toks[i + 4].length, to.substr(to.rfind(':') == std::string::npos ? 0 : to.rfind(':') + 1));
+            replace(toks[n + 2].offset, toks[n + 2].length, to.substr(to.rfind(':') == std::string::npos ? 0 : to.rfind(':') + 1));
             counts.add("std constructor name renamed");
-            i += 4;
+            i = n + 2;
             continue;
           }
-          i += 2;
+          i = n;
           continue;
         }
         // (kept where it starts a requires-expression's type requirement, `{ typename T::x; }`: without it

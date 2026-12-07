@@ -304,6 +304,41 @@
         out[prefix].insert(nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols));
   }
 
+  // A header's `using namespace std;` and `using std::NAME;` outside functions and classes, one StdNamesFound per
+  // namespace they are written in.
+  void collectStdNamesFound(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::vector<StdNamesFound>& out)
+  {
+    auto in = [&]() -> StdNamesFound&
+    {
+      for (StdNamesFound& found : out)
+        if (found.key == prefix)
+          return found;
+      out.push_back({prefix});
+      return out.back();
+    };
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        collectStdNamesFound(n->decls, prefix + name + "::", symbols, out);
+      }
+      else if (d->kind == NodeKind::UsingDirectiveDecl)
+      {
+        std::string named = nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols);
+        if (named == "std" || named == "::std")
+          in().all = true;
+      }
+      else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
+      {
+        const QualifiedName& name = static_cast<UsingNameDecl*>(d)->name;
+        size_t first = !name.parts.empty() && name.parts[0].symbol == UINT32_MAX ? 1 : 0; // (after a leading `::`)
+        if (name.parts.size() == first + 2 && name.parts[first].symbol != UINT32_MAX && symbols.name(name.parts[first].symbol) == "std" &&
+            name.parts[first + 1].symbol != UINT32_MAX && name.parts[first + 1].special == 0)
+          in().names.insert(std::string(symbols.name(name.parts[first + 1].symbol)));
+      }
+  }
+
   // Each directive collectNamespaceDirectives found as the ScopeNames key of the namespace it names, looked up as C++
   // does, from the namespace it is written in outwards (`using namespace Math;` in UE::Geometry names UE::Math where UE
   // has a Math), `::UE::Math` in the global namespace alone. One naming a namespace the program declares nothing in

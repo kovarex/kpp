@@ -97,6 +97,15 @@
   // {"UE::Math::"}, Unreal's GeometryCore): a name that a directive naming the first finds may be the second's
   // ([namespace.udir] 4: the directives of a directive's namespace come with it).
   using NamespaceDirectives = std::map<std::string, std::set<std::string>>;
+  // What a header's `using namespace std;` (all) or `using std::NAME;`s (names) outside functions and classes bring into
+  // the namespace they are written in (key, a ScopeNames key; "" the global one), where C++ finds the library's names
+  // bare in every file that includes the header (FileConverter::stdFoundBare).
+  struct StdNamesFound
+  {
+    std::string key;
+    bool all = false;
+    std::set<std::string> names;
+  };
 
   // The index of the `,` or `)` that ends the parameter (or default argument) starting at token,
   // skipping nested brackets; UINT32_MAX when a `;` or the end comes first.
