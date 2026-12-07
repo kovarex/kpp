@@ -1,0 +1,16 @@
+// cppinput: an argument whose macro expands to a list (Blender's UNPACK2(v), `((v)[0]), ((v)[1])`), passed on by a
+// variadic macro to another one, is that many arguments of the other macro, as C's rescan reads it: Blender's
+// `CLOG_DEBUG(LOG, "tilt (x=%.4f, y=%.4f)", UNPACK2(tilt_unit))` gives CLOG_AT_LEVEL two arguments for it (until
+// 2026-12-07 the converter split the mark of the argument it passed on at the list's comma, and wrote its first part
+// again and again: all the memory there was)
+
+i32 total = 0;
+
+void report(i32 level, const char *label, f32 x, f32 y) { total = level + i32(x) + i32(y) + (label[0] == 'p' ? 1 : 0); }
+
+i32 main()
+{
+  f32 point[2] = {3.0f, 4.0f};
+  report(2, "point", ((point)[0]), ((point)[1]));
+  return total == 10 ? 0 : 1;
+}

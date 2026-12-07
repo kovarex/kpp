@@ -94,12 +94,44 @@
           out.append(text, i, std::string::npos);
           break;
         }
-        size_t middle = text.find('\x02', open), close = text.find('\x03', middle);
+        size_t middle = text.find('\x02', open), close = middle == std::string::npos ? middle : text.find('\x03', middle);
         out.append(text, i, open - i);
+        if (close == std::string::npos)
+        {
+          // (a mark cut short, which no argument rescanPainted parses leaves any more: the rest, its marks dropped, once;
+          // until 2026-12-07 `close + 1` was 0 there, and the loop wrote the text again and again, all the memory there was)
+          for (size_t k = open + 1; k < text.size(); ++k)
+            if (text[k] != '\x02' && text[k] != '\x03')
+              out += text[k];
+          break;
+        }
         out += rewritten ? text.substr(open + 1, middle - open - 1) : text.substr(middle + 1, close - middle - 1);
         i = close + 1;
       }
       return out;
+    }
+    // Whether text[from, to) has a comma outside parentheses, brackets, braces and literals: an argument passed on
+    // (taggedArgument) that the macro it is passed to reads as several (rescanPainted).
+    static bool commaOutsideParentheses(const std::string& text, size_t from, size_t to)
+    {
+      int depth = 0;
+      for (size_t k = from; k < to; ++k)
+      {
+        char c = text[k];
+        if (c == '(' || c == '[' || c == '{')
+          ++depth;
+        else if (c == ')' || c == ']' || c == '}')
+          --depth;
+        else if (c == ',' && depth == 0)
+          return true;
+        else if (size_t raw = rawStringEnd(text, k); raw != std::string_view::npos)
+          k = raw - 1;
+        else if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
+          for (++k; k < to && text[k] != c; ++k)
+            if (text[k] == '\\')
+              ++k;
+      }
+      return false;
     }
     // A variadic macro's body with each C++20 `__VA_OPT__(x)` made x where its `...` has arguments (present) and
     // nothing where it has none, before the parameters are put in: OpenTTD's Debug and GrfMsg, whose
@@ -1122,6 +1154,26 @@
               bool closed = false;
               for (; k < result.size(); ++k)
               {
+                // An argument an outer macro passed on (taggedArgument), its text and its spelling between the marks, is one
+                // argument of this macro, unless its text has a comma outside parentheses: C's rescan reads that as so many
+                // arguments (Blender's UNPACK2(v), `((v)[0]), ((v)[1])`, which CLOG_DEBUG passes on to CLOG_AT_LEVEL), and its
+                // spelling is no list of them: then its text alone, split at its commas. (Until 2026-12-07 the comma split the
+                // marks, and untagged wrote the first part again and again.)
+                if (result[k] == '\x01')
+                {
+                  size_t middle = result.find('\x02', k), end = middle == std::string::npos ? middle : result.find('\x03', middle);
+                  if (end != std::string::npos && commaOutsideParentheses(result, k + 1, middle))
+                  {
+                    result.replace(k, end + 1 - k, result.substr(k + 1, middle - k - 1));
+                    --k;
+                    continue;
+                  }
+                  if (end != std::string::npos)
+                  {
+                    k = end;
+                    continue;
+                  }
+                }
                 if (result[k] == '(' || result[k] == '[' || result[k] == '{')
                   ++depth;
                 else if (result[k] == ')' || result[k] == ']' || result[k] == '}')
