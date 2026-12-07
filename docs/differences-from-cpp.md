@@ -7,15 +7,14 @@ what to write differently, on one page.
 
 Each entry has a status:
 
-- **built**: works today. Every built entry has a passing snippet in `compiler/tests/spec/` or was
-  tried on kpp (the whole page on 0.2.1804, 2026-11-26), and every example here is built and run by the
-  specification suite: a snippet of `compiler/tests/spec/docs/` holds its lines as this page writes them.
-- **this stage**: planned for the stage that ends with kpp integrated into Factorio's code.
-- **later**: decided, for the stage after that.
+- **built**: works today. Every built entry has a passing snippet in `compiler/tests/spec/` or was tried on kpp, and
+  every example here is built and run by the specification suite: a snippet of `compiler/tests/spec/docs/` holds its
+  lines as this page writes them.
+- **later**: decided, not built yet.
 - **undecided**: proposed or under consideration, with no decision yet.
 
-Rules marked *open* belong to a planned feature whose details are not decided yet. The readme's
-[Planned](../readme.md#planned) lists what is planned, design.md's [Planned](design.md#planned) the language's part of it.
+The readme's [Planned](../readme.md#planned) lists what is planned, design.md's [Planned](design.md#planned) the
+language's part of it.
 
 Not here: bugs and missing C++ features, unless the refusal is deliberate; platform ABI choices that
 match what a C++ compiler does on that target. Where the standard library falls short of its own
@@ -63,7 +62,8 @@ struct Late { int x = 0; };
 - **C++:** `#include`, `#define` and `#if` run before the language.
 - **kpp:** there are no macros. Constants, `config::` values, `if constexpr`, `when`, `assert` and
   `for constexpr` do their work (next section). The converter turns a C++ program's macros into these.
-- **Why:** 22,647 macro expansions in Factorio fell into eleven cases, none needing text substitution.
+- **Why:** the macros of a C++ program fall into a few kinds of use, and each has a feature of the language instead;
+  none needs text substitution.
 - **Rule:** a `#` line in kpp source, `%:` too, is a compile error, each one reported. Spec
   `language/preprocessor_directive_is_error`.
 - **See:** [design 7][d7].
@@ -88,26 +88,25 @@ const int limit = 2;   // error: top-level names are global
 ### `private` makes a name local to its file (built)
 
 - **C++:** file-level `static` and anonymous namespaces.
-- **kpp:** `private` before a top-level declaration. A declaration at namespace scope is never `static`: the
-  word is an error that says to write `private` for a name of its file, or nothing for a global one (in a
-  namespace, or with C linkage, nothing: kovarex, 2026-12-05); until 2026-12-06 kpp took it as nothing, so the
-  name was global, silently. An anonymous namespace makes no name local: two files' names in one are a clash.
-  `private` works in the global namespace only; inside a namespace it is an error. A private function overloads the global functions of its
-  name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
-  one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's
-  global names, so it cannot tell. A library template's instance made in a file does not see that file's private
-  operators for a global class, where C++ finds a static one from the point of instantiation: the instance is one
-  for the program, and its call is an error; a lambda written in the file passes the comparison (kept by
-  kovarex, 2026-12-05). A private operator whose operands such an instance takes without it (a global or member
-  operator, a struct's implicit ==, an enumeration's built-in comparison) is an error at its declaration, as the
-  instance would call that one (2026-12-06).
+- **kpp:** `private` before a top-level declaration. A declaration at namespace scope is never `static`: the word is
+  an error that says to write `private` for a name of its file, or nothing for a global one (in a namespace, or with C
+  linkage, nothing). An anonymous namespace makes no name local: two files' names in one are a clash. `private` works
+  in the global namespace only; inside a namespace it is an error. A private function overloads the global functions
+  of its name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
+  one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's global
+  names, so it cannot tell. A library template's instance made in a file does not see that file's private operators
+  for a global class, where C++ finds a static one from the point of instantiation: the instance is one for the
+  program, and its call is an error; a lambda written in the file passes the comparison. A private operator whose
+  operands such an instance takes without it (a global or member operator, a struct's implicit ==, an enumeration's
+  built-in comparison) is an error at its declaration, as the instance would call that one.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
   `kpp/private_name_from_another_file_is_error`, `kpp/top_level_static_is_error`,
   `kpp/static_in_a_namespace_is_error`, `kpp/private_operators_of_two_files`,
   `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
   `kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error`,
-  `kpp/private_operator_beside_a_structs_implicit_equality_is_error`, `kpp/private_operator_hiding_a_global_one_is_error`.
+  `kpp/private_operator_beside_a_structs_implicit_equality_is_error`,
+  `kpp/private_operator_hiding_a_global_one_is_error`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper
@@ -140,11 +139,12 @@ int helper(int) { return 2; }
 
 ### The standard library is the library `std` (built)
 
-- **C++:** `std` is a namespace; `using namespace std;` is allowed, and a program may not add to it, apart from specializations.
-- **kpp:** `std` is a scoped library, so `using namespace std;` is an error, as for every library. Its names are kpp's (`std::String`,
-  `std::Vector`, `std::println`), and C's stay global, never `std::sqrt`. A top-level `using std::String;` is allowed and reaches the whole
-  program.
-- **Why:** a program's own `Map` or `Vector` stands beside the library's (kovarex, 2026-11-09).
+- **C++:** `std` is a namespace; `using namespace std;` is allowed, and a program may not add to it, apart from
+  specializations.
+- **kpp:** `std` is a scoped library, so `using namespace std;` is an error, as for every library. Its names are kpp's
+  (`std::String`, `std::Vector`, `std::println`), and C's stay global, never `std::sqrt`. A top-level `using
+  std::String;` is allowed and reaches the whole program.
+- **Why:** a program's own `Map` or `Vector` stands beside the library's.
 - **See:** [design 16][d16]; specs `kpp/std_scope_names`, `kpp/std_scope_using_namespace_is_error`.
 
 ### C is the only foreign language (built)
@@ -182,7 +182,7 @@ int main() { std::println(sqrt(2.0)); return 0; }
 - **C++:** only inside functions, and outside a template a discarded statement is still checked.
 - **kpp:** also at namespace and class scope. In any function the branch a constant condition discards
   is not checked, so it may name what only the other configuration declares. It must still parse.
-- **Why:** one source holds debug and release code, as the converted game's `#ifdef DEBUG` does.
+- **Why:** one source holds debug and release code, as a C++ program's `#ifdef DEBUG` does.
 - **See:** [design 7][d7]; specs `language/discarded_branch_in_plain_function`,
   `kpp/config_debug_branch_names_debug_only_members`.
 
@@ -202,8 +202,8 @@ struct Line
 - **kpp:** when every branch but one always leaves (`return`, `throw`, `break`, `continue`, `goto`),
   the statements after the if in its block, up to the next case label, belong to the one that does
   not, and are discarded with it. A label among them is an error.
-- **Why:** an early return for the types a template does not handle, without nesting the rest in an
-  `else` (kovarex, 2026-11-21). C++ code means the same; kpp only accepts more.
+- **Why:** an early return for the types a template does not handle, without nesting the rest in an `else`. C++ code
+  means the same; kpp only accepts more.
 - **See:** [design 7][d7]; specs `kpp/if_constexpr_early_exit_discards_the_rest`,
   `kpp/if_constexpr_early_exit_label_in_the_rest_is_error`.
 
@@ -247,12 +247,12 @@ when (config::timeMeasuring) TimeMeasurer timer("buildPhase");
 
 - **C++:** macros: `assert`, logging macros that vanish, `__FILE__` and `__LINE__`, or
   `std::source_location`.
-- **kpp:** `assert(e);` and `release_assert(e);` are statements, and take a message as Text pieces after
-  the condition, made only when it fails (`assert(n > 0, "n = ", n);`, 2026-11-17). A `conditional(constant)` function's
-  calls compile to nothing when it is false, arguments unevaluated. `std::CallerLocation here = caller` as a
-  parameter is filled at the call site, and `caller.line()` (`file_name()`, `column()`, `function_name()`) in a default
-  argument is the call site's, what clang's `__builtin_LINE()` defaults convert to (2026-11-23).
-- **Why:** these were the macros no function could replace.
+- **kpp:** `assert(e);` and `release_assert(e);` are statements, and take a message as Text pieces after the
+  condition, made only when it fails (`assert(n > 0, "n = ", n);`). A `conditional(constant)` function's calls compile
+  to nothing when it is false, arguments unevaluated. `std::CallerLocation here = caller` as a parameter is filled at
+  the call site, and `caller.line()` (`file_name()`, `column()`, `function_name()`) in a default argument is the call
+  site's, what clang's `__builtin_LINE()` defaults convert to.
+- **Why:** these are the macros no function can replace.
 - **See:** [design 7][d7]; specs `kpp/asserts_and_config`, `kpp/assert_message_pieces`.
 
 ```cpp
@@ -339,7 +339,7 @@ int main()
 - **C++:** the comparison of `a` with `b >> c`, unless `a` is a template.
 - **kpp:** an error naming both readings: `x < (y >> 2)` or `x<y> > 2`. `>>` still closes nested
   template arguments, as in `std::Vector<std::Vector<int>>`.
-- **Why:** without knowing what `a` is, either reading is a guess. This one silently broke a mipmap loop.
+- **Why:** without knowing what `a` is, either reading is a guess.
 - **See:** [design 22][d22]; spec `language/less_than_then_shift_needs_parentheses`.
 
 ### `(T)(x)` before `.`, `->`, `[`, `(`, `++` or `--` is an error (built)
@@ -350,11 +350,11 @@ int main()
   `(Box)(Count)(item).kind`. Without a postfix operator `(T)(x)` is the cast `T(x)`; casts one after
   another, `(u64)(u32)(x)`, and a cast to a type written with a keyword, a `*` or a number type's name
   (`(i32)(box).value`, `(Box)(i32)(item).kind`) read as in C++.
-- **Why:** without name lookup the parser cannot tell `(T)` from a parenthesised function, so it reads a
-  call that the postfix applies to. Until 2026-11-29 `(Counter)(count)++` silently incremented a copy,
-  and until 2026-12-02 `(Box)(i32)(item).kind` took the member of a Box made of item.
+- **Why:** without name lookup the parser cannot tell `(T)` from a parenthesised function, so it would read a call
+  that the postfix applies to: `(Counter)(count)++` would increment a copy, silently.
 - **See:** [design 22][d22]; specs `language/parenthesised_type_before_a_postfix_expression_is_error`,
-  `language/chained_casts_of_parenthesised_type_names`, `language/casts_one_after_another_before_a_postfix_expression`,
+  `language/chained_casts_of_parenthesised_type_names`,
+  `language/casts_one_after_another_before_a_postfix_expression`,
   `language/casts_one_after_another_before_a_postfix_expression_is_error`.
 
 ### Template arguments by the token after `>` (built)
@@ -389,7 +389,8 @@ Container::value_type first(const Container& container) { return container[0]; }
   each, off by default so far. Like C++'s `int`, the names are built in: only a data member, a member
   function or an enumerator may take one (`typedef uint8_t u8;` or a local `i16` is an error, which the
   converter drops or renames), and a bare name of one is kpp's type in every file.
-- **Why:** kovarex: "I always didn't like that they were so ambigous."
+- **Why:** each name says its size and whether it is signed, where C's do not (`long` is 32 bits on Windows and 64 on
+  Linux).
 - **See:** [design 13][d13]; specs `language/kpp_number_names_are_types_to_the_parser`,
   `language/c_type_names_outside_extern_c_warn`, `language/integer_types_are_distinct`,
   `language/kpp_number_name_declared_is_error`, `language/kpp_number_name_as_a_member_or_enumerator`.
@@ -409,17 +410,17 @@ Container::value_type first(const Container& container) { return container[0]; }
   Among overloads C++ finds alike, one that would take the 0 as a pointer is no candidate, so
   `take(0)` with `take(u64)` and `take(const char*)` is `take(u64)`, where C++ finds it ambiguous.
   Imported C keeps C's rule.
-- **Why:** kovarex: "writing 0 instead of nullptr is not nice".
-- **See:** [kpp v0][dv0]; specs `language/zero_literal_as_pointer_is_error`,
+- **Why:** a null pointer is written `nullptr`, which says what it is, and no overload takes a 0 as a pointer by
+  surprise.
+- **See:** [The core language][dv0]; specs `language/zero_literal_as_pointer_is_error`,
   `language/literal_zero_never_chooses_a_pointer_overload`.
 
 ### A string literal does no pointer arithmetic with `+` (built)
 
 - **C++:** `"abc" + 1` is a pointer into the literal.
-- **kpp:** an error. `"x = " + value` is text when the other side is a String or StringView, and C text
-  plus C text (string literals, char arrays, char pointers: `"names." + kind.str()`) is a new String, where
-  C++ adds no two pointers (2026-11-17); any other pointer plus a pointer is an error, as in C++;
-  `&"abc"[n]` is the pointer.
+- **kpp:** an error. `"x = " + value` is text when the other side is a String or StringView, and C text plus C text
+  (string literals, char arrays, char pointers: `"names." + kind.str()`) is a new String, where C++ adds no two
+  pointers; any other pointer plus a pointer is an error, as in C++; `&"abc"[n]` is the pointer.
 - **Why:** a reader expects text, and the program gets the wrong address silently.
 - **See:** [design 14][d14]; spec `language/string_literal_plus_integer_is_error`.
 
@@ -448,9 +449,9 @@ Container::value_type first(const Container& container) { return container[0]; }
 ### `long double` is `double`, and `char` is always signed (built)
 
 - **C++:** both follow the target: 80-bit `long double` on x86-64 Linux, unsigned `char` on Linux arm64.
-- **kpp:** `long double` is `double` on every target; a C function that uses a different `long double`
-  (imported, or declared `extern "C"` in kpp with no kpp body) is an error where it is used, and the
-  library's `strtold` is `strtod`'s value. `char` stays signed when arm64 comes.
+- **kpp:** `long double` is `double` on every target; a C function that uses a different `long double` (imported, or
+  declared `extern "C"` in kpp with no kpp body) is an error where it is used, and the library's `strtold` is
+  `strtod`'s value. `char` is signed on every target, Linux arm64 too.
 - **Why:** kpp's meaning does not change with the target.
 - **See:** [Targets and hosts][dtargets]; specs `interop/c_long_double_function_off_windows_is_error`,
   `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`.
@@ -463,17 +464,16 @@ Container::value_type first(const Container& container) { return container[0]; }
   (`Out& operator<<(Out&, void)`), and a void expression is passed to it (`out << f()` for a `void f()`); a lone
   `(void)` still means no parameters. A typed union's alternative of type void reads as the void value
   (`out << u[a]`), so code over every alternative needs no `if constexpr` for those without data.
-- **Why:** kovarex (2026-11-17), for InputAction's save: "being able to get void for these would generally
-  improve generic code related to these union enums".
+- **Why:** generic code over a typed union's alternatives handles those without data as it handles the rest.
 - **See:** [design 8.5][d8]; specs `kpp/void_value`, `kpp/typed_union_void_alternative`.
 
 ### Undecided number types (undecided)
 
-- **`float` and `double`:** deprecated like `int`, or plain synonyms of `f32` and `f64`. They work today.
+- **`float` and `double`:** deprecated like `int`, or plain synonyms of `f32` and `f64`. Both are accepted.
 - **`char`:** proposed to stay as the UTF-8 code unit, with no warning; the alternative is a `c8`.
 - **`u128` and `i128`:** proposed, not built. `f16` is proposed for later.
-- **`--c-type-warnings`:** on by default once the converter and the library have moved; whether it ever
-  becomes an error is kovarex's call.
+- **`--c-type-warnings`:** on by default once the converter and the library have moved; whether it ever becomes an
+  error is not decided.
 - **See:** [design 13][d13].
 
 ## Classes
@@ -481,13 +481,12 @@ Container::value_type first(const Container& container) { return container[0]; }
 ### `struct` is a public value type (built)
 
 - **C++:** `struct` and `class` differ only in default access.
-- **kpp:** a struct's members and bases are all public, it has no virtual functions, and it cannot
-  derive from a polymorphic class: each is an error, "make it a class". Constructors, a destructor,
-  methods, operators and friends are fine. `class` is as in C++, access checked.
-  `std::isStruct<T>` (built, 2026-11-18) tells the two apart in a template, so generic code can
-  read a struct's members by inspection (`for constexpr (auto m : members(T))`) and leave a class
-  to its own code; C++ has no such trait.
-- **Why:** the keyword now tells the reader something, and 96% of the game's structs already fit.
+- **kpp:** a struct's members and bases are all public, it has no virtual functions, and it cannot derive from a
+  polymorphic class: each is an error, "make it a class". Constructors, a destructor, methods, operators and friends
+  are fine. `class` is as in C++, access checked. `std::isStruct<T>` tells the two apart in a template, so generic
+  code can read a struct's members by inspection (`for constexpr (auto m : members(T))`) and leave a class to its own
+  code; C++ has no such trait.
+- **Why:** the keyword tells the reader something, and most structs of C++ code already fit.
 - **See:** [struct and class][dstruct]; specs `classes/struct_private_member_is_error`,
   `classes/struct_virtual_function_is_error`, `classes/struct_base_not_public_is_error`,
   `classes/struct_deriving_from_polymorphic_class_is_error`, `kpp/is_struct_trait`.
@@ -496,16 +495,15 @@ Container::value_type first(const Container& container) { return container[0]; }
 
 - **C++:** `class B : public virtual A`.
 - **kpp:** an error. A base reached along two paths is two subobjects, as for a non-virtual base in C++.
-- **Why:** deliberately left out (kovarex confirmed it on 2026-11-06).
+- **Why:** deliberately left out.
 - **See:** [design 9][d9]; spec `classes/virtual_base_is_not_supported`.
 
 ### `[*this]` is refused (built)
 
 - **C++:** a lambda captures a copy of the object.
-- **kpp:** an error. A copy of the object is an explicit init-capture, `[copy = this]`, used as `copy.x`;
-  `[&this]` captures it by reference, and `[this]` is the error "write `&this`, not `this`" (kovarex,
-  2026-11-07: a silent copy would be a big gotcha). `[=]` never captures the object. Nothing in the game or
-  the libraries copies it today.
+- **kpp:** an error. A copy of the object is an explicit init-capture, `[copy = this]`, used as `copy.x`; `[&this]`
+  captures it by reference, and `[this]` is the error "write `&this`, not `this`". `[=]` never captures the object.
+- **Why:** a silent copy of the object would be a trap, so a copy is written out.
 - **See:** [design 6][d6]; spec `language/lambda_capture_of_this_by_copy_is_error`.
 
 ### Returning a local is guaranteed to build it in place (built)
@@ -539,7 +537,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 - **C++:** `override` is optional.
 - **kpp:** every function that overrides a virtual one says so, `override` or `final`, but a destructor
   (below), checked in each instance of a class template whose base is its parameter.
-- **Status:** an error since 2026-11-07 ([design 23b](design.md)).
+- **Status:** an error ([design 23b](design.md)).
 - **Why:** a change in a base cannot silently unhook an override.
 - **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
 
@@ -549,7 +547,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   without it inherits its base's, which names the grandparent.
 - **kpp:** every class with a base has the member alias `super`, its first listed base. Nothing may declare
   `super`; another base is named by its own name.
-- **Status:** built 2026-11-10 ([design 23f](design.md)); the converter drops the game's `using super = FirstBase;`.
+- **Status:** built ([design 23f](design.md)); the converter drops a C++ class's `using super = FirstBase;`.
 - **Why:** one line less in every derived class, and `super` never silently skips a level.
 - **See:** specs `kpp/super_names_the_first_base`, `kpp/super_without_a_base_is_error`, `kpp/super_declared_is_error`.
 
@@ -557,52 +555,48 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 
 - **C++:** a destructor is virtual only when declared so, its own or a base's; `delete` through a base
   whose destructor is not virtual is undefined behaviour.
-- **kpp:** a class with a virtual function, its own or a base's, always has a virtual destructor, written
-  or not (kovarex, 2026-11-07). `virtual ~X()` is allowed and redundant, and so is `~X() override` over a
-  base whose destructor is virtual by the rule. Such a destructor is not trivial, as no virtual one is:
-  `std::isTriviallyDestructible<Shape>` is false where C++ answers true. A derived class's destructor that may
-  throw needs the base's to say `noexcept(false)`, as C++ requires of a virtual one.
-- **Status:** built 2026-11-09 ([design 23b](design.md)); 942 classes of the game change (counted 2026-11-07), 48 gaining
-  the slot (an implicit destructor's after the class's own virtual functions, a declared one's where it is
-  declared). `--override-warnings`, which listed them, is gone.
+- **kpp:** a class with a virtual function, its own or a base's, always has a virtual destructor, written or not.
+  `virtual ~X()` is allowed and redundant, and so is `~X() override` over a base whose destructor is virtual by the
+  rule. Such a destructor is not trivial, as no virtual one is: `std::isTriviallyDestructible<Shape>` is false where
+  C++ answers true. A derived class's destructor that may throw needs the base's to say `noexcept(false)`, as C++
+  requires of a virtual one.
+- **Status:** built ([design 23b](design.md)). A destructor virtual by the rule takes its vtable slot after the
+  class's own virtual functions when it is implicit, where it is declared otherwise.
 - **`[[foreign_vtable]]`:** a class whose vtable an outside ABI fixes (a COM interface) says so, inherited:
   it gets no destructor in its vtable, and `delete` through a pointer to it is an error.
 - **Why:** deleting through a base always runs the right destructor.
-- **See:** specs `classes/polymorphic_class_destructor_is_virtual`, `classes/polymorphic_class_destructor_is_not_trivial`,
-  `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
+- **See:** specs `classes/polymorphic_class_destructor_is_virtual`,
+  `classes/polymorphic_class_destructor_is_not_trivial`, `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
 
 ### Required `this.` and `This` (built)
 
 - **C++:** a member is named bare; a class names itself by its name and arguments.
-- **kpp:** an instance's member is written `this.x`, so adding a local or a global never changes an
-  existing line (kovarex, 2026-11-07: `this` is a reference everywhere, so the readme's "required
-  `this->`" is `this.`). `This` is a type keyword for the class around the code, the current instance of a
-  class template (`This` for `Vector<T>`), in the class's own base clause too (CRTP: `class Widget : public
-  Counter<This>`), and inside an enum's methods the enum (`This::North`), in an enumerator's value the class
-  around the enum; a
-  static is `This::count` or `Train::count`, never `this.count`; nested types and enumerators stay bare.
-  `This` is built, and reserved in kpp code (not in imported C, where it stays a name): C++ that names
-  something `This` must rename it; the game and our kpp have no such name. A bare name is a local, a parameter or a global, never a
-  member: `void setX(i32 x) { this.x = x; }`. The member a member initializer names stays bare
-  (`: speed(speed)`), as do `using` declarations and declared types. All kpp code follows it, the
-  stdlib and libraries too; imported headers are exempt. A member function is called `this.update()`, a
-  static one `This::create()`.
-- **Status:** built, the only meaning (2026-11-10): in every kpp file, the stdlib's too; `--this-pointer` gives a program's own files C++'s meaning for `--this-warnings`, which lists each bare member with its fix ([design 23c](design.md)).
+- **kpp:** an instance's member is written `this.x`, so adding a local or a global never changes an existing line.
+  `This` is a type keyword for the class around the code, the current instance of a class template (`This` for
+  `Vector<T>`), in the class's own base clause too (CRTP: `class Widget : public Counter<This>`), and inside an enum's
+  methods the enum (`This::North`), in an enumerator's value the class around the enum; a static is `This::count` or
+  `Train::count`, never `this.count`; nested types and enumerators stay bare. `This` is built, and reserved in kpp
+  code (not in imported C, where it stays a name): C++ that names something `This` must rename it. A bare name is a
+  local, a parameter or a global, never a member: `void setX(i32 x) { this.x = x; }`. The member a member initializer
+  names stays bare (`: speed(speed)`), as do `using` declarations and declared types. All kpp code follows it, the
+  stdlib and libraries too; imported headers are exempt. A member function is called `this.update()`, a static one
+  `This::create()`.
+- **Status:** built, the only meaning: in every kpp file, the stdlib's too; `--this-pointer` gives a program's own
+  files C++'s meaning for `--this-warnings`, which lists each bare member with its fix ([design 23c](design.md)).
 - **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
 
 ### `this` is a reference (built)
 
 - **C++:** `this` is a pointer.
-- **kpp:** `this` is a reference everywhere (kovarex, 2026-11-07): `this.x` is the member access and
-  `this->x` the class's `operator->`; `return this;` where C++ writes `return *this;`, and `*this` is the
-  class's `operator*`, an error when it has none; `&this` is the pointer (`foo(&this)`, `delete &this`);
-  `this == other` compares the objects; `[&this]` captures it by reference and `[copy = this]` copies it,
-  while `[this]` and `[*this]` are errors, and `[=]` never captures it; `this` is never null, so
-  `if (this)` is an error. In an enum's methods it is the value.
-- **Status:** built, the only meaning (2026-11-10), in every kpp file, the standard library's too; C++
-  read by the converter and C headers keep C++'s pointer. `--this-pointer` gives a program's own files the
-  pointer back, for `--this-reference-warnings`, which lists each use that changes (convert.cmd's way); the game has 185,189 lines of `this->`, 5,097 of `*this` and 8,707 using its address
-  ([design 23d](design.md)). Specs `language/this_is_a_reference`, `this_is_a_reference_through_bases_and_constants`,
+- **kpp:** `this` is a reference everywhere: `this.x` is the member access and `this->x` the class's `operator->`;
+  `return this;` where C++ writes `return *this;`, and `*this` is the class's `operator*`, an error when it has none;
+  `&this` is the pointer (`foo(&this)`, `delete &this`); `this == other` compares the objects; `[&this]` captures it
+  by reference and `[copy = this]` copies it, while `[this]` and `[*this]` are errors, and `[=]` never captures it;
+  `this` is never null, so `if (this)` is an error. In an enum's methods it is the value.
+- **Status:** built, the only meaning, in every kpp file, the standard library's too; C++ read by the converter and C
+  headers keep C++'s pointer. `--this-pointer` gives a program's own files the pointer back, for
+  `--this-reference-warnings`, which lists each use that changes ([design 23d](design.md)). Specs
+  `language/this_is_a_reference`, `this_is_a_reference_through_bases_and_constants`,
   `this_reference_old_forms_is_error`, `this_reference_capture_of_this_is_error` and
   `this_reference_old_form_in_a_requires_expression_is_error`.
 - **Why:** one meaning of `this` in every place, and `*this` gone from the code.
@@ -611,21 +605,17 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
 ### Explicit by default (built)
 
 - **C++:** a constructor or conversion operator converts implicitly unless marked `explicit`.
-- **kpp:** it converts implicitly only when marked `implicit`, and `explicit` is gone: plain `explicit`
-  is an error, and `explicit(cond)` is written `implicit(cond)`. A function argument's braces name their
-  type: `draw(Color{1, 0, 0})`, not `draw({1, 0, 0})`, a template parameter's too once the call decided it
-  (`std::exchange(handle, Handle{})`, where C++ takes `{}` as the default `U = T`), unless the parameter is an
-  InitializerList (`std::max({a, b, c})`) or they are a container's list, which its InitializerList constructor
-  marked `implicit` takes (`fill({1, 2, 3})` of a `const std::Vector<i32>&`: every std container's is marked; since
-  2026-12-05); nested braces never need one. In `return {x, y};` and `Color c = {1, 0, 0};` a list of two or more
-  values takes any constructor, and `{a}` needs `implicit`. A default
-  constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked
-  conversion; `Box b = 5;` deduces from marked constructors only.
-- **Status:** built, with every rule's error: the default since 2026-11-08 (behind `--explicit-by-default` from
-  2026-11-07 until the game, the stdlib, the libraries and the specs built with it). An unmarked constructor
-  converts only in the C++ that `--convert` reads.
-- **Why:** an implicit conversion should be something the author asked for, and a keyword that does
-  nothing goes (kovarex, 2026-11-07).
+- **kpp:** it converts implicitly only when marked `implicit`, and `explicit` is gone: plain `explicit` is an error,
+  and `explicit(cond)` is written `implicit(cond)`. A function argument's braces name their type: `draw(Color{1, 0,
+  0})`, not `draw({1, 0, 0})`, a template parameter's too once the call decided it (`std::exchange(handle, Handle{})`,
+  where C++ takes `{}` as the default `U = T`), unless the parameter is an InitializerList (`std::max({a, b, c})`) or
+  they are a container's list, which its InitializerList constructor marked `implicit` takes (`fill({1, 2, 3})` of a
+  `const std::Vector<i32>&`: every std container's is marked); nested braces never need one. In `return {x, y};` and
+  `Color c = {1, 0, 0};` a list of two or more values takes any constructor, and `{a}` needs `implicit`. A default
+  constructor is never a conversion; `if (x)` takes an unmarked `operator bool`, a `switch` a marked conversion; `Box
+  b = 5;` deduces from marked constructors only.
+- **Status:** built, with every rule's error. An unmarked constructor converts only in the C++ that `--convert` reads.
+- **Why:** an implicit conversion should be something the author asked for, and a keyword that does nothing goes.
 - **See:** [design 6][d6] and its "Explicit by default" entry; specs `kpp/implicit_constructors`,
   `kpp/implicit_condition`, `kpp/explicit_by_default` and its `_is_error` ones,
   `kpp/explicit_by_default_braced_argument_of_a_container_names_no_type`.
@@ -638,15 +628,14 @@ struct Celsius { implicit Celsius(double degrees); };
 
 - **C++:** declaring any constructor drops the implicit default constructor ([class.default.ctor] 1), so a
   class that adds `T(int)` writes `T() = default;` back to keep `T x;` working.
-- **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose
-  parameters all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be
-  default-initialized (a reference or const scalar member without an initializer, a member or base without
-  one). `std::isConstructible<T>` and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a
-  class with only other constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are
-  the checker's error naming why. A kpp enum with constructors keeps its implicit default the same way, which
-  makes the zero value (2026-11-21, the game's RailLayer).
-- **Why:** kovarex (2026-11-17), after removing a `RemoteViewSurfaceData() = default;` from the game: the same
-  annoyance as with the union enum class's creators below; nothing is dropped, nothing is written back.
+- **kpp:** other constructors leave it. It is gone only when the class declares its own `T()` (or one whose parameters
+  all have defaults) or deletes it with `T() = delete;`, and, as in C++, when a part cannot be default-initialized (a
+  reference or const scalar member without an initializer, a member or base without one). `std::isConstructible<T>`
+  and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a class with only other
+  constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are the checker's error
+  naming why. A kpp enum with constructors keeps its implicit default the same way, which makes the zero value.
+- **Why:** a `T() = default;` written back only to keep `T x;` working is noise, as with the union enum class's
+  creators below; nothing is dropped, nothing is written back.
 - **See:** [design 29][d29]; specs `classes/implicit_default_constructor_beside_others`,
   `language/default_initialized_variable_without_default_constructor_is_error`.
 
@@ -670,12 +659,12 @@ struct Handle
 
 - **C++:** declaring any constructor makes a class no aggregate ([dcl.init.aggr] 1), so a struct that adds a
   loading constructor writes the member-wise one back by hand.
-- **kpp:** a struct's members take values in order (`S(a, b)`, `S{a, b}`, `return {a, b};`, `new S(a, b)`), a value for
-  each, wherever no constructor it declares takes them; designated names (`S{.b = x}`) may leave members out. A declared constructor that takes them is chosen first, a deleted one
-  turns the member-wise construction off for its arguments, and `std::isConstructible` answers by both. A class keeps C++'s
-  rule.
-- **Why:** kovarex (2026-11-18): hand-written constructors that only store their parameters, 356 of them in the game,
-  are "pretty dumb"; a struct is a public value type, so nothing it hides is bypassed.
+- **kpp:** a struct's members take values in order (`S(a, b)`, `S{a, b}`, `return {a, b};`, `new S(a, b)`), a value
+  for each, wherever no constructor it declares takes them; designated names (`S{.b = x}`) may leave members out. A
+  declared constructor that takes them is chosen first, a deleted one turns the member-wise construction off for its
+  arguments, and `std::isConstructible` answers by both. A class keeps C++'s rule.
+- **Why:** a constructor written only to store its parameters says nothing; a struct is a public value type, so
+  nothing it hides is bypassed.
 - **See:** [design 30][d30]; specs `classes/struct_memberwise_construction_beside_constructors`,
   `classes/struct_memberwise_construction_errors_is_error`.
 
@@ -694,10 +683,10 @@ OpenTrainsGuiData data(parameters, playSound); // member-wise: C++ needs a const
 - **C++:** a class compares only by an `operator==` it declares, written or `= default`.
 - **kpp:** a struct that declares none compares its bases and members in order, as a defaulted `==` would, unless one
   of them is a pointer, a reference, an owning pointer (`T^`), an anonymous union or of a type with no `==`: then
-  comparing it is an error naming the member. A struct that declares or inherits an `==`, or converts implicitly, keeps
-  what it had. No `<=>` is implicit.
-- **Why:** kovarex (2026-11-21): "do only == implicit and not with references or pointers"; 30 of the game's 39 struct
-  `==` only repeated the default.
+  comparing it is an error naming the member. A struct that declares or inherits an `==`, or converts implicitly,
+  keeps what it had. No `<=>` is implicit.
+- **Why:** most `==` written for a struct only repeat the default; a pointer or reference member would compare
+  addresses where a reader may expect the objects, so such a struct gets none.
 - **See:** [design 31][d31]; specs `kpp/struct_implicit_equality`, `kpp/struct_implicit_equality_excluded_is_error`.
 
 ```cpp
@@ -715,10 +704,10 @@ bool same = Pos{1, 2} == Pos{1, 2}; // true: C++ needs `bool operator==(const Po
   candidates taking it so are errors. A struct's member-wise construction goes by type too, and so do arguments
   forwarded through a pack (`std::makeUnique<T>(...)`, a creator). Every call C++ accepts keeps its meaning;
   `std::isConstructible` and requirements answer by it too.
-- **Why:** kovarex (2026-11-22), from the original proposal's "Type based parameter resolution": the game's
-  BuildParameters took its options by a `loadArg` fold, about 86 instances for 1,046 calls.
-- **See:** [design 32][d32]; specs `language/arguments_matched_by_type`, `language/arguments_matched_by_type_memberwise`,
-  `language/arguments_matched_by_type_errors_is_error`.
+- **Why:** options in any order with no constructor template, whose instances multiply with the combinations of
+  argument types.
+- **See:** [design 32][d32]; specs `language/arguments_matched_by_type`,
+  `language/arguments_matched_by_type_memberwise`, `language/arguments_matched_by_type_errors_is_error`.
 
 ```cpp
 Build(MapPosition position, Direction direction = Direction::North, BuildMode mode = BuildMode::Normal);
@@ -730,12 +719,12 @@ Build b(position, BuildMode::Forced); // direction takes its default: C++ has no
 - **C++:** `using Index = uint16_t;` is the same type as every other alias of `uint16_t`, so two kinds of index mix
   silently; a distinct one needs a wrapper class template, an instance and operator functions per type.
 - **kpp:** `using ItemStackIndex = explicit u16;` is a type of its own with u16's representation: made from a number
-  and turned back into one only by a cast, arithmetic and comparisons with its own type only, overloaded and deduced as
-  its own type. Two `explicit u16` aliases are two types. `explicit bool` has False and True and is a condition's bool.
-  `class SurfaceIndex : explicit u32 { ... };` is one with members (constructors, methods, conversion operators,
+  and turned back into one only by a cast, arithmetic and comparisons with its own type only, overloaded and deduced
+  as its own type. Two `explicit u16` aliases are two types. `explicit bool` has False and True and is a condition's
+  bool. `class SurfaceIndex : explicit u32 { ... };` is one with members (constructors, methods, conversion operators,
   member operators), its value the u32 itself, which C++ cannot derive a class from.
-- **Why:** kovarex (2026-11-22): ItemStackIndex against InventoryIndex, and NamedBool built in; a template costs an
-  instance and an operator call per use in a debug build, the built-in costs a declaration.
+- **Why:** two kinds of index that must not mix, and a named bool, without a template: a wrapper template costs an
+  instance and an operator call per use in a debug build, the built-in a declaration.
 - **See:** [design 33][d33]; specs `kpp/explicit_type`, `kpp/explicit_type_overloads`, `kpp/explicit_bool`,
   `kpp/explicit_type_conversions_need_a_cast`, `kpp/explicit_type_class`, `kpp/explicit_type_class_errors_is_error`.
 
@@ -768,33 +757,28 @@ Access levels between `private` and public (a member visible to its directory, w
 ### Enums with methods (built)
 
 - **C++:** an enum has values only.
-- **kpp:** the values go in an inner block, then methods, in which `this` is the value and the
-  enumerators are in scope. It has `count`, `values`, `str()`, `enumeratorName()` and `fromStr()`,
-  generated or hand-written, and the underlying type is `i32` unless written. It may declare constructors,
-  whose default one makes each value declared without an initializer (`Direction() { this = None; }`;
-  `E(x)` of one number stays the conversion), conversion operators and member operators (`Dir operator+(const
-  Dir&) const`), as a class's (kovarex, 2026-11-11). The constant evaluation runs them all.
-  An `enum class` written as C++ writes it, without the inner block (`enum class BuildMode : u8 { Normal, Forced };`),
-  is the same kpp enum: the block only makes room for members after the values (kovarex, 2026-11-21: "The C++ style
-  should be equivalent, it is basically the same kind of enum, just without extra brackets"; until then it kept C++'s
-  rules and had no `str()`). Every kpp enum has `bool isValid() const`, whether the value is one of the enumerators
-  (kovarex, 2026-11-20: the check after loading a value; `E(x)` stays the unchecked conversion), and
-  `checkValid<X>()`, the value or a throw of X with one message ("Invalid AI::Distraction value: 7."). An unscoped `enum`,
-  C's and an imported header's keep C++'s rules.
+- **kpp:** the values go in an inner block, then methods, in which `this` is the value and the enumerators are in
+  scope. It has `count`, `values`, `str()`, `enumeratorName()` and `fromStr()`, generated or hand-written, and the
+  underlying type is `i32` unless written. It may declare constructors, whose default one makes each value declared
+  without an initializer (`Direction() { this = None; }`; `E(x)` of one number stays the conversion), conversion
+  operators and member operators (`Dir operator+(const Dir&) const`), as a class's. The constant evaluation runs them
+  all. An `enum class` written as C++ writes it, without the inner block (`enum class BuildMode : u8 { Normal, Forced
+  };`), is the same kpp enum: the block only makes room for members after the values. Every kpp enum has `bool
+  isValid() const`, whether the value is one of the enumerators (the check after loading a value; `E(x)` stays the
+  unchecked conversion), and `checkValid<X>()`, the value or a throw of X with one message ("Invalid AI::Distraction
+  value: 7."). An unscoped `enum`, C's and an imported header's keep C++'s rules.
 - **Why:** it replaces the hand-written tables and macros beside each enum.
-- **Names:** outside the enum an enumerator is `Direction::North`, in a case label too; no bare label and
-  no `.North` shorthand (kovarex, 2026-11-07). Inside the enum's own methods `North`, `Direction::North`
-  and `This::North` all name it. A bare one outside is an error naming the fix (spec
-  `language/scoped_enumerator_needs_its_enum`).
-- **No plain enums** (later): kpp code is to have scoped enums only (kovarex, 2026-11-07); first every enum
-  becomes `enum class`, the keyword question after (2026-11-19, the switch to scoped `enum` reverted); imported
-  headers keep theirs, and `[[c]] enum` (built) keeps C's rules for an enum written in kpp. `--plain-enum-warnings` lists the plain ones; the game has 208 ([design 8.4](design.md)).
+- **Names:** outside the enum an enumerator is `Direction::North`, in a case label too; no bare label and no `.North`
+  shorthand. Inside the enum's own methods `North`, `Direction::North` and `This::North` all name it. A bare one
+  outside is an error naming the fix (spec `language/scoped_enumerator_needs_its_enum`).
+- **No plain enums** (later): kpp code is to have scoped enums only: first every enum becomes `enum class`, then
+  whether the keyword `class` goes is decided; imported headers keep theirs, and `[[c]] enum` (built) keeps C's rules
+  for an enum written in kpp. `--plain-enum-warnings` lists the plain ones ([design 8.4](design.md)).
 - **An enum indexes an array** (built): `counts[Color::Green]` on a built-in array or std::Array, with no cast,
   checked against the bound in a debug build; C++ needs `counts[size_t(Color::Green)]` for an enum class (spec
   `kpp/enum_indexes_an_array`); std::Vector too.
 - **Enumeration templates** (built): `template<class Tag> enum class NamedBool : u8 { {False, True}; };`, each
-  instance a type of its own (kovarex, 2026-11-21, the game's NamedBool); C++ allows no enum template (spec
-  `kpp/enum_template`).
+  instance a type of its own; C++ allows no enum template (spec `kpp/enum_template`).
 - **See:** [design 8.4][d8]; specs `kpp/enum_from_str`, `kpp/enum_constructors`,
   `kpp/enum_class_written_as_cpp_is_a_kpp_enum`; the [readme](../readme.md#less-boilerplate).
 
@@ -820,8 +804,8 @@ enum class Direction : u8
 - **C++:** a shift by a negative count, or by the width of the promoted left operand or more, is undefined.
 - **kpp:** the count is taken modulo the width, at run time and in a constant: `x << n` is `x << (n & 31)` for an
   int32, `x << (n & 63)` for an int64, so `1 << 33` is 2 and `INT32_MIN << INT32_MAX` is 0.
-- **Why:** x86 and AArch64 shift so, and Factorio's arithmetic combinator and its tests rely on it; defined, an
-  optimized build cannot turn it into something else.
+- **Why:** x86 and AArch64 shift so, and programs written for them rely on it; defined, an optimized build cannot turn
+  it into something else.
 - **See:** spec `language/shift_count_taken_modulo_width`.
 
 ### Running off the end of a function that returns a value stops (built)
@@ -842,10 +826,9 @@ enum class Direction : u8
   two labels share, is `fallthrough;` as a group's last statement (`case A: fallthrough; case B: x();`).
   A `break;` that ends a group, `[[fallthrough]];` and a label nested in another statement are errors,
   and each group is a scope of its own.
-- **Status:** built, kpp's default since 2026-11-09 (`--no-implicit-fallthrough` is accepted and does
-  nothing). A switch in an imported C header, and the C++ the converter reads, keep C's meaning.
-- **Why:** falling through by accident is a bug class; a keyword that does nothing goes (kovarex,
-  2026-11-07).
+- **Status:** built (`--no-implicit-fallthrough` is accepted and does nothing). A switch in an imported C header, and
+  the C++ the converter reads, keep C's meaning.
+- **Why:** falling through by accident is a bug class; a keyword that does nothing goes.
 - **See:** [design 6][d6] and its "No implicit fallthrough" entry; specs
   `language/switch_case_ends_written`, `interop/c_header_inline_switch_keeps_c_fallthrough`,
   `kpp/no_implicit_fallthrough` and its `_errors_is_error`, `_labels_side_by_side_are_two_cases`,
@@ -858,25 +841,23 @@ enum class Direction : u8
   side by side are cases of their own). C++'s `case` takes a conditional-expression, so the comma is no
   comma operator. A value two labels
   share, or one label lists twice, is an error, as in C++.
-- **Why:** under no implicit fallthrough labels side by side no longer share a body; one label of a list
-  says it where 3,690 `fallthrough;`s would have (kovarex, 2026-11-08).
+- **Why:** with no implicit fallthrough, labels side by side do not share a body; one label of a list says it where a
+  `fallthrough;` after each label would.
 - **See:** [design 6][d6]'s "No implicit fallthrough" entry; specs `kpp/case_label_list`,
   `kpp/case_label_list_under_no_implicit_fallthrough`, `kpp/case_label_list_duplicates_is_error`.
 
 ### Typed unions (built)
 
 - **C++:** `std::variant`, a template read through `std::get` and `std::visit`.
-- **kpp:** `union enum` is an enum whose values each carry a type: built from a value, read with
-  `p[Name]` (a release_assert on another tag), switched on exhaustively. Several tags may share a type.
-  A value sets the one alternative of its own type (a function's: its pointer's, 2026-12-02), where `std::variant`'s
-  converting constructor takes a conversion that one alternative alone accepts without narrowing: in kpp `"text"` sets
-  no `std::String` alternative and an `i32` no `i64` one.
-  Inside `p[...]` a lone name that is one of p's alternatives names it before any other lookup (a class or
-  another enum's enumerator of that name does not take it; a variable of that name is an error), and the
-  subscript takes only a tag of p's own, never an integer (2026-11-18).
-  Comparison, assignment and the valueless state are `std::variant`'s; its `emplace` is the union's
-  destructor and placement new from a tag.
-- **Why:** the game's `InputAction` and `EditorAction` have this shape, without the templates.
+- **kpp:** `union enum` is an enum whose values each carry a type: built from a value, read with `p[Name]` (a
+  release_assert on another tag), switched on exhaustively. Several tags may share a type. A value sets the one
+  alternative of its own type (a function's: its pointer's), where `std::variant`'s converting constructor takes a
+  conversion that one alternative alone accepts without narrowing: in kpp `"text"` sets no `std::String` alternative
+  and an `i32` no `i64` one. Inside `p[...]` a lone name that is one of p's alternatives names it before any other
+  lookup (a class or another enum's enumerator of that name does not take it; a variable of that name is an error),
+  and the subscript takes only a tag of p's own, never an integer. Comparison, assignment and the valueless state are
+  `std::variant`'s; its `emplace` is the union's destructor and placement new from a tag.
+- **Why:** a tag whose values each carry data of their own type is a common shape, written here without templates.
 - **See:** [design 8.5][d8]; specs `kpp/typed_unions_switch_copy`, `kpp/typed_union_comparisons`,
   `kpp/typed_union_subscript_names_its_alternative_first`.
 
@@ -900,8 +881,8 @@ p[Property::Text] = std::String("hello");
   signature (`Name()` for a void alternative, a function of one parameter pack for one with a value); any
   other member of that name is an overload beside it, and the rest are made as before. Nothing is dropped,
   nothing is written back.
-- **Why:** kovarex (2026-11-17): in C++ "it is annoying that the auto generated default constructors are
-  dropped of the moment you have any custom constructor", and InputAction had 655 hand-written creators.
+- **Why:** declaring one creator must not drop the others, as declaring a constructor drops C++'s generated ones, so a
+  union writes only the creators that differ.
 - **See:** [design 8.5][d8]; specs `kpp/typed_union_creators`, `kpp/typed_union_creator_declared_by_the_union`.
 
 ```cpp
@@ -919,14 +900,14 @@ Action a = Action::Move(3), b = Action::Move(10, 4), c = Action::Stop();
 
 - **C++:** a `std::variant`'s alternatives are named types; a payload used by one alternative alone is
   still a struct of its own, with its constructors and its save and load written beside it.
-- **kpp:** `{Close, struct { Browsing browsing; Sound sound = Sound::Off; }}` declares the payload where
-  it is used. The struct has no name to write (`const auto& data = u[U::Tag::Close]`), and messages and
-  the debugger show it as `U::Close`. It holds data members alone, one per declaration. A union enum
-  class's creator takes them as parameters, in order, and the members whose initializers end the list
-  may be left out: `U::Close(Browsing::Yes)`; `U::Close()` builds it default-constructed. Built from a tag, it takes a value for every member, as any
-  struct's member-wise construction does.
-- **Why:** kovarex (2026-11-18): the game's InputAction names about a hundred payload shells such as
-  `ActionData::CloseGuiData` only as an alternative's type, "completely encapsulated".
+- **kpp:** `{Close, struct { Browsing browsing; Sound sound = Sound::Off; }}` declares the payload where it is used.
+  The struct has no name to write (`const auto& data = u[U::Tag::Close]`), and messages and the debugger show it as
+  `U::Close`. It holds data members alone, one per declaration. A union enum class's creator takes them as parameters,
+  in order, and the members whose initializers end the list may be left out: `U::Close(Browsing::Yes)`; `U::Close()`
+  builds it default-constructed. Built from a tag, it takes a value for every member, as any struct's member-wise
+  construction does.
+- **Why:** a payload type used only as one alternative's type is written where it is used, completely encapsulated,
+  with no name to make up.
 - **See:** [design 8.5][d8]; specs `kpp/typed_union_anonymous_struct_alternative`,
   `kpp/typed_union_anonymous_struct_alternative_errors`.
 
@@ -948,8 +929,8 @@ Action a = Action::Close(Browsing::Yes), b = Action::Close(Browsing::No, Sound::
   return, the initializer of a variable of a written type, or an if's or while's condition. A statement
   some alternatives do not fit is one error naming them: "not all of UpgradeID's alternatives have the
   member save: Fluid (FluidID) has none; Entity (EntityID) and Item (ItemID) have it".
-- **Why:** kovarex (2026-11-22): the game's tagged classes repeat `case Entity: this[Entity].save(output);
-  case Item: this[Item].save(output);`, and one of them read `this[Item]` in the Entity case.
+- **Why:** a switch that repeats `case Entity: this[Entity].save(output); case Item: this[Item].save(output);` is
+  easily copied wrong, reading `this[Item]` in the Entity case.
 - **See:** [design 8.5][d8]; specs `kpp/typed_union_every_alternative`,
   `kpp/typed_union_every_alternative_missing_member_is_error`.
 
@@ -973,8 +954,8 @@ union enum class UpgradeID : u8
   error. `union enum Action : u16 inline(112)` keeps an alternative of at most 112 bytes in the union and a
   larger one on the heap, read as any other (`u[Big]` is the value). `union enum class alignas(8) U` is
   aligned as a struct written so.
-- **Why:** the game's InputAction and GameViewAction have this shape (kovarex, 2026-11-16: "without the
-  inline, everything is directly in the object, the inline creates the limit").
+- **Why:** data that every alternative shares belongs with them, and a few large alternatives need not make every
+  value large: without `inline` everything is in the object, and `inline` sets the limit.
 - **See:** [design 8.5][d8]; specs `kpp/typed_union_data_members`,
   `kpp/typed_union_data_members_compared_is_error`, `kpp/typed_union_own_constructor`,
   `kpp/typed_union_own_copy_constructor_is_error`, `kpp/typed_union_inline_boxes_larger_alternatives`,
@@ -989,20 +970,18 @@ union enum class UpgradeID : u8
   return, a throw, a call of a `[[noreturn]]` function, an endless loop, or a switch that names every
   enumerator of its enum or has a default. A `[[noreturn]]` function that returns or reaches its end is an
   error too. main's end returns 0, as in C++.
-- **See:** [design 7][d7], item 8; specs `language/end_of_a_value_returning_function_is_error`, `language/noreturn_ends_a_path`,
-  `language/noreturn_function_that_returns_is_error`.
+- **See:** [design 7][d7], item 8; specs `language/end_of_a_value_returning_function_is_error`,
+  `language/noreturn_ends_a_path`, `language/noreturn_function_that_returns_is_error`.
 
 ### Unused names are errors (built)
 
 - **C++:** compilers warn, where asked (-Wunused-variable, -Wunused-parameter, -Wunused-but-set-variable,
   -Wunused-lambda-capture, clang's -Wunused-private-field).
-- **kpp:** a local nothing uses, a local only ever assigned, a parameter nothing uses and a lambda capture
-  nothing uses are compile errors (kovarex, 2026-11-11); `(void)x;` or `[[maybe_unused]]` keeps one, and the
-  unnamed `_` needs neither. Not a parameter of an empty body, a virtual function, an override or main, nor a
-  class object whose making or ending does something (a guard). On by default since 2026-11-16 (it was behind
-  `--unused-checks` until the game was free of them); `tools/unused/fix.py` marks what a compile reports.
-  A private data member nothing names but its own initializers is an error too, on by default since 2026-11-17
-  (behind `--unused-field-checks` until the game was free of them).
+- **kpp:** a local nothing uses, a local only ever assigned, a parameter nothing uses and a lambda capture nothing
+  uses are compile errors; `(void)x;` or `[[maybe_unused]]` keeps one, and the unnamed `_` needs neither. Not a
+  parameter of an empty body, a virtual function, an override or main, nor a class object whose making or ending does
+  something (a guard). `tools/unused/fix.py` marks what a compile reports. A private data member nothing names but its
+  own initializers is an error too.
 - **See:** [design 7][d7], item 8; specs `kpp/unused_names_are_errors`, `kpp/unused_names_kept_or_exempt`,
   `kpp/unused_private_fields_are_errors`, `kpp/unused_private_fields_kept_or_exempt`.
 
@@ -1010,11 +989,10 @@ union enum class UpgradeID : u8
 
 - **C++:** a local of a scalar type declared without an initializer has an indeterminate value; reading
   it is undefined, and compilers warn (-Wuninitialized, -Wsometimes-uninitialized).
-- **kpp:** kpp zeroes it, and the zero is the rule (kovarex, 2026-11-11). A read the compiler can prove
-  comes before anything is assigned to it, on every path from its declaration, is a compile error:
-  `int x; return x + 1;`. Write `int x = 0;` when the zero is meant. A read that only some paths reach
-  unassigned (`if (c) x = 1; return x;`) is not an error and reads the zero. Class objects and arrays are
-  not judged.
+- **kpp:** kpp zeroes it, and the zero is the rule. A read the compiler can prove comes before anything is assigned to
+  it, on every path from its declaration, is a compile error: `int x; return x + 1;`. Write `int x = 0;` when the zero
+  is meant. A read that only some paths reach unassigned (`if (c) x = 1; return x;`) is not an error and reads the
+  zero. Class objects and arrays are not judged.
 - **See:** [design 7][d7], item 8; specs `language/read_before_assignment_is_error`,
   `language/read_before_assignment_only_where_certain`.
 
@@ -1052,9 +1030,8 @@ union enum class UpgradeID : u8
   dangling `else` (-Wdangling-else), `return std::move(local)` (-Wpessimizing-move), `if (x = f())`
   (-Wparentheses), `if (x);` (-Wempty-body), a switch on an enum leaving enumerators out (-Wswitch), an
   integer division stored in a `double` (clang-tidy).
-- **kpp:** each is a compile error where it runs (kovarex, 2026-11-11). `if ((x = f()))` says the assignment is
-  meant, `{}` an empty body, `default:` the enumerators left out, `double(a / b)` the truncation. The last four
-  are on by default since 2026-11-16 (behind `--slip-checks` until the game was free of them).
+- **kpp:** each is a compile error where it runs. `if ((x = f()))` says the assignment is meant, `{}` an empty body,
+  `default:` the enumerators left out, `double(a / b)` the truncation.
 - **See:** [design 7][d7], item 8; specs `language/function_name_as_a_condition_is_error`,
   `language/else_indented_as_an_outer_if_is_error`, `language/return_std_move_of_a_local_is_error`,
   `kpp/slip_checks_are_errors`, `kpp/slips_that_are_not`.
@@ -1062,13 +1039,12 @@ union enum class UpgradeID : u8
 ### `?->` and `?:` (built)
 
 - **C++:** neither (`?:` is a GNU extension).
-- **kpp:** `a?->b?->foo()` calls `foo` only when `a` and `a->b` are set: the rest of the postfix chain is
-  skipped as one piece, its arguments not evaluated. When it is skipped, a pointer result (raw, or a class
-  with `operator->` and a bool conversion: UniquePtr, `T^`, SharedPtr) is null and a bool result false;
-  any other result makes the expression `std::Optional<T>` (kovarex, 2026-11-07): `i32 s = t?->engine->power;`
-  is an error, `i32 s = t?->engine->power ?: -1;` works, as `?:` on an Optional gives its value or the
-  right side. As a statement, its value unused (`a?->f();`), it builds no Optional and copies nothing: `f`
-  runs when `a` is set (2026-11-26). `a ?: b` is `a ? a : b` with `a` evaluated once.
+- **kpp:** `a?->b?->foo()` calls `foo` only when `a` and `a->b` are set: the rest of the postfix chain is skipped as
+  one piece, its arguments not evaluated. When it is skipped, a pointer result (raw, or a class with `operator->` and
+  a bool conversion: UniquePtr, `T^`, SharedPtr) is null and a bool result false; any other result makes the
+  expression `std::Optional<T>`: `i32 s = t?->engine->power;` is an error, `i32 s = t?->engine->power ?: -1;` works,
+  as `?:` on an Optional gives its value or the right side. As a statement, its value unused (`a?->f();`), it builds
+  no Optional and copies nothing: `f` runs when `a` is set. `a ?: b` is `a ? a : b` with `a` evaluated once.
 - **See:** design 23a; specs `language/safe_navigation_gives_an_optional`,
   `language/safe_navigation_statement_copies_nothing`, `language/elvis`.
 
@@ -1083,20 +1059,15 @@ union enum class UpgradeID : u8
 
 - **C++:** a class may declare its own `operator!=`, which can do anything; since C++20 a class with only
   `==` gets `a != b` as `!(a == b)`.
-- **kpp:** declaring an `operator!=` that returns bool is an error, a member or a free function, written,
-  defaulted or a template (kovarex, 2026-11-09): `a != b` is always `!(a == b)`, which kpp already does
-  for a class with only `==`. An `operator!=` returning another type stays allowed (kovarex,
-  2026-11-09): a SIMD mask or an expression object, where `!(a == b)` does not apply, as the game's
-  float32x4, float64x2 and int32x4 in src/Util/SSE.hpp.
-- **Why:** a written `!=` returning bool can only repeat `==` or disagree with it by mistake (a field added
-  to one and not the other); no use for a different answer is known. The error stops people and machines
-  from writing it by habit: the converted game has about 290 `operator!=(` lines, about 50 of them
-  `!(*this == other)`.
-- **Status:** an error since 2026-11-09 ("operator!= returning bool is not declared in kpp: write only ==;
-  a != b is !(a == b)"), after our code lost its own (the stdlib's 33, libraries' 2) and the converter
-  dropped the game's. Declaring a `!=` also turns off C++20's reversed `==` candidates, so dropping one
-  can change which `==` a call picks in rare cases; the converted game building with headline 0 shows it
-  does not there.
+- **kpp:** declaring an `operator!=` that returns bool is an error, a member or a free function, written, defaulted or
+  a template: `a != b` is always `!(a == b)`, which kpp already does for a class with only `==`. An `operator!=`
+  returning another type stays allowed: a SIMD mask or an expression object, where `!(a == b)` does not apply.
+- **Why:** a written `!=` returning bool can only repeat `==` or disagree with it by mistake (a field added to one and
+  not the other); no use for a different answer is known. The error stops people and machines from writing it by
+  habit.
+- **Status:** an error ("operator!= returning bool is not declared in kpp: write only ==; a != b is !(a == b)"); the
+  converter drops a C++ class's. Declaring a `!=` also turns off C++20's reversed `==` candidates, so dropping one can
+  change which `==` a call picks in rare cases.
 - **See:** [design 4][d4]; spec `kpp/operator_not_equal_returning_bool_is_error`.
 
 ### `std::move` of a const object is a warning (built)
@@ -1105,7 +1076,7 @@ union enum class UpgradeID : u8
   constructor takes, so `x` is copied. Only a linter says so (clang-tidy's performance-move-const-arg).
 - **kpp:** the same meaning, and a warning at the call. Not in a template's instance, whose argument may be
   what made the object const, and not for `std::forward` or `std::asConst`.
-- **Why:** the code says move and does a copy (kovarex, 2026-11-09). The game had ten.
+- **Why:** the code says move and does a copy.
 - **See:** spec `kpp/move_of_a_const_object_is_a_warning`.
 
 ## Templates and compile time
@@ -1130,15 +1101,13 @@ static_assert(twice(4) == 8);
 - **kpp:** the same, kept for C++ compatibility: imported C++ libraries rely on it. kpp's own code
   constrains with `requires`; `std::EnableIf` and `std::VoidT` stay in the library for imported or unconverted
   code.
-- **Why:** imported C++ libraries rely on SFINAE (kovarex, 2026-11-07, F's question); `requires`
-  states the condition that SFINAE hides in a type.
+- **Why:** imported C++ libraries rely on SFINAE; `requires` states the condition that SFINAE hides in a type.
 - **See:** [design 3][d3].
 
 ### Instantiation depth is 64 (built)
 
 - **C++:** implementations allow about 1024 nested instantiations, counted less strictly.
-- **kpp:** more than 64 instantiations in a chain is an error naming the last two. Open to change by
-  kovarex; the whole game needs 12.
+- **kpp:** more than 64 instantiations in a chain is an error naming the last two.
 - **Why:** templates as computation are dropped, and a runaway template gets slower with each step.
 - **See:** [design 3][d3].
 
@@ -1166,8 +1135,8 @@ static_assert(twice(4) == 8);
 - **kpp:** `if constexpr (std::isInstanceOf<T, std::Vector>)`, through const and a reference, an
   instance of a partial or explicit specialization counting as its primary template's; the template
   is written without arguments or is a template template parameter.
-- **Why:** kovarex (2026-11-19): the game's serialiser mixed an `if constexpr` chain with 60 overloads,
-  and a new struct case in the chain took std::Array before its overload.
+- **Why:** one `if constexpr` chain reads in its order; beside overloads, a case added to the chain can take a type
+  before the overload meant for it.
 - **See:** [design 9, isInstanceOf][dstruct]; spec `kpp/is_instance_of_trait`.
 
 ### `std::hasConstructor<T, Args...>` asks whether T declares a constructor taking Args (built)
@@ -1176,31 +1145,32 @@ static_assert(twice(4) == 8);
   initialization and an argument's conversion operator giving a T.
 - **kpp:** `std::hasConstructor<T, Args...>`: a constructor T declares (or inherits by `using`) takes
   Args; none of isConstructible's other ways, false for a type that is no class.
-- **Why:** kovarex (2026-11-20): the game's Deserialiser converts to any struct (`targetData(input)`),
-  which makes every struct constructible from it; its loader asks whether the struct has a loading
-  constructor of its own, else loads it field by field.
+- **Why:** a loader that converts to any struct makes every struct constructible from it, so only this tells a struct
+  with a loading constructor of its own from one to load member by member.
 - **See:** [design 9, hasConstructor][dstruct]; spec `kpp/has_constructor_trait`.
 
 ### Compile-time loops and reflection (built)
 
 - **C++:** recursion over packs, macros, or C++26's reflection.
-- **kpp:** `for constexpr` over `types<A, B>`, a list of constants, `members(T)` or `alternatives(U)`,
-  with `m.name`, `m.type`, `m.offset`, `m.initializer` (the member's default value alone, no object made), `m.hasInitializer` (whether it has a default member initializer) and
-  `object.[m]`; `members(T)[i]` (the i-th descriptor anywhere, not only in a loop) and `members(T).size`; `ownMembers(T)`, T's own members without
-  its bases', in the same forms; `object.[m]` reads a private or protected member too (the descriptor is the permission); `methods(T)`, the
-  public member functions declared in T, with `f.name`, `f.pointer` (the pointer to it, a constant usable as a template
-  argument), `f.isNoDiscard` and `f.parameterNames` (its parameters' names, for a binding's error messages), in the same forms; `enumerators(E)`, an enum's values (one entry per value) with
-  `e.name` and `e.value`, in the same forms (C++26's `enumerators_of`); `nameof(x)`; `qualifiednameof(T)`, a type as source names it (a template's instance by its alias closest to the global scope, `EntityID`). C++26 has
-  `has_default_member_initializer` but no way to read the value, and C++ has no portable type name. Inside functions today, not yet at
-  namespace or class scope.
-  In a switch's body a `for constexpr` writes a case per element: `case a.tag:` over `alternatives(U)`,
-  `case e.value:` over `enumerators(E)`, `case T::kind:` over `types<A, B>`.
-- **Why:** save, load and display are written once per class, without X-macros; methods(T) lets a binding (the game's
-  LuaBinder) register a class's functions from the functions themselves; enumerators(E) makes an enum's name strings
-  (std::snakeName, std::kebabName) at compile time instead of a hand-written switch per enum.
+- **kpp:** `for constexpr` over `types<A, B>`, a list of constants, `members(T)` or `alternatives(U)`, with `m.name`,
+  `m.type`, `m.offset`, `m.initializer` (the member's default value alone, no object made), `m.hasInitializer`
+  (whether it has a default member initializer) and `object.[m]`; `members(T)[i]` (the i-th descriptor anywhere, not
+  only in a loop) and `members(T).size`; `ownMembers(T)`, T's own members without its bases', in the same forms;
+  `object.[m]` reads a private or protected member too (the descriptor is the permission); `methods(T)`, the public
+  member functions declared in T, with `f.name`, `f.pointer` (the pointer to it, a constant usable as a template
+  argument), `f.isNoDiscard` and `f.parameterNames` (its parameters' names, for a binding's error messages), in the
+  same forms; `enumerators(E)`, an enum's values (one entry per value) with `e.name` and `e.value`, in the same forms
+  (C++26's `enumerators_of`); `nameof(x)`; `qualifiednameof(T)`, a type as source names it (a template's instance by
+  its alias closest to the global scope, `EntityID`). C++26 has `has_default_member_initializer` but no way to read
+  the value, and C++ has no portable type name. Inside functions; not built yet at namespace or class scope. In a
+  switch's body a `for constexpr` writes a case per element: `case a.tag:` over `alternatives(U)`, `case e.value:`
+  over `enumerators(E)`, `case T::kind:` over `types<A, B>`.
+- **Why:** save, load and display are written once per class, without X-macros; methods(T) lets a binding register a
+  class's functions from the functions themselves; enumerators(E) makes an enum's name strings (std::snakeName,
+  std::kebabName) at compile time instead of a hand-written switch per enum.
 - **See:** [design 8][d8]; specs `kpp/for_constexpr_types`, `kpp/reflection_members`, `kpp/nameof`,
-  `kpp/reflection_member_initializer`, `kpp/reflection_member_index`, `kpp/reflection_methods`, `kpp/reflection_enumerators`,
-  `kpp/qualifiednameof`, `kpp/qualifiednameof_alias`, `kpp/for_constexpr_switch`,
+  `kpp/reflection_member_initializer`, `kpp/reflection_member_index`, `kpp/reflection_methods`,
+  `kpp/reflection_enumerators`, `kpp/qualifiednameof`, `kpp/qualifiednameof_alias`, `kpp/for_constexpr_switch`,
   `kpp/typed_union_switch_over_alternatives`.
 
 ```cpp
@@ -1222,11 +1192,10 @@ for constexpr (auto m : members(T))
 
 - **C++:** the language allows an `extern "C"` function to throw, and what happens depends on the
   compiler and its flags (MSVC's /EHsc assumes it does not).
-- **kpp:** a C function (an imported one, or one declared `extern "C"` that no kpp body defines) throws
-  no kpp exception: calls to one stay plain calls, and an exception leaving one ends the program. An
-  `extern "C"` function that a kpp body defines is kpp's own and may throw, as clang's and GCC's C++
-  have it: its callers unwind as any function's do (since 2026-11-15; Factorio's Lua, kpp code with C's
-  names, throws its errors out of lua_error).
+- **kpp:** a C function (an imported one, or one declared `extern "C"` that no kpp body defines) throws no kpp
+  exception: calls to one stay plain calls, and an exception leaving one ends the program. An `extern "C"` function
+  that a kpp body defines is kpp's own and may throw, as clang's and GCC's C++ have it: its callers unwind as any
+  function's do (Lua converted to kpp keeps C's names and throws its errors out of lua_error).
 - **Why:** nothing on the way out of C is compiled for unwinding.
 - **See:** [design 9][d9]; spec `language/extern_c_function_defined_in_kpp_throws_to_its_callers`.
 
@@ -1297,7 +1266,7 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 
 - **C++:** a compiler may contract `a * b + c` into one operation.
 - **kpp:** no fast-math flags and no contraction in any build: every operation rounds as written.
-- **Why:** the game's determinism depends on it.
+- **Why:** a deterministic simulation depends on it: the same operations give the same bits in every build.
 - **See:** [design 2][d2].
 
 ## Text and the standard library
@@ -1319,13 +1288,12 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 ### Printing takes arguments in sequence (built)
 
 - **C++:** `printf` format strings, streams with `<<` and state, or `std::format`.
-- **kpp:** `std::println("x = ", x)`, nothing parsed. A function takes text as a `std::Text` parameter
-  (`void log(std::Text text)`, called as `log("x = ", x)`), valid during the call only, and storing one is an
-  error. `std::format` exists only with a literal format, checked against its arguments at compile time. The
-  library has no `printf` or `cout`: C's `printf` is there only when imported. A bool prints as `true`, an enum
-  as its name, a `u8` or `i8` as its number (a character comes only from a `char`), and a pointer only through
-  `std::address(p)`, but a char pointer, which prints its C text as C++'s `<<` does (a null one stops,
-  where C++'s is undefined; 2026-11-16).
+- **kpp:** `std::println("x = ", x)`, nothing parsed. A function takes text as a `std::Text` parameter (`void
+  log(std::Text text)`, called as `log("x = ", x)`), valid during the call only, and storing one is an error.
+  `std::format` exists only with a literal format, checked against its arguments at compile time. The library has no
+  `printf` or `cout`: C's `printf` is there only when imported. A bool prints as `true`, an enum as its name, a `u8`
+  or `i8` as its number (a character comes only from a `char`), and a pointer only through `std::address(p)`, but a
+  char pointer, which prints its C text as C++'s `<<` does (a null one stops, where C++'s is undefined).
 - **Why:** a text that is not a literal can contain `%` or `{}`.
 - **See:** [design 14][d14]; specs `language/text_parameter_takes_arguments`,
   `language/text_parameter_placement_is_error`.
@@ -1342,21 +1310,22 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 
 - **C++:** an enum of masks (`1 << n`) or a class of `static constexpr` integers, combined with `|` and `&`
   on the raw integer; a library type such as `std::bitset` indexed by an enum.
-- **kpp:** `flags Name : u16 { A, B, C = 7 };`: the type is the set, each name the set of its bit (by position,
-  or by hand), with `|`, `&`, `~`, `has`, `hasAny`, `set`, `clear`, a debugger view of a row per flag and printing as `A | C`; members
-  after the flags' own block, as a kpp enum's. No integer converts to a set or back but through `fromBits` and
-  `bits()`.
+- **kpp:** `flags Name : u16 { A, B, C = 7 };`: the type is the set, each name the set of its bit (by position, or by
+  hand), with `|`, `&`, `~`, `has`, `hasAny`, `set`, `clear`, a debugger view of a row per flag and printing as `A |
+  C`; members after the flags' own block, as a kpp enum's. No integer converts to a set or back but through `fromBits`
+  and `bits()`.
 - **Why:** the names and the type are one thing, nobody writes `1 << n`, and the debugger and logs show names.
 - **See:** [design 27][d27].
 
 ### A type says what the debugger shows through `debugValue` (built)
 
 - **C++:** a .natvis file, GDB or LLDB Python, written apart from the type and per debugger.
-- **kpp:** `T debugValue() const`, a member the language knows: the debugger shows the type as what it
-  returns; `debugItems() const` lists its children (a Span or a member container), else its begin() and end() do. Its body is translated into each debugger's description and must be translatable (no calls but of const member functions with such bodies, no
-  writes), or it is a compile error. It may name any member of its class and its bases, private ones too, which C++'s
-  access rules refuse in another function (2026-11-13: the debugger sees them all). Built for Visual Studio's natvis
-  (2026-11-11, [debugging.md][dbgv]); LLDB and GDB with stage 2's DWARF.
+- **kpp:** `T debugValue() const`, a member the language knows: the debugger shows the type as what it returns;
+  `debugItems() const` lists its children (a Span or a member container), else its begin() and end() do. Its body is
+  translated into each debugger's description and must be translatable (no calls but of const member functions with
+  such bodies, no writes), or it is a compile error. It may name any member of its class and its bases, private ones
+  too, which C++'s access rules refuse in another function: the debugger sees them all. Built for Visual Studio's
+  natvis ([debugging.md][dbgv]); not built yet: LLDB's and GDB's views.
 - **Why:** one description in the type's own code, checked by the compiler, for every debugger.
 - **See:** [design 26][d26].
 
@@ -1373,7 +1342,7 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **C++:** `to_string(0.1)` is `0.100000`.
 - **kpp:** `std::toString(0.1)` is `0.1`, the shortest text that reads back to the same value, and `0.1 + 0.2`
   is `0.30000000000000004`. `std::fixed(x, 6)` chooses decimals.
-- **Why:** kovarex: "by default, it should always print all the information".
+- **Why:** by default a printed value carries all its information.
 - **See:** [design 14][d14]; spec `library/to_string_shortest_round_trip`.
 
 ### Text is UTF-8 at the edges too (built)
@@ -1386,7 +1355,7 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 
 - **C++:** on Windows a text stream writes `\n` as CRLF.
 - **kpp:** every file stream is binary, and `std::getline` drops a `\r` before the newline on every platform.
-- **Why:** kovarex: CRLF is to be eliminated.
+- **Why:** a file holds the same bytes on every platform: kpp writes LF, and CRLF files still read as lines.
 - **See:** [No text mode][dtextmode]; spec `library/file_streams_have_no_text_mode`.
 
 ### Library behaviour that differs by decision (built)
@@ -1401,18 +1370,18 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   (`library/hash_multimap_keeps_every_entry_of_a_key`).
 - **A container holds at most `std::maxContainerSize`**, for every element type, where `max_size()` depends
   on it.
-- **A debug build checks the containers** (kovarex, 2026-11-11): `operator[]` past the end of a Vector, Array,
-  Span, String, StringView or Deque, `front()`, `back()` and the pops of an empty one, and `*` of an empty
-  Optional are assertion failures where C++ leaves them undefined; a release build checks none of it
+- **A debug build checks the containers:** `operator[]` past the end of a Vector, Array, Span, String, StringView or
+  Deque, `front()`, `back()` and the pops of an empty one, and `*` of an empty Optional are assertion failures where
+  C++ leaves them undefined; a release build checks none of it
   (`library/container_index_out_of_range_asserts_in_debug`).
-- **Regex has one grammar, ECMAScript's** (2026-12-02): basic, extended, awk, grep and egrep are not declared, so a
-  program that names one does not compile. A pattern and a text are bytes in the C locale, its iterators are
-  `const char*`, and there is no wregex, regex_traits or locale (`library/regex_grammar_other_than_ecmascript_is_error`,
+- **Regex has one grammar, ECMAScript's:** basic, extended, awk, grep and egrep are not declared, so a program that
+  names one does not compile. A pattern and a text are bytes in the C locale, its iterators are `const char*`, and
+  there is no wregex, regex_traits or locale (`library/regex_grammar_other_than_ecmascript_is_error`,
   [stdlib/regex.md](stdlib/regex.md)).
 - **A StringView converts implicitly to a String**, which C++'s string takes only explicitly, so a conditional of the
   two is ambiguous, an error as C++'s of any two classes converting to each other, where C++'s is the string_view:
-  `crashlog ? std::StringView(path) : directory()` names the type meant (2026-12-05;
-  `expressions/conditional_of_two_classes_converting_to_each_other_is_error`). A WString and a WStringView the same.
+  `crashlog ? std::StringView(path) : directory()` names the type meant
+  (`expressions/conditional_of_two_classes_converting_to_each_other_is_error`). A WString and a WStringView the same.
 - **Not in the library:** `<chrono>`'s calendars and time zones (`std::CivilTime` is the
   calendar). A duration is `std::Milliseconds(10)`, with no literals. No owning_view: a view of a temporary
   container is an error (`library/view_of_a_temporary_container_is_error`).
@@ -1426,7 +1395,8 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **kpp:** `test name { ... }`, `suite`, fixtures and `generate` are declarations, compiled only in a
   test build. `check` goes on after a failure, `require` ends the test, and both print the operands.
   `check` and `require` stay ordinary names outside test code.
-- **Why:** these were the most used macros in the game.
+- **Why:** a C++ test suite's macros become declarations the compiler knows, and a build without tests compiles none
+  of them.
 - **See:** [design 8.6 and 8.7][d8]; specs `kpp/tests_in_compiler`, `kpp/test_fixture`.
 
 ```cpp
@@ -1441,7 +1411,8 @@ test square
 - **C++:** `-1 == 4294967295u` is true, and two `char*` compare addresses.
 - **kpp:** a comparison that is a check's whole expression compares a signed and an unsigned integer by
   value, as `std::cmp_equal`, and `==` or `!=` between two char pointers there is a compile error.
-- **Why:** both keep what the game's `CHECK_EQUAL` meant.
+- **Why:** a check means the values: `-1` is not `4294967295u`, and of two C strings it means their text, which `==`
+  of the pointers never compares.
 - **See:** [design 8.7][d8]; specs `kpp/test_check_mixed_sign`, `kpp/test_check_char_pointers_is_error`.
 
 ## Often expected, but as in C++
@@ -1451,8 +1422,8 @@ argument-dependent lookup and hidden friends, class template argument deduction,
 of a function's type, concepts and `requires`, multiple inheritance, `dynamic_cast` and `typeid`,
 destruction of globals at exit, and `friend`.
 
-Where clang and g++ disagree on a conversion, kpp follows the standard's reading, rejecting where it
-rejects (thread J's conversion battery, 2026-11-08; the specs say which compiler's output they hold):
+Where clang and g++ disagree on a conversion, kpp follows the standard's reading, rejecting where it rejects (the
+specs say which compiler's output they hold):
 
 - `const double& r = c;` (and `f(const long&)` given such an object) of a class with `operator int&()`
   beside `operator double()`: clang binds the int& one's value, g++ and kpp take `operator double()`;
