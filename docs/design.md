@@ -264,18 +264,20 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   macro's meaning, a typedef of the type or a constant of the function (`const auto _rotl64 = __rolq;`). Such a
   constant is no C symbol: it is named `kpp.macro.NAME`. A macro of an enumerator's name stays a constant of its
   value.
-- **A macro constant's body and its type.** A body that computes is a constant, also one that compares, chooses
-  (`?:`) or takes a remainder; one with an assignment's `=` never is. Its type is C's: a comparison or a logical
-  operator gives an int, where kpp's operators make a bool; a body that is one string literal (`"text"`, `L"text"`,
-  in parentheses or not) is a string, and one with a string literal inside a sizeof is a number of sizeof's type.
-  String literals beside each other in a body, and the names of macros whose bodies are such literals (glibc's
-  `#define PRId64 __PRI64_PREFIX "d"`), are the one literal C reads; a literal beside anything else makes no
-  constant, so a use of the name is an error. A choice's or a comma expression's type is that of the operands that
-  give its value. A character literal is a number, C's int (`('f')<<8`); one of two to four characters is the int C
+- **A macro constant's body and its type.** A body that computes is a constant, also one that compares, chooses (`?:`)
+  or takes a remainder; one with an assignment's `=` never is. Its type is C's: an integer literal's is the first of C's
+  list for it that holds its value (`0x80000000` an unsigned int, `3000000000` a 64-bit long or long long, `0x80000000L`
+  the target's long or unsigned long, an unsigned long of 32 bits on Windows), and operators convert their operands as
+  C's do; a comparison or a logical operator gives an int, where kpp's operators make a bool; a body that is one string
+  literal (`"text"`, `L"text"`, in parentheses or not) is a string, and one with a string literal inside a sizeof is a
+  number of sizeof's type. String literals beside each other in a body, and the names of macros whose bodies are such
+  literals (glibc's `#define PRId64 __PRI64_PREFIX "d"`), are the one literal C reads; a literal beside anything else
+  makes no constant, so a use of the name is an error. A choice's or a comma expression's type is that of the operands
+  that give its value. A character literal is a number, C's int (`('f')<<8`); one of two to four characters is the int C
   compilers make of it (`'PSOC'`, 0x50534F43). A list (values with commas between them outside parentheses) is no
   constant. A body whose value is the place of its use (`__LINE__`, `__FILE__`, `__COUNTER__`, through a function-like
-  macro) is no constant, as kpp has no use of a macro to expand it at: the import expands each such body twice, on
-  other lines of another file, and keeps the ones that come out the same.
+  macro) is no constant, as kpp has no use of a macro to expand it at: the import expands each such body twice, on other
+  lines of another file, and keeps the ones that come out the same.
 - **Macros of other kinds.** A header's macro of a reserved name (`__` first), an implementation's internal, is no
   constant, but one of a plain number (`__LONG_LONG_MAX__`) and one that names another macro, which is a constant
   where that one is (glibc's `#define __BYTE_ORDER __LITTLE_ENDIAN`). A system header's macro that is a call (glibc's
