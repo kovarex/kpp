@@ -1,4 +1,4 @@
-// spec: nullptr is a null pointer to member (kpp requires it; the literal 0 was one too until design.md 4 of 2026-11-04): a data member pointer's null (not the first member's offset, 0) and a member function pointer's null, as an argument, an initializer and an assignment
+// spec: nullptr is a null pointer to member (kpp requires it, design.md, "The core language"; the literal 0 was one too until 2026-11-04): a data member pointer's null (not the first member's offset, 0) and a member function pointer's null, as an argument, an initializer and an assignment
 struct Base
 {
   int first = 1;

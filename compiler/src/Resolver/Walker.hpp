@@ -1630,7 +1630,7 @@
     bool convertingThrows(Expr* from, const Ty* to, bool explicitCast, std::string& unsupported);
     bool callArgumentsThrow(FunctionDecl* f, const Ty* signature, const Subst* subst, Span<Expr*> args, std::string& unsupported);
 
-    // kpp requires nullptr (kovarex, 2026-11-04; design.md 4): e, the literal 0 of kpp's own sources (in
+    // kpp requires nullptr (kovarex, 2026-11-04; design.md, "The core language"): e, the literal 0 of kpp's own sources (in
     // parentheses or not), made a pointer or member pointer of type target without a cast, is an error
     // at the literal's place.
     void noteZeroNull(Expr* e, const Ty* target);

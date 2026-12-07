@@ -2,7 +2,7 @@
 // found by thread UE (2026-11-22): they were printed after code generation only, so a check of a program with errors printed none, and the nullptr pass of Unreal Engine's conversion (2,382 errors) rewrote no 0 (38 `p == 0` left)
 // kpp: --check --zero-null-warnings --diagnostic-columns
 // error: zero_null_warnings_beside_an_error.kpp:11:3: error: 'undeclaredName' is not declared
-// error: zero_null_warnings_beside_an_error.kpp:12:12: warning: the literal 0 is no pointer: write nullptr (design.md 4)
+// error: zero_null_warnings_beside_an_error.kpp:12:12: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
 int main()
 {
   int x = 0;

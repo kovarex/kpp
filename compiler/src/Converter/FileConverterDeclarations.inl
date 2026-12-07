@@ -766,7 +766,7 @@
     }
 
     // A namespace- or class-scope object initialized by parentheses, `Widget w(Size(x));`: at those
-    // scopes kpp reads `T f(...)` as a function always (design.md 4, most vexing parse), so the
+    // scopes kpp reads `T f(...)` as a function always (design.md 22, most vexing parse), so the
     // object is written with braces, `Widget w{Size(x)};`, or, where braces would choose another
     // constructor or say something else, with `=`:
     // - a class of the program without an InitializerList constructor (an enumeration too): braces;

@@ -246,7 +246,7 @@
     std::vector<bool> refs; // per rank: the parameter is a reference
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
-    bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md 4)
+    bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
     size_t index = 0;             // its place among the candidates
   };
@@ -486,7 +486,7 @@
   // fit it); a template candidate then has to have every parameter bound or deduced
   // (`T load(Args&&...)` is no candidate for `load(x)`, whose T nothing gives).
   // nullConstants: per argument, whether it is the literal 0, which converts to any pointer (C++'s
-  // null pointer constant; design.md 4).
+  // null pointer constant; design.md, "The core language").
   // bitFieldPromotions: per argument, the type a bit-field argument promotes to by its width
   // ([conv.prom] 5: an `unsigned u3 : 3` to int), or null: its conversion to that type, by value or
   // to a const reference, is a promotion, as C++ ranks it (f(int) over f(i64) for s.u3).

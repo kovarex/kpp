@@ -4850,7 +4850,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   for (const Candidate* c : tied)
     if (std::none_of(distinct.begin(), distinct.end(), [&](const Candidate* d) { return c->subst == d->subst && sameFunction(c->f, d->f); }))
       distinct.push_back(c); // (one declaration under two instances' arguments: two functions)
-  // A literal 0 is no pointer in kpp (design.md 4): of candidates C++ finds alike, one that would
+  // A literal 0 is no pointer in kpp (design.md, "The core language"): of candidates C++ finds alike, one that would
   // take it as a pointer is none while another remains (`take(0)` with take(u64) and take(const
   // char*) is take(u64), the two conversions alike in C++, the call ambiguous). One that C++
   // prefers, its pointer conversion the better, stays the choice, and the walk reports its 0 (so

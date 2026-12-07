@@ -1,5 +1,5 @@
 // The converter's test of namespace- and class-scope objects initialized by parentheses: at those
-// scopes kpp reads `T f(...)` as a function always (design.md 4, the most vexing parse), so the
+// scopes kpp reads `T f(...)` as a function always (design.md 22, the most vexing parse), so the
 // conversion writes the object with braces, or with `=` where braces would choose another
 // constructor (a class with an initializer_list constructor, whose list kpp's braces take first) or
 // the class is the library's. What this file prints compiled as C++ (convert_init.expected) is what

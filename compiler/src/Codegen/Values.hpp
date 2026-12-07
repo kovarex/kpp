@@ -50,7 +50,7 @@
 
     // explicitCast: the conversion an explicit cast asks for, which may use explicit conversion
     // operators.
-    // kpp requires nullptr (kovarex, 2026-11-04; design.md 4): an integer 0 of kpp's own sources, the
+    // kpp requires nullptr (kovarex, 2026-11-04; design.md, "The core language"): an integer 0 of kpp's own sources, the
     // literal or a constant, made a null pointer or member pointer here without a cast is an error,
     // at the literal's own place where it is one (the walk reports the ones it sees, an initializer,
     // an argument, a comparison; this, what only codegen converts: a template's return, a member

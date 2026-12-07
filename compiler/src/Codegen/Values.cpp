@@ -165,15 +165,15 @@ auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
       return false;
     if (zeroNullWarningsOn())
     {
-      noteZeroNullWarning(locationOf(e, in, true) + ": warning: the literal 0 is no pointer: write nullptr (design.md 4)");
+      noteZeroNullWarning(locationOf(e, in, true) + ": warning: the literal 0 is no pointer: write nullptr (design.md, \"The core language\")");
       return false;
     }
-    fail(e, "the literal 0 is no pointer: write nullptr (design.md 4)");
+    fail(e, "the literal 0 is no pointer: write nullptr (design.md, \"The core language\")");
     return true;
   }
   if (zeroNullWarningsOn())
     return false; // (convert.cmd's nullptr pass rewrites literals; a constant is the converter's to write)
-  fail(at, "an integer 0 is no pointer: write nullptr (design.md 4)");
+  fail(at, "an integer 0 is no pointer: write nullptr (design.md, \"The core language\")");
   return true;
 }
 

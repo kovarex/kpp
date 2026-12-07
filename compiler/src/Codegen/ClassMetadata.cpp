@@ -1405,7 +1405,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       else if (values == 1)
         forEachExpanded(init->args, at, [&](Expr* one)
         {
-          // `: buffer(0)` for a pointer: the literal 0, the walk's error at the 0 (design.md 4), not
+          // `: buffer(0)` for a pointer: the literal 0, the walk's error at the 0 (design.md, "The core language"), not
           // a second one here at the constructor (initializeFrom stores the null C++ makes).
           if ((ft->kind == TyKind::Pointer || ft->kind == TyKind::MemberPointer) && nullPointerConstant(one))
           {
@@ -3902,7 +3902,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
       directList = context == ConversionContext::Direct && init->ty && init->ty->isKnown() && isClass(types.stripRef(init->ty));
       enumValue = context == ConversionContext::Direct && valueMakesEnum(t, init);
     }
-  // A literal 0 for a pointer (an error in kpp, design.md 4; a warning under --zero-null-warnings):
+  // A literal 0 for a pointer (an error in kpp, design.md, "The core language"; a warning under --zero-null-warnings):
   // a brace list's member (`Heap hh = { 0, 0, 0 };`), which the walk reports too since 2026-11-30
   // (said once: firstZeroNull). Reported at the 0 itself, the null stored as C++ would.
   if (init && t->kind == TyKind::Pointer && nullPointerConstant(init))

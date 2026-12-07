@@ -1,8 +1,8 @@
-// spec: a literal 0 for a pointer or member pointer member of a brace list is an error at the 0 token too (design.md 4), said once though the walk and code generation both see it, for a data member pointer and a member function pointer as for a pointer
+// spec: a literal 0 for a pointer or member pointer member of a brace list is an error at the 0 token too (design.md, "The core language"), said once though the walk and code generation both see it, for a data member pointer and a member function pointer as for a pointer
 // kpp: --diagnostic-columns
-// error: zero_in_brace_list_as_pointer_is_error.kpp:16:15: error: the literal 0 is no pointer: write nullptr (design.md 4)
-// error: zero_in_brace_list_as_pointer_is_error.kpp:21:24: error: the literal 0 is no pointer: write nullptr (design.md 4)
-// error: zero_in_brace_list_as_pointer_is_error.kpp:26:33: error: the literal 0 is no pointer: write nullptr (design.md 4)
+// error: zero_in_brace_list_as_pointer_is_error.kpp:16:15: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_in_brace_list_as_pointer_is_error.kpp:21:24: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_in_brace_list_as_pointer_is_error.kpp:26:33: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
 struct Node { int v; };
 struct Links
 {

@@ -104,7 +104,7 @@ std::string_view tokenSpelling(std::string_view text, const Token& t, std::strin
 // pointer constant: `0` (and octal's `00`), `0x0`, `0b0`, with an integer suffix or none (`0u`, `0L`,
 // `0ul`, `0LLU`...). The one rule of codegen's nullPointerConstant, overload resolution's null
 // arguments (the walker's nullConstants) and the check that refuses the literal 0 for a pointer
-// (design.md 4); each spelled its own list until 2026-11-05, and two lacked `0ul` and `0UL`.
+// (design.md, "The core language"); each spelled its own list until 2026-11-05, and two lacked `0ul` and `0UL`.
 inline bool isZeroLiteral(std::string_view text)
 {
   size_t end = text.size();

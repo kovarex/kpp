@@ -7407,7 +7407,7 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     const Ty* part = parts[i];
     if (!e || !part || !part->isKnown() || types.isDependent(part))
       return;
-    // `Info info = {0, 4};` for a pointer member: the literal 0 is no pointer (design.md 4), the walk's error at the 0
+    // `Info info = {0, 4};` for a pointer member: the literal 0 is no pointer (design.md, "The core language"), the walk's error at the 0
     // as an initializer's (until 2026-11-30 code generation's alone, which a function with an earlier error, or a
     // conversion's nullptr pass checking a program code generation does not reach, never said)
     noteZeroNull(e, part);
@@ -14564,9 +14564,9 @@ auto GlobalScope::Impl::Walker::noteZeroNull(Expr* e, const Ty* target) -> void
   if (!firstZeroNull(in, l->token))
     return;
   if (zeroNullWarningsOn()) // (convert.cmd's nullptr pass: warnings, for fix-null.py)
-    noteZeroNullWarning(Impl::locationOf(in, l->token) + ": warning: the literal 0 is no pointer: write nullptr (design.md 4)");
+    noteZeroNullWarning(Impl::locationOf(in, l->token) + ": warning: the literal 0 is no pointer: write nullptr (design.md, \"The core language\")");
   else
-    impl.reportCheckerError(in, l->token, "the literal 0 is no pointer: write nullptr (design.md 4)");
+    impl.reportCheckerError(in, l->token, "the literal 0 is no pointer: write nullptr (design.md, \"The core language\")");
 }
 
 auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) -> const Ty*
@@ -15297,7 +15297,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // `: f(l2)` for a member `const decltype(l1)& f`.
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
           checkClosureConversion(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0), init.args[0] ? init.args[0]->token : f->token);
-        // `: buffer(0)`, `: link{0}` for a pointer member: the literal 0 is no pointer (design.md 4), as in `u8* buffer = 0;`
+        // `: buffer(0)`, `: link{0}` for a pointer member: the literal 0 is no pointer (design.md, "The core language"), as in `u8* buffer = 0;`
         // (until 2026-11-30 code generation said "an integer 0" at the constructor, which a conversion's nullptr pass
         // could not rewrite, and in its --zero-null-warnings mode made the null pointer without a word)
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
@@ -16529,7 +16529,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
           if (asWritten)
-            noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md 4)
+            noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md, "The core language")
           if (!(bodyOf->flags & DF_Constructor))
             result = ft->inner;
           if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
@@ -17043,7 +17043,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                               "own, with no conversion to another's ([expr.cond] 4)");
         return record(e, then);
       }
-      // `target ? &target[i] : 0`: a literal 0 beside a pointer would be that pointer (design.md 4).
+      // `target ? &target[i] : 0`: a literal 0 beside a pointer would be that pointer (design.md, "The core language").
       noteZeroNull(c->else_, a->kind == TyKind::Array ? types.decay(a) : a);
       noteZeroNull(c->then, b->kind == TyKind::Array ? types.decay(b) : b);
       // `info ? info->buffer : nullptr`: the other branch's type, an array decayed to a pointer.
