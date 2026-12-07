@@ -1,5 +1,5 @@
 # One configuration's and platform's conversion of the whole, for every variant of the game's build
-# (design.md 12, "The game's build variants as config constants"), called by convert.cmd's :whole.
+# (design.md 12, "Build variants as config constants"), called by convert.cmd's :whole.
 # The game is converted once for each of the 16 combinations of STEAM, DEMO, HEADLESS and SPACE_AGE
 # (DISABLE_UPDATER with STEAM or DEMO, as fbuild.bff defines it), four at a time, and the 16 made one
 # by kpp --convert-merge-flag a constant at a time: config::spaceAge, config::headless, config::demo,

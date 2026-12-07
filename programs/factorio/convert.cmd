@@ -114,7 +114,7 @@ rem no file includes any more, as ShaderProgram.hpp) would stay in the tree and 
 rem conversion's files only: tests\ and the libraries keep resources.cmd's (saves, READMEs).
 if exist "%WHOLE%\src" rd /s /q "%WHOLE%\src"
 for %%d in (libraries\CommonUtil libraries\Agui libraries\cxxopts libraries\StackWalker libraries\Lua libraries\crc32fast libraries\UnitTest++ tests) do if exist "%WHOLE%\%%d" del /s /q "%WHOLE%\%%d\*.kpp" >nul
-rem Both configurations (docs/design.md 12, "The game's DEBUG as config::debug"): the game as its
+rem Both configurations (docs/design.md 12, "DEBUG as config::debug"): the game as its
 rem FastDebug and its Release preprocess it, each #if group marked, made one text by --convert-merge,
 rem a group whose two texts differ written as `if constexpr (config::debug)`
 rem (overrides\configuration-choices.txt: the few no `if constexpr` can choose between).
@@ -126,7 +126,7 @@ call :whole kpp\whole-release WHOLEWIN "--convert-release" || goto :failed
 rem And the official builds' FinalRelease: Release's defines with FINAL_RELEASE,
 rem PACKAGED_BUILD and ALL_IN_ONE, a group whose text it alone has written with config::finalRelease.
 call :whole kpp\whole-final WHOLEWIN "--convert-final" || goto :failed
-rem The same three for Linux (docs/design.md 12, "The game's platforms as config::platform"; CONVERT_LINUX=0
+rem The same three for Linux (docs/design.md 12, "One spelling on every platform"; CONVERT_LINUX=0
 rem leaves it out, the checkout then Windows' alone)
 rem (--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt; StackWalker is Windows' alone), each configuration's two made
 rem one by config::platform (--convert-merge-platform), and those three made one by the configurations.
@@ -212,7 +212,7 @@ rem kpp\ and in the checkout, from each configuration's check: Windows' debug, r
 rem checkout's with its tests, Linux's and Linux's final (CrashHandler's upload of the log is final's alone); a build through codegen where templates' instances are walked. Twice:
 rem a fix can show the next. Explicit by default is kpp's default (D's 13d36a85), and so is no implicit
 rem fallthrough, for which the converter drops the `break;` that ends a case (design.md "No implicit fallthrough").
-rem The packages' builds besides the game's own (design.md 12, "The game's build variants as config
+rem The packages' builds besides the game's own (design.md 12, "Build variants as config
 rem constants"): each pass below checks the checkout in them too, so that a fix in code only a variant
 rem compiles (its `if constexpr` branch, its `when` declaration) is made as in the rest. Steam's builds
 rem report errors where the converted code calls Steam's C++ API, which the kpp branch's port replaces;
@@ -352,7 +352,7 @@ set TESTSRC=%errorlevel%
 for /f %%n in ('type kpp\tests-errors.txt ^| %SystemRoot%\System32\find.exe /c /v ""') do set TESTSERRORS=%%n
 if not "%TESTSRC%"=="0" if not "%TESTSRC%"=="1" echo NOT A VALID COUNT: kpp crashed (exit %TESTSRC%)& set TESTSERRORS=not valid ^(kpp exit %TESTSRC%^)
 rem The game itself (Main.kpp too, which the tests leave out) in the packages' builds that need no
-rem library of their own (design.md 12, "The game's build variants as config constants"): the game, the
+rem library of their own (design.md 12, "Build variants as config constants"): the game, the
 rem base game, the demo and the headless server, each --check'd, a gate as the headline is (0). Steam's
 rem builds also need its API (kpp_steam.h, the game's port of SteamContext), which the kpp branch has.
 echo == variants: %WHOLE%'s game checked in the game's, the base game's, the demo's and the headless server's builds (errors in kpp\variant-errors.txt)
@@ -624,7 +624,7 @@ if exist %1.ebd.ll del %1.ebd.ll
 goto :eof
 rem One conversion of the whole (%1 the directory written, %2 WHOLEWIN or WHOLEPOSIX: the inputs, %3 the
 rem configuration's and the platform's options, quoted), with every variant of the game's build (design.md
-rem 12, "The game's build variants as config constants"): variants.ps1 converts each combination of STEAM,
+rem 12, "Build variants as config constants"): variants.ps1 converts each combination of STEAM,
 rem DEMO, HEADLESS and SPACE_AGE and makes them one, each #if group on them chosen by config::steam,
 rem config::demo, config::headless or config::spaceAge. CONVERT_VARIANTS=0 converts the game's own build
 rem alone (Space Age, no Steam, demo or headless code), as before 2026-11-16.

@@ -12317,7 +12317,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       if (start == stmts.size())
         start = fallback;
       // Under --no-implicit-fallthrough each label begins a group of its own, and a group whose end is reached breaks
-      // unless it ends with `fallthrough;` (design.md "No implicit fallthrough", step 2): `case A: case B: x();` runs
+      // unless it ends with `fallthrough;` (design.md "No implicit fallthrough"): `case A: case B: x();` runs
       // nothing for A.
       // (Not a C header's: C's switch is C's, SwitchStmt::cRules.)
       bool implicitBreaks = noImplicitFallthroughOn() && !sw->cRules;

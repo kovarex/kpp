@@ -2282,7 +2282,7 @@ int convertMergePlatform(const std::filesystem::path& windowsDir, const std::fil
   return report.problems.empty() ? 0 : 1;
 }
 
-// --- the build's variants made one (design.md 12, "The game's build variants as config constants") ---
+// --- the build's variants made one (design.md 12, "Build variants as config constants") ---
 
 // Two conversions of the same configuration and platform for builds of the game that differ by a
 // variant (Steam's and the standalone one, the demo and the full game ...), the first's builds all

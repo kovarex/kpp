@@ -291,8 +291,8 @@
     {"ENABLE_VIRTUAL_TERMINAL_PROCESSING", "0x0004"}, {"DISABLE_NEWLINE_AUTO_RETURN", "0x0008"}, {"GUID_DEFINED", ""},
     // (fileapi.h: StackWalker.cpp defines it `#ifndef INVALID_FILE_ATTRIBUTES`, for VC5/6)
     {"INVALID_FILE_ATTRIBUTES", "((DWORD)-1)"}};
-  // The game is converted in two configurations and the two made one (design.md 12, "The game's
-  // DEBUG as config::debug"): FastDebug's defines above, and with kpp --convert-release Release's,
+  // The game is converted in two configurations and the two made one (design.md 12,
+  // "DEBUG as config::debug"): FastDebug's defines above, and with kpp --convert-release Release's,
   // which have NDEBUG for _DEBUG and DEBUG and no DISABLE_EXPRESSION_ID (fbuild.bff's
   // .BuildVanillaRelease). With --convert-marks each #if group is marked where its first and last
   // directive stood (`/*kpp:if FILE:N*/`, `/*kpp:endif FILE:N*/`), and convertMerge writes a group

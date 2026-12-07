@@ -755,8 +755,8 @@ void build(Project& project)
   is listed without being named. Each file is in a folder of *Solution Items* per directory below the
   project's (data, base in it, prototypes in that), as the files are on disk, and once however many
   patterns name it; a file outside the project's directory is in *Solution Items* itself.
-- **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "Native
-  tests") of the executables and libraries named, all when none is: each one's roots, a
+- **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "kpp --test and
+  the runner") of the executables and libraries named, all when none is: each one's roots, a
   library's test roots too, through `kpp --test` with its build's options. `kpp --test -- --filter
   "json.kpp > parse"` runs some. The exit code is 1 when a test failed. The `test` blocks in the
   source roots of the libraries a program uses are in its test build too, so a library keeps its

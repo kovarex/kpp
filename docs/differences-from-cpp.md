@@ -15,7 +15,7 @@ Each entry has a status:
 - **undecided**: proposed or under consideration, with no decision yet.
 
 Rules marked *open* belong to a planned feature whose details are not decided yet. The readme's
-[Planned](../readme.md#planned) lists what is planned, and design.md's [Roadmap](design.md#roadmap) the stages.
+[Planned](../readme.md#planned) lists what is planned, design.md's [Planned](design.md#planned) the language's part of it.
 
 Not here: bugs and missing C++ features, unless the refusal is deliberate; platform ABI choices that
 match what a C++ compiler does on that target. Where the standard library falls short of its own
@@ -120,7 +120,7 @@ private int helper() { return 1; }   // another file may have its own helper
 - **kpp:** it sees every declaration of the name, as all of kpp's lookup does.
 - **Why:** order matters nowhere else in kpp. Converted code that relied on the earlier overload
   writes it explicitly (a cast or a qualified name).
-- **See:** [Open questions][dopen] (decided by kovarex, 2026-11-06).
+- **See:** [Two-phase lookup of a template's non-dependent calls][dlookup].
 
 ```cpp
 int helper(double) { return 1; }
@@ -1387,7 +1387,7 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **C++:** on Windows a text stream writes `\n` as CRLF.
 - **kpp:** every file stream is binary, and `std::getline` drops a `\r` before the newline on every platform.
 - **Why:** kovarex: CRLF is to be eliminated.
-- **See:** [Open questions][dopen]; spec `library/file_streams_have_no_text_mode`.
+- **See:** [No text mode][dtextmode]; spec `library/file_streams_have_no_text_mode`.
 
 ### Library behaviour that differs by decision (built)
 
@@ -1470,32 +1470,33 @@ rejects (thread J's conversion battery, 2026-11-08; the specs say which compiler
 [d3]: design.md#3-simple-templates
 [d4]: design.md#4-our-own-standard-library
 [d5]: design.md#5-interop-c-only
-[d6]: design.md#6-language-changes-from-the-proposal-not-yet-scheduled
-[d7]: design.md#7-no-preprocessor-what-replaces-macros-decided-2026-10-23
-[d8]: design.md#8-compile-time-iteration-reflection-enums-typed-unions-tests-decided-2026-10-24
-[d9]: design.md#9-exceptions-and-rtti-decided-2026-10-24
-[d11]: design.md#11-evaluation-order-c17s-rules-decided-2026-10-30
-[d12]: design.md#12-the-build-description-buildkpp-decided-2026-10-31
-[d13]: design.md#13-integer-types-and-sizes-decided-2026-11-01
-[d14]: design.md#14-text-output-arguments-in-sequence-text-appendto-and--decided-2026-11-01
-[d26]: design.md#26-debugvalue-what-the-debugger-shows-decided-2026-11-11
-[d27]: design.md#27-flags-a-set-of-named-bits-decided-2026-11-12
-[d29]: design.md#29-the-implicit-default-constructor-stays-beside-other-constructors-decided-2026-11-17-built
-[d30]: design.md#30-a-struct-keeps-its-member-wise-construction-beside-its-constructors-decided-2026-11-18-built
-[d31]: design.md#31-a-struct-has-an-implicit--decided-2026-11-21-built
-[d32]: design.md#32-arguments-matched-by-type-decided-2026-11-22-built
-[d33]: design.md#33-explicit-types-decided-2026-11-22-built
+[d6]: design.md#6-language-changes-from-the-proposal
+[d7]: design.md#7-no-preprocessor-what-replaces-macros
+[d8]: design.md#8-compile-time-iteration-reflection-enums-typed-unions-tests
+[d9]: design.md#9-exceptions-and-rtti
+[d11]: design.md#11-evaluation-order-c17s-rules
+[d12]: design.md#12-the-build-description-buildkpp
+[d13]: design.md#13-integer-types-and-sizes
+[d14]: design.md#14-text-output-arguments-in-sequence-text-appendto-and-
+[d26]: design.md#26-debugvalue-what-the-debugger-shows
+[d27]: design.md#27-flags-a-set-of-named-bits
+[d29]: design.md#29-the-implicit-default-constructor-stays-beside-other-constructors
+[d30]: design.md#30-a-struct-keeps-its-member-wise-construction-beside-its-constructors
+[d31]: design.md#31-a-struct-has-an-implicit-
+[d32]: design.md#32-arguments-matched-by-type
+[d33]: design.md#33-explicit-types
 [dbgv]: debugging.md#debugvalue
-[d15]: design.md#15-file-local-names-private-at-file-scope-decided-2026-11-01
-[d16]: design.md#16-library-scopes-qualified-by-default-a-library-may-be-unscoped-decided-2026-11-01
-[d19]: design.md#19-conditional-declarations-when-condition-declaration-decided-2026-11-03
-[d20]: design.md#20-t-the-librarys-uniqueptrt-written-short-decided-2026-11-04
-[d21]: design.md#21-placement-new-over-const-objects-decided-2026-11-04
-[d22]: design.md#22-a-grammar-without-name-lookup-decided-2026-11-04
-[d23]: design.md#23-named-return-elision-is-guaranteed-decided-2026-11-04
+[d15]: design.md#15-file-local-names-private-at-file-scope
+[d16]: design.md#16-library-scopes-qualified-by-default-a-library-may-be-unscoped
+[d19]: design.md#19-conditional-declarations-when-condition-declaration
+[d20]: design.md#20-t-the-librarys-uniqueptrt-written-short
+[d21]: design.md#21-placement-new-over-const-objects
+[d22]: design.md#22-a-grammar-without-name-lookup
+[d23]: design.md#23-named-return-elision-is-guaranteed
 [dglobal]: design.md#one-global-scope-so-clashes-are-errors
-[dstruct]: design.md#struct-and-class-decided-2026-11-01-option-3-with-friend
-[dconst]: design.md#compile-time-evaluation-one-interpreter-decided-2026-10-29-steps-1-to-3-done
-[dv0]: design.md#kpp-v0-the-first-runnable-subset-proposed-2026-10-23-not-yet-reviewed-by-kovarex
-[dtargets]: design.md#targets-and-hosts-decided-2026-10-31-the-design-proposed-by-thread-b-q1-to-q6-kovarexs
-[dopen]: design.md#open-questions
+[dstruct]: design.md#struct-and-class
+[dconst]: design.md#compile-time-evaluation-one-interpreter
+[dv0]: design.md#the-core-language
+[dtargets]: design.md#targets-and-hosts
+[dlookup]: design.md#two-phase-lookup-of-a-templates-non-dependent-calls
+[dtextmode]: design.md#no-text-mode

@@ -2029,7 +2029,7 @@
 
 @ src/Main.cpp: the command line options of a build variant (STEAM, DEMO, HEADLESS) or of FinalRelease are statements of their own, each
 # cxxopts chain split where such an #if stands, so that the conversion writes each with `if constexpr` (kpp design.md 12,
-# "The game's build variants as config constants"); cxxopts adds to a group again where add_options names it again
+# "Build variants as config constants"); cxxopts adds to a group again where add_options names it again
 -   options.add_options("Running")
 -     ("s,map2scenario", "map to scenario conversion", po::value<std::string>())
 -     ("m,scenario2map", "scenario to map conversion", po::value<std::string>())
@@ -2369,7 +2369,7 @@
 
 @ src/Main.cpp: --apply-update's link calls a function every build has, its body the updater's builds' alone (inside it): the converted
 # if-else chain joins the link with `!config::steam && !config::demo`, and the call then compiles in Steam's and the demo's builds too
-# (kpp design.md 12, "The game's build variants as config constants")
+# (kpp design.md 12, "Build variants as config constants")
 - #ifndef DISABLE_UPDATER
 -   else if (parsed.options.count("apply-update"))
 -   {

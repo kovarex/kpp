@@ -1,5 +1,5 @@
-"""The game's debug-only code is config::debug's in the converted tree (docs/design.md 12, "The game's
-DEBUG as config::debug", and 19): each name below, debug-only in the C++ (under #ifdef DEBUG or #ifndef
+"""The game's debug-only code is config::debug's in the converted tree (docs/design.md 12,
+"DEBUG as config::debug", and 19): each name below, debug-only in the C++ (under #ifdef DEBUG or #ifndef
 NDEBUG), occurs in its converted file only in a `when (config::debug)` declaration or inside the
 debug branch of an `if constexpr (config::debug)` (or the release branch's opposite, `if constexpr
 (!config::debug)`'s else), so the release build has none of it; and a constant whose value differs

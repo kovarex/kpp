@@ -4179,5 +4179,5 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   return summary;
 }
 
-// --- the game's two configurations made one (design.md 12, "The game's DEBUG as config::debug") ---
+// --- the game's two configurations made one (design.md 12, "DEBUG as config::debug") ---
 

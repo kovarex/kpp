@@ -130,6 +130,9 @@ Decided by kovarex; every thread follows them.
   about 15 minutes. `--jobs 0` (one after another, in this process) only for a debugger.
 - Line endings: resolver.cpp and Resolver/ LF, Codegen/ CRLF.
 - Decisions go into docs/design.md; open questions stay listed there until kovarex answers.
+- docs/ say what kpp is now (kovarex, 2026-12-07): a change rewrites the rule it changes, in the present tense,
+  with no dates, quotes, thread names, rejected options, histories or measurements (those go in the commit message);
+  what is dropped is removed, never noted as dropped. A research write-up or a survey is no doc page.
 - A change that adds or removes a deliberate difference from C++ updates docs/differences-from-cpp.md
   in the same commit, with its status (built, this stage, later, undecided).
 - Reports to kovarex give exact counts and commits and link docs on GitHub

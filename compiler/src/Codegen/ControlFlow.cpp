@@ -835,7 +835,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   loops.push_back({endL, "", scopes.size()});
   pushScope();
   size_t bodyScope = scopeInits.size() - 1;
-  // --no-implicit-fallthrough (design.md "No implicit fallthrough", step 2): each label begins a group of its own, a
+  // --no-implicit-fallthrough (design.md "No implicit fallthrough"): each label begins a group of its own, a
   // group whose end is reached breaks unless it ends with `fallthrough;`, and each top-level group is a scope of its
   // own (rule 4: its objects are destroyed at its end). `case A: case B: x();` runs x() for B alone: A's group is
   // empty and does nothing (kovarex, 2026-11-08; until then labels side by side shared one group).

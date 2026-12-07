@@ -322,7 +322,7 @@ The two C++ package managers, both built around compiling native code for many c
   as Factorio's `base` mod is the game's.
 
 ### Names: library scopes (decided 2026-11-01)
-Decided by kovarex in [design.md section 16](design.md#16-library-scopes-qualified-by-default-a-library-may-be-unscoped-decided-2026-11-01),
+Decided by kovarex in [design.md section 16](design.md#16-library-scopes-qualified-by-default-a-library-may-be-unscoped),
 which answers decision 3 below. His words: "adding library means that I have to change unrelated
 code to remove ambiguity is not nice"; "when I read zlib::close, I instantly know what is going
 on, compared to close".
