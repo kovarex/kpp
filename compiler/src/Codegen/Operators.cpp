@@ -94,6 +94,18 @@ auto codegen::Emitter::mayWrite(Expr* e) -> bool
   }
 }
 
+auto codegen::Emitter::bindsRightOperand(BinaryExpr* b, FunctionDecl* chosen) -> bool
+{
+  const Ty* rty = b->rhs && b->rhs->ty ? types.unqualified(types.stripRef(b->rhs->ty)) : nullptr;
+  if (!rty || isClass(rty) || isLambda(rty) || rty->kind == TyKind::Array || rty->kind == TyKind::Function)
+    return true;
+  FunctionDecl* f = chosen ? chosen : b->callee;
+  const Ty* param = f && !f->params.empty() ? global.typeOfDecl(f->params[f->params.size() - 1]) : nullptr;
+  if (!param || !param->isReference())
+    return false;
+  return types.isDependent(param) || types.unqualified(types.stripRef(param)) == rty;
+}
+
 auto codegen::Emitter::fixedPlace(Expr* e) -> bool
 {
   while (e && e->kind == NodeKind::ParenExpr)

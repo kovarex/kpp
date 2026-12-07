@@ -2989,7 +2989,8 @@ codegen::Emitter::PlaceName::PlaceName(Emitter& emitter, const std::string& at, 
 
 codegen::Emitter::PlaceName::~PlaceName() { e.locals.erase(&variable); }
 
-codegen::Emitter::EvaluatedOperand::EvaluatedOperand(Emitter& e, Expr* rhs, Node* at) : place(e, placeOf(e, rhs, at), rhs->ty ? e.types.stripRef(rhs->ty) : nullptr, rhs->token)
+codegen::Emitter::EvaluatedOperand::EvaluatedOperand(Emitter& e, Expr* rhs, Node* at, bool readValue)
+  : place(e, placeOf(e, rhs, at, readValue), rhs->ty ? e.types.stripRef(rhs->ty) : nullptr, rhs->token)
 {
   // An lvalue stands as a variable at its place; a temporary of a class, or an xvalue, as
   // `static_cast<T&&>` of one (still an rvalue, for operator=(T&&)); a scalar prvalue as the
@@ -3003,12 +3004,12 @@ codegen::Emitter::EvaluatedOperand::EvaluatedOperand(Emitter& e, Expr* rhs, Node
   standIn = isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef) ? static_cast<Expr*>(&place.name) : &rvalueCast; // (`sourceRef()` returning T&)
 }
 
-auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at) -> std::string
+auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at, bool readValue) -> std::string
 {
   const Ty* rty = rhs->ty ? e.types.stripRef(rhs->ty) : nullptr;
   if (!rty || !rty->isKnown())
     e.unsupported(at, "an assignment whose right operand, evaluated first (C++17), has no known type");
-  if (isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef) || isXvalue(rhs))
+  if ((isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef) || isXvalue(rhs)) && !(readValue && !e.isClass(rty) && !e.isLambda(rty)))
     return e.lvalue(rhs);
   if (e.isClass(rty) || e.isLambda(rty))
     return e.rvalue(rhs).text; // (a temporary, destroyed with the statement's)
@@ -3059,10 +3060,12 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   // does, the object first, so where the order can show (the right operand may write, the left
   // one is no fixed place) the right one is evaluated first and stands for itself in the
   // assignment, as the place it designates.
+  // The left operand writing what the right one reads (`a.slot() = a.id;`, slot() changing id) shows the order as well: the
+  // right one's value is read first where the parameter it initializes reads it ([expr.call] 8).
   if (isAssignment(op) && (isClass(lt) || isClass(rt) || (op != P::Assign && lt && lt->kind == TyKind::Enum)) && b->rhs &&
-      b->rhs->kind != NodeKind::BraceInitExpr && b->rhs != evaluatedFirst && mayWrite(b->rhs) && !fixedPlace(b->lhs))
+      b->rhs->kind != NodeKind::BraceInitExpr && b->rhs != evaluatedFirst && (mayWrite(b->rhs) || mayWrite(b->lhs)) && !fixedPlace(b->lhs))
   {
-    EvaluatedOperand evaluated(*this, b->rhs, b);
+    EvaluatedOperand evaluated(*this, b->rhs, b, mayWrite(b->lhs) && !bindsRightOperand(b, chosen));
     Restore<const Expr*> restore(evaluatedFirst);
     evaluatedFirst = evaluated.standIn;
     BinaryExpr assignment = *b;

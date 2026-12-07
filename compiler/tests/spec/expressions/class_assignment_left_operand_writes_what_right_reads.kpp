@@ -1,0 +1,81 @@
+// spec: a class's operator= evaluates its right operand before its left one also when only the left one writes (`a.slot() = a.id;` with slot() changing id): the right operand's value, and the parameter it initializes when that reads it (a parameter by value, or a reference bound to a converted temporary), comes before the left operand's call; a reference bound to the right operand itself reads it in the operator, after (C++17 [expr.ass] 1, [over.match.oper] 2, [expr.call] 8; clang and g++ print the same)
+// factorio: DebugAdapter::Profile::Node::save's `output["id"] = static_cast<i64>(this.id);`
+struct ByRvalue
+{
+  i64 stored = 0;
+  ByRvalue& operator=(i64&& value) { this.stored = value; return this; }
+};
+
+struct ByConstRef
+{
+  i64 stored = 0;
+  ByConstRef& operator=(const i64& value) { this.stored = value; return this; }
+};
+
+struct ByValue
+{
+  i64 stored = 0;
+  ByValue& operator=(i64 value) { this.stored = value; return this; }
+};
+
+struct ByTemplate
+{
+  i64 stored = 0;
+  template<typename T> ByTemplate& operator=(T&& value) { this.stored = i64(value); return this; }
+};
+
+struct ByConstRefOfSameType
+{
+  i64 stored = 0;
+  ByConstRefOfSameType& operator=(const i32& value) { this.stored = value; return this; }
+};
+
+struct ByValueOfSameType
+{
+  i64 stored = 0;
+  ByValueOfSameType& operator=(i32 value) { this.stored = value; return this; }
+};
+
+template<typename Tree>
+struct Box
+{
+  i32 id = 1;
+  Tree tree;
+
+  Tree& slot()
+  {
+    this.id = 2;
+    return this.tree;
+  }
+
+  i64 getId() const { return this.id; }
+};
+
+template<typename Tree>
+void run(const char* name)
+{
+  Box<Tree> a;
+  a.slot() = static_cast<i64>(a.id);
+  Box<Tree> b;
+  b.slot() = i64(b.id);
+  Box<Tree> c;
+  c.slot() = a.id == 0 ? 0 : static_cast<i64>(c.id);
+  Box<Tree> d;
+  d.slot() = static_cast<i64>(d.id) + 0;
+  Box<Tree> e;
+  e.slot() = e.getId();
+  Box<Tree> g;
+  g.slot() = g.id;
+  std::println(name, ": ", a.tree.stored, " ", b.tree.stored, " ", c.tree.stored, " ", d.tree.stored, " ", e.tree.stored, " ", g.tree.stored);
+}
+
+i32 main()
+{
+  run<ByRvalue>("i64&&");
+  run<ByConstRef>("const i64&");
+  run<ByValue>("i64");
+  run<ByTemplate>("T&&");
+  run<ByConstRefOfSameType>("const i32&");
+  run<ByValueOfSameType>("i32");
+  return 0;
+}

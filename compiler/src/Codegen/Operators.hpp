@@ -18,6 +18,13 @@
     bool fixedPlace(Expr* e);
     bool fixedName(Expr* e);
 
+    // Whether assignment b's operator function (chosen, else the one its node records) binds its right operand to a
+    // reference without a conversion, which reads it in the function: a class's value, an array or a function (which
+    // decay, reading nothing), or a reference parameter of the operand's own type or deduced from it
+    // (`operator=(T&& value)`). A parameter by value, or a reference bound to a converted temporary, reads it where the
+    // arguments are made.
+    bool bindsRightOperand(BinaryExpr* b, FunctionDecl* chosen);
+
     // design.md 24 (decisions are made once): with KPP_VERIFY_DECISIONS=1 in the environment, what
     // codegen chooses for an operator is compared with what the checker recorded on its node (call,
     // callee, calleeMember), and a difference is an error naming both. A node the checker left
@@ -83,14 +90,16 @@
     // standIn stands for it there, as the place it designates, evaluating nothing again.
     struct EvaluatedOperand
     {
-      EvaluatedOperand(Emitter& e, Expr* rhs, Node* at);
+      // readValue: a scalar lvalue's value is read here too, into a place of its own that standIn names (the parameter it
+      // initializes reads it, not a reference bound to it).
+      EvaluatedOperand(Emitter& e, Expr* rhs, Node* at, bool readValue = false);
 
       PlaceName place;
       NamedCastExpr rvalueCast{};
       Expr* standIn = nullptr;
 
     private:
-      static std::string placeOf(Emitter& e, Expr* rhs, Node* at);
+      static std::string placeOf(Emitter& e, Expr* rhs, Node* at, bool readValue);
     };
 
     // The operator function the checker chose for e (design.md 24), when codegen calls the recorded
