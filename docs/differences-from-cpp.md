@@ -1361,8 +1361,9 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 ### Library behaviour that differs by decision (built)
 
 - **Containers allocate with malloc:** a program replacing `::operator new` sees its new-expressions only.
-- **A path is wide text on every target**, converted to UTF-8 at each system call: a name that is not
-  UTF-8 is not given back as the same bytes.
+- **A path is wide text on every target**, converted to UTF-8 at each system call: a name's bytes that are not UTF-8
+  are kept as U+DC80 to U+DCFF and given back as the same bytes, so its `wstring()` holds lone surrogates where
+  libstdc++'s conversion throws ([stdlib/filesystem.md](stdlib/filesystem.md)).
 - **HashMap and HashSet iterators survive growth** for dereferencing, which `unordered_map`'s need not
   (`library/hash_map_iterator_after_growth`).
 - **HashMultiMap and HashMultiSet keep a key's entries in the order they were inserted**, which
