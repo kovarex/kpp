@@ -496,12 +496,83 @@
     return true;
   }
 
+  // Where a pragma operator that only says what the compiler warns of ends, `_Pragma("GCC diagnostic push")` or
+  // `_Pragma("clang diagnostic ignored \"-Wcast-align\"")` at `at` (after its `)`), or npos where text has none there.
+  // The converter removes such an operator from a macro's text where it writes the macro out, as it removes a `#pragma`
+  // line: kpp has warnings of its own (Blender's DNA_DEFINE_CXX_METHODS, whose DNA_DEPRECATED_IGNORE wraps a constructor
+  // in GCC's diagnostic push and pop, and fast_float's FASTFLOAT_SIMD_DISABLE_WARNINGS; until 2026-12-07 written out,
+  // which kpp does not parse: 1,100 parse errors in Blender, its DNA structs lost with them). Another pragma stays, and
+  // kpp reports it: a `pack` changes a layout.
+  size_t diagnosticPragmaEnd(const std::string& text, size_t at)
+  {
+    if (text.compare(at, 7, "_Pragma") != 0 || (at > 0 && isIdentChar(text[at - 1])) ||
+        (at + 7 < text.size() && isIdentChar(text[at + 7])))
+      return std::string::npos;
+    size_t open = text.find_first_not_of(" \t\r\n", at + 7);
+    if (open == std::string::npos || text[open] != '(')
+      return std::string::npos;
+    size_t quote = text.find_first_not_of(" \t\r\n", open + 1);
+    if (quote == std::string::npos || text[quote] != '"')
+      return std::string::npos;
+    size_t end = quote + 1;
+    while (end < text.size() && text[end] != '"')
+      end += text[end] == '\\' ? 2 : 1;
+    size_t close = end < text.size() ? text.find_first_not_of(" \t\r\n", end + 1) : std::string::npos;
+    if (close == std::string::npos || text[close] != ')')
+      return std::string::npos;
+    std::istringstream words(text.substr(quote + 1, end - quote - 1));
+    std::string compiler, kind;
+    words >> compiler >> kind;
+    return (compiler == "GCC" || compiler == "clang") && kind == "diagnostic" ? close + 1 : std::string::npos;
+  }
+
+  // text without its pragma operators of diagnostics (diagnosticPragmaEnd), and the spaces after each; string and
+  // character literals as they are.
+  std::string withoutDiagnosticPragmas(const std::string& text)
+  {
+    if (text.find("_Pragma") == std::string::npos)
+      return text;
+    std::string out;
+    for (size_t i = 0; i < text.size();)
+    {
+      if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      {
+        size_t e = i + 1;
+        while (e < text.size() && text[e] != text[i])
+          e += text[e] == '\\' ? 2 : 1;
+        e = std::min(e + 1, text.size());
+        out.append(text, i, e - i);
+        i = e;
+      }
+      else if (size_t end = diagnosticPragmaEnd(text, i); end != std::string::npos)
+      {
+        i = std::min(text.find_first_not_of(" \t", end), text.size());
+        if (i == text.size() || text[i] == '\n' || text[i] == '\r')
+          while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+            out.pop_back(); // (and the spaces before one that ends a line)
+      }
+      else if (isIdentChar(text[i]))
+      {
+        size_t e = i;
+        while (e < text.size() && isIdentChar(text[e]))
+          ++e;
+        out.append(text, i, e - i);
+        i = e;
+      }
+      else
+        out += text[i++];
+    }
+    return out;
+  }
+
   // What a spliced macro (isSplicedMacroBody) is written out as: its body without comments and
   // without calling conventions, which kpp has none of (SSE.hpp's `#define VCALL __vectorcall` is
   // nothing), the spliced and string macros it names (in objects) written out in turn
-  // (lobject.h's ClosureHeader begins with CommonHeader).
+  // (lobject.h's ClosureHeader begins with CommonHeader), and without its pragma operators of diagnostics
+  // (diagnosticPragmaEnd).
   std::string splicedMacroText(std::string body, const std::map<std::string, std::string>& objects, int depth = 0)
   {
+    body = withoutDiagnosticPragmas(body);
     for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
     {
       size_t e = body.find("*/", c + 2);
