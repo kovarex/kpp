@@ -1,0 +1,30 @@
+// cppinput: a macro that is the name of another header's macro whose text can be no constant (Blender's BKE_layer.hh
+// `#define FOREACH_SELECTED_BASE_END ITER_END`, BLI_iterator.hh's end of the blocks ITER_BEGIN opens) is written out at
+// its uses as that one is, in each file that includes it. Until 2026-12-07 its header had `const auto
+// FOREACH_SELECTED_BASE_END = } ...;` and its name stood after each loop of its includers, whose parse it broke (17
+// files of Blender's conversion).
+
+void layer_begin(Iterator *iter, i32 end)
+{
+  iter->current = 0;
+  iter->end = end;
+  iter->valid = end > 0;
+}
+
+void layer_next(Iterator *iter)
+{
+  iter->current++;
+  iter->valid = iter->current < iter->end;
+}
+
+i32 sum(i32 count)
+{
+  i32 total = 0;
+  { Iterator iter_macro; for (layer_begin(&iter_macro, count); iter_macro.valid; layer_next(&iter_macro)) { i32 layer = iter_macro.current; {
+    total += layer;
+  }
+  }    iter_macro.valid = false;    }    ((void)0);
+  return total;
+}
+
+i32 main() { return sum(4) == 6 ? 0 : 1; }

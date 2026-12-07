@@ -1944,6 +1944,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, std::map<std::string, std::string>> definedObjects; // every string or name macro it defines
   std::map<size_t, std::set<std::string>> ownValues, definedValues;  // and its macros that are values, left defined and all
   std::map<size_t, std::vector<MacroDirective>> macroDirectives;     // and its #define and #undef lines, in order
+  std::map<size_t, std::map<std::string, std::string>> nameMacros;    // and a C++ file's that are another macro's name
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
@@ -1951,7 +1952,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
-                                                 &varyingNames, &macroDirectives[k]))
+                                                 &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k]))
              .first;
       if (inputs[k].c)
         eraseMacrosOfNothing(it->second);
@@ -1994,6 +1995,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     visit(k);
     if (size_t provider = includerProvider(k); provider != SIZE_MAX)
       visit(provider);
+    // (a C++ file's macro that is the name of one another header gives, whose text can be no constant: that text, written
+    // out at its uses as the other's is; Blender's BKE_layer.hh `#define FOREACH_SELECTED_BASE_END ITER_END`, BLI_iterator.hh's
+    // end of the blocks ITER_BEGIN opens, until 2026-12-07 `const auto FOREACH_SELECTED_BASE_END = } callback_end_func(...); }`
+    // in BKE_layer.hh and its name standing in each loop of its includers' code, 17 files whose parse it broke)
+    for (bool more = true; more;)
+    {
+      more = false;
+      for (size_t h : seen)
+        for (const auto& [name, target] : nameMacros[h])
+          if (auto text = out.find(target); text != out.end() && !out.count(name) &&
+              (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second)))
+          {
+            out.emplace(name, std::string(text->second));
+            more = true;
+          }
+    }
     return out;
   };
   // C: the names a file leaves undefined, those whose last #define or #undef in it gives no value (objectMacrosAt).
