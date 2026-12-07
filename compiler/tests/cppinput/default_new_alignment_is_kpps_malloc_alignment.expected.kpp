@@ -10,8 +10,8 @@ class Node
  public:
   i32 value = 0;
 
-  public: void *operator new(usize bytes) { requested = std::mallocAlignment; return malloc(bytes); }
-  void operator delete(void *block) { free(block); }
+  public: void *operator new(usize bytes) { requested = std::mallocAlignment; return std::malloc(bytes); }
+  void operator delete(void *block) { std::free(block); }
 };
 
 i32 main()

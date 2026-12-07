@@ -12,11 +12,11 @@ static size_t requested = 0;
   void *operator new(size_t bytes) \
   { \
     requested = __STDCPP_DEFAULT_NEW_ALIGNMENT__; \
-    return malloc(bytes); \
+    return std::malloc(bytes); \
   } \
   void operator delete(void *block) \
   { \
-    free(block); \
+    std::free(block); \
   }
 
 class Node
