@@ -3078,10 +3078,18 @@ modules compiles each such set once.
   instance left out is no part of its piece: an edit of its code alone assembles again the kept one's piece), and a
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
   each build from scratch too and reports a difference).
-- **In the debugger** a call into an instance left out shows the kept one: its name and its types, at the same lines.
-  `--no-fold` compiles every instance, for a session that needs each by its own name.
+- **In the debugger** the code a set shares is named as none of its instances: the template's name with its arguments
+  elided and the mark `[folded]` (`std::invokeMember<...> [folded]`, `Box<...>::get [folded]`), a function of no
+  class whose type has no parameters, so that a stack stopped in it names no other instance. Its parameters and locals
+  show the kept instance's types. A breakpoint on one instance of the set stops in all of them, at the same lines. Where
+  the debug information is DWARF, that name is the function's linkage name too (gdb shows a C++ function's name with
+  its parameter types after it otherwise). The mark is in brackets because lldb shows a name's last parenthesized
+  part as the parameters. An instance whose code is its own keeps its name. `--no-fold` compiles every instance, for a
+  session that needs each by its own name.
 
-Code: compiler/src/Codegen/FoldInstances.cpp (codegen::foldInstances), the module texts in Emitter::moduleText.
+Code: compiler/src/Codegen/FoldInstances.cpp (codegen::foldInstances), the module texts in Emitter::moduleText, the
+shared code's debug name in codegen::foldedDebugText. Specs: kpp/folded_instances_keep_their_own_addresses,
+kpp/folded_code_named_as_no_instance.
 
 ## Code packages
 

@@ -43,9 +43,12 @@ kpp --debug-info --exe out.exe program.kpp
   every call, for stepping into getters.
 - A template's instances whose code is the same (over types laid out alike, `std::Vector<Meters>::push_back` and
   `std::Vector<Seconds>::push_back`) are compiled once in a debug build of several modules (design.md 37): the others
-  are aliases of the one kept, so a call into one of them shows the kept one, its name and its types, at the same
-  lines, and a breakpoint on one stops in all of them. One whose address the program takes keeps its own code.
-  `--no-fold` compiles each.
+  are aliases of the one kept, whose code they share. That code is named as none of them, the template's name with its
+  arguments elided and `[folded]` (`std::Vector<...>::push_back [folded]`), a function of no class whose type has no
+  parameters, so a stack stopped in it names no other instance; its parameters and locals show the kept instance's
+  types. A breakpoint on one of them stops in all of them, at the same lines. One whose address the program takes keeps
+  its own code and its own name. `--no-fold` compiles each. Spec kpp/folded_code_named_as_no_instance (Windows: the
+  names the PDB gives a stack's callers).
 - Variables and types, in an unoptimized build ("Variables and types" below): every parameter and local, `this` too,
   by its kpp name and visible in its block, with its type; every class with its members, bases and vtable pointer as
   kpp lays it out, named as kpp's IR names it (`game::Entity`, `Vector<int32>`). An optimized build with
@@ -134,7 +137,8 @@ which updates the executable, its .ilk and the PDB in place. Most of such a link
 function of the whole program, whatever the edit changed. An `--incremental-link` build compiles its modules without
 `-ffunction-sections -fdata-sections`: its link keeps every function anyway, so a module's functions share one section
 instead of one each, and the PDB's section contributions and the .ilk are smaller. tests\sections.ps1 checks the
-sections and an edit loop. A CodeView function's name keeps its parameter list, so a stack tells overloads apart.
+sections and an edit loop. A CodeView function's name keeps its parameter list, so a stack tells overloads apart
+(but for the code that folded instances share, design.md 37).
 
 ## Visual Studio and WinDbg
 

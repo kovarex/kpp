@@ -2122,8 +2122,13 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     size_t at = out.size();
     if (sh.debugInfo)
     {
-      appendDefinitionMetadataFirst(out, d->text);
-      nextDebugId += renumberDebugIds(out.data() + at, d->text.size(), nextDebugId, sh.fullDebugInfo ? &marks : nullptr, at);
+      // (an instance kept, whose code its aliases share: named as none of them, foldedDebugText)
+      std::string kept;
+      std::string_view text = d->text;
+      if (!sh.foldedInto.empty() && sh.foldedInto.count(d->name))
+        text = kept = foldedDebugText(d->text, d->name, !sh.target.windows());
+      appendDefinitionMetadataFirst(out, text);
+      nextDebugId += renumberDebugIds(out.data() + at, text.size(), nextDebugId, sh.fullDebugInfo ? &marks : nullptr, at);
     }
     else
       out += d->text;

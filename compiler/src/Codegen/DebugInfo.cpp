@@ -1031,3 +1031,125 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
   out += '\n';
   return out;
 }
+
+auto codegen::foldedDebugName(std::string_view irName) -> std::string
+{
+  std::string_view name = irName;
+  if (name.starts_with('@'))
+    name.remove_prefix(1);
+  if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
+    name = name.substr(1, name.size() - 2);
+  // Its parameters left out, and a member's qualifiers after them (computeFunctionName's order).
+  for (std::string_view qualifier : {" &&", " volatile", " const"})
+    if (name.ends_with(qualifier))
+      name.remove_suffix(qualifier.size());
+  if (name.ends_with(')'))
+  {
+    for (size_t i = name.size(), depth = 0; i-- > 0;)
+      if (name[i] == ')')
+        ++depth;
+      else if (name[i] == '(' && --depth == 0)
+      {
+        name = name.substr(0, i);
+        break;
+      }
+  }
+  auto word = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+  auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  std::string out;
+  out.reserve(name.size() + 16);
+  for (size_t i = 0; i < name.size();)
+  {
+    // An operator's own < and > (`operator<<`, `operator<=>`, `operator->`), before any template arguments of its own: the
+    // longest token that leaves them a list (`operator<<<int32>` is operator<<'s, `operator<<int32>` operator<'s).
+    if (name.compare(i, 8, "operator") == 0 && (i == 0 || !word(name[i - 1])) && i + 8 < name.size() && strchr("<>-", name[i + 8]))
+    {
+      size_t at = i + 8, length = 1;
+      for (std::string_view token : {"<=>", "<<=", ">>=", "->*", "<<", ">>", "<=", ">=", "->", "<", ">"})
+        if (name.compare(at, token.size(), token) == 0)
+        {
+          size_t after = at + token.size();
+          if (after == name.size() || name[after] == '<' || name[after] == ':' || token.size() == 1)
+          {
+            length = token.size();
+            break;
+          }
+        }
+      out.append(name.substr(i, 8 + length));
+      i = at + length;
+      continue;
+    }
+    if (name[i] == '<')
+    {
+      size_t depth = 0, close = std::string_view::npos;
+      for (size_t j = i; j < name.size() && close == std::string_view::npos; ++j)
+        if (name[j] == '<')
+          ++depth;
+        else if (name[j] == '>' && --depth == 0)
+          close = j;
+      if (close == std::string_view::npos)
+      {
+        out.append(name.substr(i)); // (unbalanced: written as it is)
+        break;
+      }
+      out += "<...>";
+      i = close + 1;
+      continue;
+    }
+    // A specialisation's mark (`/spec6c1f0e2a_7`, TypeTable::toString): its arguments' place, elided as a template's.
+    if (name.compare(i, 5, "/spec") == 0)
+    {
+      size_t end = i + 5;
+      while (end < name.size() && (hex(name[end]) || name[end] == '_'))
+        ++end;
+      if (!out.ends_with("<...>"))
+        out += "<...>";
+      i = end;
+      continue;
+    }
+    // An instance's mark, a lambda's or a local class's in a function template instance (`#1f3a`), or a `for constexpr`
+    // element's (`#e3`): which instance it is, which the name no longer tells.
+    if (name[i] == '#')
+    {
+      size_t end = i + 1;
+      while (end < name.size() && (hex(name[end]) || name[end] == 'e'))
+        ++end;
+      i = end;
+      continue;
+    }
+    out += name[i++];
+  }
+  return readableGeneratedName(out) + " [folded]";
+}
+
+auto codegen::foldedDebugText(std::string_view text, std::string_view irName, bool linkageName) -> std::string
+{
+  constexpr std::string_view head = "\n!0000000000 = distinct !DISubprogram(name: \"";
+  size_t at = text.find(head);
+  if (at == std::string_view::npos)
+    return std::string(text);
+  size_t start = at + 1, end = text.find('\n', start);
+  end = end == std::string_view::npos ? text.size() : end;
+  std::string_view line = text.substr(start, end - start);
+  auto field = [&](std::string_view key, std::string_view next) -> std::string_view
+  {
+    size_t from = line.find(key);
+    size_t to = from == std::string_view::npos ? from : line.find(next, from + key.size());
+    return to == std::string_view::npos ? std::string_view() : line.substr(from + key.size(), to - from - key.size());
+  };
+  std::string_view file = field(", file: ", ", line: "), declared = field(", line: ", ", type: "), body = field(", scopeLine: ", ", spFlags: ");
+  if (file.empty() || declared.empty() || body.empty())
+    return std::string(text);
+  std::string out;
+  out.reserve(text.size() + 32);
+  out.append(text.substr(0, start));
+  std::string name = foldedDebugName(irName);
+  out.append("!0000000000 = distinct !DISubprogram(name: \"").append(name);
+  if (linkageName)
+    out.append("\", linkageName: \"").append(name);
+  out.append("\", scope: ").append(file);
+  out.append(", file: ").append(file).append(", line: ").append(declared).append(", type: !2, scopeLine: ").append(body);
+  out.append(", spFlags: DISPFlagDefinition, unit: !0)");
+  out.append(text.substr(end));
+  return out;
+}

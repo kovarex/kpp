@@ -1,0 +1,6 @@
+twice<...> [folded], 0 parameters
+twice<...> [folded], 0 parameters
+Box<...>::get [folded], 0 parameters
+Box<...>::get [folded], 0 parameters
+twice<Pair>(const Pair&), 0 parameters
+42

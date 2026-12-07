@@ -1026,4 +1026,17 @@ namespace codegen
   // candidates bottom-up through their calls (from Shared::foldState: those that changed since the last fold), and sets
   // Shared::folded and foldedInto. Returns, per module, whether what folding changes in its texts changed since the last fold.
   std::vector<char> foldInstances(Shared& sh, unsigned threads);
+
+  // --debug-info, folding: the name of a kept instance's code, which is its aliases' too (Shared::foldedInto), so that a
+  // debugger stopped in it may be in any of them: its qualified name with each template argument list elided, its
+  // parameters left out, and the mark `[folded]`, `std::invokeMember<...> [folded]`. A stack then names no instance where
+  // it named the kept one's arguments and parameter types for a caller of another (Codegen/DebugInfo.cpp). (In brackets:
+  // lldb takes a name's last parenthesized part for its parameters, and shows the arguments in its place.)
+  std::string foldedDebugName(std::string_view irName);
+  // A kept instance's definition text (Emitter::debugLines's) with its subprogram so named, and as a function of no class
+  // with no parameter types (the type without parameters, !2): a member's class and its parameters' types would be the
+  // kept instance's. Its variables keep their types, which are its aliases' layouts too. With linkageName (DWARF), that
+  // name is its linkage name too: gdb shows a C++ function without one as its name and its parameters' types, the kept
+  // instance's (`twice<...> [folded](Beta *)`), and one with a linkage name it cannot demangle as that name alone.
+  std::string foldedDebugText(std::string_view text, std::string_view irName, bool linkageName);
 }

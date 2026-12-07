@@ -178,12 +178,14 @@ namespace
     VariableArtificial,
     VariableArtificialWithoutLocation,
     MemberArtificial,
+    // A subprogram with a linkage name: a kept instance's, whose code folded ones share (Codegen's foldedDebugText).
+    SubprogramLinked,
   };
 
   // An abbreviation with children has a twin without them, this many codes on: a DIE that got none takes it (a
   // DW_CHILDREN_yes DIE with only the null after it is a warning to llvm-dwarfdump --verify).
   constexpr uint8_t CHILDLESS = 64;
-  static_assert(uint8_t(Abbrev::MemberArtificial) + CHILDLESS < 128); // (each code one byte of ULEB)
+  static_assert(uint8_t(Abbrev::SubprogramLinked) + CHILDLESS < 128); // (each code one byte of ULEB)
 
   const Section& abbreviations()
   {
@@ -283,6 +285,9 @@ namespace
       abbrev(Abbrev::VariableArtificial, DW_TAG_variable, false, {name, file, line, type, artificial, location});
       abbrev(Abbrev::VariableArtificialWithoutLocation, DW_TAG_variable, false, {name, file, line, type, artificial});
       abbrev(Abbrev::MemberArtificial, DW_TAG_member, false, {name, type, memberLocation, accessibility, artificial});
+      abbrev(Abbrev::SubprogramLinked, DW_TAG_subprogram, true,
+             {lowPc, highPc, {DW_AT_frame_base, DW_FORM_exprloc}, name, {DW_AT_linkage_name, DW_FORM_string}, file, line,
+              {DW_AT_external, DW_FORM_flag}});
       out.u8(0);
       return out;
     }();
@@ -556,13 +561,19 @@ namespace
       llvm::DITypeRefArray signature = subprogram.getType() ? subprogram.getType()->getTypeArray() : llvm::DITypeRefArray();
       const llvm::DIType* returned = signature.size() > 0 ? signature[0] : nullptr;
       bool artificial = subprogram.isArtificial();
-      uint32_t die = this->open(returned ? (artificial ? Abbrev::SubprogramReturningArtificial : Abbrev::SubprogramReturning)
-                                         : (artificial ? Abbrev::SubprogramArtificial : Abbrev::Subprogram));
+      // (a linkage name: a kept instance's subprogram has one, the name it shows, which gdb then takes as it is, where it
+      // appended the kept instance's parameter types to the name; such a subprogram has no type and is not artificial)
+      bool linked = !subprogram.getLinkageName().empty() && !returned && !artificial;
+      uint32_t die = this->open(linked     ? Abbrev::SubprogramLinked
+                                : returned ? (artificial ? Abbrev::SubprogramReturningArtificial : Abbrev::SubprogramReturning)
+                                           : (artificial ? Abbrev::SubprogramArtificial : Abbrev::Subprogram));
       this->info.address(this->textSymbol(function.section), int32_t(function.start));
       this->info.u32(function.end - function.start);
       this->info.uleb(1);
       this->info.u8(dw::DW_OP_reg6); // (rbp: TPDE's frames have it, and its allocas are at offsets from it)
       this->info.string(subprogram.getName());
+      if (linked)
+        this->info.string(subprogram.getLinkageName());
       this->info.uleb(this->fileIndex(subprogram.getFile()));
       this->info.uleb(subprogram.getLine());
       this->info.u8(!subprogram.isLocalToUnit());
