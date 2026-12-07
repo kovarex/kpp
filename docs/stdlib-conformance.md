@@ -207,9 +207,10 @@ HashMultiMap/HashMultiSet (each key's entries in a list of nodes, std's interfac
 specified), Deque/Queue/Stack (blocks; references survive pushes and pops at both ends), List,
 SharedPtr/WeakPtr/EnableSharedFromThis (atomic counts, deletion as the created type, shared_from_this throwing
 BadWeakPtr, atomic access), UniquePtr (conversions from UniquePtr<Derived>), UniqueArray (one pointer, its arrays laid
-out as `new T[n]` makes them, 8 bytes as std::unique_ptr<T[]>), Function (heap copy of the callable, BadFunctionCall
-on an empty call), Atomic (every size from 1 to 8 bytes moved as bits, so bool, float, double and enums are exact;
-Atomic<SharedPtr<T>>), RecursiveMutex (re-entrant for its owning thread), Optional (the value in a union's storage: an
-empty Optional constructs no T, so T needs no default constructor), Thread, Thread::Id, thisThread, the mutexes, locks
-and ConditionVariable as docs/stdlib/thread.md specifies them, and async: a deferred async's function runs once when
-several threads get() its SharedFutures at once (library/shared_future_deferred_runs_once_across_threads).
+out as `new T[n]` makes them, 8 bytes as std::unique_ptr<T[]>), Function (a callable of up to 48 bytes held in itself,
+a larger one on the heap; BadFunctionCall on an empty call), Atomic (every size from 1 to 8 bytes moved as bits, so
+bool, float, double and enums are exact; Atomic<SharedPtr<T>>), RecursiveMutex (re-entrant for its owning thread),
+Optional (the value in a union's storage: an empty Optional constructs no T, so T needs no default constructor),
+Thread, Thread::Id, thisThread, the mutexes, locks and ConditionVariable as docs/stdlib/thread.md specifies them, and
+async: a deferred async's function runs once when several threads get() its SharedFutures at once
+(library/shared_future_deferred_runs_once_across_threads).

@@ -3,8 +3,15 @@
 A callable of any kind behind one type: a lambda (with or without captures), a function pointer,
 or an object with `operator()`, callable with arguments of types Args and giving an R.
 
-- The Function holds its own copy of the callable (on the heap). Copying a Function copies the
-  callable; moving one moves it and leaves the source empty.
+- The Function holds its own copy of the callable: in itself when the callable takes at most 48
+  bytes, is aligned to at most a pointer's alignment and is moved without a throw (a lambda
+  capturing a few references, numbers or a String), otherwise on the heap, as MSVC's std::function
+  does. The Function chooses, by the callable's type; a Function is 64 bytes.
+- Copying a Function copies the callable; moving one moves the callable held in it (one on the
+  heap stays where it is, taken over) and leaves the source empty. A copy assignment copies the
+  other's callable before letting go of its own, so a copy that throws leaves it as it was.
+- A callable that cannot be copied (a lambda holding a UniquePtr) is taken too: copying its
+  Function throws BadFunctionCall.
 - Calling passes the arguments on as declared (by value, by reference, forwarded) and returns
   what the callable returns, converted to R (R may be void).
 - Calling an empty Function throws BadFunctionCall.

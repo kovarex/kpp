@@ -1,0 +1,16 @@
+in itself: made 1, copies 0, moves 1, destroyed 1
+copied: made 0, copies 1, moves 0, destroyed 0
+moved: made 0, copies 0, moves 1, destroyed 1
+moved from empty true, calls 1 1
+= nullptr: made 0, copies 0, moves 0, destroyed 1
+reset: made 0, copies 0, moves 0, destroyed 1
+assigned a lambda: made 1, copies 0, moves 2, destroyed 2
+assigned another: made 1, copies 0, moves 2, destroyed 3
+left: made 0, copies 0, moves 0, destroyed 1
+on the heap: made 1, copies 0, moves 1, destroyed 1
+copied: made 0, copies 1, moves 0, destroyed 0
+moved: made 0, copies 0, moves 0, destroyed 0
+moved from empty true, calls 4 4
+left: made 0, copies 0, moves 0, destroyed 2
+copy threw 7, kept calls 5
+100 callables kept through the vector's growth: true

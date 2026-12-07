@@ -1,0 +1,9 @@
+size 64
+1011 1012, moved from empty true, news 0, deletes 0
+news after 48 bytes 0, 56 bytes 1 (56 bytes), its copy 2, its move 2; deletes 2, sum 23
+counters 3 2
+a name of more than thirty characters, a name of more than thirty characters
+aligned to 16: 4, news 1; moved by a copy: 5, news 1
+aligned to 32: 7 7
+owner 9, moved from empty true
+not copied

@@ -1,0 +1,99 @@
+// spec: a Function copies, moves and destroys its callable by the callable's own copy constructor, move constructor and destructor: copying the Function copies it once, moving one that holds it in itself moves it once (the moved-from Function is empty), moving one that holds it on the heap neither copies nor moves it, `= nullptr`, reset() and assigning another callable destroy it, every callable made is destroyed once, a copy assignment whose copy throws leaves the Function holding what it held, and Functions in a Vector keep their callables through its growth
+// found making Function hold small callables in itself (kovarex/kpp#178), which copies, moves and destroys a callable through a table of its type's operations: until then a copy assignment destroyed the callable it held before copying the other's, so a copy that threw left it to be destroyed again (free(): double free)
+i32 made = 0;
+i32 copies = 0;
+i32 moves = 0;
+i32 destroyed = 0;
+
+class Tracked
+{
+public:
+  Tracked(i32 value) : value(value) { ++made; }
+  Tracked(const Tracked& other) : value(other.value) { ++copies; }
+  Tracked(Tracked&& other) noexcept : value(other.value) { ++moves; }
+  ~Tracked() { ++destroyed; }
+
+  i32 value = 0;
+};
+
+// Enough bytes to put a callable capturing them on the heap.
+struct Bulk
+{
+  i64 a = 0;
+  i64 b = 0;
+  i64 c = 0;
+  i64 d = 0;
+  i64 e = 0;
+  i64 f = 0;
+};
+
+// Copied by a copy constructor that throws.
+class Fragile
+{
+public:
+  Fragile() {}
+  Fragile(const Fragile&) { throw 7; }
+  Fragile(Fragile&& other) noexcept : value(other.value) {}
+
+  i32 value = 4;
+};
+
+void report(std::StringView what)
+{
+  std::println(what, ": made ", made, ", copies ", copies, ", moves ", moves, ", destroyed ", destroyed);
+  made = 0;
+  copies = 0;
+  moves = 0;
+  destroyed = 0;
+}
+
+i32 main()
+{
+  {
+    std::Function<i32()> small = [t = Tracked(1)]() { return t.value; };
+    report("in itself");
+    std::Function<i32()> copy = small;
+    report("copied");
+    std::Function<i32()> taken = std::move(small);
+    report("moved");
+    std::println("moved from empty ", small == nullptr, ", calls ", copy(), " ", taken());
+    copy = nullptr;
+    report("= nullptr");
+    taken.reset();
+    report("reset");
+    taken = [t = Tracked(2)]() { return t.value; };
+    report("assigned a lambda");
+    taken = [t = Tracked(3)]() { return t.value; };
+    report("assigned another");
+  }
+  report("left");
+  {
+    std::Function<i32()> large = [t = Tracked(4), bulk = Bulk()]() { return t.value + i32(bulk.a); };
+    report("on the heap");
+    std::Function<i32()> copy = large;
+    report("copied");
+    std::Function<i32()> taken = std::move(large);
+    report("moved");
+    std::println("moved from empty ", large == nullptr, ", calls ", copy(), " ", taken());
+  }
+  report("left");
+  std::Function<i32()> kept = [t = Tracked(5)]() { return t.value; };
+  std::Function<i32()> fragile = [f = Fragile()]() { return f.value; };
+  try
+  {
+    kept = fragile;
+    std::println("copied");
+  }
+  catch (i32 thrown)
+  {
+    std::println("copy threw ", thrown, ", kept calls ", kept());
+  }
+  std::Vector<std::Function<std::String()>> named;
+  for (i32 i = 0; i < 100; ++i)
+    named.push_back([text = std::toString("callable ", i, " with a name too long for a small string")]() { return text; });
+  bool same = true;
+  for (i32 i = 0; i < 100; ++i)
+    same = same && named[i]() == std::toString("callable ", i, " with a name too long for a small string");
+  std::println("100 callables kept through the vector's growth: ", same);
+  return 0;
+}

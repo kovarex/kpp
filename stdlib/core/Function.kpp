@@ -1,8 +1,9 @@
 // kpp standard library: Function<R(Args...)>, a callable of any kind (lambda, function pointer,
 // object with operator()) behind one type, as std::function. `Function<Signature>` is only a name:
 // the compiler reads the signature and makes `Function<void(int)>` mean FunctionImpl<void, int>,
-// which is what this file defines. The callable is copied to the heap; calls go through one
-// indirection; copying a Function copies the callable. Specified in docs/stdlib/function.md.
+// which is what this file defines. A callable of up to 48 bytes is held in the Function itself, a larger one on the
+// heap; calls go through one indirection; copying a Function copies the callable. Specified in
+// docs/stdlib/function.md.
 template<typename Signature>
 struct Function;
 
@@ -13,13 +14,23 @@ public:
   BadFunctionCall() : Exception(String("bad function call")) {}
 };
 
+// How a Function copies, moves and destroys the callable it holds where the bytes it keeps are not all of it
+// (FunctionImpl::operations), one table for each kind of callable: copy makes a copy for another Function's storage,
+// relocate moves it to another one, leaving the first as if destroyed (null where copying the bytes moves it: the
+// address of a callable on the heap), destroy destroys it.
+struct FunctionOperations
+{
+  void (*copy)(const void* from, void* to) = nullptr;
+  void (*relocate)(void* from, void* to) noexcept = nullptr;
+  void (*destroy)(void* at) noexcept = nullptr;
+};
+
 template<typename R, typename... Args>
 struct FunctionImpl
 {
-  void* target = nullptr;                        // the callable, on the heap
-  R (*invoke)(void*, Args...) = nullptr;         // calls it
-  void (*destroy)(void*) noexcept = nullptr;              // deletes it
-  void* (*clone)(void*) = nullptr;               // copies it
+  // The bytes of a callable held in the Function itself: as many as MSVC's std::function holds (64 bytes in all), which
+  // the game was written against. A larger callable is on the heap, the storage holding its address.
+  static constexpr usize capacity = 48;
 
   FunctionImpl() noexcept {}
   implicit FunctionImpl(nullptr_t) noexcept {}
@@ -38,52 +49,56 @@ struct FunctionImpl
     if constexpr (isPointer<F>)
       if (callable == nullptr)
         return;
-    this.invoke = &FunctionImpl<R, Args...>::call<F>;
-    // A callable whose copy, move and destruction are trivial (a lambda that captures references, pointers and
-    // numbers: almost every one) is held as its bytes, copied and deleted by functions shared by every callable of
-    // its size, not by a copy and a deletion of each lambda type's own.
+    // A callable that fits is held in the storage: its size, an alignment of a pointer's at most, and a move that throws
+    // nothing, as std::function's move throws nothing. One whose copy, move and destruction are trivial (a lambda that
+    // captures references, pointers and numbers: almost every one) is the bytes there, copied as they are and destroyed
+    // by nothing; another is copied, moved and destroyed by its own constructors and destructor.
     // (A Function cannot be used in a constant evaluation yet; one would read the bytes as the lambda's own type.)
-    if constexpr (isTriviallyCopyConstructible<F> && isTriviallyMoveConstructible<F> && alignof(F) <= mallocAlignment)
+    if constexpr (sizeof(F) <= This::capacity && alignof(F) <= alignof(void*) && isNothrowMoveConstructible<F>)
     {
-      this.target = FunctionBytes<sizeof(F)>::clone(&callable);
-      this.destroy = &FunctionBytes<sizeof(F)>::destroy;
-      this.clone = &FunctionBytes<sizeof(F)>::clone;
+      ::new ((void*)&this.storage) F(move(callable));
+      this.invoke = &FunctionImpl<R, Args...>::callInPlace<F>;
+      if constexpr (!(isTriviallyCopyConstructible<F> && isTriviallyMoveConstructible<F> && isTriviallyDestructible<F>))
+        this.operations = &FunctionInPlace<F>::operations;
       return;
     }
-    this.target = new F(move(callable));
-    this.destroy = &FunctionImpl<R, Args...>::destroyAs<F>;
-    if constexpr (isCopyConstructible<F>)
-      this.clone = &FunctionImpl<R, Args...>::cloneAs<F>;
+    // A larger one is on the heap. One whose copy, move and destruction are trivial is its bytes there, copied and
+    // deleted by functions shared by every callable of its size, not by a copy and a deletion of each lambda type's own.
+    if constexpr (isTriviallyCopyConstructible<F> && isTriviallyMoveConstructible<F> && isTriviallyDestructible<F> &&
+                  alignof(F) <= mallocAlignment)
+    {
+      this.storage[0] = FunctionBytes<sizeof(F)>::make(&callable);
+      this.operations = &FunctionBytes<sizeof(F)>::operations;
+    }
     else
-      this.clone = &cannotCopyFunction;
+    {
+      this.storage[0] = new F(move(callable));
+      this.operations = &FunctionOnHeap<F>::operations;
+    }
+    this.invoke = &FunctionImpl<R, Args...>::callOnHeap<F>;
   }
 
-  FunctionImpl(const FunctionImpl<R, Args...>& other)
-    : target(other.target ? other.clone(other.target) : nullptr), invoke(other.invoke), destroy(other.destroy), clone(other.clone)
-  {}
-
-  FunctionImpl(FunctionImpl<R, Args...>&& other) noexcept
-    : target(other.target), invoke(other.invoke), destroy(other.destroy), clone(other.clone)
+  FunctionImpl(const FunctionImpl<R, Args...>& other) : invoke(other.invoke), operations(other.operations)
   {
-    other.target = nullptr;
+    if (this.operations)
+      this.operations->copy(&other.storage, &this.storage);
+    else
+      memcpy(&this.storage, &other.storage, sizeof(this.storage));
   }
+
+  FunctionImpl(FunctionImpl<R, Args...>&& other) noexcept { this.take(other); }
 
   ~FunctionImpl()
   {
-    if (this.target)
-      this.destroy(this.target);
+    if (this.operations)
+      this.operations->destroy(&this.storage);
   }
 
+  // A copy of other, made before this one's callable is let go of: a copy that throws leaves this one as it was.
   FunctionImpl<R, Args...>& operator=(const FunctionImpl<R, Args...>& other)
   {
-    if (&this == &other)
-      return this;
-    if (this.target)
-      this.destroy(this.target);
-    this.target = other.target ? other.clone(other.target) : nullptr;
-    this.invoke = other.invoke;
-    this.destroy = other.destroy;
-    this.clone = other.clone;
+    if (&this != &other)
+      this = FunctionImpl<R, Args...>(other);
     return this;
   }
 
@@ -91,13 +106,8 @@ struct FunctionImpl
   {
     if (&this == &other)
       return this;
-    if (this.target)
-      this.destroy(this.target);
-    this.target = other.target;
-    this.invoke = other.invoke;
-    this.destroy = other.destroy;
-    this.clone = other.clone;
-    other.target = nullptr;
+    this.reset();
+    this.take(other);
     return this;
   }
 
@@ -107,53 +117,108 @@ struct FunctionImpl
     return this;
   }
 
-  operator bool() const noexcept { return this.target != nullptr; }
-  bool operator!() const { return this.target == nullptr; }
-  bool operator==(nullptr_t) const { return this.target == nullptr; }
+  operator bool() const noexcept { return this.invoke != nullptr; }
+  bool operator!() const { return this.invoke == nullptr; }
+  bool operator==(nullptr_t) const { return this.invoke == nullptr; }
 
   R operator()(Args... args) const
   {
-    if (!this.target)
+    if (!this.invoke)
       throw BadFunctionCall();
-    return this.invoke(this.target, forward<Args>(args)...);
+    return this.invoke((void*)&this.storage, forward<Args>(args)...);
   }
 
-  void reset()
+  // Empty first, then the callable destroyed: a callable whose destruction reaches this Function finds it empty.
+  void reset() noexcept
   {
-    if (this.target)
-      this.destroy(this.target);
-    this.target = nullptr;
+    const FunctionOperations* held = this.operations;
     this.invoke = nullptr;
-    this.destroy = nullptr;
-    this.clone = nullptr;
+    this.operations = nullptr;
+    if (held)
+      held->destroy(&this.storage);
   }
 
-  // The three operations of a callable of type F, taken by address in the constructor (the last two for one that
-  // is not held as its bytes).
+  // other's callable moved into this empty Function, other left empty.
+  void take(FunctionImpl<R, Args...>& other) noexcept
+  {
+    this.invoke = other.invoke;
+    this.operations = other.operations;
+    if (this.operations && this.operations->relocate)
+      this.operations->relocate(&other.storage, &this.storage);
+    else
+      memcpy(&this.storage, &other.storage, sizeof(this.storage));
+    other.invoke = nullptr;
+    other.operations = nullptr;
+  }
+
+  // The call of a callable of type F held in the storage or on the heap, taken by address in the constructor.
   template<typename F>
-  static R call(void* target, Args... args) { return (*(F*)target)(forward<Args>(args)...); }
+  static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(forward<Args>(args)...); }
   template<typename F>
-  static void destroyAs(void* target) noexcept { delete (F*)target; }
-  template<typename F>
-  static void* cloneAs(void* target) { return new F(*(F*)target); }
+  static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(forward<Args>(args)...); }
+
+  R (*invoke)(void* storage, Args...) = nullptr;   // calls the callable; null when the Function is empty
+  const FunctionOperations* operations = nullptr;  // null where the bytes in the storage are all of the callable
+  void* storage[This::capacity / sizeof(void*)];   // the callable, or its address on the heap
 };
 
-// A callable held by a Function as its bytes, Size of them (FunctionImpl's constructor): copied and deleted as
-// they are, as new and delete of the callable's own type do it (malloc's block, or the program's operator new).
-// One instance for every callable of that size, of any signature.
+// The operations of a callable of type F held in a Function's storage: copied, moved and destroyed by its own
+// constructors and destructor. A callable that cannot be copied (a lambda with a move-only capture, which async hands
+// over) is held all the same and never copied: copying a Function that holds one throws BadFunctionCall
+// (std::function takes copyable callables only).
+template<typename F>
+struct FunctionInPlace
+{
+  static void copy(const void* from, void* to)
+  {
+    if constexpr (!isCopyConstructible<F>)
+      throw BadFunctionCall();
+    ::new (to) F(*(const F*)from);
+  }
+
+  static void relocate(void* from, void* to) noexcept
+  {
+    ::new (to) F(move(*(F*)from));
+    ((F*)from)->~F();
+  }
+
+  static void destroy(void* at) noexcept { ((F*)at)->~F(); }
+
+  static const FunctionOperations operations = FunctionOperations(&This::copy, &This::relocate, &This::destroy);
+};
+
+// The operations of a callable of type F on the heap, the Function's storage holding its address: copied into a new
+// block by its copy constructor (as FunctionInPlace's, BadFunctionCall for one that cannot be copied), moved as the
+// address, deleted.
+template<typename F>
+struct FunctionOnHeap
+{
+  static void copy(const void* from, void* to)
+  {
+    if constexpr (!isCopyConstructible<F>)
+      throw BadFunctionCall();
+    *(void**)to = new F(**(F* const*)from);
+  }
+
+  static void destroy(void* at) noexcept { delete *(F**)at; }
+
+  static const FunctionOperations operations = FunctionOperations(&This::copy, nullptr, &This::destroy);
+};
+
+// A callable on the heap as its bytes, Size of them (FunctionImpl's constructor): copied and deleted as they are, as
+// new and delete of the callable's own type do it (malloc's block, or the program's operator new). One table for every
+// callable of that size, of any signature.
 template<usize Size>
 struct FunctionBytes
 {
   u8 bytes[Size];
 
-  static void* clone(void* target) { return new FunctionBytes<Size>(*(FunctionBytes<Size>*)target); }
-  static void destroy(void* target) noexcept { delete (FunctionBytes<Size>*)target; }
-};
+  static void* make(const void* callable) { return new FunctionBytes<Size>(*(const FunctionBytes<Size>*)callable); }
+  static void copy(const void* from, void* to) { *(void**)to = FunctionBytes<Size>::make(*(void* const*)from); }
+  static void destroy(void* at) noexcept { delete *(FunctionBytes<Size>**)at; }
 
-// A callable that cannot be copied (a lambda with a move-only capture, which async hands over) is held all the same
-// and never copied: copying a Function that holds one throws BadFunctionCall (std::function takes copyable callables
-// only).
-void* cannotCopyFunction(void*) { throw BadFunctionCall(); }
+  static const FunctionOperations operations = FunctionOperations(&This::copy, nullptr, &This::destroy);
+};
 
 // A reference that is a value (std::reference_wrapper): it can be stored in containers, copied and
 // assigned (assigning rebinds it), and it converts to the T& it refers to. Specified in

@@ -1,0 +1,140 @@
+// spec: a Function holds a callable of up to 48 bytes in itself (64 bytes in all, as MSVC's std::function) when the callable is aligned to no more than a pointer and its move cannot throw: a lambda capturing a reference, a number and a plain struct is made, copied and moved with no operator new or delete, so is one of 48 bytes, while one of 56 bytes is on the heap (an operator new of its size for the Function and one for its copy, none for a move, a delete for each); every copy is a callable of its own (a mutable capture counts on in one alone), a captured String is copied by its own copy constructor, a callable aligned to 16 bytes or whose move may throw is on the heap, one aligned to 32 keeps its alignment, and one with a move-only capture is held and moved but never copied: copying its Function throws BadFunctionCall
+// factorio: 6,762 callable types made into Functions: 6,422 held in the Function, on the heap 65 of more than 48 bytes and 275 smaller ones whose move may throw (as in MSVC)
+// found by rseding (kovarex/kpp#178, 2026-12-04): every Function allocated its callable on the heap, which the game, written against MSVC's std::function, did only for large ones
+i32 news = 0;
+usize newSize = 0;
+i32 deletes = 0;
+
+void* operator new(usize size)
+{
+  ++news;
+  newSize = size;
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p)
+{
+  ++deletes;
+  std::free(p);
+}
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Six
+{
+  i64 a = 1;
+  i64 b = 2;
+  i64 c = 3;
+  i64 d = 4;
+  i64 e = 5;
+  i64 f = 6;
+};
+
+struct Seven
+{
+  i64 a = 1;
+  i64 b = 2;
+  i64 c = 3;
+  i64 d = 4;
+  i64 e = 5;
+  i64 f = 6;
+  i64 g = 7;
+};
+
+struct alignas(16) Pair
+{
+  i64 x = 1;
+  i64 y = 3;
+};
+
+struct alignas(32) Wide
+{
+  i32 w = 7;
+};
+
+// Moved by its copy constructor, which may throw.
+struct Loud
+{
+  i32 v = 5;
+
+  Loud() {}
+  Loud(const Loud& other) : v(other.v) {}
+};
+
+i32 main()
+{
+  std::println("size ", sizeof(std::Function<i32(i32)>));
+  i32 total = 100;
+  Point at(3, 4);
+  news = 0;
+  deletes = 0;
+  i32 first = 0;
+  i32 second = 0;
+  bool movedFromEmpty = false;
+  {
+    std::Function<i32(i32)> f = [&total, at, scale = 2](i32 x) { return total + at.x * scale + at.y + x; };
+    std::Function<i32(i32)> g = f;
+    std::Function<i32(i32)> h = std::move(g);
+    total = 1000;
+    first = f(1);
+    second = h(2);
+    movedFromEmpty = g == nullptr;
+  }
+  std::println(first, " ", second, ", moved from empty ", movedFromEmpty, ", news ", news, ", deletes ", deletes);
+  i32 afterFits = 0;
+  i32 afterSpills = 0;
+  usize spilledSize = 0;
+  i32 afterCopy = 0;
+  i32 afterMove = 0;
+  i64 sum = 0;
+  {
+    std::Function<i64()> fits = [six = Six()]() { return six.a + six.f; };
+    afterFits = news;
+    std::Function<i64()> spills = [seven = Seven()]() { return seven.a + seven.g; };
+    afterSpills = news;
+    spilledSize = newSize;
+    std::Function<i64()> copy = spills;
+    afterCopy = news;
+    std::Function<i64()> taken = std::move(spills);
+    afterMove = news;
+    sum = fits() + copy() + taken();
+  }
+  std::println("news after 48 bytes ", afterFits, ", 56 bytes ", afterSpills, " (", spilledSize, " bytes), its copy ", afterCopy,
+               ", its move ", afterMove, "; deletes ", deletes, ", sum ", sum);
+  std::Function<i32()> counter = [n = 0]() mutable { return ++n; };
+  counter();
+  std::Function<i32()> counterCopy = counter;
+  counter();
+  std::println("counters ", counter(), " ", counterCopy());
+  std::String name = "a name of more than thirty characters";
+  std::Function<std::String()> named = [name]() { return name; };
+  std::Function<std::String()> namedCopy = named;
+  name = "changed";
+  std::println(named(), ", ", namedCopy());
+  news = 0;
+  std::Function<i64()> pair = [p = Pair()]() { return p.x + p.y; };
+  i32 pairNews = news;
+  std::Function<i32()> loud = [l = Loud()]() { return l.v; };
+  std::println("aligned to 16: ", pair(), ", news ", pairNews, "; moved by a copy: ", loud(), ", news ", news - pairNews);
+  Wide wide;
+  std::Function<usize()> aligned = [wide]() { return (usize)&wide % 32 + (usize)wide.w; };
+  std::Function<usize()> alignedCopy = aligned;
+  std::println("aligned to 32: ", aligned(), " ", alignedCopy());
+  std::Function<i32()> owner = [p = std::makeUnique<i32>(9)]() { return *p; };
+  std::Function<i32()> movedOwner = std::move(owner);
+  std::println("owner ", movedOwner(), ", moved from empty ", owner == nullptr);
+  try
+  {
+    std::Function<i32()> ownerCopy = movedOwner;
+    std::println("copied ", ownerCopy());
+  }
+  catch (const std::BadFunctionCall&)
+  {
+    std::println("not copied");
+  }
+  return 0;
+}
