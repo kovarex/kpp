@@ -2090,6 +2090,56 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     fn += "  " + r + " = load volatile " + iN + ", ptr addrspace(" + space + ") " + at + ", align " + std::to_string(bits / 8) + "\n";
     return declared(Value{r, types.intType(bits, true)});
   }
+  if (name == "_InterlockedCompareExchange128")
+  {
+    // The 16 bytes at the destination (aligned to 16) replaced by ExchangeHigh:ExchangeLow when they hold the
+    // comparand, as MSVC and clang-cl emit it: one cmpxchg16b, sequentially consistent (x86-64's CX16, which 64-bit
+    // Windows requires: the function is compiled with it, as clang-cl compiles the intrinsic); what they held is
+    // written to the comparand either way, and the result is 1 when they were replaced. It was a call of a function no
+    // library has (MSVC has it as an intrinsic only), a link error.
+    if (c->args.size() != 4)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    if (!sh.target.arm64())
+      sseExtension("cx16");
+    const Ty* i64 = types.intType(64);
+    std::string place = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
+    std::string high = convert(rvalue(c->args[1]), i64, c).text, low = convert(rvalue(c->args[2]), i64, c).text;
+    std::string comparand = convert(rvalue(c->args[3]), types.pointer(types.voidType()), c, true).text;
+    std::string wideHigh = newTemp(), shifted = newTemp(), wideLow = newTemp(), exchange = newTemp(), expected = newTemp();
+    std::string pair = newTemp(), held = newTemp(), replaced = newTemp(), r = newTemp();
+    fn += "  " + wideHigh + " = zext i64 " + high + " to i128\n";
+    fn += "  " + shifted + " = shl i128 " + wideHigh + ", 64\n";
+    fn += "  " + wideLow + " = zext i64 " + low + " to i128\n";
+    fn += "  " + exchange + " = or i128 " + shifted + ", " + wideLow + "\n";
+    fn += "  " + expected + " = load i128, ptr " + comparand + ", align 8\n";
+    fn += "  " + pair + " = cmpxchg ptr " + place + ", i128 " + expected + ", i128 " + exchange + " seq_cst seq_cst, align 16\n";
+    fn += "  " + held + " = extractvalue { i128, i1 } " + pair + ", 0\n";
+    fn += "  store i128 " + held + ", ptr " + comparand + ", align 8\n";
+    fn += "  " + replaced + " = extractvalue { i128, i1 } " + pair + ", 1\n";
+    fn += "  " + r + " = zext i1 " + replaced + " to i8\n";
+    return declared(Value{r, types.intType(8, true)});
+  }
+  if ((name == "__rdtsc" || name == "_xgetbv") && sh.target.arm64())
+    unsupported(c, name + " (an x86 instruction) for " + sh.target.triple);
+  if (name == "__rdtsc")
+  {
+    // The processor's time-stamp counter, as MSVC and clang-cl emit it: rdtsc (llvm.x86.rdtsc). It was a call of a
+    // function no library has (MSVC has it as an intrinsic only), a link error.
+    if (!c->args.empty())
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    return declared(Value{sseCall(sseIntrinsic("llvm.x86.rdtsc", "i64", ""), "i64", ""), types.intType(64, true)});
+  }
+  if (name == "_xgetbv")
+  {
+    // The extended control register its argument names (0: XCR0, the processor state the system saves, AVX's in bit
+    // 2), as MSVC and clang-cl emit it: xgetbv (llvm.x86.xgetbv; the function is compiled with XSAVE, as clang's
+    // __builtin_ia32_xgetbv needs). It was a call of a function no library has, a link error.
+    if (c->args.size() != 1)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    sseExtension("xsave");
+    std::string index = convert(rvalue(c->args[0]), types.intType(32, true), c).text;
+    return declared(Value{sseCall(sseIntrinsic("llvm.x86.xgetbv", "i64", "i32"), "i64", "i32 " + index), types.intType(64, true)});
+  }
   if (name.starts_with("_Interlocked"))
   {
     // MSVC's interlocked operations (Unreal's WindowsPlatformAtomics), each one instruction, sequentially consistent as
