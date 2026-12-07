@@ -1,5 +1,5 @@
-# kpp --check (an editor's check, kpp --lsp) of a program the front end found errors in (docs/ide.md,
-# "Errors as you type"). Without a kept codegen session to follow the edit (a check of its own, a
+# kpp --check (an editor's check, kpp --lsp) of a program the front end found errors in (docs/editors.md,
+# "How it checks"). Without a kept codegen session to follow the edit (a check of its own, a
 # server's first build), the front end's errors are the answer and no code is generated: codegen keeps
 # no session across some errors, so while many persisted every check generated the whole program again
 # (the game: 17-22 s a check with 264 errors, 6-9 s with 1,602, its front end 0.4 s). Through a compile

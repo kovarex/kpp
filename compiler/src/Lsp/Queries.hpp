@@ -1,7 +1,7 @@
 #pragma once
 // Part of kpp --lsp: lsp.cpp includes it where it was, after Server, whose queries of the kept program these answer by
-// name (docs/ide.md, "Code queries"): what `kpp query` and `kpp --mcp` give an agent. An answer is text: one line per
-// item, each place path:line, paths from the project's folder (the standard library's as they are).
+// name (docs/code-queries.md): what `kpp query` and `kpp --mcp` give an agent. An answer is text: one line per item,
+// each place path:line, paths from the project's folder (the standard library's as they are).
 
 // A tool and its parameters: the one list kpp query's command line, kpp --mcp's tool list and the checks of a request
 // read. A positional parameter is the word after the tool's name on the command line.

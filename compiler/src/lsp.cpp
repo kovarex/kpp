@@ -1716,7 +1716,7 @@ namespace
         notify("kpp/semanticTokensChanged", Json::object());
     }
 
-    // Test code is checked too (docs/ide.md): when the program's own files have a test or a suite
+    // Test code is checked too (docs/editors.md, "How it checks"): when the program's own files have a test or a suite
     // (ParsedFile::hasTestCode, set whether --tests parsed it or skipped it) and the cell was checked
     // without --tests, it is checked with it from now on; once none is left, without it again. A cell
     // given --tests itself (a library's) stays as it is. True when the cell's arguments changed, to be
@@ -4303,7 +4303,7 @@ namespace
 
     // ---- code actions ----
 
-    // The quick fixes a diagnostic's message names (docs/ide.md, "Quick fixes"): "write `NEW`, not
+    // The quick fixes a diagnostic's message names (docs/editors.md, "Quick fixes"): "write `NEW`, not
     // `OLD`" replaces OLD with NEW, "remove `OLD`" removes it, with the spaces after it (before it, at
     // the end of a line) or its whole line when nothing else is on it. OLD is the source's text where
     // the diagnostic starts, or its only occurrence on that line; nothing is offered when it is not there.
@@ -4897,7 +4897,7 @@ namespace
     // ---- semantic tokens ----
 
     // The legend's token types, in order (semanticTokensProvider.legend). kppKeyword: a word only kpp
-    // has, where it is one (docs/ide.md, "Colors"): ParsedFile::kppWords, `This`, `super` and `when`.
+    // has, where it is one (docs/editors.md, "Colors"): ParsedFile::kppWords, `This`, `super` and `when`.
     static constexpr const char* tokenTypes[] = {"namespace", "type", "class", "enum", "struct", "typeParameter", "parameter", "variable",
                                                  "property", "enumMember", "function", "method", "kppKeyword"};
     enum : int { TypeKppKeyword = 12 };
@@ -5057,7 +5057,7 @@ namespace
     }
 
     // ---- messages queued behind a check (kovarex, 2026-11-18: "apply all changes queued, always only process the
-    // last state"; docs/ide.md, "Errors as you type") ----
+    // last state"; docs/editors.md, "Errors as you type") ----
 
     // A request answered from the program, which waits for a check when a document changed since the last one.
     // The others need none: initialize, shutdown, the cells, a code action (its quick fixes read the diagnostics
@@ -5225,7 +5225,7 @@ namespace
       const Json& params = m["params"];
       if (method.empty())
         return true; // a response to a request of ours (none are sent that want one)
-      // KPP_LSP_TRACE set: every message's method in the log (what an editor sends, docs/ide.md)
+      // KPP_LSP_TRACE set: every message's method in the log (what an editor sends, docs/editors.md)
       static const bool trace = getenv("KPP_LSP_TRACE") != nullptr;
       if (trace)
         log("<- %s%s", method.c_str(), request ? " (request)" : "");
@@ -5556,7 +5556,7 @@ int runLanguageServer(int argc, char** argv, CompileFunction compile)
   std::_Exit(code); // the kept program is not freed (seconds on a large program)
 }
 
-// ---------------- code queries (docs/ide.md, "Code queries") ----------------
+// ---------------- code queries (docs/code-queries.md) ----------------
 
 namespace
 {
@@ -5921,7 +5921,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     fprintf(stderr, "usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...\n"
                     "  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this\n"
                     "  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so\n"
-                    "  named, the one on that line); the tools (docs/ide.md, \"Code queries\"):\n");
+                    "  named, the one on that line); the tools (docs/code-queries.md):\n");
     for (const QueryTool& t : queryTools())
     {
       std::string line = std::string("  ") + t.name;
@@ -6149,7 +6149,7 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
     else
     {
       fprintf(stderr, "kpp --mcp: %s is not an option of it\nusage: kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server], in a "
-                      "project's folder (docs/ide.md, \"Code queries\")\n", a.c_str());
+                      "project's folder (docs/code-queries.md)\n", a.c_str());
       return 2;
     }
   }

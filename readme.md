@@ -367,7 +367,7 @@ they are what the compiler takes today.
 
 ### Under consideration, not decided
 
-- **kpp's own IDE** on top of the language server ([docs/ide.md](docs/ide.md)).
+- **kpp's own IDE** on top of the language server ([docs/editors.md](docs/editors.md)).
 - **Access levels between `private` and public**, for example a member visible to its own
   directory or subsystem, where C++ code uses `friend` today.
 

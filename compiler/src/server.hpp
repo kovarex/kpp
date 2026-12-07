@@ -52,7 +52,7 @@ bool servingBuild();
 int buildInThisProcess(CompileFunction compile, std::vector<std::string> args, std::string& out, std::string& err,
                        std::vector<std::string>* notes = nullptr, bool* programKept = nullptr);
 
-// A code query (`kpp query`, `kpp --mcp`; docs/ide.md, "Code queries"), answered by the compile server of the cell's
+// A code query (`kpp query`, `kpp --mcp`; docs/code-queries.md), answered by the compile server of the cell's
 // arguments (args: the cell's options, cwd: the project's folder), started first if none runs: it checks the program as
 // its files are now and answers from it (lsp.hpp, answerQuery), keeping it for the next query. answer: the answer's
 // text; exitCode: answerQuery's. False, with why, when no server could be reached or it ended without an answer.

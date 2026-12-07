@@ -35,7 +35,7 @@ struct ParsedFile
   // (UINT32_MAX: none written), which a call's warning quotes (Walker::noteDeprecatedCall).
   std::vector<std::pair<const struct Decl*, uint32_t>> deprecations;
   // The source offsets of kpp's own words where the parser takes them as such (the language server
-  // colors them: docs/ide.md): check, require, fail, requireThrows, checkThrows, assert,
+  // colors them: docs/editors.md, "Colors"): check, require, fail, requireThrows, checkThrows, assert,
   // release_assert, fallthrough, nameof, test, suite, depends, tags, generate, implicit, both_const,
   // class_const, accumulate, conditional, caller, import, a config declaration's config; in test code skipped without --tests, by
   // their neighbours. Not sorted; a speculative parse may repeat one. Offsets, as a test's tokens
@@ -46,8 +46,8 @@ struct ParsedFile
   // withTopLevelStaticsDropped).
   std::vector<uint32_t> topLevelStatics;
   // A test or a suite in it, parsed (--tests) or skipped: the language server checks a program whose
-  // own files have one with --tests (docs/ide.md). A test declaration alone is none (the game's
-  // ReleaseAssert.kpp has one, and its cell is no test build).
+  // own files have one with --tests (docs/editors.md, "How it checks"). A test declaration alone is
+  // none (the game's ReleaseAssert.kpp has one, and its cell is no test build).
   bool hasTestCode = false;
   // A --tests build renames the program's main (__kpp_program_main): its name's source offset, where
   // the language server finds the declaration's name.

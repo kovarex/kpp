@@ -686,7 +686,7 @@ kpp query: no tool is named frob
 usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
   in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
   process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
-  named, the one on that line); the tools (docs/ide.md, "Code queries"):
+  named, the one on that line); the tools (docs/code-queries.md):
   find TEXT... [--limit N]
   declaration NAME... [--line N]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
@@ -709,7 +709,7 @@ kpp query: members has no parameter frob
 usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
   in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
   process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
-  named, the one on that line); the tools (docs/ide.md, "Code queries"):
+  named, the one on that line); the tools (docs/code-queries.md):
   find TEXT... [--limit N]
   declaration NAME... [--line N]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]

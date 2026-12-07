@@ -1,4 +1,4 @@
-"""Code queries (docs/ide.md, "Code queries"): queries.txt is a session of `kpp query` command lines on a copy of
+"""Code queries (docs/code-queries.md): queries.txt is a session of `kpp query` command lines on a copy of
 project/, each answer as queries.expected has it. It runs twice: through the project's compile servers (the first
 query starts one and checks the program, the next answer from what it kept, checked again where a file changed), then
 with --no-server, each query checking the program in its own process: both must answer alike. At the end the servers

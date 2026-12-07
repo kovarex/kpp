@@ -1533,7 +1533,7 @@ namespace
       return true;
     }
 #endif
-    // A query (docs/ide.md, "Code queries"): its check is a build of this process's own (buildInThisProcess, its
+    // A query (docs/code-queries.md): its check is a build of this process's own (buildInThisProcess, its
     // output kept for the answer), and the answer is sent as the client's stdout.
     if (kind == queryRequest)
     {

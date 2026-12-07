@@ -8,8 +8,8 @@ struct ParsedFile;
 class SymbolTable;
 class GlobalScope;
 
-// The language server (docs/ide.md, "The language server as built"): `kpp --lsp [OPTIONS
-// SOURCES]`, started by an editor, speaks the Language Server Protocol as JSON-RPC on stdin and
+// The language server (docs/editors.md, "The language server"): `kpp --lsp [OPTIONS SOURCES]`,
+// started by an editor, speaks the Language Server Protocol as JSON-RPC on stdin and
 // stdout. It builds the program's front end in this process as a compile server does (kept between
 // builds, incremental where it can be), with the editor's unsaved buffers standing for their files,
 // and answers from what that build resolved. Without sources it checks the project of the editor's
@@ -19,12 +19,12 @@ class GlobalScope;
 // long check (tests\lsp\queue: changes taken ahead of a check, caret requests, cancellations).
 int runLanguageServer(int argc, char** argv, CompileFunction compile);
 
-// Code queries (docs/ide.md, "Code queries"): `kpp query [CELL] TOOL [ARGUMENTS]`, what an agent asks of a program by
-// name (a declaration, a class's members, a function's uses, callers and body ...), answered as compact text by the
-// compile server of the project's cell (server.hpp, queryThroughServer), which keeps the program checked for the next.
+// Code queries (docs/code-queries.md): `kpp query [CELL] TOOL [ARGUMENTS]`, what an agent asks of a program by name (a
+// declaration, a class's members, a function's uses, callers and body ...), answered as compact text by the compile
+// server of the project's cell (server.hpp, queryThroughServer), which keeps the program checked for the next.
 int runQuery(int argc, char** argv, CompileFunction compile);
 
-// The code queries as the tools of a Model Context Protocol server (docs/ide.md, "Code queries"): `kpp --mcp [--target T]
+// The code queries as the tools of a Model Context Protocol server (docs/code-queries.md): `kpp --mcp [--target T]
 // [--configuration C] [--set NAME=VALUE] [--no-server]`, started by an agent (Claude Code's .mcp.json) in a project's
 // folder, speaks JSON-RPC on stdin and stdout, one message per line; each tool call is a query of that cell, answered as
 // kpp query answers it.

@@ -38,7 +38,7 @@
       "match": "\\b(?:0[xX][0-9a-fA-F']+|0[bB][01']+|[0-9][0-9']*(?:\\.[0-9']*)?(?:[eE][+-]?[0-9]+)?)[uUlLfF]*\\b"
     },
     "kppWords": {
-      "comment": "kpp's own words (docs/ide.md, Colors), where their neighbours say the parser takes them; the language server's semantic tokens (kppKeyword) are exact",
+      "comment": "kpp's own words (docs/editors.md, Colors), where their neighbours say the parser takes them; the language server's semantic tokens (kppKeyword) are exact",
       "patterns": [
         {
           "match": "(?:^|(?<=[;{})]|\\belse|\\bdo))\\s*\\b(check|require|fail|assert|release_assert)\\b(?=\\s*\\()",

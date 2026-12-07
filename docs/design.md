@@ -5715,7 +5715,7 @@ failing `check` prints them (kovarex 2026-11-20, after `static_assert(sizeof(Edi
 nothing to say why): `static assertion failed: sizeof(EditorAction) <= 128 (184 <= 128)`, `"msg" (8 == 16) (in
 Wide<char>)`; none for two literals (`1 == 2`) or a value that is no number (an enumerator, a pointer), from the
 checker's constants or the code generator's layouts alike (spec language/static_assert_failure_shows_operand_values).
-The language server's hover shows the same (docs/ide.md).
+The language server's hover shows the same (docs/editors.md).
 The walk types number literals with the same function, so a literal's type and value cannot
 disagree. The checker's evaluator (constValue in resolver.cpp; constEval is its integer view)
 covers step 1 and the part of step 2 that changes nothing: function bodies of returns, `if`,
@@ -7920,13 +7920,9 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   shadowing library ones; or simply distinct names. Answered by "Code packages" (decided
   2026-11-04) with distinct names checked by the compiler, and by section 16's scoped libraries.
 
-- **An own IDE** (proposed 2026-10-30, [ide.md](ide.md)): a query layer in the compile server and an
-  LSP adapter first, then an editor written in kpp with a DbgEng debugger and hot reload. Its eight
-  decisions are listed at the end of ide.md. **Decided 2026-10-31 (kovarex): integrate with the
-  Language Server Protocol**, so that IntelliSense works in most editors: `kpp --lsp` (ide.md, "The
-  language server as built"). **Decided 2026-11-06 (kovarex): an own editor comes later, only when kpp
-  is fully mature with all features implemented.** No editor work until then; ide.md's decisions 3 to
-  8 that depend on the editor are parked with it.
+- **An own IDE.** kpp integrates with the Language Server Protocol, so that IntelliSense works in most
+  editors: `kpp --lsp` ([editors.md](editors.md)). An editor of kpp's own comes only when kpp is fully
+  mature, with all its features.
 
 - **Running and testing kpp code** (the section above, 2026-10-30): Q1 an implicit `--run` (decided
   2026-11-06: none). Q2 (`--filter`), Q3 (the runner's isolation and parallelism) and Q4 (native

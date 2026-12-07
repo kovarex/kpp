@@ -1,0 +1,184 @@
+# Code queries
+
+`kpp query` answers questions about a program by name, from what the compiler resolved: where a function, class or
+variable is used and where it is written, a class's members, a function's code and its comment, the tests that run
+it. The uses of a common name are its own, not every line that spells it, and a class's members come without
+reading its files, so an agent (Claude Code, a script) asks before it greps or reads whole files. `kpp --mcp` gives
+an agent the same tools as a Model Context Protocol server. The answers are the language server's
+([editors.md](editors.md), "The language server"), asked by a name instead of a place in a file; the primer's
+section 9 ([primer.md](primer.md)) shows them in use.
+
+## The command
+
+```
+kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
+```
+
+It runs in a project's folder or below it (build.kpp found upward; without one, the folder is the program) and
+checks the program in one cell, as the language server does ([editors.md](editors.md), "Cells"): debug and every
+target by default, with `--tests` when the program has test code. The words after the tool are its names, texts or
+files. `kpp query --help` lists the tools:
+
+| Tool | Answers |
+|---|---|
+| `find TEXT... [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
+| `declaration NAME... [--line N]` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
+| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once |
+| `references NAME... [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses |
+| `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
+| `body NAME... [--line N] [--limit N] [--full]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text |
+| `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
+| `tests NAME... [--line N] [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it") |
+| `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, or refuses and says why ("Rename") |
+| `outline FILE...` | a file's declarations nested as they are, each with its line, kind and declaration |
+| `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
+
+A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
+`geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. `--line N`, or
+`NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
+on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
+line from `references` names the function it is in. Tests, fixtures' tests, generators and suites are named as
+written (`test BoxGrows`, `test Stacking::StartsWithBoxes`, `suite Stacking`), never by the functions the parser
+writes for them, which no answer shows; a `--tests` build's renamed main is `main`. A friend class's declaration
+(`friend class Train;`) names the class declared elsewhere: `members` lists it under `friends`, and it is no
+declaration of that name.
+
+Places are `path:line`, the path from the project's folder (the standard library's absolute). The exit code is 0 for
+an answer, 1 for none (no such name, file or line: the message lists the names most like it, or the declarations to
+pick from) and 2 for a request the tool does not take. While the program has errors, an answer ends with a note: a
+use in code an error leaves unresolved is not in it (`check` lists the errors).
+
+### Several in one call
+
+Every tool but `rename` and `check` takes several names (`find` several texts, `outline` several files), each
+answered in turn as it would be alone, a blank line between. Each call of an agent's is a model turn that reads the
+conversation again, so one call that asks for all it needs (`kpp query body Ledger::add Ledger::total`) costs less
+than a call per name. A name that fails says why in its place, and the query fails (exit 1) only when all do.
+`--line` is each name's that has no `:LINE` of its own; `find` heads each list with the number of names that match
+its text when there are several. On the command line each word is a name, but for the words of one: `test
+Stacking::Empty`, `Box::operator ==`, and words while a `<`, `(` or `[` is open.
+
+### Reads and writes
+
+Each use of a variable, a data member or a parameter is a write when it can change the value, and otherwise a read
+(lsp.cpp, WriteFinder). A write is the left side of an assignment (`=`, `+=` ...), the operand of `++` or `--`, the
+object of a call of a non-const member function or operator that has no const one of its name and parameter count
+beside it (`push_back`, `clear`, a String's `<<`; not `operator[]`, `begin` or `find`, which a non-const object calls
+to read as well), an argument bound to a non-const lvalue reference (`std::swap`'s; not a const argument of a
+template's `T&`), `std::move`'s argument, and the operand of `&` unless it is const, compared (`&stack ==
+&this.heldStack`) or bound to a pointer to const (a parameter's, a local's). A write to a member or an element of a
+value writes the value too (`a.b.c = 1` writes c, b and a; `p->c = 1` and `p[i] = 1` read p), and so does a write
+through the non-const reference a member function returns (`a.back() = 1`). A local non-const reference that is
+written through writes what it was bound to, at the line it was bound (`i32& sum = this.boxes; sum = 0;`, a range
+for's `auto& e`). A member initializer (`: radius(radius)`) writes its member. Every other use is a read: a
+constructor's argument, a forwarding reference's (`T&&`), and a use whose iterator or pointer is written through
+later (`std::sort(v.begin(), v.end())`).
+
+`references` marks each line of such a name's uses `read` or `write` (a write when any use on it writes) and counts
+the writes in its first line; `--access write` keeps the lines that write, `--access read` those that read, so a
+line that does both is in each. `callers` notes `writes` on the functions that write it, and `--access` keeps the
+functions with a write, or a read, among their uses. The language server's highlights show the same split.
+
+### Which tests run it
+
+`tests` (Lsp/Queries.hpp, Queries::tests) gives the tests whose code uses the declaration, or calls a function that
+does, at any depth: from its uses outward through the functions they are in (a use in a member's initializer is the
+class's constructors', a constructor's uses are its constructions, an operator's its operators), stopping at a test
+(a fixture's test, a generator) and never going through the test runner's code. A virtual function is reached
+through its own calls and through those of what it overrides, which run it only for its class's objects: a test
+that reaches it only through such a call is counted apart, with the call nearest to the declaration
+(`UpdatableEntity::update running Inserter::update`), as every test that runs an update loop reaches every
+override that way.
+
+When there are more than `--limit` (50), the tests are given by suite (`Inserter 76 of 100`), after those whose own
+code, or a function of their suite's they call, uses the declaration, each with its place: the tests a change to it
+is checked by first. Of the tests too many to list, and of those through a virtual call, the ones whose code (or a
+function of their suite's they call) names the class, the declaration's or one derived from it, are listed as the
+likeliest to run it: code that runs for objects runs where a test made one. Through a virtual call, the class is the
+override's when the call runs it for the same object (the declaration's class or one derived from it), or the
+declaration is in no class. A use in a global's initializer, which runs before the tests, is a note.
+
+Then the test runner's arguments that run them (compiler/src/tests.cpp, the runner's command line): a `--filter` of
+each test's name, `Suite.Name`, `"> name"` outside a suite (the runner's `FILE > name`), `Suite.Generator.` for a
+generator's tests, or `Suite.` when every test of the suite is there and the filter takes no other suite's test (a
+filter matches a part of a name: `Area.` would take `BoxArea.Volume`); a run for the untagged suites and one for each
+tag (`--tag slow`), each in as many command lines as it takes, up to 4 of 7,900 characters (cmd.exe takes 8,191);
+past that the suites whole, and past that "run them all". The tests a filter takes besides are named. What the
+compiler cannot tell is which objects a test makes: a coverage run with `--coverage-tests` ([design.md](design.md)
+28) records which tests ran each place.
+
+### Rename
+
+`rename` (Queries::rename) renames as the language server's rename does ([editors.md](editors.md), "Rename";
+lsp.cpp, renameEdits, which both use) and refuses where it refuses, naming the place from the project's folder.
+Its edits are written to the files, each file only when it is still as the program was checked, else none
+("changed since the program was checked: ask again"); the next query checks the renamed files. A class or enum
+whose file is named after it ([code-style.md](code-style.md)) keeps the file's name, and a note says to rename the
+file too. Another note names the lines the rename made longer than 130 characters, the style's limit, numbered as
+the files are written now (a line that was longer already is not one of them). `kpp --mcp`'s rename is the one tool
+that is not read-only, and its annotations say so.
+
+### A class's overview
+
+`body` of a class or enum of more than 60 lines (Queries::body and foldMembers) gives its text with its line
+numbers, comments, data members and one-line functions as written, and each function written over several lines as
+one line: `N-M`, its signature's last line as written, `{ ... }` (`: ... { ... }` for a constructor's initializers)
+and its number of lines. A nested class or enum is shown so too, or as one line `N-M class Archive { ... }` when
+that still leaves more than 30 lines; a data member of more than 3 lines (a table's initializer) is its first line
+and `...`. A note ends it: `body CLASS::NAME` gives a member folded so, with the comment above it, and `--full` the
+whole text. `body` stops at 400 lines unless `--limit` asks for more, and says how many are left. `members` stays
+the index without the code: each member on a line, by kind.
+
+## Answered by the compile server
+
+A query is a request of kind 3 to the compile server of the project's folder and the cell's options (server.cpp,
+queryThroughServer; lsp.cpp, answerQuery; [compile-speed.md](compile-speed.md), "The compile server: protocol"),
+started first when none runs. The server checks the program as the language server does (buildInThisProcess, kept
+between queries): when no input changed since the last query, the check replays and the kept program and its indexes
+are used as they are; else the program is checked again, incrementally. So every answer is of the files as they are
+now, with no editor and no saving to wait for, and the next answer costs the query alone. The client's environment is
+an input, each variable of it, as for a build: a query from another environment (`kpp query` in a shell beside `kpp
+--mcp`) is checked again, and when that check finds no file changed, the program and its indexes are kept too.
+
+The first query of a program checks all of it (a program of a million lines: up to a minute); each next one checks
+only what changed since. The server exits after an idle hour, as a build's does (`kpp --stop-all-servers` ends it at
+once). With `--no-server`, or when no server can be reached (the client says why), the query checks the program in
+its own process.
+
+## For an agent: kpp --mcp
+
+`kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` (lsp.cpp, runMcpServer) serves the
+tools of one cell as a Model Context Protocol server, which an agent starts in a project's folder and asks on stdin
+and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone,
+answering text). `initialize` tells the agent what the tools are for and when to prefer them to grep (its
+instructions). `tools/list` gives each tool with its parameters as a JSON Schema, with kpp query's option names:
+`texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
+`line`, `limit`, `what`, `inherited`, `filter`, `full` and `access`. Each `tools/call` is a query of the cell,
+answered as `kpp query` answers it: through the compile server, which keeps the program for the next call and for
+the next session's, or with `--no-server` in this process, which keeps it between calls. The answer is the text
+`kpp query` prints, with `isError` where it exits with 1 or 2 (no such name; an argument the tool does not take, of
+another type or not among its values, said so that the agent can correct it). An unknown tool is error -32602, a
+method other than `initialize`, `ping`, `tools/list` and `tools/call` -32601, a line that is no JSON -32700, one
+that is no request object (a batch) -32600; notifications are not answered.
+
+Claude Code starts it from a project's `.mcp.json`, which `claude mcp add --scope project kpp -- kpp --mcp` writes;
+`command` is the kpp to ask, one on the PATH or its full path:
+
+```json
+{"mcpServers": {"kpp": {"command": "kpp", "args": ["--mcp"]}}}
+```
+
+## Tests
+
+compiler/tests/query: `queries.txt` is a session of `kpp query` command lines on `project/` (every tool, names of
+each kind, a test, a fixture's test, overloads, code the debug configuration does not compile, a template no
+instance uses, an edit that adds an error and one that fixes it, another directory, another client's environment
+and an edit made then, the release configuration, several names in one query, a class's overview, a friend class,
+the requests the command line refuses), each answer as `queries.expected` has it. `run_query.py` runs it through the
+compile servers and again with `--no-server` (each query in a copy of its own), and both must answer alike
+(run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of messages to `kpp --mcp`
+(initialize, tools/list, calls of the tools, of several names too, a cancelled request's notification, arguments the
+tools refuse, an unknown tool and method, a newer protocol version, a line that is no JSON, a message with no method,
+an answer to no request, a batch), sent one at a time, each followed by a ping whose answer ends what the server
+wrote back to it; `mcp.expected` has each line and those messages, and the session runs through the compile servers
+and with `--no-server` alike. `--update` writes `queries.expected` and `mcp.expected` from a run.

@@ -24,7 +24,7 @@ int compileOptionValues(const std::string& arg);
 int optionError(const std::string& arg);
 
 // The arguments a check of the project whose build.kpp is in directory or above it (or is
-// buildFile) compiles with (`kpp --lsp`, docs/ide.md and docs/editors.md): one cell, an executable
+// buildFile) compiles with (`kpp --lsp`, docs/editors.md): one cell, an executable
 // in a configuration (by its name or its Visual Studio name: fastdebug or Fastdebug), or every
 // executable in it together (their sources and exclusions with the first one's options), without
 // what only code generation and the link read; args[0] is the compiler. False when there is no

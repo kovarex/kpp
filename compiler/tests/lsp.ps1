@@ -1,4 +1,4 @@
-# The language server (docs/ide.md, "The language server as built"): each tests\lsp\NAME.jsonl is a
+# The language server (docs/editors.md, "The language server"): each tests\lsp\NAME.jsonl is a
 # scripted editor session, one JSON-RPC message per line, sent to `kpp --lsp --check-each-change`
 # on a copy of its program; every message the server sends back must be the line of
 # tests\lsp\NAME.expected in the same place. $ROOT stands for the copy's URI both ways.

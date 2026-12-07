@@ -1,5 +1,5 @@
 // tests\lsp.ps1's queue session: `kpp --lsp --read-input-first`, without --check-each-change, so every message below is
-// queued before the first is handled, as messages pile up behind a long check (docs/ide.md, "Errors as you type";
+// queued before the first is handled, as messages pile up behind a long check (docs/editors.md, "Errors as you type";
 // kovarex, 2026-11-18: "apply all changes queued, always only process the last state").
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"$ROOT","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}}}
 {"jsonrpc":"2.0","method":"initialized","params":{}}

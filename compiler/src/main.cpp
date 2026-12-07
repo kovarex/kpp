@@ -153,7 +153,7 @@ static int compilerMain(int argc, char** argv)
   // The formatter (format.hpp): `kpp format [--check] PATH...`.
   if (argc >= 2 && std::string(argv[1]) == "format")
     return runFormat(argc, argv);
-  // Code queries (lsp.hpp, docs/ide.md "Code queries"): `kpp query [CELL] TOOL [ARGUMENTS]`, an agent's questions of a
+  // Code queries (lsp.hpp, docs/code-queries.md): `kpp query [CELL] TOOL [ARGUMENTS]`, an agent's questions of a
   // project's program by name, answered by its cell's compile server.
   if (argc >= 2 && std::string(argv[1]) == "query")
     return runQuery(argc, argv, compile);

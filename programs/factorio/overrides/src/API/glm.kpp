@@ -2,7 +2,7 @@
 // vectors vec2, vec3 and vec4, the 4x4 float matrix mat4 (four vec4 columns, m[column][row]), and
 // the functions the game calls, with glm's semantics and glm's formulas: the same floating-point
 // operations in the same order, so the results are glm's to the bit (tests/glm_smoke.kpp checks
-// them against glm itself). Specified in docs/glm.md. glm is header-only C++ templates, so it is a
+// them against glm itself). Specified in programs/factorio/glm.md. glm is header-only C++ templates, so it is a
 // port rather than a C interface; what the game does not use is left out.
 extern "C" import "math.h";
 

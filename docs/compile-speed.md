@@ -152,7 +152,7 @@ Its output is what a build from scratch gives, byte for byte: every way it follo
 (`--verify-incremental`, tests/incremental.ps1 and the specification's `kpp/server_*` snippets, each built step by
 step through one server). What it cannot follow it builds from scratch, in the server.
 
-An editor's language server (`kpp --lsp`, [ide.md](ide.md)) keeps a program in its own process and checks each
+An editor's language server (`kpp --lsp`, [editors.md](editors.md)) keeps a program in its own process and checks each
 change the same way.
 
 ### The compile server: protocol

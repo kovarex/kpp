@@ -170,8 +170,7 @@ predefined macros moved there from `programs/factorio/`.
   (`LogitechLEDLib.lib`), linked by `link.cmd`. Each of these is what a registry library with a C
   part would package.
 - Thread E is defining the build description (project file, named configurations) and the
-  Visual Studio integration; thread F an IDE ([ide.md](ide.md), not yet written); thread G native
-  tests (`kpp --test`). None of their documents is on master yet, so this one states what it
+  Visual Studio integration; thread G native tests (`kpp --test`). None of their documents is on master yet, so this one states what it
   needs from them ([below](#what-this-needs-from-thread-e)) instead of a syntax.
 
 ## Research

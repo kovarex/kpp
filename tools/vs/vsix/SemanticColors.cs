@@ -146,7 +146,7 @@ internal static class SemanticTokens
 }
 
 /// <summary>
-/// How kpp's own words are drawn (the server's kppKeyword, docs/ide.md): a keyword's color, bold, so
+/// How kpp's own words are drawn (the server's kppKeyword, docs/editors.md, "Colors"): a keyword's color, bold, so
 /// that `check(...)` in a test reads as the statement it is, not a call (Tools > Options > Fonts and
 /// Colors, "kpp Keyword").
 /// </summary>
