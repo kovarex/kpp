@@ -11,11 +11,17 @@
 #   kpp-deploy.sh --mark-applied NAME...   record migrations applied by hand (no SQL is run)
 #   kpp-deploy.sh --status        the installed version and the migrations applied
 #
+# The app's values are the block below (gorating's), changed by a file that sets them: the one
+# DEPLOY_CONF names, or else kpp-deploy.conf beside this script, so that the command is the same on
+# every server. An app without a database (DATABASE empty) has no migrations, and one without a
+# configuration file (CONFIG empty) has no configuration to check.
+#
 # What it does, in order, stopping at the first failure with what to do:
 #  1. downloads the release's package and its .sha256 from GitHub, and checks the SHA-256;
 #  2. unpacks it into STATE/releases/VERSION and checks that its MANIFEST names this APP;
 #  3. compares the package's migrations with the deploy_migration table: pending ones stop the
 #     install (shown, never run silently) unless --migrate runs them, in order, recording each;
+#     an app without a database refuses a package that has migrations;
 #  4. checks the configuration's permissions (CONFIG_MODE, group CONFIG_GROUP); never reads or
 #     changes its contents;
 #  5. copies the static files into PUBLIC, then the program as PROGRAM.new (mode 755), keeps the
@@ -29,18 +35,20 @@ REPOSITORY=kovarex/gorating
 ASSET=gorating-site.tar.gz
 PUBLIC=/home/public
 PROGRAM=gorating.cgi
-CONFIG=/home/protected/gorating-config.json
+CONFIG=/home/protected/gorating-config.json # "": the app has no configuration file
 CONFIG_ENV=GORATING_CONFIG
 CONFIG_MODE=-rw-r-----
 CONFIG_GROUP=web
 STATE=/home/protected/deploy
-# The database client for migrations: a defaults file with the user, password, host and database.
+# The database client for migrations: a defaults file with the user, password, host and database
+# ("": the app has no database).
 DATABASE="mysql --defaults-extra-file=/home/protected/deploy/my.cnf"
 SMOKE="/about /players"
 KEEP=3 # releases kept in STATE/releases
 # ---
 
-[ -n "$DEPLOY_CONF" ] && . "$DEPLOY_CONF"
+[ -z "${DEPLOY_CONF:-}" ] && [ -f "$(dirname "$0")/kpp-deploy.conf" ] && DEPLOY_CONF="$(dirname "$0")/kpp-deploy.conf"
+[ -n "${DEPLOY_CONF:-}" ] && . "$DEPLOY_CONF"
 set -u
 
 fail() { echo "deploy: $*" >&2; exit 1; }
@@ -63,6 +71,11 @@ sql() # STATEMENT: its rows, tab separated, no header
   echo "$1" | $DATABASE -N -B
 }
 
+no_database()
+{
+  fail "$APP has no database (DATABASE is empty), so it has no migrations"
+}
+
 applied_migrations()
 {
   sql "SELECT name FROM deploy_migration ORDER BY name" 2> /dev/null || fail "no deploy_migration table: run $0 --mark-applied with the migrations applied by hand (none: --mark-applied alone)"
@@ -70,6 +83,7 @@ applied_migrations()
 
 ensure_table()
 {
+  [ -n "$DATABASE" ] || no_database
   sql "CREATE TABLE IF NOT EXISTS deploy_migration (name VARCHAR(255) NOT NULL PRIMARY KEY, applied TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)" ||
     fail "cannot make the deploy_migration table ($DATABASE)"
 }
@@ -98,11 +112,16 @@ install_program() # FILE
   mv -f "$PUBLIC/$PROGRAM.new" "$PUBLIC/$PROGRAM" || fail "cannot rename $PROGRAM.new to $PROGRAM"
 }
 
-# Each SMOKE path through the program as Apache runs it (CGI); prints the failing one's output.
+# Each SMOKE path through the program as Apache runs it (CGI), with CONFIG_ENV naming the
+# configuration where the app has one; prints the failing one's output.
 smoke()
 {
   for path in $SMOKE; do
-    out=$(cd "$PUBLIC" && env REQUEST_METHOD=GET REQUEST_URI="$path" "$CONFIG_ENV=$CONFIG" "./$PROGRAM" 2>&1)
+    if [ -n "$CONFIG" ]; then
+      out=$(cd "$PUBLIC" && env REQUEST_METHOD=GET REQUEST_URI="$path" "$CONFIG_ENV=$CONFIG" "./$PROGRAM" 2>&1)
+    else
+      out=$(cd "$PUBLIC" && env REQUEST_METHOD=GET REQUEST_URI="$path" "./$PROGRAM" 2>&1)
+    fi
     case "$out" in
       "Status: 200"*) say "smoke test $path: 200" ;;
       *) echo "$out" | head -n 30 >&2; return 1 ;;
@@ -134,6 +153,7 @@ while [ $# -gt 0 ]; do
     --rollback) lock; rollback; exit 0 ;;
     --status)
       echo "installed: $(cat "$STATE/current" 2> /dev/null || echo none) (before it: $(cat "$STATE/previous" 2> /dev/null || echo none))"
+      if [ -z "$DATABASE" ]; then echo "migrations: none ($APP has no database)"; exit 0; fi
       echo "migrations applied:"; applied_migrations | sed 's/^/  /'
       exit 0 ;;
     --mark-applied)
@@ -176,12 +196,17 @@ mkdir -p "$dir/site" && tar -xzf "$dir/$ASSET" -C "$dir/site" --strip-components
 grep -q "^app $APP\$" "$dir/site/MANIFEST" 2> /dev/null || fail "$ASSET's MANIFEST does not name the app $APP: nothing installed"
 [ -f "$dir/site/public/$PROGRAM" ] || fail "$ASSET has no public/$PROGRAM"
 
-# 3. Migrations.
+# 3. Migrations: none for an app without a database.
 pending=""
-applied=$(applied_migrations) || exit 1
-for name in $(sed -n 's/^migration //p' "$dir/site/MANIFEST"); do
-  echo "$applied" | grep -qx "$name" || pending="$pending $name"
-done
+migrations=$(sed -n 's/^migration //p' "$dir/site/MANIFEST")
+if [ -z "$DATABASE" ]; then
+  [ -z "$migrations" ] || fail "$ASSET has migrations ($(echo $migrations)), and $APP has no database (DATABASE is empty): nothing installed"
+else
+  applied=$(applied_migrations) || exit 1
+  for name in $migrations; do
+    echo "$applied" | grep -qx "$name" || pending="$pending $name"
+  done
+fi
 if [ -n "$pending" ]; then
   if [ "$migrate" != yes ]; then
     echo "deploy: $version needs these migrations, not applied yet:" >&2
@@ -195,10 +220,12 @@ if [ -n "$pending" ]; then
   done
 fi
 
-# 4. The configuration's permissions.
-[ -f "$CONFIG" ] || fail "no $CONFIG: the site's configuration (DEPLOY.md)"
-mode=$(modeof "$CONFIG")
-[ "$mode" = "$CONFIG_MODE $CONFIG_GROUP" ] || fail "$CONFIG is $mode, not $CONFIG_MODE $CONFIG_GROUP: chgrp $CONFIG_GROUP $CONFIG; chmod 640 $CONFIG"
+# 4. The configuration's permissions, where the app has a configuration file.
+if [ -n "$CONFIG" ]; then
+  [ -f "$CONFIG" ] || fail "no $CONFIG: the site's configuration (DEPLOY.md)"
+  mode=$(modeof "$CONFIG")
+  [ "$mode" = "$CONFIG_MODE $CONFIG_GROUP" ] || fail "$CONFIG is $mode, not $CONFIG_MODE $CONFIG_GROUP: chgrp $CONFIG_GROUP $CONFIG; chmod 640 $CONFIG"
+fi
 
 # 5. Installed.
 copy_static "$dir/site/public"
