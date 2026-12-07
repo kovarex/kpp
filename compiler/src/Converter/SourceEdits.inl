@@ -1677,3 +1677,263 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts)
   }
   return written;
 }
+
+namespace
+{
+  // A C++ text's tokens as the passes over it before the conversion reads it see them: names, literals (a raw string
+  // literal whole, rawStringEnd; a number's digit separator is no character literal), a directive's logical line (a `#`
+  // that starts a line, lineStart, which the newlines read set) and single characters, past spaces and comments, with i
+  // moved past the token; false at the text's end. (cNextToken reads C, which has neither raw strings nor separators.)
+  bool cppNextTextToken(const std::string& s, size_t& i, bool& lineStart, CToken& t)
+  {
+    while (i < s.size())
+    {
+      char c = s[i];
+      if (c == '\n')
+      {
+        lineStart = true;
+        ++i;
+        continue;
+      }
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v')
+      {
+        ++i;
+        continue;
+      }
+      if (c == '\\' && (s.compare(i + 1, 1, "\n") == 0 || s.compare(i + 1, 2, "\r\n") == 0))
+      {
+        i += s[i + 1] == '\n' ? 2 : 3;
+        continue;
+      }
+      if (s.compare(i, 2, "/*") == 0)
+      {
+        size_t close = s.find("*/", i + 2);
+        i = close == std::string::npos ? s.size() : close + 2;
+        continue;
+      }
+      if (s.compare(i, 2, "//") == 0)
+      {
+        while (i < s.size() && s[i] != '\n')
+          ++i;
+        continue;
+      }
+      t.begin = i;
+      if (lineStart && c == '#')
+      {
+        size_t end = i;
+        cMacroLogicalLine(s, i, end);
+        t.kind = CToken::Kind::Directive;
+        i = t.end = std::max(end, i + 1);
+        return true;
+      }
+      lineStart = false;
+      if (isalpha((unsigned char)c) || c == '_')
+      {
+        size_t j = i + 1;
+        while (j < s.size() && isIdentChar(s[j]))
+          ++j;
+        if (size_t raw = j < s.size() && s[j] == '"' ? rawStringEnd(s, j) : std::string::npos; raw != std::string::npos)
+        {
+          t.kind = CToken::Kind::Literal;
+          i = t.end = raw;
+          return true;
+        }
+        t.kind = CToken::Kind::Word;
+        i = t.end = j;
+        return true;
+      }
+      if (isdigit((unsigned char)c) || (c == '.' && i + 1 < s.size() && isdigit((unsigned char)s[i + 1])))
+      {
+        size_t j = i + 1;
+        while (j < s.size() && (isIdentChar(s[j]) || s[j] == '.' || (s[j] == '\'' && j + 1 < s.size() && isIdentChar(s[j + 1])) ||
+                                ((s[j] == '+' || s[j] == '-') && strchr("eEpP", s[j - 1]))))
+          ++j;
+        t.kind = CToken::Kind::Literal;
+        i = t.end = j;
+        return true;
+      }
+      if (c == '"' || c == '\'')
+      {
+        size_t j = i + 1;
+        while (j < s.size() && s[j] != c && s[j] != '\n')
+          j += s[j] == '\\' ? 2 : 1;
+        i = t.end = j < s.size() && s[j] == '\n' ? j : std::min(j + 1, s.size());
+        t.kind = CToken::Kind::Literal;
+        return true;
+      }
+      t.kind = CToken::Kind::Punctuator;
+      i = t.end = i + 1;
+      return true;
+    }
+    return false;
+  }
+
+  // How many namespaces an object-like macro's body (comments gone, spaces collapsed) opens, `namespace aud {`,
+  // `namespace a::b {`, `inline namespace v1 {`, `namespace {` and several of them; how many it closes, `}` or `} }`,
+  // negative; 0 for any other body.
+  int namespaceMacroBraces(const std::string& body)
+  {
+    int opens = 0, closes = 0;
+    size_t i = 0;
+    auto spaces = [&]()
+    {
+      while (i < body.size() && body[i] == ' ')
+        ++i;
+    };
+    for (spaces(); i < body.size(); spaces())
+    {
+      if (body[i] == '}')
+      {
+        ++closes;
+        ++i;
+        continue;
+      }
+      std::string word = cMacroIdentifierAt(body, i);
+      if (word == "inline")
+      {
+        i += word.size();
+        spaces();
+        word = cMacroIdentifierAt(body, i);
+      }
+      if (word != "namespace")
+        return 0;
+      i += word.size();
+      for (spaces(); i < body.size() && body[i] != '{'; spaces())
+        if (std::string name = cMacroIdentifierAt(body, i); !name.empty() && name != "namespace" && name != "inline")
+          i += name.size();
+        else if (body.compare(i, 2, "::") == 0)
+          i += 2;
+        else
+          return 0;
+      if (i == body.size())
+        return 0;
+      ++i;
+      ++opens;
+    }
+    return opens && closes ? 0 : opens ? opens : -closes;
+  }
+}
+
+// C++: the uses of the object-like macros that open or close namespaces (Blender's audaspace: `#define
+// AUD_NAMESPACE_BEGIN namespace aud {` and `#define AUD_NAMESPACE_END }`; glog's _START_GOOGLE_NAMESPACE_; Cycles'
+// CCL_NAMESPACE_BEGIN and CCL_NAMESPACE_END, -D flags of its build that --convert-predefines' file gives) written out in
+// the texts before anything reads them, so that the conversion's parse reads the namespace as C++ does: until 2026-12-07
+// it read the declarations in one as the global namespace's, and wrote their `static` as `private`, which kpp has at a
+// file's top level only (2,675 errors in audaspace), and a -D flag's stayed a name (3,600 parse errors in Cycles). A
+// macro whose definitions, the texts' and the flags', all give it one such body; not one a text #undefs or defines
+// function-like. An opening one is written out where it starts a declaration (the first word on its line, or after a
+// `;`, `{` or `}`) at namespace scope (each brace open there a namespace's, as the text reads without its macros); a
+// closing one where it starts a declaration and the braces it closes are namespaces', of the source or of an opening
+// macro written out: a `}` that closes a block a function-like macro opened (Blender's `#define END_DVAR_TYPEDEF }`
+// after BEGIN_DVAR_TYPEDEF(type)) is no namespace's, and is written out where the conversion writes it (its name stays
+// for the parse, which reads none of that macro's braces either). Returns how many uses it wrote out.
+int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
+{
+  std::map<std::string, std::set<std::string>> bodies;
+  std::set<std::string> excluded;
+  for (const std::string* text : texts)
+  {
+    if (text->find("namespace") == std::string::npos && text->find('}') == std::string::npos)
+      continue;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*text, token.begin, end);
+      std::string word = cDirectiveWord(line, after);
+      if (word != "define" && word != "undef")
+        continue;
+      size_t k = line.find_first_not_of(' ', after);
+      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+      if (name.empty())
+        continue;
+      if (word == "undef" || (k + name.size() < line.size() && line[k + name.size()] == '('))
+        excluded.insert(name);
+      else
+        bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
+    }
+  }
+  // (the build's -D flags, but the implementation's names: `__x`, `_X`)
+  for (const auto& [name, body] : convertPredefines)
+    if (!(name.size() > 1 && name[0] == '_' && (name[1] == '_' || isupper((unsigned char)name[1]))))
+      bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(body)));
+  std::map<std::string, std::pair<int, std::string>> macros; // (its braces, namespaceMacroBraces, and its body)
+  for (const auto& [name, of] : bodies)
+    if (of.size() == 1 && !excluded.count(name))
+      if (int braces = namespaceMacroBraces(*of.begin()))
+        macros[name] = {braces, *of.begin()};
+  if (macros.empty())
+    return 0;
+  int written = 0;
+  for (std::string* text : texts)
+  {
+    bool any = false;
+    for (const auto& [name, macro] : macros)
+      if ((any = text->find(name) != std::string::npos))
+        break;
+    if (!any)
+      continue;
+    std::vector<bool> braces; // (the braces open, innermost last: whether each is a namespace's or a linkage block's)
+    bool namespaceNext = false; // (a `namespace` read, its `{` not yet)
+    int externNext = 0;         // (`extern` read, 1, and its string literal, 2: `extern "C" {`)
+    char previous = ';'; // (the last token read but a directive: its character, a name's first; `;` at the text's start)
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+        continue;
+      bool firstOnLine = token.begin == 0 || text->find_last_not_of(" \t", token.begin - 1) == std::string::npos ||
+                         (*text)[text->find_last_not_of(" \t", token.begin - 1)] == '\n';
+      char c = (*text)[token.begin];
+      std::string word = token.kind == CToken::Kind::Word ? text->substr(token.begin, token.end - token.begin) : std::string();
+      auto macro = word.empty() ? macros.end() : macros.find(word);
+      bool startsDeclaration = previous == ';' || previous == '{' || previous == '}' || firstOnLine;
+      if (macro != macros.end() && startsDeclaration && std::all_of(braces.begin(), braces.end(), [](bool b) { return b; }))
+      {
+        int count = macro->second.first;
+        if (count > 0)
+        {
+          braces.insert(braces.end(), size_t(count), true);
+          uses.push_back({{token.begin, token.end}, macro->second.second});
+          previous = '{';
+          continue;
+        }
+        if (size_t(-count) <= braces.size())
+        {
+          braces.resize(braces.size() - size_t(-count));
+          uses.push_back({{token.begin, token.end}, macro->second.second});
+          previous = '}';
+          continue;
+        }
+      }
+      if (word == "extern")
+        externNext = 1;
+      else
+        externNext = externNext == 1 && token.kind == CToken::Kind::Literal ? 2 : externNext == 2 && c == '{' ? 3 : 0;
+      if (word == "namespace")
+        namespaceNext = true;
+      else if (c == '{')
+      {
+        braces.push_back(namespaceNext || externNext == 3);
+        namespaceNext = false;
+      }
+      else if (c == '}')
+      {
+        if (!braces.empty())
+          braces.pop_back();
+      }
+      else if (c == ';' || c == '=' || c == '(')
+        namespaceNext = false; // (an alias, `namespace fs = std::filesystem;`, or `using namespace x;`)
+      previous = token.kind == CToken::Kind::Literal ? '"' : c;
+    }
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text->replace(it->first.first, it->first.second - it->first.first, it->second);
+    written += int(uses.size());
+  }
+  return written;
+}

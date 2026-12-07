@@ -19,9 +19,7 @@ private struct Buffer
 
 // macro written out at its uses: LOOP_BEGIN
 
-// TODO(kpp) macro: #define LOOP_END                         \
-//     }                                    \
-//   }
+// macro written out at its uses: LOOP_END
 
 private int scaled(struct Buffer *buffer, bool debug)
 {

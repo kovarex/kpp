@@ -1,0 +1,39 @@
+// cppinput: object-like macros that open and close a namespace (audaspace's `#define AUD_NAMESPACE_BEGIN namespace aud
+// {` and `#define AUD_NAMESPACE_END }`; Cycles' CCL_NAMESPACE_BEGIN and CCL_NAMESPACE_END, -D flags of its build, which
+// reach the converter in --convert-predefines' file: namespace_macros_read_as_namespaces.predefines here) are written
+// out before the conversion reads the file, so that it reads their namespaces as C++ does: a `static` in one is no
+// private name of the file's, and neither is one that a macro writes (Cycles' ccl_device, `static inline`). A `}` that
+// closes a block that a function-like macro opened (Blender's DRIVER_TARGETS_LOOPER_END) is written out where it is
+// used. The other -D flags of the file: an empty one is written out at its uses, as is a name (Blender's
+// `-DLIBMV_GFLAGS_NAMESPACE=gflags`).
+// macro written out at its uses: AUD_NAMESPACE_BEGIN
+// macro written out at its uses: AUD_NAMESPACE_END
+// macro written out at its uses: DEVICE_INLINE
+// macro written out at its uses: LOOP_END
+
+namespace flags
+{
+i32 verbosity = 2;
+}
+
+namespace aud {
+const i32 KEEP = 10;
+i32 twice(i32 x) { return 2 * x; }
+}
+
+namespace ccl {
+inline i32 thrice(i32 x) { return 3 * x; }
+ i32 counted = 0;
+}
+
+private i32 sum(i32 n)
+{
+  i32 total = 0;
+  { i32 i = 0; for (; i < (n); i++) {
+    total += i;
+  }
+  }    ((void)0);
+  return total;
+}
+
+i32 main() { return aud::twice(aud::KEEP) + ccl::thrice(1) + ccl::counted + sum(4) + flags::verbosity == 31 ? 0 : 1; }

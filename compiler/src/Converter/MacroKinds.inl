@@ -62,6 +62,13 @@
     return parts >= 2;
   }
 
+  // Whether text is one name, `gflags`.
+  bool isPlainName(const std::string& text)
+  {
+    return !text.empty() && (isalpha((unsigned char)text[0]) || text[0] == '_') &&
+           std::all_of(text.begin(), text.end(), [](char c) { return isalnum((unsigned char)c) || c == '_'; });
+  }
+
   // Whether an object-like macro's body starts an insertion into a stream that a qualified name names (open-vcdiff's
   // logging.h, `#define VCD_ERROR std::cerr << "ERROR: "`, used as `VCD_ERROR << "bad size " << size << VCD_ENDL;`):
   // no value but the start of each use's expression, which the conversion writes out at its uses, as the preprocessor
@@ -256,13 +263,15 @@
       if (member)
         return true;
     }
-    // Declarations, a braced initializer, a list (lobject.h's `#define NILCONSTANT {NULL}, LUA_TNIL`).
+    // Declarations, a braced initializer, a list (lobject.h's `#define NILCONSTANT {NULL}, LUA_TNIL`), the end of
+    // blocks that another macro opens (Blender's `#define FOREACH_OBJECT_END } } ((void)0)` after a use of the
+    // function-like FOREACH_OBJECT_BEGIN; until 2026-12-07 such a macro was left, its name standing in the code).
     int depth = 0;
     for (size_t i = 0; i < body.size(); ++i)
       if (body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)))
         for (char quote = body[i++]; i < body.size() && body[i] != quote; ++i)
           i += body[i] == '\\';
-      else if (body[i] == ';' || body[i] == '{' || (body[i] == ',' && depth == 0))
+      else if (body[i] == ';' || body[i] == '{' || body[i] == '}' || (body[i] == ',' && depth == 0))
         return true;
       else if (body[i] == '(')
         ++depth;
