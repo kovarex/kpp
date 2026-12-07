@@ -1769,26 +1769,24 @@
       return out;
     }
 
-    // What the configuration took out of the parsed text (blankForParse) gets its replacement:
-    // `__try` is try, `__except (filter)` catch (...) (the filter is lost: a todo), the converter's
-    // empty macros go, a macro of attributes that lay something out is them (but GCC's packed one after
-    // a class that is written [[packed]] instead, cCollectMacroPacked).
+    // What the configuration took out of the parsed text (blankForParse) gets its replacement: the
+    // converter's empty macros go, a macro of attributes that lay something out is them (but GCC's packed
+    // one after a class that is written [[packed]] instead, cCollectMacroPacked). MSVC's `__try` and
+    // `__except (filter)` stay as written, and `__try` is an error (sehRefused).
     void convertBlanked()
     {
       if (!preprocessed)
         return;
       for (const Preprocessed::Blank& b : preprocessed->blanked)
       {
-        replace(b.offset, b.length, cMacroPackedUses.count(b.offset) ? std::string() : b.replacement);
-        if (b.replacement == "try")
-          counts.add("SEH __try to try");
-        else if (b.replacement == "catch (...)")
+        if (b.seh)
         {
-          todo(b.offset, "SEH filter dropped: " + std::string(text.substr(b.offset, b.length)));
-          counts.add("SEH __except to catch (...)");
+          if (b.replacement == "__try")
+            sehRefused(b.offset);
+          continue;
         }
-        else
-          counts.add("macro use rewritten");
+        replace(b.offset, b.length, cMacroPackedUses.count(b.offset) ? std::string() : b.replacement);
+        counts.add("macro use rewritten");
       }
     }
 

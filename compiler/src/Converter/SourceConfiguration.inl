@@ -463,18 +463,19 @@ static std::string expandSystemMacroCall(const SystemMacros& macros, const std::
 // around a parameter, a C library's system macro that is a type where it is called (systemMacros: OpenSSL's
 // `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), one of type words and qualifiers
 // (systemTypes: X11's `_Xconst char *name`, `const char *name`), and
-// MSVC's structured exception handling, `__try` (try) and `__except (filter)` (catch (...)), which
-// the parse reads as two blocks. Comments, literals and preprocessor lines are left alone.
+// MSVC's structured exception handling, `__try` and `__except (filter)`, which the parse reads as two
+// blocks and the conversion refuses (FileConverter::sehRefused). Comments, literals and preprocessor
+// lines are left alone.
 static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr,
                           const SystemTypes* systemTypes = nullptr)
 {
   std::string& t = p.configured;
-  auto blank = [&](size_t from, size_t to, std::string replacement)
+  auto blank = [&](size_t from, size_t to, std::string replacement, bool seh = false)
   {
     for (size_t k = from; k < to; ++k)
       if (t[k] != '\n' && t[k] != '\r')
         t[k] = ' ';
-    p.blanked.push_back({uint32_t(from), uint32_t(to - from), std::move(replacement)});
+    p.blanked.push_back({uint32_t(from), uint32_t(to - from), std::move(replacement), seh});
   };
   // The `)` that closes the `(` at open, or npos.
   auto closing = [&](size_t open)
@@ -768,13 +769,13 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
       }
     }
     else if (name == "__try")
-      blank(i, end, "try");
+      blank(i, end, "__try", true);
     else if (name == "__except" && call)
     {
       size_t close = closing(open);
       if (close != std::string::npos)
       {
-        blank(i, close + 1, "catch (...)");
+        blank(i, close + 1, t.substr(i, close + 1 - i), true);
         end = close + 1;
       }
     }

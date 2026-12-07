@@ -1,0 +1,1 @@
+seh_try_except_is_an_error.cpp:8: error: MSVC's structured exception handling (__try and __except), which kpp does not have: a kpp catch (...) catches kpp's own exceptions only, not an access violation or what RaiseException raises, which __except catches; take the code's path for a compiler without SEH (Unreal's PLATFORM_SEH_EXCEPTIONS_DISABLED), or write it again

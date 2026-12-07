@@ -148,7 +148,8 @@
   {
     // What blankForParse took out of `configured` for the parse: [offset, offset + length) of the
     // text, and what the conversion writes there instead.
-    struct Blank { uint32_t offset, length; std::string replacement; };
+    // (seh: MSVC's `__try` or `__except (filter)`, which the conversion refuses: FileConverter::sehRefused)
+    struct Blank { uint32_t offset, length; std::string replacement; bool seh = false; };
 
     std::string configured;                              // the text, the dropped lines and every conditional directive blanked
     std::vector<std::pair<uint32_t, uint32_t>> dropped;  // the [begin, end) offsets of the lines the configuration drops

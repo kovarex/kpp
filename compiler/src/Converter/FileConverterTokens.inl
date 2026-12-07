@@ -5125,33 +5125,10 @@
             counts.add("macro use rewritten");
             continue;
           }
-          if (name == "__try")
+          if (name == "__try") // (MSVC's structured exception handling: an error, sehRefused says why)
           {
-            // Structured exception handling: kpp's exceptions are SEH underneath, so `try` catches
-            // what `__try` did; the filter expression is lost (a todo).
-            replace(t.offset, t.length, "try");
-            counts.add("SEH __try to try");
+            sehRefused(t.offset);
             continue;
-          }
-          if (name == "__except" && toks[i + 1].is(P::LParen))
-          {
-            int depth = 0;
-            uint32_t j = i + 1;
-            for (; j < toks.size(); ++j)
-            {
-              if (toks[j].is(P::LParen))
-                ++depth;
-              else if (toks[j].is(P::RParen) && --depth == 0)
-                break;
-            }
-            if (j < toks.size())
-            {
-              todo(t.offset, "SEH __except filter dropped: " + std::string(text.substr(toks[i + 1].offset, endOffset(j) - toks[i + 1].offset)));
-              replace(t.offset, endOffset(j) - t.offset, "catch (...)");
-              counts.add("SEH __except to catch (...)");
-              i = j;
-              continue;
-            }
           }
           // Util/Enums.hpp: ENUM(Name, Type, A, B, ...) is a class holding an `enum class Enum` with
           // conversions, validation, str() and parsing from text; ENUM_IMPL is that class's body and

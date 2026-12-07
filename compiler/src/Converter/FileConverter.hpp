@@ -1217,6 +1217,20 @@
       errors.push_back(std::to_string(lineOf(offset)) + ": error: " + what);
     }
 
+    // MSVC's structured exception handling, `__try` with `__except (filter)`, which kpp does not have: a conversion to
+    // try and catch (...) changed what the code does without a word, as a kpp catch (...) catches kpp's own exceptions
+    // only (on Windows those raised with kpp's exception code, as C++'s catch (...) does without /EHa), not an access
+    // violation or what RaiseException raises, which __except is written for, and a call of a C function in the try
+    // block is not one that throws. Unreal's SetThreadName, written so, let its RaiseException(0x406D1388) (a thread's
+    // name for a debugger) through, which ended its program at startup (2026-12-07).
+    void sehRefused(uint32_t offset)
+    {
+      error(offset, "MSVC's structured exception handling (__try and __except), which kpp does not have: a kpp catch (...) "
+                    "catches kpp's own exceptions only, not an access violation or what RaiseException raises, which __except "
+                    "catches; take the code's path for a compiler without SEH (Unreal's PLATFORM_SEH_EXCEPTIONS_DISABLED), "
+                    "or write it again");
+    }
+
     void remove(uint32_t offset, uint32_t length) { edits.push_back({offset, length, ""}); }
     void insert(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s}); }
     // An insertion before whatever a replacement at offset writes there (a macro's text written out, a rename), where
