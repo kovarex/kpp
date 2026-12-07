@@ -1,6 +1,11 @@
 // C time functions: wall-clock time, calendar conversions, formatting.
 // (The monotonic clock is in core/Time.kpp, built on QueryPerformanceCounter.)
-using time_t = long long;
+
+// time_t as the C runtime's headers declare it, so that a program's import of time.h declares the same type: the UCRT's
+// __time64_t, a long long, on Windows; a long on the others (glibc's __time_t, macOS's __darwin_time_t, FreeBSD's
+// __time_t), which struct timeval's and timespec's tv_sec are and localtime_r takes a pointer to.
+when (config::platform == Platform::Windows) using time_t = long long;
+when (config::platform != Platform::Windows) using time_t = long;
 
 // struct tm, the C runtime's own, whose whole struct the C library writes (mktime, gmtime_r, localtime_r), and which
 // a program's import of time.h declares alike: the UCRT's nine ints on Windows (36 bytes); glibc's, FreeBSD's and

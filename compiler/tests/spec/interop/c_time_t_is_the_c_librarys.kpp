@@ -1,0 +1,24 @@
+// spec: time_t is the C library's own type, so that a program's import of time.h and sys/time.h declares the same one: off Windows a long (glibc's __time_t, macOS's __darwin_time_t, FreeBSD's __time_t), which struct timeval's and timespec's tv_sec are and gmtime_r and localtime_r take a pointer to (the library's was the UCRT's long long on every target, and `localtime_r(&now.tv_sec, &local)` was "a pointer (long*) does not convert to const int64*")
+// factorio: none; Unreal's FGenericPlatformTime::SystemTime and UtcTime on Linux (localtime_r and gmtime_r of a timeval's tv_sec)
+// target: linux (glibc's headers; macOS's and FreeBSD's alike)
+extern "C" import "time.h";
+extern "C" import "sys/time.h";
+
+static_assert(std::isSame<time_t, long>);
+
+int main()
+{
+  timeval at;
+  at.tv_sec = 1500000000;
+  at.tv_usec = 0;
+  static_assert(std::isSame<decltype(at.tv_sec), time_t>);
+  tm utc;
+  tm* written = gmtime_r(&at.tv_sec, &utc);
+  timespec later;
+  later.tv_sec = at.tv_sec + 86400;
+  later.tv_nsec = 0;
+  tm next;
+  gmtime_r(&later.tv_sec, &next);
+  std::println(written == &utc, " ", utc.tm_year, " ", utc.tm_mon, " ", utc.tm_mday, " ", next.tm_mday);
+  return 0;
+}
