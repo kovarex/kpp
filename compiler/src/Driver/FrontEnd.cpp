@@ -305,6 +305,8 @@ void runParse(Build& build)
           parsed[i]->libraryScope = symbols.intern(root.name);
       }
       parsed[i]->cSource = options.cSources && isCSource(files[i].path);
+      if (!options.specifierMacros.empty() && dialectOfPath(parsed[i]->path) == Dialect::Cpp)
+        parsed[i]->specifierMacros = &options.specifierMacros;
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
     });
     double t = seconds(Clock::now() - start);

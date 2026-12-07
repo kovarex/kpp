@@ -73,6 +73,7 @@
     unsigned codegenThreads = 0;   // --codegen-threads N: threads emitting IR (0: --threads)
     std::string convertDir;        // --convert DIR: write the inputs as kpp sources there
     const SourceConfiguration* configuration = nullptr; // converting: the #if branches the front end and the converter keep
+    std::set<std::string, std::less<>> specifierMacros;  // converting C++: its macros of specifier words (cppSpecifierMacroNames)
     std::string overridesDir;      // --overrides DIR: hand-written files that replace converted ones
     std::string convertBase;       // --convert-base DIR: --convert writes each file at its path below DIR
     std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries; // --convert-library NAME DIR (convert.hpp)
