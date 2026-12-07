@@ -2258,6 +2258,9 @@
     // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported
     const std::set<std::string>* cSystemIncludes = nullptr;
     const std::set<std::string>* cInterfaceHeaders = nullptr; // overrides/c-headers.txt: included, imported
+    // (its lines that give a path, `include/SDL3/SDL_dialog.h`, and those that give the name alone: cInterfaceInclude)
+    const std::set<std::string>* cInterfacePaths = nullptr;
+    const std::set<std::string>* cInterfaceBareNames = nullptr;
     const std::map<std::string, std::set<size_t>>* cInterfaceNames = nullptr; // the functions those headers declare: their parameter counts
     const std::set<std::string>* cScopeInterfaceNames = nullptr; // the functions a scoped library's interface (interface.txt) declares
     const std::map<std::string, std::string>* cStaticRenames = nullptr; // C: this file's statics another file declares too

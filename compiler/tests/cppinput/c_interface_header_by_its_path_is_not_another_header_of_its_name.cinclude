@@ -1,0 +1,3 @@
+# The program's C include directories, below the case's files (cppinput.ps1: --cinclude on its run): the library's
+# interface, include/thing/version.h, imported as thing/version.h.
+include

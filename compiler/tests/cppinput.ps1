@@ -192,7 +192,7 @@ foreach ($case in $cases)
     if (Test-Path $others) { $program = Join-Path $out 'in' } # (the case's files together)
     $mode = '--run'
     if ($got -match '(?m)^test ') { $mode = '--test' }
-    $run = & $KppExe --this-pointer --quiet --no-server @rootsOption $mode $program 2>&1 | Out-String
+    $run = & $KppExe --this-pointer --quiet --no-server @rootsOption @cincludeOption $mode $program 2>&1 | Out-String
   }
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { $failed += "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }
