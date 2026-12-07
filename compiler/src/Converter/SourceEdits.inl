@@ -1990,6 +1990,289 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
   return written;
 }
 
+namespace
+{
+  // A macro of a header whose macros are written out in the texts (writeOutHeaderMacros): a function-like one's
+  // parameters and body, an object-like one's body.
+  struct WrittenOutMacro
+  {
+    bool function = false;
+    CMacroDefinition definition;
+  };
+
+  // The text t with the uses of macros in it written out as the preprocessor writes them, but those of the names in hidden
+  // (C's rescan of a macro's expansion leaves its own name: `#define Py_TYPE(ob) Py_TYPE((PyObject *)(ob))`). A
+  // function-like macro's arguments are written out before they go in, but where its body stringizes or pastes them
+  // (cMacroExpansion's raw arguments); its name with no `(` after it in t stays a name.
+  std::string writtenOutMacroText(const std::string& t, const std::map<std::string, WrittenOutMacro>& macros,
+                                  std::set<std::string>& hidden)
+  {
+    std::string out;
+    size_t from = 0;
+    bool lineStart = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(t, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Word)
+        continue;
+      std::string name = t.substr(token.begin, token.end - token.begin);
+      auto macro = macros.find(name);
+      if (macro == macros.end())
+        continue;
+      // (a name its own expansion leaves is a name for good, as C paints it, also where a later rescan reads it again:
+      // the one Py_TYPE(x) leaves inside PyType_FastSubclass(Py_TYPE(x), flag)'s expansion; marked by a \x01 before it,
+      // which the use's text loses)
+      if (bool painted = token.begin > 0 && t[token.begin - 1] == '\x01'; painted || hidden.count(name))
+      {
+        if (!painted)
+        {
+          out.append(t, from, token.begin - from);
+          out += '\x01';
+          from = token.begin;
+        }
+        continue;
+      }
+      std::string expansion;
+      size_t end = token.end;
+      if (macro->second.function)
+      {
+        size_t open = t.find_first_not_of(" \t\r\n", token.end);
+        std::vector<std::string> args;
+        size_t close = open == std::string::npos || t[open] != '(' ? std::string::npos : cMacroArguments(t, open, macro->second.definition, args);
+        if (close == std::string::npos)
+          continue;
+        std::vector<std::string> expanded;
+        for (const std::string& arg : args)
+          expanded.push_back(writtenOutMacroText(arg, macros, hidden));
+        expansion = cMacroExpansion(macro->second.definition, args, &expanded);
+        end = close + 1;
+        i = end;
+      }
+      else
+        expansion = macro->second.definition.body;
+      hidden.insert(name);
+      expansion = writtenOutMacroText(expansion, macros, hidden);
+      hidden.erase(name);
+      out.append(t, from, token.begin - from);
+      out += expansion;
+      from = end;
+    }
+    out.append(t, from, std::string::npos);
+    return out;
+  }
+
+  // Where the body of the #define at offset at of text (its `#`) starts: after its name, and its parameters' `)`.
+  size_t cDefineBodyStart(const std::string& text, size_t at, size_t end)
+  {
+    size_t k = text.find("define", at);
+    if (k == std::string::npos || k >= end)
+      return end;
+    k = text.find_first_not_of(" \t", k + 6);
+    if (k == std::string::npos || k >= end)
+      return end;
+    k += cMacroIdentifierAt(text, k).size();
+    if (k < end && text[k] == '(')
+    {
+      size_t close = text.find(')', k);
+      return close == std::string::npos || close >= end ? end : close + 1;
+    }
+    return k;
+  }
+}
+
+// The headers that overrides/expand-macros.txt names `written-out HEADER` (a header of the conversion's own, beside the
+// list where its path is relative: Blender's fork gives Python's macros so, which kpp's import of Python's headers does
+// not carry): their macros are written out in the texts before anything reads them, wherever a text uses them, as the
+// preprocessor writes them, in code and in the bodies of the texts' own macros (not where `#` or `##` takes the name, nor
+// a use there whose arguments go on over a line, which the conversion writes out where it writes that macro out). So
+// the conversion reads what the preprocessor makes of them as code: a struct's members (`PyObject_HEAD`, `PyObject
+// ob_base;`), the braces of a static object's initializer (`PyVarObject_HEAD_INIT(nullptr, 0)`) and of a block
+// (`Py_BEGIN_ALLOW_THREADS`), a statement (`Py_RETURN_NONE`). Written out at its uses as the conversion writes a
+// header's macros, such a name was a name to the conversion's parse, which lost the declarations around it: a file's
+// static object was no file's own, and the struct's members were not read. A use spread over several lines is one line
+// and as many line breaks after it, so that the lines after it stay where they were. Such a header is #defines alone,
+// and its names are no text's macros: anything else is an error. Returns the errors, empty if none.
+std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
+                                 const std::vector<std::string*>& texts)
+{
+  std::string list;
+  std::filesystem::path listPath = overridesDir / "expand-macros.txt";
+  std::error_code ec;
+  if (overridesDir.empty() || !std::filesystem::exists(listPath, ec) || !readFile(listPath, list))
+    return std::string();
+  std::string errors;
+  std::map<std::string, WrittenOutMacro> macros;
+  std::map<std::string, std::string> headerOf; // (each name's header, for the errors)
+  // (the macro a directive's logical line defines, in macro: its name, or nothing for another line)
+  auto defined = [](const std::string& directive, WrittenOutMacro& macro) -> std::string
+  {
+    size_t after = 0;
+    if (cDirectiveWord(directive, after) != "define")
+      return std::string();
+    size_t k = directive.find_first_not_of(' ', after);
+    std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(directive, k);
+    if (name.empty())
+      return name;
+    macro = WrittenOutMacro();
+    macro.function = k + name.size() < directive.size() && directive[k + name.size()] == '(';
+    if (macro.function)
+      cMacroDefined(directive, macro.definition);
+    else
+      macro.definition.body = cMacroCollapsed(cMacroWithoutComments(directive.substr(k + name.size())));
+    return name;
+  };
+  for (size_t pos = 0; pos < list.size();)
+  {
+    size_t lineEnd = list.find('\n', pos);
+    if (lineEnd == std::string::npos)
+      lineEnd = list.size();
+    std::string line = list.substr(pos, lineEnd - pos);
+    pos = lineEnd + 1;
+    size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+    if (a == std::string::npos || line.compare(a, 12, "written-out ") != 0)
+      continue;
+    size_t from = line.find_first_not_of(" \t", a + 12);
+    std::filesystem::path path = line.substr(from, b + 1 - from);
+    if (path.is_relative())
+      path = overridesDir / path;
+    std::string header;
+    if (!readFile(path, header))
+    {
+      errors += listPath.generic_string() + ": error: cannot read " + path.generic_string() + ", a header of macros written out\n";
+      continue;
+    }
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(header, i, lineStart, token);)
+    {
+      size_t end = token.begin;
+      WrittenOutMacro macro;
+      std::string name = token.kind == CToken::Kind::Directive ? defined(cMacroLogicalLine(header, token.begin, end), macro) : std::string();
+      if (name.empty())
+      {
+        errors += path.generic_string() + ":" + std::to_string(std::count(header.begin(), header.begin() + token.begin, '\n') + 1) +
+                  ": error: a header of macros written out (expand-macros.txt) has #defines alone\n";
+        break;
+      }
+      macros[name] = std::move(macro);
+      headerOf[name] = path.generic_string();
+    }
+  }
+  if (macros.empty() || !errors.empty())
+    return errors;
+  for (size_t t = 0; t < texts.size(); ++t)
+  {
+    std::string& text = *texts[t];
+    bool any = false;
+    for (const auto& [name, macro] : macros)
+      if ((any = text.find(name) != std::string::npos))
+        break;
+    if (!any)
+      continue;
+    // (a text that defines them as the header does is the library's own header, which the conversion's copies: it stays
+    // as it is; one that defines one of them otherwise, or undefines one, is an error)
+    bool library = false;
+    {
+      bool lineStart = true;
+      CToken token;
+      for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+      {
+        if (token.kind != CToken::Kind::Directive)
+          continue;
+        size_t end = token.begin, after = 0;
+        std::string directive = cMacroLogicalLine(text, token.begin, end);
+        std::string word = cDirectiveWord(directive, after);
+        size_t k = word == "undef" ? directive.find_first_not_of(' ', after) : std::string::npos;
+        WrittenOutMacro macro;
+        std::string name = word == "define" ? defined(directive, macro) : k != std::string::npos ? cMacroIdentifierAt(directive, k) : std::string();
+        auto known = macros.find(name);
+        if (known == macros.end())
+          continue;
+        if (word == "define" && macro.function == known->second.function && macro.definition.params == known->second.definition.params &&
+            macro.definition.body == known->second.definition.body)
+        {
+          library = true;
+          continue;
+        }
+        errors += paths[t].generic_string() + ":" + std::to_string(std::count(text.begin(), text.begin() + token.begin, '\n') + 1) +
+                  ": error: #" + word + " of " + name + ", a macro of " + headerOf[name] + " (expand-macros.txt), " +
+                  (word == "define" ? "otherwise" : "which the conversion writes out") + "\n";
+      }
+    }
+    if (library)
+      continue;
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses; // [begin, end) of each, its replacement
+    auto use = [&](size_t begin, size_t end, bool inDirective)
+    {
+      std::string original = text.substr(begin, end - begin);
+      if (inDirective && original.find('\n') != std::string::npos)
+        return;
+      std::set<std::string> hidden;
+      std::string written = writtenOutMacroText(original, macros, hidden);
+      written.erase(std::remove(written.begin(), written.end(), '\x01'), written.end());
+      if (written == original)
+        return;
+      uses.push_back({{begin, end}, written + std::string(std::count(original.begin(), original.end(), '\n'), '\n')});
+    };
+    // (the end of the use whose name is the token at begin..end: a function-like macro's `)`, or npos for none)
+    auto useEnd = [&](const CToken& name, const WrittenOutMacro& macro, size_t limit)
+    {
+      if (!macro.function)
+        return name.end;
+      size_t open = text.find_first_not_of(" \t\r\n", name.end);
+      std::vector<std::string> args;
+      size_t close = open == std::string::npos || open >= limit || text[open] != '(' ? std::string::npos
+                                                                                     : cMacroArguments(text, open, macro.definition, args);
+      return close == std::string::npos || close >= limit ? std::string::npos : close + 1;
+    };
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+      {
+        size_t end = token.begin, after = 0;
+        if (cDirectiveWord(cMacroLogicalLine(text, token.begin, end), after) != "define")
+          continue;
+        // (the body's uses, but one that `#` or `##` takes)
+        bool bodyLineStart = false;
+        CToken inner, previous;
+        previous.kind = CToken::Kind::Word;
+        for (size_t j = cDefineBodyStart(text, token.begin, token.end); j < token.end && cppNextTextToken(text, j, bodyLineStart, inner);)
+        {
+          if (inner.begin >= token.end)
+            break;
+          auto macro = inner.kind == CToken::Kind::Word ? macros.find(text.substr(inner.begin, inner.end - inner.begin)) : macros.end();
+          bool taken = previous.kind == CToken::Kind::Punctuator && text[previous.begin] == '#';
+          previous = inner;
+          if (macro == macros.end() || taken)
+            continue;
+          size_t stop = useEnd(inner, macro->second, token.end);
+          size_t next = stop == std::string::npos ? std::string::npos : text.find_first_not_of(" \t\\\r\n", stop);
+          if (stop == std::string::npos || (next != std::string::npos && next < token.end && text[next] == '#'))
+            continue;
+          use(inner.begin, stop, true);
+          j = stop;
+        }
+        continue;
+      }
+      if (token.kind != CToken::Kind::Word)
+        continue;
+      auto macro = macros.find(text.substr(token.begin, token.end - token.begin));
+      if (macro == macros.end())
+        continue;
+      size_t end = useEnd(token, macro->second, text.size());
+      if (end == std::string::npos)
+        continue;
+      use(token.begin, end, false);
+      i = end;
+    }
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text.replace(it->first.first, it->first.second - it->first.first, it->second);
+  }
+  return errors;
+}
+
 // C++: the object-like macros whose every definition in the texts is specifier words, those of storage, linkage or
 // inlining and attributes (Cycles' `#define ccl_device static inline`, `#define ccl_device_inline static inline
 // __attribute__((always_inline))` and `static __forceinline`, ufbx's ufbx_inline), nothing (`#define ccl_private`) or

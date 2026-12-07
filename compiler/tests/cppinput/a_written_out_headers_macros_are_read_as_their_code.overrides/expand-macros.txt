@@ -1,0 +1,3 @@
+# objects.h's macros, which kpp's import of it does not carry, written out wherever the program uses them before the
+# conversion reads it (written-out), from the conversion's own copy of them beside this file.
+written-out objects-macros.h

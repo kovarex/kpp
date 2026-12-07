@@ -1,0 +1,53 @@
+// cppinput: the macros of a C header that kpp imports, which the import does not carry, given by a header of the
+// conversion's own (overrides/expand-macros.txt, `written-out objects-macros.h`), are written out wherever the program
+// uses them before the conversion reads it, as the preprocessor writes them, so that it reads their code: a struct's
+// head (`OBJECT_HEAD`, also where another macro's text names it), the head of a static object's braces
+// (`OBJECT_HEAD_INIT(7)`, the object its file's own), a return (`RETURN_ZERO`), a block two macros open and close, and
+// a macro of its function's name inside another's arguments, which leaves that name as it is, as C does (11 where it
+// was written out again, not 7). Blender's Python code is written so with Python's PyObject_HEAD,
+// PyVarObject_HEAD_INIT, Py_RETURN_NONE, Py_BEGIN_ALLOW_THREADS and Py_TYPE, which the conversion's parse read as
+// names: it lost the declarations around them.
+
+struct Vector
+{
+  Object ob_base; f32 *values; i32 size;
+};
+
+struct Counter
+{
+  Object ob_base;
+  i32 count;
+};
+
+private ObjectType counter_type = {
+    { 1, (7) },
+    "counter",
+    sizeof(Counter),
+};
+
+private long vector_kind(Vector *vector)
+{
+  if (!vector)
+    return 0;
+  return (((Object *)(vector))->kind)
+ +
+         vector->size;
+}
+
+i32 main()
+{
+  f32 data[2] = {1, 2};
+  Vector vector;
+  vector.ob_base.refcnt = 1;
+  vector.ob_base.kind = 40;
+  vector.values = data;
+  vector.size = 2;
+  Counter counter;
+  counter.ob_base.kind = 3;
+  counter.count = 1;
+  long total = vector_kind(&vector) + vector_kind(nullptr) + object_kind((Object *)(&counter)) + counter.count;
+  { long _counted = 0;
+  _counted = (object_size((object_size((1) * 2)) * 2) + (0)) + (((Object *)(&counter_type))->kind);
+  total += _counted; }
+  return total == 46 + 7 + 7 && counter_type.size == sizeof(Counter) ? 0 : 1;
+}
