@@ -1,7 +1,7 @@
 // A registry over HTTPS (docs/build.md, "A registry over HTTPS"): a store's files downloaded, and a release sent to
 // the registry's publish URL, through curl, which Windows 10 and later, macOS and Linux distributions carry (as kpp
-// publish runs OpenSSH's ssh-keygen). curl takes the system's certificates and HTTPS_PROXY; kpp follows no redirect
-// and takes https:// only.
+// publish runs OpenSSH's ssh-keygen). curl takes the system's certificates, or those CURL_CA_BUNDLE names, and
+// HTTPS_PROXY; kpp follows no redirect and takes https:// only.
 #include "Project/Internal.hpp"
 
 namespace projects
@@ -39,6 +39,17 @@ namespace projects
       fs::remove(complaint, ec);
       std::vector<std::string> all = {"--silent", "--show-error", "--proto", "=https", "--connect-timeout", "30", "--max-time", "900",
                                       "--output", body.string(), "--write-out", "%{http_code}", "--stderr", complaint.string()};
+      // Certificates CURL_CA_BUNDLE names, given to curl itself: Windows' curl (Schannel) ignores the variable. A CA
+      // named so is a private one, which often names no revocation list, so Schannel checks revocation only where the
+      // certificates name a list that can be reached.
+      if (const char* bundle = getenv("CURL_CA_BUNDLE"); bundle && *bundle)
+      {
+        all.push_back("--cacert");
+        all.push_back(bundle);
+#ifdef _WIN32
+        all.push_back("--ssl-revoke-best-effort");
+#endif
+      }
       all.insert(all.end(), arguments.begin(), arguments.end());
       host::Run how;
       how.directory = directory;
