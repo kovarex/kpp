@@ -1840,8 +1840,9 @@ and GNU stat), installs one:
 - it checks the SHA-256 (integrity: both files come from GitHub) and that the MANIFEST names the app;
 - migrations not in the database's `deploy_migration` table stop the install and are listed; `--migrate` runs them in
   order and records each; none runs silently. `--mark-applied NAME...` records ones applied by hand (and makes the
-  table);
-- the configuration's mode and group are checked (`-rw-r-----`, `web` on NearlyFreeSpeech.NET), never its contents;
+  table). An app without a database has no migrations: a package that lists some is refused;
+- the configuration's mode and group are checked (`-rw-r-----`, `web` on NearlyFreeSpeech.NET), never its contents,
+  where the app has a configuration file;
 - the static files are copied, then the program as `PROGRAM.new` with mode 755, the current one kept as
   `PROGRAM.previous`, and `.new` renamed over it (atomic);
 - each smoke path (`SMOKE`) runs through the program as Apache runs it; one that does not answer 200 puts the
@@ -1850,8 +1851,13 @@ and GNU stat), installs one:
   version and the migrations applied. The database is never rolled back.
 
 The app's settings are the script's first lines (gorating.com's: its repository, asset, web root, program,
-configuration, the database client's defaults file, the smoke paths), or a file named by `DEPLOY_CONF`.
-`tools/deploy/test-deploy.sh PACKAGE DATABASE` runs it against a package in a made-up server: a fresh install
-refused without the migrations' table and with pending ones, then `--migrate`; the program's mode, the static files,
-a second install, `--rollback`, a broken program rolled back by itself, a wrong SHA-256. gorating's CI runs it in its
-FreeBSD VM against its package and MariaDB.
+configuration, the database client's defaults file, the smoke paths), changed by a file that sets them: the one
+`DEPLOY_CONF` names, or else `kpp-deploy.conf` beside the script, so that each server's command is the same
+(`sh /home/protected/kpp-deploy.sh`). `DATABASE` empty is an app without a database, `CONFIG` empty one without a
+configuration file (its smoke paths run without `CONFIG_ENV`). `tools/deploy/test-deploy.sh PACKAGE [DATABASE]` runs
+it against a package in a made-up server: a fresh install refused without the migrations' table and with pending
+ones, then `--migrate` (without a database: `--mark-applied` and a package with a migration refused, then an
+install); the program's mode, the static files, a second install, `kpp-deploy.conf` beside the script, `--rollback`,
+a broken program rolled back by itself, a wrong SHA-256. `TEST_DEPLOY_APP` names the app's settings file and
+`TEST_DEPLOY_CONFIG` its configuration. gorating's CI runs it in its FreeBSD VM against its package and MariaDB,
+kpp-net's against registry.cgi's package, which has no database and no configuration file.
