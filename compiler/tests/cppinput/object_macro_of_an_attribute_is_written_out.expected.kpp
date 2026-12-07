@@ -1,0 +1,30 @@
+// cppinput: an object-like macro of a C++ attribute (Blender's `#define BLI_NO_UNIQUE_ADDRESS [[no_unique_address]]`
+// before a data member, `#define ATTR_ALWAYS_INLINE [[gnu::always_inline]]`, Cycles' `#define ccl_attr_maybe_unused
+// [[maybe_unused]]`) or of the word constexpr (fast_float's FASTFLOAT_CONSTEXPR14) is written out at its uses, as a macro
+// of other specifier words is. Until 2026-12-07 it was left with a TODO, its name standing before the member's type,
+// which kpp read as the type: Blender's Array and Vector lost their allocator_ and inline_buffer_ (20,612 uses that
+// kpp's check of Blender's conversion could not type).
+// macro written out at its uses: BLI_NO_UNIQUE_ADDRESS
+// macro written out at its uses: ATTR_ALWAYS_INLINE
+// macro written out at its uses: ccl_attr_maybe_unused
+// macro written out at its uses: CONSTEXPR14
+
+struct Empty
+{
+};
+
+struct Holder
+{
+  [[no_unique_address]] Empty empty_;
+  i32 value_ = 2;
+};
+
+[[gnu::always_inline]] inline i32 twice(i32 x) { return 2 * x; }
+constexpr i32 thrice(i32 x) { return 3 * x; }
+
+i32 main()
+{
+  [[maybe_unused]] i32 unused = 0;
+  Holder holder;
+  return twice(holder.value_) + thrice(1) == 7 ? 0 : 1;
+}
