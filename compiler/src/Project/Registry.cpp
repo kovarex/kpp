@@ -1,8 +1,8 @@
 // The registry's libraries in a build (docs/build.md, "build.lock and the copies"; library-registry.md, "Versions,
 // resolution and the lockfile"): build.lock, the release of each registry library chosen by minimal version
-// selection, kpp's read-only cache of releases, and a store in a directory (kppnet/registry/layout.md, as
-// `kpp publish --store` writes one) that a release missing from the cache is unpacked from. Downloading from
-// kpp.net is not built yet.
+// selection, kpp's read-only cache of releases, and the store a release missing from the cache is unpacked from
+// (kppnet/registry/layout.md): one in a directory, as `kpp publish --store` writes one, or one over HTTPS, whose
+// index files and archives kpp downloads into its cache as it needs them (Https.cpp).
 #include "Project/Internal.hpp"
 #include "sha256.hpp"
 #include <cctype>
@@ -273,11 +273,18 @@ namespace projects
     return fs::absolute(directory, ec).lexically_normal().parent_path() == this->cache;
   }
 
-  // The store a library's releases come from: --registry's, else the one build.lock took it from.
+  // The store a library's releases come from: --registry's, else the one build.lock took it from. An https registry's
+  // store is kpp's copy of the files it downloaded from it (mirrorOf).
   bool Registry::storeOf(const std::string& name, const std::string& user, const fs::path& looked, fs::path& store, std::string& url)
   {
     if (!this->registry.empty())
     {
+      if (httpsUrl(this->registry))
+      {
+        url = this->registry;
+        store = this->mirrorOf(url);
+        return true;
+      }
       store = fs::path(this->registry);
       url = fileUrl(store);
       return true;
@@ -288,15 +295,42 @@ namespace projects
       url = l->second.registry;
       return true;
     }
+    if (l != this->lock.end() && httpsUrl(l->second.registry))
+    {
+      url = l->second.registry;
+      store = this->mirrorOf(url);
+      return true;
+    }
     std::error_code ec;
     if (l != this->lock.end())
-      fprintf(stderr, "%s: error: build.lock takes %s from %s, and downloading from a registry is not built yet: --registry DIR names a store in a "
-                      "directory that has it\n", user.c_str(), l->second.shown().c_str(), l->second.registry.c_str());
+      fprintf(stderr, "%s: error: build.lock takes %s from %s, which is no registry kpp reaches: --registry names one (an https:// URL, or a "
+                      "store's directory) that has it\n", user.c_str(), l->second.shown().c_str(), l->second.registry.c_str());
     else
-      fprintf(stderr, "%s: error: the library %s is neither in %s nor among kpp's own libraries (%s), and no registry is given: --registry DIR "
-                      "names a store in a directory (kpp publish --store writes one; kpp.net is not built yet)\n", user.c_str(), name.c_str(),
-              fs::absolute(looked, ec).lexically_normal().string().c_str(), defaultLibraries(compilerPath()).string().c_str());
+      fprintf(stderr, "%s: error: the library %s is neither in %s nor among kpp's own libraries (%s), and no registry is given: --registry "
+                      "URL names one over HTTPS, --registry DIR a store in a directory (kpp publish --store writes one)\n", user.c_str(),
+              name.c_str(), fs::absolute(looked, ec).lexically_normal().string().c_str(), defaultLibraries(compilerPath()).string().c_str());
     return false;
+  }
+
+  // Where kpp keeps what it downloads of an https registry: <the cache>/registries/<its host and path>-<the first 8
+  // digits of its URL's SHA-256>, laid out as the store (index/, archives/).
+  fs::path Registry::mirrorOf(const std::string& url)
+  {
+    std::string name;
+    for (size_t i = strlen("https://"); i < url.size() && name.size() < 60; ++i)
+      name += isalnum((unsigned char)url[i]) || url[i] == '.' || url[i] == '-' ? url[i] : '_';
+    while (!name.empty() && name.back() == '_')
+      name.pop_back();
+    fs::path store = this->cache / "registries" / (name + "-" + Sha256::of(url).substr(0, 8));
+    this->mirrors[utf8Path(store)] = url;
+    return store;
+  }
+
+  // A store as messages name it: an https registry's URL, else its directory.
+  std::string Registry::named(const fs::path& store) const
+  {
+    auto found = this->mirrors.find(utf8Path(store));
+    return found == this->mirrors.end() ? store.string() : found->second;
   }
 
   // A library's releases in its store's index/NAME.json, read once.
@@ -312,10 +346,31 @@ namespace projects
       return true;
     }
     std::error_code ec;
+    // An https registry's index files, downloaded once a run: config.json (a registry has one) and the library's (a 404
+    // says the registry has no such library).
+    if (auto mirror = this->mirrors.find(utf8Path(store)); mirror != this->mirrors.end())
+      for (const std::string& part : {std::string("index/config.json"), "index/" + name + ".json"})
+      {
+        fs::path local = store / host::pathOfUtf8(part);
+        if (this->fetched.count(utf8Path(local)))
+          continue;
+        int status = 0;
+        std::string error;
+        bool got = download(mirror->second + part, local, status, error);
+        if (!got)
+          fs::remove(local, ec);
+        if (got || (status == 404 && part != "index/config.json"))
+        {
+          this->fetched.insert(utf8Path(local));
+          continue;
+        }
+        fprintf(stderr, "%s: error: %s%s\n", user.c_str(), error.c_str(), status == 404 ? " (it is no registry: it has no index/config.json)" : "");
+        return false;
+      }
     if (!fs::is_directory(store / "index", ec))
     {
       fprintf(stderr, "%s: error: the registry %s is no store: it has no index/ (kpp publish --store writes one; kppnet/registry/layout.md)\n",
-              user.c_str(), store.string().c_str());
+              user.c_str(), this->named(store).c_str());
       return false;
     }
     std::string text;
@@ -334,9 +389,9 @@ namespace projects
     fs::path file = store / "index" / (name + ".json");
     if (!fs::is_regular_file(file, ec))
     {
-      fprintf(stderr, "%s: error: the library %s is neither in %s, nor among kpp's own libraries (%s), nor in the store %s\n", user.c_str(),
+      fprintf(stderr, "%s: error: the library %s is neither in %s, nor among kpp's own libraries (%s), nor in the registry %s\n", user.c_str(),
               name.c_str(), fs::absolute(looked, ec).lexically_normal().string().c_str(), defaultLibraries(compilerPath()).string().c_str(),
-              store.string().c_str());
+              this->named(store).c_str());
       return false;
     }
     text.clear();
@@ -415,27 +470,40 @@ namespace projects
   {
     fs::path archive = store / host::pathOfUtf8(entry.archive);
     std::string bytes, error, what = release.shown();
-    if (!readBytes(archive, bytes))
+    // An https registry's archive is downloaded, read and deleted: the release unpacked into the cache is what stays.
+    auto mirror = this->mirrors.find(utf8Path(store));
+    int status = 0;
+    if (mirror != this->mirrors.end() && !download(mirror->second + entry.archive, archive, status, error))
+    {
+      fprintf(stderr, "error: %s, the archive of %s\n", error.c_str(), what.c_str());
+      return false;
+    }
+    bool read = readBytes(archive, bytes);
+    std::error_code ignored;
+    if (mirror != this->mirrors.end())
+      fs::remove(archive, ignored);
+    if (!read)
     {
       fprintf(stderr, "error: cannot read %s, the archive of %s in the store %s\n", archive.string().c_str(), what.c_str(), store.string().c_str());
       return false;
     }
+    std::string shownArchive = mirror != this->mirrors.end() ? mirror->second + entry.archive : archive.string();
     if (!entry.archiveSha256.empty() && Sha256::of(bytes) != entry.archiveSha256)
     {
       fprintf(stderr, "error: %s is not the archive the store's index names for %s (its SHA-256 differs): the store is damaged\n",
-              archive.string().c_str(), what.c_str());
+              shownArchive.c_str(), what.c_str());
       return false;
     }
     std::vector<ReleaseFile> files;
     if (!unzip(bytes, size_t(64) << 20, files, error))
     {
-      fprintf(stderr, "error: %s, the archive of %s: %s\n", archive.string().c_str(), what.c_str(), error.c_str());
+      fprintf(stderr, "error: %s, the archive of %s: %s\n", shownArchive.c_str(), what.c_str(), error.c_str());
       return false;
     }
     std::string tree = treeHashOf(manifestOf(files));
     if (tree != release.tree)
     {
-      fprintf(stderr, "error: %s unpacks to the tree %s, and %s is %s: the store is damaged\n", archive.string().c_str(), tree.c_str(), what.c_str(),
+      fprintf(stderr, "error: %s unpacks to the tree %s, and %s is %s: the store is damaged\n", shownArchive.c_str(), tree.c_str(), what.c_str(),
               release.tree.c_str());
       return false;
     }
@@ -476,7 +544,7 @@ namespace projects
       }
     }
     // Said once the resolution is over, of the releases it chose (a pass that started again may have unpacked another).
-    this->unpacked.push_back({release.tree, what + " from " + store.string() + " into " + directory.string()});
+    this->unpacked.push_back({release.tree, what + " from " + this->named(store) + " into " + directory.string()});
     return true;
   }
 
@@ -517,8 +585,8 @@ namespace projects
           newest = &r;
       if (!newest)
       {
-        fprintf(stderr, "%s: error: the store %s has no release of %s that this kpp can build (each is yanked, removed or needs a later kpp)\n",
-                user.c_str(), store.string().c_str(), name.c_str());
+        fprintf(stderr, "%s: error: the registry %s has no release of %s that this kpp can build (each is yanked, removed or needs a later "
+                        "kpp)\n", user.c_str(), this->named(store).c_str(), name.c_str());
         return false;
       }
       raise(newest->numbers);
@@ -555,7 +623,7 @@ namespace projects
           have += (have.empty() ? "" : ", ") + r.version + "#" + std::to_string(r.revision) + (r.yanked.empty() ? "" : " (yanked)") +
                   (r.removed.empty() ? "" : " (removed)");
         fprintf(stderr, "%s: error: the library %s is needed at %lu.%lu.%lu or later (the highest minimum of its use() lines and build.lock), "
-                        "and the store %s has %s\n", user.c_str(), name.c_str(), floor[0], floor[1], floor[2], store.string().c_str(),
+                        "and the registry %s has %s\n", user.c_str(), name.c_str(), floor[0], floor[1], floor[2], this->named(store).c_str(),
                 have.empty() ? "no release of it" : have.c_str());
         return false;
       }
@@ -614,20 +682,21 @@ namespace projects
         entry = &r;
     if (!entry)
     {
-      fprintf(stderr, "%s: error: build.lock's %s is neither in kpp's cache of releases (%s) nor in the store %s\n", user.c_str(),
-              release.shown().c_str(), this->cache.string().c_str(), store.string().c_str());
+      fprintf(stderr, "%s: error: build.lock's %s is neither in kpp's cache of releases (%s) nor in the registry %s\n", user.c_str(),
+              release.shown().c_str(), this->cache.string().c_str(), this->named(store).c_str());
       return false;
     }
     if (entry->tree != release.tree)
     {
-      fprintf(stderr, "%s: error: the store %s has %s with the tree %s, and build.lock has %s: a release never changes, so the store or build.lock "
-                      "is wrong\n", user.c_str(), store.string().c_str(), release.shown().c_str(), entry->tree.c_str(), release.tree.c_str());
+      fprintf(stderr, "%s: error: the registry %s has %s with the tree %s, and build.lock has %s: a release never changes, so the registry or "
+                      "build.lock is wrong\n", user.c_str(), this->named(store).c_str(), release.shown().c_str(), entry->tree.c_str(),
+              release.tree.c_str());
       return false;
     }
     if (!entry->removed.empty())
     {
-      fprintf(stderr, "%s: error: %s was removed from the store %s: %s\n", user.c_str(), release.shown().c_str(), store.string().c_str(),
-              entry->removed.c_str());
+      fprintf(stderr, "%s: error: %s was removed from the registry %s: %s\n", user.c_str(), release.shown().c_str(),
+              this->named(store).c_str(), entry->removed.c_str());
       return false;
     }
     if (!entry->yanked.empty())

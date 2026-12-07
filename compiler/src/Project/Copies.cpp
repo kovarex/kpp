@@ -15,7 +15,7 @@ namespace projects
 {
   namespace
   {
-    // The names, --registry DIR (relative to the directory kpp started in) and the flags of kpp vendor's, kpp diff's and
+    // The names, --registry URL|DIR (a directory relative to the one kpp started in) and the flags of kpp vendor's, kpp diff's and
     // kpp update's command line; false, the error printed, for anything else.
     bool copyArguments(const char* command, const fs::path& from, int argc, char** argv, std::vector<std::string>& names,
                        Request& request, const std::vector<std::pair<std::string, bool*>>& flags = {})
@@ -30,14 +30,16 @@ namespace projects
         {
           if (i + 1 >= argc)
           {
-            fprintf(stderr, "error: --registry needs the directory of a store (kpp publish --store writes one)\n");
+            fprintf(stderr, "error: --registry needs a registry: an https:// URL, or the directory of a store (kpp publish --store writes "
+                            "one)\n");
             return false;
           }
-          request.registry = (from / argv[++i]).lexically_normal().string();
+          if (!registryArgument(from, argv[++i], request.registry))
+            return false;
         }
         else if (arg.empty() || arg[0] == '-')
         {
-          std::string known = "--registry DIR";
+          std::string known = "--registry URL|DIR";
           for (const auto& f : flags)
             known += ", " + f.first;
           fprintf(stderr, "error: kpp %s takes the names of registry libraries and %s, not %s (docs/build.md, \"build.lock and the "

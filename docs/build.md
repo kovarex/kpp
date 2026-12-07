@@ -251,9 +251,9 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   - `--set NAME=VALUE` gives a setting; `--no-server` builds without the compile server, and `--stop-server` stops
     the project's servers, every one whose arguments name a file of the project (a build with options of its own,
     `--verbose` or another `--toolchain`, has a server of its own), and says which it stopped; `--verbose` shows
-    kpp's report of each build (its phases' times), which a project's builds otherwise keep quiet; `--registry DIR`
-    takes registry libraries from a store in a directory, and `--locked` makes a change of build.lock an error
-    ("build.lock and the copies");
+    kpp's report of each build (its phases' times), which a project's builds otherwise keep quiet; `--registry URL`
+    takes registry libraries from a registry over HTTPS, `--registry DIR` from a store in a directory, and `--locked`
+    makes a change of build.lock an error ("build.lock and the copies");
   - `--rebuild` builds the cells asked for from scratch, and `--clean` only takes their kpp build state away: every
     compile server whose build writes the cell's executable stopped, then the executable and what kpp and the link
     write beside it deleted: under its name (`EXE.N.o` and `.hash`, the modules' objects; `.ll`; `.link.pending`,
@@ -287,8 +287,8 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   start each configuration's own program: `game.debug("copies/{configuration}/game.exe")`. A name per configuration
   that is not the configuration's own is made in configure(Cell&), below, from `cell.configuration.name`
   (`"bin/" + name + "/game.exe"`). tests/project.ps1 checks both.
-- Not built yet: `kpp add`, and a registry read from kpp.net (kpp reads one as a store in a directory,
-  `--registry DIR`).
+- Not built yet: `kpp add`, and kpp.net as the registry a project takes its libraries from when it names none
+  (`--registry URL|DIR` or build.lock names one: "build.lock and the copies").
 
 ### Build information
 
@@ -534,10 +534,10 @@ void build(Project& project)
      with no checkout), or a checkout's for a build of kpp. `kpp --version`
      names the directory and its libraries (`libraries: C:\Program Files\kpp\libraries (base64,
      bcrypt, ...)`). The project's own copy, by 1 or by `local(...)`, comes first;
-  4. the registry, a store in a directory: the release build.lock pins, or
-     the one minimal version selection chooses, from kpp's cache, unpacked into it from the store
-     (`--registry DIR`, else the one build.lock names); "build.lock and the copies" below. A library
-     in none of them is an error naming where kpp looked.
+  4. the registry: the release build.lock pins, or the one minimal version selection chooses, from
+     kpp's cache, downloaded into it from a registry over HTTPS or unpacked into it from a store in a
+     directory (`--registry URL|DIR`, else the one build.lock names); "build.lock and the copies" below. A
+     library in none of them is an error naming where kpp looked.
 - **What kpp does with it:** it describes the library's build.kpp (the same configuration and `--set` settings; the
   description is kept in the using project's `build\kpp\uses\NAME`, never in the library's directory, which may be
   read-only, as an installed kpp's libraries are; a file kpp cannot write is an error that names it), checks the
@@ -588,18 +588,19 @@ void build(Project& project)
 
 #### Publishing a library
 
-`kpp publish --store DIR` in a library's directory makes a release of it and writes it into the store
-at DIR, laid out as kpp.net's will be ([kppnet/registry/layout.md](../kppnet/registry/layout.md)).
-Not built yet: publishing to kpp.net, so `kpp publish` without `--store` says so. `kpp publish NAME`
-names the library when build.kpp declares several; `--registry DIR` and `--locked` are a build's, for
-the registry libraries it uses (its tests are built with them). Tested by tests/project.ps1, section
-publish.
+`kpp publish --registry URL` in a library's directory makes a release of it and sends it to the registry at
+the https:// URL ("A registry over HTTPS" below); `kpp publish --store DIR` writes it into the store at DIR
+instead, laid out as kpp.net's ([kppnet/registry/layout.md](../kppnet/registry/layout.md)). `kpp publish NAME`
+names the library when build.kpp declares several; `--registry` and `--locked` are also a build's, for the
+registry libraries it uses (its tests are built with them). Tested by tests/project.ps1, sections publish and
+https.
 
 ```
-kpp publish --store D:\store --key C:\Users\me\.ssh\id_ed25519
+kpp publish --registry https://kpp.net/registry/
 kpp: testing zlib (debug)
 kpp: signing zlib 1.3.2#1 with C:\Users\me\.ssh\id_ed25519 (SHA256:gQ2u3T...)
-kpp: published zlib 1.3.2#1 (sha256-tree:84a9...) into D:\store
+kpp: sending zlib 1.3.2#1 (sha256-tree:84a9...) to https://kpp.net/registry.cgi/publish
+kpp: https://kpp.net/registry/: published zlib 1.3.2#1 (sha256-tree:84a9...) by kovarex, who owns the name now
 ```
 
 - **What a release holds:** build.kpp, the library's roots, the paths `release(PATH)` names, its C
@@ -623,8 +624,8 @@ kpp: published zlib 1.3.2#1 (sha256-tree:84a9...) into D:\store
   checked) and a licence file (LICENSE, LICENCE or COPYING) at the top; https:// URLs; all four of
   `upstream()`'s values, its SHA-256 as 64 lowercase hex digits; no `use()` by `local(...)`, which
   its users do not have (a published library names a registry library: `use("zlib", "1.3")`). The
-  release comes after the store's last one of the library, by version then revision: the same one
-  again, or an older one, is an error. A new revision of a version keeps every option of the
+  release comes after the registry's last one of the library (its index), by version then revision: the
+  same one again, or an older one, is an error. A new revision of a version keeps every option of the
   version's last revision, of the same type: one taken away or changed is an error, unless
   `--breaking` says a kpp language change forced it (the index entry then has `"breaking": true`).
   Not built yet: the exported names compared (`kpp --exports`).
@@ -633,9 +634,16 @@ kpp: published zlib 1.3.2#1 (sha256-tree:84a9...) into D:\store
   in layout.md, ".sig") with the maintainer's SSH key through OpenSSH's `ssh-keygen -Y sign`, in the
   namespace `kpp-release`. The key is `--key FILE`, else `KPP_PUBLISH_KEY`, else `~/.ssh/id_ed25519`,
   and an Ed25519 one (`ed25519-sk` for a hardware key): another type is an error. ssh-keygen asks for
-  the key's passphrase itself. kpp.net will check the signature against the library's maintainers'
-  keys; in a store in a directory, the index entry's `publisher` is the key's fingerprint.
-- **Into the store,** in this order: the archive, its manifest and the signature under
+  the key's passphrase itself. A registry over HTTPS checks the signature against the library's
+  maintainers' keys and names the maintainer as the index entry's `publisher`; in a store in a
+  directory, the `publisher` is the key's fingerprint.
+- **To a registry over HTTPS,** in one request: a `multipart/form-data` POST to the publish URL its
+  `index/config.json` names (kpp.net's: https://kpp.net/registry.cgi/publish), of the parts `release`
+  (JSON: the name, version, revision and tree hash, and the index entry's fields the release gives),
+  `archive` and `signature` (layout.md, "Publishing"). The registry checks them and writes them into
+  its store as below; kpp prints its answer, or its refusal (`... refused zlib 1.3.2#1 (HTTP 403): ...`)
+  and ends with exit code 1.
+- **Into a store in a directory,** in this order: the archive, its manifest and the signature under
   `archives/HH/HEX` (write once: an archive already there is kept), the library's `index/NAME.json`
   with the release added, `index/config.json` when the store is new, and a line of `log/YYYY-MM.jsonl`.
   Each file is written whole through a temporary file and a rename.
@@ -858,7 +866,7 @@ is the whole act. On the next build kpp does the following:
 2. It finds each library:
    - first in `libraries/<name>` (and the other directories of "Where `use("json")` looks");
    - then the release build.lock pins, or minimal version selection chooses, in kpp's cache;
-   - then in the registry, unpacking it into the cache (not built yet: downloading it from kpp.net).
+   - then in the registry, downloading it (a registry over HTTPS) and unpacking it into the cache.
 3. It picks the versions (minimal version selection) and checks the libraries' top-level names
    for clashes.
 4. It records each library's exact version and hash in `build.lock`, and prints
@@ -889,7 +897,8 @@ insert `project.use("json");` after the project's last `use` call (kpp parses kp
   - A typo (`use("jsno")`) fails as an unknown name, or downloads the wrong library, which the
     printed line and the lock's diff show in review.
   - `kpp --locked`, for continuous integration, refuses any change to build.lock.
-- **Offline.** A library missing from the cache is an error that names it.
+- **Offline.** A build whose releases are in kpp's cache asks no registry anything. A library missing
+  from the cache when the registry cannot be reached is an error that names both.
 
 ### build.lock and the copies
 
@@ -933,13 +942,27 @@ starts again with that minimum, and kpp says nothing of a release it unpacked on
   unpacked files' tree hash against the release's), writes its files read-only and moves the
   directory into place whole; a build then checks that the directory is there and that its `.tree` is
   the release's, not each file.
-- A release missing from the cache is unpacked from a store in a directory, laid out as kpp.net's
-  ([kppnet/registry/layout.md](../kppnet/registry/layout.md); `kpp publish --store` writes one): the one
-  `--registry DIR` names, else the one build.lock names. Its archives may be stored or deflated (kpp
-  has RFC 1951's inflate; tree_hash.py packs deflated). Not built yet: downloading from kpp.net, so a
-  release in neither the cache nor the store is an error naming both. kpp does not check a release's
-  signature when it reads it: kpp.net checks it when the release is published, and build.lock pins the
-  tree hash.
+- A release missing from the cache comes from the registry `--registry` names, else the one build.lock
+  names: a registry over HTTPS (below), or a store in a directory, laid out as kpp.net's
+  ([kppnet/registry/layout.md](../kppnet/registry/layout.md); `kpp publish --store` writes one). Its
+  archives may be stored or deflated (kpp has RFC 1951's inflate; tree_hash.py packs deflated). A
+  release in neither the cache nor the registry is an error naming both. kpp does not check a release's
+  signature when it reads it: the registry checks it when the release is published, and build.lock pins
+  the tree hash.
+
+**A registry over HTTPS** (`--registry https://kpp.net/registry/`, src/Project/Https.cpp) is a store that
+a web server serves, as kpp.net's Apache serves its store. kpp downloads with curl, which Windows 10 and
+later, macOS and Linux distributions have (FreeBSD: `pkg install curl`): https:// only, no redirect
+followed, the system's certificates (`CURL_CA_BUNDLE` names others) and `HTTPS_PROXY`. A build that needs
+a release missing from the cache downloads the registry's `index/config.json` and the library's
+`index/NAME.json`, once a run, into the cache's `registries/HOST_PATH-HASH8/` (HASH8: the first 8
+digits of the URL's SHA-256), then the release's archive, which kpp checks and unpacks as above and then
+deletes. A build whose releases are all in the cache downloads nothing; kpp update reads the indexes
+again. A refusal names the URL and what curl or the server said: `.../index/config.json: HTTP 404 (it is
+no registry: it has no index/config.json)`, `HTTP 301` (kpp follows no redirect), `curl 60: SSL
+certificate problem: ...`. Tested by tests/project.ps1, section https, against a local server
+(tests/registry_https.py), and end to end by kovarex/kpp-net's registry/e2e/run.sh against kpp.net's
+service under Apache.
 
 **When it changes:** a command that builds (`kpp`, `--test`, `--run`, `kpp options`, the project files,
 `kpp publish`) writes build.lock when its releases change, and says each change: `kpp: build.lock:
@@ -955,9 +978,9 @@ part of its releases.
 | `kpp vendor [NAMES]` | copies locked releases into `libraries/NAME` and records the copies in build.lock; with no names, every library build.lock takes from the registry ("The copies' commands" below) |
 | `kpp diff NAME` | the copy's changes against the release it came from, as a patch, to review them or send them to the library's maintainers (below) |
 | `kpp update [NAMES]` | moves each library to its newest release within its major that this kpp can build (minimumKpp), skipping yanked ones. A copy's changes are carried over by a three-way merge with the old release as the base; a conflict is marked in the file as git marks one, and the command ends with exit code 1; `--overwrite` drops the changes. It prints every change: version, revision, licence and options (not built yet: exported names, with `kpp --exports`). `--check` only reports, with exit code 1 when something is newer (below) |
-| `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and writes it with `--store DIR` into a store in a directory ("Publishing a library" above; not built yet: sending it to kpp.net) |
+| `kpp publish` | in a library's directory: builds and tests it, packs the release, signs it with the maintainer's SSH key and sends it to a registry over HTTPS (`--registry URL`) or writes it into a store in a directory (`--store DIR`) ("Publishing a library" above) |
 | `kpp owner`, `kpp yank` | not built yet: add, remove and list a library's maintainers; yank a release with a reason; signed as `kpp publish` is |
-| `--registry DIR` | registry libraries from the store in the directory DIR, a release missing from kpp's cache unpacked from it |
+| `--registry URL\|DIR` | registry libraries from the registry at the https:// URL, or from the store in the directory DIR: a release missing from kpp's cache is downloaded from it, or unpacked from it |
 | `--locked` | for buildbot and CI: any change to build.lock is an error |
 
 `kpp diff` and `kpp update` ignore a CR before LF, since Git for Windows may check a copy out with
@@ -966,15 +989,15 @@ uses builds from a fresh clone without kpp.net, and moves them with `kpp update`
 build.lock and the copies' diff, its own changes carried over.
 
 **The copies' commands** (src/Project/Copies.cpp, TextDiff.cpp):
-- `kpp vendor [NAMES] [--registry DIR]` first brings build.lock up to date as a build does (the same
+- `kpp vendor [NAMES] [--registry URL|DIR]` first brings build.lock up to date as a build does (the same
   releases, the same messages), then copies each release named, or with no names each one build.lock
-  takes from the registry, from kpp's cache (unpacked into it from the store when it is not there, its
-  files checked against the tree hash) into `libraries/NAME`: the release's files as they are, writable,
+  takes from the registry, from kpp's cache (from the registry into it when it is not there, its files
+  checked against the tree hash) into `libraries/NAME`: the release's files as they are, writable,
   written beside it and moved there whole. build.lock records each copy as it is made: `kpp: copied zlib
   1.3.2#1 into libraries/zlib (41 files), and build.lock records the copy`. A copy kept already is said and
   left; a name build.lock has no line for is an error (the project's own `libraries/NAME`, or no registry
   library), and so is a `libraries/NAME` in the way that is not an empty directory.
-- `kpp diff NAME [--registry DIR]` writes the copy's changes against build.lock's release of it as a
+- `kpp diff NAME [--registry URL|DIR]` writes the copy's changes against build.lock's release of it as a
   unified diff with git's headers (`diff --git a/src/zlib.kpp b/src/zlib.kpp`, `new file mode 100644`,
   `deleted file mode 100644`, three lines of context), its paths the library's own, so that `git apply`
   (or `patch -p1`) in the library's repository makes the changes; `kpp diff zlib > zlib.patch` is the
@@ -983,11 +1006,11 @@ build.lock and the copies' diff, its own changes carried over.
   LF), a new file's LF. A binary file (a NUL in its first 8000 bytes) is git's `Binary files ... differ`.
   What a copy holds that is no part of the library is not compared, in the copy or the release: a name
   that starts with a dot (.git), and at its top build/, libraries/, build.kpp.user and build.lock. The
-  release comes from kpp's cache, or is unpacked from the store build.lock names (or `--registry DIR`'s).
+  release comes from kpp's cache, or from the registry build.lock names (or `--registry`'s).
   A copy that is the release: `kpp: libraries/zlib is zlib 1.3.2#1 as released`, and no output. The
   lines are compared by Myers' difference (the fewest lines changed), in linear space; past 4096 steps of
   edits in one part it splits at the furthest point reached, as GNU diff does.
-- `kpp update [NAMES] [--check] [--overwrite] [--registry DIR]` first brings build.lock up to date as a
+- `kpp update [NAMES] [--check] [--overwrite] [--registry URL|DIR]` first brings build.lock up to date as a
   build does. When the build's libraries do not resolve (say a `use()` that needs a later release than a
   copy is, which is what kpp update is for), it says so and moves build.lock's releases as they are. Each
   library named, or with no names each one build.lock has, moves to its newest release within its major

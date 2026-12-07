@@ -1,8 +1,8 @@
 // kpp publish (docs/build.md, "Publishing a library"; library-registry.md, "The libraries the game uses, on
 // kpp.net"): a library's release, its files hashed as the registry hashes a tree (kppnet/registry/tree_hash.py is
-// the reference, which this agrees with byte for byte), packed, signed with the maintainer's SSH key, and written
-// into a store in a directory (kppnet/registry/layout.md) with its index entry and a line of the store's log.
-// kpp.net's own publishing (registry.cgi) is not built yet: --store DIR is the only place a release goes.
+// the reference, which this agrees with byte for byte), packed, signed with the maintainer's SSH key, and either
+// sent to a registry over HTTPS, whose service (kpp.net's registry.cgi) checks it and writes it into its store, or
+// written into a store in a directory (kppnet/registry/layout.md) with its index entry and a line of the store's log.
 #include "Project/Internal.hpp"
 #include "sha256.hpp"
 #include <cctype>
@@ -417,9 +417,10 @@ namespace projects
     }
   }
 
-  // kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--registry DIR] [--locked] [--no-server]: the library
-  // this project is (NAME when it declares several) built, its tests run, then its release packed, signed and
-  // written into the store. --registry and --locked are a build's, for the libraries the library uses.
+  // kpp publish [NAME] (--registry URL | --store DIR [--registry URL|DIR]) [--key FILE] [--breaking] [--locked]
+  // [--no-server]: the library this project is (NAME when it declares several) built, its tests run, then its release
+  // packed, signed and sent to the registry at URL (to the publish URL its index/config.json names), or written into
+  // the store at DIR. --registry and --locked are also a build's, for the libraries the library uses.
   int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv)
   {
     std::string storeArgument, keyArgument, named;
@@ -429,8 +430,13 @@ namespace projects
     for (int i = 2; i < argc; ++i)
     {
       std::string arg = argv[i];
-      if ((arg == "--store" || arg == "--key" || arg == "--registry") && i + 1 < argc)
-        (arg == "--store" ? storeArgument : arg == "--key" ? keyArgument : request.registry) = (from / argv[++i]).lexically_normal().string();
+      if (arg == "--registry" && i + 1 < argc)
+      {
+        if (!registryArgument(from, argv[++i], request.registry))
+          return 2;
+      }
+      else if ((arg == "--store" || arg == "--key") && i + 1 < argc)
+        (arg == "--store" ? storeArgument : keyArgument) = (from / argv[++i]).lexically_normal().string();
       else if (arg == "--breaking")
         breaking = true;
       else if (arg == "--locked")
@@ -439,17 +445,21 @@ namespace projects
         request.server = false;
       else if (arg.empty() || arg[0] == '-' || !named.empty())
       {
-        fprintf(stderr, "error: kpp publish [NAME] --store DIR [--key FILE] [--breaking] [--registry DIR] [--locked] [--no-server]: %s is not one of "
-                        "its arguments%s\n", arg.c_str(), arg == "--store" || arg == "--key" || arg == "--registry" ? " (it needs a value)" : "");
+        fprintf(stderr, "error: kpp publish [NAME] (--registry URL | --store DIR [--registry URL|DIR]) [--key FILE] [--breaking] [--locked] "
+                        "[--no-server]: %s is not one of its arguments%s\n", arg.c_str(),
+                arg == "--store" || arg == "--key" || arg == "--registry" ? " (it needs a value)" : "");
         return 2;
       }
       else
         named = arg;
     }
-    if (storeArgument.empty())
-      return fail("publishing to kpp.net is not built yet (its service, registry.cgi, comes after phase 0); --store DIR writes the release into a "
-                  "store in a directory, which kpp reads with --registry DIR");
+    // Sent to a registry over HTTPS (--registry URL), or written into a store in a directory (--store DIR).
+    bool service = storeArgument.empty() && httpsUrl(request.registry);
+    if (storeArgument.empty() && !service)
+      return fail("it sends the release to a registry over HTTPS, --registry https://... (its index/config.json names where), or writes it into a "
+                  "store in a directory, --store DIR, which kpp reads with --registry DIR");
     fs::path store = fs::path(storeArgument);
+    std::string where = service ? request.registry : store.string();
     if (!UserSettings().load(root))
       return 1;
     Description d;
@@ -506,10 +516,33 @@ namespace projects
         return fail(file + ": the library " + l.name + " uses " + use.name + " by local(\"" + use.path + "\"), which its users do not have: a "
                     "published library names a registry library, use(\"" + use.name + "\", \"MINIMUM\")");
 
-    // The store's index of the library: its last release comes before this one.
+    // The store's index of the library: its last release comes before this one. A registry over HTTPS: its
+    // config.json, which names where releases go, and the library's index, downloaded (a 404: no release yet).
     fs::path indexPath = store / "index" / (l.name + ".json");
+    fs::path work = root / "build" / "kpp" / "publish";
+    std::string publishUrl;
     Json index = Json::object();
     std::error_code ec;
+    if (service)
+    {
+      fs::path config = work / "registry" / "config.json";
+      indexPath = work / "registry" / (l.name + ".json");
+      fs::remove(indexPath, ec);
+      int status = 0;
+      std::string error, text;
+      if (!download(where + "index/config.json", config, status, error))
+        return fail(error + (status == 404 ? " (it is no registry: it has no index/config.json)" : ""));
+      readBytes(config, text);
+      JsonParser parser{text};
+      Json c = parser.value();
+      if (!parser.ok || c["format"].kind != Json::Number || c["format"].integer() != 1)
+        return fail(where + "index/config.json: the registry's format is not 1, the one this kpp writes (kppnet/registry/layout.md)");
+      publishUrl = c["publish"].text;
+      if (!httpsUrl(publishUrl))
+        return fail(where + " takes no releases: its index/config.json names no publish URL (kppnet/registry/layout.md)");
+      if (!download(where + "index/" + l.name + ".json", indexPath, status, error) && status != 404)
+        return fail(error);
+    }
     if (fs::exists(indexPath, ec))
     {
       std::string text;
@@ -517,7 +550,7 @@ namespace projects
       JsonParser parser{text};
       index = parser.value();
       if (!parser.ok || index.kind != Json::Object || index["releases"].kind != Json::Array)
-        return fail(indexPath.string() + " is not a library's index (kppnet/registry/layout.md)");
+        return fail((service ? where + "index/" + l.name + ".json" : indexPath.string()) + " is not a library's index (kppnet/registry/layout.md)");
     }
     else
       index.set("name", l.name).set("releases", Json::array());
@@ -530,7 +563,7 @@ namespace projects
       other.revision = long(r["revision"].integer());
       std::string shown = r["version"].text + "#" + std::to_string(other.revision);
       if (!(other < ordered))
-        return fail(store.string() + " has " + l.name + " " + shown + ", and a release comes after the last one: " + l.version + "#" +
+        return fail(where + " has " + l.name + " " + shown + ", and a release comes after the last one: " + l.version + "#" +
                     std::to_string(revision) + " " + (ordered < other ? "is older" : "is published") +
                     " (a new revision is revision(N) in build.kpp, a new version its version)");
       if (other.numbers == numbers)
@@ -565,7 +598,6 @@ namespace projects
     if (key.empty() || !fs::is_regular_file(key, ec))
       return fail("it signs the release with your SSH key (Ed25519), and " + (key.empty() ? std::string("there is none") : key.string() + " is not there") +
                   ": --key FILE, or KPP_PUBLISH_KEY, or ~/.ssh/id_ed25519");
-    fs::path work = root / "build" / "kpp" / "publish";
     fs::create_directories(work, ec);
     std::string why, fingerprint;
     {
@@ -647,34 +679,17 @@ namespace projects
     if (code != 0 || !readBytes(signature, sig) || sig.find("-----BEGIN SSH SIGNATURE-----") == std::string::npos)
       return fail("ssh-keygen -Y sign did not sign " + message.string() + " (exit " + std::to_string(code) + ")" + (why.empty() ? "" : ": " + why));
 
-    // Into the store: the archive, its manifest and the signature (write once: an archive already there is
-    // the same files), then the index, then the log.
-    fs::path archives = store / "archives" / hex.substr(0, 2);
-    fs::path archive = archives / (hex + ".zip"), manifestFile = archives / (hex + ".manifest"), sigFile = archives / (hex + ".sig");
-    std::string there;
-    if (fs::exists(manifestFile, ec) && (!readBytes(manifestFile, there) || there != manifest))
-      return fail(manifestFile.string() + " is there and is not this release's manifest: the store is damaged (tree_hash.py verify)");
-    if (!fs::exists(archive, ec) && !writeBytes(archive, zip, error))
-      return fail(error);
-    if (!fs::exists(manifestFile, ec) && !writeBytes(manifestFile, manifest, error))
-      return fail(error);
-    if (!writeBytes(sigFile, sig, error))
-      return fail(error);
-    std::string archived;
-    readBytes(archive, archived);
-    std::string relative = "archives/" + hex.substr(0, 2) + "/" + hex;
-    Json entry = Json::object();
-    entry.set("version", l.version).set("revision", revision).set("tree", tree).set("archive", relative + ".zip");
-    entry.set("archive_sha256", Sha256::of(archived)).set("size", archived.size());
-    entry.set("kpp", l.minimumKpp.empty() ? Json() : Json(l.minimumKpp)).set("license", l.license);
+    // The release's fields that its build.kpp gives, in the index entry's order (kppnet/registry/layout.md).
+    Json described = Json::object();
+    described.set("kpp", l.minimumKpp.empty() ? Json() : Json(l.minimumKpp)).set("license", l.license);
     if (!l.platforms.empty())
     {
       Json targets = Json::array();
       for (const std::string& p : l.platforms)
         targets.push(p);
-      entry.set("targets", targets);
+      described.set("targets", targets);
     }
-    entry.set("unscoped", l.unscoped);
+    described.set("unscoped", l.unscoped);
     Json dependencies = Json::array();
     for (const Use& use : l.uses)
     {
@@ -684,7 +699,7 @@ namespace projects
         dependency.set("min", use.minimum);
       dependencies.push(dependency);
     }
-    entry.set("dependencies", dependencies);
+    described.set("dependencies", dependencies);
     Json options = Json::array();
     for (const Option& o : l.options)
     {
@@ -704,28 +719,80 @@ namespace projects
       option.set("description", o.description);
       options.push(option);
     }
-    entry.set("options", options);
+    described.set("options", options);
     for (const auto& [field, value] : {std::pair<const char*, const std::string*>{"summary", &l.summary}, {"homepage", &l.homepage},
                                        {"repository", &l.repository}})
       if (!value->empty())
-        entry.set(field, *value);
+        described.set(field, *value);
     if (!l.authors.empty())
     {
       Json authors = Json::array();
       for (const std::string& a : l.authors)
         authors.push(a);
-      entry.set("authors", authors);
+      described.set("authors", authors);
     }
     if (upstream)
     {
       Json origin = Json::object();
       origin.set("name", u.name).set("version", u.version).set("url", u.url).set("sha256", u.sha256);
-      entry.set("upstream", origin);
+      described.set("upstream", origin);
     }
     if (!l.converter.empty())
-      entry.set("converter", l.converter);
+      described.set("converter", l.converter);
     if (!broken.empty())
-      entry.set("breaking", true);
+      described.set("breaking", true);
+
+    if (service)
+    {
+      // To the registry, in one request: the release's fields as JSON (its index entry's but what the registry adds),
+      // its archive and its signature. The registry checks them as above, and the signature against the library's
+      // maintainers, and writes them into its store.
+      Json release = Json::object();
+      release.set("name", l.name).set("version", l.version).set("revision", revision).set("tree", tree);
+      for (auto& [field, value] : described.members)
+        release.set(field, value);
+      std::string text, archiveName = l.name + "-" + l.version + "-" + std::to_string(revision) + ".zip";
+      writeJson(release, text, true);
+      if (!writeBytes(work / "release.json", text + "\n", error) || !writeBytes(work / archiveName, zip, error))
+        return fail(error);
+      printf("kpp: sending %s %s#%ld (%s) to %s\n", l.name.c_str(), l.version.c_str(), revision, tree.c_str(), publishUrl.c_str());
+      fflush(stdout);
+      int status = 0;
+      std::string answer;
+      bool answered = postForm(publishUrl, work, {{"release", "release.json"}, {"archive", archiveName}, {"signature", utf8Path(signature.filename())}},
+                               status, answer, error);
+      while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r'))
+        answer.pop_back();
+      if (!answered)
+        return fail(error);
+      if (status != 200)
+        return fail(publishUrl + " refused " + l.name + " " + l.version + "#" + std::to_string(revision) + " (HTTP " + std::to_string(status) +
+                    "): " + (answer.rfind("error: ", 0) == 0 ? answer.substr(7) : answer));
+      printf("kpp: %s: %s\n", where.c_str(), answer.c_str());
+      return 0;
+    }
+
+    // Into the store: the archive, its manifest and the signature (write once: an archive already there is
+    // the same files), then the index, then the log.
+    fs::path archives = store / "archives" / hex.substr(0, 2);
+    fs::path archive = archives / (hex + ".zip"), manifestFile = archives / (hex + ".manifest"), sigFile = archives / (hex + ".sig");
+    std::string there;
+    if (fs::exists(manifestFile, ec) && (!readBytes(manifestFile, there) || there != manifest))
+      return fail(manifestFile.string() + " is there and is not this release's manifest: the store is damaged (tree_hash.py verify)");
+    if (!fs::exists(archive, ec) && !writeBytes(archive, zip, error))
+      return fail(error);
+    if (!fs::exists(manifestFile, ec) && !writeBytes(manifestFile, manifest, error))
+      return fail(error);
+    if (!writeBytes(sigFile, sig, error))
+      return fail(error);
+    std::string archived;
+    readBytes(archive, archived);
+    std::string relative = "archives/" + hex.substr(0, 2) + "/" + hex;
+    Json entry = Json::object();
+    entry.set("version", l.version).set("revision", revision).set("tree", tree).set("archive", relative + ".zip");
+    entry.set("archive_sha256", Sha256::of(archived)).set("size", archived.size());
+    for (auto& [field, value] : described.members)
+      entry.set(field, value);
     std::string published = utcNow("%Y-%m-%dT%H:%M:%SZ");
     entry.set("published", published).set("publisher", fingerprint).set("signature", relative + ".sig");
     entry.set("checks", Json::array()).set("yanked", Json());

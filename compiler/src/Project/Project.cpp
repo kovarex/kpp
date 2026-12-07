@@ -135,10 +135,11 @@ int runProject(int argc, char** argv, CompileFunction compile)
     {
       if (i + 1 >= argc)
       {
-        fprintf(stderr, "error: --registry needs the directory of a store (kpp publish --store writes one)\n");
+        fprintf(stderr, "error: --registry needs a registry: an https:// URL, or the directory of a store (kpp publish --store writes one)\n");
         return 2;
       }
-      request.registry = (from / argv[++i]).lexically_normal().string();
+      if (!registryArgument(from, argv[++i], request.registry))
+        return 2;
     }
     else if (arg == "--locked")
       request.locked = true;
