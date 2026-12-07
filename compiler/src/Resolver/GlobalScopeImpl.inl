@@ -365,16 +365,19 @@
 
   // `template<Kind K>`: the parser cannot tell a constant parameter of a named type from a
   // constrained type parameter (`template<Concept T>`) and takes it for the latter; a name that
-  // turns out to be a type, not a concept, makes it a constant parameter of that type.
+  // turns out to be a type, not a concept, makes it a constant parameter of that type: a class
+  // template's instance too (`template<Box<2> B>`, C++20 [temp.param] 6; until 2026-12-07 a type
+  // parameter constrained by Box<2>, and a call giving it an object did not resolve), and a class
+  // template named without arguments, a placeholder for a deduced class type (`template<FixedString S>`).
   void classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings)
   {
     if (!p->isType || !p->valueType || p->valueType->kind != NodeKind::NamedType)
       return;
     const QualifiedName& name = static_cast<NamedType*>(p->valueType)->name;
-    if (name.empty() || name.last().hasTemplateArgs)
-      return; // `Concept<X> T`
+    if (name.empty())
+      return;
     // `template<typename T, T V>`: an earlier type parameter of the same list.
-    if (name.parts.size() == 1)
+    if (name.parts.size() == 1 && !name.last().hasTemplateArgs)
       for (Decl* sibling : siblings)
       {
         if (sibling == p)
@@ -392,7 +395,7 @@
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
       p->isType = false;
-    else if (!d && name.parts.size() == 1 && builtinByName(name.parts[0].symbol))
+    else if (!d && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(name.parts[0].symbol))
       p->isType = false; // `template<typename T, size_t N>`: size_t is a type by its name
   }
 

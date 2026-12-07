@@ -1093,17 +1093,59 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   }
   else
     v = constValue(static_cast<Expr*>(arg), ctx, depth + 1);
+  // A parameter of a class type, or of a placeholder for one (`template<FixedString S>`, C++20 [temp.param] 6), given a
+  // value that is no object of that class (`lengthOf<"hello">()`): the parameter's object made from it as `FixedString S =
+  // "hello";` makes it ([temp.arg.nontype] 1: copy-initialization, by an implicit constructor the interpreter runs), the
+  // placeholder's class deduced from the argument as that declaration deduces it ([dcl.type.class.deduct] 1). Until
+  // 2026-12-07 no argument, or for an integer a value of the class's type holding the number (Blender's `"..."_ustr`
+  // literals, whose operator template takes a FixedString).
+  const Ty* classParam = nullptr;
+  if (v && param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType &&
+      static_cast<TemplateParamDecl*>(param)->valueType)
+    if (const Ty* pt = constantParamType(param, earlier, earlierNames, depth); pt && types.unqualified(types.stripRef(pt))->kind == TyKind::Class)
+      classParam = types.unqualified(types.stripRef(pt));
+  bool placeholder = classParam && isUndeducedClassTemplate(classParam);
+  // (of a placeholder: an instance of its template, a specialization's too)
+  auto ofClassParam = [&](const ConstValue& value) {
+    const Ty* given = value.isObject() && value.type ? types.unqualified(types.stripRef(value.type)) : nullptr;
+    return given && (given == classParam || (placeholder && given->kind == TyKind::Class && !isUndeducedClassTemplate(given) &&
+                                             (given->decl == classParam->decl || !primaryArgumentsOf(given, classParam->decl, depth + 1).empty())));
+  };
+  if (classParam && !ofClassParam(*v))
+  {
+    if (!placeholder && (!classParam->isKnown() || types.isDependent(classParam) || mentionsUnknown(classParam)))
+      return types.unknown();
+    Expr* e = uint8_t(arg->kind) > uint8_t(NodeKind::PackType) ? static_cast<Expr*>(arg) : nullptr;
+    const Ty* target = classParam;
+    if (placeholder)
+    {
+      const Ty* at = e ? typeOfSignatureExpression(e, ctx) : v->type ? types.lref(v->type) : nullptr;
+      if (e && at)
+        at = argumentType(e, at, types);
+      target = at && at->isKnown() && !types.isDependent(at) && !mentionsUnknown(at) ? deduceClassArgs(classParam, {at}, true) : nullptr;
+    }
+    std::optional<ConstValue> made;
+    if (target && target->isKnown() && !types.isDependent(target))
+      made = e ? constInitialize(target, e, ctx, depth + 1) : constConstruct(target, {*v}, true, depth + 1);
+    if (!made || !ofClassParam(*made))
+      return types.unknown();
+    v = made;
+  }
   if (v && v->isObject() && v->type && types.unqualified(v->type)->kind == TyKind::Class)
   {
     // `scaled<Fixed{3, 14}>()`, `scaled<twoTen>()` for `template<Fixed F>`: the object's value, of
-    // the parameter's class (C++20 [temp.param] 6); any other parameter takes no object.
-    const Ty* of = nullptr;
-    if (param && param->kind == NodeKind::TemplateParamDecl)
-      if (auto* p = static_cast<TemplateParamDecl*>(param); !p->isType && p->valueType)
-        of = convertType(p->valueType, TypeContext{lexicalScopeOf(param), nullptr, nullptr}, depth + 1);
-    const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
-    if (u && u->kind != TyKind::Auto && u != types.unqualified(v->type))
-      return types.unknown();
+    // the parameter's class (C++20 [temp.param] 6), of an instance of a placeholder's template; an auto parameter takes
+    // any object, any other parameter none.
+    if (!classParam)
+    {
+      const Ty* of = nullptr;
+      if (param && param->kind == NodeKind::TemplateParamDecl)
+        if (auto* p = static_cast<TemplateParamDecl*>(param); !p->isType && p->valueType)
+          of = convertType(p->valueType, TypeContext{lexicalScopeOf(param), nullptr, nullptr}, depth + 1);
+      const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
+      if (u && u->kind != TyKind::Auto)
+        return types.unknown();
+    }
     const Ty* object = objectArgument(*v);
     return object ? object : types.unknown();
   }
