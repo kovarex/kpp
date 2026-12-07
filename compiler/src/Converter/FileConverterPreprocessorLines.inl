@@ -646,7 +646,10 @@
           // namespace names it too (InputTextEx's `case STB_TEXTEDIT_K_LEFT:`), where the namespace's constant is not
           // declared. A constant the code after its outermost scope names, whose value is literals alone (naming
           // nothing the scope declares), goes before that scope, as the preprocessor makes it every later line's:
-          // private in a source file, whose macros no other file sees. (One only its scope's code names stays in it.)
+          // private in a source file, whose macros no other file sees. (One only its scope's code names stays in it.) Before
+          // the `extern "C" {` blocks around that scope too, where no declaration is private: TraceLog's Codec.cpp wraps
+          // LZ4 in `extern "C++" { namespace Trace {` inside lz4.h's `extern "C" {` (until 2026-12-07 its LZ4_MEMORY_USAGE,
+          // LZ4_MAX_INPUT_SIZE and LZ4_DISTANCE_MAX went in the block: "a private declaration declares a name of its file").
           if (!in.c && innermost && !innermost->classBody)
           {
             bool literals = true;
@@ -673,7 +676,10 @@
                 namedAfter = true;
             if (literals && namedAfter && !outermost->classBody && !alias)
             {
-              size_t lineStart = text.rfind('\n', outermost->begin);
+              uint32_t before = outermost->begin;
+              if (uint32_t externAt = outermostExternCAt(outermost->begin); externAt != UINT32_MAX)
+                before = toks[externAt].offset;
+              size_t lineStart = text.rfind('\n', before);
               std::string constant = (isHeader() || includedElsewhere ? "" : "private ") + declared + trailing;
               if (lineStart == std::string_view::npos)
                 insert(0, constant + "\n");
