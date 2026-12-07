@@ -1,0 +1,3 @@
+// Another header's names for them (Blender's BKE_layer.hh, `#define FOREACH_SELECTED_BASE_END ITER_END`).
+
+// macro written out at its uses: FOREACH_LAYER_END

@@ -17,7 +17,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   std::map<std::string, std::string>* definedObjects = nullptr, const std::set<std::string>* functionMacroNames = nullptr,
   const std::set<std::string>* writtenOut = nullptr, std::set<std::string>* values = nullptr,
   std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
-  const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr)
+  const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr,
+  std::map<std::string, std::string>* names = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
@@ -141,6 +142,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             objects->erase(line.substr(n, e - n));
           if (values)
             values->erase(line.substr(n, e - n));
+          if (names)
+            names->erase(line.substr(n, e - n));
           if (directives && e > n)
             directives->push_back({at, line.substr(n, e - n), std::nullopt});
         }
@@ -199,6 +202,9 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text.
           if (objects && objects->count(body))
             body = objects->at(body);
+          // (one of another header's, which this header's includers see too, as the file's names: visibleObjectMacros)
+          else if (names && isPlainName(body) && body != line.substr(p, nameEnd - p) && !macros.count(body))
+            (*names)[line.substr(p, nameEnd - p)] = body;
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects)
