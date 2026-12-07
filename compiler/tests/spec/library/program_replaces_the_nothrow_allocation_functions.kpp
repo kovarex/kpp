@@ -1,0 +1,109 @@
+// spec: a program that replaces the non-throwing allocation functions (as Unreal's module boilerplate does) has its own called by `new (std::nothrow) T` and new[], null where they give null; what they give is given back by delete and delete[] through the usual operator delete (sized, as clang's), and a constructor that throws gives it back through the program's operator delete taking a const std::nothrow_t& ([expr.new] 17, 27); `new T` calls the throwing one; clang and g++ print the same
+// found converting Unreal Engine's BlankProgram for Linux (2026-12-07): until then "'nothrow_t' is not declared"
+void* operator new(usize size)
+{
+  std::println("new ", size);
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void* operator new[](usize size)
+{
+  std::println("new[] ", size);
+  return std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p) noexcept
+{
+  std::println("delete");
+  std::free(p);
+}
+
+void operator delete[](void* p) noexcept
+{
+  std::println("delete[]");
+  std::free(p);
+}
+
+void operator delete(void* p, usize size) noexcept
+{
+  std::println("sized delete ", size);
+  std::free(p);
+}
+
+void operator delete[](void* p, usize size) noexcept
+{
+  std::println("sized delete[] ", size);
+  std::free(p);
+}
+
+void* operator new(usize size, const std::nothrow_t&) noexcept
+{
+  std::println("nothrow new ", size);
+  return size > 1000000 ? nullptr : std::malloc(size == 0 ? 1 : size);
+}
+
+void* operator new[](usize size, const std::nothrow_t&) noexcept
+{
+  std::println("nothrow new[] ", size);
+  return size > 1000000 ? nullptr : std::malloc(size == 0 ? 1 : size);
+}
+
+void operator delete(void* p, const std::nothrow_t&) noexcept
+{
+  std::println("nothrow delete");
+  std::free(p);
+}
+
+void operator delete[](void* p, const std::nothrow_t&) noexcept
+{
+  std::println("nothrow delete[]");
+  std::free(p);
+}
+
+struct Tracked
+{
+  ~Tracked() { std::println("~Tracked ", this.x); }
+
+  i32 x = 3;
+};
+
+i32 made = 0;
+
+struct Throws
+{
+  Throws()
+  {
+    if (++made == 2)
+      throw 7;
+  }
+
+  i32 t = 0;
+};
+
+i32 main()
+{
+  i32* a = new (std::nothrow) i32(3);
+  std::println(*a);
+  delete a;
+  u8* big = new (std::nothrow) u8[2000000];
+  std::println(big == nullptr);
+  Tracked* tracked = new (std::nothrow) Tracked[2];
+  std::println(tracked[1].x);
+  delete[] tracked;
+  i32* b = new i32(8);
+  std::println(*b);
+  delete b;
+  try
+  {
+    Throws* first = new (std::nothrow) Throws;
+    std::println(first->t);
+    delete first;
+    Throws* second = new (std::nothrow) Throws;
+    std::println(second != nullptr);
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  return 0;
+}

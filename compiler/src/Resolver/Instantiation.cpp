@@ -1380,6 +1380,12 @@ auto GlobalScope::Impl::libraryDecl(std::string_view name, NodeKind kind) -> Dec
   return l.decl && l.decl->kind == kind ? l.decl : nullptr;
 }
 
+auto GlobalScope::Impl::isNothrowTag(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  return t && t->kind == TyKind::Class && t->decl && t->decl == libraryDecl("nothrow_t", NodeKind::ClassDecl);
+}
+
 auto GlobalScope::Impl::textType() -> const Ty*
 {
   Decl* d = textDecl();

@@ -1,0 +1,19 @@
+nothrow new 4
+3
+sized delete 4
+nothrow new[] 2000000
+true
+nothrow new[] 16
+3
+~Tracked 3
+~Tracked 3
+sized delete[] 16
+new 4
+8
+sized delete 4
+nothrow new 4
+0
+sized delete 4
+nothrow new 4
+nothrow delete
+caught 7

@@ -234,6 +234,9 @@
   size_t textParameterOf(const Ty* ft);
   // A function or class the library declares at the top level (Text.kpp's), or null.
   Decl* libraryDecl(std::string_view name, NodeKind kind);
+  // Whether t is the library's std::nothrow_t (const, or a reference to it): what a new-expression's placement gives the
+  // non-throwing allocation functions, `new (std::nothrow) T`.
+  bool isNothrowTag(const Ty* t);
   const Ty* textType();
 
   // How one argument packed into a Text (design.md 14) appends itself, by its type: the library's

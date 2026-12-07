@@ -1363,8 +1363,11 @@ when there is a cookie; a virtual destructor's through slot -3 with the whole ob
 delete allocate with malloc and free themselves. An allocation function that is noexcept says it has no block by
 returning null ([basic.stc.dynamic.allocation] 3): a new-expression calling one, a class's own or a global one, is then
 null, nothing built and its initializer not evaluated, and new[] of a count that is bad is null without the call
-([expr.new] 8, 17). The library's containers allocate with malloc either way (docs/stdlib-conformance.md). Not built
-yet, and an error: an operator new that is a template.
+([expr.new] 8, 17). The library declares std::nothrow_t, std::nothrow and the non-throwing forms, which take a `const
+std::nothrow_t&` after the size (and the alignment), give what the throwing ones give and null where they throw, and
+their operator delete ([new.delete.single] 5-8): `new (std::nothrow) T` calls them in every program, one without
+allocation functions of its own too. The library's containers allocate with malloc either way
+(docs/stdlib-conformance.md). Not built yet, and an error: an operator new that is a template.
 
 **Const and volatile.** A const object is never modified: a built-in assignment, compound assignment, increment or
 decrement of a const value, and the implicit copy or move assignment of a const class object, are errors ([expr.ass]

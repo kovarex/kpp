@@ -1,0 +1,74 @@
+// spec: `new (std::nothrow) T` calls operator new(size_t, const std::nothrow_t&), which the library declares as C++'s does ([new.delete.single] 5, [new.delete.array] 5): in a program without allocation functions of its own too, the new-expression is null, nothing built, where `new T` throws BadAlloc (a block no malloc gives, new[] of a count whose bytes overflow, which calls nothing), and a block it gives is built in and given back by delete as new's: of a type aligned to more than 16 bytes through the aligned form; a constructor that throws throws on, its block given back; in a constant evaluation it allocates as `new T` does (a replaceable global allocation function, [expr.const] 5.19); clang prints the same and takes the static_assert (g++ 13 throws std::bad_array_new_length for the count, against [expr.new] 8, and refuses the static_assert)
+// found converting Unreal Engine's BlankProgram for Linux (2026-12-07), whose module boilerplate replaces the non-throwing allocation functions: until then "'nothrow_t' is not declared"
+struct Page
+{
+  Page()
+  {
+    this.bytes[0] = 'p';
+    std::println("Page");
+  }
+
+  char bytes[4096];
+};
+
+struct alignas(64) Wide
+{
+  i32 x = 5;
+};
+
+i32 made = 0;
+
+struct Throws
+{
+  Throws()
+  {
+    if (++made == 1)
+      throw 7;
+  }
+
+  i32 t = 0;
+};
+
+constexpr i32 doubledOnTheHeap(i32 x)
+{
+  i32* p = new (std::nothrow) i32(x * 2);
+  i32 doubled = *p;
+  delete p;
+  return doubled;
+}
+
+static_assert(doubledOnTheHeap(21) == 42);
+
+i32 main(i32 argc, char**)
+{
+  i32* one = new (std::nothrow) i32(4);
+  std::println(*one);
+  delete one;
+  i64 count = (i64(1) << 48) - argc + 1; // 2^60 bytes of pages: more than any address space has, so no malloc gives them
+  Page* pages = new (std::nothrow) Page[count];
+  // (its address printed too: an allocation nothing observes may be left out, its storage then the implementation's
+  // ([expr.new] 14), which a release build's optimizer takes to have succeeded, as clang -O2 does C's malloc of 2^60 bytes)
+  std::println(pages == nullptr, " ", std::address(pages));
+  i64 huge = (i64(1) << 61) + argc; // 2^61 + 1 i32s: more bytes than a block can have
+  i32* ints = new (std::nothrow) i32[huge];
+  std::println(ints == nullptr);
+  Wide* wide = new (std::nothrow) Wide;
+  std::println(wide->x, " ", u64(wide) % 64);
+  delete wide;
+  Wide* wides = new (std::nothrow) Wide[3];
+  std::println(wides[2].x, " ", u64(wides) % 64);
+  delete[] wides;
+  try
+  {
+    Throws* first = new (std::nothrow) Throws;
+    std::println(first != nullptr);
+  }
+  catch (i32 x)
+  {
+    std::println("caught ", x);
+  }
+  Throws* second = new (std::nothrow) Throws;
+  std::println(second->t);
+  delete second;
+  return 0;
+}

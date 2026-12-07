@@ -23,3 +23,68 @@ void operator delete(void* block, std::align_val_t alignment) { std::freeBytes(b
 void operator delete[](void* block, std::align_val_t alignment) { operator delete(block, alignment); }
 void operator delete(void* block, usize, std::align_val_t alignment) { operator delete(block, alignment); }
 void operator delete[](void* block, usize, std::align_val_t alignment) { operator delete[](block, alignment); }
+
+// The non-throwing forms ([new.delete.single] 5-8, [new.delete.array] 5-8), which `new (std::nothrow) T` calls (the
+// aligned one for a type aligned to more than 16 bytes) in every program: what the throwing form they name gives, null
+// where it throws, and the new-expression is then null, nothing built; their operator delete gives back what they gave,
+// and is what a constructor that throws gives the block back through. A program may replace them too.
+void* operator new(usize bytes, const std::nothrow_t&) noexcept
+{
+  try
+  {
+    return operator new(bytes);
+  }
+  catch (...)
+  {
+    return nullptr;
+  }
+}
+
+void* operator new[](usize bytes, const std::nothrow_t&) noexcept
+{
+  try
+  {
+    return operator new[](bytes);
+  }
+  catch (...)
+  {
+    return nullptr;
+  }
+}
+
+void* operator new(usize bytes, std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+  try
+  {
+    return operator new(bytes, alignment);
+  }
+  catch (...)
+  {
+    return nullptr;
+  }
+}
+
+void* operator new[](usize bytes, std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+  try
+  {
+    return operator new[](bytes, alignment);
+  }
+  catch (...)
+  {
+    return nullptr;
+  }
+}
+
+void operator delete(void* block, const std::nothrow_t&) noexcept { operator delete(block); }
+void operator delete[](void* block, const std::nothrow_t&) noexcept { operator delete[](block); }
+
+void operator delete(void* block, std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+  operator delete(block, alignment);
+}
+
+void operator delete[](void* block, std::align_val_t alignment, const std::nothrow_t&) noexcept
+{
+  operator delete[](block, alignment);
+}

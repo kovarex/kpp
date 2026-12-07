@@ -9231,9 +9231,12 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
       constWhy() = "a new that calls its class's own operator new is not evaluated at compile time";
     return std::nullopt;
   }
+  // (`new (std::nothrow) T`: the library's non-throwing operator new, a replaceable global allocation function, which
+  // allocates here as `new T` does, [expr.const] 5.19)
+  const bool placed = !n->placement.empty() && !(n->placement[0] && isNothrowTag(n->placement[0]->ty));
   Type* written = n->type;
   Expr* count = nullptr;
-  if (written->kind == NodeKind::ArrayType && n->placement.empty())
+  if (written->kind == NodeKind::ArrayType && !placed)
   {
     count = static_cast<ArrayType*>(written)->size;
     written = static_cast<ArrayType*>(written)->element;
@@ -9244,7 +9247,7 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
   if (!t || !t->isKnown() || types.isDependent(t) || t->isReference())
     return std::nullopt;
   t = types.unqualified(t);
-  if (n->placement.size() == 1)
+  if (placed)
   {
     std::optional<ConstValue> where = constValue(n->placement[0], ctx, depth + 1);
     if (!where || !where->isAddress() || !where->target->storage)

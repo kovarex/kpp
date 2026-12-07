@@ -24,9 +24,13 @@ element type, and a count of elements whose bytes no allocation can hold throws 
 `::operator new(n)` and `operator new[](n)` give a block of n bytes (at least one), and throw
 BadAlloc when it cannot be had; `::operator delete(p)` and `operator delete[](p)`, with or without
 the size after p, give it back, nothing for null; new[] is new, a sized one the unsized one, delete[]
-delete. A program may replace any of them, and new and delete then call them (design.md,
-"Allocation functions"). *Difference from C++*: the library's containers and strings allocate with
-malloc, never through them, so a replacement does not see their memory.
+delete. Their non-throwing forms take a `const nothrow_t&` after the size (and the alignment), `nothrow`
+being the one a program gives (`new (std::nothrow) T`): each gives what its throwing form gives and null
+where that throws, and its operator delete gives it back. A program may replace any of them, and new
+and delete then call them (design.md, "Allocation functions"); `new (std::nothrow) T` calls the
+non-throwing ones in every program, and is null where they give null. *Difference from C++*: the
+library's containers and strings allocate with malloc, never through them, so a replacement does not
+see their memory.
 
 `Allocator<T>` (std::allocator, stdlib/core/Allocator.kpp) is the default allocator, for a program that keeps memory of
 its own: `allocate(n)` gives storage for n objects of T, not made yet, from `::operator new` (for a T aligned to more

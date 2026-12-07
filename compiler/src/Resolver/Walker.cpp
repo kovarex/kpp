@@ -5767,8 +5767,11 @@ auto GlobalScope::Impl::Walker::chooseAllocation(NewExpr* n, const Ty* t, bool a
 
 auto GlobalScope::Impl::Walker::chooseGlobalAllocation(NewExpr* n, const Ty* t, bool array) -> void
 {
-  if (!t || !t->isKnown() || types.isDependent(t) || !impl.programAllocationFunctions())
-    return; // (malloc, or the placement at an address)
+  // (malloc, or the placement at an address; `new (std::nothrow) T` calls the library's operator new(size_t, const
+  // std::nothrow_t&) in a program without allocation functions of its own too, null where `new T` throws BadAlloc)
+  bool nothrow = n->placement.size() == 1 && n->placement[0] && impl.isNothrowTag(n->placement[0]->ty);
+  if (!t || !t->isKnown() || types.isDependent(t) || (!impl.programAllocationFunctions() && !nothrow))
+    return;
   Lookup l;
   if (!impl.lookupInScope(&impl.root, array ? impl.symOperatorNewArray : impl.symOperatorNew, l, 0))
     return;

@@ -14,6 +14,15 @@ using ContainerSize = u64;
 // calls for a type aligned to more than malloc's 16 bytes when the class or program declares it, with the type's alignment.
 using align_val_t = explicit usize;
 
+// The tag of the non-throwing allocation functions ([new.syn]): `new (std::nothrow) T` calls `operator new(usize, const
+// std::nothrow_t&)`, which gives null where `operator new(usize)` throws BadAlloc, and the new-expression is then null,
+// nothing built (stdlib/clib/AllocationFunctions.kpp; design.md, "Allocation functions").
+struct nothrow_t
+{
+};
+
+const nothrow_t nothrow = nothrow_t();
+
 // The largest element count, or byte length, a container holds.
 const ContainerSize maxContainerSize = ContainerSize(-1) - 1;
 
