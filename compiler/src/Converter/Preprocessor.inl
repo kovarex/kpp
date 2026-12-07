@@ -1709,6 +1709,11 @@
     // GCC's spelling of thread_local (Unreal's UnixPlatformTLS.h and UnixPlatformCrashContext.h), which the parser reads
     // as it (parseDeclSpecifiers).
     {"__thread", "thread_local"},
+    // GCC's and clang's spelling of offsetof (Unreal's STRUCT_OFFSET under clang: `__builtin_offsetof(struc, member)`,
+    // offsetof elsewhere), which kpp's offsetof is.
+    {"__builtin_offsetof", "offsetof"},
+    // GCC's null pointer constant, NULL in its stddef.h for C++ (as NULL, below).
+    {"__null", "nullptr"},
     {"FORMAT_ATTR", ""}, {"TAG_FORMAT_ATTR", ""}, {"NO_INLINE", "[[noinline]]"}, {"ALWAYS_INLINE", "[[forceinline]]"},
     // imgui's export macro, empty but in a DLL build of it (imgui.h's IMGUI_API), and its printf-format checks (IM_FMTARGS(FMT)
     // and IM_FMTLIST(FMT), GCC's and clang's `__attribute__((format(printf, FMT, FMT+1)))`): nothing in kpp.

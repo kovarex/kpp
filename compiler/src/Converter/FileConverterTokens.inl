@@ -1249,8 +1249,10 @@
               continue;
             }
             // The object-like names the converter rewrites (SDL_PRIs64 in a LOG_GRAPHICS_DEBUG
-            // argument, FAR, ...), which the token-level rewrite does not see inside the expansion.
-            if (auto km = knownMacros.find(name); km != knownMacros.end() && !(j < result.size() && result[j] == '(') &&
+            // argument, FAR, ...), which the token-level rewrite does not see inside the expansion; a built-in's other
+            // spelling before its arguments too (Unreal's STRUCT_OFFSET under clang: `__builtin_offsetof(struc, member)`).
+            if (auto km = knownMacros.find(name); km != knownMacros.end() &&
+                                                     (!(j < result.size() && result[j] == '(') || name.rfind("__builtin_", 0) == 0) &&
                                                      !(in.c && knownMacrosOfTheGamesCpp.count(name)) && !ownMacro(name))
             {
               next += km->second;
@@ -3978,15 +3980,24 @@
         if (t.getKind() == TokenKind::Identifier && i + 1 < toks.size() && toks[i + 1].is(P::LParen) && spelling(i).rfind("__is_", 0) == 0)
         {
           // Clang's and MSVC's type trait built-ins (Unreal's Templates: `enum { Value = __is_enum(T) };`, `__is_polymorphic(T)`,
-          // `__is_constructible(T, Args...)`, TIsPODType's `__is_pod(T)`): kpp's trait of each, as std::is_enum_v converts to.
-          // One kpp has no trait of (`__is_union`) stays, an error where it is used.
+          // `__is_constructible(T, Args...)`, TIsPODType's `__is_pod(T)`, UE_ARRAY_COUNT's `requires (__is_array(T))` under
+          // clang): kpp's trait of each, as std::is_enum_v converts to. One kpp has no trait of (`__is_union`) stays, an error
+          // where it is used, a requires clause's too. (`__is_array` and the other one-type traits since 2026-12-07: Unreal's
+          // UEArrayCountHelper, which the Linux build declares by clang's branch, took no array.)
           static const std::map<std::string, std::string, std::less<>> builtinTraits = {
-            {"__is_abstract", "std::isAbstract"}, {"__is_base_of", "std::isBaseOf"}, {"__is_class", "std::isClass"},
+            {"__is_abstract", "std::isAbstract"}, {"__is_aggregate", "std::isAggregate"}, {"__is_arithmetic", "std::isArithmetic"},
+            {"__is_array", "std::isArray"}, {"__is_base_of", "std::isBaseOf"}, {"__is_class", "std::isClass"}, {"__is_const", "std::isConst"},
             {"__is_constructible", "std::isConstructible"}, {"__is_convertible", "std::isConvertible"}, {"__is_convertible_to", "std::isConvertible"},
-            {"__is_empty", "std::isEmpty"}, {"__is_enum", "std::isEnum"}, {"__is_final", "std::isFinal"}, {"__is_polymorphic", "std::isPolymorphic"},
-            {"__is_pod", "std::isPod"}, {"__is_same", "std::isSame"}, {"__is_standard_layout", "std::isStandardLayout"},
-            {"__is_trivial", "std::isTrivial"}, {"__is_trivially_copyable", "std::isTriviallyCopyable"},
-            {"__is_trivially_destructible", "std::isTriviallyDestructible"}};
+            {"__is_empty", "std::isEmpty"}, {"__is_enum", "std::isEnum"}, {"__is_final", "std::isFinal"}, {"__is_floating_point", "std::isFloatingPoint"},
+            {"__is_function", "std::isFunction"}, {"__is_fundamental", "std::isFundamental"}, {"__is_integral", "std::isIntegral"},
+            {"__is_lvalue_reference", "std::isLvalueReference"}, {"__is_member_function_pointer", "std::isMemberFunctionPointer"},
+            {"__is_member_object_pointer", "std::isMemberObjectPointer"}, {"__is_member_pointer", "std::isMemberPointer"},
+            {"__is_object", "std::isObject"}, {"__is_pointer", "std::isPointer"}, {"__is_polymorphic", "std::isPolymorphic"},
+            {"__is_pod", "std::isPod"}, {"__is_reference", "std::isReference"}, {"__is_rvalue_reference", "std::isRvalueReference"},
+            {"__is_same", "std::isSame"}, {"__is_scalar", "std::isScalar"}, {"__is_signed", "std::isSigned"},
+            {"__is_standard_layout", "std::isStandardLayout"}, {"__is_trivial", "std::isTrivial"},
+            {"__is_trivially_copyable", "std::isTriviallyCopyable"}, {"__is_trivially_destructible", "std::isTriviallyDestructible"},
+            {"__is_unsigned", "std::isUnsigned"}, {"__is_void", "std::isVoid"}, {"__is_volatile", "std::isVolatile"}};
           if (auto trait = builtinTraits.find(spelling(i)); trait != builtinTraits.end())
             if (uint32_t close = closingParenToken(i + 1); close != UINT32_MAX)
             {
