@@ -140,6 +140,7 @@ namespace codegen
     unsigned depth;          // instantiations in the chain that asked for it, itself included
     std::string requestedByContext; // requestedBy as diagnostics show it (Emitter::currentContext)
     std::shared_ptr<const RequestStep> chain; // how it was asked for, for an error's notes
+    std::string spelled; // its debug name, where f is a definition out of its class whose declaration gave name (Calls.cpp)
   };
 
 #include "SharedText.hpp"

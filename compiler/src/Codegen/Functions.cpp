@@ -147,13 +147,16 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
   if (!f->templateParams.empty())
   {
     q += "<";
-    for (size_t i = 0; i < f->templateParams.size(); ++i)
+    for (size_t i = 0, written = 0; i < f->templateParams.size(); ++i)
     {
       const Ty* t = nullptr;
       for (auto& [d, ty] : args.pairs)
         if (d == f->templateParams[i])
           t = ty;
-      q += (i ? ", " : "") + (t ? irString(t) : std::string("?"));
+      std::string one = t ? irString(t) : std::string("?");
+      if (one.empty() && debuggerNamesNow)
+        continue; // (a debugger's name, debuggerFunctionName: an empty pack is nothing, with no comma before it)
+      q += (written++ ? ", " : "") + one;
     }
     q += ">";
   }

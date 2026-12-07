@@ -12,7 +12,9 @@
     // Whether n (a statement or an expression) has a `for constexpr`, or (intoLambdas) a lambda in it has one.
     static bool containsForConstexpr(Node* n, bool intoLambdas = true, int depth = 0);
 
-    void emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride = "");
+    // (spelledOverride: its debug name, Instantiation::spelled)
+    void emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride = "",
+                      const std::string& spelledOverride = "");
 
     // A static_assert the checker left to the layouts (`static_assert(sizeof(Pair) == 16)`): its
     // condition under the instance's arguments, with sizes and alignments as laid out. A false one is

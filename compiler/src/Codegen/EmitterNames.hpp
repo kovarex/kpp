@@ -11,7 +11,15 @@
     // where it is declared), so that two types never give one name (DebugInfoRenderer::LineInfo
     // and DebugVisualizationRenderer::LineInfo as template arguments made one RbTree<...>::newNode
     // for both). Messages print types short (types.toString).
-    std::string irString(const Ty* t) const { return types.toString(t, &symbols, true); }
+    std::string irString(const Ty* t) const
+    {
+      if (debuggerNamesNow) // (a debug name made: FunctionBody::spelledName)
+      {
+        DebuggerSpelling::Scope scope(&debuggerNames);
+        return types.toString(t, &symbols, true);
+      }
+      return types.toString(t, &symbols, true);
+    }
 
     // The variable whose initializer is being emitted (a global's or static member's in its
     // startup function, a default member initializer in a constructor), or null: names written

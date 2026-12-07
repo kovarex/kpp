@@ -129,7 +129,8 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
   }
 }
 
-auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride) -> void
+auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride,
+                                    const std::string& spelledOverride) -> void
 {
   // An instantiation is emitted from its own copy of the template's nodes, typed for args once
   // (GlobalScope::instanceBody); its IR name is the template's with the arguments. One that is
@@ -203,6 +204,15 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     currentReturn = types.pointer(types.voidType());
   sretAddr.clear();
   currentFunctionName = nameOverride.empty() ? functionName(original, args, classTy) : nameOverride;
+  // (a debugger's name where its spelling is another: the queue's for a definition out of its class, else made as functionName
+  // makes the name)
+  if (sh.debugInfo && debuggerSpellingDiffers(currentFunctionName))
+  {
+    if (!spelledOverride.empty())
+      spelledName = spelledOverride;
+    else if (nameOverride.empty() || nameOverride == functionName(original, args, classTy))
+      spelledName = debuggerFunctionName(original, args, classTy);
+  }
   currentContext = displayFunctionName(original, args, classTy);
   // The program's main (or wmain): its file and line, the entry's in the debug information (emitEntry).
   if (sh.debugInfo && debugFile && (currentFunctionName == "@kpp.main" || currentFunctionName == "@kpp.wmain"))

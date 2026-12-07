@@ -29,7 +29,8 @@
     // finds a name without a declaration.
     void noteRequestDeclaration(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name);
 
-    void queueInstantiation(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name);
+    // (spelled: Instantiation::spelled)
+    void queueInstantiation(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name, std::string spelled = {});
 
     // Makes a function usable from the current function: declares external ones, queues
     // instantiations. Returns its IR name.

@@ -930,6 +930,34 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       constContext = nullptr;
   }
   resetFunctionState();
+  if (sh.debugInfo && debuggerSpellingDiffers(name) && name == info.functionName)
+  {
+    // (its name in the debugger's spelling: as closureFor makes the IR name)
+    Restore spelling(debuggerNamesNow);
+    debuggerNamesNow = true;
+    std::string params;
+    for (size_t i = 0; i < t->args.size(); ++i)
+      params += (i ? ", " : "") + irString(t->args[i]);
+    spelledName = "@\"" + irString(t) + "::operator()(" + params + ")\"";
+  }
+  else if (sh.debugInfo && debuggerSpellingDiffers(name) && !l->templateParams.empty() && args && callTy)
+  {
+    // (a generic lambda's instance: as genericOperatorName makes its IR name, from the arguments of its own parameters)
+    TemplateArgs own;
+    for (Decl* p : l->templateParams)
+      for (auto& [d, ty] : args->pairs)
+        if (d == p)
+        {
+          own.pairs.push_back({p, ty});
+          break;
+        }
+    if (own.pairs.size() == l->templateParams.size() && name == genericOperatorName(t, own, callTy))
+    {
+      Restore spelling(debuggerNamesNow);
+      debuggerNamesNow = true;
+      spelledName = genericOperatorName(t, own, callTy);
+    }
+  }
   if (args)
   {
     // A generic lambda's call operator that expands a pack, or has a `for constexpr`, is emitted
@@ -1424,8 +1452,13 @@ auto codegen::Emitter::emitCallOperatorWrittenHere(const Ty* t) -> bool
 auto codegen::Emitter::genericOperatorName(const Ty* t, const TemplateArgs& own, const Ty* callTy) -> std::string
 {
   std::string args, params;
-  for (size_t i = 0; i < own.pairs.size(); ++i)
-    args += (i ? ", " : "") + irString(own.pairs[i].second);
+  for (size_t i = 0, written = 0; i < own.pairs.size(); ++i)
+  {
+    std::string one = irString(own.pairs[i].second);
+    if (one.empty() && debuggerNamesNow)
+      continue; // (a debugger's name: an empty pack is nothing, with no comma before it)
+    args += (written++ ? ", " : "") + one;
+  }
   for (size_t i = 0; i < callTy->args.size(); ++i)
     params += (i ? ", " : "") + irString(callTy->args[i]);
   return "@\"" + irString(t) + "::operator()<" + args + ">(" + params + ")\"";

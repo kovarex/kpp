@@ -63,14 +63,14 @@ auto codegen::Emitter::noteRequestDeclaration(FunctionDecl* f, const TemplateArg
     recordRequestDeclaration(name, std::move(declaration));
 }
 
-auto codegen::Emitter::queueInstantiation(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name) -> void
+auto codegen::Emitter::queueInstantiation(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& name, std::string spelled) -> void
 {
   noteRequestDeclaration(f, args, classTy, name);
   // In the module its name hashes to: spread evenly, and the same module whoever asks first (the
   // first requester's module piled most of the library's instantiations into one module that
   // clang then took 7 s at -O0 and 224 s at -O2 on, alone).
   unsigned module = moduleCount <= 1 ? 0 : sh.emissionModule(std::hash<std::string>()(name));
-  worklist.push_back({f, args, classTy, module, currentFunctionName, name, currentDepth + 1, currentContext});
+  worklist.push_back({f, args, classTy, module, currentFunctionName, name, currentDepth + 1, currentContext, nullptr, std::move(spelled)});
 }
 
 auto codegen::Emitter::notAnInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string
@@ -324,7 +324,9 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   {
     if (claimInstantiation(name))
     {
-      queueInstantiation(def, definitionArguments(f, def, args), classTy, name);
+      // (one defined out of its class: its debug name in the debugger's spelling made from the declaration, as name is)
+      std::string spelled = def != f && sh.debugInfo && debuggerSpellingDiffers(name) ? debuggerFunctionName(f, args, classTy) : std::string();
+      queueInstantiation(def, definitionArguments(f, def, args), classTy, name, std::move(spelled));
     }
     return name;
   }

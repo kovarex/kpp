@@ -164,6 +164,9 @@
     FunctionDecl* debugWritten = nullptr;
     std::vector<DebugVariable> debugVariables;
     std::vector<DebugBlock> debugBlocks;
+    // Its name in the debugger's spelling (Emitter::DebuggerNames), where that is not its IR name: the subprogram's
+    // (debugLines). Empty: the IR name is.
+    std::string spelledName;
     uint32_t debugBlock = 0;
     uint32_t temp = 0;
     uint32_t label = 0;

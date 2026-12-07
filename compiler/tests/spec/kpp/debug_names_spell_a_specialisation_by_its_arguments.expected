@@ -1,0 +1,7 @@
+Box<int32>::get
+Box<int64*>::get
+Box<bool>::get
+Chain<int8>::depth
+named<int64*>(const Box<int64*>&)
+Box<int64*>::get
+18

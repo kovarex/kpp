@@ -74,6 +74,35 @@
     // `IntrusiveListImplementation<T, Tag, true, false>::List`, as C++ names it.
     std::string debuggerClassName(const Ty* t) const;
 
+    // The debugger's spelling of types (DebuggerSpelling, TypeTable.hpp) that debug names take, debuggerClassName's and the
+    // functions' (FunctionBody::spelledName): an empty pack among a class's arguments as nothing, a specialisation's instance
+    // with the arguments that made it, found again from what the specialisation writes (`ThreadArguments<First, Rest...>`
+    // with First = Loader* and Rest empty is `ThreadArguments<Loader*>`), once per type.
+    struct DebuggerNames final : DebuggerSpelling
+    {
+      explicit DebuggerNames(Emitter& e) : e(e) {}
+      std::string specialisationArguments(const Ty* t) const override;
+      std::string specialisationWritten(const Decl* spec) const override;
+      Emitter& e;
+      mutable std::unordered_map<const Ty*, std::string> shown;
+      mutable std::unordered_map<const Decl*, std::string> written;
+    };
+    DebuggerNames debuggerNames{*this};
+    // While a debug name is made of the IR name's parts (computeFunctionName's, a closure's), irString spells types so;
+    // nothing else is made then, no IR name, no key.
+    bool debuggerNamesNow = false;
+    // A function's name in the debugger's spelling: its IR name made again so.
+    std::string debuggerFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
+    // Whether a name kpp's spelling gives (an IR name) may be another in the debugger's: it has a specialisation's mark or
+    // an empty pack (`, >`; a function template's `<, ` or `, , `).
+    static bool debuggerSpellingDiffers(std::string_view name)
+    {
+      for (std::string_view mark : {"/spec", ", >", "<, ", ", , "})
+        if (name.find(mark) != std::string_view::npos)
+          return true;
+      return false;
+    }
+
     // Type t's metadata: node 0 the type, the nodes it needs after it, other types by placeholder.
     // Basic types as CodeView names them (its simple types have no names of their own: int32 is
     // `int`), each of kpp's integers a typedef of its name too (int32, uint8: an S_UDT, so that a

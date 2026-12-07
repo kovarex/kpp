@@ -173,6 +173,7 @@ auto codegen::Emitter::debuggerTypeName(std::string name) -> std::string
 
 auto codegen::Emitter::debuggerClassName(const Ty* t) const -> std::string
 {
+  DebuggerSpelling::Scope spelling(&debuggerNames);
   if (t && t->kind == TyKind::Class && !t->isConst && !t->isVolatile && !t->args.empty())
     if (std::string shown = types.toString(t, &symbols); !shown.empty() && shown.back() == '^')
       return debuggerTypeName(types.toString(t->args[0], &symbols, true)) + "^";
@@ -226,6 +227,78 @@ auto codegen::Emitter::debuggerClassName(const Ty* t) const -> std::string
     }
   }
   return debuggerTypeName(name);
+}
+
+// A specialisation's arguments as its primary template's, from those it writes under own (its parameters' arguments),
+// in brackets; empty when one is not known. The resolver's work for them outside the debugger's spelling.
+static std::string specialisationArgumentsUnder(codegen::Emitter& e, ClassDecl* spec, const TemplateArgs& own)
+{
+  Decl* primary = nullptr;
+  {
+    DebuggerSpelling::Scope off(nullptr);
+    primary = e.global.primaryTemplateOf(spec);
+  }
+  if (!primary || spec->name.empty())
+    return std::string();
+  const NamePart& last = spec->name.last();
+  size_t count = primary->templateParams.size();
+  auto* lastParam = count ? static_cast<TemplateParamDecl*>(primary->templateParams[count - 1]) : nullptr;
+  TemplateArgs earlier; // (the arguments before, which a constant parameter's type may name)
+  std::string list;
+  for (size_t i = 0; i < last.templateArgs.size(); ++i)
+  {
+    Decl* param = i < count ? primary->templateParams[i] : lastParam && lastParam->isPack ? lastParam : nullptr;
+    const Ty* arg = nullptr;
+    {
+      DebuggerSpelling::Scope off(nullptr);
+      arg = param ? e.global.templateArgumentIn(last.templateArgs[i], param, spec, own, &earlier) : nullptr;
+    }
+    if (!arg || !arg->isKnown())
+      return std::string();
+    if (std::string one = e.types.toString(arg, &e.symbols, true); !one.empty()) // (an empty pack: nothing)
+      list += (list.empty() ? "" : ", ") + one;
+    if (i < count && !static_cast<TemplateParamDecl*>(param)->isPack)
+      earlier.pairs.push_back({param, arg});
+  }
+  return "<" + list + ">";
+}
+
+auto codegen::Emitter::DebuggerNames::specialisationArguments(const Ty* t) const -> std::string
+{
+  if (auto it = this->shown.find(t); it != this->shown.end())
+    return it->second;
+  this->shown[t]; // (asked again while it is made: its mark)
+  std::string result;
+  if (t->decl && t->decl->kind == NodeKind::ClassDecl)
+  {
+    auto* spec = static_cast<ClassDecl*>(t->decl);
+    if (spec->templateParams.size() == t->args.size())
+    {
+      TemplateArgs own; // (the specialisation's own parameters, as the instance has them)
+      for (size_t i = 0; i < t->args.size(); ++i)
+        own.pairs.push_back({spec->templateParams[i], t->args[i]});
+      result = specialisationArgumentsUnder(this->e, spec, own);
+    }
+  }
+  return this->shown[t] = result;
+}
+
+auto codegen::Emitter::DebuggerNames::specialisationWritten(const Decl* d) const -> std::string
+{
+  if (auto it = this->written.find(d); it != this->written.end())
+    return it->second;
+  this->written[d];
+  std::string result;
+  if (d->kind == NodeKind::ClassDecl && d->templateParams.empty()) // (a full specialisation's arguments name no parameter)
+    result = specialisationArgumentsUnder(this->e, const_cast<ClassDecl*>(static_cast<const ClassDecl*>(d)), TemplateArgs{});
+  return this->written[d] = result;
+}
+
+auto codegen::Emitter::debuggerFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy) -> std::string
+{
+  Restore spelling(this->debuggerNamesNow);
+  this->debuggerNamesNow = true;
+  return this->computeFunctionName(f, args, classTy);
 }
 
 // A member function's `&` or `&&` in its DISubroutineType, which CodeView keeps on the `this` pointer's
@@ -305,7 +378,12 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
           enumerators += debugId(next++) + " = !DIEnumerator(name: " + metadataString(sym(en->name)) + ", value: " + valueText +
                          (underlying && underlying->isUnsigned ? ", isUnsigned: true" : "") + ")\n";
         }
-        return one("!DICompositeType(tag: DW_TAG_enumeration_type, name: " + metadataString(debuggerTypeName(spelling)) +
+        std::string shown; // (its name in the debugger's spelling: an enumeration in a specialisation's instance)
+        {
+          DebuggerSpelling::Scope scope(&debuggerNames);
+          shown = types.toString(t, &symbols, true);
+        }
+        return one("!DICompositeType(tag: DW_TAG_enumeration_type, name: " + metadataString(debuggerTypeName(shown)) +
                    (underlying ? ", baseType: " + debugType(underlying) : std::string()) + ", size: " + std::to_string(sizeOf(t) * 8) +
                    (e->isClass ? ", flags: DIFlagEnumClass" : "") + ", elements: " + debugId(1) + ", identifier: " + debugTypeIdentifier(spelling) + ")") +
                debugId(1) + " = !{ " + elements + "}\n" + enumerators; // (`!{ `: renumberDebugIds takes an id after a blank)
@@ -862,6 +940,10 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
   size_t name = header.find('@');
   size_t nameEnd = header[name + 1] == '"' ? header.find('"', name + 2) + 1 : header.find('(', name);
   std::string spName = header[name + 1] == '"' ? header.substr(name + 2, nameEnd - name - 3) : header.substr(name + 1, nameEnd - name - 1);
+  // (its name in the debugger's spelling, where that is another: FunctionBody::spelledName, made for this function)
+  bool respelled = !spelledName.empty() && spelledName.size() > 3 && std::string_view(header).substr(name, nameEnd - name) == currentFunctionName;
+  if (respelled)
+    spName = spelledName.substr(2, spelledName.size() - 3);
   header.insert(header.rfind("{\nentry:"), "!dbg " + debugId(0) + " ");
   std::string out = std::move(header);
   out.reserve(out.size() + (allocas.size() + fn.size() + ehBlocks.size()) * 5 / 4);
@@ -962,8 +1044,16 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
     // name is then the class's debugger name and the rest, `Box<Box<int32> >::get()`.)
     const Ty* cls = types.unqualified(currentClassTy);
     size_t prefix = 0;
-    for (const std::string& owner : {irString(cls), debuggerClassName(cls)})
-      if (!prefix && spName.size() > owner.size() + 2 && spName.compare(0, owner.size(), owner) == 0 && spName.compare(owner.size(), 2, "::") == 0)
+    std::string spelled; // (the class as the name in the debugger's spelling has it)
+    if (respelled)
+    {
+      Restore spelling(debuggerNamesNow);
+      debuggerNamesNow = true;
+      spelled = irString(cls);
+    }
+    for (const std::string& owner : {irString(cls), debuggerClassName(cls), spelled})
+      if (!prefix && !owner.empty() && spName.size() > owner.size() + 2 && spName.compare(0, owner.size(), owner) == 0 &&
+          spName.compare(owner.size(), 2, "::") == 0)
         prefix = owner.size() + 2;
     if (prefix)
     {

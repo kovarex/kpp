@@ -51,7 +51,7 @@ kpp --debug-info --exe out.exe program.kpp
   names the PDB gives a stack's callers).
 - Variables and types, in an unoptimized build ("Variables and types" below): every parameter and local, `this` too,
   by its kpp name and visible in its block, with its type; every class with its members, bases and vtable pointer as
-  kpp lays it out, named as kpp's IR names it (`game::Entity`, `Vector<int32>`). An optimized build with
+  kpp lays it out, named as kpp's IR names it, in the debugger's spelling ("Names" below). An optimized build with
   `--debug-info` (build.kpp's fastdebug) keeps the line tables alone (`emissionKind: LineTablesOnly`).
 - Not covered: the startup functions of global initializers (no lines); a function's static locals (globals of the
   program, not described yet).
@@ -62,6 +62,29 @@ and as 64, and its variables and types in the PDB against `values.expected`, the
 `--tests`, its tests' and runner's names and file; determinism.ps1 checks that the IR with `--debug-info` does not
 depend on the thread count. The spec's language/throw_from_handler_cleans_up_enclosing_scope builds with
 `--debug-info`: LLVM's verifier checks a handler's cleanups only in a module with debug information.
+
+## Names
+
+Functions, classes and enumerations are named in the debug information as kpp's IR names them (TypeTable::toString,
+qualified: `game::Entity`, `Vector<int32>`, `sum(Vector<int32>&)`), but spelled for a debugger where the IR's name
+carries a mark that is there only to keep two IR names apart:
+- A specialisation's instance is named by the arguments that made it: `Box<int64*>` for `Box<T*>`'s instance,
+  `SharedState<void>` for the specialisation written for `void`, where the IR has `Box<int64>/spec17b61408_0` and
+  `SharedState/spec64aaeb75_0` (the specialisation's number in its file). A function's parameter of such a type is
+  spelled so too: `named<int64*>(const Box<int64*>&)`.
+- An empty pack is nothing: `Chain<int8>` and `makeShared<RegexProgram>()`, where the IR has `Chain<int8, >` and
+  `makeShared<RegexProgram, >()`. (A class's pack before another of its arguments keeps its brackets, `Inner<[],
+  int32>`, which tell two instances apart.)
+
+The IR's names do not change: a debugger's name is made beside them from the same types (DebuggerSpelling,
+compiler\src\TypeTable.hpp, while Emitter::debuggerClassName and debuggerFunctionName make one; a class template's
+member defined out of the class takes its declaration's, Instantiation::spelled), and a type's identifier in the debug
+information is its IR name's hash. A file's private name keeps its file
+(`TextPieces.kpp@4d53499e::std::codePointBytes`), and a lambda its function and number
+(`main::__lambda_cdeb5aa9_0::operator()()`, `SharedState<void>::get::__lambda_58b8a459_0`). A lambda in a template's
+instance keeps the instance's mark (`first#7cf9d77d20fc4a3b::__lambda_71c04466_0#7cf9d77d20fc4a3b`), with no arguments
+to name a partial specialisation by: one in a member of `Box<T*>` is `Box/spec9c8c3980_0::get#cb5de2f9d2df1fd0::...`.
+The code that folded instances share has a name of its own (design.md 37).
 
 ## Variables and types
 
@@ -108,9 +131,9 @@ In a debug build (unoptimized) `--debug-info` describes the program's data too:
   access as written (`private:` in a class's public part, and so on), their static data members (LF_STMEMBER), their
   bases at their offsets with their access, a polymorphic class's vtable pointer (CodeView's LF_VFUNCTAB), an
   anonymous struct's or union's members as the enclosing class's (as MSVC's PDBs list them: String's `heapChars`). A
-  class or enum is named as kpp's IR names it, the whole spelling (TypeTable::toString, qualified: `game::Entity`,
-  `Vector<Vector<int32>>`, every template argument with the defaults), which identifies it too: the natvis rules match
-  these names ("Values in Visual Studio" below).
+  class or enum is named as kpp's IR names it, the whole spelling in the debugger's ("Names" above; qualified:
+  `game::Entity`, `Vector<Vector<int32>>`, every template argument with the defaults), which identifies it too: the
+  natvis rules match these names ("Values in Visual Studio" below).
 
 Each class is defined once in the program, in its home module (the hash of its name over the modules, as a first use's
 home), and declared in every other module that names it (DIFlagFwdDecl, the same identifier): lld-link merges the
@@ -182,10 +205,11 @@ library's values as values (compiler\src\natvis.cpp):
   kpp/debugvalue_reads_every_alternative.
 
 The type names are kpp's (TypeTable::toString, qualified: `HashTable<Pair<String, int32>, String, HashMapKey<String,
-int32>, Hash<String>, EqualTo<String>, true>`), each instance's full argument list, made in one place: the debug
-information names its classes (Emitter::debuggerTypeName and debuggerClassName, compiler\src\Codegen\DebugInfo.inl)
-and hands the classes it defines with those names to the natvis (CodegenResult::debugClasses, the classes of every
-module, a compile server's build too), whose per-instance rules are of those classes by those names. Closing angle
+int32>, Hash<String>, EqualTo<String>, true>`), each instance's full argument list in the debugger's spelling
+("Names"), made in one place: the debug information names its classes (Emitter::debuggerTypeName and
+debuggerClassName, compiler\src\Codegen\DebugInfo.cpp) and hands the classes it defines with those names to the
+natvis (CodegenResult::debugClasses, the classes of every module, a compile server's build too), whose per-instance
+rules are of those classes by those names. Closing angle
 brackets are kept apart, `RbNode<Pair<String, int32> >`, as MSVC's PDBs do: Visual Studio's expression evaluator reads
 `>>` as a shift, so neither a cast to `RbNode<Pair<String, int32>>` nor a rule for a `Map<String, int32>`'s tree could
 name it.

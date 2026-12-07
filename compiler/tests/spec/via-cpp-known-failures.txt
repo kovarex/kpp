@@ -8,3 +8,4 @@ fails interop/release_entry_keeps_the_lines_inlined_into_it  a release build's f
 build interop/gcc_asm_statements  GCC's asm statements: the writer writes the code generator's own asm calls (nop, pause, yield, cpuid), not a program's template and constraints
 build kpp/server_asm_statement_moved_and_edited  GCC's asm statement, as interop/gcc_asm_statements
 fails kpp/folded_code_named_as_no_instance  the C++ back end folds no instances: each caller is its own function, named by the C++ compiler
+fails kpp/debug_names_spell_a_specialisation_by_its_arguments  the PDB has the C++ back end's classes and functions, as the C++ compiler names them

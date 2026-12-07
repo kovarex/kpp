@@ -7,6 +7,35 @@
 #include <string>
 #include <vector>
 
+// A debugger's spelling of types, for the names of debug information's types and functions (Codegen/DebugInfo.cpp), in force on
+// a thread while a DebuggerSpelling::Scope lasts: TypeTable::toString then writes an empty parameter pack at the end of a
+// class's arguments as nothing, with no comma before it (`ThreadArguments<Loader*>`, not `ThreadArguments<Loader*, >`), and a
+// specialisation's class with the arguments the program names it by, where the spelling can tell them, in place of its mark
+// (`SharedState<void>`, not `SharedState/spec64aaeb75_0`); a pack before another argument keeps its brackets, which tell two
+// instances apart. The IR's names, which tell every two types apart, never take it.
+struct DebuggerSpelling
+{
+  // Instance t of a specialisation: its arguments as its primary template's, in brackets (`<void>`, `<Loader*>`); empty
+  // when they are not known (the mark stays).
+  virtual std::string specialisationArguments(const Ty* t) const = 0;
+  // A specialisation in the path of what is declared in it (a member's, a closure's): its arguments, in brackets, when the
+  // specialisation names them all (a full one's); else empty.
+  virtual std::string specialisationWritten(const Decl* spec) const = 0;
+
+  struct Scope
+  {
+    explicit Scope(const DebuggerSpelling* spelling) : saved(current) { current = spelling; }
+    ~Scope() { current = saved; }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+    const DebuggerSpelling* saved;
+  };
+  static inline thread_local const DebuggerSpelling* current = nullptr;
+
+protected:
+  ~DebuggerSpelling() = default;
+};
+
 class TypeTable
 {
 public:

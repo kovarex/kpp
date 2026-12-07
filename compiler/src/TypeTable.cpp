@@ -1031,7 +1031,12 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
   // template over them (`std::Vector<Box<int32*>::Inner>`), and one member function of the classes, served both, silently.
   auto specialisationOf = [](Decl* p) -> std::string
   {
-    return p->kind == NodeKind::ClassDecl && (p->flags & DF_Specialization) ? "/spec" + numberInFile(p) : std::string();
+    if (p->kind != NodeKind::ClassDecl || !(p->flags & DF_Specialization))
+      return std::string();
+    if (DebuggerSpelling::current) // (a debugger's: the arguments, where the specialisation names them all)
+      if (std::string written = DebuggerSpelling::current->specialisationWritten(p); !written.empty())
+        return written;
+    return "/spec" + numberInFile(p);
   };
   // A class or enum with the namespaces and classes around it (qualified), and a class declared
   // in a function with its number in its file, since its path alone may not be unique.
@@ -1140,6 +1145,12 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         break;
       }
       s += declName(t->decl);
+      if (DebuggerSpelling::current && t->decl && (t->decl->flags & DF_Specialization))
+        if (std::string shown = DebuggerSpelling::current->specialisationArguments(t); !shown.empty())
+        {
+          s += shown; // (a debugger's: a specialisation's instance with the arguments that made it)
+          break;
+        }
       if (!t->args.empty())
       {
         // A pack that is one argument before another (a member class template's enclosing pack, Inner<[int8, int16],
@@ -1147,10 +1158,13 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         // instances of other arguments one name, which the IR's names are (until 2026-12-02 Outer<i8, i16>::Inner<i32>
         // and Outer<i8>::Inner<i16, i32> had one function `Outer::Inner<int8, int16, int32>::count()`, silently).
         s += "<";
-        for (size_t i = 0; i < t->args.size(); ++i)
+        for (size_t i = 0, written = 0; i < t->args.size(); ++i)
         {
           bool bracket = t->args[i] && t->args[i]->kind == TyKind::Pack && i + 1 < t->args.size();
-          s += (i ? ", " : "") + std::string(bracket ? "[" : "") + toString(t->args[i], symbols, qualified) + (bracket ? "]" : "");
+          std::string one = toString(t->args[i], symbols, qualified);
+          if (DebuggerSpelling::current && !bracket && one.empty())
+            continue; // (a debugger's: an empty pack at the end is nothing, with no comma before it)
+          s += (written++ ? ", " : "") + std::string(bracket ? "[" : "") + one + (bracket ? "]" : "");
         }
         s += ">";
       }

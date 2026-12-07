@@ -1,0 +1,94 @@
+// spec: in the debug information a specialisation's instance is named by the arguments that made it, as C++ names it (`Box<int64*>::get` for `Box<T*>`'s, `Box<bool>::get` for the one written for bool), not by its IR name, which has the specialisation's number in its file (`Box<int64>/spec<hash>_0::get`), and an empty pack is nothing (`Chain<int8>::depth`, `named<int64*>(const Box<int64*>&)`, not `Chain<int8, >` and `named<int64*, >`); a release build's line tables name them alike, a member with its parameters (`Box<int64*>::get() const`)
+// kovarex's finding: a crash's stack in Visual Studio named `std::ThreadArguments<PackagePathAdapter*,>/spec0830e496_0::invokeWith<void() PackagePathAdapter::*,>`
+// kpp: --debug-info --lib -ldbghelp
+// target: windows (dbghelp.h and the PDB)
+extern "C" import "windows.h";
+extern "C" import "dbghelp.h";
+
+// The function that called this one, as the PDB beside the executable names it. (Its callers use its 1 after the call, so that
+// an optimized build calls it from them, not from a tail call.)
+[[noinline]] i32 caller()
+{
+  void* frames[2] = {};
+  if (RtlCaptureStackBackTrace(0, 2, frames, nullptr) != 2)
+  {
+    std::println("no caller");
+    return 0;
+  }
+  char directory[MAX_PATH] = {};
+  for (DWORD i = GetModuleFileNameA(nullptr, directory, MAX_PATH); i > 0; --i)
+    if (directory[i - 1] == '\\')
+    {
+      directory[i - 1] = 0;
+      break;
+    }
+  HANDLE process = GetCurrentProcess();
+  static bool started = SymInitialize(process, directory, TRUE) != 0;
+  u64 buffer[(sizeof(SYMBOL_INFO) + 512) / 8 + 1] = {};
+  SYMBOL_INFO* symbol = (SYMBOL_INFO*)buffer;
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 512;
+  DWORD64 displacement = 0;
+  if (!started || !SymFromAddr(process, DWORD64(frames[1]) - 1, &displacement, symbol))
+  {
+    std::println("no name");
+    return 0;
+  }
+  std::println(std::StringView(symbol->Name));
+  return 1;
+}
+
+template<typename T>
+struct Box
+{
+  T item;
+
+  [[noinline]] i32 get() const { return caller() + 1; }
+};
+
+template<typename T>
+struct Box<T*>
+{
+  T* item = nullptr;
+
+  [[noinline]] i32 get() const { return caller() + 2; }
+};
+
+template<>
+struct Box<bool>
+{
+  bool item = false;
+
+  [[noinline]] i32 get() const { return caller() + 3; }
+};
+
+template<typename... Ts>
+struct Chain;
+
+template<typename Head, typename... Tail>
+struct Chain<Head, Tail...>
+{
+  [[noinline]] i32 depth() const { return caller() + 4 + i32(sizeof...(Tail)); }
+};
+
+template<typename T, typename... Rest>
+[[noinline]] i32 named(const Box<T>& box, Rest... rest)
+{
+  i32 first = caller();
+  return first + box.get() + i32(sizeof...(rest));
+}
+
+int main()
+{
+  Box<i32> a{5};
+  Box<i64*> b;
+  Box<bool> c;
+  Chain<i8> chain;
+  i32 sum = a.get();
+  sum += b.get();
+  sum += c.get();
+  sum += chain.depth();
+  sum += named(b);
+  std::println(sum);
+  return 0;
+}

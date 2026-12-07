@@ -3284,8 +3284,9 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
                        std::vector<std::string>& problems)
 {
   // The library's class definitions at namespace scope, by name.
-  // A specialization (`Vector<bool>`) is named with /spec<token> in the PDB (B's names): a wildcard
-  // rule misses it, so one of a class with a rule is a problem.
+  // A specialization's instance is named by its arguments in the PDB (`Vector<bool>`, docs/debugging.md
+  // "Names"): a wildcard rule matches it and reads its primary template's members, so one of a class
+  // with a rule is a problem.
   std::map<std::string, std::pair<const ClassDecl*, const ParsedFile*>> library;
   std::set<std::string> specialized;
   std::function<void(Span<Decl*>, const ParsedFile*)> collect = [&](Span<Decl*> decls, const ParsedFile* file)

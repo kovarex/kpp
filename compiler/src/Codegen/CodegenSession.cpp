@@ -653,7 +653,7 @@ static void emitInstantiation(Emitter& em, const Instantiation& item)
 #ifdef _WIN32
   if (callWithStackGuard([](void* p) {
     auto* c = static_cast<EmitCall*>(p);
-    c->e->emitFunction(c->item->f, c->item->args, c->item->classTy, c->item->name);
+    c->e->emitFunction(c->item->f, c->item->args, c->item->classTy, c->item->name, c->item->spelled);
   }, &call))
   {
     static char message[1024];
@@ -663,7 +663,7 @@ static void emitInstantiation(Emitter& em, const Instantiation& item)
     TerminateProcess(GetCurrentProcess(), 3);
   }
 #else
-  em.emitFunction(item.f, item.args, item.classTy, item.name);
+  em.emitFunction(item.f, item.args, item.classTy, item.name, item.spelled);
 #endif
   em.currentRequestedBy.clear();
   em.currentChain.reset();
