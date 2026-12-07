@@ -4,6 +4,12 @@ struct MarkdownOptions
   bool tables = false;
   // An id on every heading, as GitHub makes them (README.md): links to #a-heading work.
   bool headingIds = false;
+  // For text the site's own authors did not write, such as a forum's posts: raw HTML is written as the text it is,
+  // escaped, and a link's or image's destination is written empty unless it is relative or its scheme is http, https
+  // or mailto (README.md).
+  bool safe = false;
+  // A rel attribute on every link ("nofollow ugc" on links that visitors wrote); empty: none.
+  std::String linkRel;
   // Called with every link's and image's destination (percent-encoded, as written in the HTML);
   // what it returns is written instead. A site uses it to turn links to .md files into .html.
   std::Function<std::String(const std::String&)> rewriteLink;

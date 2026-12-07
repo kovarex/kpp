@@ -93,3 +93,72 @@ test rewritingLinks
   check(markdownToHtml("[a](design.md) [b](x.png) ![c](d.md)", options) ==
         "<p><a href=\"design.html\">a</a> <a href=\"x.png\">b</a> <img src=\"d.html\" alt=\"c\" /></p>\n");
 }
+
+// What visitors write: raw HTML shown as the text it is, and only relative, http, https and mailto destinations kept.
+test safe
+{
+  MarkdownOptions options;
+  options.safe = true;
+  check(markdownToHtml("a <span onclick=\"x()\">b</span> std::Vector<i32> `<b>`", options) ==
+        "<p>a &lt;span onclick=&quot;x()&quot;&gt;b&lt;/span&gt; std::Vector&lt;i32&gt; <code>&lt;b&gt;</code></p>\n");
+  check(markdownToHtml("<script>alert(1)</script>\n\n<div>\n*raw*\n</div>\n\n*md*", options) ==
+        "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n<p>&lt;div&gt;\n*raw*\n&lt;/div&gt;</p>\n<p><em>md</em></p>\n");
+  check(markdownToHtml("[a](javascript:alert(1)) [b](JavaScript:x) [c](data:text/html,x) ![d](vbscript:x) "
+                       "[e](java&#9;script:x) <javascript:y>", options) ==
+        "<p><a href=\"\">a</a> <a href=\"\">b</a> <a href=\"\">c</a> <img src=\"\" alt=\"d\" /> <a href=\"\">e</a> "
+        "<a href=\"\">javascript:y</a></p>\n");
+  check(markdownToHtml("[a](https://kpp.net) [b](HTTP://x.org) [c](/forum/t/1#p2) [d](page.md?x=a:b) [e](#p3) "
+                       "<me@kpp.net> [f]\n\n[f]: //kpp.net/x", options) ==
+        "<p><a href=\"https://kpp.net\">a</a> <a href=\"HTTP://x.org\">b</a> <a href=\"/forum/t/1#p2\">c</a> "
+        "<a href=\"page.md?x=a:b\">d</a> <a href=\"#p3\">e</a> <a href=\"mailto:me@kpp.net\">me@kpp.net</a> "
+        "<a href=\"//kpp.net/x\">f</a></p>\n");
+  // Off by default: CommonMark passes raw HTML and every destination through.
+  check(markdownToHtml("<b>x</b> [a](javascript:x)") == "<p><b>x</b> <a href=\"javascript:x\">a</a></p>\n");
+}
+
+test linkRel
+{
+  MarkdownOptions options;
+  options.linkRel = "nofollow ugc";
+  check(markdownToHtml("[a](https://x.org \"t\") <https://y.org> ![i](z.png)", options) ==
+        "<p><a href=\"https://x.org\" title=\"t\" rel=\"nofollow ugc\">a</a> "
+        "<a href=\"https://y.org\" rel=\"nofollow ugc\">https://y.org</a> <img src=\"z.png\" alt=\"i\" /></p>\n");
+}
+
+// markdownToHtml throws nothing (README.md): 20,000 texts made of pieces that start and end Markdown's constructs, each
+// with tables and safe off and on.
+test noTextThrows
+{
+  std::Vector<std::StringView> pieces = {"|", "-", ":", "\n", " ", "  ", "\t", "[", "]", "(", ")", "<", ">", "!", "*", "_", "`",
+                                         "```", "~~~", "#", "=", "\\", "&", ";", "a", "foo", "[foo]: /url", "http://x.y", "<div>",
+                                         "</div>", "> ", "1. ", "- ", "    ", "\"", "&#9;", "&amp;", "\r", "\r\n", "|-|", "| a |",
+                                         ":--", "--:", "<!--", "-->", "<?", "<![CDATA[", "]]>", "<a href=\"x\">", "javascript:",
+                                         "\xC3\xA9", "\xF0\x9F\x98\x80", std::StringView("\0", 1), "\xFF"};
+  u64 state = 12345;
+  auto next = [&state](u64 below) -> u64
+  {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return (state >> 33) % below;
+  };
+  for (i32 round = 0; round < 20000; ++round)
+  {
+    std::String text;
+    for (u64 n = next(40); n > 0; --n)
+      text << pieces[i32(next(u64(pieces.size())))];
+    for (i32 mode = 0; mode < 4; ++mode)
+    {
+      MarkdownOptions options;
+      options.tables = (mode & 1) != 0;
+      options.safe = (mode & 2) != 0;
+      try
+      {
+        (void)markdownToHtml(text, options);
+      }
+      catch (const std::Exception& e)
+      {
+        check(false, "markdownToHtml threw ", e.what(), " (round ", round, ", mode ", mode, ")");
+        return;
+      }
+    }
+  }
+}

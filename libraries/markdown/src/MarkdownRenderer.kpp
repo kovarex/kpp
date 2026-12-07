@@ -33,7 +33,8 @@ struct MarkdownRenderer
 
   std::String destination(MarkdownNode* node) const
   {
-    return this.options.rewriteLink ? this.options.rewriteLink(node->destination) : node->destination;
+    std::String written = this.options.rewriteLink ? this.options.rewriteLink(node->destination) : node->destination;
+    return this.options.safe && !markdownSafeDestination(written) ? std::String() : written;
   }
 
   void children(MarkdownNode* node)
@@ -161,9 +162,21 @@ struct MarkdownRenderer
         this.newline();
       }
       case MarkdownType::htmlBlock:
+      {
         this.newline();
-        this.literal(node->literal);
+        if (this.options.safe)
+        {
+          std::StringView typed = node->literal;
+          while (!typed.empty() && typed.back() == '\n')
+            typed = typed.substr(0, typed.size() - 1);
+          this.literal("<p>");
+          this.escaped(typed);
+          this.literal("</p>");
+        }
+        else
+          this.literal(node->literal);
         this.newline();
+      }
       case MarkdownType::table:
       {
         this.newline();
@@ -232,6 +245,11 @@ struct MarkdownRenderer
           this.literal("\" title=\"");
           this.escaped(node->title);
         }
+        if (!this.options.linkRel.empty())
+        {
+          this.literal("\" rel=\"");
+          this.escaped(this.options.linkRel);
+        }
         this.literal("\">");
         this.children(node);
         this.literal("</a>");
@@ -250,7 +268,11 @@ struct MarkdownRenderer
         }
         this.literal("\" />");
       }
-      case MarkdownType::htmlInline: this.literal(node->literal);
+      case MarkdownType::htmlInline:
+        if (this.options.safe)
+          this.escaped(node->literal);
+        else
+          this.literal(node->literal);
       default:
     }
   }
@@ -260,3 +282,23 @@ struct MarkdownRenderer
   bool lastWasNewline = true; // the last thing written was exactly "\n", or nothing
   std::Vector<std::String> ids;
 };
+
+// A destination a page links to whoever wrote it: a relative one (no scheme: no ':' before the first '/', '?' or '#')
+// or one whose scheme is http, https or mailto, in any letter case.
+bool markdownSafeDestination(std::StringView destination)
+{
+  for (i32 i = 0; i < destination.size(); ++i)
+  {
+    char c = destination[i];
+    if (c == '/' || c == '?' || c == '#')
+      return true;
+    if (c == ':')
+    {
+      std::String scheme;
+      for (char s : destination.substr(0, i))
+        scheme << char(s >= 'A' && s <= 'Z' ? s + ('a' - 'A') : s);
+      return scheme == "http" || scheme == "https" || scheme == "mailto";
+    }
+  }
+  return true;
+}

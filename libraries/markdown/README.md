@@ -35,16 +35,24 @@ out to be the whole spec (conformance/run.cmd checks every example).
 - `headingIds`: `id` on every heading, as GitHub makes it, so that links to `#a-heading` work:
   the heading's text lowercased, spaces as `-`, letters, digits, `-` and `_` kept and the rest
   dropped; a repeated id gets `-1`, `-2`...
+- `safe`: for text that the site's own authors did not write, such as a forum's posts. Raw HTML,
+  inline or a block, is written as the text it is, escaped (`std::Vector<i32>` stays visible; a
+  block becomes a paragraph of its text), and a link's or image's destination is written empty
+  unless it is relative (no `:` before its first `/`, `?` or `#`) or its scheme is `http`,
+  `https` or `mailto`, in any letter case: `javascript:`, `data:` and the like are not linked.
+  Parsing is CommonMark's either way; only what is written changes.
+- `linkRel`: a `rel` attribute on every link, such as `nofollow ugc` on links that visitors
+  wrote.
 
-**Not done**, on purpose: raw HTML passes through unchanged (CommonMark's rule), so the input
-must be trusted, as this repository's own documents are. There is no "safe" mode yet.
+Without `safe`, raw HTML passes through unchanged and every destination is linked (CommonMark's
+rule), so the input must be trusted, as this repository's own documents are.
 
 ## API
 
 | | |
 |---|---|
 | `String markdownToHtml(StringView text, const MarkdownOptions& = {})` | the document's HTML |
-| `MarkdownOptions` | `tables`, `headingIds`, and `rewriteLink`: a `Function<String(const String&)>` called with every link's and image's destination (percent-encoded), whose result is written instead; a site turns `.md` links into `.html` with it |
+| `MarkdownOptions` | `tables`, `headingIds`, `safe`, `linkRel`, and `rewriteLink`: a `Function<String(const String&)>` called with every link's and image's destination (percent-encoded), whose result is written instead; a site turns `.md` links into `.html` with it |
 
 Text is UTF-8; line ends are `\n`, `\r\n` or `\r`; a zero byte becomes U+FFFD, as the spec says.
 `markdownToHtml` throws nothing: every text is a CommonMark document.
@@ -69,7 +77,9 @@ heading ids on (one run on PC-PRACOVNA).
 ## Tests
 
 `kpp --test` in this directory, or `kpp --test libraries/markdown` anywhere: the library's own
-tests, a few per construct and option (`tests/MarkdownTests.kpp`).
+tests, a few per construct and option, and 20,000 texts made of the pieces that start and end
+Markdown's constructs, rendered with tables and `safe` off and on, none of which throws
+(`tests/MarkdownTests.kpp`).
 
 ## License
 
