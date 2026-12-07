@@ -1,0 +1,21 @@
+// spec: MSVC's 128-bit products and segment reads are each an instruction, as MSVC and clang-cl give them, not a call of a function no library has: _umul128 and _mul128 (the product's high half stored through the third argument, its low half given), __umulh and __mulh (the high half), and __readgsqword and __readgsdword (x86-64 Windows' GS is the thread's TEB: winnt.h's NtCurrentTeb reads its Self at GS:[0x30], the thread's id is at GS:[0x48]); with MinGW-w64's headers too, whose _umul128 is a union with an __int128
+// for Unreal Engine's Core (RapidJSON's DiyFp and BigInteger and xxhash call _umul128, WindowsModuleDiagnostics NtCurrentTeb); the expected output is MSVC's and clang-cl's for the same program written in C++
+// target: windows (MSVC's intrinsics and the TEB)
+// arch: x86_64 (x86's mul and GS segment)
+extern "C" import "windows.h";
+extern "C" import "intrin.h";
+
+i32 main()
+{
+  u64 high = 0;
+  u64 low = _umul128(0xFFFFFFFFFFFFFFFFULL, 3, &high);
+  std::println(low, " ", high);
+  i64 signedHigh = 0;
+  i64 signedLow = _mul128(-5, 0x4000000000000000LL, &signedHigh);
+  std::println(signedLow, " ", signedHigh);
+  std::println(__umulh(0x8000000000000000ULL, 6), " ", __mulh(-3, 0x4000000000000000LL));
+  void* teb = NtCurrentTeb();
+  bool self = reinterpret_cast<void*>(__readgsqword(0x30)) == teb;
+  std::println(teb != nullptr, " ", self, " ", __readgsdword(0x48) == GetCurrentThreadId());
+  return 0;
+}

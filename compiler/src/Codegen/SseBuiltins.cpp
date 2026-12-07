@@ -2042,6 +2042,54 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     fn += "  " + r + " = zext i1 " + found + " to i8\n";
     return Value{r, types.intType(8, true)};
   }
+  // (a result as the function's declaration types it, where a header declares it)
+  auto declared = [&](Value v) {
+    auto* f = n->resolved && n->resolved->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(n->resolved) : nullptr;
+    return f ? convert(v, declType(f)->inner, c) : v;
+  };
+  if (name == "_umul128" || name == "_mul128" || name == "__umulh" || name == "__mulh")
+  {
+    // The 128-bit product of two 64-bit integers, unsigned (_umul128, __umulh) or signed (_mul128, __mulh), as MSVC
+    // and clang-cl emit it, one mul: _umul128 and _mul128 store its high half through their third argument and give
+    // its low half, __umulh and __mulh give its high half. They were calls of functions no library has (MSVC has them
+    // as intrinsics only), a link error; MinGW-w64's _umul128 is a union with an __int128, which the import does not read.
+    bool full = name.ends_with("mul128"), isSigned = name == "_mul128" || name == "__mulh";
+    if (c->args.size() != (full ? 3u : 2u))
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    const Ty* i64 = types.intType(64, !isSigned);
+    std::string a = convert(rvalue(c->args[0]), i64, c).text, b = convert(rvalue(c->args[1]), i64, c).text;
+    std::string extend = isSigned ? "sext" : "zext", wa = newTemp(), wb = newTemp(), product = newTemp();
+    std::string shifted = newTemp(), high = newTemp();
+    fn += "  " + wa + " = " + extend + " i64 " + a + " to i128\n";
+    fn += "  " + wb + " = " + extend + " i64 " + b + " to i128\n";
+    fn += "  " + product + " = mul " + (isSigned ? "nsw" : "nuw") + " i128 " + wa + ", " + wb + "\n";
+    fn += "  " + shifted + " = " + (isSigned ? "ashr" : "lshr") + " i128 " + product + ", 64\n";
+    fn += "  " + high + " = trunc i128 " + shifted + " to i64\n";
+    if (!full)
+      return declared(Value{high, i64});
+    std::string place = convert(rvalue(c->args[2]), types.pointer(types.voidType()), c, true).text, low = newTemp();
+    fn += "  store i64 " + high + ", ptr " + place + "\n";
+    fn += "  " + low + " = trunc i128 " + product + " to i64\n";
+    return declared(Value{low, i64});
+  }
+  if ((name.starts_with("__readgs") || name.starts_with("__readfs")) && sh.target.arm64())
+    unsupported(c, name + " (x86's segment registers) for " + sh.target.triple);
+  if (int bits = bitsOf({{"__readgsbyte", 8}, {"__readgsword", 16}, {"__readgsdword", 32}, {"__readgsqword", 64},
+                         {"__readfsbyte", 8}, {"__readfsword", 16}, {"__readfsdword", 32}, {"__readfsqword", 64}}))
+  {
+    // The integer at the offset given in the GS or FS segment (on x86-64 Windows GS is the thread's TEB: winnt.h's
+    // NtCurrentTeb reads its Self, GS:[0x30]), as clang-cl emits it: a volatile load through address space 256 (GS) or
+    // 257 (FS). It was a call of a function no library has (MSVC has them as intrinsics only), a link error.
+    if (c->args.size() != 1)
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    std::string space = name[6] == 'g' ? "256" : "257", iN = "i" + std::to_string(bits);
+    std::string offset = convert(rvalue(c->args[0]), types.intType(32, true), c).text, wide = newTemp(), at = newTemp();
+    std::string r = newTemp();
+    fn += "  " + wide + " = zext i32 " + offset + " to i64\n";
+    fn += "  " + at + " = inttoptr i64 " + wide + " to ptr addrspace(" + space + ")\n";
+    fn += "  " + r + " = load volatile " + iN + ", ptr addrspace(" + space + ") " + at + ", align " + std::to_string(bits / 8) + "\n";
+    return declared(Value{r, types.intType(bits, true)});
+  }
   if (name.starts_with("_Interlocked"))
   {
     // MSVC's interlocked operations (Unreal's WindowsPlatformAtomics), each one instruction, sequentially consistent as

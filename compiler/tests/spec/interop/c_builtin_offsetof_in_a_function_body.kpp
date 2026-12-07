@@ -1,0 +1,11 @@
+// spec: C's offsetof in a C header's function, stddef.h's __builtin_offsetof(T, member) (clang's and GCC's), is the member's offset, as kpp's offsetof is: a member's, a nested member's path with an array element's, and __builtin_offsetof written itself (`8 28 7`)
+// found by thread UE (2026-12-07): winnt.h's NtCurrentTeb reads its TEB's Self through FIELD_OFFSET, `((LONG)__builtin_offsetof(NT_TIB, Self))` in MinGW-w64's winnt.h and in the Windows SDK's with clang, which Unreal's WindowsModuleDiagnostics calls ("codegen does not support a call that did not resolve yet")
+extern "C" import "c_builtin_offsetof_in_a_function_body.h";
+
+i32 main()
+{
+  spec_offset_outer outer;
+  outer.inner.values[1] = 7;
+  std::println(spec_offset_of_second(), " ", spec_offset_of_value(), " ", spec_offset_read(&outer));
+  return 0;
+}
