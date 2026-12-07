@@ -1,6 +1,6 @@
 /* The rules where C and C++ differ, one function each, in what C code that Factorio links relies on
-   (libraries\vorbis, ogg, zlib, trio, minizip, curl, SDL3: "as C++" errors of
-   docs/path-to-factorio.md's C libraries). Converted as C (--convert's C mode), built and run, it
+   (libraries\vorbis, ogg, zlib, trio, minizip, curl, SDL3: their "as C++" errors).
+   Converted as C (--convert's C mode), built and run, it
    prints what its C build prints (tests\convert_c.expected). */
 #include <stdio.h>
 #include <stdlib.h>

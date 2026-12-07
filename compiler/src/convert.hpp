@@ -1,6 +1,6 @@
 #pragma once
 // The C++ to kpp converter: rewrites parsed and resolved C++ files into kpp sources.
-// See docs/path-to-factorio.md. It does the mechanical part (preprocessor lines, forward
+// See readme.md, "Existing code". It does the mechanical part (preprocessor lines, forward
 // declarations, `this->`, `implicit`, `fallthrough`, `std::` names) and reports what it could not
 // do, so that the compiler's errors on the output are the worklist.
 #include "Ast/Ast.hpp"

@@ -66,7 +66,7 @@ fastdebug is `config::debug` true, optimized):
 | kpp inlining of trivial functions | on | on |
 
 **Whole-program optimization (2026-11-04).** `--lto full` is kpp's part of factorio-in-kpp's final
-configuration, kpp's FinalRelease ([final-release.md](final-release.md)): the official Factorio builds
+configuration, kpp's FinalRelease: the official Factorio builds
 are compiled with `/GL` and linked with `/LTCG`, one optimization over the whole program, its C and
 C++ libraries included. With `--lto full` the modules become bitcode for full LTO (`-flto`, not
 `-flto=thin`), and lld merges them, with the C libraries a configuration builds with `-flto`

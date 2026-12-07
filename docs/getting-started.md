@@ -78,22 +78,25 @@ Targets, configurations (`debug`, `release`, your own), library options and the 
 
 ## Measuring the readme's compile times yourself
 
-In a checkout of the game in kpp (wube/kpp-factorio, its kpp branch), with the kpp you installed:
+The readme's OpenTTD table is measured on OpenTTD in kpp, the branch kpp of
+[kovarex/OpenTTD](https://github.com/kovarex/OpenTTD/tree/kpp), whose README says what its build needs. In a checkout
+of it, with the kpp you installed:
 
 ```
 kpp measure
 ```
 
-It times, in 3 rounds, each row of the readme's Factorio table: an edit of one function and an edit of an
-inline function used across the game (each made, built, put back and built, through the compile
-server), the clean build of the game (the server stopped, the C and C++ libraries kept), and the whole
-builds of factorio.exe and factorio-test.exe (the libraries too). It prints kpp's version, the
-machine and how busy it was before each round, each build's time, and ends with the table, ready to
-paste: each row the average of its rounds. The files it
-edits are put back after every build, also on Ctrl+C, and it starts only when they have no changes
-of their own. `kpp measure --compare D:\Factorio` adds Factorio's own C++ build (FASTBuild) in that
-checkout as a second column; `--rounds N` sets the rounds. What it edits and compares is in the
-project's build.kpp ([build.md](build.md), "kpp measure"), so any project can be measured the same way.
+It times, in 3 rounds, kpp's side of the table's debug rows: an edit of one function and an edit of the template `Clamp` (each
+made, built through the compile server, put back and built again), the clean build of the game, and the whole builds
+of the game and of its unit tests. It prints kpp's version, the machine and how busy it was before each round, each
+build's time, and ends with the table, ready to paste: each row the average of its rounds. The files it edits are put
+back after every build, also on Ctrl+C, and it starts only when they have no changes of their own. `--rounds N` sets
+the rounds. kpp measure gives its builds no `--set`, so on Linux the game needs SDL3 as a system package. What it
+edits is in the project's build.kpp ([build.md](build.md), "kpp measure"), so any project can be measured the same
+way.
+
+The C++ column, with kpp's beside it and the two builds' rounds interleaved, is what the fork's `kpp/build-bench.sh`
+measures on Linux (its usage is in its first lines).
 
 ## Editors
 

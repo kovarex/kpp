@@ -1,4 +1,4 @@
-/* minizip's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built
+/* minizip's differential harness: built
    once with the C library and once converted with it (the C build with zlib's C build, zlib.lib;
    the converted one with the converted zlib, the scoped library it uses), it must print the same bytes.
    It runs:

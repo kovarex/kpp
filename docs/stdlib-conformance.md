@@ -213,7 +213,7 @@ the view. Until 2026-12-02 the view held a pointer to the temporary, and to a te
 view now holds by value as C++'s does.
 
 `<regex>` is Regex (regex.md, 2026-12-02), which came with a second user, OpenTTD; cxxopts' five fixed patterns stay
-hand-written matchers in the game's conversion overrides (docs/path-to-factorio.md, "cxxopts"). It has ECMAScript's
+hand-written matchers in the game's conversion overrides. It has ECMAScript's
 grammar alone: basic, extended, awk, grep and egrep are not declared. It is not a template: its iterators are
 `const char*` (a String's, a StringView's and a C string's), and there is no wregex, regex_traits or locale (imbue).
 `[.name.]` and `[=name=]` take a single byte, not a POSIX name for one (libstdc++'s `[.hyphen.]`). A SubMatch compares

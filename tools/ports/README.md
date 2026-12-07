@@ -24,8 +24,7 @@ it is what the recipe gives.
 ## The recipe
 
 The files of `convert/` are those `programs/factorio/c-libraries/NAME/` holds for one of the game's libraries
-(kpp's `--overrides` directory; [path-to-factorio.md](../../docs/path-to-factorio.md), "Converting the C
-libraries"). Each is optional; `#` starts a comment. Paths name the files where the conversion finds them: upstream's
+(kpp's `--overrides` directory). Each is optional; `#` starts a comment. Paths name the files where the conversion finds them: upstream's
 below `libraries/NAME/`, and those of a library the recipe uses below `libraries/USED/` (its port's `include/`).
 
 | File | What it says |

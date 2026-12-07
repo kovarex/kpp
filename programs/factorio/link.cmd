@@ -24,5 +24,5 @@ echo unresolved externals (lines, then the linker's count):
 %SystemRoot%\System32\find.exe /c "unresolved external symbol" kpp\factorio.exe.link.txt
 %SystemRoot%\System32\findstr.exe /c:"unresolved externals" kpp\factorio.exe.link.txt
 rem Why each one has no definition: left out by a codegen error, never emitted with no error, or a C
-rem name (externals.py; docs/path-to-factorio.md, "The link line").
+rem name (externals.py).
 python -X utf8 externals.py kpp\factorio.exe.link.txt kpp\link-errors.txt

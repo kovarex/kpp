@@ -4,7 +4,7 @@ if defined KPP_HEAVY_HELD goto :heavy_held
 call "%~dp0..\..\tools\heavy\heavy.cmd" "%~f0" %*
 exit /b %errorlevel%
 :heavy_held
-rem The Lua trial (docs/path-to-factorio.md, "Converting Lua"): converts libraries\Lua on its own, its
+rem The Lua trial: converts libraries\Lua on its own, its
 rem .c files as the C++ the game compiles them as (lua.c and luac.c left out, as fbuild.bff leaves them
 rem out), into the directory given as the first argument (%TEMP%\kpp-lua-trial by default), and
 rem builds that alone the way the headline builds the game, with trio's headers for the

@@ -69,13 +69,10 @@ Each game against its own C++ build, in debug unless a row says otherwise. Facto
 The kpp column is the installed kpp 0.2.1340 (bdf11989, 2026-11-10), run as a user runs it: kovarex's `kpp measure`
 in a factorio-in-kpp checkout (8dc0c25e2; the average of 3 rounds, the compile server warm for the edits, the machine
 0-1% busy before each round) on his machine (Ryzen 9 9950X, 32 threads, 128 GB). The C++ edit times were measured on
-the development machine, the same processor (the average of 2 rounds, docs/test-matrix.md). The C++ clean and whole
+the development machine, the same processor (the average of 2 rounds). The C++ clean and whole
 builds are kovarex's own measurement; the clean build is of a precompiled-header change, practically only Factorio
 recompiling. The last two rows are whole builds including all the C and C++ libraries the game links. Both sides
-build full debug information. How they are measured, and the work to bring them down:
-[docs/compile-speed.md](docs/compile-speed.md), [docs/codegen-speed.md](docs/codegen-speed.md),
-[docs/test-matrix.md](docs/test-matrix.md). To measure them on your own machine, run `kpp measure` in a checkout of
-the game ([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
+build full debug information. What makes kpp's builds fast: [docs/compile-speed.md](docs/compile-speed.md).
 
 OpenTTD on Linux (a cloud machine of 4 cores and 15 GB; clang 19 and lld on both sides):
 
@@ -94,14 +91,16 @@ on 2026-12-06: one build at a time, the clean builds' rounds interleaved, kpp fa
 Every round, and the script that ran them, are in the fork's
 [build times](https://github.com/kovarex/OpenTTD/blob/kpp/kpp/README.md#build-times). Since then kpp 0.2.2205 builds
 the game clean in about 40 s ([#212](https://github.com/kovarex/kpp/pull/212)). A member added to a class is no
-incremental build yet: kpp builds the program again (52 s; C++ 58 s, 98 files).
+incremental build yet: kpp builds the program again (52 s; C++ 58 s, 98 files). To measure kpp's debug rows on your
+own machine, run `kpp measure` in a checkout of the fork
+([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
 
 ### Run speed
 
 Factorio's kpp final build runs the game's 45 menu-screen maps in about 0.85x the time of the C++ FinalRelease build
 players get (0.84x to 0.87x across runs), and two real saves in 0.96x and 0.97x: the same configuration and Factorio
 commit on both sides, identical checksums, and no map slower than C++ (kpp f8787782, Factorio 4c178a5b915,
-2026-11-07). How it is measured: [docs/final-release.md](docs/final-release.md).
+2026-11-07).
 
 ### Disk use
 

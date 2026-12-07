@@ -15,7 +15,7 @@ PORT is the port's directory:
                        "directory", the directory below upstream/ that holds upstream's files, and "files", their
                        SHA-256s: every file there must be listed and unchanged (the port's edits are the recipe's)
   convert/             the recipe, the files programs/factorio/c-libraries/NAME/ holds for one of the game's libraries
-                       (docs/path-to-factorio.md, "Converting the C libraries"): defines.txt, undefined.txt,
+                       (tools/ports/README.md, "The recipe"): defines.txt, undefined.txt,
                        interface.txt, includes.txt, inputs.txt, uses.txt, sources.txt, source-edits.txt...; a
                        defines-PLATFORM.txt adds that platform's defines (their names leave undefined.txt there)
 The recipe's paths name the files where convert.cmd finds them: upstream's below libraries/NAME/, and each library

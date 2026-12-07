@@ -53,8 +53,8 @@ rem Factorio's src\Info\BuildVersion.hpp is generated (FASTBuild runs scripts\bu
 rem and git ignores the file): a fresh clone has none, and its VERSION_STRING would be 42 unresolved names.
 if not exist "%FACTORIO%\src\Info\BuildVersion.hpp" goto :nobuildversion
 rem Lua (libraries\Lua): its .c files as the C++ the game compiles them as, with the game's C++
-rem overloads of its API (LuaCPPUtilities.hpp), into kpp\Lua\ (docs/path-to-factorio.md, "Converting
-rem Lua"). No other input has .c files.
+rem overloads of its API (LuaCPPUtilities.hpp), into kpp\Lua\.
+rem No other input has .c files.
 set LUA=%FACTORIO%\libraries\Lua
 set EXT=--ext .cpp,.hpp,.h,.kpp,.c
 rem The C libraries (c-libraries.cmd), first: each converted on its own by C's rules into
@@ -123,7 +123,7 @@ set WHOLEWIN=%FACTORIO%\libraries\CommonUtil %FACTORIO%\libraries\Agui %FACTORIO
 set WHOLEPOSIX=%FACTORIO%\libraries\CommonUtil %FACTORIO%\libraries\Agui %FACTORIO%\libraries\cxxopts %LUA% %FACTORIO%\libraries\crc32fast %SRC% %FACTORIO%\libraries\UnitTest++ %FACTORIO%\tests
 call :whole kpp\whole-debug WHOLEWIN "" || goto :failed
 call :whole kpp\whole-release WHOLEWIN "--convert-release" || goto :failed
-rem And the official builds' FinalRelease (docs/final-release.md): Release's defines with FINAL_RELEASE,
+rem And the official builds' FinalRelease: Release's defines with FINAL_RELEASE,
 rem PACKAGED_BUILD and ALL_IN_ONE, a group whose text it alone has written with config::finalRelease.
 call :whole kpp\whole-final WHOLEWIN "--convert-final" || goto :failed
 rem The same three for Linux (docs/design.md 12, "The game's platforms as config::platform"; CONVERT_LINUX=0
@@ -316,7 +316,7 @@ if not "%CONVERT_LINUX%"=="0" %KPP% %UNUSED% --cinclude %FACTORIO%\libraries\lib
 if not "%CONVERT_LINUX%"=="0" %KPP% %UNUSED% --cinclude %FACTORIO%\libraries\libbacktrace --target freebsd --sysroot ..\..\compiler\build\sysroots\freebsd-x86_64 --ext .kpp --tests %L%\CommonUtil %L%\Agui %L%\cxxopts %L%\Lua %L%\crc32fast %CLIBWHOLE% %L%\UnitTest++ %WHOLE%\src %WHOLE%\tests > nul 2> kpp\unused-freebsd.txt
 if not "%CONVERT_LINUX%"=="0" set UNUSEDFILES=%UNUSEDFILES% kpp\unused-linux.txt kpp\unused-linux-final.txt kpp\unused-freebsd.txt
 python -I ..\..\tools\unused\fix.py "%WHOLE%" %UNUSEDFILES% || goto :failed
-rem The headline number (docs/path-to-factorio.md, "The headline number: how it is measured"):
+rem The headline number:
 rem stderr lines of the full build of exactly CommonUtil, Agui, cxxopts, StackWalker, Lua, crc32fast, the C
 rem libraries and src, not the kpp\Util copy.
 echo == full-src codegen errors: kpp\CommonUtil kpp\Agui kpp\cxxopts kpp\StackWalker kpp\Lua kpp\crc32fast%CLIBKPP% kpp\src (all errors in kpp\full-errors.txt)
@@ -583,7 +583,7 @@ python -I debug-only.py kpp >> kpp\configurations.out.txt
 fc /w kpp\configurations.out.txt tests\configurations.expected > nul && (echo configurations: output as expected& set /a SMOKES+=1) || (echo configurations: OUTPUT DIFFERS & fc /w kpp\configurations.out.txt tests\configurations.expected & goto :failed)
 set "STEP=C rules"
 echo == C rules: tests\convert_c\rules.c, where C and C++ differ (void* conversions, designated initializers, compound literals, C++ keywords as names...), converted as C and run, prints what its C build prints (tests\convert_c.expected)
-rem Pending until the converter's C mode exists (docs/path-to-factorio.md, "Converting the C libraries"):
+rem Pending until the converter's C mode exists:
 rem it is reported, not failed, and a pass while pending fails the run, as spec.cmd's pending snippets do.
 set CRULES=pending
 if exist kpp\convert_c rd /s /q kpp\convert_c

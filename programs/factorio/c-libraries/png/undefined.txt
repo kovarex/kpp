@@ -4,8 +4,8 @@
 # followed to every #if, #ifdef, #ifndef and #elif line that names one, has it undefined at each of the conversion's
 # 191 (the png.h, pngconf.h, zlib.h and zconf.h it reads as C headers too) but six, which the C build reads after
 # libpng's own headers or a system header defined the name, and the conversion, which reads a C header once and not
-# after its includer's lines, without it, to the same code (docs/path-to-factorio.md, "png converts, checked on
-# Linux"): png.h's PNGLCONF_H (pngpriv.h includes pnglibconf.h first, so png.h's #include of it again is nothing);
+# after its includer's lines, without it, to the same code:
+# png.h's PNGLCONF_H (pngpriv.h includes pnglibconf.h first, so png.h's #include of it again is nothing);
 # pngconf.h's PNG_IMPEXP (empty in pngpriv.h, and in pngconf.h off a DLL), PNG_DEPRECATED and PNG_PRIVATE (empty in
 # pngpriv.h, GCC's deprecated attribute in pngconf.h, which the conversion drops); zconf.h's ZLIB_CONST (pngstruct.h's,
 # whose z_stream has a const Bytef* next_in, the converted zlib's a Bytef*, which libpng's assignments are written

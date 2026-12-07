@@ -2,8 +2,8 @@
 # --convert). Each is undefined in the C build too, where it is tested: clang's -E -dD of each source file of the
 # Linux build with the library's flags (build.kpp's, defines.txt: on Linux kpp-native's sdl-linux SDL_build_config.h),
 # followed to every #if, #ifdef, #ifndef and #elif line of the converted files that names one, has it undefined there
-# in every file that reaches the line, or defined by SDL3's own headers (docs/path-to-factorio.md, "Converting the C
-# libraries"). They are Linux's: Windows' conversion and FreeBSD's are still to run, and what their system headers
+# in every file that reaches the line, or defined by SDL3's own headers (tools/ports/README.md,
+# "The recipe"). They are Linux's: Windows' conversion and FreeBSD's are still to run, and what their system headers
 # define comes from their system-macros files, not from here.
 # Not listed, as the C build has them otherwise: what system headers define before SDL3's tests (alloca: stdlib.h's
 # alloca.h; FLT_EPSILON: float.h; LONG64 and X_HAVE_UTF8_STRING: Xmd.h and Xlib.h); SDL_assert.h's __OPTIMIZE__ test

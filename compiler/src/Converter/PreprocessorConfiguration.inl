@@ -254,7 +254,7 @@
   // `.sdlDefines`), then what MSVC itself predefines for x64 and C++, and the Windows SDK names the
   // game tests (sdkddkver.h's version numbers; ENABLE_VIRTUAL_TERMINAL_PROCESSING,
   // DISABLE_NEWLINE_AUTO_RETURN and GUID_DEFINED, which consoleapi.h and guiddef.h define). Name ->
-  // body. docs/path-to-factorio.md, "The configuration".
+  // body.
   const std::map<std::string, std::string> fastDebugDefines = {
     // .defines (Windows)
     {"WIN32_LEAN_AND_MEAN", ""}, {"CRT_NONSTDC_NO_DEPRECATE", ""}, {"_CRT_SECURE_NO_WARNINGS", ""}, {"_SCL_SECURE_NO_WARNINGS", ""},
@@ -299,7 +299,7 @@
   // whose two texts differ as `if constexpr (config::debug)`.
   // With kpp --convert-final, the official builds' FinalRelease: Release's defines with FINAL_RELEASE
   // and PACKAGED_BUILD (fbuild.bff's .BuildVanillaFinalRelease) and ALL_IN_ONE=1, which the
-  // factorio-all-in-one build that packages are made from adds (docs/final-release.md).
+  // factorio-all-in-one build that packages are made from adds.
   bool convertRelease = false;
   bool convertFinal = false;
   std::vector<std::string> convertDefined, convertUndefined; // --convert-define, --convert-undefine

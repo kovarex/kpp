@@ -1,4 +1,4 @@
-/* stb_rect_pack's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with
+/* stb_rect_pack's differential harness: built once with
    the C library (stb_rect_pack.h's implementation as kpp-native's header_only.c compiled it:
    c-libraries\stb_rect_pack\implementation.c) and once converted with it, it must print the same bytes. The game
    packs each sprite it compresses into a staging texture (TextureProcessor: a target of its width and height in

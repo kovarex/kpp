@@ -4,7 +4,7 @@ if defined KPP_HEAVY_HELD goto :heavy_held
 call "%~dp0..\..\tools\heavy\heavy.cmd" "%~f0" %*
 exit /b %errorlevel%
 :heavy_held
-rem The first run of the converted game (docs/path-to-factorio.md, "The first run"). Links it as
+rem The first run of the converted game. Links it as
 rem link.cmd does, but with --stub-missing, a bring-up tool and never a way to ship: every function the
 rem code generator left out (or found no definition of) is a stub that prints its name and line and
 rem aborts when the game reaches it, so the game links and runs up to the first one. The compile's

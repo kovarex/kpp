@@ -1,4 +1,4 @@
-/* libpng's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C
+/* libpng's differential harness: built once with the C
    library and once converted with it (the C build with zlib's C build; the converted one with the converted zlib,
    the scoped library it uses), it must print the same bytes. libpng is the game's PNG reader on Linux and FreeBSD
    (PngLoad's preloadPng, which SpriteLoaders calls for every sprite sheet). It runs:

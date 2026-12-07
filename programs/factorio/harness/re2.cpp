@@ -1,4 +1,4 @@
-// re2's differential harness (docs/path-to-factorio.md, "re2 converts"): built once with the C++ library and once
+// re2's differential harness: built once with the C++ library and once
 // converted with it, it must print the same bytes, and the library's messages on stderr the same text. The game
 // matches with RE2 on patterns of its own (RE2::FullMatch with RE2::Arg's parsers, Consume, Replace, and Match
 // through RegexUtil::replace); the harness runs those, and the rest of the library the game links:

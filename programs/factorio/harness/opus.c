@@ -1,4 +1,4 @@
-/* opus's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* opus's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. The game decodes opus
    (SDL_mixer through opusfile), but its data has no .opus file, so the harness makes its own sound,
    with integers alone: tones, sweeps, noise, silence, clicks, voice-like pulses through two

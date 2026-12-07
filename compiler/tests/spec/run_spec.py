@@ -96,7 +96,7 @@ the I-th, so each part gets a share of every area. CI runs the parts as parallel
 checks it), and its summary line names it.
 
 --release and --debug-info build every snippet with that kpp option too (the release and the
-debug-info configurations, docs/test-matrix.md), into build\\spec-release or build\\spec-debug-info,
+debug-info configurations), into build\\spec-release or build\\spec-debug-info,
 and write no spec-status.md, which is the debug build's. A snippet that prints its own configuration
 has the release build's output in <name>.release.expected, and a target's release output in
 <name>.TARGET.release.expected (<name>.linux.release.expected), which wins over both.

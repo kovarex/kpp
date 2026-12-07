@@ -1,4 +1,4 @@
-// The Lua compatibility check (docs/path-to-factorio.md, "Converting Lua", step 3's gate):
+// The Lua compatibility check:
 // lua_compat.lua run with the converted Lua, which lua-trial.cmd builds with this file; the output
 // must be lua_compat.expected, the C++ build's (lua_compat.cpp). The Lua API's function-like macros
 // are written as what they expand to (luaL_loadbuffer, lua_pcall, lua_tostring).

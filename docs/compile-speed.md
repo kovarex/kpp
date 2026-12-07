@@ -3,7 +3,7 @@
 What kpp costs on the converted Factorio source today, phase by phase, and what a full build is
 projected to cost once the source compiles. Measured 2026-10-28 on PC-PRACOVNA (Ryzen 9 9950X,
 32 threads, 128 GB), kpp Release build at commit `de690f4`. The C++ numbers it is compared with
-are in factorio-build-baseline.md (debug clean 62 s, one-line edit in an ordinary header 16 s,
+are Factorio's own build on the same machine (debug clean 62 s, one-line edit in an ordinary header 16 s,
 one-line edit in a header the PCH includes 55 s).
 
 Reproduce: run `programs\factorio\convert.cmd`, copy `programs\factorio\kpp\` somewhere stable
@@ -78,7 +78,7 @@ then 54.2 and 41.3 s.
 ## The release edit (2026-10-31)
 
 A release build (ThinLTO, 64 modules) of the game took 64 to 88 s for a one-line edit, against
-C++ Release's 23 to 27 s (test-matrix.md, "Build time"), 60 to 85 s of it the lld link. Scripts in
+C++ Release's 23 to 27 s, 60 to 85 s of it the lld link. Scripts in
 the codegen thread's scratch (`C:\kpp-sandbox\scratch\codegen\rel`: pair.ps1, imports.py, whatimports.py).
 
 **Why the link cache did not help.** lld's ThinLTO cache keeps a module's back end only while its
@@ -194,8 +194,8 @@ worktrees' tests running). Clean builds into new output directories (scratch\res
 modules.py, oldnew.py), interleaved:
 - In its own process and through a fresh server, 3 rounds: 19.6, 19.3, 31.2 s and 18.1, 26.2, 31.9 s
   (the third round under load in both). Instantiation's CPU through the server 22.1, 26.6 and 34.4 s
-  against 16.8, 17.2 and 25.5 s in its own process: the first server build's extra cost (docs/test-matrix.md)
-  shows, but not as the 2 to 3 times recorded there.
+  against 16.8, 17.2 and 25.5 s in its own process: the first server build's extra cost
+  shows, but not as the 2 to 3 times recorded before.
 - `--modules 64` (the 10.7 s run's) against the default 128, in its own process: 20.1 and 16.5 s
   against 18.4 and 18.0 s (IR 794 MB against 967 MB).
 - The 10.7 s build itself (089dcce5, its standard library, factorio-in-kpp d9080751, the C libraries
@@ -596,7 +596,7 @@ Master between aecd79b and c088f0d. Wall time is from start to process exit.
 
 The edits: a statement added to `BuildEntityAchievement::setup`, the operands of
 `MapPosition::operator+` swapped, a field added to `Entity`. The C++ build: 62 s clean, 16 s for
-an ordinary one-line edit, 55 s for one in a header the PCH includes (factorio-build-baseline.md).
+an ordinary one-line edit, 55 s for one in a header the PCH includes.
 
 Until c088f0d no rebuild reused a single object: the IR named local classes and some struct types
 by the order they were reached, so every module's text changed from run to run ("0 unchanged");
@@ -649,7 +649,7 @@ so a process that keeps all of it between builds fits easily.
 functions and only within a module. A template instance lands in the module its name hashes to,
 a plain function in its file's module, so nearly every call to a library accessor crosses
 modules and stays a call. Reading through a UniquePtr costs 2.5 to 2.7 times a raw pointer in a
-debug build (unique-pointer-research.md 1.5): with `[[forceinline]]` it was still 2.60x, and only
+debug build: with `[[forceinline]]` it was still 2.60x, and only
 `--modules 1` brought it down to 1.20x. The same holds for every small accessor. In the game's IR,
 249,485 of its 2,166,822 call sites (11.5%) call a trivial function: one basic block of at most
 12 instructions and no call (`python compiler/bench/trivial_calls.py headline.ll`, master 819c0fb).
@@ -2525,7 +2525,7 @@ ten lines around function-local statics used by generic lambdas.
 
 ## Whole converted src, evening of 2026-10-28 (d549f69)
 
-Input: the headline inputs (path-to-factorio.md: CommonUtil, Agui and `src/` with the stdlib,
+Input: the headline inputs (CommonUtil, Agui and `src/` with the stdlib,
 4,099 files, 40 MB, 0.98 M lines, 6.3 M tokens), the headline command (`--emit-llvm`), a frozen
 copy of that day's convert.cmd output. Three runs: **8.1 s, 8.8 s** and 12.1 s wall (the last
 while another thread was building), peak working set **1.0 GB**, 31,735 codegen errors. Phase
@@ -2605,8 +2605,6 @@ What the numbers depend on:
   filtered line by line per module. Per-module declarations (only what the module uses) are the
   fix, and they also make a module's text change only when something it uses changes, which the
   object cache needs.
-- What the link cannot find is listed in path-to-factorio.md ("From emitted functions to an
-  executable").
 
 ## Whole converted src, morning of 2026-10-28 (de690f4)
 
@@ -2636,7 +2634,7 @@ Notes on the numbers:
   memory exhaustion but one absurd allocation request (a wrong size somewhere), a bug to find, not
   a limit to raise.
 - Codegen costs 46 microseconds per function here against 13 on the synthetic program
-  (prototype-results.md, "Backend at scale"): real game functions are bigger and request more
+  (the prototype's "Backend at scale"): real game functions are bigger and request more
   instantiations.
 
 ## The largest converted program that builds: CommonUtil + Agui
@@ -2662,7 +2660,7 @@ half the price at -O2. The converted code produces 2.4 KB of IR per function.
 Assumptions, each a range:
 
 - **Functions:** 140 k to 200 k. 139 k are emitted before codegen stops, 6.4 k instantiations are
-  still queued, and the 32,884 codegen errors (path-to-factorio.md) include unresolved calls whose
+  still queued, and the 32,884 codegen errors include unresolved calls whose
   targets, once resolved, request more instantiations.
 - **IR:** 330 to 600 MB: 2.4 KB per function, plus the repeated struct types and `linkonce_odr`
   copies that grow with the number of modules.
@@ -2725,7 +2723,7 @@ link instead of 0.27 and 0.08. The full game's release build has not been timed 
 
 1. The remaining codegen errors, so that the first real full-game IR replaces the extrapolation
    above (the `bad_alloc` is found and fixed; the errors are counted honestly now, about 32 k,
-   most of them behind about 260 classes whose layout cannot be built: path-to-factorio.md).
+   most of them behind about 260 classes whose layout cannot be built).
 2. Parallel codegen: 5.4 s (single-threaded, after the 31% of 2026-10-28) down to under 1 s, the
    single largest item in every debug number; it needs typing frames first (above).
 3. The persistent compiler process for the edit loop; then the link is what is left.

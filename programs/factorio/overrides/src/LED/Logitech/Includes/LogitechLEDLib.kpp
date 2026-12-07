@@ -1,6 +1,5 @@
 // Hand-written part of LED/Logitech/Includes/LogitechLEDLib: the SDK's functions the game calls,
-// defined on native/logitech_led_c.cpp's C functions, which call LogitechLEDLib.lib's C++ ones
-// (docs/path-to-factorio.md, "The Logitech LED SDK").
+// defined on native/logitech_led_c.cpp's C functions, which call LogitechLEDLib.lib's C++ ones.
 extern "C" bool kppLogiLedInitWithName(const char* name);
 extern "C" bool kppLogiLedSetTargetDevice(int targetDevice);
 extern "C" bool kppLogiLedSetLightingFromBitmap(unsigned char* bitmap);

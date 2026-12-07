@@ -3,8 +3,8 @@
 // Lexes every .cpp/.hpp/.h file under the directories given on the command line and prints the
 // same counts as `kpp --lex-only`: files, bytes, lines, tokens, distinct identifiers, errors,
 // and the time spent lexing. It is the C++ lexer in compiler/src/lexer.cpp, line for line where
-// the language allows, so that the two can be timed against each other on the Factorio corpus
-// (see docs/prototype-results.md). Single-threaded.
+// the language allows, so that the two can be timed against each other on the Factorio corpus.
+// Single-threaded.
 //
 // Differences from the C++ version, on purpose: keywords are interned first, so one hash lookup
 // classifies a word (the C++ version looks a word up twice, in a keyword map and in the sharded

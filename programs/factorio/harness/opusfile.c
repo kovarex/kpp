@@ -1,4 +1,4 @@
-/* opusfile's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* opusfile's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. The game reads Ogg Opus
    through SDL_mixer's decoder_opus.c (op_open_callbacks, op_test_callbacks, op_read_float, op_pcm_seek,
    op_raw_seek, op_head, op_tags ...), but its data has no Opus stream, so the harness makes its own: sound

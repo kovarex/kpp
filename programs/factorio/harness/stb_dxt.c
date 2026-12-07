@@ -1,4 +1,4 @@
-/* stb_dxt's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C
+/* stb_dxt's differential harness: built once with the C
    library (stb_dxt.h's implementation as kpp-native's header_only.c compiled it, the internals the game calls under
    their own names: c-libraries\stb_dxt\implementation.c) and once converted with it, it must print the same bytes.
    The game compresses the sprites it loads into BC1, BC3, BC4 and BC5 blocks with DXTCompression, its own

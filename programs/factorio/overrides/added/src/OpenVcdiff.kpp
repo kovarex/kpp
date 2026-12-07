@@ -1,6 +1,6 @@
 // open-vcdiff's VCDiffDecoder, which Updater::processDiff applies a patch with (the game includes
 // the library's C++ header, google/vcdecoder.h), on native/open_vcdiff_c.cpp's C function, which
-// calls the library's (docs/path-to-factorio.md, "The libraries' C++ around C").
+// calls the library's.
 extern "C" int kppVcdiffDecode(const char* dictionary, size_t dictionarySize, const char* encoding, size_t encodingSize, char** output,
                                size_t* outputSize);
 

@@ -5,7 +5,7 @@ masked), most frequent first.
     python failures.py [LOGS] [OUT]
 
 LOGS is suites.py's logs directory (kpp\\tests-suites\\logs by default); OUT, when given, gets the
-failed checks as tab-separated lines. docs/path-to-factorio.md, "The failing tests".
+failed checks as tab-separated lines.
 """
 import collections, glob, os, re, sys
 

@@ -1,4 +1,4 @@
-/* curl's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C
+/* curl's differential harness: built once with the C
    library and once converted with it (the C build with zlib's C build; the converted one with the converted zlib,
    the scoped library it uses), it must print the same bytes. curl is the game's HTTP client (Http's CurlHandle,
    CurlManager and HttpSharedState: the mod portal, the server list, uploads, downloads). The harness serves

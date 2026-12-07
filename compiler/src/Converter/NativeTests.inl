@@ -1,5 +1,5 @@
 // NativeTests.inl: the game's UnitTest++ tests written as kpp's own (kpp --convert-native-tests,
-// design.md 8.7, docs/test-suites.md). UnitTest++'s macros get bodies of kpp's syntax
+// design.md 8.7). UnitTest++'s macros get bodies of kpp's syntax
 // (nativeTestMacroBodies), which the converter's macro expansion puts the arguments in as for any
 // macro, so that a check inside another macro (the game's own CHECK_BUILDABILITY) is written alike.
 

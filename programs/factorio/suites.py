@@ -11,7 +11,7 @@ worker directory of its own under OUT (config.ini reading C:/Factorio/data, writ
 for at most the timeout (600 s); --only runs just the suites it names. OUT (kpp\\tests-suites by default) gets each suite's output in
 logs\\<suite>.txt and suites.tsv, one line per suite: its exit code, the runner's test and failure
 counts when it got to its summary line, and the stub that stopped it. crashes.py then says what
-stopped the others. docs/path-to-factorio.md, "The unit tests".
+stopped the others.
 
 --shards N: the suites in N groups instead, each group one process (`--suites A,B,...`), for a run
 whose tests all pass (thread H's batch on master): a process starts in about 5 s (the game's data),

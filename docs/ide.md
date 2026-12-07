@@ -68,7 +68,7 @@ falls back to it on a keystroke.
 ## What the IDE must do better than VS + a language server
 
 1. **Edit to running game.** The C++ loop is 16 s for an ordinary one-line edit, 55 s for one in a
-   header the PCH includes (factorio-build-baseline.md), then the game's start. The kpp server's
+   header the PCH includes, then the game's start. The kpp server's
    pieces add up to about **1.2 to 1.8 s** for a body edit to a linked game (resolve 0.1, codegen
    0.1 to 0.26, one module 0.55 to 0.8, incremental link 0.45 to 0.6). That sum is a projection:
    the server and the incremental link have been measured separately, not yet together in one

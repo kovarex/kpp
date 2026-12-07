@@ -4,7 +4,7 @@ if defined KPP_HEAVY_HELD goto :heavy_held
 call "%~dp0..\..\tools\heavy\heavy.cmd" "%~f0" %*
 exit /b %errorlevel%
 :heavy_held
-rem A library's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): the
+rem A library's differential harness: the
 rem gate a converted library passes before factorio-in-kpp's build.kpp links it instead of the C one.
 rem
 rem   harness.cmd NAME [CONVERSION]

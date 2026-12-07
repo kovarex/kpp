@@ -2,7 +2,7 @@
 
     python externals.py kpp\\factorio.exe.link.txt kpp\\link-errors.txt [GROUP]
 
-Three kinds, each counted (docs/path-to-factorio.md, "The link line"):
+Three kinds, each counted:
 - left out because its code generation failed: a function the code generator reported an error in
   (`(in @"F")`), or one it left out because a function it asked for failed, a lambda in it most
   often (`requested by @"F"`). These follow the headline; split by the owner of the error (the

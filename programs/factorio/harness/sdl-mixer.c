@@ -1,4 +1,4 @@
-/* sdl-mixer's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* sdl-mixer's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. SDL_mixer turns the game's
    .ogg files into what the player hears: it loads them (predecoded, as the game's samples are, or read as
    they play, as its music is), mixes them on tracks and groups, and decodes queued sounds. It runs:

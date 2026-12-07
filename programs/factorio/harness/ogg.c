@@ -1,4 +1,4 @@
-/* ogg's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* ogg's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. It runs:
    - the bit packers, both orders (oggpack_*, oggpackB_*): writes of every width from 0 to 32,
      copies, truncations and alignments, then reads, looks and advances back over the buffer and

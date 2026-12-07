@@ -83,8 +83,7 @@ that differ from C++, for a reader who knows it, are in
   producing it / produce it).
 - **Persistent compiler.** It stays running with the program model in memory, recompiles
   precisely what changed, and serves IDE queries.
-- No macros and no preprocessor (decided 2026-10-23 after the Factorio survey in
-  [macro-survey.md](macro-survey.md)): build configuration is a set of typed `config` constants,
+- No macros and no preprocessor: build configuration is a set of typed `config` constants,
   and every use of macros is covered by the features in section 7.
   The parser guesses at no macro in kpp source either (2026-11-19): a name in capitals is a name, so a call
   statement ends with `;` whatever follows it (C++ source keeps the guesses: macro statements, specifiers).
@@ -530,7 +529,7 @@ builds win less unless machine code is cached per function.
   ("'__BYTE_ORDER' is not declared" in SDL3's X11 code; spec interop/c_internal_macro_naming_another_is_a_constant).
   A system header's macro that is a call (glibc's `#define SIGRTMIN (__libc_current_sigrtmin ())`, whose value C
   takes at each use) or a member's path (linux/input.h's `#define input_event_sec time.tv_sec`) is no constant: a
-  converted C library has it written out where its code names it (path-to-factorio.md, "Converting the C libraries").
+  converted C library has it written out where its code names it.
 - A header's macro that casts an integer to void* (glibc's sys/mman.h `#define MAP_FAILED ((void *) -1)`, which mmap
   returns on an error, and dlfcn.h's RTLD_DEFAULT and RTLD_NEXT) is a void* constant of the value C's cast makes (all
   ones for -1); stddef.h's NULL, `((void *)0)`, is none (kpp writes nullptr). Until 2026-12-02 such a macro was a
@@ -717,7 +716,7 @@ libraries uses it. Spec language/lambda_capture_of_this_by_copy_is_error. It sta
 is a reference (kovarex, 2026-11-07, 23d): a copy is `[copy = this]`, the object by reference `[&this]`.
 
 ### 7. No preprocessor; what replaces macros (decided 2026-10-23)
-Based on [macro-survey.md](macro-survey.md): Factorio's 611 macros and 22,647 expansions fall
+Factorio's 611 macros and 22,647 expansions fall
 into eleven cases and none of them needs textual substitution, so kpp has no preprocessor. A `#` or
 `%:` line in kpp source is a compile error, each one reported (until 2026-11-06 it was skipped, so that
 `#ifdef NOPE` compiled its body); the C and C++ a conversion or an import reads keep theirs. So is a name in
@@ -1652,7 +1651,7 @@ kpp/test_filter, kpp/test_list, kpp/test_report, kpp/test_in_class, kpp/test_bui
 kovarex decided this on 2026-11-06 so that the game's tests (Factorio's UnitTest++ fork: 562
 `SUITE`s, 7,648 `TEST`s, 1,186 `TEST_FIXTURE`s, 131 `TEST_PARAMETRISED_FIXTURE`s, 69 `DEPENDENCY`s,
 13 `TEST_GENERATOR`s, 52,089 check macros) convert to native tests instead of their expanded macros.
-The survey and the converter's mapping: [test-suites.md](test-suites.md). Done 2026-11-06:
+Done 2026-11-06:
 the names, suites with depends and tags, fixtures, `generate`, the order, the errors across files
 (driver::checkTestSuites), the char-pointer error, after a failure, `--exit-on-failure`, `--suite`,
 `--skip-suite`, `--tag`, the hooks, the message arguments, `fail` and `requireThrows`/`checkThrows`.
@@ -1828,8 +1827,7 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   check stays fine: `obj.check(x)` and `this->check(x)` are member access, never the statement
   (kpp/test_check_member_call).
 - **Catch2's tests** convert to these too (2026-12-01, OpenTTD's 95 `TEST_CASE`s): in a file that includes
-  Catch2's header the converter writes its macros in kpp's syntax (Converter/CatchTests.inl, the mapping in
-  [test-suites.md](test-suites.md)). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
+  Catch2's header the converter writes its macros in kpp's syntax (Converter/CatchTests.inl). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
   identifier, each `SECTION` a test of its own (Catch2 runs the test once per section), a `GENERATE` a loop over
   its values, and `INFO` and `CAPTURE` the messages of the checks after them; what has no counterpart stays
   Catch2's macro, a compile error. `kpp --test --this-pointer` builds such tests before the passes convert
@@ -2447,7 +2445,7 @@ As converted (thread C, 2026-11-02):
   that exists; LogisticManager's neighbors, DeliverJob's point, LatencyOneTimeEffect's itTick and
   TextureCopyHelperDX11's sourceWidth are `when` locals.
 
-**The game's FinalRelease as config::finalRelease (thread C, 2026-11-04; docs/final-release.md).**
+**The game's FinalRelease as config::finalRelease (thread C, 2026-11-04).**
 The official builds are FinalRelease of the all-in-one target: Release with FINAL_RELEASE,
 PACKAGED_BUILD and ALL_IN_ONE=1. `kpp --convert-final` converts the game so (with --convert-marks),
 and `--convert-merge DEBUG RELEASE OUT CHOICES FINAL` merges the three. All three defines come and go
@@ -2810,8 +2808,7 @@ a one-line switch, removed with the decision).
     - separate compact containers (`CompactVector<T>` with u32 sizes, for hot objects);
     - a per-project setting. That one changes every library's layout, so kpp.net's packages would
       need a build per setting; it is the worst of the three.
-- **The measurement** (H, kpp fe933d5b on Factorio 4c178a5b915; method and tables in
-  [test-matrix.md, "Container sizes: u32 against u64"](test-matrix.md#container-sizes-u32-against-u64-kpp-fe933d5b-factorio-4c178a5b915-2026-11-01)).
+- **The measurement** (H, kpp fe933d5b on Factorio 4c178a5b915).
   u64 against u32, with the same results as C++ at both widths (45/45 map checksums, 9,501/9,501
   unit-test CRCs):
   - time: release 0.983× on the 45 menu maps and 0.994× in the unit tests; debug 1.001× and 1.005×;
@@ -3577,8 +3574,8 @@ The converter's step (C, 2026-11-09): the converted game writes `std::` for what
 (`std::isSame<T, U>`); what clib/ alone declares stays `::malloc`; `std::remove` is the algorithm (all 22 of the game's calls). C's
 `NAN`, `INFINITY` and `HUGE_VAL` are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`, macros C writes
 bare, are written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
-converted to double as C converts it (2026-11-29): `std::sqrt` is C++'s overloads, a float for a float (path-to-factorio.md, the
-converter's C mode). The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
+converted to double as C converts it (2026-11-29): `std::sqrt` is C++'s overloads, a float for a float.
+The game's classes keep their names: Vector, Map, Optional, Pair, RuntimeError, Clock and TimePoint.
 The renames had cost more than the name: a definition starting with a renamed class lost the mark that moves its body into its class, so
 those bodies now move, as all others did (`src/Graphics/TextDrawSection.kpp`'s drawSection, 182 lines).
 
@@ -3703,7 +3700,7 @@ decided against a built-in after the lesson of Rust's `~T`: it was replaced by t
 parameter, no methods or impls of its own) made library pointers second-class. That lesson is about
 where the type lives, not the spelling; Swift's `[T]` and `T?` are sugar printed back as sugar.
 kovarex: "lets learn from mistake of others, and make it syntactic sugar, while still being the
-UniquePtr". The research is docs/unique-pointer-research.md (option B as sugar).
+UniquePtr".
 - **Grammar.** `^` is a declarator beside `*`, `&` and `&&`, with the same rules for `const`:
   `const Item^` owns a const Item, `Item^ const` is a const owner (`Item^ const&` for a parameter),
   `Item^*` a pointer to an owner. The parser writes it as `::UniquePtr<T>`. It is the declarator
@@ -5702,7 +5699,7 @@ runs the same statements, on the callee's own instantiation (`Limits<uint16_t>::
 static_assert on a layout); its lookup of names (variables, enumerators, parameters) is still its
 own, which the GlobalScope::evaluate entry replaces next. Limits as proposed: a million steps, 512
 nested calls, the stack left. Measured on the converted game: static_asserts the compiler cannot
-evaluate 39 -> 22; the headline 22,776 -> 22,562 paired on 9a5ce8d (path-to-factorio.md). Specs:
+evaluate 39 -> 22; the headline 22,776 -> 22,562 paired on 9a5ce8d. Specs:
 language/consteval_*.
 
 *One entry, and step 2, done 2026-10-29.* The code generator's constants go through the same
@@ -6045,8 +6042,7 @@ IEEE arithmetic for `+`, `-`, `*`, `/` and `sqrt`, nothing else from the C math 
 
 Factorio: ~1.3M lines of own C++ in ~8,000 files (~1.6M with tests). The real build, measured
 2026-10-23 on this machine (Ryzen 9 9950X, 16 cores, MSVC 14.44, FASTBuild with unity builds of
-about 100 files and a precompiled header; details and the commands in
-[factorio-build-baseline.md](factorio-build-baseline.md)), Debug x64 with the game and the test
+about 100 files and a precompiled header), Debug x64 with the game and the test
 executable together:
 
 | scenario | wall time |
@@ -6059,7 +6055,7 @@ executable together:
 
 (The first estimate here was 2 to 4 minutes; the measurement replaced it.) A 10x win therefore
 means a clean debug build in about 6 s and a one-line change, in any header, in under 2 s.
-Where kpp stands (see [prototype-results.md](prototype-results.md)): the whole front end over
+Where kpp stands: the whole front end over
 Factorio's own code runs in 0.32 s on 32 threads, and for a generated program with Factorio's
 number of function bodies a debug build is 1.7 s from source to executable and 1.25 s after a
 one-line change, release 3.8 s of LLVM; the converter will show what the real code costs.
@@ -6439,7 +6435,7 @@ statistics pass. `kpp --run hello.kpp a b` means the same in a project's directo
   after a failed test, then a summary: `12 tests, 1 failed`. The exit code is 0 when all pass, 1 when one failed, the compiler's when the
   build failed. **Q2 is settled by 8.7** (2026-11-06): `--filter` replaces 8.6's `--run-test <name or
   file>`; it matches the full name, and `--suite`, `--skip-suite` and `--tag` select beside it.
-- **Isolation and parallelism.** **Q3 is settled by 8.7** (2026-11-06; test-suites.md (d), and its
+- **Isolation and parallelism.** **Q3 is settled by 8.7** (2026-11-06; its
   question 2 decides how `--exit-on-failure` acts under `--jobs`): by default the tests run in worker processes, as many as the hardware
   threads (1 to 64, then the program's `testsWorkers`, as `-i`'s a), no more than the selection's
   suites, and a selection of one suite in this process (kovarex, 2026-11-17: agents ran the game's
@@ -6488,7 +6484,7 @@ statistics pass. `kpp --run hello.kpp a b` means the same in a project's directo
 - **The converted UnitTest++.** Q4 is answered (kovarex, 2026-11-06): the converter (thread C)
   turns `SUITE`, `TEST`, the fixtures, `DEPENDENCY`, the generators and the check macros into
   native suites, tests and `require`, and the game's tests run under the native runner with its
-  hooks (8.7; the mapping in [test-suites.md](test-suites.md)). Until 2026-11-06 they stayed UnitTest++,
+  hooks (8.7). Until 2026-11-06 they stayed UnitTest++,
   converted as they are.
 - **Spec snippets stay** output comparisons: they specify the compiler (the pass/pending table);
   tests check kpp code. Each test construct (declaration, check values, require, the failure
@@ -6578,7 +6574,7 @@ byte for byte unless a difference is shown to be a fix.
 consideration, not decided. Building every target, macOS included, on Windows and Linux is enough
 for this stage, so macOS as a target stays planned. macOS as a target moved to stage 2 on
 2026-11-10 (kovarex; "Roadmap"). macOS as a host was taken up on 2026-11-13 (kovarex; stage 9 below),
-for Factorio's Mac developers (docs/mac-development.md).
+for Factorio's Mac developers.
 
 **Order (proposed):**
 1. Linux x86-64: the most tooling, CI runners, and the closest to FreeBSD. It is also testable on
@@ -7643,7 +7639,6 @@ its IR for every spec snippet (1073) is byte-identical before and after.
 ### Stage 9, kpp on a macOS host (2026-11-13, thread O)
 
 kovarex, 2026-11-13: "kpp running on macOS itself is still planned it was just postponed, we can do it now"
-(D1 of docs/mac-development.md, the plan for Factorio's Mac developers).
 - **Built and tested** by CI's macos_host job (ci.yml) on GitHub's macos-15 arm64 runner: kpp built with
   Apple's clang (CMake, Ninja), its programs with Homebrew's LLVM 19 and lld (KPP_CLANG). Hello world with
   `--run`, the C library project (tests/targets/clibrary, a Mac variant: `42 mac 10`) in debug and release,
@@ -7689,8 +7684,8 @@ kovarex, 2026-11-13: "kpp running on macOS itself is still planned it was just p
   default` (it said windows-gnu on every host). Apple Silicon only; unsigned, so a browser's download needs
   `xattr -dr com.apple.quarantine` once (its README.txt). docs/build.md, "Installing".
 - **Not yet:** signing and notarization of the macOS release (an Apple Developer ID: kovarex's), rpmalloc on
-  macOS, an x86-64 Mac (macos-x64 as the host, and its release), and the plan's next steps
-  (docs/mac-development.md: the .dSYM, LLDB views, the Xcode and CLion integration).
+  macOS, an x86-64 Mac (macos-x64 as the host, and its release), and the next steps:
+  the .dSYM, LLDB views, the Xcode and CLion integration.
 
 ### Xcode's tools for what is not kpp code (decided by kovarex, 2026-11-25)
 
@@ -7996,7 +7991,7 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
      loses its break (rule 5) and is an empty case.
   3. A label nested in another statement (Duff's device) is an error: it means nothing with implicit breaks (J's held item
      closes as refused). C's converter writes one as a label of the function that a case of the switch jumps to, `case 3:
-     goto switch1Case3;` (2026-12-01, SDL3's DUFFS_LOOP4: docs/path-to-factorio.md).
+     goto switch1Case3;` (2026-12-01, SDL3's DUFFS_LOOP4).
   4. Each group is a scope of its own: `case 1: Foo f; ...` needs no braces, and two groups may declare one name.
   5. `break;` keeps only its early-exit meaning (inside an `if`, in the middle of a group); a `break;` that is a group's
      last statement is an error naming the fix ("every case ends with a break, remove it").
@@ -8258,8 +8253,7 @@ and before a body's `{` it keeps that brace on its own line under `braces = end-
   values: give it none? (3) The registry (none yet): pin each library by its content's hash in
   build.lock, and show what changed in a library's build.kpp and C imports when an update is taken?
 
-- **SDL3's dynamic API in its kpp conversion** (2026-12-02; path-to-factorio.md, "SDL3 converts, checked on
-  Linux"): SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each public function calls
+- **SDL3's dynamic API in its kpp conversion** (2026-12-02): SDL3 builds with its dynamic API on, by SDL's default (SDL_dynapi.h): each public function calls
   through a table that the SDL3_DYNAMIC_API environment variable can fill from another SDL library. The
   conversion turns it off (c-libraries\SDL3\source-edits.txt, as SDL_dynapi.h says a build may), so SDL's
   calls go direct and that variable swaps in nothing. Keeping it on needs the converter to learn a file's own
@@ -8292,7 +8286,7 @@ Placed by this decision:
 - Named arguments, `both_const` and `class_const` (their details not decided yet) and the localisation
   library are stage 2's.
 - macOS as a host: taken up 2026-11-13 (kovarex: "it was just postponed, we can do it now"; "Targets
-  and hosts", stage 9), for Factorio's Mac developers (docs/mac-development.md). macOS as a target is
+  and hosts", stage 9), for Factorio's Mac developers. macOS as a target is
   stage 2's (kovarex, 2026-11-10: Wube's Apple people take it up once Factorio is a branch), built on
   Windows, Linux and now a Mac; what is built of it so far stays. Linux as a host is done (2026-11-06).
 - Compilation outside Visual Studio is stage 2's (kovarex, 2026-11-10): builds from a terminal and
@@ -8302,11 +8296,10 @@ Placed by this decision:
 
 The work so far, in order:
 
-1. **Speed-test prototype** (done, see [prototype-results.md](prototype-results.md)): parallel
+1. **Speed-test prototype** (done): parallel
    lexer + parser + order-independent name resolution, benchmarked on Factorio. Whole front end
    in 0.32 s for 1.33 M lines on 32 threads. No code generation.
-2. **Type checker on top of the resolver** (stages 1-4 done 2026-10-23, see
-   [prototype-results.md](prototype-results.md)). Staged so that each stage is measurable on
+2. **Type checker on top of the resolver** (stages 1-4 done 2026-10-23). Staged so that each stage is measurable on
    Factorio:
    1. Canonical types: interned, hash-consed in one thread-safe table, so that two threads that
       build the same type get the same pointer (the type-level form of "generate each
@@ -8327,20 +8320,18 @@ The work so far, in order:
       overloads depend on it). Later: members through templated bases, constexpr evaluation,
       per-instantiation diagnostics and expression types.
 3. Compiler that runs real kpp programs via LLVM (started 2026-10-23: the v0 subset compiles
-   through textual IR and clang, see prototype-results.md "Stage 4"; constructors, destructors,
+   through textual IR and clang; constructors, destructors,
    copies, operators, templates and the standard library seed `stdlib/core` with `String` and
    `Vector<T>`, virtual functions, lambdas, `HashMap`, `Optional` and `toString`/`println`
    and variadic templates with a type-safe `format` followed the same day, then the C header
-   importer: `extern "C" import` of the UCRT and `windows.h`, see "C header import" in
-   prototype-results.md; the first real program, `programs/kpplex`, the kpp lexer in kpp, runs
+   importer: `extern "C" import` of the UCRT and `windows.h`; the first real program, `programs/kpplex`, the kpp lexer in kpp, runs
    as fast as its C++ transliteration on the Factorio corpus, 2026-10-24). Real programs live
    under `programs/<name>/`.
 4. Macro replacements (section 7), the small ones first because real programs and the converter
    need them: `assert`/`release_assert`, caller location, `conditional` functions, `config`
    constants with `if constexpr` at every scope, `_` locals, attributes; then the ones that need
    design work: reflection, `for constexpr`, typed unions, real enums, tests.
-5. Backend at Factorio scale (first measurement 2026-10-24, see prototype-results.md "Backend at
-   scale": for 73 k functions LLVM needs 5 s at -O0 and 109 s at -O2 on one thread, kpp 0.84 s
+5. Backend at Factorio scale (first measurement 2026-10-24: for 73 k functions LLVM needs 5 s at -O0 and 109 s at -O2 on one thread, kpp 0.84 s
    for everything before it). Done the same day: one IR module per group of files, compiled by
    clang in parallel, -O0 for debug and -O2 for release: 0.6 s and 3.8 s of LLVM for the 73 k
    functions on 32 threads, a debug build of 615 k lines in 1.7 s; unchanged modules keep their

@@ -1,4 +1,4 @@
-/* zstd's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* zstd's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. It runs:
    - zstd.h's macros, the converted zstd's constants and functions (interface());
    - every file the list file names (one path per line): compressed at levels -5, 1, 3, 9 and 19,

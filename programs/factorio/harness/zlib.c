@@ -1,4 +1,4 @@
-/* zlib's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* zlib's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. It runs:
    - zlib.h's and zconf.h's macros, the converted zlib's constants, aliases and functions (interface());
    - adler32, crc32 and their _combine over buffers of pseudo-random bytes, every length to 1,100;

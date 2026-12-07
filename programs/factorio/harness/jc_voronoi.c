@@ -1,4 +1,4 @@
-/* jc_voronoi's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the
+/* jc_voronoi's differential harness: built once with the
    C++ library (jc_voronoi.h's implementation as kpp-native's jc_voronoi.cpp compiled it, configured as Factorio's
    Triangulation.cpp configures it: c-libraries\jc_voronoi\implementation.cpp) and once converted with it, it must
    print the same bytes. The game builds the Voronoi diagram of a logistic network's cells (roboports, at map

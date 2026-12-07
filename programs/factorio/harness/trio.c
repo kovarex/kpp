@@ -1,4 +1,4 @@
-/* trio's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* trio's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. It runs:
    - trio_snprintf over every conversion with flags, widths, precisions and length modifiers, on
      integers at their limits and on doubles: zeros, infinities, NaNs, subnormals, powers of ten

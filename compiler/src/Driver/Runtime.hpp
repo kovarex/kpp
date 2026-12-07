@@ -9,8 +9,7 @@
   // Windows, or the program's own wmain), so the link names wmainCRTStartup itself. Left to
   // infer the entry, lld-link takes a main that any library has when the program's objects are
   // bitcode (a ThinLTO release build): the game's opus.lib carries opus_compare.obj, and the release
-  // game ran opus_compare's main, "found both wmain and main; using latter" (docs/path-to-factorio.md,
-  // "The release build").
+  // game ran opus_compare's main, "found both wmain and main; using latter".
   // A debug build's link folds no identical functions (/OPT:NOICF): folding took 1.5 s of the game's
   // 4.5 s link, and folded functions share an address, so a crash report or a debugger names one of
   // them for the other. --incremental-link keeps every function instead (/OPT:NOREF, which

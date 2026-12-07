@@ -169,7 +169,7 @@ void usage(FILE* out)
           "                (tools/sysroot/ makes one for Linux from WSL); for macos, the macOS SDK (or SDKROOT)\n"
           "  --convert D   rewrite the C++ inputs as kpp sources under D, each file at its input's name and its path\n"
           "                below it (two inputs of one name are an error where their files would meet, or with\n"
-          "                --convert-base; see docs/path-to-factorio.md)\n"
+          "                --convert-base; see the readme's Existing code)\n"
           "  --convert-base B  with --convert: each file at its input's path below B, not below its input\n"
           "  --convert-release with --convert: preprocess as the game's Release (NDEBUG), not FastDebug\n"
           "  --convert-final   with --convert: preprocess as the game's FinalRelease (Release, FINAL_RELEASE, ALL_IN_ONE)\n"

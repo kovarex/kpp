@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Writes a C library's system headers as its C build finds them on a platform,
 # programs/factorio/c-libraries/NAME/system-macros-PLATFORM.txt, which kpp's converter reads (SystemHeaders,
-# compiler/src/Converter/PreprocessorConfiguration.inl; docs/path-to-factorio.md, "Converting the C libraries"): for
+# compiler/src/Converter/PreprocessorConfiguration.inl; tools/ports/README.md, "The recipe"): for
 # each system header the library's files include or ask about (__has_include), the macros an #include of it defines, as
 # clang's -dM of the header alone with the library's flags prints them, for the names the library's #if lines test, its
 # #define lines use, its code calls and the arguments of its code's uses of its function-like macros have (C expands a

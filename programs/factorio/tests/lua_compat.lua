@@ -1,4 +1,4 @@
--- The Lua compatibility check (docs/path-to-factorio.md, "Converting Lua", step 3's gate): what the
+-- The Lua compatibility check: what the
 -- game's Lua must do the same in the C++ build and in the conversion, for saves and for multiplayer
 -- between the two. lua_compat.cpp runs it with the game's lua.lib (its output is
 -- lua_compat.expected), lua_compat.kpp with the converted Lua.

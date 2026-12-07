@@ -1,8 +1,7 @@
 """Every menu simulation the game ships (C:\\Factorio\\data\\*\\menu-simulations\\*.zip, 45 maps) through
 a build of the converted game's --benchmark, and the checksum it prints after the ticks
 (Scenario::getCrc of the complete-mode save, the state a multiplayer desync check compares) against the
-C++ build's, which menu-checksums.txt keeps (docs/path-to-factorio.md, "The menu simulations against
-the C++ build").
+C++ build's, which menu-checksums.txt keeps.
 
   python -I menu-checksums.py GAME_DIR [--bin FOLDER] [--only NAME[,NAME...]]
   python -I menu-checksums.py --baseline [--ticks N]

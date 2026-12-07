@@ -296,8 +296,8 @@ The two C++ package managers, both built around compiling native code for many c
 - **A directory of kpp source**, which becomes a top-level code package when added, named after
   its directory (`json`, `lua`, `steamworks`), its README.md describing it. Subdirectories are child
   packages as usual. No prebuilt kpp objects: the persistent compiler parses a library once and
-  keeps it, and the front end handles the whole Factorio benchmark corpus in 0.32 s of wall time
-  ([prototype-results.md](prototype-results.md)), so a few libraries are noise for it. Instantiations
+  keeps it, and the front end handles the whole Factorio benchmark corpus in 0.32 s of wall time,
+  so a few libraries are noise for it. Instantiations
   and inlining across the library boundary work as for the program's own code, which binary
   distribution would lose.
 - **A manifest**, which is the project description of thread E with a `library` part: registry

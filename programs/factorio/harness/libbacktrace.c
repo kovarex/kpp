@@ -1,4 +1,4 @@
-/* libbacktrace's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C
+/* libbacktrace's differential harness: built once with the C
    library and once converted with it, it must print the same bytes. libbacktrace is the game's stack trace reader on
    Linux and FreeBSD: StacktraceToStream creates a state for its own executable (backtrace_create_state), walks the
    stack (backtrace_full) and names a frame without DWARF by its symbol (backtrace_syminfo). The harness runs each line
@@ -24,9 +24,8 @@
      DWARF) with each skip from 0 to 3, through backtrace_simple and through backtrace_print (without more data, as
      for `print`): the number of harness_recurse frames each finds, whether main is reached, whether
      backtrace_print's lines are as print.c writes them and name the addresses backtrace_simple finds.
-   The inputs it was checked with on Linux (gcc's, clang's and kpp's executables in each form of debug information
-   libbacktrace reads, the decompressors' inputs, ELF files with bytes of their sections changed, the game's Linux
-   test build): docs/path-to-factorio.md, "libbacktrace converts, checked on Linux".
+   It was checked on Linux with gcc's, clang's and kpp's executables in each form of debug information libbacktrace
+   reads, the decompressors' inputs, ELF files with bytes of their sections changed and the game's Linux test build.
 
      libbacktrace LISTFILE > output.txt */
 #include "config.h"

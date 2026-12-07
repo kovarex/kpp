@@ -1,4 +1,4 @@
-/* stb_image's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built
+/* stb_image's differential harness: built
    once with the C++ library (stb.lib, stb_image.cpp) and once converted with it (both with the C
    zlib's zlib.lib, which stb_image_write deflates through), it must print the same bytes. For every
    image the list file names (the core PNGs and JPEG of data\) it prints:

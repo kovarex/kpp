@@ -6,7 +6,7 @@ pointers = re.findall(r'^GLAPI PFN\w+ (glad_\w+);', h, re.M)
 flags = re.findall(r'^GLAPI int (GLAD_GL_\w+);', h, re.M)
 out = []
 w = out.append
-w('''/* glad's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+w('''/* glad's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. glad loads OpenGL's
    functions through a loader; this one is fake, so no GL context is needed: glGetString,
    glGetIntegerv and glGetStringi report a GL version and extensions, every other name gets an

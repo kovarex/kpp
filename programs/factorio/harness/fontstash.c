@@ -1,4 +1,4 @@
-/* fontstash's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built
+/* fontstash's differential harness: built
    once with the C++ library (fontstash.lib, fontstash.cpp) and once converted with it, it must print
    the same bytes. For every font the list file names (data\core\fonts) it makes two stashes, one
    plain and one with the game's SDF settings (FontStashFactorio.cpp), with the first font as their

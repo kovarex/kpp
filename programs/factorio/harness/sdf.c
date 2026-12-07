@@ -1,4 +1,4 @@
-/* sdf's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C
+/* sdf's differential harness: built once with the C
    library (sdf.h's implementation as kpp-native's header_only.c compiled it: c-libraries\sdf\implementation.c)
    and once converted with it, it must print the same bytes. The game builds a sprite's signed distance field
    (AtlasBuilder, generate_sdf) with sdfBuildDistanceFieldNoAlloc: the sprite's alpha, scaled, in a margin of 8

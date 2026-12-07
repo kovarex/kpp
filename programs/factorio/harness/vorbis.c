@@ -1,4 +1,4 @@
-/* vorbis's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once
+/* vorbis's differential harness: built once
    with the C library and once converted with it, it must print the same bytes. It runs:
    - the encoder: pseudo-random sound (tones, noise, silence, clicks) at several rates and channel
      counts through vorbis_encode_init_vbr at qualities from -0.1 to 1, vorbis_encode_init (an average

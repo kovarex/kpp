@@ -1,4 +1,4 @@
-/* SDL3's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with the C library
+/* SDL3's differential harness: built once with the C library
    and once converted with it, it must print the same bytes. It runs SDL headless, as a test does with no screen,
    sound card or gamepad: the dummy video and audio drivers, the software renderer and virtual joysticks, beside SDL's
    own code that needs none of them:

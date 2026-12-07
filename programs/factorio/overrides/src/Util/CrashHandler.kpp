@@ -3,8 +3,7 @@
 // thread I's 2b996495, so that the game's TerminateHandler writes its crash report for kpp's
 // exceptions. (Until then it was the UCRT's, which only what runs on the C runtime reaches.)
 // _set_new_handler is the UCRT's: new.h is a C++ header, which the import does not take, and
-// ucrtbase exports it under its C name; kpp's new does not call it (docs/path-to-factorio.md,
-// "Structured exception handling").
+// ucrtbase exports it under its C name; kpp's new does not call it.
 typedef void (*terminate_handler)();
 typedef int (*_PNH)(size_t);
 terminate_handler set_terminate(terminate_handler handler) { return std::setTerminate(handler); }

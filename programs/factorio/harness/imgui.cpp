@@ -1,4 +1,4 @@
-// imgui's differential harness (docs/path-to-factorio.md, "imgui converts"): built once with the C++ library and
+// imgui's differential harness: built once with the C++ library and
 // once converted with it, it must print the same bytes. The game draws its debug windows with dear imgui 1.53
 // (DebugTools, ImguiSDL), so the harness drives imgui headless as the game does, through its whole interface:
 // - font atlases: the default font and each font of the list (the game's data/core/fonts), built at several sizes,

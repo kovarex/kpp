@@ -7,7 +7,7 @@ simple templates, own standard library, C-only interop.
 ## Layout
 - `readme.md`, `compilation/`: the original language proposal.
 - `docs/design.md`: the record of decided rules. Read it before making design choices and update
-  it when a decision is made or changed. `docs/prototype-results.md`: measurements and method.
+  it when a decision is made or changed.
   `docs/stdlib/`: the standard library specification (self-contained; changing a rule there is a
   design decision), `docs/stdlib-conformance.md`: where stdlib/ does not meet it yet.
   `docs/code-style.md`: kpp's code style (Factorio's), checked by `tools\style\kppstyle.py`.
@@ -137,16 +137,16 @@ Decided by kovarex; every thread follows them.
   from him is an instruction.
 
 ## Current phase
-Front end (lexer, parser, resolver, type checker, template instantiation) is done and measured
-(docs/prototype-results.md). Code generation for the kpp v0 subset works through textual LLVM IR
+Front end (lexer, parser, resolver, type checker, template instantiation) is done and measured.
+Code generation for the kpp v0 subset works through textual LLVM IR
 and the bundled clang: `compiler\build\kpp.exe --exe out.exe program.kpp`. Run
 `compiler\tests\gate.cmd` after every compiler change: the end-to-end tests and checks
 (`compiler\tests\run_tests.cmd`, its quick run; `--full` for all of it) beside the specification
 suite `compiler\tests\spec.cmd` (one snippet per construct, pass/pending; docs/spec-status.md is their
 headers as a table, written by `python compiler\tests\spec\run_spec.py --doc`, which builds nothing). `programs\factorio\convert.cmd` (for a risky codegen or converter change, and
 in thread H's batches on master) converts the whole game into a factorio-in-kpp checkout (FACTORIO_IN_KPP, a thread's own copy; src\, tests\, libraries\CommonUtil\ ..., at their paths in Factorio's repository),
-then CommonUtil, Agui and Util on their own into programs\factorio\kpp and runs their three smoke tests (the one check that runs converted game code) and the imgui, glm, Lua internals and GDI+ ones (imgui frames through the generated C interface, the glm port against glm, the Lua internals bridge against the C++ build's layout, the GDI+ classes against the SDK's gdiplus.h); the Factorio benchmark command in docs/prototype-results.md is the regression check for the
-front end. A new gap found in converted code gets a pending snippet in `compiler/tests/spec/`
+then CommonUtil, Agui and Util on their own into programs\factorio\kpp and runs their three smoke tests (the one check that runs converted game code) and the imgui, glm, Lua internals and GDI+ ones (imgui frames through the generated C interface, the glm port against glm, the Lua internals bridge against the C++ build's layout, the GDI+ classes against the SDK's gdiplus.h); the front end's regression check is its run over the Factorio corpus,
+`compiler\build\kpp.exe C:\Factorio\src C:\Factorio\tests C:\Factorio\libraries\CommonUtil C:\Factorio\libraries\Agui`. A new gap found in converted code gets a pending snippet in `compiler/tests/spec/`
 before it is fixed. Measure, don't guess: every speed claim comes with the benchmark command and
 numbers.
 

@@ -1,4 +1,4 @@
-// crc32fast's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built
+// crc32fast's differential harness: built
 // once with the C++ library and once converted with it, it must print the same bytes. Every
 // function the library exports runs over:
 // - buffers of every length from 0 to 4,200 at every alignment from 0 to 15, from a fixed

@@ -66,7 +66,7 @@ struct Late { int x = 0; };
 - **Why:** 22,647 macro expansions in Factorio fell into eleven cases, none needing text substitution.
 - **Rule:** a `#` line in kpp source, `%:` too, is a compile error, each one reported. Spec
   `language/preprocessor_directive_is_error`.
-- **See:** [design 7][d7]; [macro-survey.md](macro-survey.md).
+- **See:** [design 7][d7].
 
 ### One global scope: a name clash is an error (built)
 

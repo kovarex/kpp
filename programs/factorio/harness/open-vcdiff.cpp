@@ -1,4 +1,4 @@
-// open-vcdiff's differential harness (docs/path-to-factorio.md, "open-vcdiff converts"): built once with the C++
+// open-vcdiff's differential harness: built once with the C++
 // library and once converted with it, it must print the same bytes, and the library's messages on stderr the same
 // text. The game decodes the updater's patches with VCDiffDecoder::Decode (Updater::processDiff) and links no
 // encoder, so the harness writes its deltas itself (RFC 3284, with open-vcdiff's SDCH extensions) and decodes each

@@ -1,4 +1,4 @@
-/* stb_image_resize's differential harness (docs/path-to-factorio.md, "Converting the C libraries"): built once with
+/* stb_image_resize's differential harness: built once with
    the C library (stb_image_resize.h's implementation as kpp-native's header_only.c compiled it, allocating through
    kppStbirMalloc and kppStbirFree: c-libraries\stb_image_resize\implementation.c) and once converted with it, it
    must print the same bytes. The game resizes through BitmapUtil::imageResize (stbir_resize_uint8_generic: linear,
