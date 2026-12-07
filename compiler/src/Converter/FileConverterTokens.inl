@@ -1627,6 +1627,51 @@
     {
       return i > 0 && (toks[i - 1].is(P::Dot) || (toks[i - 1].is(P::Arrow) && i + 1 < toks.size() && toks[i + 1].is(P::LParen)));
     }
+    // Whether the name at token i after its class-key is a use of the class (`struct Brush *brush`, `sizeof(struct
+    // Brush)`), not a declaration of one (`struct Brush {`, `struct Brush;`, `struct Brush : Base`, `struct Brush<T>`).
+    bool elaboratedTypeUseAt(uint32_t i) const
+    {
+      if (i == 0 || i + 1 >= toks.size() ||
+          !(toks[i - 1].is(Kw::class_) || toks[i - 1].is(Kw::struct_) || toks[i - 1].is(Kw::union_) || toks[i - 1].is(Kw::enum_)))
+        return false;
+      const Token& next = toks[i + 1];
+      return !next.is(P::LBrace) && !next.is(P::Semi) && !next.is(P::Colon) && !next.is(P::Less) && spelling(i + 1) != "final";
+    }
+    // Whether token i is in offsetof's member designator (`offsetof(struct Brush, id)`, `offsetof(S, a.b)`): a member's
+    // name, which C++ never looks up where offsetof is written. Not an index in it (`offsetof(S, items[count])`).
+    bool offsetofMemberAt(uint32_t i) const
+    {
+      int depth = 0;
+      uint32_t open = UINT32_MAX;
+      for (uint32_t j = i; j-- > 0 && open == UINT32_MAX;)
+      {
+        if (toks[j].is(P::RParen) || toks[j].is(P::RBracket))
+          ++depth;
+        else if (toks[j].is(P::LParen) || toks[j].is(P::LBracket))
+        {
+          if (depth == 0)
+            open = j;
+          --depth;
+        }
+        else if (toks[j].is(P::Semi) || toks[j].is(P::LBrace) || toks[j].is(P::RBrace))
+          return false;
+      }
+      if (open == UINT32_MAX || open == 0 || !toks[open].is(P::LParen) ||
+          (spelling(open - 1) != "offsetof" && spelling(open - 1) != "__builtin_offsetof"))
+        return false;
+      // (after the comma that ends the type, whose template arguments' commas are inside angle brackets)
+      int nesting = 0;
+      for (uint32_t j = open + 1; j < i; ++j)
+        if (toks[j].is(P::LParen) || toks[j].is(P::LBracket) || toks[j].is(P::Less))
+          ++nesting;
+        else if (toks[j].is(P::RParen) || toks[j].is(P::RBracket) || toks[j].is(P::Greater))
+          --nesting;
+        else if (toks[j].is(P::Shr))
+          nesting -= 2;
+        else if (nesting == 0 && toks[j].is(P::Comma))
+          return true;
+      return false;
+    }
 
     // std::chrono's names, as the library's time types and functions (Time.kpp, docs/stdlib/time.md): what
     // `std::chrono::NAME` is written as, and a bare NAME after `using namespace std::chrono;`.
@@ -4529,17 +4574,18 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && !directiveRanges.empty() && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow))) &&
-            !memberAccessAt(i) &&
+            !memberAccessAt(i) && !offsetofMemberAt(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
         {
           // A name a using-directive finds: qualified where the directive goes, and where a global
           // class, alias or variable of the name would be found beside it, the library's or the
           // program's (Lua's `Token` beside MathExpressions' in its tests: C++ never had both in one
-          // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`).
+          // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`),
+          // nor offsetof's member; a class's name after its class-key where it is a use (`struct Brush *`).
           std::string name(spelling(i));
           if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
-              !declaredCloser(name, t.offset, via->at) && !declaredNameAt(i))
+              !declaredCloser(name, t.offset, via->at) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)))
           {
             insert(t.offset, via->key);
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");

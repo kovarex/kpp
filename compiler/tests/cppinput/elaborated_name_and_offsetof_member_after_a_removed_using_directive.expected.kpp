@@ -1,0 +1,29 @@
+// cppinput: after a source file's using-directive, which goes (kpp has no translation units), a class's name after its
+// class-key in a use (`struct Brush *`, `sizeof(struct Brush)`, `offsetof(struct Brush, size)`) is written qualified by
+// the directive's namespace, as any other name the directive finds, and offsetof's member designator is a member's name,
+// which is never qualified. Until 2026-12-07 `struct Brush` stayed as written, in kpp a new global struct only declared
+// (as in C++ where no Brush is found), and the designator was written `blender::size`: Blender's makesdna writes
+// dna_verify.cc, `using namespace blender;` and 10,917 static_asserts of `offsetof(struct Brush, id)` and `sizeof(struct
+// Brush)`, 18,879 errors of kpp's check of Blender's conversion.
+
+namespace blender
+{
+struct Brush
+{
+  i32 id = 3;
+  i32 size = 4;
+};
+
+i32 size() { return 8; }
+}
+
+static_assert(offsetof(struct blender::Brush, size) == 4, "DNA member offset verify");
+static_assert(sizeof(struct blender::Brush) == 8, "DNA struct size verify");
+
+private i32 read_id(const struct blender::Brush *brush) { return brush->id; }
+
+i32 main()
+{
+  struct blender::Brush brush;
+  return read_id(&brush) == 3 && blender::size() == 8 ? 0 : 1;
+}
