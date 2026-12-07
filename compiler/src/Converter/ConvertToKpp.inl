@@ -3138,10 +3138,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
   addInheritedNames(scopeNames, classBases);
+  // (A source file's directives are its own, as C++'s translation unit has them: no other file finds a name through
+  // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's are every file's.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
+  std::map<const ConvertInput*, std::map<std::string, std::set<std::string>>> sourceDirectives;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
-      collectNamespaceDirectives(in.parsed->decls, "", symbols, writtenDirectives);
+    {
+      std::string ext = in.path.extension().string();
+      bool source = ext == ".cpp" || ext == ".cc" || ext == ".c";
+      collectNamespaceDirectives(in.parsed->decls, "", symbols, source ? sourceDirectives[&in] : writtenDirectives);
+    }
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
   collectAnonymousVariants(inputs, symbols, scopeNames, variants);
   // The .cpp files' namespace-scope aliases whose names another file declares as an alias too
@@ -3676,6 +3683,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.keptCLibraries = &kept->second;
     fc.scopeNames = &scopeNames;
     fc.namespaceDirectives = &namespaceDirectives;
+    NamespaceDirectives withOwnDirectives;
+    if (auto own = sourceDirectives.find(&in); own != sourceDirectives.end() && !own->second.empty())
+    {
+      withOwnDirectives = namespaceDirectives;
+      for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, scopeNames))
+        withOwnDirectives[scope].insert(keys.begin(), keys.end());
+      fc.namespaceDirectives = &withOwnDirectives;
+    }
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;

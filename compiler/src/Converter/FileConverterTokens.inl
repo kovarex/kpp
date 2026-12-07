@@ -4519,7 +4519,10 @@
           if (removed != directiveRanges.end())
           {
             remove(t.offset, removed->lineEnd - t.offset);
-            counts.add("file-scope using-directives replaced by qualified names");
+            if (removed->end == UINT32_MAX)
+              counts.add("file-scope using-directives replaced by qualified names");
+            else
+              counts.add("using-directives in a source file's namespace blocks replaced by qualified names");
             while (i + 1 < toks.size() && !toks[i].is(P::Semi))
               ++i;
             continue;
@@ -4534,9 +4537,9 @@
           // program's (Lua's `Token` beside MathExpressions' in its tests: C++ never had both in one
           // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`).
           std::string name(spelling(i));
-          if (const DirectiveRange* via = directiveFinding(name, t.offset);
-              via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, t.offset) &&
-              !declaredNameAt(i))
+          if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+              via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
+              !declaredCloser(name, t.offset, via->at) && !declaredNameAt(i))
           {
             insert(t.offset, via->key);
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");
