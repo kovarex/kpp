@@ -1,0 +1,18 @@
+// spec: a char16_t or char32_t pointer or array in a text (Unreal's TCHAR text on Linux: `*Name` of an FString, a `TCHAR Buffer[N]`) is UTF-16 or UTF-32 C text, to its first zero, written as UTF-8 as a wchar_t one's is, on every target: a surrogate pair is its code point, a lone surrogate or a unit past U+10FFFF is U+FFFD; std::counted(text, n) takes n of its code units (design.md 14)
+// found converting Unreal's Core for Linux (2026-12-07): it was "a pointer (const char16_t*) is no piece of a Text: write address(p) for its address" (502 errors, its printf-style messages of TCHAR text)
+i32 main()
+{
+  const char16_t* name = u"Gr\u00FC\u00DFe";
+  const char32_t* wide = U"Gr\u00FC\u00DFe";
+  char16_t buffer[8] = {u'a', u'b', 0, u'c'};
+  char32_t buffer32[8] = {U'a', U'b', 0, U'c'};
+  char16_t* cut = buffer;
+  std::println(name, " ", wide, " ", cut, " ", buffer, " ", buffer32);
+  char16_t pair[3] = {char16_t(0xD83D), char16_t(0xDE00), 0};
+  char16_t lone[4] = {char16_t(0xD800), u'x', char16_t(0xDC00), 0};
+  char32_t bad[4] = {char32_t(0xD800), U'y', char32_t(0x110000), 0};
+  std::String text = std::toString(pair, "|", lone, "|", bad);
+  std::println(text, " ", text.size());
+  std::println(std::counted(name, 3), " ", std::counted(wide, 99), " ", std::counted(pair, 1), " ", std::counted(name, -1));
+  return 0;
+}
