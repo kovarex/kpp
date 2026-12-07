@@ -3801,7 +3801,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // only where the build does not) or a name (`-DLIBMV_GFLAGS_NAMESPACE=gflags`, used as
       // `LIBMV_GFLAGS_NAMESPACE::SetCommandLineOption`): until 2026-12-07 its uses stayed names. The implementation's
       // (`__VERSION__ "Clang 19.1.5"`, `__INT64_FMTd__`, names reserved to it) are the C++ compiler's, which kpp is not:
-      // a use of one stays an error.
+      // a use of one stays an error (but __STDCPP_DEFAULT_NEW_ALIGNMENT__, which the standard defines, is kpp's own
+      // malloc alignment: kppNumberNames).
       if (!in.c)
         for (const auto& [name, body] : buildDefines())
           if ((isStringLiterals(body) || (convertPredefines.count(name) && (isSplicedMacroBody(body) || isQualifiedName(body) ||
