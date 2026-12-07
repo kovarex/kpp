@@ -762,6 +762,22 @@ auto codegen::Emitter::trivialExpression(Expr* e, FunctionDecl* def, int depth) 
         return false;
       return inlineScalar(types.unqualified(e->ty)) && scalar(operand) && trivialExpression(operand, def, depth + 1);
     }
+    case NodeKind::CallExpr:
+    {
+      // `u32(this.value)`, `Index(slot)`: a functional cast of one scalar to a scalar type (callValue's explicitConvert), as
+      // `static_cast<u32>(this.value)` is. A number type's name resolves to nothing, and the callee is typed as the type
+      // itself; an alias names it. (Not an enumeration, which a kpp enum's constructor may build.)
+      auto* c = static_cast<CallExpr*>(e);
+      if (c->args.size() != 1 || !c->callee || c->callee->kind != NodeKind::NameExpr || !scalar(c->args[0]))
+        return false;
+      const Ty* t = types.unqualified(e->ty);
+      if (!inlineScalar(t) || t->kind == TyKind::Enum)
+        return false;
+      Decl* d = static_cast<NameExpr*>(c->callee)->resolved;
+      bool typeName = d ? d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+                        : c->callee->ty && types.unqualified(types.stripRef(c->callee->ty)) == t;
+      return typeName && trivialExpression(c->args[0], def, depth + 1);
+    }
     default:
       return false;
   }

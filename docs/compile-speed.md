@@ -59,8 +59,8 @@ as the callee's body, in debug and release builds alike:
 - a direct call (no virtual dispatch, no function pointer) of a function that is not `[[noinline]]`, not a C
   import, not variadic and not already being inlined there (three deep at most), whose parameters and result are
   scalars, pointers or references, and whose body is one statement, `return E;` or `E;`, over its parameters,
-  `this` and the fields reached from them, with built-in operators, subscripts and casts and calls that are
-  trivial themselves, no temporary to destroy and nothing that can throw;
+  `this` and the fields reached from them, with built-in operators, subscripts, casts (`static_cast<u32>(x)`, `(u32)x`,
+  `u32(x)`) and calls that are trivial themselves, no temporary to destroy and nothing that can throw;
 - a constructor with an empty body whose member initializers copy parameters or constants into scalar members,
   of a class with no base or member that needs constructing.
 

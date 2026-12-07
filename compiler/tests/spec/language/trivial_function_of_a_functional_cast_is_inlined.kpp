@@ -1,0 +1,18 @@
+// spec: a trivial function whose body converts one scalar by a functional cast (`return u32(this.value);`) is inlined where it is called, as one with `static_cast<u32>(this.value)` or a C cast is (docs/compile-speed.md, "Inlining trivial functions"); the values are the same. tests\trivialcasts.ps1 checks the IR: no call of these getters is left in main
+// factorio: MapTick::toUint32 and toUint8, PathFindFlags' operator& and operator| (the game writes T(x) 7,925 times)
+struct Tick
+{
+  u64 value = 0;
+
+  constexpr u32 viaStaticCast() const { return static_cast<u32>(this.value); }
+  constexpr u32 viaFunctionalCast() const { return u32(this.value); }
+  constexpr u8 lowByte() const { return u8(this.value & 0xff); }
+  constexpr u64 masked(u64 mask) const { return u64(this.value & mask); }
+};
+
+i32 main(i32 argc, char**)
+{
+  Tick tick{u64(argc) * 300};
+  std::println(tick.viaStaticCast(), " ", tick.viaFunctionalCast(), " ", tick.lowByte(), " ", tick.masked(0xf0));
+  return 0;
+}
