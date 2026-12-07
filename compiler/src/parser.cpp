@@ -99,6 +99,7 @@ namespace
       kwRequire = symbols.intern("require");
       kwMain = symbols.intern("main");
       kwCBool = symbols.intern("_Bool");
+      kwGnuThread = symbols.intern("__thread");
     }
 
     void parseTranslationUnit()
@@ -3438,6 +3439,14 @@ namespace
         else if (accept(Kw::extern_)) flags |= DF_Extern;
         else if (accept(Kw::mutable_)) flags |= DF_Mutable;
         else if (accept(Kw::thread_local_)) flags |= DF_ThreadLocal;
+        else if (!isKpp() && atIdent() && tok().id == kwGnuThread)
+        {
+          // GCC's spelling of thread_local, in C and C++ (Unreal's Unix code: `__thread uint32 FUnixTLS::ThreadIdTLS`),
+          // which the converter writes as thread_local (knownMacros); until 2026-12-07 a type's name, "expected ';'
+          // after declaration"
+          advance();
+          flags |= DF_ThreadLocal;
+        }
         else if (accept(Kw::typedef_)) flags |= DF_Typedef;
         else if (accept(Kw::register_)) flags |= DF_Register;
         else if (accept(Kw::export_)) flags |= DF_Export;
@@ -10243,7 +10252,7 @@ namespace
       }
     }
   public:
-    uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwTestSuite, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
+    uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
     ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.

@@ -1706,6 +1706,9 @@
     {"__builtin_is_constant_evaluated", "std::isConstantEvaluated"},
     // MSVC's and GCC's spellings of alignof (Unreal's MinimalWindowsApi: `__alignof(Windows::OVERLAPPED) == __alignof(OVERLAPPED)`).
     {"__alignof", "alignof"}, {"__alignof__", "alignof"},
+    // GCC's spelling of thread_local (Unreal's UnixPlatformTLS.h and UnixPlatformCrashContext.h), which the parser reads
+    // as it (parseDeclSpecifiers).
+    {"__thread", "thread_local"},
     {"FORMAT_ATTR", ""}, {"TAG_FORMAT_ATTR", ""}, {"NO_INLINE", "[[noinline]]"}, {"ALWAYS_INLINE", "[[forceinline]]"},
     // imgui's export macro, empty but in a DLL build of it (imgui.h's IMGUI_API), and its printf-format checks (IM_FMTARGS(FMT)
     // and IM_FMTLIST(FMT), GCC's and clang's `__attribute__((format(printf, FMT, FMT+1)))`): nothing in kpp.
