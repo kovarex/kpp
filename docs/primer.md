@@ -38,7 +38,6 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | `using super = Base;`, `Base::update()` | `super::update()`: `super` is the first base, built in |
 | `bool operator!=(...)` | never written: `a != b` is `!(a == b)` |
 | `if (x = next())` | `if ((x = next()))` |
-| `int`, `unsigned`, `size_t`, `uint8_t`, `float`, `double` | `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `usize`, `f32` `f64` (C's names only at a C boundary) |
 | `NULL`, `0` for a pointer | `nullptr` |
 | `std::string`, `vector`, `unordered_map`, `unique_ptr<T>`, `make_unique`, `to_string` | `std::String`, `std::Vector`, `std::HashMap`, `std::UniquePtr<T>` (also written `T^`), `std::makeUnique`, `std::toString`: types UpperCamelCase, functions lowerCamelCase, the rest as in C++ (`push_back`, `find`, `size`, `std::sort(v.begin(), v.end())`, `std::move`) |
 | `printf`, `std::cout`, `s += x` | `std::println("x = ", x)`, `s << x` (section 4) |
@@ -50,11 +49,13 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | a function that can reach its end without returning its value | an error: return or throw on every path |
 | `a < b < c`, `return std::move(local);`, `if (x);` | errors too |
 
-Also: a local without an initializer is zero (`i32 n;`), but reading it before anything is assigned is an
-error, so write `= 0` where the zero is meant. A class with virtual functions has a virtual destructor
-without writing one. A case is a scope of its own: its locals need no braces. `typename` and `template`
-before dependent names are not needed. Any function may be called in a constant expression. A name the
-library has under another spelling: the error says `did you mean`.
+Also: kpp's number types are `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `usize`, `f32` `f64`. C's names
+(`int`, `unsigned`, `size_t`, `uint8_t`, `float`, `double`) compile, but belong at a C boundary
+(`--c-type-warnings` warns at the integer ones). A local without an initializer is zero (`i32 n;`), but
+reading it before anything is assigned is an error, so write `= 0` where the zero is meant. A class with
+virtual functions has a virtual destructor without writing one. A case is a scope of its own: its locals need
+no braces. `typename` and `template` before dependent names are not needed. Any function may be called in a
+constant expression. A name the library has under another spelling: the error says `did you mean`.
 
 ## 3. What a class no longer needs
 
