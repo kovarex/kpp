@@ -1,0 +1,14 @@
+// cppinput: a character literal in an argument of a macro that another macro's expansion calls is one token, as C
+// reads it: Blender's ELEM(*ch, ',', ')'), whose VA_NARGS_CALL_OVERLOAD counts its arguments with VA_NARGS_COUNT (until
+// 2026-12-07 the rescan split that call's arguments at the `','` and ended it at the `')'`, and wrote
+// `_VA_ELEMVA_NARGS_COUNT(*ch, ', ', ') (*ch, ', ', ')')`, which no lexer reads)
+
+i32 main()
+{
+  const char *text = "a,b)";
+  i32 found = 0;
+  for (const char *ch = text; *ch; ch++)
+    found += (((*ch) == (',')) || ((*ch) == (')'))) ? 1 : 0;
+  i32 plain = (((found) == (1)) || ((found) == (2))) ? 1 : 0;
+  return found == 2 && plain == 1 ? 0 : 1;
+}

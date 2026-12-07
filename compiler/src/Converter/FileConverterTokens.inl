@@ -1188,10 +1188,13 @@
                 }
                 else if (size_t raw = rawStringEnd(result, k); raw != std::string_view::npos)
                   k = raw - 1;
-                else if (result[k] == '"')
+                else if (result[k] == '"' || (result[k] == '\'' && !isDigitSeparator(result, k)))
                 {
+                  // (a character literal too: Blender's ELEM(*ch, ',', ')'), whose `','` split the argument and whose
+                  // `')'` ended the call, until 2026-12-07)
+                  char quote = result[k];
                   ++k;
-                  while (k < result.size() && result[k] != '"') { if (result[k] == '\\') ++k; ++k; }
+                  while (k < result.size() && result[k] != quote) { if (result[k] == '\\') ++k; ++k; }
                 }
               }
               if (closed && (k > argStart || !innerArgs.empty()))
