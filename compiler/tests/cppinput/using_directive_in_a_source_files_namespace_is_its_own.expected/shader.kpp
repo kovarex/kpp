@@ -1,0 +1,20 @@
+namespace blender
+{
+namespace gpu
+{
+namespace shader
+{
+i32 type_size(blender::gpu::shader::metadata::Type type)
+{
+  // metadata's float3: the directive's names are found at blender::gpu::shader's level, before blender's float3
+  return type == blender::gpu::shader::metadata::float3 ? 12 : 8;
+}
+}
+}
+}
+
+// a later block of the namespace: the directive goes on in it
+namespace blender::gpu::shader
+{
+i32 float2_size() { return type_size(blender::gpu::shader::metadata::float2); }
+}

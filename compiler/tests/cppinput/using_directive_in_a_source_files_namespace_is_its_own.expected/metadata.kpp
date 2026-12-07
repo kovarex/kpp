@@ -1,0 +1,20 @@
+// Blender's shader_tool: the GLSL types' names, float2 and float3 among them, in a namespace of its own
+namespace blender::gpu::shader
+{
+namespace metadata
+{
+enum Type
+{
+  float2 = 2,
+  float3 = 3,
+};
+}
+}
+
+// Unreal's LowLevelTasks: a namespace with a variable of its own name (its log category)
+namespace tasks
+{
+inline i32 tasks = 1;
+
+inline i32 launched() { return 5; }
+}

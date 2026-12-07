@@ -1,0 +1,16 @@
+namespace blender
+{
+i32 vertex_size()
+{
+  // blender's float2: shader.cpp's `using namespace metadata;` is that file's, not this one's
+  float2 corner;
+  corner.x = 4;
+  return blender::gpu::shader::type_size(blender::gpu::shader::metadata::float3) + blender::gpu::shader::type_size(blender::gpu::shader::metadata::float2) + i32(corner.x);
+}
+}
+
+namespace blender
+{
+// the namespace before `::`, not its variable of that name, which the directive finds
+i32 launched_twice() { return tasks::launched() * 2; }
+}

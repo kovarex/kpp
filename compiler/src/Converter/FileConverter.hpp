@@ -253,6 +253,7 @@
       uint32_t begin, end;
       std::string key; // as ScopeNames has it
       bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
+      bool namespaceBlock = false; // a namespace's block
     };
     void collectScopeRanges(Span<Decl*> decls, const std::string& prefix)
     {
@@ -265,7 +266,7 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          scopeRanges.push_back({begin, end, prefix + name + "::"});
+          scopeRanges.push_back({begin, end, prefix + name + "::", false, true});
           collectScopeRanges(n->decls, prefix + name + "::");
         }
         else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
@@ -371,31 +372,69 @@
     // writes there is ambiguous unless qualified (TestMigrations' `std::set<std::string>` under
     // `using namespace TestMigrationHelpers;`, whose own Set class template it would find: `::Set`),
     // and so is the namespace's own name of the library's (that Set, written `Set`:
-    // `TestMigrationHelpers::Set`). A directive outside any block of a source file (not a header)
-    // goes, its namespace's names written qualified instead: C++ limits it to its translation
-    // unit, kpp has none, and the global namespace it is in is every file's (DeferredTestReporter's
-    // `using namespace UnitTest;` put UnitTest's TestReporter beside the tests' own everywhere).
+    // `TestMigrationHelpers::Set`). A directive of a source file (not a header) outside any function
+    // goes, its namespace's names written qualified instead: C++ limits it to its translation unit,
+    // kpp has none, and the namespace it is in, the global one or another, is every file's
+    // (DeferredTestReporter's `using namespace UnitTest;` put UnitTest's TestReporter beside the
+    // tests' own everywhere; Blender's gl_shader_interface.cc's `namespace blender { using namespace
+    // blender::gpu::shader; }` put shader_tool's float3 beside blenlib's in all of namespace blender).
+    // One in a namespace's block goes on in the file's later blocks of the namespace, and its names
+    // are found at the level of the namespace around both it and the one it names ([namespace.udir] 2).
     struct DirectiveRange
     {
-      uint32_t begin, end;  // the directive, to the end of its block (or of the file)
+      uint32_t begin, end;  // the directive, to the end of its block (or of the file); or a later block of its namespace
       uint32_t lineEnd;     // the end of the directive's line (a removed one goes with it)
       std::string key;      // the namespace's ScopeNames key
-      bool removed = false; // a source file's directive outside any block
+      bool removed = false; // a source file's directive outside any function
+      std::string at;       // a removed one's: the namespace whose level its names are found at ("" the global one)
     };
+    // Whether the `{` at token i opens a namespace's block (`namespace a::b {`, `namespace {`) or an `extern "C"` one.
+    bool namespaceBraceAt(uint32_t i) const
+    {
+      uint32_t j = i;
+      while (j > 0 && (toks[j - 1].getKind() == TokenKind::Identifier || toks[j - 1].is(P::ColonColon)))
+        --j;
+      if (j > 0 && toks[j - 1].is(Kw::namespace_))
+        return true;
+      return i > 1 && toks[i - 1].getKind() == TokenKind::String && toks[i - 2].is(Kw::extern_);
+    }
+    // The ScopeNames key of the innermost namespace block around offset, "" for none.
+    std::string namespaceAround(uint32_t offset) const
+    {
+      std::string around;
+      for (const ScopeRange& sr : scopeRanges)
+        if (sr.namespaceBlock && sr.begin <= offset && offset < sr.end && sr.key.size() > around.size())
+          around = sr.key;
+      return around;
+    }
+    // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
+    static std::string namespaceAroundBoth(const std::string& a, const std::string& b)
+    {
+      size_t same = 0;
+      for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
+        if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
+          same = ++i + 1;
+      return a.substr(0, same);
+    }
     void collectDirectiveRanges()
     {
       if (!scopeNames)
         return;
       std::vector<std::vector<size_t>> pending(1); // per open block: the directives written directly in it
+      std::vector<bool> namespaceBlocks(1, true);  // per open block: a namespace's (the file's own too)
       for (uint32_t i = 0; i < toks.size(); ++i)
       {
         if (toks[i].is(P::LBrace))
+        {
           pending.emplace_back();
+          namespaceBlocks.push_back(namespaceBraceAt(i));
+        }
         else if (toks[i].is(P::RBrace) && pending.size() > 1)
         {
           for (size_t d : pending.back())
             directiveRanges[d].end = toks[i].offset;
           pending.pop_back();
+          namespaceBlocks.pop_back();
         }
         else if (toks[i].is(Kw::using_) && i + 2 < toks.size() && toks[i + 1].is(Kw::namespace_))
         {
@@ -419,11 +458,31 @@
             if (scopeNames->count(key))
             {
               pending.back().push_back(directiveRanges.size());
-              directiveRanges.push_back({toks[i].offset, UINT32_MAX, lineEndAfter(endOffset(j)), key, pending.size() == 1 && !isHeader()});
+              bool removed = namespaceBlocks.back() && !isHeader();
+              directiveRanges.push_back({toks[i].offset, UINT32_MAX, lineEndAfter(endOffset(j)), key, removed,
+                                         removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string()});
               break;
             }
           i = j;
         }
+      }
+      // A removed directive in a namespace's block, in the file's later blocks of that namespace or of one inside it
+      // (Blender's files reopen theirs: `namespace blender { ... } namespace blender::ed { ... }`).
+      for (size_t d = 0, written = directiveRanges.size(); d < written; ++d)
+      {
+        if (!directiveRanges[d].removed || directiveRanges[d].end == UINT32_MAX)
+          continue;
+        std::string around = namespaceAround(directiveRanges[d].begin);
+        uint32_t covered = directiveRanges[d].end;
+        for (const ScopeRange& sr : scopeRanges)
+          if (sr.namespaceBlock && sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0)
+          {
+            DirectiveRange later = directiveRanges[d];
+            later.begin = sr.begin;
+            later.end = sr.end;
+            directiveRanges.push_back(later);
+            covered = sr.end;
+          }
       }
     }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
@@ -434,10 +493,10 @@
     }
     // The namespace (its ScopeNames key) through whose using-directive an unqualified `name`
     // written at offset finds a declaration, and the directive, or none.
-    const DirectiveRange* directiveFinding(const std::string& name, uint32_t offset) const
+    const DirectiveRange* directiveFinding(const std::string& name, uint32_t offset, bool beforeColons = false) const
     {
       for (const DirectiveRange& r : directiveRanges)
-        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name))
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name, beforeColons))
           return &r;
       return nullptr;
     }
@@ -445,8 +504,10 @@
     // declaration: one of its own, or of a namespace its own directives nominate, theirs too ([namespace.udir] 4:
     // GeometryCore's `using namespace UE::Geometry;` finds UE::Math's TVector through UE::Geometry's `using namespace
     // UE::Math;`). Written qualified by the first namespace, `UE::Geometry::TVector`, it is found as C++ finds it
-    // ([namespace.qual] 2).
-    bool namespaceFinds(const std::string& key, const std::string& name) const
+    // ([namespace.qual] 2). A name before `::` (beforeColons) is a namespace's or a type's only ([basic.lookup.qual] 1:
+    // Unreal's `LowLevelTasks::FScheduler::Get()` after `using namespace LowLevelTasks;` is the namespace's, not its
+    // log category LowLevelTasks::LowLevelTasks).
+    bool namespaceFinds(const std::string& key, const std::string& name, bool beforeColons = false) const
     {
       std::vector<std::string> pending{key};
       std::set<std::string> seen{key};
@@ -454,7 +515,9 @@
       {
         std::string scope = std::move(pending.back());
         pending.pop_back();
-        if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name))
+        if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) &&
+                                               (!beforeColons || scopeNames->count(scope + name + "::") ||
+                                                (programNames && programNames->typeNames.count(name))))
           return true;
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
@@ -467,8 +530,10 @@
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
     // a namespace or class around it (an out-of-line member's class, `void
-    // DeferredTestReporter::f()` with that class UnitTest's through a directive, among them).
-    bool declaredCloser(const std::string& name, uint32_t offset) const
+    // DeferredTestReporter::f()` with that class UnitTest's through a directive, among them). With
+    // `at`, the level a directive's names are found at, before a global one there: a namespace
+    // around that level is no closer (metadata's float3 in blender::gpu::shader, not blender's).
+    bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string()) const
     {
       if (auto l = localNames.find(name); l != localNames.end())
         for (auto [declared, end] : l->second)
@@ -477,7 +542,7 @@
       if (!scopeNames)
         return false;
       for (const ScopeRange& r : scopeRanges)
-        if (r.begin <= offset && offset < r.end)
+        if (r.begin <= offset && offset < r.end && r.key.compare(0, at.size(), at) == 0)
         {
           auto it = scopeNames->find(r.key);
           if (it != scopeNames->end() && it->second.count(name))
