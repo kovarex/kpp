@@ -517,6 +517,31 @@
     {
       return declaredCloser(name, offset) || (scopeNames && directiveFinding(name, offset));
     }
+    // Whether an unqualified `name` of one of this file's renamed aliases (fileAliasRenames), written at offset, finds
+    // another declaration first: the innermost class or namespace around it that declares the name is none that the
+    // file declares the alias in (fileAliasScopes). There the name is that declaration's, and stays: Unreal's
+    // PluginManager.cpp declares `using FDiscoveredPluginMap = TMap<...>;` in its namespace DiscoveredPluginMapUtils,
+    // and its member functions of FPluginManager name FPluginManager's own FDiscoveredPluginMap. A class's own name in
+    // it is not such a declaration: it is the class that the alias of its name names (lz4.h's `typedef struct
+    // LZ4_stream_t_internal LZ4_stream_t_internal;` before the struct's definition, which names itself in it).
+    bool fileAliasHiddenAt(const std::string& name, uint32_t offset) const
+    {
+      auto scopes = fileAliasScopes.find(name);
+      if (scopes == fileAliasScopes.end() || !scopeNames)
+        return false;
+      const std::string own = name + "::";
+      const ScopeRange* innermost = nullptr;
+      for (const ScopeRange& r : scopeRanges)
+      {
+        bool ownName = r.key.size() >= own.size() && r.key.compare(r.key.size() - own.size(), own.size(), own) == 0 &&
+                       (r.key.size() == own.size() ||
+                        (r.key.size() >= own.size() + 2 && r.key.compare(r.key.size() - own.size() - 2, 2, "::") == 0));
+        if (!ownName && r.begin <= offset && offset < r.end && (!innermost || r.key.size() > innermost->key.size()))
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
+            innermost = &r;
+      }
+      return innermost && !scopes->second.count(innermost->key);
+    }
     // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name.
     struct FunctionRange
     {
@@ -2247,6 +2272,8 @@
     // names (`using MyBinder = LuaBinder<LuaRocketSiloControlBehavior>;` is
     // MyBinderOfLuaRocketSiloControlBehavior): file-local in C++, program-wide in kpp.
     std::map<std::string, std::string> fileAliasRenames;
+    // The scopes (ScopeNames keys) this file declares each of those aliases in: fileAliasHiddenAt.
+    std::map<std::string, std::set<std::string>> fileAliasScopes;
     // The function-like macros of the game's headers this file includes, directly or through other
     // headers, that they leave defined (the X-macro lists a header defines and its .cpp expands), in
     // include order.

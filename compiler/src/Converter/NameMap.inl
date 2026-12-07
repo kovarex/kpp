@@ -99,29 +99,45 @@
   }
 
   // The aliases the program declares (`using X = ...;` and typedefs), at any scope: their name,
-  // the file, and whether at namespace scope (in C++ a .cpp file's namespace-scope alias is its
-  // own; in kpp every namespace-scope name is the program's). Not an alias of a kpp number name for that type, which goes.
+  // the file, whether at namespace scope (in C++ a .cpp file's namespace-scope alias is its
+  // own; in kpp every namespace-scope name is the program's), and the scope's ScopeNames key (collectScopeNames';
+  // "(global)" at global scope; a block's is none). Not an alias of a kpp number name for that type, which goes.
   struct AliasDeclaration
   {
     std::string name;
     const void* file;
     bool namespaceScope;
+    std::string scope;
   };
+  std::string nameText(const QualifiedName& name, const SymbolTable& symbols);
   void collectAliasesIn(Stmt* s, const void* file, const SymbolTable& symbols, std::vector<AliasDeclaration>& out);
-  void collectAliases(Span<Decl*> decls, const void* file, bool namespaceScope, const SymbolTable& symbols, std::vector<AliasDeclaration>& out)
+  void collectAliases(Span<Decl*> decls, const void* file, bool namespaceScope, const std::string& prefix, const SymbolTable& symbols,
+                      std::vector<AliasDeclaration>& out)
   {
+    std::string scope = !namespaceScope ? prefix : prefix.empty() ? "(global)" : prefix;
     for (Decl* d : decls)
       switch (d->kind)
       {
-        case NodeKind::NamespaceDecl: collectAliases(static_cast<NamespaceDecl*>(d)->decls, file, true, symbols, out); break;
-        case NodeKind::ClassDecl: collectAliases(static_cast<ClassDecl*>(d)->members, file, false, symbols, out); break;
+        case NodeKind::NamespaceDecl:
+        {
+          auto* n = static_cast<NamespaceDecl*>(d);
+          std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          collectAliases(n->decls, file, true, prefix + name + "::", symbols, out);
+          break;
+        }
+        case NodeKind::ClassDecl:
+        {
+          auto* c = static_cast<ClassDecl*>(d);
+          collectAliases(c->members, file, false, c->name.empty() ? prefix : prefix + nameText(c->name, symbols) + "::", symbols, out);
+          break;
+        }
         case NodeKind::UsingAliasDecl:
           if (!kppNumberSelfAlias(d, symbols))
-            out.push_back({std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)), file, namespaceScope});
+            out.push_back({std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)), file, namespaceScope, scope});
           break;
         case NodeKind::VariableDecl:
           if ((d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1 && !kppNumberSelfAlias(d, symbols))
-            out.push_back({std::string(symbols.name(static_cast<VariableDecl*>(d)->name.parts[0].symbol)), file, namespaceScope});
+            out.push_back({std::string(symbols.name(static_cast<VariableDecl*>(d)->name.parts[0].symbol)), file, namespaceScope, scope});
           break;
         case NodeKind::FunctionDecl: collectAliasesIn(static_cast<FunctionDecl*>(d)->body, file, symbols, out); break;
         default: break;
@@ -137,7 +153,7 @@
         for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
           collectAliasesIn(inner, file, symbols, out);
         break;
-      case NodeKind::DeclStmt: collectAliases(static_cast<DeclStmt*>(s)->decls, file, false, symbols, out); break;
+      case NodeKind::DeclStmt: collectAliases(static_cast<DeclStmt*>(s)->decls, file, false, "", symbols, out); break;
       case NodeKind::IfStmt:
         collectAliasesIn(static_cast<IfStmt*>(s)->then, file, symbols, out);
         collectAliasesIn(static_cast<IfStmt*>(s)->else_, file, symbols, out);

@@ -4079,7 +4079,7 @@
         }
         if (t.getKind() == TokenKind::Identifier && !fileAliasRenames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
-          if (auto rename = fileAliasRenames.find(std::string(spelling(i))); rename != fileAliasRenames.end())
+          if (auto rename = fileAliasRenames.find(std::string(spelling(i))); rename != fileAliasRenames.end() && !fileAliasHiddenAt(rename->first, t.offset))
           {
             replace(t.offset, t.length, rename->second);
             counts.add("file-local aliases renamed");

@@ -3142,15 +3142,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The .cpp files' namespace-scope aliases whose names another file declares as an alias too
   // (Cliff.cpp's and CliffPrototype.cpp's `using CO = CliffOrientation;`, EntityPrototypeFlags'
   // and ItemPrototypeFlags' different FlagPairTypes, the rocket silo's MyBinder beside 140
-  // function-local ones): each gets its file's name after it.
+  // function-local ones): each gets its file's name after it, where the name finds it (fileAliasScopes).
   std::vector<AliasDeclaration> aliases;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
-      collectAliases(in.parsed->decls, &in, true, symbols, aliases);
+      collectAliases(in.parsed->decls, &in, true, "", symbols, aliases);
   std::map<std::string, std::set<const void*>> aliasFiles;
   for (const AliasDeclaration& a : aliases)
     aliasFiles[a.name].insert(a.file);
   std::map<const void*, std::map<std::string, std::string>> fileAliasRenames;
+  std::map<const void*, std::map<std::string, std::set<std::string>>> fileAliasScopes;
   for (const AliasDeclaration& a : aliases)
   {
     const ConvertInput& in = *static_cast<const ConvertInput*>(a.file);
@@ -3162,6 +3163,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (isIdentChar(c))
         stem += c;
     fileAliasRenames[a.file][a.name] = a.name + "Of" + stem;
+    fileAliasScopes[a.file][a.name].insert(a.scope);
   }
   // A source file's static function named as one of the library's free functions (ltablib.c's
   // `static int sort (lua_State *L)`, beside the library's sort): file-local in C and C++, a
@@ -3683,6 +3685,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.headerAliases = &headerAliases;
     if (auto renames = fileAliasRenames.find(&in); renames != fileAliasRenames.end())
       fc.fileAliasRenames = renames->second;
+    if (auto scopes = fileAliasScopes.find(&in); scopes != fileAliasScopes.end())
+      fc.fileAliasScopes = scopes->second;
     if (configuration)
       fc.preprocessed = configuration->impl->find(in.path);
     if (configuration && in.c)
