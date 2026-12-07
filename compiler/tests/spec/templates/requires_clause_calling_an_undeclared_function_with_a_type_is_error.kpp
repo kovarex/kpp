@@ -1,0 +1,24 @@
+// spec: a requires clause that calls a function nothing declares, giving it a type (`__is_union(T)`, a clang or MSVC type trait built-in kpp has no trait of), is an error where a call asks for it, as C++'s "'T' does not refer to a value": no lookup at instantiation finds a function that takes a type, so it is no substitution failure; a call given values that nothing is found for stays one, as C++'s argument-dependent lookup has it (the overload without the clause)
+// found converting Unreal's Core for Linux (2026-12-07), silent: such a clause was not satisfied, so `template<class T> requires (__is_array(T)) i32 countOf(T&)` was no candidate and an overload beside it without the clause was called (`2`, where clang calls the first)
+// error: the requires clause of countOf names '__is_union', which is not declared
+template<typename T>
+  requires (__is_union(T))
+i32 countOf(T&) { return 1; }
+
+template<typename T>
+i32 countOf(T&) { return 2; }
+
+template<typename T>
+  requires (noSuchFunction(T()))
+i32 valueOf(T) { return 1; }
+
+template<typename T>
+i32 valueOf(T) { return 2; }
+
+i32 main()
+{
+  i32 values[3] = {1, 2, 3};
+  std::println(valueOf(3));
+  std::println(countOf(values));
+  return 0;
+}

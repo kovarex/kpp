@@ -94,7 +94,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). A part
   whose arguments do not form (`decltype(declval<T>().str())` for a T without `str()`) is false, as C++'s substitution
   failure is. A clause naming something not declared, or one that cannot be evaluated once every argument is known,
-  is an error, never a silent pass; while an argument is still dependent, the clause waits.
+  is an error, never a silent pass; while an argument is still dependent, the clause waits. A call of a function
+  nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has none of); a
+  call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one that finds
+  nothing there is a substitution failure.
   - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's
     `template<Small... Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack.
     A constrained placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a
