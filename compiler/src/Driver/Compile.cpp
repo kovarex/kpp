@@ -993,6 +993,13 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (and the macros of the conversion's own headers that expand-macros.txt names written-out: Blender's fork's Python
+      // macros, PyObject_HEAD in its structs, PyVarObject_HEAD_INIT in its static type objects)
+      if (std::string errors = writeOutHeaderMacros(options.overridesDir, editPaths, editTexts); !errors.empty())
+      {
+        fprintf(stderr, "%s", errors.c_str());
+        return 1;
+      }
       // (C11's _Static_assert in a C library's texts as kpp spells it, static_assert)
       if (options.cSources)
         for (std::string* text : editTexts)

@@ -258,6 +258,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           std::filesystem::path path = entry.substr(entry.find_first_not_of(" \t", 9));
           includedHeaders[path.parent_path().string()].push_back(path);
         }
+        // (`written-out HEADER`: a header of the conversion's own, whose macros the texts had written out before anything
+        // read them, writeOutHeaderMacros; Blender's fork gives Python's `Py_None`, `PyObject_HEAD` so)
+        else if (entry.rfind("written-out ", 0) == 0)
+          continue;
         else
           headers.push_back(entry);
       }

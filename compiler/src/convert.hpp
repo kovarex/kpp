@@ -120,6 +120,12 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts);
 // namespace aud {`, Cycles' -D flag CCL_NAMESPACE_BEGIN) written out in the texts before anything reads them, so that the
 // conversion's parse reads the namespace (Converter/SourceEdits.inl). Returns how many uses it wrote out.
 int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
+// The macros of the headers overridesDir's expand-macros.txt names `written-out HEADER` (the conversion's own: Blender's
+// fork's Python macros, `PyObject_HEAD`, `Py_RETURN_NONE`), written out in the texts (paths[i]'s text is *texts[i])
+// wherever they use them, as the preprocessor writes them, before anything reads them, so that the conversion's parse
+// reads the code they make (Converter/SourceEdits.inl). Returns the errors, empty if none.
+std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
+                                 const std::vector<std::string*>& texts);
 // C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
 // inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl).
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts);

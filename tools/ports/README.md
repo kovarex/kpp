@@ -41,7 +41,7 @@ below `libraries/NAME/`, and those of a library the recipe uses below `libraries
 | `source-edits.txt` | hand edits of upstream's C before the converter reads it: `@ libraries/NAME/FILE: why`, then the old text's lines after `- ` and the new text's after `+ `; an old text the file no longer has is an error |
 | `c-headers.txt` | headers that stay C: parsed with the library, not written, and an include of one imports it |
 | `includer-headers.txt` | `HEADER PROVIDER` a line: a header whose `#if` lines test a macro of a header its includers include first |
-| `expand-macros.txt` | C headers whose function-like macros the converted code uses, written out at their uses |
+| `expand-macros.txt` | C headers whose function-like macros the converted code uses, written out at their uses; `written-out HEADER`: a header of the port's own (beside this file, `#define`s alone) whose macros are written out wherever the sources use them, before the converter reads them |
 
 ## Making src/
 
