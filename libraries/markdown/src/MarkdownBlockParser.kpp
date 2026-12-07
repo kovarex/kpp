@@ -700,8 +700,11 @@ struct MarkdownBlockParser
 
   bool startTable(MarkdownNode* paragraph)
   {
-    // The paragraph's last line is the header row; earlier lines stay a paragraph.
+    // The paragraph's last line is the header row; earlier lines stay a paragraph. One whose lines were all link
+    // reference definitions has none left (the setext heading's check above took them).
     std::String& content = paragraph->content;
+    if (content.size() == 0)
+      return false;
     i32 end = content.size() - 1;
     i32 lineStart = end;
     while (lineStart > 0 && content[lineStart - 1] != '\n')

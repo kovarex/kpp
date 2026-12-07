@@ -60,6 +60,8 @@ test tables
         "<tr>\n<td align=\"left\">c</td>\n<td align=\"right\"></td>\n</tr>\n</tbody>\n</table>\n<p>after</p>\n");
   // Off by default: CommonMark has no tables.
   check(markdownToHtml("| a |\n| - |\n| b |\n") == "<p>| a |\n| - |\n| b |</p>\n");
+  // A paragraph of link reference definitions only, then a setext underline: no header row, as in CommonMark's example 218.
+  check(markdownToHtml("[foo]: /url\n===\n[foo]\n", options) == "<p>===\n<a href=\"/url\">foo</a></p>\n");
 }
 
 test headingIds

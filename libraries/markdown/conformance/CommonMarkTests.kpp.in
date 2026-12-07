@@ -4,14 +4,15 @@
 
 test commonMarkSpecExamples
 {
-  int failed = 0;
+  i32 failed = 0;
   for (const CommonMarkExample& e : commonMarkExamples)
   {
-    String html = markdownToHtml(e.markdown);
+    std::String html = markdownToHtml(e.markdown);
     if (html != e.html)
     {
       ++failed;
-      println("example {} ({}): differs\n--- markdown\n{}--- expected\n{}--- got\n{}---", e.number, e.section, e.markdown, e.html, html);
+      std::println("example ", e.number, " (", e.section, "): differs\n--- markdown\n", e.markdown, "--- expected\n", e.html,
+                   "--- got\n", html, "---");
     }
   }
   check(failed == 0);
@@ -21,14 +22,15 @@ test gfmSpecTableExamples
 {
   MarkdownOptions options;
   options.tables = true;
-  int failed = 0;
+  i32 failed = 0;
   for (const CommonMarkExample& e : gfmTableExamples)
   {
-    String html = markdownToHtml(e.markdown, options);
+    std::String html = markdownToHtml(e.markdown, options);
     if (html != e.html)
     {
       ++failed;
-      println("table example {}: differs\n--- markdown\n{}--- expected\n{}--- got\n{}---", e.number, e.markdown, e.html, html);
+      std::println("table example ", e.number, ": differs\n--- markdown\n", e.markdown, "--- expected\n", e.html, "--- got\n",
+                   html, "---");
     }
   }
   check(failed == 0);
@@ -38,12 +40,12 @@ test theCommonMarkExamplesPassWithTablesOn
 {
   MarkdownOptions options;
   options.tables = true;
-  int differ = 0;
+  i32 differ = 0;
   for (const CommonMarkExample& e : commonMarkExamples)
     if (markdownToHtml(e.markdown, options) != e.html)
     {
       ++differ;
-      println("with tables, example {} ({}) differs", e.number, e.section);
+      std::println("with tables, example ", e.number, " (", e.section, ") differs");
     }
   check(differ == 0);
 }
