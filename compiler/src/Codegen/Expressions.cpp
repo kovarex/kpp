@@ -540,8 +540,20 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             }
             if (p == d && bound && bound->kind == TyKind::Value && bound->decl && bound->decl->kind == NodeKind::FunctionDecl)
             {
-              refuseCAddress(static_cast<FunctionDecl*>(bound->decl), e);
-              return {useFunction(static_cast<FunctionDecl*>(bound->decl), {}, nullptr, e), bound->inner};
+              auto* f = static_cast<FunctionDecl*>(bound->decl);
+              refuseCAddress(f, e);
+              // A static member function of a class template: the instance's the argument holds (TypeTable::functionValue),
+              // the class that declares it.
+              TemplateArgs fargs;
+              const Ty* classTy = nullptr;
+              if (const Ty* instance = bound->functionInstance())
+              {
+                classTy = instantiationIn(instance, global.owningClass(f), e);
+                if (!classTy)
+                  unsupported(e, "a static member function given as a template argument whose class's instance is not known");
+                fargs = global.classArgsOf(classTy);
+              }
+              return {useFunction(f, fargs, classTy, e), bound->inner};
             }
             // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
             // not known here", in the class's members and in a function template, deduced or not).

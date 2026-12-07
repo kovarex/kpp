@@ -112,7 +112,9 @@ public:
   // with a NaN of its own bits only.
   static int64_t floatBits(double value, uint8_t bits);
   static double floatOfBits(int64_t raw, uint8_t bits);
-  const Ty* functionValue(const Ty* of, Decl* function); // a function as one (`template<float (*func)(float, float)>`): decl = the function
+  // A function as one (`template<float (*func)(float, float)>`): decl = the function; a static member function of a class
+  // template, with its class's instance (Ty::functionInstance), so that each instance's function is an argument of its own.
+  const Ty* functionValue(const Ty* of, Decl* function, const Ty* instance = nullptr);
   // A class object as one (`scaled<Fixed{3, 14}>`, C++20's class-type parameter): inner the class,
   // args each part's value as ConstValue's Object has them (its bases, then its data members, each a
   // value, a part of a class type an object value too); count 1 (isObjectValue).

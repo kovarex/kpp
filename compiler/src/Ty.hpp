@@ -57,6 +57,8 @@ struct Ty
   bool isNoexcept() const { return kind == TyKind::Function && (count & 2); }    // TypeTable::function's noexcept
   uint8_t memberQualifiers() const { return kind == TyKind::Function ? uint8_t(count >> 2) : uint8_t(0); } // TypeTable::function's
   bool isObjectValue() const { return kind == TyKind::Value && count == 1; }     // TypeTable::objectValue
+  // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null.
+  const Ty* functionInstance() const { return kind == TyKind::Value && count == 2 && !args.empty() ? args[0] : nullptr; }
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
 
   TyKind kind;

@@ -1,0 +1,18 @@
+// spec: a function template's instance given to a constant template parameter (`template<auto F>`): `show<i64>`, `&show<i16>`, and `&show<T>` in a function template under its instance's arguments, each instance's function an argument of its own (clang prints the same of the C++)
+// pending: the argument is no function, "codegen does not support emitting the function template release without its argument F" (found beside templates/static_member_function_of_a_class_template_as_template_argument, 2026-12-07; Unreal thread)
+template <auto F>
+void release(i32 value) { F(value); }
+
+template <typename T>
+void show(i32 value) { std::println(sizeof(T), " ", value); }
+
+template <typename T>
+void drop(i32 value) { release<&show<T>>(value); }
+
+int main()
+{
+  release<show<i64>>(1);
+  release<&show<i16>>(2);
+  drop<i8>(3);
+  return 0;
+}

@@ -171,7 +171,9 @@
   // parameter points to; unknown when none fits or the parameter takes no function. earlier: the arguments of the
   // template's parameters before it, which the parameter's type may name (`u16 (*GetCallback)(const Tspec*)`); names:
   // those parameters by name, when not earlier's own.
-  const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier = nullptr, const LocalStack* names = nullptr);
+  const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier = nullptr, const LocalStack* names = nullptr,
+                             const Ty* instance = nullptr);
+  const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
   // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with

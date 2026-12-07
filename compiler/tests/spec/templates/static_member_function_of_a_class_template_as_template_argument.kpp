@@ -1,0 +1,98 @@
+// spec: a static member function of a class template given to a constant template parameter (`template<auto F>`, `template<void (*F)(...)>`) is the function of its class's instance: `This::show`, `Holder::show` and `&Holder<T>::show` in Holder's own code under its instance's arguments, `Holder<i8>::show` outside, a base's named through a derived class (`Derived<i16>::show`, the base Holder<i16>'s: one argument with `Holder<i16>::show`), and a partial specialization's (`This::destroy` in `Mixin<T, 1>`, each instance's T); two instances' functions are two arguments, each an instantiation of its own (clang prints the same of the C++). Until 2026-12-07 the argument was the template's function without an instance, every instance's one argument: silently one instantiation where nothing called the function (`counted<This::show>()` of Holder<i8> and of Holder<i16> counted together, `1 2 3` where C++ has `1 1 2`), "codegen does not support emitting Holder::show of the class template Holder without its argument T" where something did, and a partial specialization's went on to clang, which rejected the module ("use of undefined value '@Mixin<T, 1>::destroy(const Counter*)'")
+// factorio: none; Unreal's TRefCountingMixin<T, ERefCountingMode::ThreadSafe> (Core's Templates/RefCounting.h), whose AddRef and Release give TAtomicRefCount's `template <auto DeleteFn>` members `This::StaticDestroyMixin` (FTextHistory, FRefCountedDisplayString): BlankProgram's link stopped at it
+template <auto F>
+i32 counted()
+{
+  static i32 n = 0;
+  return ++n;
+}
+
+template <auto F>
+void call(std::String& out, i32 value) { F(out, value); }
+
+template <void (*F)(std::String&, i32)>
+void callTyped(std::String& out, i32 value) { F(out, value); }
+
+template <typename T>
+class Holder
+{
+public:
+  static void show(std::String& out, i32 value) { out << sizeof(T) << ":" << value << ";"; }
+
+  static void drop(std::String& out, i32 value)
+  {
+    call<This::show>(out, value);
+    call<Holder::show>(out, value + 1);
+    call<&Holder<T>::show>(out, value + 2);
+    callTyped<This::show>(out, value + 3);
+  }
+
+  static i32 count() { return counted<This::show>(); }
+};
+
+template <typename T>
+class Derived : public Holder<T>
+{
+public:
+  static i32 countBase() { return counted<Derived::show>(); }
+};
+
+class Counter
+{
+public:
+  template <auto Destroy>
+  void release() const { Destroy(&this); }
+};
+
+template <typename T, i32 Mode = 1>
+class Mixin;
+
+template <typename T>
+class Mixin<T, 1> : public Counter
+{
+public:
+  void drop() const { super::release<This::destroy>(); }
+
+private:
+  static void destroy(const Counter* counter) { T::destroyObject(static_cast<const T*>(counter)); }
+};
+
+class Thing : public Mixin<Thing>
+{
+public:
+  static void destroyObject(const Thing* thing) { std::println("thing ", thing->value); }
+
+  i32 value = 7;
+};
+
+class Other : public Mixin<Other>
+{
+public:
+  static void destroyObject(const Other* other) { std::println("other ", other->value); }
+
+  i32 value = 8;
+};
+
+int main()
+{
+  std::String out;
+  Holder<i64>::drop(out, 10);
+  Holder<i16>::drop(out, 20);
+  std::println(out);
+  out.clear();
+  call<Holder<i8>::show>(out, 30);
+  call<&Holder<i32>::show>(out, 31);
+  std::println(out);
+  i32 a = Holder<i64>::count();
+  i32 b = Holder<i16>::count();
+  i32 c = Holder<i64>::count();
+  i32 d = counted<Holder<i16>::show>();
+  i32 e = Derived<i16>::countBase();
+  i32 f = counted<&Holder<i8>::show>();
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f);
+  Thing thing;
+  thing.drop();
+  Other other;
+  other.drop();
+  return 0;
+}

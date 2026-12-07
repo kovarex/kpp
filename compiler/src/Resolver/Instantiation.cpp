@@ -768,11 +768,19 @@ auto GlobalScope::Impl::constantParamType(Decl* param, const Subst* earlier, con
   return convertType(p->valueType, pctx, depth + 1);
 }
 
-auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier, const LocalStack* names) -> const Ty*
+auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier, const LocalStack* names, const Ty* instance) -> const Ty*
 {
   auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
   if (!p || p->isType || !p->valueType)
     return types.unknown();
+  // A static member function of a class template's instance (staticMemberInstance): its type under that instance's
+  // arguments, and the instance in the value.
+  if (instance && (!instance->isKnown() || types.isDependent(instance) || mentionsUnknown(instance)))
+    return types.unknown();
+  Subst own;
+  if (instance)
+    own = substFor(instance);
+  const Subst* of = instance ? &own : nullptr;
   const Ty* pt = types.unqualified(constantParamType(param, earlier, names, depth));
   const Ty* wanted = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
   // `template<auto F>` given one function: a pointer to it, noexcept as it is; given a member function that is not
@@ -788,15 +796,15 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
       return e.decl && e.decl->kind == NodeKind::FunctionDecl && sameFunction(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(e.decl));
     });
   if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty())
-    if (const Ty* t = declaredTypeOf(l.decl, nullptr, depth + 1); t && t->kind == TyKind::Function)
+    if (const Ty* t = declaredTypeOf(l.decl, of, depth + 1); t && t->kind == TyKind::Function)
     {
-      const Ty* named = namedFunctionType(l.decl, t, nullptr);
+      const Ty* named = namedFunctionType(l.decl, t, of);
       if (l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl && !(l.decl->flags & DF_Static))
       {
         const Ty* cls = selfType(l.decl->parent);
         return cls && cls->isKnown() ? types.functionValue(types.memberPointer(named, cls), l.decl) : types.unknown();
       }
-      return types.functionValue(types.pointer(named), l.decl);
+      return types.functionValue(types.pointer(named), l.decl, instance);
     }
   if (!wanted || wanted->kind != TyKind::Function)
     return types.unknown();
@@ -808,7 +816,7 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
   if (candidates.empty())
     candidates.push_back(l.decl);
   for (Decl* f : candidates)
-    if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, nullptr, depth + 1), nullptr); t == wanted || losesNoexcept(t, wanted))
+    if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, of, depth + 1), of); t == wanted || losesNoexcept(t, wanted))
     {
       // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
       // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
@@ -819,9 +827,28 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
         const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & DF_Static) ? selfType(f->parent) : nullptr;
         return cls && cls->isKnown() && !types.isDependent(cls) ? types.functionValue(types.memberPointer(wanted, cls), f) : types.unknown();
       }
-      return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f);
+      return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f, pt->kind == TyKind::MemberPointer ? nullptr : instance);
     }
   return types.unknown();
+}
+
+auto GlobalScope::Impl::staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth) -> const Ty*
+{
+  // A static member function of a class template given as an argument (`This::destroy`, `Holder::show`, `&Holder<T>::show`
+  // in Holder's code, `Holder<i8>::show`, `Derived<i16>::show` of a base's): the instance of the class that declares it,
+  // which the qualifier names (a base's under a derived class's arguments) or, for a bare name, the context's arguments
+  // bind (constInstanceOf); unknown where they do not (a pattern's), null for any other function. Until 2026-12-07 the
+  // argument was the template's function without an instance, every instance's one argument: silently one instantiation
+  // where nothing called the function (a `template <auto F>` counter's static of Holder<i8>::show and Holder<i16>::show
+  // counted both), "codegen does not support emitting Holder::show of the class template Holder without its argument T"
+  // where something did, and a partial specialization's went on to clang, which rejected the module (Unreal's
+  // TRefCountingMixin<T, ERefCountingMode::ThreadSafe>, whose AddRef gives TAtomicRefCount's `template <auto DeleteFn>`
+  // member `This::StaticDestroyMixin`).
+  Decl* owner = l.decl && l.decl->kind == NodeKind::FunctionDecl && (l.decl->flags & DF_Static) && l.decl->parent ? l.decl->parent : nullptr;
+  if (!owner || owner->kind != NodeKind::ClassDecl || effectiveParams(owner).empty())
+    return nullptr;
+  const Ty* instance = constInstanceOf(l.decl, written, ctx, depth);
+  return instance && instance->kind == TyKind::Class && !types.isDependent(instance) && !mentionsUnknown(instance) ? instance : types.unknown();
 }
 
 auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth) -> const Ty*
@@ -916,8 +943,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent &&
                                                             r->parent->kind == NodeKind::FunctionDecl)
         l = Lookup{Found::Local, r};
-    if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
-      return functionArgument(l, param, depth, earlier, earlierNames); // `BinaryOperation<Add, Functions::add>`
+    if (l.decl && l.decl->kind == NodeKind::FunctionDecl) // `BinaryOperation<Add, Functions::add>`
+      return functionArgument(l, param, depth, earlier, earlierNames, staticMemberInstance(l, an, ctx, depth + 1));
     bool constant = l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl ||
                                (l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType));
     if (constant && l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst)
@@ -1034,7 +1061,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         return types.unknown();
       }
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
-      return functionArgument(l, param, depth, earlier, earlierNames);
+      return functionArgument(l, param, depth, earlier, earlierNames,
+                              staticMemberInstance(l, static_cast<NameExpr*>(static_cast<UnaryExpr*>(arg)->operand)->name, ctx, depth + 1));
     // `readField<&Pos::x>` for `template<int Pos::*Field>`: a data member of a class, the pointer
     // to it a value of the member pointer type that holds the member's declaration, as a function's
     // value holds the function (D, 2026-11-06: no argument was made, and the instance could not be
@@ -5446,6 +5474,11 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       return types.memberPointer(substitute(t->inner, s, depth), t->args.empty() ? nullptr : substitute(t->args[0], s, depth));
     case TyKind::Member:
       return types.member(substitute(t->inner, s, depth), t->decl, t->args.empty() ? nullptr : substitute(t->args[0], s, depth));
+    case TyKind::Value:
+      // A class template's static member function as an argument (`&Holder::show of Holder<T>`): of the instance bound now.
+      if (const Ty* instance = t->functionInstance())
+        return types.functionValue(substitute(t->inner, s, depth), t->decl, substitute(instance, s, depth));
+      return t;
     case TyKind::Enum:
     {
       if (t->args.empty())

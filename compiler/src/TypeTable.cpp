@@ -482,11 +482,17 @@ double TypeTable::floatOfBits(int64_t raw, uint8_t bits)
   return d;
 }
 
-const Ty* TypeTable::functionValue(const Ty* of, Decl* function)
+const Ty* TypeTable::functionValue(const Ty* of, Decl* function, const Ty* instance)
 {
   Ty t{TyKind::Value};
   t.inner = of;
   t.decl = function;
+  const Ty* args[1] = {instance};
+  if (instance)
+  {
+    t.args = Span<const Ty*>{args, 1};
+    t.count = 2;
+  }
   return intern(t);
 }
 
@@ -758,8 +764,10 @@ namespace
         if (t->decl && !(bound && bound->contains(t->decl)))
           return true; // `T[N]` with N a parameter
         return dependent(t->inner, bound);
-      case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef: case TyKind::Value:
+      case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef:
         return dependent(t->inner, bound);
+      case TyKind::Value:
+        return dependent(t->inner, bound) || (t->functionInstance() && dependent(t->functionInstance(), bound));
       case TyKind::MemberPointer:
         return dependent(t->inner, bound) || (!t->args.empty() && dependent(t->args[0], bound));
       case TyKind::Lambda:
@@ -1180,6 +1188,8 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
           s += " of " + toString(t->inner->args[0], symbols, qualified);
+        else if (const Ty* instance = t->functionInstance())
+          s += " of " + toString(instance, symbols, qualified);
       }
       else if (t->inner && t->inner->kind == TyKind::Float)
       {
