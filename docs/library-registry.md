@@ -19,7 +19,8 @@ libraries from such a store (`--registry DIR`), with build.lock, kpp's cache of 
 and `--locked`; a project's copies of releases (`kpp vendor`, `kpp diff`, and `kpp update` with its three-way merge);
 library options and scopes; licenses.txt; and the conversion the ports share (`tools/ports/`). Not built yet:
 kpp.net's service, so publishing to it and downloading from it; `kpp add`, `kpp remove`, `kpp sync`, `kpp search`,
-`kpp owner` and `kpp yank`; `kpp --exports` and the checks that compare exported names.
+`kpp owner` and `kpp yank`; `kpp --exports` and the checks that compare exported names; pre-releases and the rules
+of versions below 1.0.0.
 
 ## The libraries the game uses, on kpp.net
 
@@ -177,6 +178,18 @@ upstream's, with the package revision counting the conversions of it.
   `kpp publish` refuses one that takes away an option of the version's last revision or changes its type, unless a kpp
   language change forces it (`--breaking`, which the index records). kpp's own libraries keep revision 0. Not built
   yet: the exported names compared too, and `kpp update` reporting a breaking revision with the names it changed.
+- **Pre-releases:** a version may end in semver's pre-release suffix, `2.0.0-beta.1`, for a release that is not stable
+  yet. They order as semver's (`2.0.0-alpha`, `2.0.0-beta.1`, `2.0.0-beta.2`, `2.0.0-rc.1`, then `2.0.0`), and a
+  port's revision follows the suffix (`2.0.0-rc.1#1`). A build takes a pre-release only where a `use()` names it
+  (`use("json", "2.0.0-beta.1")`): minimal version selection skips every other one, so a new pre-release changes no
+  program that did not ask for it, and build.lock pins one as any release. `kpp update` moves a library on a
+  pre-release to the newest pre-release or release of that version, and never moves a library on a release onto a
+  pre-release. The checks that a release takes nothing away (exported names, options) do not hold a pre-release, and
+  kpp.net's page of a library lists its pre-releases apart from its releases.
+- **Below 1.0.0** a library is unstable as a whole: a `0.minor` counts as a major wherever these rules name one (`0.4`
+  may break the programs of `0.3`, as cargo's caret requirements treat it), and 1.0.0 is a library's first stable
+  version. Not built yet, with the pre-releases: `kpp publish`, a store's index, build.lock and `use()` refuse a
+  version with a suffix, and `kpp update` moves a library from `0.3` to `0.4`.
 - **Requirements:** a `use()` states a minimum (`use("json", "1.4")`), and a library states the lowest kpp it compiles
   with (`minimumKpp`). Not built yet: the next major version as a minimum's upper bound (`use("json", "1.4")` never
   takes 2.0, as with cargo's caret requirements; `kpp update` already stays within a major); `!`, a library that does
@@ -368,7 +381,9 @@ stores its files; kpp reads deflated ones).
   against the library's maintainers and keeps beside the release. A hardware key (ed25519-sk) is the second factor
   where a maintainer wants one, and CI gets a key of its own, a maintainer of that one library. Not built yet:
   kpp.net's check; short-lived keys per CI job, as crates.io's trusted publishing; a list of security advisories and
-  `kpp audit`.
+  `kpp audit`. Open: how a maintainer first registers and replaces a lost key (proposed: the first signed publication
+  of a new name registers its maintainer, a new key is signed with one of the maintainer's keys, and an owner or the
+  admin adds back one who lost them all).
 - **Moderation:** reports from users and automated checks; the admin removes malware and bans maintainers, each
   recorded in the public log, and reviews a new name close to an existing one and a library's first binary.
 

@@ -2988,7 +2988,8 @@ infrastructure and libraries, not just a compiler.
 - **A port's input** is upstream's published release, its archive's SHA-256 pinned, not a program's copy; a program's
   own change stays in its copy.
 - **Versions and names:** upstream's number as three numbers plus a package revision counting conversions of it, `zlib
-  1.3.2#1`. Registry names are identifiers (lowercase letters, digits and `_`), since a name is the library's scope
+  1.3.2#1`. A pre-release (`2.0.0-beta.1`) is taken only where a `use()` names it, and below 1.0.0 each minor counts as
+  a major. Registry names are identifiers (lowercase letters, digits and `_`), since a name is the library's scope
   qualifier (section 16).
 - **A project's copies:** a project keeps a copy of each library in `libraries/` and changes it freely, as people need
   to: no check at build time, no fork. build.lock records the release a copy came from; `kpp diff` shows the changes,
