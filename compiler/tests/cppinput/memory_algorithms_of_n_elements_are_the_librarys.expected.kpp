@@ -1,0 +1,44 @@
+// cppinput: the standard library's algorithms of uninitialized memory (std::destroyN, std::uninitializedCopyN,
+// std::uninitializedDefaultConstructN, std::uninitializedValueConstructN, std::uninitializedMoveN,
+// std::uninitializedFillN, std::uninitializedFill), std::constructAt and std::destroyAt are the library's
+// (std::destroyN, std::uninitializedCopyN, ...). Until 2026-12-07 the converter wrote them without std::, names declared
+// nowhere: Blender's BLI_memory_utils.hh, whose destruct_n, default_construct_n and uninitialized_copy_n Blender's Array
+// and Vector call (4,290 uses that kpp's check of Blender's conversion could not resolve), and its destroy_at of `this`
+// (39 errors).
+
+struct Counted
+{
+  static i32 alive;
+  i32 value = 7;
+
+  Counted() { ++alive; }
+  Counted(const Counted &other) : value(other.value) { ++alive; }
+  ~Counted() { --alive; }
+};
+
+i32 Counted::alive = 0;
+
+i32 main()
+{
+  Counted *items = static_cast<Counted *>(std::malloc(4 * sizeof(Counted)));
+  Counted *copies = static_cast<Counted *>(std::malloc(4 * sizeof(Counted)));
+  std::uninitializedDefaultConstructN(items, 4);
+  std::uninitializedCopyN(items, 4, copies);
+  bool built = Counted::alive == 8;
+  std::destroyN(items, 4);
+  std::uninitializedValueConstructN(items, 2);
+  std::uninitializedMoveN(copies, 2, items + 2);
+  bool moved = Counted::alive == 8;
+  std::destroyAt(copies + 3);
+  std::constructAt(copies + 3);
+  copies[3].value = 9;
+  std::destroyN(items, 4);
+  std::uninitializedFillN(items, 2, copies[3]);
+  std::uninitializedFill(items + 2, items + 4, copies[0]);
+  i32 sum = items[0].value + items[1].value + items[2].value + items[3].value;
+  std::destroyN(items, 4);
+  std::destroyN(copies, 4);
+  std::free(items);
+  std::free(copies);
+  return built && moved && sum == 9 + 9 + 7 + 7 && Counted::alive == 0 ? 0 : 1;
+}
