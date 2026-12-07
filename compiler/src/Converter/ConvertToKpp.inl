@@ -3521,9 +3521,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (!in.parsed || in.parsed->isImported || in.path.string().rfind("<", 0) == 0)
       continue;
     std::string ext = in.path.extension().string();
-    // A .c file is converted as the C++ the game compiles it as (Lua's, fbuild.bff's `/TP`).
-    if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".cc" && ext != ".inl" && ext != ".c")
+    // A .c file is converted as the C++ the game compiles it as (Lua's, fbuild.bff's `/TP`). A file of another extension
+    // given (Blender's generated shader lists, .info, which its files include inside a function) is written only where
+    // a file includes it in place (in-place-includes.txt), and counted here. (Until 2026-12-07 .hh and .hxx were
+    // missing from this list, and Blender's 2,765 .hh headers were read and never written, without a word.)
+    if (ext != ".cpp" && ext != ".cc" && ext != ".c" && ext != ".h" && ext != ".hh" && ext != ".hpp" && ext != ".hxx" &&
+        ext != ".inl")
+    {
+      total.add("files of an extension the converter writes no file of left out (each written where it is included in "
+                "place, or nowhere)");
       continue;
+    }
     std::string rel = relativeTo(in.path, rootKeys);
     if (fileForOtherPlatform(rel))
     {

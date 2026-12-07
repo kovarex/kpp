@@ -1,0 +1,9 @@
+class Square
+{
+public:
+  Square(i32 side) : side(side) {}
+  i32 area() const { return this->side * this->side; }
+
+private:
+  i32 side;
+};
