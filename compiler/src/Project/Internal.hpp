@@ -191,8 +191,8 @@ namespace projects
     bool clean = false;   // --clean: the cells' kpp build state gone (their compile servers, objects, executables)
     bool rebuild = false; // --rebuild: the same, then the build from scratch (the C libraries' objects kept)
     std::vector<std::string> runArguments;   // --run's: the program's; --test's: the runner's
-    // The registry's libraries (Registry.cpp): --registry DIR, a store in a directory (absolute; "": the one
-    // build.lock names); --locked, a change to build.lock an error; writeLock, the command writes build.lock (a
+    // The registry's libraries (Registry.cpp): --registry, an https:// URL (ending in /) or a store's directory
+    // (absolute; "": the one build.lock names); --locked, a change to build.lock an error; writeLock, the command writes build.lock (a
     // build's, kpp options', kpp publish's; the language server's checks only read it).
     std::string registry;
     bool locked = false, writeLock = false;
@@ -241,9 +241,9 @@ namespace projects
 
   // The registry's libraries in one resolution of a project's uses (Registry.cpp; docs/build.md, "build.lock and
   // the copies"): build.lock read, each library found in no directory given the release minimal version
-  // selection chooses, that release found in kpp's read-only cache or unpacked into it from a store in a
-  // directory (--registry DIR, or the store build.lock names) with its tree hash checked, and build.lock written
-  // when the releases changed (with --locked, an error instead).
+  // selection chooses, that release found in kpp's read-only cache or unpacked into it from its registry (--registry,
+  // or the one build.lock names: a store in a directory, or one over HTTPS) with its tree hash checked, and build.lock
+  // written when the releases changed (with --locked, an error instead).
   class Registry
   {
   public:
@@ -263,7 +263,7 @@ namespace projects
     void ownUsed(const std::string& name) { this->owned.insert(name); }
     // Whether directory is a release in kpp's cache (whose build.kpp names its libraries by registry name only).
     bool inCache(const std::filesystem::path& directory) const;
-    // The directory of a release in kpp's cache, unpacked into it from its store when it is not there (--registry's, else
+    // The directory of a release in kpp's cache, from its registry when it is not there (--registry's, else
     // the one build.lock names); false with the error printed (user: who needs it; looked: the copy it is not).
     bool obtain(const Locked& release, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& directory);
     // kpp update's release of line's library: its store's newest within line's major (the version's first number) that
@@ -287,11 +287,13 @@ namespace projects
     bool storeOf(const std::string& name, const std::string& user, const std::filesystem::path& looked, std::filesystem::path& store, std::string& url);
     bool index(const std::string& name, const std::string& user, const std::filesystem::path& looked, const std::vector<StoreRelease>*& releases,
                std::filesystem::path& store, std::string& url);
+    std::filesystem::path mirrorOf(const std::string& url);
+    std::string named(const std::filesystem::path& store) const;
     int cached(const Locked& release, std::filesystem::path& directory);
     bool unpack(const Locked& release, const StoreRelease& entry, const std::filesystem::path& store, std::filesystem::path& directory);
 
     std::filesystem::path root, cache;
-    std::string registry; // --registry's store, "" for none
+    std::string registry; // --registry's: an https:// URL or a store's directory, "" for none
     bool locked = false, write = false;
     std::map<std::string, Locked> lock;     // build.lock's lines, by name
     std::map<std::string, Picked> picks;    // this pass's releases, by name
@@ -299,6 +301,8 @@ namespace projects
     std::set<std::string> owned;            // this pass's libraries from the project's libraries/
     std::map<std::string, std::vector<StoreRelease>> indexes; // by store and name, each read once
     std::vector<std::pair<std::string, std::string>> unpacked; // the releases unpacked into the cache: tree, what to say
+    std::map<std::string, std::string> mirrors; // kpp's copies of https registries (by their directory): the registry's URL
+    std::set<std::string> fetched;              // the index files downloaded in this run, by their path
   };
 
   // The config declarations of files (findConfigDeclarations), each kept in cache (a file of
@@ -461,6 +465,18 @@ namespace projects
   int vendorLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   int diffLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   int updateLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
+  // Https.cpp: a registry over HTTPS, through curl. httpsUrl: https:// and a host, nothing a URL may not hold.
+  bool httpsUrl(const std::string& text);
+  // url's body into file (through a temporary file and a rename) when the answer is 200; else false with status set
+  // (0 when none came) and error saying why, the URL first.
+  bool download(const std::string& url, const fs::path& file, int& status, std::string& error);
+  // A multipart/form-data POST to url of parts (a field's name, the file in directory that is its value): the answer's
+  // status and body; false with error set, the URL first, when none came.
+  bool postForm(const std::string& url, const fs::path& directory, const std::vector<std::pair<std::string, std::string>>& parts, int& status,
+                std::string& body, std::string& error);
+  // A registry as --registry gives it: an https:// URL (ending in /), else a store's directory relative to from; false,
+  // the error printed, for an http:// one.
+  bool registryArgument(const fs::path& from, const std::string& value, std::string& registry);
   // Registry.cpp
   fs::path libraryCache();
   std::string fileUrl(const fs::path& directory);

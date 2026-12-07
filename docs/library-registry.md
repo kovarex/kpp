@@ -14,11 +14,13 @@ This page is the registry's design. [build.md](build.md) has the commands and th
 "Publishing a library", "Adding a library", "build.lock and the copies", "licenses.txt"), and [design.md](design.md)
 35 the rules.
 
-**Built:** releases, signed and written into a store in a directory (`kpp publish --store DIR`); builds that take
-libraries from such a store (`--registry DIR`), with build.lock, kpp's cache of releases, minimal version selection
-and `--locked`; a project's copies of releases (`kpp vendor`, `kpp diff`, and `kpp update` with its three-way merge);
-library options and scopes; licenses.txt; and the conversion the ports share (`tools/ports/`). Not built yet:
-kpp.net's service, so publishing to it and downloading from it; `kpp add`, `kpp remove`, `kpp sync`, `kpp search`,
+**Built:** releases, signed and sent to a registry over HTTPS (`kpp publish --registry URL`) or written into a store
+in a directory (`--store DIR`); kpp.net's service, `registry.cgi` (kovarex/kpp-net), which checks a release and its
+signature and writes it into its store; builds that take libraries from a registry over HTTPS or a store in a
+directory (`--registry URL|DIR`), with build.lock, kpp's cache of releases, minimal version selection and `--locked`;
+a project's copies of releases (`kpp vendor`, `kpp diff`, and `kpp update` with its three-way merge); library options
+and scopes; licenses.txt; and the conversion the ports share (`tools/ports/`). Not built yet: kpp.net running the
+service, and so kpp.net as the registry a project names none; `kpp add`, `kpp remove`, `kpp sync`, `kpp search`,
 `kpp owner` and `kpp yank`; `kpp --exports` and the checks that compare exported names; pre-releases and the rules
 of versions below 1.0.0.
 
@@ -75,8 +77,10 @@ it may change and that update easily (design.md 35). The game's libraries are th
   needs no compiler: the signature, a version and revision above the last, the archive's tree hash, a licence file and
   an SPDX `license`, no prebuilt binary unless the library is marked binary, a size limit, and that no exported name
   or option of the previous revision is gone. Every publish, yank, owner change and removal is a line of a public,
-  append-only log. Not built yet: the service. `kpp publish --store DIR` writes the same store into a directory, after
-  the same checks of the release but for the exported names (build.md, "Publishing a library").
+  append-only log. Built: `registry.cgi`'s publish, with every check but the exported names, and the admin's commands
+  that set the store up and add maintainers (kpp-net's registry/README.md); kpp.net does not run it yet. Not built
+  yet: yanks, owner changes and removals through it. `kpp publish --store DIR` writes the same store into a directory,
+  after the same checks of the release but for the exported names (build.md, "Publishing a library").
 - **kpp's CI** builds each new release on kpp.net with kpp's Latest on Windows, Linux and FreeBSD (a scheduled job
   reading the index), runs its tests and lists its exported names and options again, and the release's page shows the
   result. With each commit it builds the latest release of every library on kpp.net, as Rust's crater does for crates:
@@ -338,13 +342,14 @@ NFS's system. They come in three stages:
 
 **Stage 2: CGI.** CGI is the smallest step on a host: the program reads the environment and its standard input, writes
 the response to its standard output and exits, with no sockets and no threads; Apache in front handles TLS, HTTP and
-process limits. Not built yet:
-- `registry.cgi` takes releases over HTTPS from `kpp publish` and CI, so uploads leave SSH and its automation limit.
-  It checks them ("How it fits together" [above](#the-libraries-the-game-uses-on-kppnet)), writes the store and the
-  public log, and takes yanks and changes of maintainers; each request is signed with a maintainer's SSH key, so it
-  keeps no passwords and no API tokens.
+process limits.
+- `registry.cgi` (kpp-net's registry/) takes releases over HTTPS from `kpp publish`, so uploads leave SSH and its
+  automation limit. It checks them ("How it fits together" [above](#the-libraries-the-game-uses-on-kppnet)) and
+  writes the store and the public log; each release is signed with a maintainer's SSH key, which it checks itself
+  (SSHSIG, Ed25519), so it keeps no passwords and no API tokens. Not built yet: yanks and changes of maintainers
+  through it, and CI's uploads.
 - `site.cgi` serves what cannot be precomputed: search on the server, download counts, pages of a version built on
-  demand.
+  demand. Not built yet.
 
 State lives in the store's files. Open: the database where one is needed (download counts), SQLite compiled from its C
 source by kpp or an NFS MariaDB process (the `mariadb` library), and whether SQLite's locking is safe on NFS's
@@ -397,8 +402,8 @@ stores its files; kpp reads deflated ones).
 - **Private registries** (a company's): a store in a private directory or on a share, named in the user's or the
   project's configuration; a library's name resolves in the first registry that has it, and a project can pin a
   library to a registry, so that a public library with the name of a private one cannot take its place (dependency
-  confusion). Built: a store in a directory, `--registry DIR`, which build.lock names for each release. Not built yet:
-  several registries, and the configuration that names them.
+  confusion). Built: one registry, over HTTPS or a store in a directory (`--registry URL|DIR`), which build.lock names
+  for each release. Not built yet: several registries, and the configuration that names them.
 
 ## Licensing
 

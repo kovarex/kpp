@@ -33,7 +33,7 @@ function Kpp([string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'copies', 'update', 'cinclude', 'licenses', 'ports'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'https', 'copies', 'update', 'cinclude', 'licenses', 'ports'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -1497,7 +1497,7 @@ if (Run 'publish')
     Set-Content (Join-Path 'libraries' 'l.txt') 'not in the release'
 
     $output = Kpp @('publish')
-    if ($code -ne 1 -or ($output -join "`n") -notmatch 'publishing to kpp.net is not built yet') { Fail "kpp publish without --store: exit $code`n$($output -join "`n")" }
+    if ($code -ne 1 -or ($output -join "`n") -notmatch 'it sends the release to a registry over HTTPS, --registry https://\.\.\. \(its index/config\.json names where\), or writes it into a store in a directory, --store DIR') { Fail "kpp publish without --store: exit $code`n$($output -join "`n")" }
 
     $output = Publish
     $tree = if ($output -match 'kpp: published greet 1\.2\.0#0 \((sha256-tree:[0-9a-f]{64})\) into') { $Matches[1] } else { '' }
@@ -1690,9 +1690,9 @@ for name in ('greet', 'shout'):
   try
   {
     $output = (Kpp @('--no-server', '--registry')) -join "`n"
-    if ($code -ne 2 -or $output -notmatch '--registry needs the directory of a store') { Fail "--registry without a directory: exit $code`n$output" }
+    if ($code -ne 2 -or $output -notmatch '--registry needs a registry: an https:// URL, or the directory of a store') { Fail "--registry without a directory: exit $code`n$output" }
     $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
-    if ($code -ne 1 -or $output -notmatch 'the library greet is neither in .* nor among kpp''s own libraries .*, and no registry is given: --registry DIR')
+    if ($code -ne 1 -or $output -notmatch 'the library greet is neither in .* nor among kpp''s own libraries .*, and no registry is given: --registry URL names one over HTTPS, --registry DIR a store in a directory')
     { Fail "a registry library and no registry: exit $code`n$output" }
     # The first build: greet 1.1.0, the lowest release at or after the highest minimum (shout's 1.1, the project's 1.0).
     $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
@@ -1800,6 +1800,183 @@ for name in ('greet', 'shout'):
     { Fail "an archive that is not the release: exit $code`n$output" }
   }
   finally { Pop-Location }
+}
+# A registry over HTTPS (docs/build.md, "A registry over HTTPS"): tests/registry_https.py serves a store as kpp.net's
+# Apache does and stands in for registry.cgi's publish. A build downloads its libraries from it (build.lock names its
+# URL), kpp's cache serves the next build with no request, an empty cache is filled again, kpp update reads the index
+# again; kpp publish sends a release (its fields, archive and signature as received) and shows the registry's answer or
+# its refusal. Then what kpp refuses or reports: http://, a site that is no registry, a redirect, a registry that takes
+# no releases, a certificate curl does not trust, a server that is gone. On Windows the test runs Git's curl, built
+# with OpenSSL: Windows' own curl checks the certificate's revocation, which the test's certificate cannot have.
+# Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp -Section https).
+if (Run 'https')
+{
+  $onWindows = $env:OS -eq 'Windows_NT'
+  $python = if ($onWindows) { 'python' } else { 'python3' }
+  $treeHash = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot (Join-Path '..' (Join-Path '..' (Join-Path 'kppnet' (Join-Path 'registry' 'tree_hash.py'))))))
+  $root = Join-Path $work 'https'
+  $site = Join-Path $root 'site'
+  $store = Join-Path $site 'registry'
+  $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+  New-Item -ItemType Directory -Force $site | Out-Null
+  $key = NewTestKey $root
+  # The server's certificate, and another one, which curl trusts through CURL_CA_BUNDLE.
+  $openssl = (Get-Command openssl -ErrorAction SilentlyContinue).Source
+  if (-not $openssl -and $onWindows) { $openssl = Join-Path $env:ProgramFiles (Join-Path 'Git' (Join-Path 'usr' (Join-Path 'bin' 'openssl.exe'))) }
+  $env:MSYS_NO_PATHCONV = '1' # (Git's openssl: -subj /CN=... as it is)
+  $ErrorActionPreference = 'Continue'
+  foreach ($name in 'server', 'other')
+  {
+    & $openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost `
+      -keyout (Join-Path $root "$name-key.pem") -out (Join-Path $root "$name.pem") 2>&1 | Out-Null
+  }
+  $ErrorActionPreference = 'Stop'
+  $log = Join-Path $root 'requests.txt'
+  $answer = Join-Path $root 'answer.txt'
+  $portFile = Join-Path $root 'port.txt'
+  $server = Start-Process $python -ArgumentList '-I', "`"$(Join-Path $PSScriptRoot 'registry_https.py')`"", "`"$site`"", "`"$(Join-Path $root 'server.pem')`"",
+                                                 "`"$(Join-Path $root 'server-key.pem')`"", "`"$log`"", "`"$answer`"", "`"$portFile`"" `
+              -RedirectStandardError (Join-Path $root 'server-errors.txt') -PassThru -NoNewWindow
+  for ($i = 0; $i -lt 200 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 50 }
+  $port = if (Test-Path $portFile) { (Get-Content $portFile -Raw).Trim() } else { '' }
+  $env:CURL_CA_BUNDLE = Join-Path $root 'server.pem'
+  $env:NO_PROXY = if ($env:NO_PROXY) { "localhost,$env:NO_PROXY" } else { 'localhost' }
+  if (-not $onWindows) { $env:no_proxy = if ($env:no_proxy) { "localhost,$env:no_proxy" } else { 'localhost' } }
+  if ($onWindows)
+  {
+    $env:PATH = "$(Join-Path $env:ProgramFiles (Join-Path 'Git' (Join-Path 'mingw64' 'bin')));$env:PATH"
+    $env:CURL_SSL_BACKEND = 'openssl'
+  }
+  $url = "https://localhost:$port/registry/"
+  $quoted = [regex]::Escape($url)
+  function Requests() { if (Test-Path $log) { return @(Get-Content $log) } return @() }
+  function RequestsSince([int]$count) { return @(Requests | Select-Object -Skip $count) -join "`n" }
+  $app = Join-Path $root 'app'
+  try
+  {
+    if (-not $port) { throw "registry_https.py did not start: $(Get-Content (Join-Path $root 'server-errors.txt') -Raw)" }
+    PublishLibrary 'greet' '1.0.0' '' 'std::String greeting(std::StringView name) { return std::toString("hello ", name, " (1.0.0)"); }'
+    SetApp $app "  project.use(`"greet`", `"1.0`");`n" 'greet::greeting("kpp")'
+    Push-Location $app
+    try
+    {
+      # The first build downloads the registry's config.json, greet's index and the release's archive, once each.
+      $before = (Requests).Count
+      $output = (Kpp @('--no-server', '--registry', $url, 'app', '--run')) -join "`n"
+      $asked = RequestsSince $before
+      if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.0\.0\)' -or $output -notmatch 'kpp: build\.lock: added greet 1\.0\.0#0' -or
+          (LockOf $app) -notmatch "greet  1\.0\.0#0  sha256-tree:[0-9a-f]{64}  $quoted`n" -or
+          $asked -notmatch '^GET /registry/index/config\.json 200\nGET /registry/index/greet\.json 200\nGET /registry/archives/[0-9a-f]{2}/[0-9a-f]{64}\.zip 200$')
+      { Fail "a build from a registry over HTTPS: exit $code`n$output`n$(LockOf $app)`nrequests:`n$asked" }
+      # The next build takes the release from kpp's cache, and asks nothing.
+      $before = (Requests).Count
+      $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.0\.0\)' -or (Requests).Count -ne $before)
+      { Fail "the build after: exit $code`n$output`nrequests:`n$(RequestsSince $before)" }
+      # An empty cache: build.lock's URL, downloaded again.
+      $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache2'
+      $before = (Requests).Count
+      $output = (Kpp @('--no-server', '--locked', 'app', '--run')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.0\.0\)' -or (RequestsSince $before) -notmatch 'GET /registry/archives/')
+      { Fail "build.lock's release into an empty cache: exit $code`n$output`nrequests:`n$(RequestsSince $before)" }
+      # kpp update reads the index again.
+      PublishLibrary 'greet' '1.1.0' '' 'std::String greeting(std::StringView name) { return std::toString("hello ", name, " (1.1.0)"); }'
+      $output = (Kpp @('update')) -join "`n"
+      $built = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+      if ($code -ne 0 -or $built -notmatch 'hello kpp \(1\.1\.0\)' -or (LockOf $app) -notmatch "greet  1\.1\.0#0  sha256-tree:[0-9a-f]{64}  $quoted`n")
+      { Fail "kpp update from a registry over HTTPS: exit $code`n$output`n$built`n$(LockOf $app)" }
+    }
+    finally { Pop-Location }
+
+    # kpp publish to the registry: config.json's publish URL gets the release, its archive and its signature.
+    [IO.File]::WriteAllText((Join-Path $store (Join-Path 'index' 'config.json')),
+                            "{`"format`": 1, `"hash`": `"sha256-tree`", `"archives`": `"archives/`", `"publish`": `"https://localhost:$port/registry.cgi/publish`"}`n")
+    $library = Join-Path $root 'lib-greet'
+    Push-Location $library
+    try
+    {
+      Set-Content 'build.kpp' ((Get-Content 'build.kpp' -Raw) -replace '1\.1\.0', '1.2.0').TrimEnd()
+      [IO.File]::WriteAllText($answer, "200`npublished greet 1.2.0#0 by tester`n")
+      $before = (Requests).Count
+      $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
+      $tree = if ($output -match "kpp: sending greet 1\.2\.0#0 \((sha256-tree:[0-9a-f]{64})\) to https://localhost:$port/registry\.cgi/publish") { $Matches[1] } else { '' }
+      if ($code -ne 0 -or -not $tree -or $output -notmatch "kpp: $quoted`: published greet 1\.2\.0#0 by tester" -or
+          (RequestsSince $before) -notmatch 'POST /registry\.cgi/publish 200')
+      { Fail "kpp publish to a registry over HTTPS: exit $code`n$output`nrequests:`n$(RequestsSince $before)" }
+      else
+      {
+        $posted = Join-Path $site (Join-Path 'posted' '1')
+        $release = Get-Content (Join-Path $posted 'release') -Raw | ConvertFrom-Json
+        if ($release.name -ne 'greet' -or $release.version -ne '1.2.0' -or $release.revision -ne 0 -or $release.tree -ne $tree -or $release.license -ne 'MIT' -or
+            $release.archive -or $release.publisher -or $release.published)
+        { Fail "the release kpp publish sent:`n$(Get-Content (Join-Path $posted 'release') -Raw)" }
+        $unpacked = Join-Path $root 'unpacked'
+        & $python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" (Join-Path $posted 'archive') $unpacked
+        $hashed = @(& $python -I $treeHash hash $unpacked)[-1]
+        if ($hashed -ne $tree) { Fail "tree_hash.py hashes the archive kpp publish sent to $hashed, and kpp to $tree" }
+        $message = Join-Path $root 'message.txt'
+        [IO.File]::WriteAllText($message, "kpp release 1`nname greet`nversion 1.2.0`nrevision 0`ntree $tree`n")
+        $allowed = Join-Path $root 'allowed_signers'
+        [IO.File]::WriteAllText($allowed, "tester $((Get-Content "$key.pub" -Raw).Trim())`n")
+        $signature = Join-Path $posted 'signature'
+        $checked = if ($onWindows) { cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I tester -n kpp-release -s `"$signature`" < `"$message`" 2>&1" }
+                   else { sh -c "ssh-keygen -Y verify -f '$allowed' -I tester -n kpp-release -s '$signature' < '$message' 2>&1" }
+        if ("$checked" -notmatch 'Good "kpp-release" signature for tester') { Fail "the signature kpp publish sent: $checked" }
+      }
+      # The registry's refusal, its "error: " left out; and one kpp sees itself in the index, before it sends anything.
+      [IO.File]::WriteAllText($answer, "403`nerror: the key SHA256:x is no maintainer's on kpp.net`n")
+      $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "https://localhost:$port/registry\.cgi/publish refused greet 1\.2\.0#0 \(HTTP 403\): the key SHA256:x is no maintainer's on kpp\.net")
+      { Fail "a release the registry refuses: exit $code`n$output" }
+      Set-Content 'build.kpp' ((Get-Content 'build.kpp' -Raw) -replace '1\.2\.0', '1.1.0').TrimEnd()
+      $before = (Requests).Count
+      $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "$quoted has greet 1\.1\.0#0, and a release comes after the last one: 1\.1\.0#0 is published" -or
+          (RequestsSince $before) -match 'POST')
+      { Fail "a release the registry has: exit $code`n$output`nrequests:`n$(RequestsSince $before)" }
+      # A registry whose config.json names no publish URL takes no releases.
+      [IO.File]::WriteAllText((Join-Path $store (Join-Path 'index' 'config.json')), "{`"format`": 1, `"hash`": `"sha256-tree`", `"archives`": `"archives/`"}`n")
+      Set-Content 'build.kpp' ((Get-Content 'build.kpp' -Raw) -replace '1\.1\.0', '1.2.0').TrimEnd()
+      $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "$quoted takes no releases: its index/config\.json names no publish URL") { Fail "a registry that takes no releases: exit $code`n$output" }
+      $output = (Kpp @('publish', '--registry', "http://localhost:$port/registry/", '--key', $key, '--no-server')) -join "`n"
+      if ($code -ne 2 -or $output -notmatch "--registry http://localhost:$port/registry/: a registry is a store's directory or an https:// URL") { Fail "kpp publish to http://: exit $code`n$output" }
+    }
+    finally { Pop-Location }
+
+    # What a build reports, from an empty cache: a site that is no registry, a redirect (kpp follows none), a
+    # certificate curl does not trust, http://; then the server gone, and kpp's cache, which needs none.
+    Push-Location $app
+    try
+    {
+      $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache3'
+      Remove-Item 'build.lock'
+      $output = (Kpp @('--no-server', '--registry', "https://localhost:$port/nothing/")) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "https://localhost:$port/nothing/index/config\.json: HTTP 404 \(it is no registry: it has no index/config\.json\)")
+      { Fail "a site that is no registry: exit $code`n$output" }
+      $output = (Kpp @('--no-server', '--registry', "https://localhost:$port/moved/")) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "https://localhost:$port/moved/index/config\.json: HTTP 301") { Fail "a registry that redirects: exit $code`n$output" }
+      $env:CURL_CA_BUNDLE = Join-Path $root 'other.pem'
+      $output = (Kpp @('--no-server', '--registry', $url)) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "$($quoted)index/config\.json: curl 60: ") { Fail "a certificate curl does not trust: exit $code`n$output" }
+      $env:CURL_CA_BUNDLE = Join-Path $root 'server.pem'
+      $output = (Kpp @('--no-server', '--registry', "http://localhost:$port/registry/")) -join "`n"
+      if ($code -ne 2 -or $output -notmatch "--registry http://localhost:$port/registry/: a registry is a store's directory or an https:// URL") { Fail "a build from http://: exit $code`n$output" }
+      $output = (Kpp @('--no-server', '--registry', $url, 'app', '--run')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.0\.0\)') { Fail "a build from the registry again: exit $code`n$output" }
+      Stop-Process -Id $server.Id
+      $server.WaitForExit()
+      $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache4'
+      $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "$($quoted)index/config\.json: curl 7: ") { Fail "a registry that is gone: exit $code`n$output" }
+      $env:KPP_LIBRARY_CACHE = Join-Path $root 'cache'
+      $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch 'hello kpp \(1\.0\.0\)') { Fail "a build from kpp's cache, the registry gone: exit $code`n$output" }
+    }
+    finally { Pop-Location }
+  }
+  catch { Fail "section https stopped: $_" }
+  finally { if (-not $server.HasExited) { Stop-Process -Id $server.Id } }
 }
 # kpp vendor and kpp diff (docs/build.md, "build.lock and the copies"): a release copied into the project's
 # libraries/NAME and recorded in build.lock, then built as the project changes it; the changes as a patch that git
@@ -1909,7 +2086,7 @@ if (Run 'copies')
     $output = (Kpp @('diff')) -join "`n"
     if ($code -ne 2 -or $output -notmatch 'kpp diff NAME shows the changes of the project''s copy libraries/NAME') { Fail "kpp diff without a name: exit $code`n$output" }
     $output = (Kpp @('diff', 'greet', '--context')) -join "`n"
-    if ($code -ne 2 -or $output -notmatch 'kpp diff takes the names of registry libraries and --registry DIR, not --context') { Fail "kpp diff --context: exit $code`n$output" }
+    if ($code -ne 2 -or $output -notmatch 'kpp diff takes the names of registry libraries and --registry URL\|DIR, not --context') { Fail "kpp diff --context: exit $code`n$output" }
     $output = (Kpp @('vendor', 'nothing')) -join "`n"
     if ($code -ne 1 -or $output -notmatch 'the project uses no registry library nothing \(build\.lock has no line for it\)') { Fail "kpp vendor of no library: exit $code`n$output" }
     $output = (Kpp @('diff', 'nothing')) -join "`n"

@@ -1139,6 +1139,12 @@ jobs:
       - name: the registry's libraries
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section registry
 
+      # A registry over HTTPS (docs/build.md, "A registry over HTTPS"): tests/project.ps1's section https, against
+      # tests/registry_https.py, a local server with a certificate of its own: libraries downloaded into kpp's cache,
+      # kpp update, kpp publish's request and the registry's answer, and what kpp refuses or reports.
+      - name: a registry over HTTPS
+        run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section https
+
       # kpp vendor and kpp diff (tests/project.ps1, section copies): releases copied into a project's libraries/ and
       # recorded in build.lock, built as changed, and a copy's changes as a patch that git apply applies to the release.
       - name: the registry's copies

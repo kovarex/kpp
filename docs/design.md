@@ -3003,11 +3003,13 @@ infrastructure and libraries, not just a compiler.
   WITH LLVM-exception: they hold no program's code. A port's licence is upstream's AND Apache-2.0 WITH LLVM-exception.
 - **A used library's build.kpp may give C include directories** inside its own directory (`cInclude`), for its imports
   and its users'; C libraries in a used library stay an error (section 12).
-- **Built:** `kpp publish --store DIR`, builds reading such a store (`--registry DIR`) with build.lock, kpp's cache of
-  releases and `--locked`, a project's copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with its three-way
-  merge), a library's `cInclude` and licenses.txt; build.md has their forms. The conversion the ports share,
-  `tools/ports/convert.py`: a port's `src/` made again from upstream's files and its recipe, and checked against them
-  (tools/ports/README.md). Not yet: kpp.net taking releases; its first release waits for kovarex's OK.
+- **Built:** `kpp publish` to a registry over HTTPS (`--registry URL`) or into a store in a directory (`--store DIR`),
+  builds reading either (`--registry URL|DIR`) with build.lock, kpp's cache of releases and `--locked`, a project's
+  copies of releases (`kpp vendor`, `kpp diff`, `kpp update` with its three-way merge), a library's `cInclude` and
+  licenses.txt; build.md has their forms. kpp.net's service, `registry.cgi` (kovarex/kpp-net's registry/), takes
+  signed releases. The conversion the ports share, `tools/ports/convert.py`: a port's `src/` made again from upstream's
+  files and its recipe, and checked against them (tools/ports/README.md). Not yet: kpp.net running the service, and
+  so kpp.net as the registry a project names none; its first release waits for kovarex's OK.
 
 Details: [library-registry.md](library-registry.md); [build.md](build.md), "build.lock and the copies";
 [kppnet/registry/layout.md](../kppnet/registry/layout.md).

@@ -4,17 +4,19 @@ Every file kpp downloads comes from here: library releases, the files CI needs f
 and kpp's own releases. All of it is static files that NFS's Apache serves from the site's
 `/home/public/registry/` as https://kpp.net/registry/. There is no server code in stage 1, so a
 mirror is just a copy of this directory on any web server. Library releases are written only by the
-registry's CGI program, `registry.cgi`, from `kpp publish` requests signed with a maintainer's SSH key
-(decided 2026-12-03; until it runs, `kpp publish --store DIR` writes the same files into a directory,
-and kpp reads such a store with `--registry DIR`: docs/build.md, "build.lock and the copies"). kpp's own packages and `mirror/` keep CI's upload
-over SSH (`publish.ps1`). Design: [docs/library-registry.md](../../docs/library-registry.md), "Hosting
+registry's CGI program, `registry.cgi` (github.com/kovarex/kpp-net, registry/), from `kpp publish`
+requests signed with a maintainer's SSH key; `kpp publish --store DIR` writes the same files into a
+directory, and kpp reads such a store with `--registry DIR` and a registry over HTTPS with
+`--registry URL` (docs/build.md, "build.lock and the copies"). kpp's own packages and `mirror/` keep
+CI's upload over SSH (`publish.ps1`). Design: [docs/library-registry.md](../../docs/library-registry.md), "Hosting
 on kpp.net" and "The libraries the game uses, on kpp.net".
 
 ```
 https://kpp.net/registry/
   .htaccess                   cache headers (below)
   index/
-    config.json               {"format": 1, "hash": "sha256-tree", "archives": "https://kpp.net/registry/archives/"}
+    config.json               {"format": 1, "hash": "sha256-tree", "archives": "https://kpp.net/registry/archives/",
+                               "publish": "https://kpp.net/registry.cgi/publish"}
     <name>.json               one file per library: every release (below); the only files that change
   archives/
     <hh>/<hex>.zip            a release's files; <hex> is its tree hash, <hh> its first two digits
@@ -98,8 +100,14 @@ Options -Indexes
   `authors` the library page's (each absent when build.kpp gives none); `publisher` the maintainer
   who signed it, and `signature` the `.sig` file; `checks` what kpp's CI found building the release
   with a newer kpp, which never removes it.
-- Publishing (decided 2026-12-03, `registry.cgi`): a maintainer's `kpp publish` sends the archive and
-  its signature in one HTTPS request. The program checks the signature against the name's maintainers
+- Publishing (`registry.cgi`): a maintainer's `kpp publish` sends the release in one HTTPS request, a
+  `multipart/form-data` POST to `config.json`'s `publish` of three parts: `release`, a JSON object of the
+  release's `name`, `version`, `revision` and `tree` and the index entry's fields the release gives
+  (`kpp`, `license`, `targets`, `unscoped`, `dependencies`, `options`, `summary`, `homepage`,
+  `repository`, `authors`, `upstream`, `converter`, `breaking`); `archive`, the zip; `signature`, the
+  `.sig`. The answer is text: 200 and what was done (`published zlib 1.3.2#1 (sha256-tree:...) by
+  kovarex`), or another status and `error: ` with the reason (400 a malformed release, 403 a signature or
+  a maintainer refused, 409 a release that is not after the last, 413 too large). The program checks the signature against the name's maintainers
   (the first publisher of a new name owns it), a version and revision above the last, the archive's
   tree hash, a licence file and an SPDX `license`, no prebuilt binary unless the library is marked
   binary, a size limit, and that no exported name or option of the previous revision is gone. Then it
@@ -116,15 +124,16 @@ Options -Indexes
   ```
 
   `ssh-keygen -Y verify -f ALLOWED_SIGNERS -I MAINTAINER -n kpp-release -s <hex>.sig < TEXT` checks it.
-- A store in a directory (`kpp publish --store DIR`; a build reads one with `--registry DIR`, 2026-12-03): the same files, its
-  `config.json` with `"archives": "archives/"` (relative to the store), each entry's `publisher` the
+- A store in a directory (`kpp publish --store DIR`; a build reads one with `--registry DIR`): the same files, its
+  `config.json` with `"archives": "archives/"` (relative to the store) and no `publish`, each entry's `publisher` the
   signing key's fingerprint (`SHA256:...`) where kpp.net names the maintainer, and `"breaking": true`
   on a revision `kpp publish --breaking` published. Archives are stored zips until kpp's downloads
   compress them; `.exports` is not written yet (`kpp --exports` is not built), nor `commit`. Reading it, kpp
   takes `index/NAME.json` (`config.json`'s `format` must be 1), unpacks a release's `archive` (a path in
   the store; stored or deflated entries) after checking its `archive_sha256`, and checks the files' tree
   hash against the entry's `tree`; it skips `yanked` and `removed` releases when it chooses one, and
-  does not check `.sig`.
+  does not check `.sig`. It reads a registry over HTTPS the same way, downloading `index/config.json`
+  and `index/NAME.json` from its URL, and a release's `archive` from the URL plus that path.
 - `unscoped` is true when the library's build.kpp says `lib.unscoped = true` (docs/design.md
   section 16): its names are bare instead of `json::...`. The library page shows it.
 - `options` are the library's build.kpp options for that release (docs/library-registry.md,

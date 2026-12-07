@@ -102,6 +102,7 @@ add_executable(kpp
   src/Project/Menu.cpp
   src/Project/Release.cpp
   src/Project/Registry.cpp
+  src/Project/Https.cpp
   src/Project/Store.cpp
   src/Project/Copies.cpp
   src/Project/Licenses.cpp
