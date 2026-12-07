@@ -1,0 +1,88 @@
+// spec: an access violation in a worker std::Thread, several calls deep in a job a std::Function holds (the shape of the game's render workers: WorkerThread::loop's try, a lambda, EntityRenderer::threadJob, prepareRow), reaches the process's unhandled-exception filter, which a crash report is, in every configuration (`before the crash`, `filter reached: 1 on the worker`, and the filter's exit 0)
+// kovarex's finding: the game's Windows release build closed with no crash report after a null access in a render worker, where its handler should have logged the stack and written a dump
+// target: windows (windows.h)
+extern "C" import "windows.h";
+extern "C" import "stdlib.h";
+
+DWORD mainThread = 0;
+
+LONG filter(EXCEPTION_POINTERS* e)
+{
+  std::println("filter reached: ", int(e->ExceptionRecord->ExceptionCode == 0xC0000005u), // (EXCEPTION_ACCESS_VIOLATION)
+               GetCurrentThreadId() == mainThread ? " on the main thread" : " on the worker");
+  exit(0); // (the C library's exit: the output flushed)
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+
+class Part
+{
+public:
+  virtual const Part* frozen() const { return nullptr; } // (the game's Entity::asFreezable: null for most)
+  i32 cold = 1;
+};
+
+class FrozenPart : public Part
+{
+public:
+  virtual const Part* frozen() const override { return &this; }
+};
+
+class Renderer
+{
+public:
+  i32 prepareRow(i32 row) const
+  {
+    i32 drawn = 0;
+    for (const Part* part : this.parts)
+      drawn += row == 1 ? part->frozen()->cold : 1; // (null for a Part: the access violation)
+    return drawn;
+  }
+
+  void threadJob(i32 rows)
+  {
+    for (i32 row = 0; row < rows; ++row)
+      this.drawn += this.prepareRow(row);
+  }
+
+  std::Vector<const Part*> parts;
+  i32 drawn = 0;
+};
+
+class Worker
+{
+public:
+  void loop()
+  {
+    try
+    {
+      if (this.job)
+        this.job();
+    }
+    catch (const std::RuntimeError& error)
+    {
+      std::println("caught ", error.what());
+    }
+  }
+
+  std::Function<void()> job;
+};
+
+int main(int argc, char** argv)
+{
+  (void)argv;
+  mainThread = GetCurrentThreadId();
+  SetUnhandledExceptionFilter(filter);
+  Part plain;
+  FrozenPart frozen;
+  Renderer renderer;
+  for (i32 i = 0; i < argc + 3; ++i)
+    renderer.parts.push_back(i == argc + 1 || argc > 5 ? &frozen : &plain);
+  Worker worker;
+  i32 rows = argc + 2;
+  worker.job = [&renderer, rows]() { renderer.threadJob(rows); };
+  std::println("before the crash");
+  std::Thread thread(&Worker::loop, &worker);
+  thread.join();
+  std::println("not reached: ", renderer.drawn);
+  return 1;
+}
