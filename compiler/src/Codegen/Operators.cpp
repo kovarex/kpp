@@ -933,6 +933,9 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
     if (!d)
       if (std::optional<Value> v = overflowBuiltin(n, c))
         return *v;
+    if (!d)
+      if (std::optional<Value> v = cpuidMacro(n, c))
+        return *v;
     if (!d || d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
         (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) || // `func(a, b)` with a function as a constant parameter: a call
         (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)))

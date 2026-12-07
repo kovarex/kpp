@@ -2631,3 +2631,44 @@ auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optiona
         std::to_string(sizeOf(result, c)) + "\n";
   return Value{over, types.boolType(), false};
 }
+
+auto codegen::Emitter::cpuidMacro(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  if (!gccCpuid(name))
+    return std::nullopt;
+  if (sh.target.arm64())
+    unsupported(c, name + " (x86's cpuid instruction) for " + sh.target.triple);
+  // (no check of the highest leaf, as the macros' asm makes none: __get_cpuid's, gccBuiltin)
+  bool withSubleaf = name == "__cpuid_count";
+  size_t count = withSubleaf ? 6 : 5;
+  if (c->args.size() != count)
+    fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: cpuid.h's takes the leaf" + (withSubleaf ? ", the subleaf" : "") +
+              " and the four variables eax, ebx, ecx and edx go into");
+  auto named = [&](const Ty* t) { return t ? types.toString(t, &symbols) : std::string("?"); };
+  const Ty* u32 = types.intType(32, true);
+  std::string leaf = convert(rvalue(c->args[0]), u32, c).text;
+  std::string subleaf = withSubleaf ? convert(rvalue(c->args[1]), u32, c).text : "0";
+  std::vector<std::string> places;
+  std::vector<bool> isVolatile;
+  for (size_t i = count - 4; i < count; ++i)
+  {
+    const Ty* t = c->args[i]->ty ? types.stripRef(c->args[i]->ty) : nullptr;
+    if (!t || t->kind != TyKind::Int || t->bits != 32 || t->isConst)
+      fail(c->args[i], name + " into " + named(t) + ": each register goes into a variable of a 32-bit integer that is not const");
+    places.push_back(lvalue(c->args[i]));
+    isVolatile.push_back(t->isVolatile);
+  }
+  std::string regs = newTemp();
+  fn += "  " + regs + " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 " +
+        leaf + ", i32 " + subleaf + ")\n";
+  for (size_t i = 0; i < 4; ++i)
+  {
+    std::string v = newTemp();
+    fn += "  " + v + " = extractvalue { i32, i32, i32, i32 } " + regs + ", " + std::to_string(i) + "\n";
+    fn += std::string("  store ") + (isVolatile[i] ? "volatile " : "") + "i32 " + v + ", ptr " + places[i] + ", align 4\n";
+  }
+  return Value{"", types.voidType(), false};
+}

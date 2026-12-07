@@ -105,3 +105,8 @@
     // clang emits them. Nothing for other names.
     std::optional<Value> overflowBuiltin(NameExpr* n, CallExpr* c);
 
+    // cpuid.h's macros __cpuid(leaf, a, b, c, d) and __cpuid_count(leaf, subleaf, a, b, c, d) (gcc_atomics.hpp's
+    // gccCpuid), which no declaration names: the cpuid instruction, its eax, ebx, ecx and edx stored into the four
+    // variables, as the macros' inline assembly does. Nothing for other names.
+    std::optional<Value> cpuidMacro(NameExpr* n, CallExpr* c);
+
