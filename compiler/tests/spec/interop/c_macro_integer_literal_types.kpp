@@ -1,0 +1,19 @@
+// spec: an imported C header's object-like macro of integer literals has C's type of them (C11 6.4.4.1), as kpp's own literals do: a hexadecimal or octal literal past int's range an unsigned int, a decimal one a long long or the target's 64-bit long, a u suffix's value past unsigned int's an unsigned one of 64 bits, an l suffix's the target's long or unsigned long (of 32 bits on Windows: 0x80000000L an unsigned long there, a long elsewhere); a macro of such macros has the type C's operators give them
+// found converting Unreal's Core for Linux (2026-12-07), silent: a literal without a suffix was an int, wrapped, so glibc's AUDIT_ARCH_X86_64 (0xC000003E, of `__AUDIT_ARCH_64BIT 0x80000000`) was -1073741762, `AUDIT_ARCH_X86_64 > 0` false and a u64 given it sign-extended (Core's seccomp filter, "a brace initialization narrows -1073741762")
+extern "C" import "c_macro_integer_literal_types.h";
+
+template<typename T>
+std::String kind(T)
+{
+  return std::toString(sizeof(T) * 8, std::isSigned<T> ? "s" : "u");
+}
+
+i32 main()
+{
+  u64 wide = KPP_SPEC_ARCH;
+  std::println(KPP_SPEC_SIGN_BIT, " ", KPP_SPEC_ARCH, " ", KPP_SPEC_ARCH > 0, " ", wide, " ", KPP_SPEC_BIG_DECIMAL, " ", KPP_SPEC_OCTAL, " ",
+               KPP_SPEC_SMALL, " ", KPP_SPEC_UNSIGNED_BIG, " ", KPP_SPEC_LONG_SIGN_BIT);
+  std::println(kind(KPP_SPEC_SIGN_BIT), " ", kind(KPP_SPEC_ARCH), " ", kind(KPP_SPEC_BIG_DECIMAL), " ", kind(KPP_SPEC_OCTAL), " ",
+               kind(KPP_SPEC_SMALL), " ", kind(KPP_SPEC_UNSIGNED_BIG), " ", kind(KPP_SPEC_LONG_SIGN_BIT));
+  return 0;
+}

@@ -3,6 +3,8 @@
 // translation unit of its own since 2026-11-05 (main.cpp split, stage 2), moved without a change.
 #include "Driver.hpp"
 
+#include <optional>
+
 namespace driver
 {
 std::string readWholeFile(const std::filesystem::path& path)
@@ -594,6 +596,95 @@ std::string renameNamesBeforeTheirMacros(std::string& text, const std::string& d
   return typedefs;
 }
 
+// An integer type of C as macroConstants writes one (int, unsigned int, long long, unsigned long long): its width and
+// whether it is unsigned. A long is the one of its width on the target, an int where the target's long has 32 bits
+// (Windows), a long long where 64.
+struct CIntegerKind
+{
+  int bits = 32;
+  bool isUnsigned = false;
+};
+
+static std::string cIntegerTypeName(CIntegerKind kind)
+{
+  return kind.bits == 64 ? (kind.isUnsigned ? "unsigned long long" : "long long") : (kind.isUnsigned ? "unsigned int" : "int");
+}
+
+// C's type of an integer literal (C11 6.4.4.1): the first of its list that holds its value, a decimal literal's int, long
+// and long long, a hexadecimal or octal one's int, unsigned int, long, unsigned long, long long and unsigned long long, its
+// suffix starting the list later (u the unsigned ones, l from long, ll from long long); one no type holds an unsigned long
+// long, as clang and GCC make it. MSVC's suffixes say their type: i64 a long long, i32 an int, ui64 and ui32 their unsigned
+// ones. None for text that is no integer literal.
+static std::optional<CIntegerKind> cIntegerLiteralKind(const std::string& literal, int longBits)
+{
+  if (literal.empty() || !isdigit((unsigned char)literal[0]))
+    return std::nullopt;
+  int base = 10;
+  size_t i = 0;
+  if (literal.size() > 2 && literal[0] == '0' && (literal[1] == 'x' || literal[1] == 'X'))
+    base = 16, i = 2;
+  else if (literal[0] == '0')
+    base = 8;
+  unsigned long long value = 0;
+  bool tooBig = false;
+  for (; i < literal.size() && isxdigit((unsigned char)literal[i]); ++i)
+  {
+    int digit = isdigit((unsigned char)literal[i]) ? literal[i] - '0' : tolower((unsigned char)literal[i]) - 'a' + 10;
+    if (digit >= base)
+      return std::nullopt;
+    if (value > (~0ull - digit) / base)
+      tooBig = true;
+    value = value * base + digit;
+  }
+  std::string suffix;
+  for (; i < literal.size(); ++i)
+    suffix += (char)tolower((unsigned char)literal[i]);
+  bool isUnsigned = suffix.find('u') != std::string::npos;
+  std::string size = suffix;
+  size.erase(std::remove(size.begin(), size.end(), 'u'), size.end());
+  if (size == "i64" || size == "i32")
+    return CIntegerKind{size == "i64" ? 64 : 32, isUnsigned};
+  if (size != "" && size != "l" && size != "ll")
+    return std::nullopt;
+  const CIntegerKind kinds[] = {{32, false}, {32, true}, {longBits, false}, {longBits, true}, {64, false}, {64, true}};
+  for (size_t k = size == "ll" ? 4 : size == "l" ? 2 : 0; k < 6 && !tooBig; ++k)
+  {
+    const CIntegerKind& kind = kinds[k];
+    if (kind.isUnsigned != isUnsigned && (isUnsigned || base == 10))
+      continue;
+    if (value <= (kind.isUnsigned ? (kind.bits == 64 ? ~0ull : (1ull << kind.bits) - 1) : (1ull << (kind.bits - 1)) - 1))
+      return kind;
+  }
+  return CIntegerKind{64, true};
+}
+
+// C's type of an integer constant of a type macroConstants wrote or a cast named (integerTypes), promoted: a char or a short
+// an int. None for a type it does not know the width of (a typedef's name: uint32_t).
+static std::optional<CIntegerKind> cIntegerKindOf(const std::string& type, int longBits)
+{
+  static const std::map<std::string, CIntegerKind> fixed = {
+    {"int", {32, false}}, {"signed", {32, false}}, {"signed int", {32, false}}, {"unsigned", {32, true}}, {"unsigned int", {32, true}},
+    {"long long", {64, false}}, {"long long int", {64, false}}, {"unsigned long long", {64, true}},
+    {"unsigned long long int", {64, true}}, {"char", {32, false}}, {"signed char", {32, false}}, {"unsigned char", {32, false}},
+    {"short", {32, false}}, {"unsigned short", {32, false}}};
+  if (auto f = fixed.find(type); f != fixed.end())
+    return f->second;
+  if (type == "long" || type == "long int" || type == "signed long")
+    return CIntegerKind{longBits, false};
+  if (type == "unsigned long" || type == "unsigned long int")
+    return CIntegerKind{longBits, true};
+  return std::nullopt;
+}
+
+// C's usual arithmetic conversions of two promoted integer operands: the wider one's type, an unsigned one of the same width
+// where either is unsigned (a long long holds every unsigned int).
+static CIntegerKind commonKind(CIntegerKind a, CIntegerKind b)
+{
+  if (a.bits != b.bits)
+    return a.bits > b.bits ? a : b;
+  return CIntegerKind{a.bits, a.isUnsigned || b.isUnsigned};
+}
+
 std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
                            const std::set<std::string>& values, const std::set<std::string>& tags, const std::set<std::string>& renamedFunctions)
 {
@@ -631,6 +722,8 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
                                                   "UINT32", "UINT64", "INT8", "INT16", "INT32", "INT64", "ULONG64", "LONG64", "DWORD64", "USHORT",
                                                   "SHORT", "UCHAR", "CHAR", "WCHAR"};
   std::map<std::string, std::string> integerTypes; // constants with a plain integer body, by name
+  // (the target's long: 32 bits on Windows, 64 on the others, as its literals' types say)
+  int longBits = bodies.count("__SIZEOF_LONG__") && bodies["__SIZEOF_LONG__"] == "4" ? 32 : 64;
   std::map<std::string, std::string> floatTypes;   // constants with a plain floating literal body (__FLT_MAX__), by name
   std::vector<std::pair<std::string, std::string>> laterAliases; // (name, the macro it names) not typed when read
   std::set<std::string> constants; // every macro made a constant, of a type it shows (`((DWORD )0xC0000005L)`) or not, by name
@@ -930,13 +1023,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     // A negative one in parentheses is plain too (corecrt_math.h's `_FINITE (-1)`, which FP_NORMAL names).
     if (body.size() > 3 && body.front() == '(' && body.back() == ')' && body[1] == '-')
       body = body.substr(2, body.size() - 3);
-    if (body.empty() || !isdigit((unsigned char)body[0]) || body.find_first_not_of("0123456789xXabcdefABCDEFuUlLi") != std::string::npos ||
-        (body.find('i') != std::string::npos && body.find("i64") == std::string::npos && body.find("i32") == std::string::npos) ||
-        (body.find_first_of("xX") == std::string::npos && body.find_first_of("abcdefABCDEF") != std::string::npos))
-      continue;
-    bool wide = body.find_first_of("lL") != std::string::npos || body.find("i64") != std::string::npos;
-    bool isUnsigned = body.find_first_of("uU") != std::string::npos;
-    integerTypes[line.substr(8, nameEnd - 8)] = wide ? (isUnsigned ? "unsigned long long" : "long long") : (isUnsigned ? "unsigned int" : "int");
+    // (C's type of the literal: cIntegerLiteralKind)
+    if (std::optional<CIntegerKind> kind = cIntegerLiteralKind(body, longBits))
+      integerTypes[line.substr(8, nameEnd - 8)] = cIntegerTypeName(*kind);
   }
   size_t pos = 0;
   while (pos < defines.size())
@@ -1208,9 +1297,33 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     else if (hasNumber && body.find_first_not_of("0123456789xXabcdefABCDEFuUlLi()- +") == std::string::npos &&
              (body.find('i') == std::string::npos || body.find("i64") != std::string::npos || body.find("i32") != std::string::npos))
     {
-      bool wide = body.find_first_of("lL") != std::string::npos || body.find("i64") != std::string::npos;
-      bool isUnsigned = body.find_first_of("uU") != std::string::npos;
-      type = wide ? (isUnsigned ? "unsigned long long" : "long long") : (isUnsigned ? "unsigned int" : "int");
+      // Integer literals and their operators: C's type of them, each literal's (cIntegerLiteralKind) and the usual
+      // arithmetic conversions'. (Until 2026-12-07 one without a suffix was an int, silently wrapped: glibc's `#define
+      // __AUDIT_ARCH_64BIT 0x80000000` was -2147483648, so AUDIT_ARCH_X86_64 negative, `AUDIT_ARCH_X86_64 > 0` false where
+      // C has it true and a u64 given it sign-extended; one with an l was a long long, of 64 bits where Windows' long has
+      // 32.)
+      std::optional<CIntegerKind> kind;
+      for (size_t i = 0; i < body.size();)
+      {
+        if (!isalnum((unsigned char)body[i]))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < body.size() && isalnum((unsigned char)body[j]))
+          ++j;
+        std::optional<CIntegerKind> literal = cIntegerLiteralKind(body.substr(i, j - i), longBits);
+        if (!literal)
+        {
+          kind.reset();
+          break;
+        }
+        kind = kind ? commonKind(*kind, *literal) : *literal;
+        i = j;
+      }
+      if (kind)
+        type = cIntegerTypeName(*kind);
     }
     if (type == "auto" && aliasOfInteger)
       type = integerTypes[body];
@@ -1218,30 +1331,29 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       type = floatTypes[body];
     if (type == "auto" && hasNumber && quotes == 0 && !chosen)
     {
-      // Names of other integer constants with numbers and operators (LLONG_MIN = (-__LONG_LONG_MAX__-1LL)):
-      // an integer of the widest kind seen.
-      bool integer = true, wide = false, isUnsigned = false;
+      // Names of other integer constants with numbers and operators (LLONG_MIN = (-__LONG_LONG_MAX__-1LL)): C's type
+      // of them, the usual arithmetic conversions' of each literal's and constant's type (a constant of a type whose width
+      // is not known here, a typedef's, is kpp's type of it: auto, as a shift's, its left operand's type). (Until
+      // 2026-12-07 the widest kind seen, unsigned where any was: `(LLONG_NAME + 1u)` an unsigned long long where C has a
+      // long long.)
+      bool integer = body.find("<<") == std::string::npos && body.find(">>") == std::string::npos;
+      std::optional<CIntegerKind> kind;
       for (size_t i = 0; i < body.size() && integer;)
       {
         char c = body[i];
-        if (isalpha((unsigned char)c) || c == '_')
+        if (isalnum((unsigned char)c) || c == '_')
         {
           size_t j = i;
           while (j < body.size() && (isalnum((unsigned char)body[j]) || body[j] == '_'))
             ++j;
           std::string word = body.substr(i, j - i);
-          auto known = integerTypes.find(word);
-          bool suffix = i > 0 && isdigit((unsigned char)body[i - 1]) && word.find_first_not_of("uUlLi0123456789") == std::string::npos;
-          if (known != integerTypes.end())
-          {
-            wide = wide || known->second.find("long long") != std::string::npos;
-            isUnsigned = isUnsigned || known->second.find("unsigned") != std::string::npos;
-          }
-          else if (suffix)
-          {
-            wide = wide || word.find_first_of("lL") != std::string::npos || word.find("i64") != std::string::npos;
-            isUnsigned = isUnsigned || word.find_first_of("uU") != std::string::npos;
-          }
+          std::optional<CIntegerKind> operand;
+          if (isdigit((unsigned char)c))
+            operand = cIntegerLiteralKind(word, longBits);
+          else if (auto known = integerTypes.find(word); known != integerTypes.end())
+            operand = cIntegerKindOf(known->second, longBits);
+          if (operand)
+            kind = kind ? commonKind(*kind, *operand) : *operand;
           else
             integer = false;
           i = j;
@@ -1254,14 +1366,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
           for (++i; i < body.size() && body[i] != '\''; ++i)
             i += body[i] == '\\';
           ++i;
+          kind = kind ? commonKind(*kind, CIntegerKind{}) : CIntegerKind{};
           continue;
         }
         if (c == '.' || c == '"')
           integer = false;
         ++i;
       }
-      if (integer)
-        type = wide ? (isUnsigned ? "unsigned long long" : "long long") : (isUnsigned ? "unsigned int" : "int");
+      if (integer && kind)
+        type = cIntegerTypeName(*kind);
     }
     if (type.find("int") != std::string::npos || type.find("long") != std::string::npos)
       integerTypes[name] = type;
@@ -2001,8 +2114,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   }
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list; 25 for a cast to
-  // a function pointer type written out, `(void (*)(int))1`), then what it is made from
-  for (unsigned char c : "kpp import 25\n" + wrapper + includeArgs + "\n" + toolchain)
+  // a function pointer type written out, `(void (*)(int))1`; 26 for C's type of an integer literal, `0x80000000` an
+  // unsigned int), then what it is made from
+  for (unsigned char c : "kpp import 26\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
