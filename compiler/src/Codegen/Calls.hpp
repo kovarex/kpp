@@ -111,7 +111,7 @@
     // The library's `move` and `forward` called with their one argument: identity casts, a reference
     // in and the same reference out, so the call is the argument's address as the parameter would
     // receive it (the same conversions and temporaries) without the call (docs/compile-speed.md,
-    // "Design: inlining trivial functions in kpp", step 1). Null for any other call.
+    // "Inlining trivial functions"). Null for any other call.
     std::optional<Value> inlinedIdentity(FunctionDecl* f, const TemplateArgs& args, Span<Expr*> callArgs, Node* at);
 
     std::unordered_map<FunctionDecl*, FunctionDecl*> trivialDefinitions; // a function's typed definition -> it, when trivial (or null)
@@ -227,13 +227,13 @@
     }
 
     // A call of a trivial function (trivialDefinition) emitted as its body (inlineCall), its result
-    // as the callee's return statement makes it (docs/compile-speed.md, step 2). Null for any other
+    // as the callee's return statement makes it (docs/compile-speed.md, "Inlining trivial functions"). Null for any other
     // call.
     std::optional<Value> inlinedBody(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& thisArg, const std::string& sret, Span<Expr*> callArgs, Node* at);
 
     // A call of a trivial constructor (trivialConstructor) emitted as its member initializers on the
     // object at thisArg (inlineCall), as the constructor initializes them before its empty body
-    // (docs/compile-speed.md, step 3). Null for any other call.
+    // (docs/compile-speed.md, "Inlining trivial functions"). Null for any other call.
     std::optional<Value> inlinedConstructor(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& thisArg, const std::string& sret, Span<Expr*> callArgs, Node* at);
 
     // leading: arguments already emitted, typed ("i64 16"), before callArgs (a class's operator new

@@ -135,7 +135,7 @@ void usage(FILE* out)
           "                definition) is a stub that prints its name and line and aborts when called, so the\n"
           "                program links; the errors are still reported and the exit code is still 1\n"
           "  --no-inline   keep every call a call: no trivial function is emitted in its caller\n"
-          "                (docs/compile-speed.md, \"Design: inlining trivial functions in kpp\")\n"
+          "                (docs/compile-speed.md, \"Inlining trivial functions\")\n"
           "  --no-fold     compile every instance of a template: a debug build compiles once the instances whose code\n"
           "                is the same, and the debugger shows the others as the one compiled (docs/debugging.md)\n"
           "  --coverage    record which of the program's own code runs: its statements, each condition's true and\n"

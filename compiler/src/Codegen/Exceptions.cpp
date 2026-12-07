@@ -143,7 +143,7 @@ auto codegen::Emitter::cleanupChain(const std::vector<Object>& objects, size_t f
   // 2026-11-25). A chain of n objects is n mod 8 + (n div 8) mod 8 + n div 64 pads long now. What
   // a pad destroys, and in which order, is what the chain of single pads destroyed from there:
   // every object of a chain is alive wherever an invoke unwinds to its first pad, and a pad goes
-  // on to the pad of the objects it left. docs/codegen-speed.md, section 10.
+  // on to the pad of the objects it left.
   size_t left = objects.size() - from;
   size_t count = left % 64 == 0 ? 64 : left % 8 == 0 ? 8 : 1;
   std::string rest = cleanupChain(objects, from + count, next, parent);

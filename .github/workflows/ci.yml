@@ -268,8 +268,8 @@ jobs:
           "KPP_CLANG=$root\bin\clang.exe" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
 
       # (debug-info: each module the back end in kpp compiles is read both by kpp's reader of its IR and by
-      # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/codegen-speed.md
-      # section 11)
+      # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/compile-speed.md,
+      # "kpp's reader of its IR")
       - name: spec
         shell: cmd
         env:

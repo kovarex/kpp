@@ -499,7 +499,7 @@ namespace codegen
     // candidates that call them, and folds again the sets they leave or join.
     struct FoldState;
     std::shared_ptr<FoldState> foldState;
-    // Streaming's barrier (docs/codegen-speed.md, step 4): a debug build's module is cut into a
+    // Streaming's barrier (docs/compile-speed.md, "Codegen"): a debug build's module is cut into a
     // program piece, which can be assembled once level 0 is emitted, and an instance piece with the
     // rest (splitPieces). A program piece declares the functions its definitions name that are defined only later
     // (instances, destructor helpers, lambdas' call operators emitted on demand, the entry point)

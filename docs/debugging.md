@@ -44,8 +44,8 @@ with `/DEBUG` already, for the crash report's function names).
   line, and the `}` too. A `catch` block's end without objects has no line of its own.
 - The entry block's allocas and parameter stores are at the declaration's line (the debugger stops
   there first, then on the first statement).
-- A trivial callee inlined into its caller (docs/compile-speed.md, "Design: inlining trivial
-  functions in kpp") has no lines of its own: its instructions are at the call's line, and stepping
+- A trivial callee inlined into its caller (docs/compile-speed.md, "Inlining trivial functions")
+  has no lines of its own: its instructions are at the call's line, and stepping
   into it steps over it. `--no-inline` keeps every call, for stepping into getters.
 - A template's instances whose code is the same (over types laid out alike, `std::Vector<Meters>::push_back` and
   `std::Vector<Seconds>::push_back`) are compiled once in a debug build of several modules (design.md 37): the others
@@ -107,7 +107,7 @@ In a debug build (unoptimized) `--debug-info` describes the program's data too (
   server's build defines a class again when an edit gives one of its member functions its first
   definition or takes its last away. An edit that stops calling a member function of an instance takes
   it away: the server's build drops a function made on demand that no text reaches any more
-  (docs/compile-speed.md, "A function made on demand that an edit leaves unreached is dropped";
+  (docs/compile-speed.md, "Codegen's kept session";
   kpp/server_instance_member_function_no_longer_called).
 - **Globals**: each global of the program by the name kpp's IR gives it (`game::counter`,
   `PrototypeList<EntityPrototype>::sorted`; a static data member's storage is `Class::member`), where

@@ -50,8 +50,8 @@ if %BUILD%==0 goto run
 call native\build.cmd >nul || exit /b 1
 call "%HERE%link-settings.cmd"
 rem A PDB of the functions' names (the objects carry no debug information), and the crash report,
-rem which only this link pulls in. The link is incremental (docs/compile-speed.md, "The link in the
-rem edit loop"): kpp\run keeps factorio.exe and its .ilk between builds, and a build relinks only
+rem which only this link pulls in. The link is incremental (docs/compile-speed.md, "The link"):
+rem kpp\run keeps factorio.exe and its .ilk between builds, and a build relinks only
 rem the objects that changed (0.6 s instead of 2.3). So the executable is never deleted first: the
 rem link's own line in build.txt ("+ link ... (exit 0)") says whether it linked.
 set LIBS=%LIBS% --lib -Wl,/DEBUG --lib -ldbghelp --lib -Wl,/INCLUDE:kpp_crash_report_install

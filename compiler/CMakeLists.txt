@@ -159,10 +159,10 @@ else()
   target_link_options(kpp PRIVATE -rdynamic)
 endif()
 
-# LLVM's back end inside kpp (src/backend.cpp): KPP_LLVM_DIR names LLVM 19's lib and include: on
-# Windows the official clang+llvm-19.1.7 release, as compiler/llvm.ps1 unpacks it; on Linux the
-# distribution's LLVM 19 (Ubuntu's llvm-19-dev: /usr/lib/llvm-19; the official release's static
-# libraries are LLVM bitcode, for its own ThinLTO, which no other linker takes). Without it kpp runs
+# LLVM's back end inside kpp (src/backend.cpp, docs/compile-speed.md, "The back end"): KPP_LLVM_DIR names
+# LLVM 19's lib and include: on Windows the official clang+llvm-19.1.7 release, as compiler/llvm.ps1 unpacks
+# it; on Linux the distribution's LLVM 19 (Ubuntu's llvm-19-dev: /usr/lib/llvm-19; the official release's
+# static libraries are LLVM bitcode, for its own ThinLTO, which no other linker takes). Without it kpp runs
 # clang per module.
 set(KPP_LLVM_DIR "" CACHE PATH "LLVM (lib and include) for the in-process back end; empty: none")
 if (KPP_LLVM_DIR AND WIN32)

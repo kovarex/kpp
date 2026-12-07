@@ -232,7 +232,7 @@ foreach ($modules in '1', '64')
   }
   # A type's identifier (CodeView's unique name, by which a module's forward reference finds the definition) is
   # 16 hex digits, its key's, one for all of the type's records: not the type's name a second time in every
-  # declaration (Emitter::debugTypeIdentifier; docs/codegen-speed.md, section 10).
+  # declaration (Emitter::debugTypeIdentifier).
   foreach ($name in 'game::Shape', 'game::Square', 'std::Vector<int32>', 'game::Mode')
   {
     $unique = @(UniqueNames $name)

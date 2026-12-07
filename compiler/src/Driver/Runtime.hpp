@@ -13,8 +13,7 @@
   // A debug build's link folds no identical functions (/OPT:NOICF): folding took 1.5 s of the game's
   // 4.5 s link, and folded functions share an address, so a crash report or a debugger names one of
   // them for the other. --incremental-link keeps every function instead (/OPT:NOREF, which
-  // /INCREMENTAL needs) and relinks only the objects that changed (docs/compile-speed.md, "The link in
-  // the edit loop").
+  // /INCREMENTAL needs) and relinks only the objects that changed (docs/compile-speed.md, "The link").
   // What makes clang compile for the target: nothing for Windows' MSVC dialect (Visual Studio's
   // clang's default), the triple otherwise (a module's own triple does not decide clang's: clang
   // overrides it with its default).

@@ -20,7 +20,7 @@ interrupted build"). The object a module's new text replaces is kept, under its 
 objects from there instead of compiling them (each module keeps its last four, all of them together no
 more than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects").
 A debug build for Windows (windows or windows-gnu) or Linux compiles its modules in kpp, with LLVM's
-back end linked in (src/backend.cpp, docs/codegen-speed.md), when kpp was built with it (CMake's
+back end linked in (src/backend.cpp, docs/compile-speed.md, "The back end"), when kpp was built with it (CMake's
 `KPP_LLVM_DIR`: on Windows the official clang+llvm release compiler\llvm.ps1 unpacks, on Linux the
 distribution's LLVM 19, Ubuntu's `llvm-19-dev` in /usr/lib/llvm-19); every other build runs the bundled
 clang per module on its `.N.ll` file, as `KPP_BACKEND=clang` has every build do. In a Linux x86-64 kpp
@@ -1448,8 +1448,8 @@ A program's build is its C libraries and kpp's work at once, then the link:
   code generation and modules need no library). Each library is archived once its files are. On
   Windows the compiles run below kpp's threads until kpp is done, then at the normal priority (a job
   object's priority class, raised for the ones still running): factorio.exe's whole build 0.7 s faster,
-  kpp's part of it 0.6 to 0.9 s longer than a clean build's instead of 2.4 s (codegen-speed.md section
-  5, 2026-11-08). KPP_CLIB_PRIORITY=normal builds as before.
+  kpp's part of it 0.6 to 0.9 s longer than a clean build's instead of 2.4 s (2026-11-08).
+  KPP_CLIB_PRIORITY=normal builds as before.
 - kpp leaves the link to kpp (`--defer-link`): it writes the link command to `EXE.link.command`,
   and `EXE.link.pending` when its objects are new. kpp links once both are done, also when only a
   C library changed (a compile server replays an unchanged program's build, which does not link).

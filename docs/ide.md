@@ -22,12 +22,12 @@ queries as VS + LSP.
 
 ## What exists to build on (measured, master 7f3e55cb)
 
-- **The compile server** (`kpp --server`, [compile-speed.md](compile-speed.md), "The persistent
-  compiler" and the steps after it): a process per (kpp binary, directory, arguments) on a named
+- **The compile server** (`kpp --server`, [compile-speed.md](compile-speed.md), "The compile
+  server"): a process per (kpp binary, directory, arguments) on a named
   pipe, keeping `Build` (main.cpp: files, tokens, trees, symbol table, the resolved program, codegen's
   session) between builds. A body edit to the full game: resolve 0.07 to 0.13 s, codegen 0.10 to
   0.26 s, one module through clang 0.55 to 0.8 s; the incremental link alone 0.44 to 0.63 s
-  ("The link in the edit loop"). A whole-function interface edit resolves in 0.9 to 1.0 s, anything
+  ("The link"). A whole-function interface edit resolves in 0.9 to 1.0 s, anything
   the server cannot take incrementally is a build from scratch in the server (resolve 2 s).
 - **What the kept tree already carries** (Ast/): every node has its first token
   (`Node::token`), every declaration its file, parent and end token, every name

@@ -3,7 +3,7 @@
 // order they were added, and an index of buckets (a fingerprint, the distance from the home bucket, the entry's place)
 // probed linearly, Robin Hood style. std::unordered_map allocates a node per entry, chains a bucket's nodes, and
 // hashes every key again when it grows (NameHash over names of hundreds of bytes): 13.6% of codegen's CPU in the
-// game's debug build went to its tables (docs/codegen-speed.md, section 12).
+// game's debug build went to its tables.
 // Unlike std's: an insertion may move every entry (no reference, pointer or iterator to one, nor a string_view of its
 // key, outlives the next insertion), and an erasure moves the last entry into the erased one's place. A map's key is
 // not const through an iterator: never change or move it. Iteration follows the entries: the order they were added

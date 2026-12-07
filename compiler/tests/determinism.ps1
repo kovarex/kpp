@@ -1,5 +1,5 @@
 # The compiler's output must not depend on the thread count or on timing (docs/compile-speed.md,
-# "Parallel front end"). Builds a few test programs at -j 1, -j 8 and -j 32 and compares the IR
+# "The front end in parallel"). Builds a few test programs at -j 1, -j 8 and -j 32 and compares the IR
 # byte for byte and the report (timings masked); then, when programs\factorio\kpp exists (after
 # convert.cmd), the headline tree at -j 1, -j 8 and twice at -j 32: its report and its whole IR.
 # run_tests.cmd runs it: with -Full (run_tests --full, the batch run on master) all of that; without, the

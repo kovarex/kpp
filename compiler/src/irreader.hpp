@@ -1,5 +1,5 @@
 #pragma once
-// kpp's reader of the IR text its code generator writes (docs/codegen-speed.md, "kpp's reader of its IR"): the
+// kpp's reader of the IR text its code generator writes (docs/compile-speed.md, "kpp's reader of its IR"): the
 // module LLVM's parser (llvm::parseIR) makes of the text, made with the same calls of LLVM's API in the same
 // order, so that it is that module in every respect the back end sees (every value's uses in the same order,
 // the same metadata, the same upgrades), in under half the time. It reads what kpp writes, not every IR text:

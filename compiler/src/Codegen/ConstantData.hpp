@@ -93,7 +93,7 @@
       std::optional<ConstValue> data;
       // The data's constant text, made before the lock too where it is numbers alone (pureData): the
       // game's 65,536-entry tables (Tile::waterEffectTints, 8.7 MB of text each) were written under the
-      // shared lock, every emitter's first uses of globals waiting (codegen-speed.md section 5).
+      // shared lock, every emitter's first uses of globals waiting).
       std::optional<std::string> text;
       std::string why; // the interpreter's reason when data is none
       bool used = false;

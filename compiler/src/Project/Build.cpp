@@ -453,8 +453,8 @@ namespace projects
     // it is done (the link then waits for them alone): factorio.exe's whole build 15.4 to 16.7 s -> 14.9
     // to 15.2 s, kpp's part of it 14.1-14.9 -> 13.5-13.8 s, the CPU the same; below the whole time was no
     // faster on a quiet machine and starved them under another load (one build waited 38.8 s for them
-    // after kpp), and 8 compiles at once left the link waiting 0.8 to 2.2 s (codegen-speed.md section 5,
-    // E's window of 2026-11-08). KPP_CLIB_PRIORITY=normal: as before, for a measurement.
+    // after kpp), and 8 compiles at once left the link waiting 0.8 to 2.2 s. KPP_CLIB_PRIORITY=normal: as before,
+    // for a measurement.
     std::unique_ptr<host::PriorityGroup> lowered;
     if (const char* priority = getenv("KPP_CLIB_PRIORITY"); !priority || std::string(priority) != "normal")
       lowered = std::make_unique<host::PriorityGroup>();

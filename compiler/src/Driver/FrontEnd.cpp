@@ -424,7 +424,7 @@ void runResolve(Build& build)
     begin = end + 1;
   }
   // What each unit of the resolve read, for a compile server's next, incremental, build
-  // (docs/compile-speed.md, step 2); KPP_DEPENDENCY_STATS records them anywhere and reports them.
+  // (docs/compile-speed.md, "The dependency record"); KPP_DEPENDENCY_STATS records them anywhere and reports them.
   // From the index on: an instance checked there (finishIndex) counts in the instances'
   // statistics, and a total made again from what each kept (step 4) must have it.
   GlobalScope::recordDependencies(servingBuild() || getenv("KPP_DEPENDENCY_STATS"));
@@ -461,7 +461,7 @@ void runResolve(Build& build)
     stats[i].collectWhy = options.showWhy > 0;
   }
   // Class instances' member bodies as tasks, taken by the workers that run out of files
-  // (docs/compile-speed.md, step 3), so that no file drags its instances onto one thread.
+  // (docs/compile-speed.md, "The front end in parallel"), so that no file drags its instances onto one thread.
   if (options.accessWarnings)
     global.enableAccessWarnings();
   setZeroNullWarnings(options.zeroNullWarnings); // (the walks' notes and codegen's)
@@ -685,7 +685,7 @@ void reportResolve(Build& build)
   }
   // Done: end the process without freeing what it built. The destructors of the syntax trees,
   // the types, the instances and the IR text cost about 5 s on the full game (docs/compile-speed.md,
-  // "End to end"), and the operating system takes the memory back at once. Everything the run
+  // "A clean build"), and the operating system takes the memory back at once. Everything the run
   // writes is closed by now. A compile server answers its client here and frees afterwards.
   if (options.packages)
   {

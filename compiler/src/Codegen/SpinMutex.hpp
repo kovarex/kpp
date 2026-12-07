@@ -5,7 +5,7 @@
 // below): a waiter spins a while before it sleeps. With std::mutex a waiter slept at once and was
 // woken by the kernel, which takes longer than the holds it waits for (2.3 us on average in the
 // game's codegen), so 32 threads formed a convoy: 66.7 s waited on 3.05 s held, 12 threads blocked on
-// average (docs/codegen-speed.md, step 5). The state is Drepper's: 0 free, 1 held, 2 held with a
+// average. The state is Drepper's: 0 free, 1 held, 2 held with a
 // sleeper (std::atomic's wait and notify: WaitOnAddress).
 class SpinMutex
 {

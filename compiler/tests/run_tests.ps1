@@ -23,7 +23,7 @@ $logs = Join-Path $compiler 'build\tests\logs'
 # What an earlier run's deletion left (it was still deleting, or stopped).
 foreach ($d in @(Get-ChildItem -Directory 'build\tests.old-*' -ErrorAction SilentlyContinue)) { cmd /c "rd /s /q `"$($d.FullName)`" 2> nul" }
 New-Item -ItemType Directory -Force $logs | Out-Null
-# Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/codegen-speed.md), on for every build
+# Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every build
 # here until program pieces rely on it.
 $env:KPP_CHECK_BARRIER = '1'
 # No shared object cache from the caller's environment (KPP_OBJECT_CACHE): checks count the modules a

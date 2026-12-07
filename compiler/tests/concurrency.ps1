@@ -3,7 +3,7 @@
 # IR byte for byte with the program's -j 1 build. The thread-count check (determinism.ps1) runs each
 # build once; a race in codegen's sharing between threads that shows in 1 or 2 builds of 100 (a
 # layout published before its vtables were made: a virtual call emitted as a direct one,
-# docs/compile-speed.md, "Codegen's scaling") needs hundreds. run_tests.cmd runs it.
+# docs/compile-speed.md, "Codegen") needs hundreds. run_tests.cmd runs it.
 # One program is written here: 1,000 functions each returning a lambda, each beside a function that
 # holds the closure and calls it, so that a lambda's writer and its caller are emitted at once on two
 # threads. A closure copied while its writer was recorded into it crashed kpp (0xC0000005) in 6 to 8

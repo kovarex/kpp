@@ -65,7 +65,7 @@ struct Entry
   Scope* scope; // Non-null when the declaration opens a scope (namespace, class or enum definition).
 };
 
-// --- Dependencies (docs/compile-speed.md, "Design: the persistent compiler", step 2) ----------
+// --- Dependencies (docs/compile-speed.md, "The dependency record") ----------------------------
 // What one unit of the front end's work read: a function body's walk, an instance's, a
 // declaration's declared type, a scope's bases and using-directives. Every name it looked up,
 // found or not, in whichever scope (a new declaration of that name could change the answer, from
@@ -196,7 +196,7 @@ inline thread_local uint64_t unitNumber = 0, unitNumbers = 0, collectionNumber =
 // lookup's name but the one before it, and each cached answer's whole list at each ask: OpenTTD's network command
 // dispatch table (a walk and 1,600 instances converting written names that name specializations, which the
 // specialization cache answers, 6 M times) recorded 977 M names, 2.6 M of them different within their units: the resolve
-// 19.4 s instead of 10.2, a compile server of 10.5 GB instead of 2.4 (docs/compile-speed.md).
+// 19.4 s instead of 10.2, a compile server of 10.5 GB instead of 2.4.
 template<typename Key>
 struct Recent
 {

@@ -32,7 +32,7 @@
 
   // Everything one build made, from the files read to the resolved program. A compile server keeps
   // it for the next request: a request that changes only function bodies is built from it, the
-  // changed bodies checked again and nothing else (docs/compile-speed.md, step 3b).
+  // changed bodies checked again and nothing else (docs/compile-speed.md, "What an edit builds again").
   struct Build
   {
     Options options;

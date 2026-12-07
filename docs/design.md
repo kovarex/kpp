@@ -110,7 +110,7 @@ that differ from C++, for a reader who knows it, are in
   API instead of text was set aside: the text is what a module's object is kept by (its hash), what the compile
   server keeps per function, and what `KPP_BACKEND=clang` and `--via-cpp` take. kovarex: "I guess we can just make
   the change, as we are sure the changes will be positive, and wait for nightly measures". An LLVM upgrade checks
-  the reader against the new parser before it lands. [codegen-speed.md](codegen-speed.md), section 11.
+  the reader against the new parser before it lands. [compile-speed.md](compile-speed.md), "kpp's reader of its IR".
 
 Expected limit: once headers and duplicate instantiations are gone, LLVM optimization
 dominates release builds. The big wins are debug builds and incremental rebuilds; release
@@ -5492,7 +5492,7 @@ and destructor (the vtable), its member specializations, and every member of an 
 instantiation definition ([temp.explicit] 10). An error in a member nobody uses is no error, as in
 C++ (most were shown only for emitted bodies already: reportCheck in an instance); the count
 "static_assert: N failed in template instances' functions never emitted" counts the bodies walked,
-fewer now. Numbers in compile-speed.md, "Step 4".
+fewer now.
 
 **The shape it has now (2026-10-29).** Everything typed for an instantiation is a copy owned by
 it, built once under a claim-once record keyed by (declaration, arguments in any order, `this`

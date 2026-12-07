@@ -450,8 +450,8 @@ public:
   // The statistics of the template instances' walks, each counted once whichever walk (a file's,
   // another instance's, a probe's) asked for it first: added to the files' to make the totals.
   ResolveStats instanceStats();
-  // What the units of the front end's work recorded they read (step 2 of the persistent compiler,
-  // docs/compile-speed.md): how many units of each kind, and their names and uses in all.
+  // What the units of the front end's work recorded they read (docs/compile-speed.md, "The dependency
+  // record"): how many units of each kind, and their names and uses in all.
   struct DependencyStats
   {
     size_t walks = 0, declaredTypes = 0, instances = 0, classInstances = 0, scopes = 0;
@@ -461,7 +461,7 @@ public:
   // Whether the resolve records them (before resolveAll; a compile server's builds do).
   static void recordDependencies(bool on);
 
-  // Step 3b, the compile server's fast path (docs/compile-speed.md): a file whose function bodies
+  // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
   // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false when the walk
   // reused an instance codegen made (a resolve from scratch would differ; the instances it made

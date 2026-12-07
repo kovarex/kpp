@@ -865,7 +865,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   }
   // Defined for good by another emitter (or by this one): its published answer, without the shared
   // lock, which a global's definition holds (the emitters' first uses of each global queued behind
-  // the startup globals' definitions: codegen-speed.md section 5).
+  // the startup globals' definitions).
   if (GlobalAnswer known; sh.finalGlobals.find({v, classTy}, known))
   {
     threadLocalCache.emplace(known.name, known.threadLocalInit);

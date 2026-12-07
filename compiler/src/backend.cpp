@@ -339,7 +339,7 @@ namespace
     return text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
   }
 
-  // The module of module text `ir` (docs/codegen-speed.md, "kpp's reader of its IR"): made by kpp's reader of its IR
+  // The module of module text `ir` (docs/compile-speed.md, "kpp's reader of its IR"): made by kpp's reader of its IR
   // (irreader.cpp), which makes the module LLVM's parser makes, use lists and all, in under half its time. KPP_IR_READER
   // chooses otherwise: "llvm", LLVM's parser (for a module the reader says it does not read); "check", both, each in a
   // context of its own, the module failing where the two print differently (the reader's is compiled).

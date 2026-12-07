@@ -2,7 +2,7 @@
 # library headers, the manifest and the icon the sources and factorio.rc name under C:\Factorio) and
 # the hash of every file here. build.cmd skips the build when it equals the last build's
 # build\inputs.stamp: rebuilt, the library differed by a few bytes each time, which made every other
-# incremental link of the game a full one (docs/compile-speed.md, "The link in the edit loop").
+# incremental link of the game a full one (docs/compile-speed.md, "The link").
 $here = $PSScriptRoot
 $factorio = if ($env:FACTORIO) { $env:FACTORIO } else { 'C:\Factorio' }
 $lines = @("factorio " + (git -C $factorio rev-parse HEAD))

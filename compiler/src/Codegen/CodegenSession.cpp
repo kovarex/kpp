@@ -60,8 +60,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
 // it was far worse: the last thread of level 1 started up to 1.2 s into the level, which most of its
 // threads so emitted for a part of its time only (the back end's allocator maps and unmaps memory all
 // the time, and a thread's start waits for the same lock of the address space). A kept thread waits
-// for the next step and is woken for it (docs/codegen-speed.md, "Codegen's threads kept between its
-// steps").
+// for the next step and is woken for it (docs/compile-speed.md, "Codegen").
 namespace
 {
   struct KeptThreads
@@ -1627,11 +1626,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   }
   // definedIn and declareLines get every definition's name, and requestDeclarations level 0's requests, under
   // definitionsMutex (Emitter::addDefinition): a rehash of one stopped every emitter that added a definition
-  // meanwhile, 156.5 ms in the game's level 12 as the maps passed 262,144 names (docs/codegen-speed.md, step 6).
+  // meanwhile, 156.5 ms in the game's level 12 as the maps passed 262,144 names.
   // Reserved for what the program will define: its own functions and startup globals and the function instances
   // the resolver made, twice over (their lambdas' operators, thunks, constructors: the game's 162,165 make 266,292
   // names, in the 524,288 buckets reserved for 324,330), at most 2 million names. A program past the estimate
-  // rehashes as before (docs/codegen-speed.md, step 7).
+  // rehashes as before.
   {
     size_t own = level.size() + startupCount;
     size_t expected = std::min<size_t>(2 * (own + global.instantiationStats().functions), size_t(1) << 21);
@@ -1860,13 +1859,13 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // hash(name) % moduleCount like a function, and declared by the modules that use it (moduleText's
   // declares): in every module, the destructor helpers were 843 of the game's 1,760 MB of IR. The
   // home depends only on the function's name and the module count, so it does not move when other
-  // code changes. (Streaming's program pieces declare them, never define them: docs/codegen-speed.md.)
+  // code changes. (Streaming's program pieces declare them, never define them: docs/compile-speed.md, "Codegen".)
   if (sh.moduleCount > 1)
   {
     // Each entry's own part on the emitters' threads: the function it holds, its declaration, its home, and its
     // definition, whose text is scanned for the names and types it uses. An entry reads its own text alone. The
     // entries then go where they belong in their order, as one thread put them: on one thread this was 0.3 s of
-    // the game's codegen, with every other core and LLVM's threads idle (docs/codegen-speed.md, section 8).
+    // the game's codegen, with every other core and LLVM's threads idle.
     struct Homed
     {
       std::string name, declaration; // (no name: an entry every module keeps)
@@ -2002,7 +2001,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.decls.finish();
   sh.shared.finish();
   sh.body.finish();
-  // KPP_CHECK_REBUILD=n, a check of the incremental path (docs/compile-speed.md, step 5): every
+  // KPP_CHECK_REBUILD=n, a check of the incremental path (docs/compile-speed.md, "Codegen's kept session"): every
   // n-th function of the program is emitted again in the kept state, as an edit of its body would
   // be, and the modules assembled again must be byte for byte the ones just built.
   const char* checkRebuild = getenv("KPP_CHECK_REBUILD");
@@ -2023,7 +2022,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   gatherProgramFunctions(sh, emitters);
   // Each module's own texts finished, on the emitters' threads: a module's step touches only its own data, and
   // reads the program's functions and the shared literals. On one thread this was 130 ms of the game's codegen,
-  // on the threads 12 ms (docs/codegen-speed.md, steps 6 and 7).
+  // on the threads 12 ms.
   std::atomic<unsigned> nextFinished{0};
   std::atomic<bool> finishOutOfMemory{false};
   auto finishModules = [&](unsigned)

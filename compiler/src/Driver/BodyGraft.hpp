@@ -1,7 +1,7 @@
 // The driver: a compile server's incremental builds: bodies and functions grafted into the kept
 // build (steps 3b and 4); the declarations, in namespace driver (Driver.hpp includes this), the
 // definitions in BodyGraft.cpp (main.cpp split, stage 2, 2026-11-05, moved without a change).
-  // ---- Step 3b: a request whose files changed only inside function bodies (docs/compile-speed.md) ----
+  // ---- A request whose files changed only inside function bodies (docs/compile-speed.md, "What an edit builds again") ----
 
 
   // A token's identity for comparing two versions of a file: its kind, and its symbol or spelling.
@@ -85,7 +85,7 @@
   bool graftBodies(Build& kept, ChangedFile& c, std::string& why);
 
 
-  // ---- Step 4, first kind: functions added, removed or changed (docs/compile-speed.md) ----
+  // ---- Functions added, removed or changed (docs/compile-speed.md, "What an edit builds again") ----
 
   // A file whose changes are whole functions (added, removed, or changed and so both): which, and
   // where each added one goes among the kept declarations.

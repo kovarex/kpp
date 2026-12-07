@@ -3015,7 +3015,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   if (!needReturn && impl.queueMemberBodies.load(std::memory_order_relaxed))
   {
     // While the files are resolved: a check nobody waits for is a task for whichever worker
-    // is free (docs/compile-speed.md, step 3), not a weight on the file that asked first.
+    // is free (docs/compile-speed.md, "The front end in parallel"), not a weight on the file that asked first.
     inst->task = std::make_unique<Impl::FunctionInstanceTask>(std::move(task));
     inst->queued.store(1);
     impl.queueMemberBody({nullptr, nullptr, nullptr, 0, 0, inst});

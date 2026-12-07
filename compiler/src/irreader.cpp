@@ -1,4 +1,4 @@
-// kpp's reader of the IR text its code generator writes (irreader.hpp; docs/codegen-speed.md, "kpp's reader of its IR").
+// kpp's reader of the IR text its code generator writes (irreader.hpp; docs/compile-speed.md, "kpp's reader of its IR").
 //
 // LLVM's parser (LLParser, llvm::parseIR) turns IR text into a module through LLVM's API, and the module it makes
 // is not only what the text says: every value's list of uses is in the order the parser's calls made the uses (a

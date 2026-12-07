@@ -82,7 +82,7 @@ struct CodegenResult
   double foldSeconds = 0;
 };
 
-// Codegen's state kept between builds by the compile server (docs/compile-speed.md, step 5b): the
+// Codegen's state kept between builds by the compile server (docs/compile-speed.md, "Codegen's kept session"): the
 // shared texts, layouts and names, each module's definitions with their owners, the emitters. It
 // points into the program (GlobalScope, types, the parsed files): destroy it before them.
 struct CodegenSession;
@@ -92,7 +92,7 @@ struct CodegenSessionDeleter
 };
 using CodegenSessionPtr = std::unique_ptr<CodegenSession, CodegenSessionDeleter>;
 
-// Step 4's P2 (docs/codegen-speed.md): a debug build's program pieces handed over at level 0's barrier,
+// Streaming (docs/compile-speed.md, "Codegen"): a debug build's program pieces handed over at level 0's barrier,
 // so that the back end compiles them while codegen emits the instances. piece(k, text) is called on
 // codegen's threads, once for each program piece the barrier has whole (k < the module count, its index
 // in CodegenResult::modules), when no error came before, and takes the text. The end assembles every
@@ -118,8 +118,8 @@ struct CodegenOptions
   // every one used without a definition, is defined as a stub that aborts with its name and line when
   // called, so that the program links and runs up to the first one it reaches.
   bool stubMissing = false;
-  // Calls of trivial functions are emitted as the callees' bodies (docs/compile-speed.md, "Design:
-  // inlining trivial functions in kpp"); false (--no-inline) keeps every call.
+  // Calls of trivial functions are emitted as the callees' bodies (docs/compile-speed.md, "Inlining
+  // trivial functions"); false (--no-inline) keeps every call.
   bool inlineTrivial = true;
   // --sanitize undefined: signed overflow, a division by zero, a shift count out of range and a float
   // converted to an integer that cannot hold it call the assert hook (Emitter::undefinedCheck).
@@ -163,7 +163,7 @@ CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, Glob
 
 // How many modules a build of moduleCount modules writes (CodegenResult::modules): a debug build of
 // several, not optimized, has each in two, its program piece (what the functions the program writes
-// own) and its instance piece (the rest), the program pieces first (docs/codegen-speed.md, step 4).
+// own) and its instance piece (the rest), the program pieces first (docs/compile-speed.md, "Codegen").
 // (The pieces are for kpp's -O0 back end; an optimized build's is ThinLTO's link, where twice the
 // modules only cost.)
 unsigned codegenOutputModules(unsigned moduleCount, bool debug, bool optimize);

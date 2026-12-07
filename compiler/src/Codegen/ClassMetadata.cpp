@@ -469,7 +469,7 @@ auto codegen::Emitter::needsDestruction(const Ty* t, Node* at) -> bool
   // Computed by this emitter without the shared lock: the answer is the class's destructor's and
   // its complete layout's fields' (a typed union's alternatives'), the same whichever emitter
   // computes it, so two may compute it at once and either publishes it. (Computed under the shared
-  // lock, the emitters' first answers queued there at codegen's start: codegen-speed.md section 5.)
+  // lock, the emitters' first answers queued there at codegen's start.)
   const StructInfo& info = structFor(t, at); // (laid out first: structFor takes the locks it needs)
   if (!destructionPending.insert(t).second)
   {

@@ -1,4 +1,4 @@
-﻿# Measures kpp on the converted Factorio sources for docs/compile-speed.md. Run convert.cmd first
+﻿# Measures kpp on the converted Factorio sources. Run convert.cmd first
 # (it writes kpp\). Reports, for the whole converted src: the wall time at which each driver line
 # appears (the phase split), the total wall time and the peak working set; then, for the converted
 # CommonUtil + Agui program (the largest converted code that compiles to an executable today), the

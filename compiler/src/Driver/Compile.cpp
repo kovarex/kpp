@@ -868,8 +868,8 @@ int compile(int argc, char** argv)
   for (size_t i = paths.size(); i < files.size(); ++i)
     pathNames[i] = files[i].path.generic_string();
   build->lambdaTags = lambdaTags(pathNames);
-  // A compile server's build whose every input is as the previous one's (step 3a of the
-  // persistent compiler, docs/compile-speed.md): the previous build's output again.
+  // A compile server's build whose every input is as the previous one's (docs/compile-speed.md,
+  // "What an edit builds again"): the previous build's output again.
   if (servingBuild() && options.convertDir.empty() && !options.packages) // (--packages prints what the front end read: a build of its own)
   {
     uint64_t h = 1469598103934665603ull;

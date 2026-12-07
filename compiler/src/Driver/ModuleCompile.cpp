@@ -524,7 +524,7 @@ void runCodegen(Build& build)
   // compiled in parallel (one per group of files), unless --modules 1. A debug build has four per
   // thread: an edit compiles its module again, and the game's leaf edit through the server took
   // 1.60 to 1.91 s with 64 modules, 1.39 to 1.51 with 128, 1.28 to 1.41 with 256 (its clean build
-  // 11.6, 11.4 and 14.5 s; docs/compile-speed.md, "The debug edit loop"). A release build has two
+  // 11.6, 11.4 and 14.5 s). A release build has two
   // (more made its ThinLTO link slower).
   unsigned perThread = options.optimize ? 2 : 4;
   unsigned modules = options.modules ? options.modules : unsigned(std::min<size_t>(parsed.size(), perThread * std::max(1u, options.threads)));
@@ -642,12 +642,12 @@ void runCodegen(Build& build)
   };
   std::vector<ModuleFailure> moduleFailures;
   std::mutex moduleFailuresMutex;
-  // LLVM's back end in this process when kpp has it (src/backend.cpp): a debug build's module for Windows
-  // (windows or windows-gnu, with --debug-info too) or Linux compiled from its text in memory, no IR file
-  // written, no clang started. Its objects are clang's, Windows' apart from what names the compiler (CodeView's
-  // S_COMPILE3 back-end version and LF_BUILDINFO's tool and command line, which kpp leaves empty). A release
-  // build (ThinLTO, lld), the other targets and --clang-flags (their objects not compared with clang's) stay
-  // clang's; so does any build with KPP_BACKEND=clang (the comparison).
+  // LLVM's back end in this process when kpp has it (src/backend.cpp, docs/compile-speed.md, "The back end"): a
+  // debug build's module for Windows (windows or windows-gnu, with --debug-info too) or Linux compiled from its text
+  // in memory, no IR file written, no clang started. Its objects are clang's, Windows' apart from what names the
+  // compiler (CodeView's S_COMPILE3 back-end version and LF_BUILDINFO's tool and command line, which kpp leaves
+  // empty). A release build (ThinLTO, lld), the other targets and --clang-flags (their objects not compared with
+  // clang's) stay clang's; so does any build with KPP_BACKEND=clang (the comparison).
   const char* backendChoice = getenv("KPP_BACKEND");
   bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
                    options.clangFlags.empty() && !options.viaCpp && !(backendChoice && std::string(backendChoice) == "clang");
@@ -850,7 +850,7 @@ void runCodegen(Build& build)
     else
       moduleCompiled(k, hashText);
   };
-  // Step 4's P2 (docs/codegen-speed.md): a debug build of several modules whose objects LLVM's back end
+  // Streaming (docs/compile-speed.md, "Codegen"): a debug build of several modules whose objects LLVM's back end
   // in this process makes has its program pieces compiled while codegen emits the instances, on
   // backEnd's threads (at normal priority, BackEndPool): codegen hands each over at level 0's barrier
   // (PieceStream). The other modules are compiled once codegen ends, on the same threads.

@@ -27,7 +27,7 @@
     // digits of the spelling's hash, which is debugType's key. An identifier is what one module's declaration of
     // a class finds another module's definition by (CodeView's unique name), and nothing shows it: a debugger
     // names a type by its name. Until 2026-11-25 it was the spelling itself, the type's whole name a second time
-    // in every declaration (docs/codegen-speed.md, section 10).
+    // in every declaration.
     static std::string debugTypeIdentifier(const std::string& spelling);
 
     // --debug-info with variables: the placeholder of type t's metadata, made the first time any

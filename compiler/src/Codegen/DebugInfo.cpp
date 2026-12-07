@@ -704,7 +704,7 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
   // a free function's, which names no declaration. Any other is not listed: a member function of a class
   // template's instance that nobody calls is never emitted, and most of what the game's classes listed
   // was that, each three nodes and a type worked out for nothing, with the classes those types alone
-  // named (docs/codegen-speed.md, section 10).
+  // named.
   if (spelling && sh.target.windows())
     for (size_t i = 0; i < c->members.size(); ++i)
       if (c->members[i]->kind == NodeKind::FunctionDecl)

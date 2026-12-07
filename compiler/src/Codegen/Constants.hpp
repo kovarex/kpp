@@ -370,7 +370,7 @@
     // their callers' modules, and its cache keeps a module's back end only while every module it
     // imports from is unchanged: with functions spread by file and name, every module imported from
     // every other, and an edit of one function ran all 64 back ends again (docs/compile-speed.md,
-    // "The release edit"). So each short function goes where its callers are: the modules whose
+    // "Release builds"). So each short function goes where its callers are: the modules whose
     // long functions call it, directly or through other short functions (what ThinLTO imports it
     // into). Called from one module, it is defined in that module; from several, in one of the
     // importable modules (first in the link); from none (only through a vtable or a pointer), it
