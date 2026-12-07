@@ -6,8 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path "$PSScriptRoot\..\..").Path
 $allowed = @(
   '^compiler/tests/project\.ps1:\d+:.*\b(function Kpp\(|Kpp\s*[@($])',  # the test's PowerShell function Kpp
-  '^compiler/tests/lowercase\.ps1:',                                    # this check
-  '^docs/library-registry\.md:\d+:.*"KPP" and "Kpp"'                   # the trademark search's spellings
+  '^compiler/tests/lowercase\.ps1:'                                     # this check
 )
 $hits = @(git -C $repository grep -I -n -w -e 'Kpp' | Where-Object {
   $line = $_

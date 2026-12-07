@@ -492,8 +492,8 @@ namespace projects
       printf("kpp: the project uses no registry library, so there is nothing to update\n");
       return 0;
     }
-    // Each library's newest release within its major (library-registry.md: "kpp update [json] (raise minimums to the
-    // newest non-yanked within the major ...)").
+    // Each library's newest release within its major (docs/build.md, "build.lock and the copies": kpp update "moves each
+    // library to its newest release within its major that this kpp can build").
     Registry registry(root, request);
     if (!registry.load())
       return 1;
