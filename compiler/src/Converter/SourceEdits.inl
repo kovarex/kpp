@@ -181,12 +181,17 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
         return k;
     return SIZE_MAX;
   };
-  // The lines of a text that include a file name (`#include "stb_textedit.h"`, `#  include <stb_truetype.h>`), by
-  // where each starts and ends; not one in a block comment, which C does not read (yuv_rgb_sse.c's functions that SDL
-  // does not build, `/* SDL doesn't use these atm ...`, 18 of its includes of yuv_rgb_sse_func.h).
-  auto includeLines = [](const std::string& text, const std::string& name)
+  // The lines of a text that include a file (`#include "stb_textedit.h"`, `#  include <stb_truetype.h>`), by where each
+  // starts and ends, with the file's name; not one in a block comment, which C does not read (yuv_rgb_sse.c's functions
+  // that SDL does not build, `/* SDL doesn't use these atm ...`, 18 of its includes of yuv_rgb_sse_func.h).
+  struct IncludeLine
   {
-    std::vector<std::pair<size_t, size_t>> includes;
+    size_t start = 0, end = 0;
+    std::string name;
+  };
+  auto allIncludeLines = [](const std::string& text)
+  {
+    std::vector<IncludeLine> includes;
     bool inComment = false; // (whether a block comment is open where the line starts, as preprocessText reads it)
     for (size_t lineStart = 0; lineStart < text.size();)
     {
@@ -204,13 +209,22 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
           {
             size_t close = text.find(text[open] == '<' ? '>' : '"', open + 1);
             std::string included = text.substr(open + 1, close - open - 1);
-            if (close < lineEnd && std::filesystem::path(included).filename().generic_string() == name)
-              includes.push_back({lineStart, lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd});
+            if (close < lineEnd)
+              includes.push_back({lineStart, lineEnd > lineStart && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd,
+                                  std::filesystem::path(included).filename().generic_string()});
           }
         }
       }
       lineStart = lineEnd + 1;
     }
+    return includes;
+  };
+  auto includeLines = [&](const std::string& text, const std::string& name)
+  {
+    std::vector<std::pair<size_t, size_t>> includes;
+    for (const IncludeLine& include : allIncludeLines(text))
+      if (include.name == name)
+        includes.push_back({include.start, include.end});
     return includes;
   };
   std::set<size_t> placedInputs; // (the headers written in place that are inputs)
@@ -278,16 +292,25 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
   // A header written in place that no input includes now is its includers' code only: alone, it has none of the macros
   // they give it (yuv_rgb_sse_func.h, without RGB_FORMAT, reaches its `#error PACK_PIXEL unimplemented`, and its function
   // is named SSE_FUNCTION_NAME). Its text goes, so that nothing parses it alone, and the conversion leaves it out, where
-  // it is given alone too (convertInPlaceOnly).
+  // it is given alone too (convertInPlaceOnly). Each text is read once for the names it includes, and an includer whose
+  // text went before counts no more, as a text read again then would show: Blender's 815 headers written in place (765
+  // generated shader files among them), each looked for in its 9,645 inputs, took the conversion ten minutes.
+  std::map<std::string, std::vector<size_t>> placedIncluders;
+  for (size_t input : placedInputs)
+    placedIncluders[paths[input].filename().generic_string()];
+  if (!placedIncluders.empty())
+    for (size_t k = 0; k < texts.size(); ++k)
+      for (const IncludeLine& include : allIncludeLines(*texts[k]))
+        if (auto found = placedIncluders.find(include.name); found != placedIncluders.end() && (found->second.empty() || found->second.back() != k))
+          found->second.push_back(k);
+  std::set<size_t> cleared;
   for (size_t input : placedInputs)
   {
-    std::string name = paths[input].filename().generic_string();
-    bool included = false;
-    for (size_t k = 0; k < texts.size() && !included; ++k)
-      included = k != input && !includeLines(*texts[k], name).empty();
-    if (included)
+    const std::vector<size_t>& includers = placedIncluders[paths[input].filename().generic_string()];
+    if (std::any_of(includers.begin(), includers.end(), [&](size_t k) { return k != input && !cleared.count(k); }))
       continue;
     texts[input]->clear();
+    cleared.insert(input);
     convertInPlaceOnly.insert(pathKeyOf(paths[input]));
   }
   return errors;
