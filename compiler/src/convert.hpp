@@ -116,6 +116,10 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts);
 // And its function-like macros used as statements, written out where it uses them (SDL_gpu_vulkan.c's TRACK_RESOURCE)
 // where the definition C reads there is known. Returns how many uses it wrote out.
 int writeOutCStatementMacros(const std::vector<std::string*>& texts);
+// C++: the uses of the object-like macros that open or close namespaces (audaspace's `#define AUD_NAMESPACE_BEGIN
+// namespace aud {`, Cycles' -D flag CCL_NAMESPACE_BEGIN) written out in the texts before anything reads them, so that the
+// conversion's parse reads the namespace (Converter/SourceEdits.inl). Returns how many uses it wrote out.
+int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for

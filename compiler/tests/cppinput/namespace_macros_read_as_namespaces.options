@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines namespace_macros_read_as_namespaces.predefines

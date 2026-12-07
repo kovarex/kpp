@@ -1001,6 +1001,10 @@ int compile(int argc, char** argv)
         writeOutCFunctionMacros(editTexts);
         writeOutCStatementMacros(editTexts);
       }
+      // (C++: the macros that open and close namespaces written out, so that the parse reads the namespaces: Blender's
+      // AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag)
+      else
+        writeOutNamespaceMacros(editTexts);
     }
     std::vector<std::filesystem::path> cppPaths;
     std::vector<std::string_view> cppTexts;
