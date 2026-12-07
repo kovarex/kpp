@@ -1,0 +1,14 @@
+namespace Freestyle
+{
+class Node
+{
+public:
+  Node(const std::String& name) : name_(name) {}
+  const std::String& name() const { return this->name_; }
+
+  std::Vector<Node*> children;
+
+private:
+  std::String name_;
+};
+}

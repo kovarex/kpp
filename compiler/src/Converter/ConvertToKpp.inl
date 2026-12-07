@@ -3150,6 +3150,52 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectNamespaceDirectives(in.parsed->decls, "", symbols, source ? sourceDirectives[&in] : writtenDirectives);
     }
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
+  // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
+  // and in every file that includes it, directly or not, as C++'s translation units have it (FileConverter::stdFoundBare;
+  // a source file's are its own: FileConverter::collectStdDirectiveRanges, stdUsingNames).
+  std::map<const ConvertInput*, std::vector<StdNamesFound>> headerStdNames;
+  {
+    std::vector<std::vector<size_t>> includersOf(inputs.size());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (size_t header : includedInputs[k])
+        if (header != k)
+          includersOf[header].push_back(k);
+    for (size_t h = 0; h < inputs.size(); ++h)
+    {
+      std::string ext = inputs[h].path.extension().string();
+      if (!inputs[h].parsed || inputs[h].parsed->isImported || inputs[h].c || ext == ".cpp" || ext == ".cc" || ext == ".cxx")
+        continue;
+      std::vector<StdNamesFound> found;
+      collectStdNamesFound(inputs[h].parsed->decls, "", symbols, found);
+      if (found.empty())
+        continue;
+      std::vector<size_t> files = {h};
+      std::vector<bool> listed(inputs.size(), false);
+      listed[h] = true;
+      for (size_t at = 0; at < files.size(); ++at)
+        for (size_t k : includersOf[files[at]])
+          if (!listed[k])
+          {
+            listed[k] = true;
+            files.push_back(k);
+          }
+      for (size_t k : files)
+      {
+        std::vector<StdNamesFound>& reached = headerStdNames[&inputs[k]];
+        for (const StdNamesFound& f : found)
+        {
+          auto same = std::find_if(reached.begin(), reached.end(), [&](const StdNamesFound& r) { return r.key == f.key; });
+          if (same == reached.end())
+            reached.push_back(f);
+          else
+          {
+            same->all = same->all || f.all;
+            same->names.insert(f.names.begin(), f.names.end());
+          }
+        }
+      }
+    }
+  }
   collectAnonymousVariants(inputs, symbols, scopeNames, variants);
   // The .cpp files' namespace-scope aliases whose names another file declares as an alias too
   // (Cliff.cpp's and CliffPrototype.cpp's `using CO = CliffOrientation;`, EntityPrototypeFlags'
@@ -3691,6 +3737,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         withOwnDirectives[scope].insert(keys.begin(), keys.end());
       fc.namespaceDirectives = &withOwnDirectives;
     }
+    if (auto found = headerStdNames.find(&in); found != headerStdNames.end())
+      fc.headerStdNames = &found->second;
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;

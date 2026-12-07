@@ -485,6 +485,43 @@
           }
       }
     }
+    // Where this file's `using namespace std;` reaches: to the end of the block it is in (the file's end at file scope),
+    // and one in a namespace's block also in the file's later blocks of that namespace or of one inside it, as a removed
+    // directive's (collectDirectiveRanges; Mantaflow's sources say it at file scope, before their `namespace Manta {`).
+    void collectStdDirectiveRanges()
+    {
+      std::vector<uint32_t> open; // the `{` of each block open
+      for (uint32_t i = 0; i < toks.size(); ++i)
+      {
+        if (toks[i].is(P::LBrace))
+          open.push_back(i);
+        else if (toks[i].is(P::RBrace) && !open.empty())
+          open.pop_back();
+        if (!(toks[i].is(Kw::using_) && i + 3 < toks.size() && toks[i + 1].is(Kw::namespace_)))
+          continue;
+        uint32_t j = toks[i + 2].is(P::ColonColon) ? i + 3 : i + 2;
+        if (j + 1 >= toks.size() || spelling(j) != "std" || !toks[j + 1].is(P::Semi))
+          continue;
+        uint32_t end = j + 2;
+        for (int depth = 0; end < toks.size(); ++end)
+          if (toks[end].is(P::LBrace))
+            ++depth;
+          else if (toks[end].is(P::RBrace) && depth-- == 0)
+            break;
+        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        stdDirectiveRanges.push_back({toks[i].offset, endAt});
+        if (endAt == UINT32_MAX || open.empty() || !namespaceBraceAt(open.back()))
+          continue;
+        std::string around = namespaceAround(toks[i].offset);
+        uint32_t covered = endAt;
+        for (const ScopeRange& sr : scopeRanges)
+          if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+          {
+            stdDirectiveRanges.push_back({sr.begin, sr.end});
+            covered = sr.end;
+          }
+      }
+    }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
     bool globalNamed(const std::string& name) const
     {
@@ -1445,6 +1482,7 @@
       collectScopeRanges(in.parsed->decls, "");
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
+      collectStdDirectiveRanges();
       forEachNode(in.parsed->decls, [&](Node* n) { if (n->kind == NodeKind::NameExpr) nameExprTokens.insert(n->token); });
       seedHeaderMacros();
       collectIteratorClassParameters();
@@ -2421,6 +2459,11 @@
       uint32_t end = 0;
     };
     std::map<std::string, StdUsingName> stdUsingNames;
+    // Where this file's own `using namespace std;` reaches, by offsets (collectStdDirectiveRanges), and what the headers
+    // it includes bring in (convertToKpp: a header's `using namespace std;` or `using std::NAME;` outside functions and
+    // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
+    std::vector<std::pair<uint32_t, uint32_t>> stdDirectiveRanges;
+    const std::vector<StdNamesFound>* headerStdNames = nullptr;
     // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
     // found bare, and the names of chrono's that block declares itself (a local `hours`), which are not chrono's.
     uint32_t chronoUsingEnd = 0;

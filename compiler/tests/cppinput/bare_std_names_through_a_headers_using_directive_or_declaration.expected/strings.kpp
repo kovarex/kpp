@@ -1,0 +1,4 @@
+namespace ccl
+{
+std::String twice(const std::String& text) { return text + text; }
+}
