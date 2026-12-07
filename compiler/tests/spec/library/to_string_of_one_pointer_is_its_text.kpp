@@ -1,0 +1,15 @@
+// spec: std::toString of one pointer is the text a text's piece of it is (design.md 14, docs/stdlib/text.md's toString(pieces...)): a char16_t, char32_t or wchar_t pointer or array UTF-16 or UTF-32 C text written as UTF-8, a char pointer C text, as `toString("x = ", p)` writes them; one bool is still `true` or `false`. Until 2026-12-07 one pointer alone took toString(bool), a pointer converting to bool: `true`, whatever it pointed to (a const char pointer's text alone was right, toString(const char*))
+// factorio: none; Unreal's FUnixTime::PrintCalibrationLog on Linux, `UE_LOGF(LogCore, Log, "%ls", *Line)`, which the converter writes `ueLog(..., std::toString(*Line))`: BlankProgram printed "true" where clang's build prints its clock's line
+i32 main()
+{
+  const char16_t* utf16 = u"monotonic";
+  const char32_t* utf32 = U"clock";
+  const wchar_t* wide = L"wide";
+  char16_t buffer[8] = u"buffer";
+  char narrow[7] = "narrow";
+  char* mutableNarrow = narrow;
+  std::println(std::toString(utf16), " ", std::toString(utf32), " ", std::toString(wide), " ", std::toString(buffer));
+  std::println(std::toString(narrow), " ", std::toString(mutableNarrow), " ", std::toString("literal"), " ", std::toString(true), " ",
+               std::toString(false));
+  return 0;
+}

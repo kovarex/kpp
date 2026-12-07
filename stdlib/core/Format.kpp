@@ -92,6 +92,18 @@ String toString(bool value) { return String(value ? "true" : "false"); }
 String toString(const String& text) { return text; }
 String toString(const char* text) { return String(text); }
 
+// One pointer: its text as a text's piece (a char16_t, char32_t or wchar_t pointer is UTF-16 or UTF-32 C text, a char
+// pointer C text), and the error a piece of it is otherwise (`address(p)` for its address); never toString(bool)'s
+// "true", which a pointer converting to bool made of it (until 2026-12-07, silently: Unreal's FUnixTime::
+// PrintCalibrationLog, `UE_LOGF(LogCore, Log, "%ls", *Line)`, the converter's `std::toString(*Line)`, printed "true").
+template<typename T>
+String toString(T* pointer)
+{
+  String out;
+  out << pointer;
+  return out;
+}
+
 String toString(char c)
 {
   String result;

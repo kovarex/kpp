@@ -1,0 +1,10 @@
+// spec: std::toString of one pointer that is no text (an i32*) is the error a text's piece of it is, which names address(p) for its address (design.md 14): never `true`, as toString(bool) made of it until 2026-12-07, a pointer converting to bool
+// factorio: none; found with library/to_string_of_one_pointer_is_its_text
+// error: a pointer (int32*) is no piece of a Text: write address(p) for its address
+i32 main()
+{
+  i32 value = 5;
+  i32* pointer = &value;
+  std::println(std::toString(pointer));
+  return 0;
+}
