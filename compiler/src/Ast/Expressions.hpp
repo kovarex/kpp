@@ -20,6 +20,11 @@ struct CallExpr : Expr
   // the type checker; at most 8, which is all code generation supports).
   const Ty* templateArgs[8] = {};
   uint8_t templateArgCount = 0;
+  // A string literal with a suffix of the program's (`"abc"_x`, the parser's userLiteral) is `operator""_x<"abc">()` or
+  // `operator""_x("abc", 3)` (C++20 [lex.ext] 5), as the operators the name finds say: the parser writes the nodes of
+  // both, the name's template argument and the call's two arguments, and their counts say which one the call is
+  // (GlobalScope::Impl::chooseLiteralForm). 0: no such call; 1: its form not chosen yet; 2: chosen.
+  uint8_t literalForms = 0;
   // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
   // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
   // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class

@@ -527,11 +527,29 @@ Expr* InstanceCopier::expr(const Expr* e)
       auto* c = raw(static_cast<const CallExpr*>(e));
       c->callee = expr(c->callee);
       c->args = exprs(c->args);
+      // A string literal's call (CallExpr::literalForms): the nodes of the form its counts do not show copied too, so
+      // that the copy's own walk may show either (a span of none stays the original's, whose nodes it would share).
+      if (c->literalForms && c->callee && c->callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(c->callee)->name.parts.size() == 1)
+      {
+        NamePart& part = static_cast<NameExpr*>(c->callee)->name.parts[0];
+        if (part.templateArgs.count == 0 && part.templateArgs.data)
+        {
+          part.templateArgs = span(Span<Node*>{part.templateArgs.data, 1}, [&](Node*& a) { a = node(a); });
+          part.templateArgs.count = 0;
+        }
+        if (c->args.count == 0 && c->args.data)
+        {
+          c->args = exprs(Span<Expr*>{c->args.data, 2});
+          c->args.count = 0;
+        }
+      }
       if (!keepTypes)
       {
         c->templateArgCount = 0;
         c->calleeClass = nullptr;
         c->callOperator = nullptr; // decided by the copy's own walk
+        if (c->literalForms)
+          c->literalForms = 1;
       }
       out = c;
       break;

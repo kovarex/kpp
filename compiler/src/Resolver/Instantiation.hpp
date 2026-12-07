@@ -176,6 +176,9 @@
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
+  // `"abc"_x` (CallExpr::literalForms): `operator""_x<"abc">()` where the operators a lookup of the name from scope finds
+  // include a string literal operator template, else `operator""_x("abc", 3)`, shown by the counts.
+  void chooseLiteralForm(CallExpr* c, Scope* scope, const LocalStack* locals, int depth);
   // `ParamTypeHelper<T, PassByValue>` with PassByValue no constant the checker could evaluate: the template's primary with
   // the arguments written there, standing for whichever of its classes they pick, which is not known (in a dependent
   // member, for the code generator's error to name; never looked into). Null when the arguments decide the class.

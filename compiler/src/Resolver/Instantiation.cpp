@@ -1200,6 +1200,46 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   return types.valueType(of, v->i);
 }
 
+// C++20 [lex.ext] 5: a string literal with a suffix, `"abc"_x`, is `operator""_x<"abc">()` where the name finds a
+// string literal operator template ([over.literal] 5: one constant template parameter, of a class type, and no function
+// parameter; Blender's `template<FixedString FStr> UString operator""_ustr()`), and `operator""_x("abc", 3)` otherwise.
+// The parser writes the nodes of both (userLiteral), and the counts of the name's template arguments and of the call's
+// arguments show one: set here by each walk of the call, and by an evaluation of a call no walk met, before they read it
+// (the lookup a name's resolution makes, so the same in each, and again where an edit changes what it finds). Until
+// 2026-12-07 always the second, which such a template takes no arguments of: "no operator""_ustr takes (const char[9],
+// uint64)", 29,442 times in kpp's check of Blender's conversion.
+void GlobalScope::Impl::chooseLiteralForm(CallExpr* c, Scope* scope, const LocalStack* locals, int depth)
+{
+  auto* callee = c && c->callee && c->callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(c->callee) : nullptr;
+  if (!callee || callee->name.parts.size() != 1 || !callee->name.parts[0].templateArgs.data || !c->args.data)
+    return;
+  NamePart& part = callee->name.parts[0];
+  NamePart plain = part; // (the name without the template argument, as the call's form looks it up)
+  plain.templateArgs = {};
+  plain.hasTemplateArgs = false;
+  QualifiedName name = callee->name;
+  name.parts = Span<NamePart>{&plain, 1};
+  Lookup l = lookupQualified(name, scope, locals, depth + 1);
+  auto stringLiteralTemplate = [&](Decl* d)
+  {
+    if (!d || d->kind != NodeKind::FunctionDecl || d->templateParams.size() != 1 || !static_cast<FunctionDecl*>(d)->params.empty())
+      return false;
+    Decl* p = d->templateParams[0];
+    if (p->kind != NodeKind::TemplateParamDecl || static_cast<TemplateParamDecl*>(p)->isType || static_cast<TemplateParamDecl*>(p)->isPack)
+      return false;
+    const Ty* t = constantParamType(p, nullptr, nullptr, depth + 1);
+    return t && types.unqualified(types.stripRef(t))->kind == TyKind::Class; // (`template<i32 N>` is none: C++ refuses it)
+  };
+  bool templateForm = stringLiteralTemplate(l.decl);
+  if (l.overloads)
+    for (const Entry& e : *l.overloads)
+      templateForm = templateForm || stringLiteralTemplate(e.decl);
+  part.templateArgs.count = templateForm ? 1 : 0;
+  part.hasTemplateArgs = templateForm;
+  c->args.count = templateForm ? 0 : 2;
+  c->literalForms = 2;
+}
+
 auto GlobalScope::Impl::objectArgument(const ConstValue& v, int depth) -> const Ty*
 {
   if (!v.isObject() || !v.type || !v.parts || depth > 32)
