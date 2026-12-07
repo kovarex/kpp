@@ -284,9 +284,20 @@ namespace
       {
         case NodeKind::NameExpr: name(static_cast<NameExpr*>(e)->name); break;
         case NodeKind::CallExpr:
-          expr(static_cast<CallExpr*>(e)->callee);
-          exprs(static_cast<CallExpr*>(e)->args);
+        {
+          auto* c = static_cast<CallExpr*>(e);
+          expr(c->callee);
+          exprs(c->args);
+          // A string literal's call: the nodes of the form its counts do not show too (CallExpr::literalForms), the
+          // name's template argument or the call's two arguments.
+          if (c->literalForms && c->callee && c->callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(c->callee)->name.parts.size() == 1)
+          {
+            const NamePart& part = static_cast<NameExpr*>(c->callee)->name.parts[0];
+            node(part.templateArgs.data ? part.templateArgs.data[0] : nullptr);
+            exprs(Span<Expr*>{c->args.data, c->args.data ? 2u : 0u});
+          }
           break;
+        }
         case NodeKind::IndexExpr:
           expr(static_cast<IndexExpr*>(e)->base);
           exprs(static_cast<IndexExpr*>(e)->args);

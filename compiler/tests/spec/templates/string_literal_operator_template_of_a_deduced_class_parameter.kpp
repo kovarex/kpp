@@ -1,0 +1,24 @@
+// spec: a string literal operator template (C++20 [lex.ext] 5, [over.literal] 5): `"abc"_id` is `operator""_id<"abc">()`, the literal the template argument of the operator's one constant parameter, a placeholder for a deduced class type (`template<FixedString S>`) whose class the literal deduces (FixedString<4>); at compile time too; equal literals are one instance and one object
+// factorio: none; Blender's UString literals, `"position"_ustr` (BLI_ustring.hh's `template<FixedString FStr> UString operator""_ustr()`), 29,442 uses that kpp's check of Blender's conversion refused
+template<usize N> struct FixedString
+{
+  char data[N];
+
+  implicit constexpr FixedString(const char (&str)[N])
+  {
+    for (usize i = 0; i < N; i++)
+      this.data[i] = str[i];
+  }
+};
+
+template<FixedString S> constexpr i32 operator""_id() { return i32(S.data[0]) * 100 + i32(sizeof(S.data)); }
+template<FixedString S> const char* operator""_text() { return S.data; }
+
+static_assert("ab"_id == 97 * 100 + 3);
+
+i32 main()
+{
+  std::println("abc"_id, " ", "x"_id, " ", "kpp"_text);
+  std::println("same"_text == "same"_text, " ", "same"_text == "other"_text);
+  return 0;
+}

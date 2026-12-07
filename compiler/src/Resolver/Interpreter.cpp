@@ -2461,6 +2461,8 @@ auto GlobalScope::Impl::constCallerLocation(CallerExpr* e) -> std::optional<Cons
 
 auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
 {
+  if (c->literalForms == 1)
+    chooseLiteralForm(c, ctx.scope, ctx.locals, depth); // (`"ab"_id` no walk met: its form, as a walk chooses it)
   // (the call a `caller` default of it names: constCallerLocation)
   struct Site
   {

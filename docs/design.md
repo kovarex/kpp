@@ -218,7 +218,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   (`L"text"sv` a std::WStringView, `L"text"s` a std::WString), the parser's call of `std::operator""sv` or
   `std::operator""s` with the literal and its length, its zeros counted. Any other suffix not starting with `_` is an
   error, as in C++ where no literal operator has it, and so is a program's literal operator of one ([over.literal] 8:
-  C++ reserves them for the library); a program's own keep the `_` (`operator""_km`).
+  C++ reserves them for the library); a program's own keep the `_` (`operator""_km`). A string literal with a program's
+  suffix is `operator""_x<"abc">()` where the operators the name finds include a string literal operator template (one
+  constant template parameter of a class type, no function parameter: `template<FixedString S> R operator""_x()`), and
+  `operator""_x("abc", 3)` otherwise ([lex.ext] 5): the parser writes the nodes of both and the lookup of each walk
+  chooses (CallExpr::literalForms, GlobalScope::Impl::chooseLiteralForm).
 - **Structured bindings** are tuple-like through the library's `TupleSize` and `get` (std::tuple_size, std::get), as
   in C++: when `TupleSize<E>` has a member named `value` (a full or partial specialization for E; the primary
   `TupleSize` is empty), `auto [a, b] = e` names exactly `value` names, and binding i names a hidden `auto&& a =

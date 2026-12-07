@@ -10640,6 +10640,8 @@ auto GlobalScope::Impl::Walker::packListText(Span<Expr*>& elements, const Ty* t,
 
 auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
 {
+  if (c->literalForms)
+    impl.chooseLiteralForm(c, scope, &locals, 0); // `"abc"_x`: which call it is, by what the name finds here
   const Ty* t = typeOfCallUnpacked(c);
   Expr* callee = c->callee;
   Decl* d = callee && callee->kind == NodeKind::NameExpr     ? static_cast<NameExpr*>(callee)->resolved

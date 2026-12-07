@@ -4388,9 +4388,24 @@ namespace
       NameExpr* callee = node<NameExpr>(suffix);
       NamePart part;
       part.symbol = symbols.intern("operator\"\"" + std::string(spelling()));
+      // A string literal's call is `operator""_x<"abc">()` where the name finds a string literal operator template, as a
+      // lookup tells (C++20 [lex.ext] 5, GlobalScope::Impl::chooseLiteralForm): the name has that form's template argument,
+      // the literal (a node of its own), which no count shows until that form is chosen.
+      bool forms = l->literalKind == TokenKind::String && isKpp();
+      if (forms)
+      {
+        LiteralExpr* argument = node<LiteralExpr>(start);
+        argument->literalKind = TokenKind::String;
+        argument->keyword = Kw::Count;
+        part.templateArgs = makeSpanOf(std::vector<Node*>{argument});
+        part.templateArgs.count = 0;
+      }
       callee->name.parts = makeSpanOf(std::vector<NamePart>{part});
       advance();
-      return literalOperatorCall(l, start, callee);
+      Expr* call = literalOperatorCall(l, start, callee);
+      if (forms)
+        static_cast<CallExpr*>(call)->literalForms = 1;
+      return call;
     }
 
     // A string literal with the standard library's suffix, `"text"sv` (a std::StringView) or `"text"s` (a std::String;
