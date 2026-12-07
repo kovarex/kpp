@@ -217,6 +217,55 @@
       }
       return depth;
     }
+    // The `enum` keyword of the enumeration whose body the `{` at token open begins (`enum E : char {`, `enum class E {`,
+    // `typedef enum {`), UINT32_MAX when it begins none.
+    uint32_t enumKeywordBefore(uint32_t open) const
+    {
+      for (uint32_t h = open, steps = 0; h > 0 && steps < 32; --h, ++steps)
+      {
+        const Token& t = toks[h - 1];
+        if (t.is(Kw::enum_))
+          return h - 1;
+        if (t.is(P::Semi) || t.is(P::LBrace) || t.is(P::RBrace) || t.is(P::RParen) || t.is(P::Assign))
+          return UINT32_MAX;
+      }
+      return UINT32_MAX;
+    }
+    // The `}` that closes the body of the enumeration whose enumerators are around offset (a `#define` among them),
+    // UINT32_MAX when none is.
+    uint32_t enumBodyCloseAt(uint32_t offset) const
+    {
+      uint32_t k = 0;
+      while (k < toks.size() && toks[k].offset < offset)
+        ++k;
+      uint32_t open = UINT32_MAX;
+      for (int depth = 0; k-- > 0;)
+        if (toks[k].is(P::RBrace))
+          ++depth;
+        else if (toks[k].is(P::LBrace) && depth-- == 0)
+        {
+          open = k;
+          break;
+        }
+      if (open == UINT32_MAX || enumKeywordBefore(open) == UINT32_MAX)
+        return UINT32_MAX;
+      for (uint32_t j = open, depth = 0; j < toks.size(); ++j)
+        if (toks[j].is(P::LBrace))
+          ++depth;
+        else if (toks[j].is(P::RBrace) && --depth == 0)
+          return j;
+      return UINT32_MAX;
+    }
+    // The `enum` keyword of the enumeration whose body the `}` at token close ends (enumBodyCloseAt's).
+    uint32_t enumHeadAt(uint32_t close) const
+    {
+      for (uint32_t j = close, depth = 0; j-- > 0;)
+        if (toks[j].is(P::RBrace))
+          ++depth;
+        else if (toks[j].is(P::LBrace) && depth-- == 0)
+          return enumKeywordBefore(j);
+      return UINT32_MAX;
+    }
     bool isHeader() const
     {
       std::string ext = in.path.extension().string();
