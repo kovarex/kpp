@@ -1,0 +1,43 @@
+// cppinput: an object macro whose text calls a function-like macro (Blender's ASSERT_SOFT_HARD_LIMITS, which calls
+// CLOG_ERROR) with an argument a macro expands (CONTAINER_RNA_ID(cont)) is written out at its use without the marks
+// the converter keeps around such an argument while it renames (until 2026-12-07 they were written out with it, two
+// control characters no lexer reads)
+struct Logger
+{
+  i32 level = 3;
+};
+i32 logged = 0;
+void report(Logger *, i32 level, const char *where, const char *function, const char *format, const char *a, const char *b)
+{
+  logged = level + (where[0] != 0) + (function[0] != 0) + (format[0] == 'e') + (a[0] == 'n') + (b[0] == 'i');
+}
+struct Name
+{
+  const char *s;
+  const char *c_str() const { return this->s; }
+};
+struct Container
+{
+  i64 x;
+};
+// macro written out at its uses: CHECK_LIMITS
+
+Logger CLOGREF;
+struct Both
+{
+  Container c;
+  Name n;
+};
+
+i32 check(void *cont_, const char *identifier, i32 lo)
+{
+  Container *cont = static_cast<Container *>(cont_);
+  if (lo < 0) {      { Logger *_l = (&CLOGREF); if (_l->level >= 2) { report(_l, 2, "object_macro_calling_a_macro_with_an_expanded_argument.cpp" ":" "" "" "51", "check", "error: %s.%s", (((const Name *)(((Container *)(cont)) + 1))->c_str()), identifier); } } ((void)0);    }    (void)0;
+  return logged;
+}
+
+i32 main()
+{
+  Both both{{1}, {"name"}};
+  return check(&both, "id", -1) == 7 ? 0 : 1;
+}

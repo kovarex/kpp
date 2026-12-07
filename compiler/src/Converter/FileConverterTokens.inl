@@ -1485,9 +1485,11 @@
       }
       if (depth > 0)
         return out;
-      // (a function-like macro's expansion names object macros in turn, once more)
+      // (a function-like macro's expansion names object macros in turn, once more; the arguments it put in with their
+      // rewrites, between \x04 and \x05, renamed in their context already, as expandMacro writes them: until 2026-12-07
+      // the marks were written out, Blender's ASSERT_SOFT_HARD_LIMITS, which calls CLOG_ERROR with CONTAINER_RNA_ID(cont))
       std::string rescanned = rescanMacros(out, offset);
-      return renameGameClasses(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
+      return renameOutsideArguments(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1));
     }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names
