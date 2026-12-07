@@ -2197,6 +2197,11 @@
     {"destroy", "std::destroy"}, {"uninitialized_default_construct", "std::uninitializedDefaultConstruct"},
     {"uninitialized_move", "std::uninitializedMove"},
     {"uninitialized_value_construct", "std::uninitializedValueConstruct"},
+    {"destroy_n", "std::destroyN"}, {"destroy_at", "std::destroyAt"}, {"construct_at", "std::constructAt"},
+    {"uninitialized_copy_n", "std::uninitializedCopyN"}, {"uninitialized_move_n", "std::uninitializedMoveN"},
+    {"uninitialized_default_construct_n", "std::uninitializedDefaultConstructN"},
+    {"uninitialized_value_construct_n", "std::uninitializedValueConstructN"},
+    {"uninitialized_fill", "std::uninitializedFill"}, {"uninitialized_fill_n", "std::uninitializedFillN"},
     {"make_reverse_iterator", "std::makeReverseIterator"},
     // containers and data structures
     {"bitset", "std::Bitset"}, {"stack", "std::Stack"}, {"priority_queue", "std::PriorityQueue"},
