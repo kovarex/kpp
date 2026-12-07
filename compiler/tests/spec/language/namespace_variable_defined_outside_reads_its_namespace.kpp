@@ -1,0 +1,20 @@
+// spec: a namespace's variable defined outside it (`i32 a::limit = value() + 20;`) reads the namespace's names in its initializer and its type, as if defined in it ([basic.lookup.unqual]): a::value, not the global value; clang prints the same
+// found by the Blender thread (2026-12-07): the initializer was walked where the definition is written, so `value()` called the global namespace's value, silently (119 for 21), and a name only the namespace has was "not declared"
+i32 value() { return 99; }
+
+namespace a
+{
+i32 value() { return 1; }
+using Count = i64;
+const i32 WIDTH = 4;
+}
+
+i32 a::limit = value() + 20;
+a::Count a::total = Count(value()) * 1000;
+i32 a::cells[WIDTH] = {value(), 2, 3, 4};
+
+i32 main()
+{
+  std::println(a::limit, " ", a::total, " ", a::cells[0] + a::cells[3], " ", value());
+  return 0;
+}
