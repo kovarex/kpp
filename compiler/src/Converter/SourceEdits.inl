@@ -1812,6 +1812,25 @@ namespace
     }
     return opens && closes ? 0 : opens ? opens : -closes;
   }
+
+  // How the branch a conditional directive opens reads in C++ (writeOutNamespaceMacros): 1 where it is C++'s (`#ifdef
+  // __cplusplus`, `#if defined(__cplusplus)`), -1 where it is C's alone (`#ifndef __cplusplus`, `#if !defined
+  // __cplusplus`), 0 where the directive tests anything else.
+  int cplusplusBranch(const std::string& word, const std::string& condition)
+  {
+    std::string test;
+    for (char c : cMacroWithoutComments(condition))
+      if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\\')
+        test += c;
+    if (word == "ifdef" || word == "ifndef")
+      return test != "__cplusplus" ? 0 : word == "ifdef" ? 1 : -1;
+    bool negated = !test.empty() && test[0] == '!';
+    if (negated)
+      test.erase(0, 1);
+    if (test == "__cplusplus" || test == "defined(__cplusplus)" || test == "defined__cplusplus")
+      return negated ? -1 : 1;
+    return 0;
+  }
 }
 
 // C++: the uses of the object-like macros that open or close namespaces (Blender's audaspace: `#define
@@ -1826,7 +1845,10 @@ namespace
 // closing one where it starts a declaration and the braces it closes are namespaces', of the source or of an opening
 // macro written out: a `}` that closes a block a function-like macro opened (Blender's `#define END_DVAR_TYPEDEF }`
 // after BEGIN_DVAR_TYPEDEF(type)) is no namespace's, and is written out where the conversion writes it (its name stays
-// for the parse, which reads none of that macro's braces either). Returns how many uses it wrote out.
+// for the parse, which reads none of that macro's braces either). A definition for C alone, in the `#else` of an `#ifdef
+// __cplusplus`, is none of C++'s: audaspace's Audaspace.h defines AUD_NAMESPACE_BEGIN and AUD_NAMESPACE_END empty there,
+// and until 2026-12-07 its namespace macros, of two bodies, stayed names in 263 of its 276 files. Returns how many
+// uses it wrote out.
 int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
 {
   std::map<std::string, std::set<std::string>> bodies;
@@ -1837,6 +1859,7 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
       continue;
     bool lineStart = true;
     CToken token;
+    std::vector<int> branches; // (the conditional directives open at the line, cplusplusBranch)
     for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
     {
       if (token.kind != CToken::Kind::Directive)
@@ -1844,7 +1867,13 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
       size_t end = token.begin, after = 0;
       std::string line = cMacroLogicalLine(*text, token.begin, end);
       std::string word = cDirectiveWord(line, after);
-      if (word != "define" && word != "undef")
+      if (word == "if" || word == "ifdef" || word == "ifndef")
+        branches.push_back(cplusplusBranch(word, line.substr(after)));
+      else if ((word == "else" || word == "elif") && !branches.empty())
+        branches.back() = branches.back() == 1 ? -1 : word == "else" ? -branches.back() : 0;
+      else if (word == "endif" && !branches.empty())
+        branches.pop_back();
+      if ((word != "define" && word != "undef") || std::find(branches.begin(), branches.end(), -1) != branches.end())
         continue;
       size_t k = line.find_first_not_of(' ', after);
       std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
