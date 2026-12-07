@@ -1405,8 +1405,11 @@
       return out;
     }
     // Whether a C++ object macro's text calls a function-like macro that holds at a use (OpenTTD's smallmap_gui.cpp:
-    // `#define MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file).
-    bool callsLocalMacro(const std::string& body, uint32_t offset) const
+    // `#define MKCOLOUR_0000 MKCOLOUR_XXXX(PixelColour{0x00})`, MKCOLOUR_XXXX a function-like macro of the file), or
+    // names an object macro the conversion writes out there, another than self (Blender's DEG_depsgraph_query.hh:
+    // `#define DEG_OBJECT_ITER_END ITER_END; } ((void)0)`, BLI_iterator.hh's ITER_END the end of the blocks ITER_BEGIN
+    // opens; written as it is, the name stayed in the text, which broke the parse of the function and what followed it).
+    bool callsLocalMacro(const std::string& body, uint32_t offset, const std::string& self = std::string())
     {
       for (size_t i = 0; i < body.size();)
       {
@@ -1433,6 +1436,9 @@
         size_t after = body.find_first_not_of(" \t", e);
         if (!isdigit((unsigned char)body[i]) && !member && after != std::string::npos && body[after] == '(' &&
             localMacroAt(body.substr(i, e - i), offset))
+          return true;
+        if (std::string name = body.substr(i, e - i); !self.empty() && !isdigit((unsigned char)body[i]) && !member &&
+            name != self && objectMacroUseAt(name, offset) && !cNamedConstant(name))
           return true;
         i = e;
       }
@@ -4436,7 +4442,7 @@
           {
             std::string name(spelling(i));
             bool readsMember = !in.c && readsMemberOrElement(*body) && !isSplicedMacroBody(*body); // (not a member's path alone)
-            bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset);
+            bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset, name);
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
             std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)
