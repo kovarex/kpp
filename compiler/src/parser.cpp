@@ -935,6 +935,18 @@ namespace
       // Never the class's own name.
       if (tok().id == currentClassName)
         return false;
+      // MACRO before a constructor or destructor, which no type stands before: in its class (`FORCE_INLINE Vector3(Scalar
+      // x)`, `MACRO ~Vector3()`) or outside it (`MACRO Vector3::Vector3(`, `MACRO Vector3::~Vector3(`). Bullet's
+      // `SIMD_FORCE_INLINE btVector3(...)` was a member function named like its class returning SIMD_FORCE_INLINE, no
+      // constructor, and so never implicit.
+      if ((currentClassName != UINT32_MAX && ((atIdent(1) && tok(1).id == currentClassName && at(P::LParen, 2)) ||
+                                              (at(P::Tilde, 1) && atIdent(2) && tok(2).id == currentClassName && at(P::LParen, 3)))) ||
+          (atIdent(1) && at(P::ColonColon, 2) &&
+           ((atIdent(3) && tok(3).id == tok(1).id && at(P::LParen, 4)) || (at(P::Tilde, 3) && atIdent(4) && tok(4).id == tok(1).id && at(P::LParen, 5)))))
+      {
+        advance();
+        return true;
+      }
       // MACRO(...) followed by something that starts a declaration.
       if (at(P::LParen, 1))
       {

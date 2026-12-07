@@ -1747,9 +1747,11 @@
     {
       std::string out;
       uint32_t pos = begin;
-      for (const Edit& e : sorted)
+      for (size_t i = 0; i < sorted.size(); ++i)
       {
-        if (e.offset < begin || e.offset + e.length > end || (!keepEnd && e.length == 0 && e.offset == end && end < text.size()))
+        const Edit& e = sorted[i];
+        if (e.offset < begin || e.offset + e.length > end || (!keepEnd && e.length == 0 && e.offset == end && end < text.size()) ||
+            firstDropped(sorted, i))
           continue;
         if (e.offset < pos)
         {

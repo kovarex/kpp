@@ -46,7 +46,21 @@ namespace
     uint32_t length; // 0: an insertion
     std::string text;
     bool before = false; // an insertion that goes before a replacement at its offset (FileConverter::insertBefore)
+    // FileConverter::insertFirst's: the length of the token at its offset, whose own rewrite it goes before; an edit there
+    // that rewrites more than that token (a removal of the declaration) drops it (firstDropped)
+    uint32_t firstOf = 0;
   };
+
+  // Whether the insertion sorted[i] (insertFirst's) goes with an edit at its offset that rewrites more than its token.
+  bool firstDropped(const std::vector<Edit>& sorted, size_t i)
+  {
+    if (sorted[i].firstOf == 0)
+      return false;
+    for (size_t k = i + 1; k < sorted.size() && sorted[k].offset == sorted[i].offset; ++k)
+      if (sorted[k].length > sorted[i].firstOf)
+        return true;
+    return false;
+  }
 
   struct Counts
   {
