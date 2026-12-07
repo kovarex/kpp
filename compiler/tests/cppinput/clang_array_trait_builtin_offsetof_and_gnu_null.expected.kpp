@@ -1,0 +1,29 @@
+// cppinput: clang's one-type trait built-ins are kpp's traits too, `__is_array(T)` in a requires clause as Unreal's
+// UE_ARRAY_COUNT declares its helper under clang (Templates/UnrealTemplate.h); GCC's and clang's
+// `__builtin_offsetof(type, member)` (its STRUCT_OFFSET under clang, here in that macro's expansion) is offsetof, and
+// GCC's `__null` (NULL in its stddef.h for C++) is nullptr: the converter left each, "'__is_array' is not declared"
+
+template <typename T>
+  requires(std::isArray<T>)
+auto ArrayCountHelper(T& t) -> char (&)[sizeof(t) / sizeof(t[0]) + 1];
+
+struct Entry
+{
+  i32 kind;
+  char name[6];
+  f64 weight;
+};
+
+static_assert(std::isArray<i32[3]> && !std::isArray<i32*>, "array");
+static_assert(std::isPointer<i32*> && !std::isPointer<i32> && std::isIntegral<long> && !std::isIntegral<f32>, "pointer and integral");
+static_assert(std::isFloatingPoint<f64> && std::isUnsigned<u32> && std::isSigned<i32> && !std::isVoid<i32>, "arithmetic");
+
+i32 main()
+{
+  i32 values[5] = {};
+  Entry entry = {};
+  const char* none = nullptr;
+  bool counts = (sizeof(ArrayCountHelper(values)) - 1) == 5 && (sizeof(ArrayCountHelper(entry.name)) - 1) == 6;
+  bool offsets = offsetof(Entry, name) == 4 && offsetof(Entry, weight) == 16;
+  return counts && offsets && none == nullptr ? 0 : 1;
+}
