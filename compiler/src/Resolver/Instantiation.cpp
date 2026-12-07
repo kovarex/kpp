@@ -1400,30 +1400,45 @@ auto GlobalScope::Impl::textPieceOf(const Expr* e, const Ty* given) -> TextPiece
     return out;
   };
   std::string name = types.toString(t, &symbols);
-  auto isNarrowChar = [&](const Ty* c) { return c && types.unqualified(c)->kind == TyKind::Char && types.unqualified(c)->bits == 8; };
-  auto isWideChar = [&](const Ty* c) { return c && types.unqualified(c)->kind == TyKind::Char && types.unqualified(c)->bits == types.wcharBits(); };
-  // A string literal or an array of chars: C's text, to its first zero (as C++'s `out << text`).
-  if ((e && stringLiteralArray(e, given, types)) || (t->kind == TyKind::Array && isNarrowChar(t->inner)))
-    return thunk("appendCTextPiece");
-  // An array of wide chars (Unreal's `TCHAR Buffer[1024]`): wide C text, to its first zero, written as UTF-8, as a wide
-  // char pointer's (2026-11-27; until then "is no piece of a Text")
-  if (t->kind == TyKind::Array && isWideChar(t->inner))
-    return thunk("appendWideCTextPiece");
+  // The text a char type's C text is: 8 bits narrow, wchar_t the target's wide text (UTF-16 on Windows, UTF-32
+  // elsewhere), char16_t UTF-16 and char32_t UTF-32 on every target, each written as UTF-8 (CharText::None: no char).
+  enum class CharText { None, Narrow, Wide, Utf16, Utf32 };
+  auto charText = [&](const Ty* c)
+  {
+    c = c ? types.unqualified(c) : nullptr;
+    if (!c || c->kind != TyKind::Char)
+      return CharText::None;
+    if (c->isWchar())
+      return CharText::Wide;
+    return c->bits == 8 ? CharText::Narrow : c->bits == 16 ? CharText::Utf16 : c->bits == 32 ? CharText::Utf32 : CharText::None;
+  };
+  // A string literal (by its element: `"..."`, `L"..."`, `u"..."`, `U"..."`) or an array of chars: C text, to its first
+  // zero (as C++'s `out << text`), written as UTF-8. (An array of wide chars, Unreal's `TCHAR Buffer[1024]`, since
+  // 2026-11-27. Until 2026-12-07 every literal was narrow text, silently: `u"Generic"`, `L"Wide"` and `U"Utf32"` printed
+  // `G`, `W` and `U`, the bytes up to their first zero; and char16_t's text on Linux, Unreal's TCHAR there, and char32_t's
+  // on Windows were no piece.)
+  const Ty* literal = e ? stringLiteralArray(e, given, types) : nullptr;
+  if (const Ty* array = literal ? literal : t->kind == TyKind::Array ? t : nullptr)
+    switch (charText(array->inner))
+    {
+      case CharText::Narrow: return thunk("appendCTextPiece");
+      case CharText::Wide: return thunk("appendWideCTextPiece");
+      case CharText::Utf16: return thunk("appendUtf16CTextPiece");
+      case CharText::Utf32: return thunk("appendUtf32CTextPiece");
+      case CharText::None: break;
+    }
   if (t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr)
   {
     // A char pointer: C text, to its first zero, a null one stopping (kovarex, 2026-11-16: "the most basic
-    // thing to expect"; until then an error asking for StringView(p)). Any other pointer prints through address(p).
-    if (t->kind == TyKind::Pointer && isNarrowChar(t->inner))
+    // thing to expect"; until then an error asking for StringView(p)); a wchar_t, char16_t or char32_t pointer the same
+    // text as its array's (a wchar_t one Unreal's TCHAR text on Windows, `*Name` of an FString, since 2026-11-22; a
+    // char16_t one there on Linux, since 2026-12-07). Any other pointer prints through address(p).
+    const char* const pointerThunks[] = {nullptr, "appendCPointerPiece", "appendWideCPointerPiece", "appendUtf16CPointerPiece",
+                                         "appendUtf32CPointerPiece"};
+    if (const char* pointerThunk = t->kind == TyKind::Pointer ? pointerThunks[int(charText(t->inner))] : nullptr)
     {
       out.type = t;
-      return thunk("appendCPointerPiece");
-    }
-    // A wide char pointer (wchar_t's width: Unreal's TCHAR text, `*Name` of an FString): wide C text, to its first
-    // zero, written as UTF-8, as a char pointer's (2026-11-22).
-    if (t->kind == TyKind::Pointer && isWideChar(t->inner))
-    {
-      out.type = t;
-      return thunk("appendWideCPointerPiece");
+      return thunk(pointerThunk);
     }
     out.error = "a pointer (" + name + ") is no piece of a Text: write address(p) for its address (design.md 14)";
     return out;

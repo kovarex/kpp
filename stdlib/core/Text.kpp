@@ -79,6 +79,68 @@ void appendWideCPointerPiece(const void* object, String& out)
   out.append(platform::narrowWide(text, length));
 }
 
+// UTF-16 C text (char16_t's: `u"..."`, Unreal's TCHAR on Linux), length units of it, appended as UTF-8: a surrogate pair
+// as its code point, a lone surrogate, which has no UTF-8 form, as U+FFFD (a piece is text to show, it names nothing).
+void appendUtf16Text(const char16_t* text, ContainerSize length, String& out)
+{
+  for (ContainerSize i = 0; i < length; ++i)
+  {
+    u32 unit = u32(text[i]);
+    u32 next = i + 1 < length ? u32(text[i + 1]) : 0;
+    if (unit >= 0xD800 && unit <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF)
+    {
+      appendUtf8(out, 0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00));
+      ++i;
+    }
+    else
+      appendUtf8(out, isScalarValue(unit) ? unit : 0xFFFD);
+  }
+}
+
+// UTF-32 C text (char32_t's: `U"..."`), length units of it, appended as UTF-8; a unit that is no scalar value (a
+// surrogate, past U+10FFFF) as U+FFFD.
+void appendUtf32Text(const char32_t* text, ContainerSize length, String& out)
+{
+  for (ContainerSize i = 0; i < length; ++i)
+    appendUtf8(out, isScalarValue(u32(text[i])) ? u32(text[i]) : 0xFFFD);
+}
+
+// An array of char16_t, a `u"..."` literal's too: UTF-16 C text, to its first zero, written as UTF-8, on every target
+// (2026-12-07). A char16_t pointer the same; a null one is no text: it stops.
+void appendUtf16CTextPiece(const void* object, String& out)
+{
+  const char16_t* text = static_cast<const char16_t*>(object);
+  ContainerSize length = 0;
+  while (text[length] != 0)
+    ++length;
+  appendUtf16Text(text, length, out);
+}
+
+void appendUtf16CPointerPiece(const void* object, String& out)
+{
+  const char16_t* text = *static_cast<const char16_t* const*>(object);
+  release_assert(text != nullptr);
+  appendUtf16CTextPiece(text, out);
+}
+
+// An array of char32_t, a `U"..."` literal's too: UTF-32 C text, to its first zero, written as UTF-8, on every target
+// (2026-12-07). A char32_t pointer the same; a null one is no text: it stops.
+void appendUtf32CTextPiece(const void* object, String& out)
+{
+  const char32_t* text = static_cast<const char32_t*>(object);
+  ContainerSize length = 0;
+  while (text[length] != 0)
+    ++length;
+  appendUtf32Text(text, length, out);
+}
+
+void appendUtf32CPointerPiece(const void* object, String& out)
+{
+  const char32_t* text = *static_cast<const char32_t* const*>(object);
+  release_assert(text != nullptr);
+  appendUtf32CTextPiece(text, out);
+}
+
 // `a + b` of two C texts (string literals, char arrays or char pointers): a new String of both texts, to
 // each one's first zero (kovarex, 2026-11-17: "having to always patch the corner case when putting two
 // strings together ... was always busy work"; design.md 14). C++ adds no two pointers; the compiler calls

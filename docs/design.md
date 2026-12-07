@@ -1876,11 +1876,15 @@ the piece that writes it:
     same way, or `Direction(7)` for a value that is no enumerator (through the compiler's intrinsics kppEnumeratorName
     and kppEnumTypeName); one with its own appendTo method uses it;
   - a free `appendTo` the program writes is an error, as it would never be called;
-  - a string literal or an array of chars: C text, to its first zero;
+  - a string literal or an array of chars: C text, to its first zero. A literal's prefix or an array's element says
+    which text: `"..."` and `u8"..."` UTF-8 as written, `L"..."` and wchar_t the target's wide text (UTF-16 on Windows,
+    UTF-32 elsewhere), `u"..."` and char16_t UTF-16, `U"..."` and char32_t UTF-32 on every target, each written as
+    UTF-8; in UTF-16 and UTF-32 text a surrogate pair is its code point and a unit with no UTF-8 form (a lone
+    surrogate, a value past U+10FFFF) U+FFFD;
   - a char pointer (`const char*`, `char*`): C text, to its first zero, as C++'s `out << p`. A null one stops at a
     release_assert, in every build;
-  - a wchar_t pointer (`const wchar_t*`): wide C text, to its first zero, written as UTF-8 (UTF-16 on Windows, UTF-32
-    elsewhere);
+  - a wchar_t, char16_t or char32_t pointer (`const wchar_t*`, `const char16_t*`): that text, to its first zero,
+    written as UTF-8 as its array's. A null one stops as a char pointer's;
   - any other pointer is no piece (the error points to `address(p)`). Its error is the call's only one.
 - **Compile errors (the lifetime rule):**
   - a Text anywhere but a parameter or a local initialized from a Text;

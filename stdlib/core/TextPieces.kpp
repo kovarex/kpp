@@ -273,10 +273,46 @@ struct CountedWideText
   }
 };
 
+// A char16_t text's (Unreal's TCHAR on Linux) and a char32_t text's: UTF-16 and UTF-32 code units, written as UTF-8 as
+// their pointers' pieces are, a surrogate pair the count cuts in two as two lone surrogates.
+struct CountedUtf16Text
+{
+  const char16_t* text;
+  i64 count;
+
+  void appendTo(String& out) const
+  {
+    release_assert(this.text != nullptr);
+    i64 length = 0;
+    while ((this.count < 0 || length < this.count) && this.text[length] != 0)
+      ++length;
+    appendUtf16Text(this.text, ContainerSize(length), out);
+  }
+};
+
+struct CountedUtf32Text
+{
+  const char32_t* text;
+  i64 count;
+
+  void appendTo(String& out) const
+  {
+    release_assert(this.text != nullptr);
+    i64 length = 0;
+    while ((this.count < 0 || length < this.count) && this.text[length] != 0)
+      ++length;
+    appendUtf32Text(this.text, ContainerSize(length), out);
+  }
+};
+
 template<typename Count>
 CountedText counted(const char* text, Count count) { return CountedText{text, i64(count)}; }
 template<typename Count>
 CountedWideText counted(const wchar_t* text, Count count) { return CountedWideText{text, i64(count)}; }
+template<typename Count>
+CountedUtf16Text counted(const char16_t* text, Count count) { return CountedUtf16Text{text, i64(count)}; }
+template<typename Count>
+CountedUtf32Text counted(const char32_t* text, Count count) { return CountedUtf32Text{text, i64(count)}; }
 
 // The bytes of the code point that begins at text (size bytes left, at least one), as {fmt}'s utf8_decode reads it:
 // its lead byte's length where the sequence is valid UTF-8, else one, for a byte that begins no sequence (a continuation

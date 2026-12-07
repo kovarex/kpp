@@ -50,10 +50,12 @@ a converted printf specifier becomes.
   `zeroPadded(-5, 4)` is `-005`, `zeroPadded(withSign(3), 4)` `+003`. An infinity or a NaN is padded with spaces
   before it, as the flag does: `zeroPadded(fixed(-inf, 2), 8)` is `    -inf`.
 - `address(p)`: a pointer as 16 uppercase hexadecimal digits, no prefix, as MSVC's `%p`. It and
-  `pointer(p)` are the only ways to print a pointer, but a char pointer: any other pointer is no piece by itself.
-- `counted(text, n)`: at most n characters of a C text (`const char*` or `const wchar_t*`), fewer where its zero comes
-  first, all of it for a negative n, as C's `%.*s`; a wide text's as UTF-8, as a wide pointer piece. A null text stops
-  at a release_assert, as a C text piece does.
+  `pointer(p)` are the only ways to print a pointer, but a pointer to C text (a char, wchar_t, char16_t or char32_t
+  one): any other pointer is no piece by itself.
+- `counted(text, n)`: at most n characters of a C text (`const char*`, `const wchar_t*`, `const char16_t*` or
+  `const char32_t*`), fewer where its zero comes first, all of it for a negative n, as C's `%.*s`; a wide, UTF-16 or
+  UTF-32 text's n code units as UTF-8, as its pointer's piece. A null text stops at a release_assert, as a C text piece
+  does.
 
 These are what a converted {fmt} field becomes where printf has no specifier for it:
 

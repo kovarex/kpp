@@ -1,0 +1,10 @@
+// spec: a string literal in a text is its whole C text, to its first zero, whatever its prefix: `L"..."` the target's wide text, `u"..."` UTF-16, `U"..."` UTF-32, `u8"..."` UTF-8, each written as UTF-8 (design.md 14)
+// found converting Unreal's Core for Linux (2026-12-07), silent: every literal was read as narrow text, its bytes to their first zero, so `std::println(u"Generic", L"Wide", U"Utf32")` printed `GWU` (Unreal's TEXT("...") is a u"..." literal on Linux)
+i32 main()
+{
+  std::println("[", u"Generic", "] [", L"Wide", "] [", U"Utf32", "] [", u8"Eight", "]");
+  std::println(u"\U0001F600 \u010D", " ", U"\U0001F600 \u010D", " ", L"\U0001F600 \u010D", " ", u8"\U0001F600 \u010D");
+  std::String text = std::toString("a", u"b", U"c", L"d", u8"e");
+  std::println(text, " ", text.size(), " ", text == "abcde");
+  return 0;
+}
