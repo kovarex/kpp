@@ -2093,7 +2093,12 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "unsigned char __builtin_rotateright8(unsigned char, unsigned char)",
         "unsigned short __builtin_rotateright16(unsigned short, unsigned short)",
         "unsigned int __builtin_rotateright32(unsigned int, unsigned int)",
-        "unsigned long long __builtin_rotateright64(unsigned long long, unsigned long long)"})
+        "unsigned long long __builtin_rotateright64(unsigned long long, unsigned long long)",
+        // (Unix code of Unreal's Core: PLATFORM_RETURN_ADDRESS, its stack walk's frame, its bit scans, its debug break's trap and
+        // its cycle counter on clang)
+        "int __builtin_ffs(int)", "int __builtin_ffsl(long)", "int __builtin_ffsll(long long)",
+        "void* __builtin_return_address(unsigned int)", "void* __builtin_frame_address(unsigned int)",
+        "__attribute__((noreturn)) void __builtin_trap(void)", "unsigned long long __builtin_readcyclecounter(void)"})
   {
     std::string text = declaration;
     size_t start = text.find("__builtin_"), end = text.find('(', start);

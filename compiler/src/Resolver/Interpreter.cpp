@@ -2,6 +2,8 @@
 // "Compile-time evaluation: one interpreter"): a translation unit of its own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
 
+#include <bit>
+
 namespace
 {
   // ParenExpr::holds's value while the ConditionalExpr it is the condition of evaluates (this thread's;
@@ -2851,6 +2853,43 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       text = constPointerTo(*text, types.pointer(types.qualified(types.charType(8, false), true, false)));
     return text ? constStrlen(*text) : std::nullopt;
   }
+  // GCC's bit builtins, which the C import declares and the code generator builds (gccBuiltin): clang evaluates them in a
+  // constant expression, and so does kpp, with the code generator's answers (a zero's clz and ctz are its width). Unreal's
+  // FMath::CountLeadingZeros64 under clang, `constexpr uint32 MaxBitsForPoolIndex = 64 - __builtin_clzll(...)`, was "a call
+  // to __builtin_clzll, a C function, which has no body to run at compile time" until 2026-12-07.
+  if (!f->body && c->args.size() == 1 && !f->name.empty() && ((f->file && f->file->isImported) || (f->flags & DF_ExternC)))
+    if (std::string_view name = symbols.name(functionSymbol(f->name)); name.starts_with("__builtin_"))
+    {
+      std::string_view base = name.substr(10), op;
+      for (std::string_view p : {"clz", "ctz", "popcount", "ffs", "bswap"})
+        if (base.starts_with(p))
+          op = p;
+      std::string_view suffix = base.substr(op.size());
+      int width = op.empty() ? 0
+                  : op == "bswap" ? (suffix == "16" ? 16 : suffix == "32" ? 32 : suffix == "64" ? 64 : 0)
+                  : suffix.empty() ? 32 : suffix == "l" ? int(types.longType(true)->bits) : suffix == "ll" ? 64 : 0;
+      if (width)
+      {
+        std::vector<ConstValue> values;
+        if (!constArguments(c->args, ctx, depth, values))
+          return std::nullopt;
+        if (values.size() != 1 || values[0].kind != ConstValue::Kind::Int)
+          return std::nullopt;
+        uint64_t x = uint64_t(values[0].i) & (width == 64 ? ~uint64_t(0) : (uint64_t(1) << width) - 1);
+        if (op == "bswap")
+        {
+          uint64_t swapped = 0;
+          for (int b = 0; b < width; b += 8)
+            swapped |= ((x >> b) & 0xff) << (width - 8 - b);
+          return ConstValue::integer(int64_t(swapped), types.intType(uint8_t(width), true));
+        }
+        int64_t r = op == "clz"        ? (x == 0 ? width : std::countl_zero(x) - (64 - width))
+                    : op == "ctz"      ? (x == 0 ? width : std::countr_zero(x))
+                    : op == "popcount" ? std::popcount(x)
+                                       : (x == 0 ? 0 : std::countr_zero(x) + 1);
+        return ConstValue::integer(r, types.intType(32));
+      }
+    }
   if (int which = intrinsicOf(f))
   {
     // The library's enum intrinsics (Text.kpp): E written, or the type the checker deduced.

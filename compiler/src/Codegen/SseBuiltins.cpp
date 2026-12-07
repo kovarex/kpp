@@ -2245,6 +2245,62 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     }
     return Value{r, types.intType(32)};
   }
+  if (base == "ffs" || base == "ffsl" || base == "ffsll")
+  {
+    // One more than the index of the lowest set bit, 0 for 0, of an int, a long (the target's C long) or a long long by
+    // the suffix, the answer an int, as clang emits it: llvm.cttz with a zero poison, plus 1, and a select of 0 for 0.
+    arguments(1, 1);
+    const Ty* operand = base == "ffs" ? types.intType(32) : base == "ffsl" ? types.longType() : types.intType(64);
+    std::string iN = "i" + std::to_string(operand->bits);
+    std::string v = convert(rvalue(c->args[0]), operand, c).text;
+    std::string trailing = sseCall(sseIntrinsic("llvm.cttz." + iN, iN, iN + ", i1"), iN, iN + " " + v + ", i1 true");
+    std::string plus = newTemp(), zero = newTemp(), r = newTemp();
+    fn += "  " + plus + " = add " + iN + " " + trailing + ", 1\n";
+    fn += "  " + zero + " = icmp eq " + iN + " " + v + ", 0\n";
+    fn += "  " + r + " = select i1 " + zero + ", " + iN + " 0, " + iN + " " + plus + "\n";
+    if (operand->bits != 32)
+    {
+      std::string narrow = newTemp();
+      fn += "  " + narrow + " = trunc " + iN + " " + r + " to i32\n";
+      r = narrow;
+    }
+    return Value{r, types.intType(32)};
+  }
+  if (base == "return_address" || base == "frame_address")
+  {
+    // The address the function returns to, or its frame's, of the frame the constant level names (0 its own), as clang
+    // emits them: llvm.returnaddress and llvm.frameaddress.
+    arguments(1, 1);
+    std::optional<int64_t> level = evalConst(c->args[0], 0);
+    if (!level || *level < 0)
+      unsupported(c, name + " of a level that is no constant");
+    std::string intrinsic = base == "return_address" ? "@llvm.returnaddress" : "@llvm.frameaddress.p0";
+    if (declaredNames.claim(intrinsic))
+      decls += "declare ptr " + intrinsic + "(i32 immarg)\n";
+    std::string r = newTemp();
+    fn += "  " + r + " = call ptr " + intrinsic + "(i32 " + std::to_string(*level) + ")\n";
+    return Value{r, types.pointer(types.voidType()), false};
+  }
+  if (base == "trap")
+  {
+    // An abnormal end of the program where the call is (ud2 on x86-64, brk on arm64), as clang emits it: llvm.trap, which
+    // does not return.
+    arguments(0, 0);
+    if (declaredNames.claim("@llvm.trap"))
+      decls += "declare void @llvm.trap()\n";
+    fn += "  call void @llvm.trap()\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (base == "readcyclecounter")
+  {
+    // The processor's cycle counter (rdtsc on x86-64, cntvct_el0 on arm64), as clang emits it: llvm.readcyclecounter.
+    arguments(0, 0);
+    if (declaredNames.claim("@llvm.readcyclecounter"))
+      decls += "declare i64 @llvm.readcyclecounter()\n";
+    std::string r = newTemp();
+    fn += "  " + r + " = call i64 @llvm.readcyclecounter()\n";
+    return Value{r, types.intType(64, true), false};
+  }
   if (base == "ia32_tzcnt_u16" || base == "ia32_tzcnt_u32" || base == "ia32_tzcnt_u64")
   {
     // The tzcnt instruction (clang's bmiintrin.h: __tzcnt_u64's body, which Unreal's lz4hc calls as _tzcnt_u64): the
