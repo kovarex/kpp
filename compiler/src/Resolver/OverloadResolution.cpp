@@ -3066,6 +3066,28 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
         name += (name.empty() ? "" : "::") + std::string(part.symbol == UINT32_MAX ? "" : symbols.name(part.symbol));
       return name;
     }
+    case NodeKind::CallExpr:
+    {
+      // A function nothing declares given a type (`__is_union(T)`, a clang or MSVC type trait built-in that kpp has no
+      // trait of): no lookup at instantiation finds a function that takes a type, so its name is the clause's error, as
+      // C++'s "'T' does not refer to a value". (Until 2026-12-07 such a clause was a substitution failure, not satisfied,
+      // silently: Unreal's `template<class T> requires (__is_array(T)) auto UEArrayCountHelper(T&)` was no candidate, and
+      // an overload without the clause was called where one stood beside it.) A call given values stays a substitution
+      // failure where nothing is found for them, as C++'s argument-dependent lookup has it.
+      auto* c = static_cast<CallExpr*>(e);
+      auto namesType = [&](Expr* a) {
+        while (a && a->kind == NodeKind::ParenExpr)
+          a = static_cast<ParenExpr*>(a)->inner;
+        if (!a || a->kind != NodeKind::NameExpr || static_cast<NameExpr*>(a)->name.empty())
+          return false;
+        Decl* d = lookupQualified(static_cast<NameExpr*>(a)->name, lexicalScopeOf(f), &own, depth + 1).decl;
+        return d && ((d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) || d->kind == NodeKind::ClassDecl ||
+                     d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
+      };
+      if (c->callee && c->callee->kind == NodeKind::NameExpr && std::any_of(c->args.begin(), c->args.end(), namesType))
+        return undeclaredNameIn(c->callee, f, own, depth + 1);
+      return {};
+    }
     default:
       return {};
   }
