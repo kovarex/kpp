@@ -9150,7 +9150,9 @@ auto GlobalScope::Impl::Walker::checkReferenceArguments(FunctionDecl* f, const T
 {
   if (!f || !f->templateParams.empty() || !fnTy || fnTy->kind != TyKind::Function)
     return;
-  checkReferenceBindings(callee.empty() ? std::string(symbols.name(f->name.last().symbol)) : callee, f->params, fnTy->args, args);
+  // (an operator called by its name, `counter.operator()(1)`, `operator+(Counter(), 1)`: its name has no symbol)
+  checkReferenceBindings(!callee.empty() ? callee : f->name.empty() ? std::string("the function") : impl.namePartText(f->name.last()), f->params,
+                         fnTy->args, args);
 }
 
 auto GlobalScope::Impl::Walker::checkReferenceBindings(const std::string& callee, Span<Decl*> params, Span<const Ty*> paramTypes, const Span<Expr*>& args) -> void

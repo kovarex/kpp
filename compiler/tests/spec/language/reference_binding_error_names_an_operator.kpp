@@ -1,0 +1,26 @@
+// spec: an operator called by its name, as a member (`counter.operator()(1)`) or alone (`operator+(Counter(), 1)`), with a temporary for a non-const reference parameter is the error of any call that does so ([dcl.init.ref] 5), and its text names the operator
+// found by the Blender thread (2026-12-07): kpp crashed on both, its error's text reading the operator's name as a symbol
+// error: reference_binding_error_names_an_operator.kpp:22: error: the argument for by (int32&) of operator() is no lvalue
+// error: reference_binding_error_names_an_operator.kpp:23: error: the argument for a (Counter&) of operator+ is no lvalue
+struct Counter
+{
+  i32 n = 0;
+
+  void operator()(i32& by) { by += this.n; }
+};
+
+Counter operator+(Counter& a, i32 b)
+{
+  a.n += b;
+  return a;
+}
+
+i32 main()
+{
+  Counter counter;
+  i32 total = 0;
+  counter.operator()(1);
+  operator+(Counter(), 1);
+  counter(total);
+  return total;
+}
