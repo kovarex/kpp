@@ -159,10 +159,9 @@ iterator included; the functions return the position after the last element writ
   the front, in order, and return the end of them; the elements after it are valid but unspecified
   (moved from). Erasing them is the container's job: `v.erase(removeIf(v.begin(), v.end(), p),
   v.end())`.
-- `eraseIf(container, predicate)`: erases the elements the predicate holds for and returns how
-  many (std::erase_if). A map's or set's (the predicate takes the entry) and a List's one by one,
-  the other elements' iterators staying valid; a Vector's, Deque's or String's by removeIf and one
-  erase, the others keeping their order. O(n) predicate calls (2026-10-30).
+- `eraseIf(container, predicate)`: erases the elements the predicate holds for and returns how many (std::erase_if). A
+  map's or set's (the predicate takes the entry) and a List's one by one, the other elements' iterators staying valid;
+  a Vector's, Deque's or String's by removeIf and one erase, the others keeping their order. O(n) predicate calls.
 - `erase(container, value)`: erases a sequence's (Vector, Deque, List, String) elements equal to value
   and returns how many (std::erase), as eraseIf with `element == value`. A map or set has none, as in
   C++: its `erase(key)` is a member.
@@ -348,7 +347,6 @@ of a std container is the program's (library/a_programs_own_find_is_not_the_libr
 
 ## Not specified yet
 
-min and max of a brace list with a less: with `max(InitializerList<T>, F)` in the library, the game's
-`::max(sizeof(SharedPtr<const String>) + 1u, 2 * sizeof(const char*) - 1)` (ImmutableString's
-default N) is no longer evaluated, a compiler gap not yet reduced to a snippet. No converted code
-uses them.
+min and max of a brace list with a less: with `max(InitializerList<T>, F)` in the library, a default template argument
+`::max(sizeof(SharedPtr<const String>) + 1u, 2 * sizeof(const char*) - 1)` is not evaluated, a compiler gap not yet
+reduced to a snippet. No converted code uses them.

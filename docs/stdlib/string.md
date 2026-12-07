@@ -18,14 +18,11 @@ the move.
 
 ## Positions and npos
 
-Indices are sizes (`ContainerSize`, common.md). Searches return the index of the match, or `npos`,
-the largest size (2^64 - 1), as C++'s npos is the largest value of its size
-type: a search result compares with npos and with sizes as in C++ (`min(s.find(x), s.size())` is
-the size when x is absent, and `s.find(x) < s.size()` is false), and as a count npos (or any count
-past the end) means "to the end". Stored in an `int` it is -1 and in a `size_t` it is `SIZE_MAX`, as
-C++'s are. (Until 2026-10-29 npos was -1, which made the game's
-`Math::min(input.find(separator), input.size())` -1, and its localised strings came out as their
-own suffixes; until 2026-11-01 it was the largest `int`, then briefly the largest `u32`.)
+Indices are sizes (`ContainerSize`, common.md). Searches return the index of the match, or `npos`, the largest size
+(2^64 - 1), as C++'s npos is the largest value of its size type: a search result compares with npos and with sizes as
+in C++ (`min(s.find(x), s.size())` is the size when x is absent, and `s.find(x) < s.size()` is false), and as a count
+npos (or any count past the end) means "to the end". Stored in an `int` it is -1 and in a `size_t` it is `SIZE_MAX`,
+as C++'s are.
 
 ## Members
 
@@ -154,10 +151,9 @@ Members, as String's of the same name but in units of wchar_t:
   a proper prefix before the longer string.
 - `hashOf(text)`, std::hash's: the same for a WStringView of the same units.
 
-`toWString(number)` (std::to_wstring) writes a number as String's toString does: i32, u32, long,
-unsigned long, i64, u64 and double. Conversions
-between WString and UTF-8 Strings are not part of WString (StringUtil's widen and narrow in the
-game, and Filesystem's path).
+`toWString(number)` (std::to_wstring) writes a number as String's toString does: i32, u32, long, unsigned long, i64,
+u64 and double. Conversions between WString and UTF-8 Strings are not part of WString: Filesystem's path makes them,
+and a program may have its own.
 
 ## StringView
 

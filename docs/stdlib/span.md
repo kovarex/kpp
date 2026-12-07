@@ -12,16 +12,15 @@ change.
 Members:
 - `Span()`: views nothing (a fixed extent's count stays its extent).
 - `Span(T* items, ContainerSize count)`, `Span(T* first, T* last)`: those elements.
-- From a Vector, an Array, a plain array (`T[N]`), a Subrange of pointers or an InitializerList whose
-  elements are T's or T's less qualified (U as const U; C++'s `is_convertible_v<U(*)[], T(*)[]>`, so
-  never a derived class's, which a Span of a base would step through at the base's size; an
-  InitializerList's elements are const, so only a Span of const elements views them): implicit for a
-  span of any length; for a fixed extent, explicit from a Vector, a Subrange or an InitializerList
-  (whose count must be the extent), and only from an Array or a plain array of that count. Until
-  2026-12-01 any U whose pointer converts to T* was taken, a derived class's too.
-- From a String's characters (a Span of char or const char) or a const String's or a StringView's (a Span of
-  const char), as std::span's constructor of a contiguous range takes a std::string's and a std::string_view's:
-  implicit for a span of any length, explicit for a fixed extent, whose count the text's must be (2026-12-02).
+- From a Vector, an Array, a plain array (`T[N]`), a Subrange of pointers or an InitializerList whose elements are T's
+  or T's less qualified (U as const U; C++'s `is_convertible_v<U(*)[], T(*)[]>`, so never a derived class's, which a
+  Span of a base would step through at the base's size; an InitializerList's elements are const, so only a Span of
+  const elements views them): implicit for a span of any length; for a fixed extent, explicit from a Vector, a
+  Subrange or an InitializerList (whose count must be the extent), and only from an Array or a plain array of that
+  count.
+- From a String's characters (a Span of char or const char) or a const String's or a StringView's (a Span of const
+  char), as std::span's constructor of a contiguous range takes a std::string's and a std::string_view's: implicit for
+  a span of any length, explicit for a fixed extent, whose count the text's must be.
 - From another Span (of U as const U, by the same rule, or of another extent): implicit when the
   count is sure to fit (to any length, or between the same fixed extent), explicit from a span of
   any length to a fixed extent.

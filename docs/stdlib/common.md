@@ -124,15 +124,12 @@ container, `*end()`, an iterator of another container) is undefined behaviour. T
 the checked accessors, which say so on their page (`at()` throws OutOfRange for an index or key
 that is not there).
 
-A debug build (`config::debug`) checks the commonest of them with `assert` (kovarex, 2026-11-11:
-"debug containers should check bounds on debug"): `operator[]` past the end of Vector, Array, Span,
-String (whose `s[s.size()]` is its terminator, as C++'s), StringView and Deque; `front()`, `back()`
-and their pops on an empty Vector, String, StringView, Deque, List or ForwardList; `*` of an empty
-Optional. A failure is `assertion failed: index < this.length` at the library's line, through the
-program's `kpp_assert_failed` (a test fails). A release build checks none of it. Vector's and
-Array's iterators are pointers, so `*end()` of them is not checked. Measured on the game's 9,481
-debug tests (factorio-test.exe of both, interleaved, the machine loaded): 68.9 to 74.7 s without
-the checks, 74.7 to 92.7 s with them (+8 to +24%).
+A debug build (`config::debug`) checks the commonest of them with `assert`: `operator[]` past the end of Vector,
+Array, Span, String (whose `s[s.size()]` is its terminator, as C++'s), StringView and Deque; `front()`, `back()` and
+their pops on an empty Vector, String, StringView, Deque, List or ForwardList; `*` of an empty Optional. A failure is
+`assertion failed: index < this.length` at the library's line, through the program's `kpp_assert_failed` (a test
+fails). A release build checks none of it. Vector's and Array's iterators are pointers, so `*end()` of them is not
+checked.
 
 ## Comparison
 
@@ -182,50 +179,48 @@ answer as C++'s (`noexcept(T(move(x)))` is T's move constructor's answer):
   implementation (MSVC's STL allocates in a list's, a map's and a deque's move constructor).
 - A Tuple's move assignment when each element's does (a reference element's: the assignment of what
   it refers to, a copy for an lvalue reference).
-- Accessors and empty states (2026-11-25, the calls the game makes most): String's and WString's default
-  constructor, size, length, capacity, empty, c_str, data and begin/end (String's cbegin/cend, operator==
-  of two Strings too); StringView's default constructor and the one from a String, size, length, data,
-  empty, begin/end, cbegin/cend, max_size and operator==; UniquePtr's default, nullptr and pointer
-  constructors, get, operator->, operator bool, release and reset (DefaultDelete's constructors);
-  Optional's default and nullopt constructors, hasValue/has_value, operator bool and reset; Function's
-  default and nullptr constructors and operator bool; Vector's default constructor, size, capacity,
-  data, empty, begin/end and clear; Limits' max, min, lowest, epsilon, round_error and denorm_min;
-  TypeInfo's name and hashCode; filesystem::path's default constructor. A call of one takes no part in
-  its caller's unwinding. Not those whose precondition an assert checks, though std's are noexcept or
-  not: operator[], front, back, Optional's operator* and operator-> (a failed assert throws inside a
-  test, and leaving a noexcept function would end the test run, stdlib-conformance.md).
+- Accessors and empty states, the calls a program makes most: String's and WString's default constructor, size,
+  length, capacity, empty, c_str, data and begin/end (String's cbegin/cend, operator== of two Strings too);
+  StringView's default constructor and the one from a String, size, length, data, empty, begin/end, cbegin/cend,
+  max_size and operator==; UniquePtr's default, nullptr and pointer constructors, get, operator->, operator bool,
+  release and reset (DefaultDelete's constructors); Optional's default and nullopt constructors, hasValue/has_value,
+  operator bool and reset; Function's default and nullptr constructors and operator bool; Vector's default
+  constructor, size, capacity, data, empty, begin/end and clear; Limits' max, min, lowest, epsilon, round_error and
+  denorm_min; TypeInfo's name and hashCode; filesystem::path's default constructor. A call of one takes no part in its
+  caller's unwinding. Not those whose precondition an assert checks, though std's are noexcept or not: operator[],
+  front, back, Optional's operator* and operator-> (a failed assert throws inside a test, and leaving a noexcept
+  function would end the test run, stdlib-conformance.md).
 
 ## Type traits
 
 The compiler answers the library's traits (std::isSame, isConstructible, isTriviallyDestructible ...), each the
-std::is_X_v of its name. Since 2026-11-22 also isLvalueReference, isRvalueReference, isVolatile (an array of
-volatile elements is volatile, a reference is not), isObject (no reference, function or void), isScalar (arithmetic,
-enumeration, pointer, member pointer, nullptr), isEmpty (a class with no data member, no virtual function and only
-empty bases; a closure without captures) and isDefaultConstructible (isConstructible<T>; kpp keeps a class's implicit
-default constructor beside its others, design.md 29), and the transformation RemoveAllExtents (std::remove_all_extents_t:
-every array level's element). Since 2026-11-29 isAggregate (std::is_aggregate_v, C++20's [dcl.init.aggr] 1: an array, or
-a class or union with no constructor declared or inherited, no private or protected data member, no virtual function of
-its own or of a base and no private or protected base; a struct with constructors is none, though it keeps its
-member-wise construction, design.md 30). Since 2026-11-30 isTrivial (std::is_trivial_v, [class.prop] 2: trivially
-copyable with a trivial default constructor; a class with only other constructors is trivial, as it keeps its implicit
-default one, design.md 29), isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v,
-deprecated in C++20 but there: trivial and standard layout; Unreal's TIsPODType asks it as `__is_pod(T)`, which the
-converter writes as std::isPod). core/TypeTraits.kpp has IsConstructible (std::is_constructible, isConstructible as a
-type with `::value`, for conjunction and disjunction), IsEnum, IsConvertible and Negation (std::is_enum,
-std::is_convertible and std::negation: isEnum, isConvertible and `!B::value` so, since 2026-12-01), isAssignable and
-IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() = declval<U>()` is well-formed, a
-requires-expression), InvokeResult (std::invoke_result_t: invoke's result type), AddVolatile, conjunction and
-disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ? a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary
-operator&) and launder. core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to:
-isConvertible<From, To>; std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names
-(`{ a.base() } -> std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`): concepts since 2026-12-01, variable
-templates before, which a type-constraint may not name. Since 2026-12-01 also SameAs, DerivedFrom, Integral,
-SignedIntegral, UnsignedIntegral and FloatingPoint (std::same_as, derived_from, integral, signed_integral,
-unsigned_integral, floating_point), defined as C++ defines them, so that one subsumes another as there (a template taking
-a SignedIntegral is chosen over one taking an Integral for an i32): SameAs is isSame both ways; DerivedFrom<D, B> a
-public base B of D, or D itself, a class; Integral isIntegral (bool and the character types, a const one too, no
-reference); SignedIntegral an Integral that isSigned, UnsignedIntegral one that is not (bool is one); FloatingPoint
-isFloatingPoint. MakeSigned (std::make_signed_t, [meta.trans.sign], since 2026-12-02) of an unsigned integer type is
-the signed one of its size (MakeSigned<u32> is i32), of a signed one itself, of a character type or an enumeration the
-signed integer type of its size, keeping const and volatile; of bool, a class or a float no type. MakeUnsigned
-(std::make_unsigned_t) is the same with unsigned types.
+std::is_X_v of its name, among them isLvalueReference, isRvalueReference, isVolatile (an array of volatile elements is
+volatile, a reference is not), isObject (no reference, function or void), isScalar (arithmetic, enumeration, pointer,
+member pointer, nullptr), isEmpty (a class with no data member, no virtual function and only empty bases; a closure
+without captures) and isDefaultConstructible (isConstructible<T>; kpp keeps a class's implicit default constructor
+beside its others, design.md 29), and the transformation RemoveAllExtents (std::remove_all_extents_t: every array
+level's element). Also isAggregate (std::is_aggregate_v, C++20's [dcl.init.aggr] 1: an array, or a class or union with
+no constructor declared or inherited, no private or protected data member, no virtual function of its own or of a base
+and no private or protected base; a struct with constructors is none, though it keeps its member-wise construction,
+design.md 30). And isTrivial (std::is_trivial_v, [class.prop] 2: trivially copyable with a trivial default
+constructor; a class with only other constructors is trivial, as it keeps its implicit default one, design.md 29),
+isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v, deprecated in C++20 but there:
+trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). core/TypeTraits.kpp has
+IsConstructible (std::is_constructible, isConstructible as a type with `::value`, for conjunction and disjunction),
+IsEnum, IsConvertible and Negation (std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and
+`!B::value` so), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
+declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_result_t: invoke's result type),
+AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ?
+a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&) and launder.
+core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to: isConvertible<From, To>;
+std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names (`{ a.base() } ->
+std::ConvertibleTo<i64>`, `template <std::EqualityComparable T>`), so they are concepts: a type-constraint names no
+variable template. Also SameAs, DerivedFrom, Integral, SignedIntegral, UnsignedIntegral and FloatingPoint
+(std::same_as, derived_from, integral, signed_integral, unsigned_integral, floating_point), defined as C++ defines
+them, so that one subsumes another as there (a template taking a SignedIntegral is chosen over one taking an Integral
+for an i32): SameAs is isSame both ways; DerivedFrom<D, B> a public base B of D, or D itself, a class; Integral
+isIntegral (bool and the character types, a const one too, no reference); SignedIntegral an Integral that isSigned,
+UnsignedIntegral one that is not (bool is one); FloatingPoint isFloatingPoint. MakeSigned (std::make_signed_t,
+[meta.trans.sign]) of an unsigned integer type is the signed one of its size (MakeSigned<u32> is i32), of a signed one
+itself, of a character type or an enumeration the signed integer type of its size, keeping const and volatile; of
+bool, a class or a float no type. MakeUnsigned (std::make_unsigned_t) is the same with unsigned types.

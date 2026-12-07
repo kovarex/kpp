@@ -1,8 +1,7 @@
 # Enum names: snakeName, kebabName
 
 An enum value's name in snake_case (`entity_destroyed`) or kebab-case (`entity-destroyed`), made at compile time from
-its enumerators' names (enumerators(E), docs/design.md 8.3), in place of a hand-written switch per enum (kovarex,
-2026-11-25: Factorio's Lua API spells names in snake_case, its prototypes in kebab-case). Not in C++.
+its enumerators' names (enumerators(E), docs/design.md 8.3), in place of a hand-written switch per enum. Not in C++.
 
 ## The rule
 
@@ -54,5 +53,4 @@ static constexpr std::CaseText<std::caseLength(f.name) + 1> luaName = std::caseT
 
 ## Cost
 
-Building a name runs in the compile-time evaluator: about 1 ms of CPU per enumerator (2026-11-23,
-"Generated enum name strings" study), only for the enums a program calls the functions on.
+Building a name runs in the compile-time evaluator, only for the enums a program calls the functions on.

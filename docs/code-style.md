@@ -1,12 +1,10 @@
 # kpp code style
 
-kpp code is written in Factorio's style (kovarex, 2026-11-05: "Look at factorio code style and make it
-official kpp code style"). The rules below are Factorio's code style guide (C:\Factorio's
-doc/style-guide/factorio-basic-style-guide.md) carried over to kpp, where kpp has no headers and no
-includes, plus kovarex's own rules for kpp code. They hold for the standard library (stdlib/), the
-libraries (libraries/), the programs (programs/, and kppsite in kovarex/kpp-net), build.kpp files,
-the spec snippets where a snippet does not test the layout itself, and gorating.
-`tools\style\kppstyle.py` checks the rules a program can check (see "Checking").
+kpp code is written in Factorio's style: the rules below are Factorio's code style guide (C:\Factorio's
+doc/style-guide/factorio-basic-style-guide.md) carried over to kpp, where kpp has no headers and no includes, and
+kpp's own rules. They hold for the standard library (stdlib/), the libraries (libraries/), the programs (programs/,
+and kppsite in kovarex/kpp-net), build.kpp files, the spec snippets where a snippet does not test the layout itself,
+and gorating. `tools\style\kppstyle.py` checks the rules a program can check (see "Checking").
 
 The aim is Factorio's: no bloat, code as compact as it can be without losing readability.
 
@@ -30,9 +28,8 @@ i32 getX() const { return this.x; }
 i32 getY() const { return this.y; }
 ```
 
-A function written over several lines (its body's braces on lines of their own) is expanded, and
-an expanded function has an empty line between it and what comes before and after it in the same
-block (kovarex, 2026-11-05):
+A function written over several lines (its body's braces on lines of their own) is expanded, and an expanded function
+has an empty line between it and what comes before and after it in the same block:
 
 ```kpp
 i32 getX() const
@@ -111,13 +108,12 @@ The same for `?` and `:` of a conditional expression.
 
 - Types and enum constants are UpperCamelCase (`EntityPrototype`, `Direction::North`).
 - Functions and variables are lowerCamelCase (`getObjectID`, `itemCount`).
-- Constants are ALL_CAPITALS (`MAX_DEPTH`). (Factorio's guide says so; its code has both forms,
-  about 660 ALL_CAPITALS and 760 lowerCamelCase static constexpr members: a new constant is
-  ALL_CAPITALS, an old one is renamed when its code is worked on.)
+- Constants are ALL_CAPITALS (`MAX_DEPTH`). (Factorio's code has both forms: a new constant is ALL_CAPITALS, an old
+  one is renamed when its code is worked on.)
 - "ID" is all capitals wherever its I would be capital: `getObjectID()`, not `getObjectId()`.
 - The other operand of a two-sided operator (`==`, `<`, `=`...) is named `other`.
-- Integers are kpp's names, `i32`, `i64`, `u8`, `u32`, `usize`, ..., never C's (`int64_t`, `size_t`,
-  `int`) outside `extern "C"` (kovarex, 2026-11-05; `kpp --check --c-type-warnings` lists them).
+- Integers are kpp's names, `i32`, `i64`, `u8`, `u32`, `usize`, ..., never C's (`int64_t`, `size_t`, `int`) outside
+  `extern "C"` (`kpp --check --c-type-warnings` lists them).
 - kpp is written in lower case in comments and messages (only identifiers keep a capital).
 
 ## Classes
@@ -127,9 +123,8 @@ The same for `?` and `:` of a conditional expression.
   member is public instead. They are written when one of the two must not exist, or when a change
   needs more than the assignment.
 - One class to a file, the file named after it.
-- Members come in this order: usings; constructors; the destructor; member functions; static
-  functions and variables; data members, last (kovarex: Factorio's layout). `super` is built in (the
-  first base): `using super = Base;` is not written.
+- Members come in this order: usings; constructors; the destructor; member functions; static functions and variables;
+  data members, last (Factorio's layout). `super` is built in (the first base): `using super = Base;` is not written.
 - A default value is given at the member (`i32 x = 0;`), not repeated in each constructor's
   initializer list.
 - An initializer list longer than a couple of plain members goes one member to a line:

@@ -100,15 +100,13 @@ The tests run in parallel by default: worker processes, one per hardware thread 
 
 ## Interactive mode: `-i`
 
-`-i` (or `--interactive`) runs the program's `testsSetup` and generators once, then shows a menu, and
-a key chooses what runs (kovarex, 2026-11-12, as Factorio's own test program had it, so that a run's
-selection is not typed on the command line each time):
+`-i` (or `--interactive`) runs the program's `testsSetup` and generators once, then shows a menu, and a key chooses
+what runs, so that a run's selection is not typed on the command line each time:
 
 - **space**: the last choice again (kept between runs);
-- **a**: all the tests, in parallel: worker processes as `--jobs` starts them, as many as Factorio's
-  test program used (the hardware threads, 1 to 64, then the program's `testsWorkers(count)`); a test
-  the workers did not run (a worker that ended in its `testsSetup` runs none) failed, and **f** runs it
-  again;
+- **a**: all the tests, in parallel: worker processes as `--jobs` starts them, one per hardware thread (1 to 64, then
+  the program's `testsWorkers(count)`); a test the workers did not run (a worker that ended in its `testsSetup` runs
+  none) failed, and **f** runs it again;
 - **A**: all the tests, in this process;
 - **t** / **s**: a test or a suite, found by typing part of its name: each key shows how many match
   and the highlighted one; up and down move it, Enter takes it, Escape goes back;
@@ -127,24 +125,22 @@ runner reads one key at a time; from a pipe or a file (a script, `compiler/tests
 it reads bytes, Enter being `\r`. On Linux and FreeBSD a key counts once Enter is pressed, and `v`
 has no clipboard yet.
 
-Each run ends with its result as Factorio's C++ test runner said it: `Success: 4 tests passed (0.123 s)`
-or `FAILURE: 1 out of 4 tests failed (0.123 s)`, and each failed test's name follows `failed: `. On a
-terminal Success is green and FAILURE and failed red; `NO_COLOR` turns the colours off, and
-`CLICOLOR_FORCE=1` puts them in a pipe's output too.
+Each run ends with its result: `Success: 4 tests passed (0.123 s)` or `FAILURE: 1 out of 4 tests
+failed (0.123 s)`, and each failed test's name follows `failed: `. On a terminal Success is green and FAILURE and
+failed red; `NO_COLOR` turns the colours off, and `CLICOLOR_FORCE=1` puts them in a pipe's output too.
 
-A program adds keys of its own with two functions: `std::String testsInteractiveKeys()`, the text
-added to the menu's last line, and `bool testsInteractiveKey(int key)`, true when the key was its
-(the game's `h` turns its heavy mode on and off). For `a`'s workers, `testsWorkerArguments()` adds
-arguments to their command line (the game's `--write-data`, a directory of their own) and `testsWorkers(count)` sets how many
-start (heavy mode's fewer, as Factorio's). `--jobs` does not apply in this mode.
+A program adds keys of its own with two functions: `std::String testsInteractiveKeys()`, the text added to the menu's
+last line, and `bool testsInteractiveKey(int key)`, true when the key was its (the game's `h` turns its heavy mode on
+and off). For `a`'s workers, `testsWorkerArguments()` adds arguments to their command line (the game's `--write-data`,
+a directory of their own) and `testsWorkers(count)` sets how many start (heavy mode's fewer). `--jobs` does not apply
+in this mode.
 
 ## Parallel runs: `--jobs N`
 
-The tests run in worker processes (processes, not threads: tests may use globals). By default
-(kovarex, 2026-11-17) there are as many as `-i`'s **a** starts, one per hardware thread (1 to 64,
-then the program's `testsWorkers(count)`), and no more than the selection's suites; a selection of
-one suite runs in this process. `--jobs N` starts N; `--jobs 0` runs every test one after another
-in this process (a debugger's breakpoints hold there, as in `-i`).
+The tests run in worker processes (processes, not threads: tests may use globals). By default there are as many as
+`-i`'s **a** starts, one per hardware thread (1 to 64, then the program's `testsWorkers(count)`), and no more than the
+selection's suites; a selection of one suite runs in this process. `--jobs N` starts N; `--jobs 0` runs every test one
+after another in this process (a debugger's breakpoints hold there, as in `-i`).
 
 - The workers start once, after the first process's `testsSetup`, with the program's
   `testsWorkerArguments()` added to their command line (the game's: a write directory of their
@@ -182,13 +178,12 @@ A test build also gives the program `currentTestName()` (the running test's full
 
 ### The game, as a worked example
 
-factorio-in-kpp's `tests/TestHooks.kpp` turns Factorio's own test program into hooks:
+The game's `tests/TestHooks.kpp` turns Factorio's own test program into hooks:
 
-- `testsSetup` gives each worker its own `--write-data DIR/worker-N`, DIR being the run's
-  `--write-data` or, without one, `testsWorkerArguments`' `<write-data>/fork-test-results` (the
-  config's write directory, where Factorio's `--fork` put its tasks'), then passes the
-  arguments to the game's `fmain`, whose own option parser takes `--config`, `--crc-mode`,
-  `--crc-file`, heavy mode, graphics and the rest, as Factorio's test program did.
+- `testsSetup` gives each worker its own `--write-data DIR/worker-N`, DIR being the run's `--write-data` or, without
+  one, `testsWorkerArguments`' `<write-data>/fork-test-results` (the config's write directory, where the C++ build's
+  `--fork` puts its tasks'), then passes the arguments to the game's `fmain`, whose own option parser takes
+  `--config`, `--crc-mode`, `--crc-file`, heavy mode, graphics and the rest.
 - `testsHelp` prints that parser's help.
 - `testBeforeEach` opens the CRC dumper under the test's UnitTest++ name, so the CRC files match the
   C++ build's.
@@ -196,6 +191,5 @@ factorio-in-kpp's `tests/TestHooks.kpp` turns Factorio's own test program into h
 - `testAfterEach` is Factorio's post-test validation (leak checks) and its cleanup of app states.
 - `testsTeardown` writes the CRC file and checks for leaked entities.
 
-A plain `factorio-test --config CONFIG` runs the game's tests in parallel (93 s on a 32-thread
-machine, about 15 minutes with `--jobs 0`). `programs/factorio/tests.cmd --shards N` runs them with
-`--jobs N`, the last passing run's report as `--durations`.
+A plain `factorio-test --config CONFIG` runs the game's tests in parallel. `programs/factorio/tests.cmd --shards N`
+runs them with `--jobs N`, the last passing run's report as `--durations`.

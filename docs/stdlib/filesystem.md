@@ -1,18 +1,16 @@
 # Filesystem: paths, files and directories
 
 What `std::filesystem` converts to: namespace `std::filesystem`, with C++'s names (`std::filesystem::path`,
-`std::filesystem::exists`, ...), so that code which reaches it through a namespace alias or a
-using-directive (Factorio's `namespace __fs = std::filesystem;` with `using namespace __fs;`)
-reads the same. On Windows paths are UTF-16 text as Windows keeps them, and every operation is a
-Win32 wide-character call. On Linux and FreeBSD paths are wide text too (UTF-32: wchar_t is 32 bits
-there), and every operation is a POSIX call with the path in UTF-8 (stat, opendir, realpath, ...;
-stdlib/platform/FilesPosix.kpp). *Difference from C++*: there std's `path::value_type` is char and
-its native string the bytes; kpp keeps one wide type on every target. A name there is bytes, UTF-8
-or not, and the path keeps every one: each byte of a sequence that is not UTF-8 (0x80 to 0xFF) is
-the lone surrogate U+DC80 to U+DCFF in the wide text, which no UTF-8 decodes to, and is that byte
-again at each system call and in `string()` (Python's surrogateescape, PEP 383). So a path that
-`directory_iterator` gives names its file, and `filename().string()` is its bytes, as libstdc++'s. The error types it reports
-with (ErrorCode, Errc, SystemError) are specified at the end.
+`std::filesystem::exists`, ...), so that code which reaches it through a namespace alias or a using-directive
+(`namespace fs = std::filesystem;` with `using namespace fs;`) reads the same. On Windows paths are UTF-16 text as
+Windows keeps them, and every operation is a Win32 wide-character call. On Linux and FreeBSD paths are wide text too
+(UTF-32: wchar_t is 32 bits there), and every operation is a POSIX call with the path in UTF-8 (stat, opendir,
+realpath, ...; stdlib/platform/FilesPosix.kpp). *Difference from C++*: there std's `path::value_type` is char and its
+native string the bytes; kpp keeps one wide type on every target. A name there is bytes, UTF-8 or not, and the path
+keeps every one: each byte of a sequence that is not UTF-8 (0x80 to 0xFF) is the lone surrogate U+DC80 to U+DCFF in
+the wide text, which no UTF-8 decodes to, and is that byte again at each system call and in `string()` (Python's
+surrogateescape, PEP 383). So a path that `directory_iterator` gives names its file, and `filename().string()` is its
+bytes, as libstdc++'s. The error types it reports with (ErrorCode, Errc, SystemError) are specified at the end.
 
 ## path
 
@@ -23,11 +21,9 @@ text with each run of `/` as one, as libstdc++'s are there. The rest of this sec
 without root names, with `/` for `\`. It is stored as a WString (`native()`, `c_str()`, and an
 implicit conversion to WString, the native string); `value_type` is wchar_t.
 
-Construction (implicit, except the two-pointer forms): from a WString, a `const wchar_t*`, or a
-`[first, last)` range of wchar_t; from a String, a `const char*`, a StringView or a range of char,
-read as UTF-8. *Difference from C++*: on Windows C++ reads a narrow string in the ANSI code page;
-kpp always reads UTF-8 (what Factorio's own Path does with its widen). Assignment from the same
-types.
+Construction (implicit, except the two-pointer forms): from a WString, a `const wchar_t*`, or a `[first, last)` range
+of wchar_t; from a String, a `const char*`, a StringView or a range of char, read as UTF-8. *Difference from C++*: on
+Windows C++ reads a narrow string in the ANSI code page; kpp always reads UTF-8. Assignment from the same types.
 
 The parts of a path, by example (`C:\a\b.txt`):
 - root name: a drive (`C:`) or a server (`\\server`, two separators and a name); else empty.
@@ -95,23 +91,20 @@ all 0777, set_uid, set_gid, sticky_bit, mask, unknown 0xFFFF) with `|`, `&`, `^`
 assignments. *Windows*: a file is read-only or not; status reports 0555 for a read-only one and
 0777 otherwise.
 
-`status(p)`: what p names, links followed: a regular file or a directory with its permissions,
-or not_found when p does not resolve (a missing file or directory, a bad name, a missing network
-path). `symlink_status(p)`: the same without following: a reparse point is symlink.
-`status_known(s)`, `exists(s)`, `is_regular_file(s)`, `is_directory(s)`, `is_symlink(s)`,
-`is_other(s)` (exists, and not a file, directory or link), `is_block_file(s)`,
-`is_character_file(s)`, `is_fifo(s)`, `is_socket(s)`; and each of these also for a path.
-`file_size(p)`: the size of the regular file p (links followed); an error for a directory
-(errc::is_a_directory) or a missing file. `is_empty(p)`: a file of size 0, or a directory
-without entries. `equivalent(a, b)`: whether a and b name the same file or directory (links
-followed: the same volume and file index); an error when either does not resolve (2026-10-30).
-`space(p)`: `space_info` {capacity, free, available} of the volume of p.
-`last_write_time(p)`: when what p names (links followed) was last written, a `file_time_type`
-(`TimePoint<FileClock>`, time.md); `last_write_time(p, t)` sets it, the access time left as it is
-(on Linux and FreeBSD to 100 ns: FileClock's ticks). `hard_link_count(p)`: how many names (hard
-links) what p names has. `resize_file(p, size)`: the regular file p cut to size bytes, or extended
-with zero bytes. `hash_value(p)`: a hash that equal paths share (`a\b` and `a/b` alike).
-`u8path(text)`: the path of UTF-8 text, what `path(text)` is (deprecated in C++20).
+`status(p)`: what p names, links followed: a regular file or a directory with its permissions, or not_found when p
+does not resolve (a missing file or directory, a bad name, a missing network path). `symlink_status(p)`: the same
+without following: a reparse point is symlink. `status_known(s)`, `exists(s)`, `is_regular_file(s)`,
+`is_directory(s)`, `is_symlink(s)`, `is_other(s)` (exists, and not a file, directory or link), `is_block_file(s)`,
+`is_character_file(s)`, `is_fifo(s)`, `is_socket(s)`; and each of these also for a path. `file_size(p)`: the size of
+the regular file p (links followed); an error for a directory (errc::is_a_directory) or a missing file. `is_empty(p)`:
+a file of size 0, or a directory without entries. `equivalent(a, b)`: whether a and b name the same file or directory
+(links followed: the same volume and file index); an error when either does not resolve. `space(p)`: `space_info`
+{capacity, free, available} of the volume of p. `last_write_time(p)`: when what p names (links followed) was last
+written, a `file_time_type` (`TimePoint<FileClock>`, time.md); `last_write_time(p, t)` sets it, the access time left
+as it is (on Linux and FreeBSD to 100 ns: FileClock's ticks). `hard_link_count(p)`: how many names (hard links) what p
+names has. `resize_file(p, size)`: the regular file p cut to size bytes, or extended with zero bytes. `hash_value(p)`:
+a hash that equal paths share (`a\b` and `a/b` alike). `u8path(text)`: the path of UTF-8 text, what `path(text)` is
+(deprecated in C++20).
 
 ## Directories
 
@@ -209,27 +202,23 @@ category)`, `message()`: the system's text for a system error (on Windows Format
 its trailing line break, as UTF-8; elsewhere strerror's), strerror's for a generic one. `==`, `!=` with another ErrorCode
 compare value and category.
 
-`Errc`: the portable conditions with their errno values (operation_not_permitted 1,
-no_such_file_or_directory 2, no_such_process 3, interrupted 4, io_error 5,
-resource_unavailable_try_again 11, permission_denied 13, illegal_byte_sequence 42, device_or_resource_busy 16,
-file_exists 17, cross_device_link 18, no_such_device 19, not_a_directory 20, is_a_directory 21,
-invalid_argument 22, too_many_files_open 24, file_too_large 27, no_space_on_device 28,
-read_only_file_system 30, result_out_of_range 34, resource_deadlock_would_occur 36, filename_too_long 38,
-function_not_supported 40, directory_not_empty 41, not_supported 129,
-operation_not_supported 130, value_too_large 132, timed_out 138: the UCRT's; glibc's, FreeBSD's and macOS's for the
-ten that differ there, resource_unavailable_try_again, illegal_byte_sequence, resource_deadlock_would_occur,
-filename_too_long, function_not_supported, directory_not_empty, not_supported, operation_not_supported,
-value_too_large and timed_out, stdlib/platform). `make_error_code(e)`: the ErrorCode of e in the
-generic category. `ec == e` (and `!=`) for an ErrorCode and an Errc: a generic code equals the
-condition of its value; a system code equals, elsewhere than Windows, the condition of its value,
-and on Windows the condition its Windows error means, as MSVC's std::system_category has it: file,
-path or network path not found, a bad name: no_such_file_or_directory; access denied, write
-protected, sharing violation: permission_denied; already exists: file_exists; not same device:
-cross_device_link; directory not empty: directory_not_empty; a directory name expected
-(ERROR_DIRECTORY) and an invalid parameter: invalid_argument; a bad drive: no_such_device; and the
-others listed in Error.kpp's errcOfWindowsError. A zero code, no error, equals the Errc of value 0
-(`ErrorCode() == Errc(0)`, as std's; kovarex, 2026-11-10); a system error that means no condition
-equals no Errc.
+`Errc`: the portable conditions with their errno values (operation_not_permitted 1, no_such_file_or_directory 2,
+no_such_process 3, interrupted 4, io_error 5, resource_unavailable_try_again 11, permission_denied 13,
+illegal_byte_sequence 42, device_or_resource_busy 16, file_exists 17, cross_device_link 18, no_such_device 19,
+not_a_directory 20, is_a_directory 21, invalid_argument 22, too_many_files_open 24, file_too_large 27,
+no_space_on_device 28, read_only_file_system 30, result_out_of_range 34, resource_deadlock_would_occur 36,
+filename_too_long 38, function_not_supported 40, directory_not_empty 41, not_supported 129, operation_not_supported
+130, value_too_large 132, timed_out 138: the UCRT's; glibc's, FreeBSD's and macOS's for the ten that differ there,
+resource_unavailable_try_again, illegal_byte_sequence, resource_deadlock_would_occur, filename_too_long,
+function_not_supported, directory_not_empty, not_supported, operation_not_supported, value_too_large and timed_out,
+stdlib/platform). `make_error_code(e)`: the ErrorCode of e in the generic category. `ec == e` (and `!=`) for an
+ErrorCode and an Errc: a generic code equals the condition of its value; a system code equals, elsewhere than Windows,
+the condition of its value, and on Windows the condition its Windows error means, as MSVC's std::system_category has
+it: file, path or network path not found, a bad name: no_such_file_or_directory; access denied, write protected,
+sharing violation: permission_denied; already exists: file_exists; not same device: cross_device_link; directory not
+empty: directory_not_empty; a directory name expected (ERROR_DIRECTORY) and an invalid parameter: invalid_argument; a
+bad drive: no_such_device; and the others listed in Error.kpp's errcOfWindowsError. A zero code, no error, equals the
+Errc of value 0 (`ErrorCode() == Errc(0)`, as std's); a system error that means no condition equals no Errc.
 
 `SystemError`: a RuntimeError with an ErrorCode (`code()`); `SystemError(code)` has the code's
 message as what(), `SystemError(code, what)` has `what: message`.

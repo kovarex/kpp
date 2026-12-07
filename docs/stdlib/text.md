@@ -10,23 +10,22 @@ pieces are what converted printf specifiers become.
 
 - An integer is its decimal digits, with a `-` before a negative one: `toString(-42)` is `-42`.
 - `bool` is `true` or `false`.
-- A floating value, `double` or `float`, is the shortest text that reads back to the same value of
-  its own type: all its information, nothing lost (kovarex, 2026-11-01). `0.1` is `0.1`, `0.1 + 0.2`
-  is `0.30000000000000004`, `1.0 / 3` is `0.3333333333333333`, and the float `1.0f / 3` is
-  `0.33333334`. With those N significant digits and the decimal exponent X of the first one, the
-  form is an exponent (as C's `%e`) when X is below -4 (`1.5e-07`) or at least 16 and at least N
-  (`1e+16`, `1e+21`, `1.2345678901234568e+17`), and positional otherwise (`100`, `-2.75`, `16777216`,
-  `1000000000000000` for 1e15, the 17 digits `63522638825431704` as `%.17g` writes them, the float
-  `1.5e10f` as its exact digits `15000000512`): C's `%.Ng`, positional below 1e16. A negative zero is `-0`;
-  infinities are `inf` and `-inf`, and NaN is `nan`, on every platform.
+- A floating value, `double` or `float`, is the shortest text that reads back to the same value of its own type: all
+  its information, nothing lost. `0.1` is `0.1`, `0.1 + 0.2` is `0.30000000000000004`, `1.0 / 3` is
+  `0.3333333333333333`, and the float `1.0f / 3` is `0.33333334`. With those N significant digits and the decimal
+  exponent X of the first one, the form is an exponent (as C's `%e`) when X is below -4 (`1.5e-07`) or at least 16 and
+  at least N (`1e+16`, `1e+21`, `1.2345678901234568e+17`), and positional otherwise (`100`, `-2.75`, `16777216`,
+  `1000000000000000` for 1e15, the 17 digits `63522638825431704` as `%.17g` writes them, the float `1.5e10f` as its
+  exact digits `15000000512`): C's `%.Ng`, positional below 1e16. A negative zero is `-0`; infinities are `inf` and
+  `-inf`, and NaN is `nan`, on every platform.
 
-**Difference from C++:** `std::to_string` of a floating value is `%f`, six decimals (`0.100000`). The
-conversion is to write `fixed(x, 6)` for it, which is that text exactly (with the printf rewrite).
+**Difference from C++:** `std::to_string` of a floating value is `%f`, six decimals (`0.100000`). The converter writes
+it as `toString(fixed(x, 6))`, which is that text exactly.
 
 ## Formatting pieces
 
-Each is a small value whose `appendTo` writes the text described; the names are kovarex's
-(design.md 14). None cuts a longer text. Each is what a converted printf specifier becomes.
+Each is a small value whose `appendTo` writes the text described (design.md 14). None cuts a longer text. Each is what
+a converted printf specifier becomes.
 
 - `hex(x)`, `hex(x, digits)`, `hexUpper(x)`, `hexUpper(x, digits)`: an integer in hexadecimal,
   lowercase or uppercase, zero-padded to `digits`. A negative value is the bits of its own type:
@@ -52,9 +51,9 @@ Each is a small value whose `appendTo` writes the text described; the names are 
   before it, as the flag does: `zeroPadded(fixed(-inf, 2), 8)` is `    -inf`.
 - `address(p)`: a pointer as 16 uppercase hexadecimal digits, no prefix, as MSVC's `%p`. It and
   `pointer(p)` are the only ways to print a pointer, but a char pointer: any other pointer is no piece by itself.
-- `counted(text, n)`: at most n characters of a C text (`const char*` or `const wchar_t*`), fewer where its zero
-  comes first, all of it for a negative n, as C's `%.*s`; a wide text's as UTF-8, as a wide pointer piece. A null
-  text stops at a release_assert, as a C text piece does (kovarex, 2026-11-22).
+- `counted(text, n)`: at most n characters of a C text (`const char*` or `const wchar_t*`), fewer where its zero comes
+  first, all of it for a negative n, as C's `%.*s`; a wide text's as UTF-8, as a wide pointer piece. A null text stops
+  at a release_assert, as a C text piece does.
 
 These are what a converted {fmt} field becomes where printf has no specifier for it:
 
@@ -97,9 +96,8 @@ Infinities and NaN are `inf`, `-inf` and `nan` in every floating piece, on every
 - `a + b`, one side a String or a StringView, or both C text (string literals, char arrays, char
   pointers): a new String of both texts (`"names." + kind.str()`). A null char pointer stops at a
   release_assert.
-- C text is a piece: a `const char*` or `char*` appends its text, to its first zero, as a string
-  literal does; a null one stops at a release_assert (kovarex, 2026-11-16). `address(p)` is its
-  address.
+- C text is a piece: a `const char*` or `char*` appends its text, to its first zero, as a string literal does; a null
+  one stops at a release_assert. `address(p)` is its address.
 - **A piece refers to its object; it is read when the text is written**, after every argument of
   the call is evaluated, as std::format reads its arguments (by reference), and unlike printf's
   copies. `println(cache.hits, " ", cache.get())`, where get() increments the mutable `hits`, prints

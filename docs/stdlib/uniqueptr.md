@@ -31,10 +31,9 @@ Members:
 - `swap(other)`.
 - `element_type`: T; `deleter_type`: D; `pointer`: T*.
 
-*Difference from C++*: a deleter with state is not supported: there is no constructor taking a
-deleter object (`UniquePtr(object, deleter)` does not compile), and `get_deleter()` returns a new
-deleter rather than a reference to a stored one. For a deleter without state, which is what all of
-the game's deleters are, the behavior is C++'s.
+*Difference from C++*: a deleter with state is not supported: there is no constructor taking a deleter object
+(`UniquePtr(object, deleter)` does not compile), and `get_deleter()` returns a new deleter rather than a reference to
+a stored one. For a deleter without state the behavior is C++'s.
 
 `makeUnique<T>(args...)`: `UniquePtr<T>(new T(args...))`, with the arguments forwarded.
 
@@ -44,12 +43,11 @@ What `std::unique_ptr<T[]>` converts to: sole ownership of an array of T on the 
 with its elements (each destroyed, the last first) when the UniqueArray goes, is reset or is
 assigned another array or nullptr. Moved, never copied; a moved-from UniqueArray is empty.
 
-One pointer, as std's (8 bytes: a class with one keeps the size it has in C++, which the game's
-size static_asserts check, `sizeof(Inventory) <= 40`). Every array it holds is laid out as
-`new T[n]` makes it, the ones it makes included: for a T that needs destroying, a cookie before
-the elements holds n (8 bytes, 16 for a T aligned to 16), for any other T the block is the
-elements. So `delete[]` destroys and frees any of them, and an array can go from `new T[n]` to a
-UniqueArray and back through release().
+One pointer, as std's (8 bytes: a class with one keeps the size it has in C++, which a static_assert of its size may
+check). Every array it holds is laid out as `new T[n]` makes it, the ones it makes included: for a T that needs
+destroying, a cookie before the elements holds n (8 bytes, 16 for a T aligned to 16), for any other T the block is the
+elements. So `delete[]` destroys and frees any of them, and an array can go from `new T[n]` to a UniqueArray and back
+through release().
 
 - `UniqueArray()`, `UniqueArray(nullptr)`: empty.
 - `explicit UniqueArray(n)`: makes n value-initialized elements (numbers are zero), as

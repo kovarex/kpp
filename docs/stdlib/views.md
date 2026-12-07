@@ -33,20 +33,18 @@ access; a reverse view's bidirectional).
   iterators, with `*` and `->` of the element; it has `empty()` but no `size()` (std::ranges::distance,
   `distance(view)`, counts them).
 
-A program's own view derives from `ViewInterface<D>`, naming itself (std::ranges::view_interface:
-`class Lines : public ViewInterface<Lines>` with `begin()` and `end()`), which gives it what std's
-gives, from its own begin() and end(): `empty()` of a forward range or of one with a size() (true
-when its size() is 0), `if (view)` and `bool(view)` (not empty), `size()` of a forward range whose
-end minus its begin is its length (that difference, signed, as C++20 has it), `front()` of a forward
-range, `back()` of a bidirectional one whose end is an iterator, and `view[n]` of a random access
-one, each a reference into the view's elements where its iterators give one, and each also for a
-const view when the const view's begin() and end() allow it; front() and back() of an empty view
-assert. A member the view declares itself hides the one given (empty() then asks the view's own
-size()). A member that the view's iterators do not allow is not there: a call of it is an error, and
-a requires-expression asking for it is false. D is a class, not const; a view may name another
-class, as C++ allows when none of the members given is used (OpenTTD's AlternatingView names its
-iterator). A class derived from ViewInterface is a view: another view holds a copy of it, and a
-temporary of it may be viewed (library/view_interface_gives_a_view_its_members).
+A program's own view derives from `ViewInterface<D>`, naming itself (std::ranges::view_interface: `class Lines :
+public ViewInterface<Lines>` with `begin()` and `end()`), which gives it what std's gives, from its own begin() and
+end(): `empty()` of a forward range or of one with a size() (true when its size() is 0), `if (view)` and `bool(view)`
+(not empty), `size()` of a forward range whose end minus its begin is its length (that difference, signed, as C++20
+has it), `front()` of a forward range, `back()` of a bidirectional one whose end is an iterator, and `view[n]` of a
+random access one, each a reference into the view's elements where its iterators give one, and each also for a const
+view when the const view's begin() and end() allow it; front() and back() of an empty view assert. A member the view
+declares itself hides the one given (empty() then asks the view's own size()). A member that the view's iterators do
+not allow is not there: a call of it is an error, and a requires-expression asking for it is false. D is a class, not
+const; a view may name another class, its iterator say, as C++ allows when none of the members given is used. A class
+derived from ViewInterface is a view: another view holds a copy of it, and a temporary of it may be viewed
+(library/view_interface_gives_a_view_its_members).
 
 `ViewableRange<R>` (std::ranges::viewable_range) says, as C++ does, whether a range given as R (as a
 forwarding reference deduces it) can be made a view: a view that R constructs (a temporary view or a
