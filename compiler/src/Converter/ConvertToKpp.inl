@@ -100,8 +100,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // that stay C. They are parsed with the library, not written, and an include of one imports it.
   std::set<std::string> cInterfaceHeaders;
   // and those a line gives by a path, the end of the header's (`include/SDL3/SDL_dialog.h`): where another file of the
-  // conversion has its name (cInterfaceInputs), `/` between the directories
-  std::set<std::string> cInterfacePaths;
+  // conversion has its name (cInterfaceInputs), `/` between the directories; and those a line gives by the name alone
+  std::set<std::string> cInterfacePaths, cInterfaceBareNames;
   // `zstd.h kpp_zstd.h`: an include of zstd.h imports kpp_zstd.h, a header of the overrides that
   // configures it as the library's files do before their includes (`#define
   // ZSTD_STATIC_LINKING_ONLY`), written beside the converted files: kpp's import has no defines.
@@ -129,6 +129,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             cInterfacePaths.insert(header);
             header = header.substr(header.rfind('/') + 1);
           }
+          else
+            cInterfaceBareNames.insert(header);
           cInterfaceHeaders.insert(header);
           if (space != std::string::npos)
             cConfiguredImports[header] = entry.substr(entry.find_first_not_of(" \t", space));
@@ -3598,6 +3600,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::string key = rel.substr(0, rel.size() - ext.size()) + ".kpp";
     FileConverter fc(in, global, symbols);
     fc.cInterfaceHeaders = &cInterfaceHeaders;
+    fc.cInterfacePaths = &cInterfacePaths;
+    fc.cInterfaceBareNames = &cInterfaceBareNames;
     fc.cInterfaceNames = &cInterfaceNames;
     fc.cScopeInterfaceNames = &cScopeInterfaceNames;
     fc.cGivenHeader = givenCHeaders.count(size_t(&in - inputs.data())) > 0;

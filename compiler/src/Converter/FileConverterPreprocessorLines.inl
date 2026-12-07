@@ -1,6 +1,28 @@
 // FileConverterPreprocessorLines.inl: FileConverter's members: preprocessor lines: #define to kpp, #if marks.
 // Part of convert.cpp, included in struct FileConverter's body in Converter/FileConverter.hpp (a file of its own since 2026-11-05, moved without a change).
 
+    // Whether an include of header, whose name (base) a line of c-headers.txt gives, is that interface header: any
+    // include of a name a line gives alone; of one that lines give by paths, an include whose path, past its `./` and
+    // `../`, ends as one of theirs or one of theirs ends as it does, at a `/` (include/SDL3/SDL_dialog.h is
+    // <SDL3/SDL_dialog.h> and "SDL_dialog.h"; sys/types.h is no <opensubdiv/sdc/types.h>, which Blender's conversion
+    // imported as C until 2026-12-07, its c-headers.txt giving the C headers of names of its own files by their paths).
+    bool cInterfaceInclude(const std::string& header, const std::string& base) const
+    {
+      if (!cInterfacePaths || !cInterfaceBareNames || cInterfaceBareNames->count(base))
+        return true;
+      std::string path = header;
+      std::replace(path.begin(), path.end(), '\\', '/');
+      while (path.rfind("./", 0) == 0 || path.rfind("../", 0) == 0)
+        path.erase(0, path.find('/') + 1);
+      auto endsAs = [](const std::string& longer, const std::string& end)
+      {
+        return longer.size() >= end.size() && longer.compare(longer.size() - end.size(), end.size(), end) == 0 &&
+               (longer.size() == end.size() || longer[longer.size() - end.size() - 1] == '/');
+      };
+      return std::any_of(cInterfacePaths->begin(), cInterfacePaths->end(),
+                         [&](const std::string& line) { return endsAs(line, path) || endsAs(path, line); });
+    }
+
     // An object-like #define's body as its uses get it: without comments, continuations and runs of spaces.
     std::string objectMacroBody(const std::string& line) const
     {
@@ -906,7 +928,7 @@
                                                                     {"cfloat", "float.h"}, {"climits", "limits.h"}, {"cstdint", "stdint.h"},
                                                                     {"cstddef", "stddef.h"}, {"cassert", "assert.h"}, {"csignal", "signal.h"},
                                                                     {"clocale", "locale.h"}, {"cwctype", "wctype.h"}, {"cinttypes", "inttypes.h"}};
-          bool cInterface = cInterfaceHeaders && cInterfaceHeaders->count(base);
+          bool cInterface = cInterfaceHeaders && cInterfaceHeaders->count(base) && cInterfaceInclude(header, base);
           if (siblingIncludes && siblingIncludes->count(header))
           {
             // A converted file of this file's directory (Lua's own headers, by names a C library's
