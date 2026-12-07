@@ -9587,8 +9587,10 @@ auto GlobalScope::Impl::Walker::walkSwitchBody(Stmt* body) -> void
 {
   if (!noImplicitFallthroughOn() || !body || body->kind != NodeKind::BlockStmt)
     return walkStmt(body);
-  size_t mark = locals.mark(), savedBlock = blockLocals;
+  size_t mark = locals.mark(), savedBlock = blockLocals, savedScope = scopeLocals;
   blockLocals = mark;
+  if (body != scopeBody)
+    scopeLocals = mark;
   blockStarts.push_back(mark);
   for (Stmt* inner : static_cast<BlockStmt*>(body)->stmts)
   {
@@ -9598,6 +9600,7 @@ auto GlobalScope::Impl::Walker::walkSwitchBody(Stmt* body) -> void
   }
   blockStarts.pop_back();
   blockLocals = savedBlock;
+  scopeLocals = savedScope;
   locals.pop(mark);
 }
 
@@ -15227,11 +15230,13 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         if (part.special == 3)
           walkType(part.convType);
       }
+      NamesScope names(*this, "the function's parameters");
       for (Decl* p : f->params)
       {
         // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
         walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
         checkTypeNamesNoVariable(static_cast<ParamDecl*>(p)->type, p->token); // (a function's own: not a function type's, `gcd(P1::num, P2::num)`, which may be a call)
+        checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
       }
       walkType(f->trailingReturn);
       if (f->trailingReturn)
@@ -15370,7 +15375,7 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       const std::vector<Stmt*>* path = retypePath;
       if (path && path->front() != f->body)
         retypePath = nullptr; // (a function inside the one retyped along a path, a local class's member: its body whole)
-      walkStmt(f->body);
+      names.body(f->body);
       retypePath = path;
       declaredReturnFrames = savedDeclaredReturnFrames;
       checkFunctionEnd(f, autoReturn, autoReturn ? returnFrames.back() : nullptr); // (bodyOf still f: an instance's errors are its own)
@@ -15754,7 +15759,11 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
         if (l.found == Found::No || !l.decl || l.decl->kind != NodeKind::VariableDecl)
           reportCheck(v->token, "extern " + std::string(impl.symbols.name(symbol)) + " in a block: no namespace declares a variable of the name");
         else
+        {
+          checkDeclaredOnce(l.decl, symbol, v->token); // (beside another extern of the variable: one entity)
           locals.push(symbol, l.decl);
+          locals.items.back().token = v->token;
+        }
         // (`extern int x = 5;` in a block, which C++ refuses: until 2026-12-05 its initializer was dropped silently)
         if (v->init)
           reportCheck(v->token, "extern " + std::string(impl.symbols.name(symbol)) +
@@ -15762,13 +15771,18 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
         break;
       }
       if (v->name.parts.size() == 1)
+      {
+        checkDeclaredOnce(v, v->name.parts[0].symbol, v->token);
         locals.push(v->name.parts[0].symbol, v);
+      }
       for (Expr* b : v->structuredBindings)
       {
         // A tuple-like binding names its hidden variable (tupleBindings), any other the object.
         Decl* own = static_cast<NameExpr*>(b)->resolved;
         bool tuple = own && own->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(own)->tupleBinding;
-        locals.push(static_cast<NameExpr*>(b)->name.parts[0].symbol, tuple ? own : v);
+        uint32_t symbol = static_cast<NameExpr*>(b)->name.parts[0].symbol;
+        checkDeclaredOnce(tuple ? own : v, symbol, b->token, true);
+        locals.push(symbol, tuple ? own : v);
         if (tuple)
           locals.items.back().type = own->cachedType.load(std::memory_order_acquire); // as its walk deduced it
       }
@@ -15778,22 +15792,32 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
     {
       auto* c = static_cast<ClassDecl*>(d);
       if (c->name.parts.size() == 1)
+      {
+        checkDeclaredOnce(c, c->name.parts[0].symbol, c->token);
         locals.push(c->name.parts[0].symbol, c);
+      }
       break;
     }
     case NodeKind::EnumDecl:
     {
       auto* e = static_cast<EnumDecl*>(d);
       if (e->name.parts.size() == 1)
+      {
+        checkDeclaredOnce(e, e->name.parts[0].symbol, e->token);
         locals.push(e->name.parts[0].symbol, e);
+      }
       for (Decl* en : e->isClass ? Span<Decl*>{} : e->enumerators) // a scoped enum's stay in it
         if (en->kind == NodeKind::EnumeratorDecl)
+        {
+          checkDeclaredOnce(en, static_cast<EnumeratorDecl*>(en)->name, en->token);
           locals.push(static_cast<EnumeratorDecl*>(en)->name, en);
+        }
       break;
     }
     case NodeKind::UsingAliasDecl:
       if (d->whenKnown != 0) // (a false `when`'s is not checked: design.md 19)
         checkNotLibrary(static_cast<UsingAliasDecl*>(d)->type, d->token);
+      checkDeclaredOnce(d, static_cast<UsingAliasDecl*>(d)->name, d->token);
       locals.push(static_cast<UsingAliasDecl*>(d)->name, d);
       break;
     case NodeKind::UsingDirectiveDecl: // `using namespace Helpers;`
@@ -15821,10 +15845,105 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
     {
       auto* f = static_cast<FunctionDecl*>(d);
       if (f->name.parts.size() == 1 && f->name.parts[0].special == 0)
+      {
+        checkDeclaredOnce(f, f->name.parts[0].symbol, f->token);
         locals.push(f->name.parts[0].symbol, f);
+      }
       break;
     }
     default: break;
+  }
+}
+
+auto GlobalScope::Impl::Walker::checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding) -> void
+{
+  // (not where no scope is known, nor in a walk that repeats one: code generation's retyping of an instance's copy)
+  if (scopeLocals == SIZE_MAX || symbol >= LocalStack::hiddenObject || !d || probing || retypingElements ||
+      keepConstexprBranches || !file || file->isImported)
+    return;
+  // A `when` declaration whose condition this walk found false, or did not decide (a template's own walk of a condition on
+  // its parameters), is not there to clash (design.md 19).
+  auto exists = [](const Decl* x) { return !x->when || x->whenKnown == 1; };
+  if (!exists(d))
+    return;
+  auto namesType = [](const Decl* x) { return x->kind == NodeKind::ClassDecl || x->kind == NodeKind::EnumDecl; };
+  auto defines = [](const Decl* x)
+  {
+    return x->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(x)->isDefinition
+                                          : static_cast<const EnumDecl*>(x)->isDefinition;
+  };
+  auto alias = [](const Decl* x)
+  {
+    return x->kind == NodeKind::UsingAliasDecl || (x->kind == NodeKind::VariableDecl && (x->flags & DF_Typedef));
+  };
+  auto value = [&](const Decl* x)
+  {
+    return x->kind == NodeKind::ParamDecl || x->kind == NodeKind::EnumeratorDecl || x->kind == NodeKind::FunctionDecl ||
+           (x->kind == NodeKind::VariableDecl && !alias(x));
+  };
+  // The type an alias names, as this walk has it; null where it cannot tell (a template's own walk, a dependent type).
+  auto typeNamed = [&](Decl* x) -> const Ty*
+  {
+    Type* t = x->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(x)->type : static_cast<VariableDecl*>(x)->type;
+    const Ty* ty = t ? typeOf(t) : nullptr;
+    return ty && ty->isKnown() && !Impl::mentionsUnknown(ty) ? ty : nullptr;
+  };
+  for (size_t i = scopeLocals; i < locals.items.size(); ++i)
+  {
+    Decl* other = locals.items[i].decl;
+    if (locals.items[i].symbol != symbol || !other || (other == d && !binding) || !exists(other))
+      continue;
+    // Not one overload set (local functions, which are errors of their own), nor a class or an enumeration beside a value,
+    // which hides it ([basic.scope.scope] 4.2, C's `struct stat` beside stat).
+    if ((other->kind == NodeKind::FunctionDecl && d->kind == NodeKind::FunctionDecl) || (namesType(other) && value(d)) ||
+        (value(other) && namesType(d)))
+      continue;
+    // A class or an enumeration declared ahead (`struct Support;`) and defined later, or declared again, is one; two
+    // definitions clash.
+    if (namesType(other) && namesType(d) && other->kind == d->kind && !(defines(other) && defines(d)))
+      continue;
+    // Two names of one type: `using T = i32;` twice, `struct S {};` beside `using S = S;` (a walk that cannot tell the
+    // type leaves them to the instances' walks).
+    if (alias(other) && alias(d))
+    {
+      const Ty* a = typeNamed(other);
+      const Ty* b = typeNamed(d);
+      if (!a || !b || a == b)
+        continue;
+    }
+    else if ((alias(other) && namesType(d)) || (namesType(other) && alias(d)))
+    {
+      const Ty* ty = typeNamed(alias(other) ? other : d);
+      const Decl* named = alias(other) ? d : other;
+      if (!ty || ((ty->kind == TyKind::Class || ty->kind == TyKind::Enum) && ty->decl == named && !ty->isConst && !ty->isVolatile))
+        continue;
+    }
+    // A lambda's copy of a variable it captures, which the walk lists among its own: the variable is the scope's around.
+    bool copy = false;
+    for (size_t k = 0; k < scopeLocals && !copy; ++k)
+      copy = locals.items[k].decl == other;
+    if (copy)
+      continue;
+    std::string name(symbols.name(symbol));
+    // `_` declares a binding or an init-capture of its own each time, as a local (design.md 7.7, C++26's
+    // name-independent declarations); two parameters of the name clash, as in C++.
+    if (name == "_" && d->kind != NodeKind::ParamDecl && other->kind != NodeKind::ParamDecl)
+      return;
+    bool declaredHere = locals.items[i].token != UINT32_MAX; // (a block's `extern` declaration of other)
+    std::string first =
+      Impl::placeFrom(file, declaredHere ? file : other->file, declaredHere ? locals.items[i].token : other->token);
+    bool inBody = blockLocals != SIZE_MAX && scopeLocals <= blockLocals; // (d in a block of the scope, not in its parentheses)
+    std::string twice = "'" + name + "' is declared twice ";
+    if (d->when && other->when)
+      impl.reportCheckerError(file, token, twice + whenWhere() + ": both `when` conditions hold");
+    else if (inBody && i >= blockLocals)
+      impl.reportCheckerError(file, token, twice + "in this block (first at " + first + ")");
+    else if (inBody && scopeOwner)
+      impl.reportCheckerError(file, token, twice + "in one scope (first at " + first + "): a body's outermost block is in the scope of " +
+                                             scopeOwner);
+    else
+      impl.reportCheckerError(file, token, twice + "in one scope (first at " + first + ")");
+    return;
   }
 }
 
@@ -15866,7 +15985,7 @@ auto GlobalScope::Impl::Walker::tupleBindings(VariableDecl* v, const Ty* object)
   bool member = impl.hasMemberGet(e, 0);
   Arena& arena = impl.instanceArena();
   size_t mark = locals.mark();
-  locals.items.push_back({LocalStack::hiddenObject, v, object}); // the object as the calls name it (resolveName)
+  locals.items.push_back({LocalStack::hiddenObject, UINT32_MAX, v, object}); // the object as the calls name it (resolveName)
   for (size_t i = 0; i < n; ++i)
   {
     auto* b = static_cast<NameExpr*>(v->structuredBindings[i]);
@@ -16120,16 +16239,7 @@ auto GlobalScope::Impl::Walker::whenHolds(Decl* d) -> bool
   if (!retypingElements && !probing)
     d->whenSeen = uint8_t((elementWalks ? d->whenSeen : 0) | (*known ? 1 : 2));
   // Several `when`s may declare one name, as an #ifdef/#else pair (`when (c) A t; when (!c) B
-  // t;`); two that exist at once are a clash.
-  uint32_t name = impl.absentName(d); // (a variable's, an alias's, a class's or an enumeration's)
-  if (*known && name != UINT32_MAX)
-    for (size_t i = blockLocals; i < locals.items.size(); ++i)
-      if (Decl* other = locals.items[i].decl; locals.items[i].symbol == name && other && (!other->when || other->whenKnown != 0))
-      {
-        impl.reportCheckerError(file, d->token, "'" + std::string(symbols.name(name)) + "' is declared twice " + whenWhere() +
-                                                    ": both `when` conditions hold");
-        break;
-      }
+  // t;`); two that exist at once are a clash (checkDeclaredOnce, where it is declared).
   return *known;
 }
 
@@ -16198,8 +16308,11 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
   {
     case NodeKind::BlockStmt:
     {
-      size_t mark = locals.mark(), savedBlock = blockLocals;
-      blockLocals = mark;
+      size_t mark = locals.mark(), savedBlock = blockLocals, savedScope = scopeLocals;
+      if (!static_cast<BlockStmt*>(s)->implicitElse) // (the statements after an if as written: the block around it's)
+        blockLocals = mark;
+      if (s != scopeBody) // (a body's outermost block: in the scope of its parameters, its condition)
+        scopeLocals = mark;
       blockStarts.push_back(mark);
       Span<Stmt*> stmts = static_cast<BlockStmt*>(s)->stmts;
       for (size_t k = 0; k < stmts.size(); ++k)
@@ -16210,6 +16323,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       }
       blockStarts.pop_back();
       blockLocals = savedBlock;
+      scopeLocals = savedScope;
       locals.pop(mark);
       break;
     }
@@ -16238,10 +16352,11 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     {
       auto* i = static_cast<IfStmt*>(s);
       size_t mark = locals.mark();
+      NamesScope names(*this, "what the if declares in its parentheses");
       walkStmt(i->init);
       if (i->isConstexpr && keepConstexprBranches && i->constexprKnown >= 0)
       {
-        walkStmt(i->constexprKnown ? i->then : i->else_); // the instance's branch (keepConstexprBranches)
+        names.body(i->constexprKnown ? i->then : i->else_); // the instance's branch (keepConstexprBranches)
         locals.pop(mark);
         break;
       }
@@ -16262,14 +16377,14 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
           i->constexprKnown = int8_t(*known ? 1 : 0);
           if (!retypingElements && !probing)
             i->constexprSeen = uint8_t((elementWalks ? i->constexprSeen : 0) | (*known ? 1 : 2));
-          walkStmt(*known ? i->then : i->else_);
+          names.body(*known ? i->then : i->else_);
           locals.pop(mark);
           break;
         }
       bool undecided = i->isConstexpr && activeSubst;
       undecidedBranches += undecided;
-      walkStmt(i->then);
-      walkStmt(i->else_);
+      names.body(i->then);
+      names.body(i->else_);
       undecidedBranches -= undecided;
       locals.pop(mark);
       break;
@@ -16278,11 +16393,12 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     {
       auto* f = static_cast<ForStmt*>(s);
       size_t mark = locals.mark();
+      NamesScope names(*this, "what the for declares in its parentheses");
       walkStmt(f->init);
       f->cond = noteThisCondition(f->cond);
       walkNode(f->cond);
       walkExpr(f->step);
-      walkStmt(f->body);
+      names.body(f->body);
       locals.pop(mark);
       break;
     }
@@ -16290,6 +16406,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     {
       auto* f = static_cast<RangeForStmt*>(s);
       size_t mark = locals.mark();
+      NamesScope names(*this, "the loop's variable");
       const Ty* range = walkExpr(f->range);
       if (VariableDecl* unbounded = unboundedArray(f->range))
         impl.reportCheckerError(file, f->token, "a range-for over " + std::string(symbols.name(unbounded->name.last().symbol)) +
@@ -16349,7 +16466,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
         for (size_t i = declaredAt; i < locals.items.size(); ++i)
           if (locals.items[i].decl == v)
             locals.items[i].type = loopVarType;
-      walkStmt(f->body);
+      names.body(f->body);
       locals.pop(mark);
       break;
     }
@@ -16359,6 +16476,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       // depends on it; the code generator re-types it per element (as a pack expansion).
       auto* f = static_cast<ForConstexprStmt*>(s);
       size_t mark = locals.mark();
+      NamesScope names(*this, "the loop's variable");
       auto* v = static_cast<TemplateParamDecl*>(f->var);
       walkType(v->valueType);
       if (f->list && f->list->kind == NodeKind::NamedType && isTypesList(static_cast<NamedType*>(f->list)))
@@ -16374,7 +16492,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       bool generic = inGenericTemplate(); // (of what is around the loop: its own variable makes the body generic, unbound)
       locals.push(v->name, v);
       ++forConstexprDepth;
-      walkStmt(f->body);
+      names.body(f->body);
       --forConstexprDepth;
       // The body once per element, the variable bound to it, as the code generator emits it: wherever the elements are
       // known (a function that is no template, an instance), for what the body asserts of each (a failing static_assert
@@ -16432,7 +16550,7 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
             auto it = impl.instanceNameErrors.find(bodyOf);
             errorsBefore = it == impl.instanceNameErrors.end() ? 0 : it->second.size();
           }
-          walkStmt(f->elementBodies.empty() ? f->body : f->elementBodies[i]);
+          names.body(f->elementBodies.empty() ? f->body : f->elementBodies[i]);
           locals.pop(inner);
           if (everyAlternative)
           {
@@ -16472,33 +16590,45 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
     {
       auto* w = static_cast<WhileStmt*>(s);
       size_t mark = locals.mark();
+      NamesScope names(*this, "what the while declares in its condition");
       w->cond = noteThisCondition(w->cond);
       walkNode(w->cond);
-      walkStmt(w->body);
+      names.body(w->body);
       locals.pop(mark);
       break;
     }
     case NodeKind::DoStmt:
-      walkStmt(static_cast<DoStmt*>(s)->body);
+    {
+      // (a declaration as its body, which no block holds, is in a scope of its own, and does not outlive the loop)
+      size_t mark = locals.mark();
+      NamesScope names(*this, nullptr);
+      names.body(static_cast<DoStmt*>(s)->body);
       static_cast<DoStmt*>(s)->cond = static_cast<Expr*>(noteThisCondition(static_cast<DoStmt*>(s)->cond));
       walkExpr(static_cast<DoStmt*>(s)->cond);
+      locals.pop(mark);
       break;
+    }
     case NodeKind::SwitchStmt:
     {
       auto* w = static_cast<SwitchStmt*>(s);
       checkCaseEnds(w->body, !w->cRules);
       size_t mark = locals.mark();
+      NamesScope names(*this, "what the switch declares in its parentheses");
       walkStmt(w->init);
       walkNode(w->cond);
       checkSwitchOnClass(w);
       if (w->cRules)
       {
         ++cSwitchBodies;
-        walkStmt(w->body); // (C's or C++'s switch: one scope, its labels and `[[fallthrough]];` C++'s)
+        names.body(w->body); // (C's or C++'s switch: one scope, its labels and `[[fallthrough]];` C++'s)
         --cSwitchBodies;
       }
       else
+      {
+        scopeBody = w->body; // (its case groups: in the scope of what its parentheses declare)
         walkSwitchBody(w->body);
+        scopeBody = nullptr;
+      }
       checkCaseValues(w->body);
       checkCaseTypes(w);
       locals.pop(mark);
@@ -16598,9 +16728,10 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       for (const TryStmt::Handler& h : t->handlers)
       {
         size_t mark = locals.mark();
+        NamesScope names(*this, "the handler's parameter");
         if (h.param)
           walkParam(static_cast<ParamDecl*>(h.param));
-        walkStmt(h.body);
+        names.body(h.body);
         locals.pop(mark);
       }
       break;
@@ -17332,6 +17463,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (generic)
         environment = locals.items; // what the body can see, kept for typing it for each call
       size_t mark = locals.mark();
+      NamesScope names(*this, "the lambda's parameters and captures");
       for (const LambdaCapture& cap : l->captures)
       {
         if (cap.decl)
@@ -17435,6 +17567,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         auto* pd = static_cast<ParamDecl*>(p);
         walkParam(pd);
+        checkDeclaredOnce(p, pd->name, p->token);
+        // `[x](i32 x)`: a parameter of the name of a variable it captures by name ([expr.prim.lambda.capture] 5), which the
+        // body could not tell apart
+        for (const LambdaCapture& cap : l->captures)
+          if (!cap.isThis && !cap.decl && cap.symbol == pd->name && pd->name != UINT32_MAX && !probing && file && !file->isImported)
+            impl.reportCheckerError(file, p->token, "'" + std::string(symbols.name(pd->name)) +
+                                                        "' is a parameter of the lambda and a variable it captures: rename the parameter");
         const Ty* t = impl.declaredTypeOf(p, activeSubst, 0);
         // As this walk sees the type, its locals included: `const Layers::value_type&` with
         // `using Layers = ...;` in a function around the lambda, which the declaration's own
@@ -17469,7 +17608,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // after `auto f = [&] { return 5; };` that calls f was "a conversion from void to int32").
       const std::vector<Stmt*>* path = retypePath;
       retypePath = nullptr;
-      walkStmt(l->body);
+      names.body(l->body);
       retypePath = path;
       markTextCapture(l, mark);
       const Ty* deduced = returnFrames.back();

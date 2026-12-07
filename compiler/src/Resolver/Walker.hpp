@@ -42,8 +42,55 @@
     const Ty* deducedLocal = nullptr;  // the `auto` type walkDecl just deduced, for walkLocalDecl
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
-    size_t blockLocals = 0;            // where the innermost block's locals start (a `when` clash: whenHolds)
+    size_t blockLocals = 0;            // where the innermost block's locals start (checkDeclaredOnce's message)
     std::vector<size_t> blockStarts;   // where each enclosing block's locals start, the innermost last (whenUse)
+    // Where the locals of the scope a declaration is in start, which it may not declare again (checkDeclaredOnce): the
+    // innermost block's, a case group's, or what a function, lambda, handler, if, for, while or switch declares before its
+    // body, the scope of the body's outermost block too ([basic.scope.block] 2). SIZE_MAX: none known (a walk that starts
+    // inside a body, the locals around it given), nothing checked until a block begins one.
+    size_t scopeLocals = SIZE_MAX;
+    const Stmt* scopeBody = nullptr;   // the body whose outermost block is in the scope begun at scopeLocals
+    const char* scopeOwner = nullptr;  // what declares the names that scope begins with, for a message ("the function's parameters")
+    // A scope of names that begins where it is made, at a function's parameters or an if's parentheses, and ends with it
+    // (blockLocals SIZE_MAX until its body's block begins).
+    struct NamesScope
+    {
+      NamesScope(Walker& w, const char* owner)
+        : walker(w), at(w.locals.mark()), outer(w.scopeLocals), outerBlock(w.blockLocals), outerBody(w.scopeBody), owner(owner),
+          outerOwner(w.scopeOwner)
+      {
+        w.scopeLocals = at;
+        w.blockLocals = SIZE_MAX;
+        w.scopeBody = nullptr;
+        w.scopeOwner = owner;
+      }
+      ~NamesScope()
+      {
+        walker.scopeLocals = outer;
+        walker.blockLocals = outerBlock;
+        walker.scopeBody = outerBody;
+        walker.scopeOwner = outerOwner;
+      }
+      // Walks s, the body: its outermost block is in this scope. An implicit else (design.md 7.4) is the statements after
+      // the if as written, in the scope of the block around it.
+      void body(Stmt* s)
+      {
+        bool implicitElse = s && s->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(s)->implicitElse;
+        walker.scopeLocals = implicitElse ? outer : at;
+        walker.blockLocals = implicitElse ? outerBlock : SIZE_MAX;
+        walker.scopeOwner = implicitElse ? outerOwner : owner;
+        walker.scopeBody = s;
+        walker.walkStmt(s);
+        walker.scopeLocals = at;
+        walker.blockLocals = SIZE_MAX;
+        walker.scopeOwner = owner;
+        walker.scopeBody = nullptr;
+      }
+      Walker& walker;
+      size_t at, outer, outerBlock;
+      const Stmt* outerBody;
+      const char *owner, *outerOwner;
+    };
     int undecidedBranches = 0;         // inside an instance's `if constexpr` branch this walk could not decide
     // Under --no-implicit-fallthrough, of the switches checkCaseEnds saw: their labels (any other is nested in a
     // statement) and each `fallthrough;` ending a group with another after it (any other is misplaced).
@@ -376,6 +423,16 @@
     // (their specialisations and instances have bodies of their own) nor a `conditional(...)` one
     // (alternatives of which one exists).
     void checkDefinedOnce(FunctionDecl* f);
+    // A name a scope declares twice is an error, as in C++ ([basic.scope.scope] 4, [basic.scope.block] 2; design.md, "The
+    // core language"): d declares symbol at token, in the scope begun at scopeLocals, which holds a block's locals (a case
+    // group's), and for a body's outermost block what is declared for it: the parameters of its function, lambda or
+    // handler, a lambda's captures, what an if, for, while or switch declares in its parentheses. Not two declarations of
+    // one entity (`extern` declarations of one variable, aliases of one type), nor a class or enumeration beside a
+    // variable, an enumerator or a function, which hides it as in C++; a `when` declaration only where its condition holds
+    // (design.md 19). A nested block declares a name again, hiding the outer one. binding: d is a structured binding's
+    // object, which an earlier binding of the declaration names too (`auto [a, a] = pair;`), not d declared again (a
+    // variable is declared before its initializer and again after it).
+    void checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding = false);
     // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
     // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
     void checkSpecializesTemplate(FunctionDecl* f);

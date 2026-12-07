@@ -1,0 +1,35 @@
+// spec: kpp's scopes declare a name once too: a case group (design.md, "No implicit fallthrough", rule 4) as a block, in the scope of what its switch declares in its parentheses, and the statements after an `if constexpr` whose branch leaves, which are its implicit else (design.md 7.4), in the block they are written in: a second local of a name there is an error, as in one block; each case group may declare a name of its own (language/local_hides_a_name_of_an_outer_block)
+// factorio: none; beside language/local_declared_twice_in_one_block_is_error
+// error: local_declared_twice_in_a_case_group_or_after_an_if_constexpr_is_error.kpp:14: error: 'speed' is declared twice in this block (first at line 13)
+// error: local_declared_twice_in_a_case_group_or_after_an_if_constexpr_is_error.kpp:17: error: 'base' is declared twice in one scope (first at line 10): a body's outermost block is in the scope of what the switch declares in its parentheses
+// error: local_declared_twice_in_a_case_group_or_after_an_if_constexpr_is_error.kpp:28: error: 'kind' is declared twice in this block (first at line 25)
+enum class Mode { Walk, Run };
+
+i32 speedOf(Mode mode)
+{
+  switch (i32 base = 2; mode)
+  {
+    case Mode::Walk:
+      i32 speed = base;
+      i32 speed = base + 1;
+      return speed;
+    case Mode::Run:
+      i32 base = 5;
+      return base;
+  }
+}
+
+template<typename T>
+i32 kindOf()
+{
+  i32 kind = 1;
+  if constexpr (std::isSame<T, i32>)
+    return kind;
+  i32 kind = 2;
+  return kind;
+}
+
+i32 main()
+{
+  return speedOf(Mode::Run) + kindOf<f32>();
+}

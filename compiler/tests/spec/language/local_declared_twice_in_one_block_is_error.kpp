@@ -1,0 +1,24 @@
+// spec: a block declares a name once, as in C++ ([basic.scope.scope] 4, clang's "redefinition"): a second local of the name in the same block is an error, of the same type or another, beside the first in one declaration (`i32 a = 1, a = 2;`) or a structured binding's; a block nested in it may declare the name again, hiding the outer one (language/local_hides_a_name_of_an_outer_block)
+// factorio: none; found in kpp.net's registry service: `i32 top = 1; i32 a = top; bool top = false;` compiled, a second variable from there on (a = 1, top = false), the clash shown only by a later use's conversion error or an unused first
+// error: local_declared_twice_in_one_block_is_error.kpp:17: error: 'top' is declared twice in this block (first at line 15)
+// error: local_declared_twice_in_one_block_is_error.kpp:19: error: 'count' is declared twice in this block (first at line 19)
+// error: local_declared_twice_in_one_block_is_error.kpp:21: error: 'x' is declared twice in this block (first at line 20)
+// error: local_declared_twice_in_one_block_is_error.kpp:22: error: 'z' is declared twice in this block (first at line 22)
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 main()
+{
+  i32 top = 1;
+  i32 a = top;
+  bool top = false;
+  std::println("a = ", a, ", top = ", top);
+  i32 count = 1, count = 2;
+  auto [x, y] = Point(3, 4);
+  f64 x = 0.5;
+  auto [z, z] = Point(5, 6);
+  return count + i32(x) + y + z;
+}

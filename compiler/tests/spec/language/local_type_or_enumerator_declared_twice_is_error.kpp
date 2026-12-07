@@ -1,0 +1,32 @@
+// spec: a block's classes, enumerations, aliases and an unscoped enumeration's enumerators are its names too, each declared once as in C++ ([basic.scope.scope] 4): two definitions of a local class's name, an alias of another type than the first's, an enumerator beside a variable of its name and a local beside an `extern` declaration of its name are errors; a class declared ahead and defined later (classes/local_class_declared_ahead), an alias repeated with the same type, two `extern` declarations of one variable and a class beside a variable of its name (which hides it, C's `struct stat` beside stat()) are not (language/local_hides_a_name_of_an_outer_block)
+// factorio: none; beside language/local_declared_twice_in_one_block_is_error
+// error: local_type_or_enumerator_declared_twice_is_error.kpp:17: error: 'Cell' is declared twice in this block (first at line 13)
+// error: local_type_or_enumerator_declared_twice_is_error.kpp:22: error: 'Count' is declared twice in this block (first at line 21)
+// error: local_type_or_enumerator_declared_twice_is_error.kpp:24: error: 'Red' is declared twice in this block (first at line 23)
+// error: local_type_or_enumerator_declared_twice_is_error.kpp:26: error: 'total' is declared twice in this block (first at line 25)
+// error: local_type_or_enumerator_declared_twice_is_error.kpp:28: error: 'limit' is declared twice in this block (first at line 27)
+i32 total = 10;
+i32 limit = 20;
+
+i32 main()
+{
+  struct Cell
+  {
+    i32 v = 1;
+  };
+  struct Cell
+  {
+    i32 w = 2;
+  };
+  using Count = i32;
+  using Count = i64;
+  enum Color { Red, Green };
+  i32 Red = 5;
+  extern i32 total;
+  i32 total = 3;
+  i32 limit = 1;
+  extern i32 limit;
+  Cell c;
+  Count n = 4;
+  return c.w + i32(n) + Red + Green + total + limit;
+}

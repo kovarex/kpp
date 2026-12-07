@@ -1,0 +1,70 @@
+// spec: a block nested in another may declare a name the outer one has, hiding it until it ends, as in C++: a nested block, a lambda's body (beside a variable around it that `[&]` or `[=]` would capture), a for's or an if's parentheses (an else-if's beside its if's: each statement a scope of its own), a for in a while's body beside the while's variable, each case group of a switch (design.md, "No implicit fallthrough", rule 4), a function pointer's parameter beside a local; and one block may repeat an alias of the same type, `extern` declarations of one variable and `_`, a name of its own each time (design.md 7.7), as structured bindings' too, and declare a class beside a variable of its name, which hides it
+// factorio: none; beside language/local_declared_twice_in_one_block_is_error
+i32 total = 10;
+
+i32 next(i32 n) { return n + 1; }
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+enum class Mode { Walk, Run };
+
+i32 speedOf(Mode mode)
+{
+  switch (mode)
+  {
+    case Mode::Walk:
+      i32 speed = 1;
+      return speed;
+    case Mode::Run:
+      i32 speed = 3;
+      return speed;
+  }
+}
+
+i32 main()
+{
+  i32 x = 1;
+  {
+    i32 x = 2;
+    std::println("inner x = ", x);
+  }
+  std::println("outer x = ", x);
+  auto byReference = [&] { i32 x = 3; return x; };
+  auto byCopy = [=] { i32 x = 4; return x; };
+  std::println("lambdas: ", byReference(), " ", byCopy());
+  for (i32 x = 5; x < 6; ++x)
+    std::println("for's x = ", x);
+  if (i32 found = next(x) - 2)
+    std::println("if's found = ", found);
+  else if (i32 found = next(x))
+    std::println("else if's found = ", found);
+  i32 rounds = 1;
+  while (i32 left = rounds)
+  {
+    for (i32 left = 0; left < 2; ++left)
+      std::println("for's left = ", left);
+    rounds = rounds - left;
+  }
+  std::println("speeds: ", speedOf(Mode::Walk), " ", speedOf(Mode::Run));
+  i32 (*report)(i32 x) = next;
+  std::println("report: ", report(x));
+  using Count = i32;
+  using Count = i32;
+  Count count = 7;
+  struct Marker
+  {
+    i32 v = 8;
+  };
+  i32 Marker = 9;
+  extern i32 total;
+  extern i32 total;
+  std::println("count = ", count, ", Marker = ", Marker, ", total = ", total);
+  auto [_, top] = Point(1, 2);
+  auto [_, bottom] = Point(3, 4);
+  std::println("top = ", top, ", bottom = ", bottom);
+  return 0;
+}

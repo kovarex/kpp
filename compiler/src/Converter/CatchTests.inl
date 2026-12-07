@@ -355,6 +355,105 @@ namespace catchtests
     return section;
   }
 
+  // The names a statement at the top of a body declares, read as kpp's parser reads a statement, without name lookup
+  // (design.md 22): a (qualified) name with its template arguments, `*`, `&`, `&&`, `^` and `const` after it, then the
+  // declared name and what may follow one (`;`, `=`, `(`, `{`, `[`, `,`), and the names after its commas outside
+  // brackets; `auto [a, b] = ...`; a local class's, enumeration's or alias's name. A name read that nothing declares
+  // only keeps a section's block (sectionBodies); a name missed is the converted test's error, "declared twice".
+  static std::vector<std::string> declaredNames(const Scanned& s, const Statement& st)
+  {
+    std::vector<std::string> tokens;
+    for (size_t k = st.start; k < st.end;)
+    {
+      char c = s.masked[k];
+      if (isspace((unsigned char)c))
+      {
+        ++k;
+        continue;
+      }
+      size_t from = k;
+      if (isIdentChar(c))
+        while (k < st.end && isIdentChar(s.masked[k]))
+          ++k;
+      else if (k + 1 < st.end && (s.masked.compare(k, 2, "::") == 0 || s.masked.compare(k, 2, "&&") == 0))
+        k += 2;
+      else
+        ++k;
+      tokens.push_back(s.masked.substr(from, k - from));
+    }
+    auto name = [&](size_t i)
+    {
+      static const std::set<std::string> keywords = {"return", "throw", "delete", "goto", "case", "default", "if", "else", "for",
+                                                      "while", "do", "switch", "try", "catch", "break", "continue", "new",
+                                                      "this", "sizeof", "static_assert", "assert", "release_assert", "fallthrough",
+                                                      "co_return", "co_yield", "co_await", "operator", "true", "false", "nullptr"};
+      return i < tokens.size() && (isalpha((unsigned char)tokens[i][0]) || tokens[i][0] == '_') && !keywords.count(tokens[i]);
+    };
+    auto declares = [&](size_t i) { return i < tokens.size() && strchr(";=({[,", tokens[i][0]) && tokens[i].size() == 1; };
+    size_t i = 0;
+    static const std::set<std::string> specifiers = {"const", "static", "constexpr", "volatile", "thread_local", "mutable", "inline"};
+    while (i < tokens.size() && specifiers.count(tokens[i]))
+      ++i;
+    if (i + 1 < tokens.size() && (tokens[i] == "struct" || tokens[i] == "class" || tokens[i] == "union" || tokens[i] == "enum"))
+    {
+      size_t at = i + 1 + (tokens[i] == "enum" && (tokens[i + 1] == "class" || tokens[i + 1] == "struct"));
+      return name(at) ? std::vector<std::string>{tokens[at]} : std::vector<std::string>{};
+    }
+    if (i + 2 < tokens.size() && tokens[i] == "using" && name(i + 1) && tokens[i + 2] == "=")
+      return {tokens[i + 1]};
+    if (!name(i) || tokens[i] == "using")
+      return {};
+    // `auto [a, b] = ...` (`auto& [a, b]`, `const auto [a, b]`)
+    size_t j = i + 1;
+    while (j < tokens.size() && (tokens[j] == "&" || tokens[j] == "&&"))
+      ++j;
+    if (tokens[i] == "auto" && j < tokens.size() && tokens[j] == "[")
+    {
+      std::vector<std::string> out;
+      for (++j; j < tokens.size() && tokens[j] != "]"; ++j)
+        if (name(j))
+          out.push_back(tokens[j]);
+      return out;
+    }
+    // the type: a qualified name and its template arguments
+    for (j = i + 1; j < tokens.size();)
+      if (tokens[j] == "::" && name(j + 1))
+        j += 2;
+      else if (tokens[j] == "<")
+      {
+        int depth = 0;
+        for (; j < tokens.size(); ++j)
+          if (tokens[j] == "<")
+            ++depth;
+          else if (tokens[j] == ">" && --depth == 0)
+            break;
+        if (j == tokens.size())
+          return {};
+        ++j;
+      }
+      else
+        break;
+    // a declarator: `*`, `&`, `&&`, `^` and `const`, then its name; the next ones after the commas outside brackets
+    std::vector<std::string> out;
+    for (bool first = true;; first = false)
+    {
+      while (j < tokens.size() && (tokens[j] == "*" || tokens[j] == "&" || tokens[j] == "&&" || tokens[j] == "^" || tokens[j] == "const"))
+        ++j;
+      if (!name(j) || !declares(j + 1))
+        return first ? std::vector<std::string>{} : out;
+      out.push_back(tokens[j]);
+      int depth = 0;
+      for (++j; j < tokens.size() && !(depth == 0 && tokens[j] == ","); ++j)
+        if (tokens[j] == "(" || tokens[j] == "[" || tokens[j] == "{")
+          ++depth;
+        else if (tokens[j] == ")" || tokens[j] == "]" || tokens[j] == "}")
+          --depth;
+      if (j == tokens.size())
+        return out;
+      ++j;
+    }
+  }
+
   // The test's body (its braces at open and close) once for each section at its top, with the section's
   // name: the statements outside sections and that section's, in their order (Catch2 runs the test once per
   // section). The section's statements take its place, or its block where statements outside sections follow
@@ -401,7 +500,22 @@ namespace catchtests
         bool last = true;
         for (size_t j = k + 1; j < statements->size(); ++j)
           last = last && sections[j].has_value();
-        if (!last)
+        // (one level out it would declare a name a second time where a statement outside sections declares it, which
+        // in C++ the section's block hides: that block stays)
+        bool clash = false;
+        std::optional<std::vector<Statement>> own = topStatements(s, section.blockOpen, section.blockClose);
+        if (last && own)
+        {
+          std::set<std::string> outside;
+          for (size_t j = 0; j < statements->size(); ++j)
+            if (!sections[j])
+              for (std::string& declared : declaredNames(s, (*statements)[j]))
+                outside.insert(std::move(declared));
+          for (const Statement& ownStatement : *own)
+            for (const std::string& declared : declaredNames(s, ownStatement))
+              clash = clash || outside.count(declared);
+        }
+        if (!last || !own || clash)
         {
           body += s.text.substr(section.blockOpen, st.end - section.blockOpen);
           continue;

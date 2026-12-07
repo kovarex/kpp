@@ -1160,9 +1160,11 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   stays fine: `obj.check(x)` and `this.check(x)` are member access, never the statement.
 - **Catch2's tests** convert to these too: in a file that includes Catch2's header the converter writes its macros in
   kpp's syntax (Converter/CatchTests.inl). `CHECK` is `check` and `REQUIRE` `require`, a test's name its words as an
-  identifier, each `SECTION` a test of its own (Catch2 runs the test once per section), a `GENERATE` a loop over its
-  values, and `INFO` and `CAPTURE` the messages of the checks after them; what has no counterpart stays Catch2's
-  macro, a compile error. `kpp --test --this-pointer` builds such tests before the passes convert `this`.
+  identifier, each `SECTION` a test of its own (Catch2 runs the test once per section): the statements outside
+  sections and the section's, whose block stays where one of its names is declared outside it too (a scope declares a
+  name once, "The core language"), a `GENERATE` a loop over its values, and `INFO` and `CAPTURE` the messages of the
+  checks after them; what has no counterpart stays Catch2's macro, a compile error. `kpp --test --this-pointer` builds
+  such tests before the passes convert `this`.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on
@@ -3595,6 +3597,21 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
 
 - **Files and scope.** No `#include`; the project is the set of files given to the compiler. Every top-level
   declaration is visible in every file, in any order. Namespaces as in C++.
+- **A scope declares a name once, as in C++** ([basic.scope.scope] 4). A second local of a name its block already
+  declares is an error, "'x' is declared twice in this block", whatever the two are: variables, structured bindings,
+  classes, enumerations, aliases or an unscoped enumeration's enumerators, in one declaration too (`i32 a = 1, a = 2;`).
+  A body's outermost block is in the scope of what is declared for it ([basic.scope.block] 2): a function's, a
+  lambda's or a handler's parameters, a lambda's captures, and what an if, a for, a while or a switch declares in its
+  parentheses (a range-for's variable), so a local of such a name there is an error too. A case group is a block of
+  its own in the scope of its switch's parentheses ("No implicit fallthrough", rule 4), and the implicit else after an
+  `if constexpr` (7.4) is statements of the block it is written in. Two parameters of one name are an error, and so is
+  a lambda's parameter of the name of a variable it captures (`[x](i32 x)`, [expr.prim.lambda.capture] 5). A nested
+  block, a lambda's body and the parentheses of an if, a for, a while or a switch inside a block may declare a name of
+  the scope around them, hiding it to their end. No clash, as in C++: a class or an enumeration declared ahead and
+  defined later, `extern` declarations of one variable, an alias repeated with the same type, a class or an
+  enumeration beside a variable, an enumerator or a function of its name (which hides the type's name), and `_`, which
+  declares a name of its own each time (7.7) but as two parameters. Two `when` declarations of one name clash where
+  both conditions hold (section 19).
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
   of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
   enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its

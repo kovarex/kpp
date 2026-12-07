@@ -1,0 +1,52 @@
+// Catch2's sections as kpp's tests: a section's statements go one level out into its test, unless one of them
+// declares a name that a statement of the test outside sections declares, which C++'s section block hides: that
+// block stays (kpp declares a name once in a block, as C++ does).
+
+struct Reading
+{
+	i32 value = 0;
+	bool valid = false;
+};
+
+private Reading readPacket(i32 x)
+{
+	return Reading{x, x > 0};
+}
+
+test Packets_BoundAgain
+{
+	bool valid = readPacket(1).valid;
+	i32 first = 1, second = 2;
+	check(valid);
+	check(first + second == 3);
+
+	{
+		auto [value, valid] = readPacket(-1);
+		check(!valid);
+		check(value == -1);
+	}
+}
+
+test Packets_SecondAgain
+{
+	bool valid = readPacket(1).valid;
+	i32 first = 1, second = 2;
+	check(valid);
+	check(first + second == 3);
+
+	{
+		i32 second = first + 2;
+		check(second == 3);
+	}
+}
+
+test Packets_NewNamesOnly
+{
+	bool valid = readPacket(1).valid;
+	i32 first = 1, second = 2;
+	check(valid);
+	check(first + second == 3);
+
+	i32 third = first + second;
+	check(third == 3);
+}

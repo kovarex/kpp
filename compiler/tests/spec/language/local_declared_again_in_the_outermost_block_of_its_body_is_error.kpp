@@ -1,0 +1,73 @@
+// spec: the outermost block of a body is in the scope of what is declared for it, as in C++ ([basic.scope.block] 2): of a function's, a lambda's or a handler's parameters, a lambda's init-captures, and what an if, a for, a while or a switch declares in its parentheses (a range-for's variable; a switch's for each case group); a local of such a name in that block is an error, a block nested in it may declare the name again (language/local_hides_a_name_of_an_outer_block)
+// factorio: none; beside language/local_declared_twice_in_one_block_is_error
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:14: error: 'size' is declared twice in one scope (first at line 12): a body's outermost block is in the scope of the function's parameters
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:20: error: 'n' is declared twice in one scope (first at line 20): a body's outermost block is in the scope of the lambda's parameters and captures
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:21: error: 'offset' is declared twice in one scope (first at line 21): a body's outermost block is in the scope of the lambda's parameters and captures
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:29: error: 'doubled' is declared twice in one scope (first at line 27): a body's outermost block is in the scope of what the if declares in its parentheses
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:34: error: 'i' is declared twice in one scope (first at line 32): a body's outermost block is in the scope of what the for declares in its parentheses
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:39: error: 'value' is declared twice in one scope (first at line 37): a body's outermost block is in the scope of the loop's variable
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:44: error: 'left' is declared twice in one scope (first at line 42): a body's outermost block is in the scope of what the while declares in its condition
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:50: error: 'tripled' is declared twice in one scope (first at line 47): a body's outermost block is in the scope of what the switch declares in its parentheses
+// error: local_declared_again_in_the_outermost_block_of_its_body_is_error.kpp:65: error: 'failure' is declared twice in one scope (first at line 63): a body's outermost block is in the scope of the handler's parameter
+i32 grow(i32 size)
+{
+  i32 size = 2;
+  return size;
+}
+
+i32 viaLambdas()
+{
+  auto twice = [](i32 n) { i32 n = 4; return n * 2; };
+  auto shifted = [offset = 1] { i32 offset = 2; return offset; };
+  return twice(1) + shifted();
+}
+
+i32 pick(i32 c)
+{
+  if (i32 doubled = c * 2)
+  {
+    i32 doubled = 3;
+    return doubled;
+  }
+  for (i32 i = 0; i < c; ++i)
+  {
+    i32 i = 5;
+    return i;
+  }
+  for (i32 value : {1, 2})
+  {
+    i32 value = 7;
+    return value;
+  }
+  while (i32 left = c - 1)
+  {
+    i32 left = 0;
+    return left;
+  }
+  switch (i32 tripled = c * 3)
+  {
+    case 1:
+      i32 tripled = 4;
+      return tripled;
+    default:
+      return 0;
+  }
+}
+
+i32 guarded()
+{
+  try
+  {
+    throw 5;
+  }
+  catch (i32 failure)
+  {
+    i32 failure = 6;
+    return failure;
+  }
+}
+
+i32 main()
+{
+  return grow(1) + viaLambdas() + pick(2) + guarded();
+}

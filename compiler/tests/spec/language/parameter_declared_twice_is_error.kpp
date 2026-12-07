@@ -1,0 +1,26 @@
+// spec: a function's or a lambda's parameters are one scope, and a lambda's parameter may not repeat a variable it captures by name, as in C++ ([basic.scope.scope] 4, [expr.prim.lambda.capture] 5): `f(i32 a, i32 a)`, `[](i32 a, i32 a)`, `[x](i32 x)`, `[&x](i32 x)` and `[x = 1](i32 x)` are errors; a lambda's parameter of a name around it that it does not capture by name hides it (`[&](i32 x)`)
+// factorio: none; beside language/local_declared_twice_in_one_block_is_error
+// error: parameter_declared_twice_is_error.kpp:8: error: 'a' is declared twice in one scope (first at line 8)
+// error: parameter_declared_twice_is_error.kpp:15: error: 'a' is declared twice in one scope (first at line 15)
+// error: parameter_declared_twice_is_error.kpp:16: error: 'x' is a parameter of the lambda and a variable it captures: rename the parameter
+// error: parameter_declared_twice_is_error.kpp:17: error: 'x' is a parameter of the lambda and a variable it captures: rename the parameter
+// error: parameter_declared_twice_is_error.kpp:18: error: 'y' is declared twice in one scope (first at line 18)
+i32 sum(i32 a, i32 a)
+{
+  return a;
+}
+
+i32 viaLambdas(i32 x)
+{
+  auto add = [](i32 a, i32 a) { return a; };
+  auto byCopy = [x](i32 x) { return x; };
+  auto byReference = [&x](i32 x) { return x; };
+  auto initialized = [y = 1](i32 y) { return y; };
+  auto hiding = [&](i32 x) { return x; };
+  return add(1, 2) + byCopy(3) + byReference(4) + initialized(5) + hiding(6);
+}
+
+i32 main()
+{
+  return sum(1, 2) + viaLambdas(7);
+}
