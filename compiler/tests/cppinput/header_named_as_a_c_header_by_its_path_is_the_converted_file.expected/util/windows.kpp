@@ -1,0 +1,2 @@
+// a header of the program's own, named as Windows' header is (Cycles' util/windows.h)
+inline i32 windowsHelper() { return 7; }

@@ -470,8 +470,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           converted = true;
           // A converted file beside it (C: any converted file of the library, by whatever name: zstd's "zstd_internal.h",
           // which the game's rule would take for zstd's interface by its prefix), but an interface header of the library
-          // (c-headers.txt), which stays C and is imported, whatever file of the conversion has its name too.
-          if (!cInterfaceInputs.count(it->second) && ((&c == &candidates[0] && !name.has_parent_path()) || inputs[k].c))
+          // (c-headers.txt), which stays C and is imported, whatever file of the conversion has its name too. And in C++ a
+          // converted file that the include names by a path: Blender's include tree writes Cycles' includes as
+          // "intern/cycles/util/windows.h", a header of its own, which until 2026-12-07 was imported as Windows'
+          // windows.h (by its name), and Blender's whole C import failed on Linux.
+          if (!cInterfaceInputs.count(it->second) && (&c == &candidates[0] || name.has_parent_path() || inputs[k].c))
             siblingIncludes[k].insert(name.string());
           // (C: an interface header that the file includes by a path from its own directory that no include directory of
           // the library gives, SDL3's "./khronos/vulkan/vulkan.h" and "../../video/khronos/vulkan/vulkan.h": imported by
