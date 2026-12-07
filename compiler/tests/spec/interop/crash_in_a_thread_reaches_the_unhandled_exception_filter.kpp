@@ -1,10 +1,86 @@
-// spec: an access violation in a worker std::Thread, several calls deep in a job a std::Function holds (the shape of the game's render workers: WorkerThread::loop's try, a lambda, EntityRenderer::threadJob, prepareRow), reaches the process's unhandled-exception filter, which a crash report is, in every configuration (`before the crash`, `filter reached: 1 on the worker`, and the filter's exit 0)
+// spec: an access violation in a worker std::Thread, several calls deep in a job a std::Function holds (the shape of the game's render workers: WorkerThread::loop's try, a lambda, EntityRenderer::threadJob, prepareRow), reaches the process's unhandled-exception filter, which a crash report is, in every configuration. A vectored handler walks the stack first as the search does, frame by frame from each one's unwind information, and names a frame that would end the walk short of the thread's start (`before the crash`, `the walk reaches the thread's start`, `filter reached: 1 on the worker`, and the filter's exit 0)
 // kovarex's finding: the game's Windows release build closed with no crash report after a null access in a render worker, where its handler should have logged the stack and written a dump
-// target: windows (windows.h)
+// kpp: --lib -ldbghelp
+// target: windows (windows.h, dbghelp.h)
 extern "C" import "windows.h";
+extern "C" import "dbghelp.h";
 extern "C" import "stdlib.h";
 
 DWORD mainThread = 0;
+
+HMODULE moduleOf(DWORD64 address)
+{
+  HMODULE module = nullptr;
+  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)address,
+                     &module);
+  return module;
+}
+
+std::String where(DWORD64 address)
+{
+  HMODULE module = moduleOf(address);
+  if (!module)
+    return std::toString("0x", std::hex(address));
+  char path[MAX_PATH] = {};
+  GetModuleFileNameA(module, path, MAX_PATH);
+  std::StringView file(path);
+  if (module != GetModuleHandleA(nullptr))
+    return std::toString(file.substr(file.rfind('\\') + 1), "+0x", std::hex(address - DWORD64(module)));
+  std::String text = std::toString("the program+0x", std::hex(address - DWORD64(module)));
+  // (its function's name from the PDB beside the executable, where the build wrote one)
+  path[file.rfind('\\')] = 0;
+  HANDLE process = GetCurrentProcess();
+  u64 buffer[(sizeof(SYMBOL_INFO) + 512) / 8 + 1] = {};
+  SYMBOL_INFO* symbol = (SYMBOL_INFO*)buffer;
+  symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+  symbol->MaxNameLen = 512;
+  DWORD64 displacement = 0;
+  if (SymInitialize(process, path, TRUE) && SymFromAddr(process, address, &displacement, symbol))
+    text << " (" << std::StringView(symbol->Name) << ")";
+  return text;
+}
+
+// The dispatcher's walk, taken first from a vectored handler: each frame's unwind information (.pdata)
+// gives its caller, and a frame without any is a leaf's. A frame the walk cannot leave, or one in the
+// program with no unwind information, is where the search would stop short of the thread's start, whose
+// handler calls the filter.
+LONG walk(EXCEPTION_POINTERS* e)
+{
+  if (e->ExceptionRecord->ExceptionCode != 0xC0000005u)
+    return EXCEPTION_CONTINUE_SEARCH;
+  CONTEXT context = *e->ContextRecord;
+  MEMORY_BASIC_INFORMATION stack; // (the committed part of this thread's stack: from here to its start)
+  VirtualQuery(&context, &stack, sizeof(stack));
+  DWORD64 low = DWORD64(stack.AllocationBase), high = DWORD64(stack.BaseAddress) + stack.RegionSize;
+  HMODULE program = GetModuleHandleA(nullptr);
+  for (i32 frame = 0; frame < 200 && context.Rip != 0 && context.Rsp < high; ++frame)
+  {
+    DWORD64 imageBase = 0;
+    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+    if (!function)
+    {
+      if (frame > 0 && moduleOf(context.Rip) == program)
+      {
+        std::println("the walk stops at ", where(context.Rip), ": no unwind information for a caller in the program");
+        return EXCEPTION_CONTINUE_SEARCH;
+      }
+      context.Rip = *(DWORD64*)context.Rsp; // (a leaf: its return address on top)
+      context.Rsp += 8;
+      continue;
+    }
+    DWORD64 pc = context.Rip, establisher = 0;
+    void* handlerData = nullptr;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, pc, function, &context, &handlerData, &establisher, nullptr);
+    if (establisher < low || establisher > high || (establisher & 7) != 0)
+    {
+      std::println("the walk stops at ", where(pc), ": its frame is outside the stack");
+      return EXCEPTION_CONTINUE_SEARCH;
+    }
+  }
+  bool started = context.Rip == 0 || context.Rsp >= high;
+  std::println(started ? "the walk reaches the thread's start" : "the walk is longer than 200 frames");
+  return EXCEPTION_CONTINUE_SEARCH;
+}
 
 LONG filter(EXCEPTION_POINTERS* e)
 {
@@ -72,6 +148,7 @@ int main(int argc, char** argv)
   (void)argv;
   mainThread = GetCurrentThreadId();
   SetUnhandledExceptionFilter(filter);
+  AddVectoredExceptionHandler(1, walk);
   Part plain;
   FrozenPart frozen;
   Renderer renderer;
