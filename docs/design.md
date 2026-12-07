@@ -4508,7 +4508,8 @@ ParsedFile::formatRoles). Its rules are in [format.md](format.md). The rules of 
   line, aligned after its `(`.
 - The git filter lets a file that does not parse through as written.
 - The formatter changes only what its rules cover, and is extended as nuances are found.
-- `kpp format --check` checks the layout in run_tests. Line ends are kept per file.
+- Line ends are kept per file. Not built yet: kpp's code and the game formatted by it, once kovarex has seen what it
+  changes (`kpp format --stats`), and then `kpp format --check` in run_tests instead of kppstyle.py's layout rules.
 - A constructor's initializer list or base clause is one item to a line exactly when its `:` starts a line (that is
   the kept fact); `namespace-indent` is about `namespace` only; `braces = end-of-line` leaves `else` and `catch` on
   the line after the `}`; with a numeric `continuation` the `(` of a control statement stays aligned. An empty line is
