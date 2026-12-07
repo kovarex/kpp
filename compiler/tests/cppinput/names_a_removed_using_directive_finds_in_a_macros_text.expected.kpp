@@ -1,0 +1,39 @@
+// cppinput: a source file's using-directive in a namespace's block goes (kpp has no translation units), and the names
+// it finds are written qualified also in the text of a macro written out at a use after it: a function-like macro's
+// `new Source(...)`, an object macro's `Source("none", 0)`. A name the macro's text declares itself stays its own (the
+// local `made`, beside gpu's made). Blender's gpu_shader_dependency.cc says `using namespace blender::gpu;` in namespace
+// blender, and its SHADER_SOURCE's `new GPUSource(...)` stayed bare in each of the 765 uses its source lists make,
+// "not declared" in kpp's check of Blender's conversion.
+namespace blender {
+namespace gpu {
+struct Source
+{
+  const char *name;
+  i32 length;
+  Source(const char *name, i32 length) : name(name), length(length) {}
+};
+
+i32 made = 100;
+}  // namespace gpu
+
+blender::gpu::Source *first = nullptr;
+
+// macro written out at its uses: NO_SOURCE
+
+i32 add_sources()
+{
+  i32 total = 0;
+  { blender::gpu::Source *made = new blender::gpu::Source("alpha", sizeof("alpha") - 1); total += made->length; if (first == nullptr) first = made; else delete made; }
+  { blender::gpu::Source *made = new blender::gpu::Source("beta", sizeof("beta") - 1); total += made->length; if (first == nullptr) first = made; else delete made; }
+  blender::gpu::Source none = blender::gpu::Source("none", 0);
+  return total + none.length + blender::gpu::made;
+}
+}  // namespace blender
+
+i32 main()
+{
+  i32 total = blender::add_sources();
+  bool kept = blender::first != nullptr && blender::first->length == 5;
+  delete blender::first;
+  return total == 109 && kept ? 0 : 1;
+}

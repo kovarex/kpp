@@ -820,7 +820,7 @@
       // The preprocessor's file and line in the body are the use's (`__FILE__` in a header's
       // release_assert-like macro).
       std::string rescanned = untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset, m.name), true);
-      std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset));
+      std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset), useOffset);
       // (without its pragma operators of diagnostics, as a `#pragma` line goes: diagnosticPragmaEnd)
       text = parenthesizeShiftsAfterLessText(withTestMarksResolved(withoutDiagnosticPragmas(text)));
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
@@ -1491,7 +1491,7 @@
       // the marks were written out, Blender's ASSERT_SOFT_HARD_LIMITS, which calls CLOG_ERROR with CONTAINER_RNA_ID(cont))
       std::string rescanned = rescanMacros(out, offset);
       return withoutDiagnosticPragmas(
-        renameOutsideArguments(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1)));
+        renameOutsideArguments(rescanned == out ? out : cppWrittenOutObject(rescanned, offset, expanding, 1), offset));
     }
     // The game's classes whose names the library uses, renamed in text that never was tokens; in C,
     // and this file's renamed statics and private names (cStaticRenames) too: trio's math.c names
@@ -1535,12 +1535,135 @@
       }
       return out;
     }
+    // The names a removed using-directive finds (directiveRanges), qualified in a macro's text written out at offset as
+    // convertTokens qualifies them in code: the directive goes, and its names would be found nowhere, or as another
+    // declaration of the name. Blender's gpu_shader_dependency.cc says `using namespace blender::gpu;` in namespace
+    // blender, and its SHADER_SOURCE's `new GPUSource(...)` was left bare in each of the 765 uses its source lists make.
+    // Not in the arguments put in (between \x04 and \x05: code, qualified in their context), literals, members (after
+    // `.`, `->` or `::`), a destructor's name, nor a name the text declares (`T name =`, `struct Name {`: one of its
+    // own, wherever the text names it).
+    std::string qualifyDirectiveNames(const std::string& s, uint32_t offset)
+    {
+      if (directiveRanges.empty() || offset == UINT32_MAX)
+        return s;
+      // (the words outside the arguments and literals: their starts and ends)
+      std::vector<std::pair<size_t, size_t>> words;
+      int depth = 0;
+      for (size_t i = 0; i < s.size();)
+      {
+        char c = s[i];
+        if (c == '\x04' || c == '\x05')
+        {
+          depth += c == '\x04' ? 1 : -1;
+          ++i;
+          continue;
+        }
+        if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
+        {
+          size_t j = i + 1;
+          while (j < s.size() && s[j] != c)
+            j += s[j] == '\\' ? 2 : 1;
+          i = std::min(j + 1, s.size());
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(s[i - 1])))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < s.size() && isIdentChar(s[j]))
+          ++j;
+        if (depth == 0)
+          words.push_back({i, j});
+        i = j;
+      }
+      if (words.empty())
+        return s;
+      // (the text around a word, past spaces and the arguments' marks: the character before it, and the one after)
+      auto before = [&](size_t at) -> size_t
+      {
+        size_t p = at;
+        while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t' || s[p - 1] == '\n' || s[p - 1] == '\x04' || s[p - 1] == '\x05'))
+          --p;
+        return p;
+      };
+      auto after = [&](size_t at) -> size_t
+      {
+        size_t p = at;
+        while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\n' || s[p] == '\x04' || s[p] == '\x05'))
+          ++p;
+        return p;
+      };
+      auto wordBefore = [&](size_t at) -> std::string
+      {
+        size_t end = before(at), start = end;
+        while (start > 0 && isIdentChar(s[start - 1]))
+          --start;
+        return s.substr(start, end - start);
+      };
+      static const std::set<std::string> classKeys = {"class", "struct", "union", "enum"};
+      static const std::set<std::string> notTypes = {
+          "return", "new", "delete", "throw", "case", "sizeof", "alignof", "typeid", "decltype", "co_return", "co_await",
+          "co_yield", "else", "do", "not", "and", "or", "xor", "bitand", "bitor", "compl", "operator", "goto", "this",
+          "using", "namespace", "typename", "template", "public", "private", "protected", "const", "volatile"};
+      // (a name the text declares: after a class-key where a block, a `;` or a base list follows, after `using` or
+      // `namespace`, or after a type, a pointer or a reference and before what follows a declarator)
+      std::set<std::string> declared;
+      for (auto [start, end] : words)
+      {
+        std::string previous = wordBefore(start);
+        size_t b = before(start), a = after(end);
+        char next = a < s.size() ? s[a] : '\0';
+        bool colons = next == ':' && a + 1 < s.size() && s[a + 1] == ':';
+        bool declares = false;
+        if (classKeys.count(previous))
+          declares = next == '{' || next == ';' || (next == ':' && !colons);
+        else if (previous == "using" || previous == "namespace")
+          declares = true;
+        else if ((!previous.empty() && !notTypes.count(previous) && !isdigit((unsigned char)previous[0])) ||
+                 (b > 0 && (s[b - 1] == '>' || s[b - 1] == '*' || s[b - 1] == '&')))
+          declares = next == '(' || next == ';' || next == '=' || next == '{' || next == '[' || next == ',' || next == ')' ||
+                     (next == ':' && !colons);
+        if (declares)
+          declared.insert(s.substr(start, end - start));
+      }
+      std::string out;
+      size_t written = 0;
+      bool qualified = false;
+      for (auto [start, end] : words)
+      {
+        std::string name = s.substr(start, end - start);
+        size_t b = before(start), a = after(end);
+        bool reached = b > 0 && (s[b - 1] == '.' || (b > 1 && s[b - 1] == '>' && s[b - 2] == '-') || (b > 1 && s[b - 1] == ':' && s[b - 2] == ':'));
+        bool destructor = b > 0 && s[b - 1] == '~';
+        if (reached || destructor || declared.count(name) || wordBefore(start) == "goto")
+          continue;
+        bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
+        if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons);
+            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at))
+        {
+          out.append(s, written, start - written);
+          out += via->key;
+          written = start;
+          qualified = true;
+          counts.add(via->removed ? "names of a removed using-directive qualified in a macro's text"
+                                  : "names clashing with a global one qualified by their namespace in a macro's text");
+        }
+      }
+      if (!qualified)
+        return s;
+      out.append(s, written, std::string::npos);
+      return out;
+    }
     // A macro's expansion with the game's classes renamed in the text that came from its body, not in
     // the arguments put in with their rewrites (between \x04 and \x05, which go): their names had the
     // renames of code, in their context (a std::vector there is the library's Vector already, no
-    // game class Vector).
-    std::string renameOutsideArguments(const std::string& s)
+    // game class Vector). At offset, the names a removed using-directive finds are qualified too
+    // (qualifyDirectiveNames).
+    std::string renameOutsideArguments(const std::string& text, uint32_t offset = UINT32_MAX)
     {
+      std::string s = this->qualifyDirectiveNames(text, offset);
       if (s.find('\x04') == std::string::npos)
         return this->renameGameClasses(s);
       std::string out, pending;
@@ -4323,7 +4446,7 @@
             if (in.c)
               written = qualifyScopedNames(written);
             else if (!readsMember && !callsMacro && !afterMember && !afterQualifier)
-              written = scopedQualified(written);
+              written = qualifyDirectiveNames(scopedQualified(written), t.offset);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
             // walkSwitchBody takes for C++'s `[[fallthrough]];`)
             if (!in.c && isFallthroughAttribute(*body))
