@@ -1,0 +1,36 @@
+// cppinput: a macro whose text names another header's macro whose text can be no constant, among other tokens (Blender's
+// DEG_depsgraph_query.hh, `#define DEG_OBJECT_ITER_END ITER_END; } ((void)0)`, BLI_iterator.hh's end of the blocks
+// ITER_BEGIN opens), is written out at its uses with that macro's text in its place, as the preprocessor rescans it.
+// The name stayed in the text written out, `ITER_END; } ((void)0);`, where it broke the parse of the function and of
+// what followed it (61 uses in 29 files of Blender's conversion: object.cc, object_select.cc, pose_select.cc, ...).
+
+void objects_begin(Iterator *iter, i32 end)
+{
+  iter->current = 0;
+  iter->end = end;
+  iter->valid = end > 0;
+}
+
+void objects_next(Iterator *iter)
+{
+  iter->current++;
+  iter->valid = iter->current < iter->end;
+}
+
+i32 sum(const Settings &settings)
+{
+  i32 total = 0;
+  { Settings data_ = *(&settings); { Iterator iter_macro; for (objects_begin(&iter_macro, data_.count); iter_macro.valid; objects_next(&iter_macro)) { i32 object = iter_macro.current; {
+    total += object + data_.offset;
+  }
+  }    iter_macro.valid = false;    }    ((void)0);    }    ((void)0);
+  return total;
+}
+
+i32 after() { return 1; }
+
+i32 main()
+{
+  Settings settings = {4, 10};
+  return sum(settings) + after() == 47 ? 0 : 1;
+}

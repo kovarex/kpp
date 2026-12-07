@@ -1,0 +1,10 @@
+// An iteration whose blocks one macro opens and another closes (Blender's BLI_iterator.hh).
+
+struct Iterator
+{
+  i32 current;
+  i32 end;
+  bool valid;
+};
+
+// macro written out at its uses: ITER_END
