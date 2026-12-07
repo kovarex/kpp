@@ -15442,6 +15442,14 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         locals.writtenIn = v->file;
         scope = semanticScopeFor(v, v->name);
       }
+      else if (!member && v->parent && v->parent->kind == NodeKind::NamespaceDecl && v->parent->ownScope)
+      {
+        // A namespace's variable defined outside it (`i32 a::limit = value();`): finishIndex simplified its name and gave
+        // it the namespace for its parent, and what follows its name is looked up there, as in a function defined so
+        // (C++20 [basic.lookup.unqual] 13), its declared type too (declContextFor). Until 2026-12-07 its walk had the scope it
+        // was written in: `value()` called the global namespace's value, silently, where C++ calls a::value.
+        scope = v->parent->ownScope;
+      }
       declaredTypes += member;
       walkType(v->type);
       declaredTypes -= member;
