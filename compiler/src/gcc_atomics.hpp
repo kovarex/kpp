@@ -50,3 +50,10 @@ inline bool gccOverflow(std::string_view name)
 {
   return name == "__builtin_add_overflow" || name == "__builtin_sub_overflow" || name == "__builtin_mul_overflow";
 }
+
+// cpuid.h's macros __cpuid(leaf, a, b, c, d) and __cpuid_count(leaf, subleaf, a, b, c, d) of GCC and clang, inline
+// assembly that stores the cpuid instruction's eax, ebx, ecx and edx into the four variables given (Unreal's Unix code
+// reads its processor's features and brand with them): the C import has no function-like macro, so no declaration
+// names them. The walker leaves the names undeclared without an error and types a call as void; the code generator
+// builds it (Codegen/SseBuiltins.cpp's cpuidMacro). MSVC's two-argument __cpuid is intrin.h's declaration.
+inline bool gccCpuid(std::string_view name) { return name == "__cpuid" || name == "__cpuid_count"; }

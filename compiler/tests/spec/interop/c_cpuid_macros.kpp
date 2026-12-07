@@ -1,0 +1,29 @@
+// spec: cpuid.h's macros __cpuid(leaf, a, b, c, d) and __cpuid_count(leaf, subleaf, a, b, c, d), GCC's and clang's inline assembly that stores eax, ebx, ecx and edx into four variables, are the code generator's cpuid instruction: leaf 0's eax is the highest leaf __get_cpuid_max gives and its ebx the vendor's, into an array's int elements, u32 variables and a struct's members alike, with or without the subleaf (`true true true true`)
+// found converting Unreal's Core for Linux (2026-12-07): its AES.cpp, SecureHash.cpp and UnixPlatformMisc.cpp call `__cpuid(1, info[0], info[1], info[2], info[3])` where the compiler is clang (MSVC's __cpuid elsewhere): it was "'__cpuid' is not declared"
+// arch: x86_64 (x86's cpuid instruction: cpuid.h, which another processor's C headers refuse)
+extern "C" import "cpuid.h";
+
+struct Vendor
+{
+  i32 first = 0;
+  i32 second = 0;
+  i32 third = 0;
+};
+
+i32 main()
+{
+  u32 vendor = 0;
+  u32 highest = __get_cpuid_max(0, &vendor);
+  i32 info[4] = {};
+  __cpuid(0, info[0], info[1], info[2], info[3]);
+  u32 a = 0, b = 0, c = 0, d = 0;
+  __cpuid(0, a, b, c, d);
+  Vendor named;
+  i32 eax = 0;
+  __cpuid_count(0, 0, eax, named.first, named.third, named.second);
+  bool fromArray = u32(info[0]) == highest && u32(info[1]) == vendor;
+  bool fromVariables = a == highest && b == vendor;
+  bool fromMembers = u32(eax) == highest && u32(named.first) == vendor;
+  std::println(fromArray, " ", fromVariables, " ", fromMembers, " ", named.second != 0 && named.third != 0 && c != 0 && d != 0);
+  return 0;
+}

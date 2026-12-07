@@ -630,7 +630,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   // (gcc_atomics.hpp; one it does not implement is its error).
   std::string_view spelled = symbols.name(name.parts[0].symbol);
   if (spelled == "va_start" || spelled == "va_end" || spelled == "va_copy" || spelled == "va_arg" || spelled.starts_with("_mm_") ||
-      spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_") || gccOverflow(spelled))
+      spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_") || gccOverflow(spelled) ||
+      gccCpuid(spelled))
     return;
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
@@ -11014,6 +11015,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX &&
             gccOverflow(symbols.name(n->name.parts[0].symbol)))
           return types.boolType();
+        // cpuid.h's __cpuid and __cpuid_count macros (gcc_atomics.hpp): statements, void.
+        if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX && gccCpuid(symbols.name(n->name.parts[0].symbol)))
+          return types.voidType();
         // GCC's atomic builtins (gcc_atomics.hpp): bool, void, or the type the first argument points to, as clang types
         // `__sync_fetch_and_add(&count, 1)`.
         if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX)

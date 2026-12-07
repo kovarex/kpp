@@ -4152,7 +4152,10 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
   clang's rotations `__builtin_rotateleft8` to `64` and `__builtin_rotateright8` to `64`, and `__builtin_memcpy`,
   `__builtin_memmove` and `__builtin_memset` (the C library's functions: llvm.memcpy, llvm.memmove, llvm.memset); the
   code generator emits each as clang does, beside MSVC's intrinsics (gccBuiltin). cpuid.h's `__get_cpuid_max`,
-  `__get_cpuid` and `__get_cpuid_count` are its cpuid instruction, as MSVC's `__cpuid` is. `__builtin_constant_p(x)`
+  `__get_cpuid` and `__get_cpuid_count` are its cpuid instruction, as MSVC's `__cpuid` is, and so are its macros
+  `__cpuid(leaf, a, b, c, d)` and `__cpuid_count(leaf, subleaf, a, b, c, d)`, which store eax, ebx, ecx and edx into
+  the four variables (the import brings no function-like macro: they are names the walker leaves undeclared, as GCC's
+  atomic builtins below). `__builtin_constant_p(x)`
   is 1 where x is a constant expression kpp folds, an integer's or a floating value's, and 0 for any other value, x
   not evaluated, as clang decides it without optimizing (an optimizer may make clang's 1 where inlining gave x a
   constant value: code that asks chooses between two ways to one value).
