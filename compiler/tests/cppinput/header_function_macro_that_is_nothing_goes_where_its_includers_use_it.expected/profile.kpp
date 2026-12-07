@@ -1,0 +1,6 @@
+// The profiler's macros: Tracy's zones where the build has Tracy, nothing where it has not (Blender's PRF_profile.hh),
+// and a debug build's nothing for the variables only its asserts read (BLI_utildefines.hh).
+
+namespace blender {
+enum class ProfileCategory : u32 { Default = 0x666666, Draw = 0x00C49F };
+}  // namespace blender

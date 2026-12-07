@@ -1,0 +1,15 @@
+// cppinput: a header's function-like macro that is nothing (Blender's PRF_scope without Tracy, UNUSED_VARS_NDEBUG in a
+// debug build) goes where its includers use it, as the preprocessor makes it, with the `;` after it. Until 2026-12-07 a
+// header's such macro was left out, and its uses stayed calls of a name nothing declares (900 errors of kpp's check of
+// Blender's conversion).
+
+namespace blender {
+i32 draw(i32 count)
+{
+  i32 drawn = count * 2;
+  assert(drawn >= 0);
+  return count - 3;
+}
+}  // namespace blender
+
+i32 main() { return blender::draw(3); }
