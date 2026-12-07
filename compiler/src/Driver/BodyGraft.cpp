@@ -1528,6 +1528,26 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     inFull("a lambda or a local type was renumbered (its name is its number in the file)");
   if (carriedInFull)
     inFull("the last build generated no code and changed what codegen does not follow");
+  // A function with a `for constexpr` in its body is emitted from a private copy (Emitter::emitFunction, privateInstance), which
+  // codegen types again outside any unit, so the copy's walk is a unit of its own that reads what the function's does: the
+  // function it copies (its first token, under the same parent) stands for it, emitted again as its own walk's readers are
+  // (codegen copies it anew). Null when it is not found, which leaves codegen in full. (Until 2026-12-07 the copy was
+  // emitted beside the function, both defined in one module: the game's EvolutionFactors(MapDeserialiser&), at an edit
+  // of MapDeserialiser::load.)
+  auto copiedFrom = [](const Decl* d) -> const Decl*
+  {
+    if (d->kind != NodeKind::FunctionDecl || !(d->attributes & ATTR_InstanceCopy))
+      return d;
+    Span<Decl*> siblings = !d->parent                                  ? (d->file ? d->file->decls : Span<Decl*>())
+                           : d->parent->kind == NodeKind::ClassDecl     ? static_cast<const ClassDecl*>(d->parent)->members
+                           : d->parent->kind == NodeKind::EnumDecl      ? static_cast<const EnumDecl*>(d->parent)->members
+                           : d->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(d->parent)->decls
+                                                                        : Span<Decl*>();
+    for (const Decl* s : siblings)
+      if (s && s->kind == NodeKind::FunctionDecl && s->token == d->token && s->file == d->file && !(s->attributes & ATTR_InstanceCopy))
+        return s;
+    return nullptr;
+  };
   // A declaration without a body whose walk read a change: its out-of-line definition is emitted again, a defaulted
   // function as its record says (rebuildLLVM), and a deleted or pure one has no code. (Until 2026-11-10 codegen in full: a
   // constructor's edit is read by every walk that names its class, the defaulted operators' among them; 7 of 83 game
@@ -1594,8 +1614,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // Their functions' code changes with what they read (a call bound to a new overload); a
     // global's initializer that read one is no function codegen can emit again on its own.
     std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
-    for (const Decl* d : readingWalks)
+    for (const Decl* walk : readingWalks)
     {
+      const Decl* d = copiedFrom(walk);
+      if (!d)
+      {
+        inFull(initializerOf(walk) + " (codegen's copy of it) read a changed name");
+        continue;
+      }
       auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
       if (removedSet.count(d))
         continue;
@@ -1796,10 +1822,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::vector<GlobalScope::ChangedName> edited;
     for (FunctionDecl* f : kept.changedBodies)
       edited.push_back(global.changedNameOf(f));
-    // (An instance whose code holds an edited body, inlined or constant-folded, codegen finds itself:
-    // its inlined-body record, cef267b.)
-    for (const Decl* d : global.walksReading(edited))
-      if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
+    auto readEdited = [&](const Decl* walk)
+    {
+      const Decl* d = copiedFrom(walk);
+      if (!d)
+        inFull(initializerOf(walk) + " (codegen's copy of it) read an edited function");
+      else if (d->kind == NodeKind::FunctionDecl && static_cast<const FunctionDecl*>(d)->body)
         kept.changedBodies.push_back(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)));
       else if (d->kind == NodeKind::FunctionDecl)
       {
@@ -1820,6 +1848,39 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       }
       else
         inFull(initializerOf(d) + " read an edited function");
+    };
+    // (An instance whose code holds an edited body, inlined or constant-folded, codegen finds itself:
+    // its inlined-body record, cef267b.)
+    // An enumeration's walk is one unit with the functions it declares (Walker.cpp, walkDecl), so it is what read the name
+    // when one of them did. When its values are all written as numbers (`Front = 2`, `Back = -1`, or none: no edit reaches
+    // them), each of its members is taken as a walk that read it, but the ones the compiler generates (str, fromStr,
+    // isValid, count, values: made of its values alone). One with a value computed by code (`Front = start()`) makes codegen
+    // run in full: the code that uses its values holds them as numbers. (Until 2026-12-07 every enumeration did: the game's
+    // RailDirection(MapDeserialiser&) calls MapDeserialiser::load, so each edit of load was codegen in full.)
+    auto valuesWrittenAsNumbers = [](const EnumDecl* e)
+    {
+      for (const Decl* v : e->enumerators)
+      {
+        if (v->kind != NodeKind::EnumeratorDecl)
+          return false;
+        const Expr* x = static_cast<const EnumeratorDecl*>(v)->value;
+        if (x && x->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(x)->isKeyword && !static_cast<const UnaryExpr*>(x)->postfix &&
+            (static_cast<const UnaryExpr*>(x)->op == uint32_t(P::Minus) || static_cast<const UnaryExpr*>(x)->op == uint32_t(P::Plus)))
+          x = static_cast<const UnaryExpr*>(x)->operand;
+        if (x && x->kind != NodeKind::LiteralExpr)
+          return false;
+      }
+      return true;
+    };
+    for (const Decl* d : global.walksReading(edited))
+      if (d->kind == NodeKind::EnumDecl && valuesWrittenAsNumbers(static_cast<const EnumDecl*>(d)))
+      {
+        for (const Decl* m : static_cast<const EnumDecl*>(d)->members)
+          if (!m->builtin)
+            readEdited(m);
+      }
+      else
+        readEdited(d);
   }
   // (and what the last build changed that generated no code: none of it removed since, as a removal
   // there makes codegen run in full)

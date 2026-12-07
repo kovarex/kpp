@@ -1,0 +1,111 @@
+// spec: a compile server's edit of a template whose two instances fold (kpp/folded_instances_keep_their_own_addresses), each asked for in a module of its own, keeps them folded: the module of the instance left out is not assembled again for its text, which no module holds (only the kept one's code changes), and each build is what a build from scratch gives
+// steps: incremental
+// kpp: --modules 3
+//--- step: the program
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+void grow(std::Vector<T>& values)
+{
+  for (T& v : values)
+    v.value += 1;
+}
+
+i32 main()
+{
+  std::println(distance(), " ", duration());
+  return 0;
+}
+// expect: 6 13
+//--- file: distance.kpp
+i32 distance()
+{
+  std::Vector<Meters> path = {Meters{1}, Meters{2}};
+  grow(path);
+  return path[1].value * 2;
+}
+//--- file: duration.kpp
+i32 duration()
+{
+  std::Vector<Seconds> times = {Seconds{5}, Seconds{6}};
+  grow(times);
+  return times[0].value + times[1].value;
+}
+//--- step: the template's body edited
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+void grow(std::Vector<T>& values)
+{
+  for (T& v : values)
+    v.value += 10;
+}
+
+i32 main()
+{
+  std::println(distance(), " ", duration());
+  return 0;
+}
+// expect: 24 31
+//--- file: distance.kpp
+i32 distance()
+{
+  std::Vector<Meters> path = {Meters{1}, Meters{2}};
+  grow(path);
+  return path[1].value * 2;
+}
+//--- file: duration.kpp
+i32 duration()
+{
+  std::Vector<Seconds> times = {Seconds{5}, Seconds{6}};
+  grow(times);
+  return times[0].value + times[1].value;
+}
+//--- step: edited again
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+void grow(std::Vector<T>& values)
+{
+  for (T& v : values)
+    v.value += 100;
+}
+
+i32 main()
+{
+  std::println(distance(), " ", duration());
+  return 0;
+}
+// expect: 204 211
+//--- file: distance.kpp
+i32 distance()
+{
+  std::Vector<Meters> path = {Meters{1}, Meters{2}};
+  grow(path);
+  return path[1].value * 2;
+}
+//--- file: duration.kpp
+i32 duration()
+{
+  std::Vector<Seconds> times = {Seconds{5}, Seconds{6}};
+  grow(times);
+  return times[0].value + times[1].value;
+}

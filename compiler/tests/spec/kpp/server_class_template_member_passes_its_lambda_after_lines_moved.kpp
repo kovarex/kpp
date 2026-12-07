@@ -1,0 +1,95 @@
+// spec: a compile server's build after an edit that adds lines to a template's body is what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a class template's member function reads the template and passes a generic lambda to a function template, and each instance made for the lambda's closures (one per instance of the class) is made once, with the lines the edit moved (an instance codegen met before the writer's was emitted again as it was and made anew too: `invalid redefinition`, or with folding an undefined symbol; one met after kept its old lines)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+// expect: 2 1
+struct Reader
+{
+  u32 next = 1;
+
+  template<typename T>
+  T load() { return T(this.next++); }
+};
+
+namespace Util
+{
+  template<typename ListType, typename Pred>
+  std::Vector<ListType>::iterator findIf(std::Vector<ListType>& vector, Pred pred)
+  {
+    return std::findIf(vector.begin(), vector.end(), std::forward<Pred>(pred));
+  }
+}
+
+template<i32 K>
+class Settings
+{
+public:
+  void load(Reader& input)
+  {
+    u32 wanted = input.load<u32>() + u32(K);
+    auto it = Util::findIf(this.values, [&](auto& v) { return v == wanted; });
+    this.found = it == this.values.end() ? 0 : i32(it - this.values.begin());
+  }
+
+  std::Vector<u32> values = {1, 2, 3, 4, 5};
+  i32 found = 0;
+};
+
+i32 main()
+{
+  Reader reader;
+  Settings<2> a;
+  a.load(reader);
+  Settings<0> b;
+  b.load(reader);
+  std::println(a.found, " ", b.found);
+  return 0;
+}
+//--- step: the template's body edited
+// expect: 3 3
+struct Reader
+{
+  u32 next = 1;
+
+  template<typename T>
+  T load()
+  {
+    this.next += 2;
+    return T(this.next - 1);
+  }
+};
+
+namespace Util
+{
+  template<typename ListType, typename Pred>
+  std::Vector<ListType>::iterator findIf(std::Vector<ListType>& vector, Pred pred)
+  {
+    return std::findIf(vector.begin(), vector.end(), std::forward<Pred>(pred));
+  }
+}
+
+template<i32 K>
+class Settings
+{
+public:
+  void load(Reader& input)
+  {
+    u32 wanted = input.load<u32>() + u32(K);
+    auto it = Util::findIf(this.values, [&](auto& v) { return v == wanted; });
+    this.found = it == this.values.end() ? 0 : i32(it - this.values.begin());
+  }
+
+  std::Vector<u32> values = {1, 2, 3, 4, 5};
+  i32 found = 0;
+};
+
+i32 main()
+{
+  Reader reader;
+  Settings<2> a;
+  a.load(reader);
+  Settings<0> b;
+  b.load(reader);
+  std::println(a.found, " ", b.found);
+  return 0;
+}

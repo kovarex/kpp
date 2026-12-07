@@ -520,15 +520,15 @@ static unsigned pieceOfOwner(const Shared& sh, unsigned k, const std::string& ow
 // A debug build in pieces (Shared::splitPieces): what each of module k's pieces is assembled from, one hash a piece, into inputs
 // by output number (its program piece k, its instance piece M + k, its edit pieces 2M + e; never 0). A piece's own texts
 // (pieceOfOwner's): its definitions, and a program or edit piece's owned entries (an instance's are its module's declarations);
-// the instance piece's also the names the module's other pieces define (it declares those it names), the debug definitions of
-// the classes homed in it and, module 0's, the startup list; and folding's (Shared::foldInstances): the instances left out of the
-// piece (it declares those it names) and the aliases it defines of each one kept. Each text's hash is summed into its piece's, as
-// the pieces sort their texts. Then what a piece takes units from by name: its module's own declarations (the kept entries and
-// the instances' owned entries), and shared: the shared declarations and definitions, and how many builds made a text that pieces
-// take by key or name again otherwise (Shared::takenTextChanges: a debug type, a global's debug text, a function's declare line).
-// What else a piece takes by name, a literal (named by its contents), a type line (a layout replaced takes every piece again),
-// its name gives the same in every build. A piece whose inputs are those its last assembly took has the text it had
-// (rebuildModules).
+// the instance piece's also the names the module's other pieces define (it declares those it names), the debug definitions of the
+// classes homed in it and, module 0's, the startup list; and folding's (Shared::foldInstances): the names of the instances left
+// out of the piece, whose texts are not in it (it declares those it names, by a function's declare line: shared, below), and the
+// aliases it defines of each one kept. Each text's hash is summed into its piece's, as the pieces sort their texts. Then what a
+// piece takes units from by name: its module's own declarations (the kept entries and the instances' owned entries), and shared:
+// the shared declarations and definitions, and how many builds made a text that pieces take by key or name again otherwise
+// (Shared::takenTextChanges: a debug type, a global's debug text, a function's declare line). What else a piece takes by name, a
+// literal (named by its contents), a type line (a layout replaced takes every piece again), its name gives the same in every
+// build. A piece whose inputs are those its last assembly took has the text it had (rebuildModules).
 static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared, std::vector<uint64_t>& inputs)
 {
   const size_t slots = 2 + sh.editFiles.size();
@@ -545,10 +545,12 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
   for (const Shared::Definition& d : sh.definitions[k])
   {
     unsigned slot = pieceOfOwner(sh, k, d.owner);
-    add(slot, 1, d.text);
+    const bool leftOut = sh.folded.count(d.name) != 0;
+    if (!leftOut)
+      add(slot, 1, d.text);
     if (slot != 1 && !d.name.empty())
       add(1, 2, d.name);
-    if (sh.folded.count(d.name))
+    if (leftOut)
       add(slot, 7, d.name);
     else if (auto it = sh.foldedInto.find(d.name); it != sh.foldedInto.end())
     {
@@ -580,6 +582,15 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
     const uint64_t h = NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
     inputs[slot == 0 ? k : slot == 1 ? sh.moduleCount + k : 2 * sh.moduleCount + (slot - 2)] = h ? h : 1;
   }
+}
+
+// What every piece takes by name from the program's shared texts (pieceInputsOf's shared): the shared declarations and definitions,
+// and how many builds made a text that pieces take by key or name again otherwise (Shared::takenTextChanges).
+static uint64_t pieceSharedInputs(const Shared& sh)
+{
+  const uint64_t parts[] = {NameHash::hash(sh.decls.text.data(), sh.decls.text.size()), NameHash::hash(sh.shared.text.data(), sh.shared.text.size()),
+                            sh.takenTextChanges};
+  return NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
 }
 
 CodegenResult generateLLVM(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
@@ -2227,6 +2238,29 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       result.errors.push_back(errors.substr(at, end - at));
       at = end + 1;
     }
+  // A compile server's debug build in pieces: what each piece was just assembled from (pieceInputsOf), as an edit's build keeps
+  // it, so that the first edit assembles only the pieces whose inputs it changed. (Until 2026-12-07 the first edit assembled
+  // every piece of each module it changed, as their inputs were not known: the game's first edit of Util::remove's body
+  // assembled 33 pieces, 14 of them to the text they had.) KPP_CHECK_PIECES: each piece's text, for the edit's check.
+  if (keep && keepTexts && !failed && sh.splitPieces && !sh.importableModules && !sh.reachShared &&
+      std::all_of(pieceErrors.begin(), pieceErrors.end(), [](const std::string& errors) { return errors.empty(); }))
+  {
+    const uint64_t sharedInputs = pieceSharedInputs(sh);
+    sh.pieceInputs.assign(outputs, 0);
+    std::atomic<unsigned> nextInputs{0};
+    auto take = [&](unsigned thread)
+    {
+      for (unsigned k; (k = nextInputs++) < e.moduleCount;)
+        pieceInputsOf(*emitters[thread], sh, k, sharedInputs, sh.pieceInputs);
+    };
+    onThreads(unsigned(emitters.size()), take);
+    if (getenv("KPP_CHECK_PIECES"))
+    {
+      sh.pieceTexts.assign(outputs, 0);
+      for (unsigned i = 0; i < outputs; ++i)
+        sh.pieceTexts[i] = NameHash::hash(result.modules[i].data(), result.modules[i].size());
+    }
+  }
   if (placed && !keepTexts)
     for (unsigned k = 0; k < e.moduleCount; ++k)
       std::vector<Shared::Definition>().swap(sh.definitions[k]);
@@ -3169,6 +3203,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // An instance whose own body is the edited one (its template's): emitted again below, or gone when its body is trivial now
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
+  bool aged = false; // (a writer whose lambdas' closures are new ones added to the owners: see below)
   for (unsigned k = 0; k < sh.moduleCount; ++k)
     for (const Shared::Definition& d : sh.definitions[k])
     {
@@ -3216,8 +3251,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         {
           if (d.owner == d.name && !forOld && !instanceOfEdited(d))
             sameClosures.insert(d.owner);
-          else if (!oldWriters)
-            oldWriters = writesLambdas(d.owner);
+          else if (writesLambdas(d.owner))
+            oldWriters = aged = true;
         }
         bool ownBodyEdited = false;
         if (!forOld && !inlinesEdited && !layoutDropped && ownsItself(d) && (!d.emitted->args.empty() || d.emitted->classTy))
@@ -3237,6 +3272,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       }
     }
+  // A writer whose lambdas' closures are new ones (an owner not emitted with the body it had) makes old the closures of the
+  // instances the pass went by before it was an owner: their verdict (forOldClosure, kept per type in oldClosureIn) is taken
+  // again with the owners the pass ended with, and those made for an old closure go as the pass's own do, until no such
+  // writer is added: the same verdict for each instance, whatever the order of the definitions. (Only an instance made of a
+  // lambda's closure can be one: madeOfLocals, taken by the pass.)
+  while (aged)
+  {
+    aged = false;
+    oldClosureIn.clear();
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      for (const Shared::Definition& d : sh.definitions[k])
+      {
+        if (!d.emitted || d.asked.madeOfLocals <= 0 || !d.asked.hasLambda || owners.holdsOwnerOf(d) || !forOldClosure(*d.emitted))
+          continue;
+        if (owners.insert(d.owner).second && writesLambdas(d.owner))
+          aged = true;
+        releaseName(d.name);
+        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic)
+          polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
+      }
+  }
   if (!droppedLayouts.empty())
   {
     // A function that used a dropped layout without a record of how it was emitted cannot be emitted
@@ -3434,6 +3490,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (the rebuild that drops what the one before it left unreached: whether it drops more than those and what they own)
   const NameKeySet unreachedNames(unreached.begin(), unreached.end());
   bool droppedBeyond = false;
+  oldClosureIn.clear(); // (the verdicts with the owners as they are now: the made-trivial callers' above too)
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];
@@ -3508,6 +3565,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name); });
     });
+  // An instance the definitions pass put among those emitted again as they were (its lines moved, a body it inlined was
+  // edited) is made for an old closure once a writer of the closures it is made of is emitted again with new ones, which the
+  // pass may learn after it went by the instance (the drop pass above, which goes over the final writers, released its name):
+  // its writer's first use makes it anew, and it is not emitted again as it was too, which defined it twice.
+  if (!releasedNames.empty())
+    for (auto& [depth, items] : holding)
+      std::erase_if(items, [&](const Instantiation& item)
+      {
+        return releasedNames.count(item.name.empty() ? e.functionName(item.f, item.args, item.classTy) : item.name) != 0;
+      });
   // --debug-info: a class whose layout goes below (one that nothing uses any more, or made for an old closure) has no definition
   // in a build from scratch, where homeDebugClasses defines the classes that are laid out: its debug definition goes with the
   // layout, and its home module is assembled again without it. Until 2026-11-25 it stayed: a class that an edit stopped using
@@ -4505,9 +4572,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     inputs.assign(outputs, 0);
     sh.pieceInputs.resize(outputs, 0);
-    const uint64_t parts[] = {NameHash::hash(sh.decls.text.data(), sh.decls.text.size()), NameHash::hash(sh.shared.text.data(), sh.shared.text.size()),
-                              sh.takenTextChanges};
-    const uint64_t shared = NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
+    const uint64_t shared = pieceSharedInputs(sh);
     std::atomic<size_t> nextInputs{0};
     auto take = [&](unsigned t)
     {

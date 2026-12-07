@@ -3066,7 +3066,8 @@ modules compiles each such set once.
   each as an alias of it (`@other = alias i8, ptr @kept`), so the objects have every name and the link does nothing
   new. A compile server's build folds again after each edit, from what the last fold found: it keys again only the
   instances emitted since, those that call them and those that name a type whose layout changed, and sets again the
-  sets they leave or join; a module's piece whose instances left out or aliases changed is assembled again, and a
+  sets they leave or join; a module's piece whose instances left out or aliases changed is assembled again (an
+  instance left out is no part of its piece: an edit of its code alone assembles again the kept one's piece), and a
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
   each build from scratch too and reports a difference).
 - **In the debugger** a call into an instance left out shows the kept one: its name and its types, at the same lines.

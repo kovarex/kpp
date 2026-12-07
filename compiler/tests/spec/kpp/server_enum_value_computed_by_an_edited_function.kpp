@@ -1,0 +1,33 @@
+// spec: a compile server's edit of a function that an enum class's value is computed from (any function runs in a constant expression) gives the value the edited body's answer, in the enum's own functions and in the code using it (`1 2 2`, then `4 5 5`)
+//--- step: first
+// expect: 1 2 2
+u8 start() { return 1; }
+
+enum class Side : u8
+{
+  { Front = start(), Back }
+
+  i32 next() const { return i32(this) + 1; }
+};
+
+i32 main()
+{
+  std::println(u8(Side::Front), " ", Side::Front.next(), " ", u8(Side::Back));
+  return 0;
+}
+//--- step: the function's body edited
+// expect: 4 5 5
+u8 start() { return 4; }
+
+enum class Side : u8
+{
+  { Front = start(), Back }
+
+  i32 next() const { return i32(this) + 1; }
+};
+
+i32 main()
+{
+  std::println(u8(Side::Front), " ", Side::Front.next(), " ", u8(Side::Back));
+  return 0;
+}

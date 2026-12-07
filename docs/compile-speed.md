@@ -234,13 +234,13 @@ assembles again only the modules whose definitions changed, and the back end com
 new.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
-a hash of what it is assembled from (its definitions and owned entries, the declarations and shared texts it takes,
-and a count of the builds that rewrote a debug text or a declare line under the same name; `pieceInputsOf`). A piece
-whose inputs are those of its last assembly keeps its text, its object and its hash file. The object a module's new
-text replaces is kept beside the executable under its text's hash (`EXE.versions`: each module's last four, together
-no more bytes than the build's own objects), so an edit taken back, or made again, takes its earlier object instead of
-compiling it. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text
-differs.
+a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned
+entries, the declarations and shared texts it takes, and a count of the builds that rewrote a debug text or a declare
+line under the same name; `pieceInputsOf`). A piece whose inputs are those of its last assembly, the server's build
+in full included, keeps its text, its object and its hash file. The object a module's new text replaces is kept
+beside the executable under its text's hash (`EXE.versions`: each module's last four, together no more bytes than the
+build's own objects), so an edit taken back, or made again, takes its earlier object instead of compiling it.
+`KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text differs.
 
 In a debug build a file edited in a server gets a program piece of its own (an edit piece: up to 64, in the order
 the files are first edited), so each later edit of the file compiles that small piece alone. In an unoptimized
@@ -260,12 +260,13 @@ leaves what changed to the next one.
 
 ### When codegen runs in full
 
-Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why:
-a lambda or a local type was renumbered (one added or removed above another in its file: its name is its number
-in the file), a constant global (no constructor to emit again) read an edited function, a module's object is
-missing or was written by another build, the last build generated no code and changed what codegen does not
-follow, or the rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses
-any more, a `--coverage` build).
+Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
+lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
+file), a constant global (no constructor to emit again) read an edited function, an enumeration with a value computed
+by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
+values are all written as numbers has its own functions emitted again), a module's object is missing or was written
+by another build, the last build generated no code and changed what codegen does not follow, or the rebuild declines
+a change it cannot follow alone (a polymorphic class instance that no text uses any more, a `--coverage` build).
 
 ## Release builds
 

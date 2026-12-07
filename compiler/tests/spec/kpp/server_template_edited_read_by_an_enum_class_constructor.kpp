@@ -1,0 +1,78 @@
+// spec: a compile server's edit of a template's body that an enum class's constructor calls is built from the program it kept: the enum's functions are emitted again with it, as a function's are, not the whole program (`Back 2`, then `Front 3`, then `Back 2` again)
+// steps: incremental
+//--- step: first
+// expect: Back 2
+struct Reader
+{
+  u8 next = 1;
+
+  template<typename T>
+  T load() { return T(this.next++); }
+};
+
+enum class Side : u8
+{
+  { Front, Back }
+
+  Side(Reader& input) { this = Side(input.load<u8>()); }
+};
+
+i32 main()
+{
+  Reader reader;
+  Side side(reader);
+  std::println(side, " ", reader.next);
+  return 0;
+}
+//--- step: the template's body edited
+// expect: Front 3
+struct Reader
+{
+  u8 next = 1;
+
+  template<typename T>
+  T load()
+  {
+    this.next += 2;
+    return T(this.next - 3);
+  }
+};
+
+enum class Side : u8
+{
+  { Front, Back }
+
+  Side(Reader& input) { this = Side(input.load<u8>()); }
+};
+
+i32 main()
+{
+  Reader reader;
+  Side side(reader);
+  std::println(side, " ", reader.next);
+  return 0;
+}
+//--- step: the edit taken back
+// expect: Back 2
+struct Reader
+{
+  u8 next = 1;
+
+  template<typename T>
+  T load() { return T(this.next++); }
+};
+
+enum class Side : u8
+{
+  { Front, Back }
+
+  Side(Reader& input) { this = Side(input.load<u8>()); }
+};
+
+i32 main()
+{
+  Reader reader;
+  Side side(reader);
+  std::println(side, " ", reader.next);
+  return 0;
+}

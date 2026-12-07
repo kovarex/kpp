@@ -1,0 +1,62 @@
+// spec: a compile server's build after an edit of a template's body is what a build from scratch gives (docs/compile-speed.md, "The compile server"): a function with a `for constexpr`, in a file the edit leaves as it was, calls the template and is emitted again once, as a reader of it (codegen emits such a function from a private copy, whose own walk read the template too: emitted as well, it defined the function twice, `invalid redefinition of function 'Factors::Factors(Reader&)'`)
+// steps: incremental
+//--- step: the program
+struct Reader
+{
+  u32 next = 1;
+
+  template<typename T>
+  void load(T& result) { result = T(this.next++); }
+};
+
+i32 main()
+{
+  Reader reader;
+  Factors factors(reader);
+  std::println(factors.a, " ", factors.b, " ", reader.next);
+  return 0;
+}
+// expect: 1 2 3
+//--- file: factors.kpp
+class Factors
+{
+public:
+  Factors(Reader& input)
+  {
+    for constexpr (auto m : members(This))
+      input.load(this.[m]);
+  }
+
+  f64 a = 0;
+  f64 b = 0;
+};
+//--- step: the template's body edited
+struct Reader
+{
+  u32 next = 1;
+
+  template<typename T>
+  void load(T& result) { result = T(this.next); this.next += 2; }
+};
+
+i32 main()
+{
+  Reader reader;
+  Factors factors(reader);
+  std::println(factors.a, " ", factors.b, " ", reader.next);
+  return 0;
+}
+// expect: 1 3 5
+//--- file: factors.kpp
+class Factors
+{
+public:
+  Factors(Reader& input)
+  {
+    for constexpr (auto m : members(This))
+      input.load(this.[m]);
+  }
+
+  f64 a = 0;
+  f64 b = 0;
+};
