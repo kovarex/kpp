@@ -307,6 +307,13 @@
 
   // AST type -> canonical type.
   const Ty* convertType(Type* t, const TypeContext& ctx, int depth);
+  // What a sizeof operand's name is (NamedType::sizeofOperand: `sizeof(t)`, the name under `sizeof(t[0])`'s subscripts),
+  // a variable or a parameter where it names one: what the walk of the code naming it found, or where that walk has not
+  // run yet, what the same lookup finds in ctx, the parameters of ctx's function among the locals (its signature names
+  // them: a trailing return type, a later parameter's type). So a declaration another file's code asks the type of before
+  // its own walk (a call's instance of a function template, a global's or a member's array bound) has the type it has
+  // after it.
+  Decl* sizeofOperandDecl(NamedType* n, const TypeContext& ctx, int depth);
 
   // Context in which a declaration's own type is written: its lexical scope plus the template
   // parameters of the declaration and of its enclosing templates.

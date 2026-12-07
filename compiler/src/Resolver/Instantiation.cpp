@@ -2416,6 +2416,32 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
   }
 }
 
+// Until 2026-12-07 the walk's answer alone: a name not walked yet was no variable, so `char(&)[sizeof(t) / sizeof(t[0]) + 1]`
+// of a function template a call above it (or in a file walked first) made an instance of was `char(&)[0]`, silently (its
+// sizeof 0), `u8 doubled[sizeof(sizes) / sizeof(sizes[0]) * 2]` asked for from above was `u8[0]`, and a member's
+// `u8 copy[sizeof(values) / sizeof(values[0])]` was "no constant" (Unreal's UE_ARRAY_COUNT on Linux: thirteen of its
+// static_asserts failed, by the order of the files, and a loop to it ran to SIZE_MAX).
+auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, int depth) -> Decl*
+{
+  if (!n)
+    return nullptr;
+  if (Decl* r = n->resolved)
+    return r;
+  if (n->name.empty())
+    return nullptr;
+  const LocalStack* locals = ctx.locals;
+  LocalStack withParams;
+  if (ctx.function && !ctx.function->params.empty())
+  {
+    if (locals)
+      withParams = *locals;
+    pushFunctionParams(ctx.function, withParams);
+    locals = &withParams;
+  }
+  Lookup l = lookupTypeName(n, ctx.scope, locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  return l.ambiguousWith ? nullptr : l.decl;
+}
+
 // The depth steps where a name leads to another declaration's text, never for a written type's own
 // parts (a pointee, an argument: the parser bounds how deep they nest), and a declaration's type is
 // converted from depth 0 (declaredTypeOf): a type written 21 class templates deep, `W<W<...>>`, named
@@ -2486,9 +2512,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // name is no type (the walk's error), and `resolved` is what the walk of the name's own declaration
       // wrote, which another thread asks for before or after it (a base clause's `CHAINABLE_OBJ`, a `const
       // auto` of a class: until 2026-11-29 the class or no base, OpenTTD's Squirrel by the thread count).
-      if (n->sizeofOperand && n->resolved &&
-          (n->resolved->kind == NodeKind::ParamDecl || (n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef))))
-        if (const Ty* vt = declaredTypeOf(n->resolved, ctx.subst, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
+      if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth) : nullptr;
+          r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
+        if (const Ty* vt = declaredTypeOf(r, ctx.subst, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
         if (const Ty* trait = typeTrait(*part, ctx, depth))
@@ -2791,7 +2817,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         for (; inner && inner->kind == NodeKind::ArrayType && levels < 8; ++levels)
           inner = static_cast<ArrayType*>(inner)->element;
         auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
-        Decl* r = named && named->sizeofOperand ? named->resolved : nullptr; // (as above: an operand of sizeof alone)
+        Decl* r = named && named->sizeofOperand ? sizeofOperandDecl(named, ctx, depth) : nullptr; // (as above: an operand of sizeof alone)
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
         {
           // `sizeof(channels[0])` of a class object: what its operator[] returns for that index (as `channels[0]` written

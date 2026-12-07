@@ -1,0 +1,27 @@
+// spec: a sizeof of a variable or a parameter written in a declaration's type, a function template's trailing return type (`char (&)[sizeof(t) / sizeof(t[0]) + 1]`), a global's array bound or a data member's, is the same wherever the code using the declaration is, above it or in a file checked before it, as below it: `countOf(sizes)` is a char (&)[4], `doubled` a u8[6], Holder 10 bytes
+// found converting Unreal's Core for Linux (2026-12-07), silent: such a name was what the check of its own declaration had found, and a use checked first found none, so the bound was no constant and the array one of no length: countOf(sizes) was char (&)[0], `sizeof(countOf(sizes)) - 1` SIZE_MAX, a loop to it ran past the array, and thirteen of UE_ARRAY_COUNT's static_asserts failed, by the order of the files; `doubled` asked for above it was u8[0], and Holder's `copy` was "no constant"
+constexpr u16 sizes[] = {1, 2, 3};
+constexpr usize counted = sizeof(countOf(sizes)) - 1;
+constexpr usize doubledBytes = sizeof(doubled);
+constexpr usize holderBytes = sizeof(Holder);
+
+i32 main()
+{
+  std::println(counted, " ", sizeof(countOf(sizes)), " ", doubledBytes, " ", holderBytes);
+  u32 total = 0;
+  for (usize i = 0; i < sizeof(countOf(sizes)) - 1; ++i)
+    total += sizes[i];
+  std::println(total);
+  return 0;
+}
+
+template<typename T>
+auto countOf(T& t) -> char (&)[sizeof(t) / sizeof(t[0]) + 1];
+
+u8 doubled[sizeof(sizes) / sizeof(sizes[0]) * 2];
+
+struct Holder
+{
+  u16 values[3];
+  u8 copy[sizeof(values) / sizeof(values[0])];
+};
