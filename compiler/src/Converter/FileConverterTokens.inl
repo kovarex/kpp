@@ -3912,14 +3912,16 @@
           }
         // C's parenthesized declarator name, lua.h's `LUA_API int (lua_gettop) (lua_State *L);`
         // (written so that a function-like macro of the same name does not expand): the name alone,
-        // in a declaration outside any function body, a definition's too. `(f)(x)` in an expression is a call and stays.
+        // in a declaration outside any function body, a definition's too. `(f)(x)` in an expression is a call and stays,
+        // also in a declaration's expression (inDeclarationExpression): Unreal's Async's trailing return type
+        // `TFuture<decltype(Forward<CallableType>(Callable)())>` was `Forward<CallableType>Callable()` until 2026-12-07.
         // In C, a macro in capitals may stand before the name, which the parse reads as nothing, as it does one outside
         // parentheses (libpng's `png_uint_32 (PNGAPI png_get_uint_32)(png_const_bytep buf)`, its calling convention:
         // nothing on Linux, `__cdecl` on Windows, which means nothing on x64): it goes too.
         uint32_t macro = in.c && t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier &&
                                  isAllCapsName(spelling(i + 1)) && toks[i + 2].getKind() == TokenKind::Identifier ? 1 : 0;
         if (t.is(P::LParen) && i > 0 && i + 3 + macro < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier &&
-            toks[i + 2 + macro].is(P::RParen) && toks[i + 3 + macro].is(P::LParen) && !inFunctionBody(t.offset))
+            toks[i + 2 + macro].is(P::RParen) && toks[i + 3 + macro].is(P::LParen) && !inFunctionBody(t.offset) && !inDeclarationExpression(i))
         {
           static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "bool", "signed",
                                                                "unsigned", "const", "volatile", "auto"};

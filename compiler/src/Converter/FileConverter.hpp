@@ -1198,6 +1198,43 @@
       const FunctionRange* around = functionRangeAt(offset);
       return around && offset >= around->body;
     }
+    // Whether token i is in an expression that a declaration outside a function body holds: an operand of decltype,
+    // noexcept, sizeof or alignof around it (a trailing return type's `decltype(Forward<T>(Callable)())`), or a default
+    // argument or an initializer after `=` (before a `,` or `(` that its own parameter or declarator follows). Looked
+    // for back to the declaration's start, a `;`, `{` or `}` outside any parentheses.
+    bool inDeclarationExpression(size_t i) const
+    {
+      static const std::set<std::string_view> operandKeywords = {"decltype", "noexcept", "sizeof", "alignof", "alignas", "typeid",
+                                                                 "__typeof__", "typeof", "requires"};
+      int depth = 0;
+      bool own = true; // (no `,` or unclosed `(` passed yet: an `=` here is the initializer that i is in)
+      for (size_t j = i; j-- > 0;)
+      {
+        const Token& b = toks[j];
+        if (b.is(P::RParen) || b.is(P::RBracket))
+          ++depth;
+        else if (b.is(P::LParen) || b.is(P::LBracket))
+        {
+          if (depth > 0)
+          {
+            --depth;
+            continue;
+          }
+          if (j > 0 && operandKeywords.count(spelling(j - 1)))
+            return true;
+          own = false;
+        }
+        else if (depth > 0)
+          continue;
+        else if (b.is(P::Semi) || b.is(P::LBrace) || b.is(P::RBrace))
+          return false;
+        else if (b.is(P::Comma))
+          own = false;
+        else if (b.is(P::Assign) && own)
+          return true;
+      }
+      return false;
+    }
     const FunctionRange* functionRangeAt(uint32_t offset) const
     {
       const FunctionRange* best = nullptr;
