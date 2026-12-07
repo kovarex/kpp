@@ -218,7 +218,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
-              (varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)))
+              (varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
+              // (and one whose text names the macro itself, which C does not replace there: Blender's `#define BM_FACE
+              // ((eBMOpSlotSubType_Elem)BM_FACE)`, written out at its uses, where its BM_FACE is the enumerator)
+              (!isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{line.substr(p, nameEnd - p)})))
           {
             if (objects)
               (*objects)[line.substr(p, nameEnd - p)] = body;

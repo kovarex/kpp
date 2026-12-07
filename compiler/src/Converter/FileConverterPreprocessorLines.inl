@@ -448,11 +448,16 @@
       if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
-                            (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames))))
+                            (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
+                            (!in.c && !isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{name}))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words,
         // another name, the start of an insertion into a stream, a member or an element read (cppWrittenOutObject), a
-        // value that may vary.
+        // value that may vary, and in C++ a value that names the macro itself: C does not replace the name in the macro's
+        // own text, where it names what it names without the macro (Blender's bmesh_opdefines.cc `#define BM_FACE
+        // ((eBMOpSlotSubType_Elem)BM_FACE)`, the enumerator BM_FACE as another enumeration's; until 2026-12-07 `const
+        // auto BM_FACE = ((eBMOpSlotSubType_Elem)BM_FACE);`, a constant that read itself). C's are C macro constants,
+        // written out at their uses too (cppinput's c_object_macro_naming_itself_in_an_expansion).
         counts.add("spliced macros");
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
         // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
