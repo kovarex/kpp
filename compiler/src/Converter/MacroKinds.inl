@@ -277,9 +277,12 @@
         ++depth;
       else if (body[i] == ')')
         --depth;
+    // (and C++'s constexpr and the like: fast_float's `#define FASTFLOAT_CONSTEXPR14 constexpr`, until 2026-12-07 left with
+    // a TODO, its name standing before the function)
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
-                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall"};
+                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
+                                                "constexpr", "consteval", "constinit", "thread_local"};
     bool keyword = false;
     size_t identifiers = 0;
     std::string last;
@@ -326,6 +329,14 @@
           ++identifiers;
           last = w;
         }
+      }
+      else if (body.compare(i, 2, "[[") == 0 && body.find("]]", i + 2) != std::string::npos)
+      {
+        // A C++ attribute, as __attribute__ is (Blender's `#define BLI_NO_UNIQUE_ADDRESS [[no_unique_address]]` before a
+        // data member: until 2026-12-07 left with a TODO, its name read as the member's type, and Blender's Array and
+        // Vector lost their allocator_ and inline_buffer_)
+        i = body.find("]]", i + 2) + 2;
+        keyword = true;
       }
       else
         return false;
