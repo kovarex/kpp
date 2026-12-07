@@ -207,10 +207,35 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
       Scope* target = scope;
       if (ns->name != UINT32_MAX)
       {
-        for (const NamePart& part : ns->nested.parts)
+        // A scope's owner is what a declaration found there gets for its parent, whose lexical scope is its owner's own
+        // (lexicalScopeOf): a definition written outside it (`i32 a::get() { ... }`, `template<> i32 a::id<i32>()`,
+        // `struct a::Point`). A nested namespace definition (`namespace a::b {`) that makes a before b owns b; a is
+        // owned by a namespace made for it, as `namespace a { namespace b {` would declare it. Until 2026-12-07 the
+        // definition owned a too, whose lexical scope was then a::b: a::get's `value()` called a::b::value, silently, a
+        // specialization found no template, and in a program of several files whichever file's definition came first
+        // decided, from one run to the next (Blender's makesdna: `namespace blender::dna::array {` beside
+        // `template<> int dna::sdna_struct_id_get<T>()` written in namespace blender).
+        for (size_t k = 0; k < ns->nested.parts.size(); ++k)
         {
-          target = target->getOrCreateNamespace(part.symbol, ns);
-          if (target->owner == ns)
+          bool made = false;
+          bool last = k + 1 == ns->nested.parts.size();
+          target = target->getOrCreateNamespaceWith(ns->nested.parts[k].symbol, [&](Scope* scope) -> Decl*
+          {
+            made = true;
+            if (last)
+              return ns;
+            NamespaceDecl* own = ns->file->arena.make<NamespaceDecl>();
+            own->kind = NodeKind::NamespaceDecl;
+            own->token = ns->token;
+            own->endToken = ns->endToken;
+            own->file = ns->file;
+            own->parent = ns->parent;
+            own->name = ns->nested.parts[k].symbol;
+            own->nested.parts = Span<NamePart>{&ns->nested.parts[k], 1};
+            own->ownScope = scope;
+            return own;
+          });
+          if (made)
             ++scopes;
         }
       }

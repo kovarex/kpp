@@ -1,0 +1,31 @@
+// spec: a namespace that a nested namespace definition made first (`namespace a::b`, before any `namespace a`) is still a's own: a definition written outside it (`i32 a::get()`, one of a declared function, a function template's specialization, a class) sees a's names, not a::b's, as `namespace a { namespace b {` would make it; clang prints the same
+// found by the Blender thread (2026-12-07): the nested definition owned a too, so such a definition's lexical scope was a::b: get's `value()` called a::b::value, silently, the specialization found no template and the declared function's definition was a second function; in a program of several files, whichever file came first decided, from one run to the next (some runs of kpp's check of Blender's conversion said 1,000 of makesdna's `template<> int dna::sdna_struct_id_get<T>()` specialized no template)
+namespace a::b
+{
+i32 value() { return 2; }
+}
+
+namespace a
+{
+i32 value() { return 1; }
+template<typename T> i32 id() { return 0; }
+i32 declared();
+}
+
+i32 a::get() { return value(); }
+i32 a::declared() { return value() + 10; }
+template<> i32 a::id<i32>() { return 4; }
+
+struct a::Point
+{
+  i32 x = 0;
+
+  i32 get() const { return this.x + value(); }
+};
+
+i32 main()
+{
+  a::Point p(100);
+  std::println(a::get(), " ", a::declared(), " ", a::id<i32>(), " ", a::id<i64>(), " ", p.get(), " ", a::b::value());
+  return 0;
+}

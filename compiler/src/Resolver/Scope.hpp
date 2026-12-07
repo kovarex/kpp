@@ -58,8 +58,11 @@ struct Scope
     return found;
   }
 
-  // Finds an existing child namespace or creates it (merging all NamespaceDecls of that name).
-  Scope* getOrCreateNamespace(uint32_t symbol, Decl* owner)
+  // Finds an existing child namespace or creates it (merging all NamespaceDecls of that name), owned by what
+  // makeOwner(scope) gives, called only where it creates it: a NamespaceDecl whose own scope it is (a nested
+  // namespace definition's namespaces before its last name are owned by ones made for them, indexDecl).
+  template<class MakeOwner>
+  Scope* getOrCreateNamespaceWith(uint32_t symbol, MakeOwner&& makeOwner)
   {
     Shard& shard = shardFor(symbol);
     std::lock_guard lock(shard.mutex);
@@ -67,10 +70,15 @@ struct Scope
     for (const Entry& e : entries)
       if (e.scope && e.scope->kind == ScopeKind::Namespace)
         return e.scope;
-    Scope* ns = new Scope(ScopeKind::Namespace, this, owner, 64);
+    Scope* ns = new Scope(ScopeKind::Namespace, this, nullptr, 64);
     ns->name = symbol;
-    entries.push_back({owner, ns});
+    ns->owner = makeOwner(ns);
+    entries.push_back({ns->owner, ns});
     return ns;
+  }
+  Scope* getOrCreateNamespace(uint32_t symbol, Decl* owner)
+  {
+    return getOrCreateNamespaceWith(symbol, [owner](Scope*) { return owner; });
   }
 
   ScopeKind kind;
