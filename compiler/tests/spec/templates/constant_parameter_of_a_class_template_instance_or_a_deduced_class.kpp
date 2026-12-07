@@ -1,0 +1,40 @@
+// spec: a constant template parameter whose type is a class template's instance (`template<Box<2> B>`, C++20 [temp.param] 6) or a placeholder for a deduced class type (`template<FixedString S>`): the placeholder's class is deduced from the argument as `FixedString s = "hello";` deduces it ([temp.arg.nontype] 1) and the argument becomes its object by the implicit constructor, at compile time too (`lengthOf<"hello">()`); equal values are one instance and one object, in every template given them, a class template's too
+// factorio: none; Blender's BLI_fixed_string.hh (`template<size_t N> struct FixedString`, the parameter of its `"..."_ustr` literal operator template)
+template<usize N> struct FixedString
+{
+  char data[N];
+
+  implicit constexpr FixedString(const char (&str)[N])
+  {
+    for (usize i = 0; i < N; i++)
+      this.data[i] = str[i];
+  }
+};
+
+template<usize K> struct Box
+{
+  i32 values[K];
+};
+
+template<Box<2> B> i32 secondOf() { return B.values[1]; }
+template<FixedString S> constexpr usize lengthOf() { return sizeof(S.data) - 1; }
+template<FixedString S> const char* textOf() { return S.data; }
+template<FixedString S> const char* otherTextOf() { return S.data; }
+
+template<FixedString S> struct Named
+{
+  static const char* text() { return S.data; }
+};
+
+static_assert(lengthOf<"hello">() == 5);
+
+i32 main()
+{
+  constexpr Box<2> pair{{5, 6}};
+  std::println(secondOf<pair>(), " ", secondOf<Box<2>{{7, 8}}>());
+  std::println(lengthOf<"hello">(), " ", textOf<"kpp">(), " ", Named<"named">::text());
+  const char* same = textOf<"same">();
+  bool shared = same == otherTextOf<"same">() && same == Named<"same">::text();
+  std::println(same == textOf<"same">(), " ", same == textOf<"other">(), " ", shared);
+  return 0;
+}

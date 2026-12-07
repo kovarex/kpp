@@ -167,6 +167,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   parameter is a constant lvalue of that value, one object per value (codegen's linkonce_odr
   `template.object.Fixed{3, 14}`, so `&F` is the same in every instance given it); the evaluator reads it as the
   object. A part of a floating, pointer or reference type gives no argument: an error at the use, not built yet.
+  The parameter's type may be a class template's instance (`template<Box<2> B>`) or a class template named without
+  arguments, a placeholder for a deduced class type (`template<FixedString S>`): its class is deduced from the argument
+  as `FixedString S = "hello";` deduces it ([temp.arg.nontype] 1). An argument that is no object of the class becomes
+  one as that copy-initialization makes it, by an implicit constructor the evaluator runs (`lengthOf<"hello">()`).
 - **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its
   object (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that
   value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is not a const value
