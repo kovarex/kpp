@@ -953,14 +953,16 @@ starts again with that minimum, and kpp says nothing of a release it unpacked on
 **A registry over HTTPS** (`--registry https://kpp.net/registry/`, src/Project/Https.cpp) is a store that
 a web server serves, as kpp.net's Apache serves its store. kpp downloads with curl, which Windows 10 and
 later, macOS and Linux distributions have (FreeBSD: `pkg install curl`): https:// only, no redirect
-followed, the system's certificates (`CURL_CA_BUNDLE` names others) and `HTTPS_PROXY`. A build that needs
-a release missing from the cache downloads the registry's `index/config.json` and the library's
-`index/NAME.json`, once a run, into the cache's `registries/HOST_PATH-HASH8/` (HASH8: the first 8
-digits of the URL's SHA-256), then the release's archive, which kpp checks and unpacks as above and then
-deletes. A build whose releases are all in the cache downloads nothing; kpp update reads the indexes
-again. A refusal names the URL and what curl or the server said: `.../index/config.json: HTTP 404 (it is
-no registry: it has no index/config.json)`, `HTTP 301` (kpp follows no redirect), `curl 60: SSL
-certificate problem: ...`. Tested by tests/project.ps1, section https, against a local server
+followed, the system's certificates and `HTTPS_PROXY`. `CURL_CA_BUNDLE` names other certificates, which
+kpp gives curl as `--cacert` (Windows' curl ignores the variable) and whose revocation Windows' curl
+checks only where they name a list it can reach (`--ssl-revoke-best-effort`), as a private CA often names
+none. A build that needs a release missing from the cache downloads the registry's `index/config.json`
+and the library's `index/NAME.json`, once a run, into the cache's `registries/HOST_PATH-HASH8/` (HASH8:
+the first 8 digits of the URL's SHA-256), then the release's archive, which kpp checks and unpacks as
+above and then deletes. A build whose releases are all in the cache downloads nothing; kpp update reads
+the indexes again. A refusal names the URL and what curl or the server said: `.../index/config.json: HTTP
+404 (it is no registry: it has no index/config.json)`, `HTTP 301` (kpp follows no redirect), `curl 60:
+SSL certificate problem: ...`. Tested by tests/project.ps1, section https, against a local server
 (tests/registry_https.py), and end to end by kovarex/kpp-net's registry/e2e/run.sh against kpp.net's
 service under Apache.
 

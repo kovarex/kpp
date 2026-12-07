@@ -1806,9 +1806,9 @@ for name in ('greet', 'shout'):
 # URL), kpp's cache serves the next build with no request, an empty cache is filled again, kpp update reads the index
 # again; kpp publish sends a release (its fields, archive and signature as received) and shows the registry's answer or
 # its refusal. Then what kpp refuses or reports: http://, a site that is no registry, a redirect, a registry that takes
-# no releases, a certificate curl does not trust, a server that is gone. On Windows the test runs Git's curl, built
-# with OpenSSL: Windows' own curl checks the certificate's revocation, which the test's certificate cannot have.
-# Written to run on Linux too (pwsh project.ps1 -KppExe compiler/build/kpp -Section https).
+# no releases, a certificate curl does not trust, a server that is gone. On Windows it runs Windows' own curl, which
+# ignores CURL_CA_BUNDLE (kpp passes it as --cacert). Written to run on Linux too (pwsh project.ps1 -KppExe
+# compiler/build/kpp -Section https).
 if (Run 'https')
 {
   $onWindows = $env:OS -eq 'Windows_NT'
@@ -1842,11 +1842,9 @@ if (Run 'https')
   $env:CURL_CA_BUNDLE = Join-Path $root 'server.pem'
   $env:NO_PROXY = if ($env:NO_PROXY) { "localhost,$env:NO_PROXY" } else { 'localhost' }
   if (-not $onWindows) { $env:no_proxy = if ($env:no_proxy) { "localhost,$env:no_proxy" } else { 'localhost' } }
-  if ($onWindows)
-  {
-    $env:PATH = "$(Join-Path $env:ProgramFiles (Join-Path 'Git' (Join-Path 'mingw64' 'bin')));$env:PATH"
-    $env:CURL_SSL_BACKEND = 'openssl'
-  }
+  # (Windows' own curl checks revocation only where a certificate names a list, as kpp asks it to with CURL_CA_BUNDLE:
+  # the test's names none.)
+  if ($onWindows) { $env:PATH = "$(Join-Path $env:SystemRoot 'System32');$env:PATH" }
   $url = "https://localhost:$port/registry/"
   $quoted = [regex]::Escape($url)
   function Requests() { if (Test-Path $log) { return @(Get-Content $log) } return @() }
