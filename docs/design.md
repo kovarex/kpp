@@ -708,8 +708,7 @@ builds win less unless machine code is cached per function.
 Real enum class with methods/str()/iteration, `this` as a reference, required `this.`,
 required `override`, explicit by default (`implicit` keyword), no implicit switch
 fallthrough, exhaustive enum switches (abort on invalid value), typed union, `?->`, `?:`,
-`both_const` / `class_const`, named parameters, test tools in the compiler, `accumulate`
-methods (the Factorio survey suggests generating save/load from the class may beat it).
+`both_const` / `class_const`, named parameters, test tools in the compiler.
 
 `[*this]`, a lambda's capture of the object by copy (C++17), is an error until a program needs
 it (2026-11-05, A and B): the parser read it as `[this]`, so a later change to the object showed
@@ -1012,8 +1011,7 @@ template<typename T> void addValues(const T& object, Values& result)
     result.add(object.[m], m.name);
 }
 ```
-Reflection reads declarations; it never creates names. Save and load written this way replace
-the `accumulate` idea of section 6 for the serialisation case.
+Reflection reads declarations; it never creates names.
 Done 2026-10-25: `for constexpr (auto m : members(T))` with `m.name`, `m.offset` and
 `object.[m]` (bases' members first, then the class's own, in declaration order; a member
 descriptor is a compile-time value the loop binds, like a template argument). Done 2026-10-29:
@@ -6281,7 +6279,7 @@ The smallest language that is still kpp, as the target of the first code generat
 - **C interop.** `extern "C"` declarations of functions and structs; those are the only
   externally linked names (nothing is mangled across kpp code, since everything is one program).
 - **Not in v0:** exceptions, RTTI, virtual inheritance, `both_const`/`class_const`, typed
-  unions (plain C unions exist, for interop), `accumulate`, coroutines (`co_return`, `co_yield` and
+  unions (plain C unions exist, for interop), coroutines (`co_return`, `co_yield` and
   `co_await` are compile errors in kpp source: until 2026-11-06 they parsed as `return` and as nothing).
 
 **Backend plan.** The compiler writes textual LLVM IR for the whole program and runs the
@@ -8290,7 +8288,7 @@ ones under "Targets and hosts".
   Factorio's code to showcase its strong points.
 - **Stage 2:** starts once kpp is a branch in Factorio: PropertyTree, kpp.net and other things.
 
-The readme's "Planned" lists what is in each. Placed by this decision:
+Placed by this decision:
 - Named arguments, `both_const` and `class_const` (their details not decided yet) and the localisation
   library are stage 2's.
 - macOS as a host: taken up 2026-11-13 (kovarex: "it was just postponed, we can do it now"; "Targets

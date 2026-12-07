@@ -1,44 +1,21 @@
 # kpp - C++, but better
 
 kpp aims to be very close to C++, while fixing its biggest shortcomings. Existing C++ programmers
-should feel at home, and existing C++ code should convert to kpp mostly automatically: the whole of
-Factorio already has (see [Status](#status)).
+should feel at home, and existing C++ code should convert to kpp mostly automatically: two whole games
+already have (see [Status](#status)).
 
 **[Getting started](docs/getting-started.md)**: install kpp, build a first program, build a project.
 
 ## What kpp fixes
 
 - **Compile times.** One persistent, multithreaded compiler sees the whole program at once: every
-  file is parsed once, every template instantiated once, and an edit rebuilds only what it touched.
-  Factorio converted to kpp, against its own C++ build (debug, 32 threads):
-
-  | | C++ (MSVC, FASTBuild) | kpp 0.2.1340 | kpp faster by |
-  |---|---:|---:|---:|
-  | Edit of one function | 25 s | 1.7 s | 15x |
-  | Edit of an inline function used across the game | 55 s | 2.1 s | 26x |
-  | Clean build of the game, libraries already built | 42 s | 11.4 s | 3.7x |
-  | Whole build of factorio.exe, every library included | 46 s | 14.2 s | 3.2x |
-  | Whole build of factorio-test.exe (the unit tests), every library included | 60 s | 15.9 s | 3.8x |
-
-  The kpp column is the installed kpp 0.2.1340 (bdf11989, 2026-11-10), run as a user runs it: kovarex's `kpp measure`
-  in a factorio-in-kpp checkout (8dc0c25e2; the average of 3 rounds, the compile server warm for the edits, the machine
-  0-1% busy before each round) on his machine (Ryzen 9 9950X, 32 threads, 128 GB). The C++ edit times were measured on
-  the development machine, the same processor (the average of 2 rounds, docs/test-matrix.md).
-  The C++ clean and whole builds are kovarex's own measurement; the clean build is of a precompiled-header
-  change, practically only Factorio recompiling. The last two rows are whole builds
-  including all the C and C++ libraries the game links. Both sides build full debug information. These are today's numbers, and the work to
-  bring them down is in the documents below. How they are measured: [docs/compile-speed.md](docs/compile-speed.md),
-  [docs/codegen-speed.md](docs/codegen-speed.md), [docs/test-matrix.md](docs/test-matrix.md). To measure them
-  on your own machine, run `kpp measure` in a factorio-in-kpp checkout
-  ([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
-- **Run speed.** The converted game's kpp final build runs Factorio's 45 menu-screen maps in about
-  0.85x the time of the C++ FinalRelease build players get (0.84x to 0.87x across runs), and two real saves
-  in 0.96x and 0.97x: the same configuration and Factorio commit on both sides, identical checksums, and no
-  map slower than C++ (kpp f8787782, Factorio 4c178a5b915, 2026-11-07). How it is measured:
-  [docs/final-release.md](docs/final-release.md).
-- **Disk use.** Factorio's C++ build directory holds more than 16 GB of object files. The kpp debug
-  build of the same game is about 1.5 GB in all, executable and debug information included, and
-  shrinks further as the compiler keeps more in memory instead of on disk.
+  file is parsed once, every template instantiated once, and an edit rebuilds only what it touched, so
+  an edit of one function builds in a second or two. [Compile times](#compile-times) has two whole games
+  measured against their own C++ builds.
+- **Run speed.** Optimized builds go through LLVM, with ThinLTO or the whole program optimized as one: a
+  game converted from C++ runs a little faster than the C++ build its players get ([Run speed](#run-speed)).
+- **Disk use.** A whole game's debug build takes about a tenth of the disk its C++ build does
+  ([Disk use](#disk-use)), and less as the compiler keeps more in memory instead of on disk.
 - **Memory.** No translation unit re-parses the same headers, so the compiler holds each declaration
   once instead of once per file. (Measured comparison to come.)
 - **No includes, no forward declarations.** Every top-level name is visible in every file, in any
@@ -50,13 +27,86 @@ Factorio already has (see [Status](#status)).
   from the same compilation, in the configuration you build.
 - **One compiler everywhere.** The same compiler and standard library on every platform, no
   per-compiler quirks. kpp runs on Windows, Linux and macOS and builds for Windows, Linux, FreeBSD and macOS.
-  Factorio's Windows exe built on a Linux host passes all 9,501 of the game's tests and gives the C++ build's
-  checksums. A release is self-contained: it compiles and links without Visual Studio or a Windows SDK, and on
-  a Mac with nothing but Apple's Command Line Tools.
+  A release is self-contained: it compiles and links without Visual Studio or a Windows SDK, and on a Mac with
+  nothing but Apple's Command Line Tools.
 - **No silent surprises.** An unsupported construct is a compile error, never a guess: a `struct` is a
   checked public value type, a `class` checks access, two declarations of one name are an error.
 - **A build described in kpp.** `build.kpp` is ordinary kpp code, run by the compiler: targets,
   configurations, library options and a hook for the special cases, with no second build language.
+
+## Status
+
+kpp is young, under heavy development, and changes every day; releases are numbered `0.MINOR.PATCH`. The
+compiler (lexer, parser, resolver, type checker, templates, compile-time evaluation, code generation through
+LLVM) and its own standard library work on real programs. Every construct the compiler supports has a test in
+`compiler/tests/spec/`; the decided rules are in [docs/design.md](docs/design.md).
+
+Two whole games are converted to kpp, and they are what kpp is measured on:
+
+- **Factorio.** The game's code is all kpp, and so are 20 of the C and C++ libraries it links (zlib, zstd, ogg,
+  vorbis, opus, imgui, re2 and others). It builds and runs on Windows and Linux: Factorio's CI builds it on both
+  for every change and runs its unit tests, their results checked step by step against the C++ build's (CRCs),
+  and runs them under AddressSanitizer, ThreadSanitizer and UBSan too. Its 45 menu maps replay identically, in
+  debug and release.
+- **OpenTTD.** The branch kpp of [kovarex/OpenTTD](https://github.com/kovarex/OpenTTD) is the game as kpp code
+  with a build.kpp, one tree for Windows, Linux and macOS. Its CI builds it on all three for every push, runs
+  OpenTTD's unit and regression tests, compares a new game's first view with OpenTTD's C++ build's, byte for
+  byte, clicks through the 28 menus of its main toolbar (on Windows and Linux) and publishes the game for the
+  three systems as a [release](https://github.com/kovarex/OpenTTD/releases).
+
+### Compile times
+
+Each game against its own C++ build, in debug unless a row says otherwise. Factorio on Windows (32 threads):
+
+| | C++ (MSVC, FASTBuild) | kpp 0.2.1340 | kpp faster by |
+|---|---:|---:|---:|
+| Edit of one function | 25 s | 1.7 s | 15x |
+| Edit of an inline function used across the game | 55 s | 2.1 s | 26x |
+| Clean build of the game, libraries already built | 42 s | 11.4 s | 3.7x |
+| Whole build of factorio.exe, every library included | 46 s | 14.2 s | 3.2x |
+| Whole build of factorio-test.exe (the unit tests), every library included | 60 s | 15.9 s | 3.8x |
+
+The kpp column is the installed kpp 0.2.1340 (bdf11989, 2026-11-10), run as a user runs it: kovarex's `kpp measure`
+in a factorio-in-kpp checkout (8dc0c25e2; the average of 3 rounds, the compile server warm for the edits, the machine
+0-1% busy before each round) on his machine (Ryzen 9 9950X, 32 threads, 128 GB). The C++ edit times were measured on
+the development machine, the same processor (the average of 2 rounds, docs/test-matrix.md). The C++ clean and whole
+builds are kovarex's own measurement; the clean build is of a precompiled-header change, practically only Factorio
+recompiling. The last two rows are whole builds including all the C and C++ libraries the game links. Both sides
+build full debug information. How they are measured, and the work to bring them down:
+[docs/compile-speed.md](docs/compile-speed.md), [docs/codegen-speed.md](docs/codegen-speed.md),
+[docs/test-matrix.md](docs/test-matrix.md). To measure them on your own machine, run `kpp measure` in a checkout of
+the game ([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
+
+OpenTTD on Linux (a cloud machine of 4 cores and 15 GB; clang 19 and lld on both sides):
+
+| | C++ (clang, CMake, Ninja) | kpp | kpp faster by |
+|---|---:|---:|---:|
+| Edit of one function | 4.9 to 5.6 s | 1.0 to 1.4 s | 4.6x |
+| Edit of a template that 424 of the C++ files compile (`Clamp`) | 201.3 to 207.3 s | 3.0 to 3.1 s | 67x |
+| Clean build of the game | 210.5 to 212.4 s | 53.1 to 53.9 s | 3.9x |
+| Clean release build (C++ `-O2`; kpp `-O2` with ThinLTO) | 261.7 to 267.2 s | 122.1 to 128.1 s | 2.1x |
+| Clean release build, C++ with ThinLTO too | 282.4 to 302.1 s | 122.1 to 128.1 s | 2.3x |
+
+The C++ column is OpenTTD 5bf68af440 as its CMake builds it (`ninja openttd`: 508 compiles and the link; CMake and
+the code generators before it not counted), the kpp column the fork's tree at c9f2860 built by `kpp openttd debug`
+and `kpp openttd release` through the compile server, kpp 0.2.2199 for the clean builds and 0.2.2200 for the edits,
+on 2026-12-06: one build at a time, the clean builds' rounds interleaved, kpp faster by the ratio of the averages.
+Every round, and the script that ran them, are in the fork's
+[build times](https://github.com/kovarex/OpenTTD/blob/kpp/kpp/README.md#build-times). Since then kpp 0.2.2205 builds
+the game clean in about 40 s ([#212](https://github.com/kovarex/kpp/pull/212)). A member added to a class is no
+incremental build yet: kpp builds the program again (52 s; C++ 58 s, 98 files).
+
+### Run speed
+
+Factorio's kpp final build runs the game's 45 menu-screen maps in about 0.85x the time of the C++ FinalRelease build
+players get (0.84x to 0.87x across runs), and two real saves in 0.96x and 0.97x: the same configuration and Factorio
+commit on both sides, identical checksums, and no map slower than C++ (kpp f8787782, Factorio 4c178a5b915,
+2026-11-07). How it is measured: [docs/final-release.md](docs/final-release.md).
+
+### Disk use
+
+Factorio's C++ build directory holds more than 16 GB of object files. The kpp debug build of the same game is about
+1.5 GB in all, executable and debug information included.
 
 ## The language
 
@@ -268,6 +318,10 @@ it a C++ programmer, or an AI assistant's context, needs to write kpp.
   }
   ```
   `kpp --test` builds and runs them (`--filter TEXT`, `--list`, `--report FILE`).
+- **Code coverage, built in.** `kpp --coverage` (every project's `coverage` configuration) records which
+  statements ran, each condition's true and false and a `switch`'s missing default, and which tests ran each
+  place; VS Code and Visual Studio show it in the source, and `kpp --coverage-export lcov` writes it for other
+  tools ([docs/design.md](docs/design.md) 28).
 
 The examples on this page, in [docs/differences-from-cpp.md](docs/differences-from-cpp.md) and in
 [docs/primer.md](docs/primer.md) are built and run by the specification suite (`compiler/tests/spec/docs/`), so
@@ -290,62 +344,33 @@ they are what the compiler takes today.
   ```
 - **Converting C++.** The compiler's `--convert DIR` rewrites C++ sources as kpp: the includes go,
   macros are replaced by kpp's constructs or expanded, and the rest stays as it was; C sources
-  convert with `--c-sources`. It handles the C++ Factorio is written in (see [Status](#status)).
+  convert with `--c-sources`, and a program's conversions for each platform merge into one tree whose
+  differences `config::platform` chooses (`--convert-merge-platform`). The two games in [Status](#status)
+  were converted so.
 
 ## Planned
 
-The work comes in two stages. This one makes Factorio a proper example with the full features: all
-the language features and good compile times, so that kpp can be integrated into Factorio's code to
-showcase its strong points. The next starts once kpp is a branch in Factorio, with PropertyTree,
-kpp.net and other things.
+### Decided, not built yet
 
-### This stage
-
-Decided, and not built yet:
-
-- **Factorio on the bundled toolchain.** The game still builds with an installed Visual Studio
-  (`--toolchain msvc`) because it links C++ libraries built the Visual Studio way; it moves to
-  kpp's own toolchain as they are converted or rebuilt (design.md 17).
-
-### Later
-
-- **macOS as a target**, built on Windows and Linux ([design.md](docs/design.md), "Targets and
-  hosts"), once kpp is a branch in Factorio.
-- **Compiling outside Visual Studio**: builds from a terminal or another editor, with the compile
-  server, are made smooth in the next stage. This one is about the Visual Studio workflow.
 - **One definition for const and non-const**: `both_const` writes a getter once for both
   constnesses (`both_const B* getB() both_const`), `class_const` a class once for both (an iterator
   and its const iterator). The details are not decided yet.
 - **Named arguments**, passing only the defaults you change, by name; the syntax is not chosen yet.
+- **The library registry on kpp.net** ([docs/library-registry.md](docs/library-registry.md)): libraries
+  released by their maintainers, and a project keeping a copy of each library it uses and changing it freely:
+  `kpp diff` shows its changes, and `kpp update` carries them over to a newer release. kpp reads releases from a
+  store in a directory today, the first ones ports of zlib and minizip
+  ([kovarex/kpp-zlib](https://github.com/kovarex/kpp-zlib), [kovarex/kpp-minizip](https://github.com/kovarex/kpp-minizip));
+  kpp.net's service ([kovarex/kpp-net](https://github.com/kovarex/kpp-net)) and `kpp add` are next.
 - **A localisation library**, with its own tools, for text whose word order changes per language.
 - **An official library for LED and RGB devices** that works on Linux too (for example through
-  OpenRGB's SDK), so a game lights keyboards and mice off Windows: Factorio's Logitech, Razer and
-  SteelSeries lighting is Windows-only today. After the next stage.
+  OpenRGB's SDK), so that a game lights keyboards and mice off Windows.
 
 ### Under consideration, not decided
 
 - **kpp's own IDE** on top of the language server ([docs/ide.md](docs/ide.md)).
 - **Access levels between `private` and public**, for example a member visible to its own
   directory or subsystem, where C++ code uses `friend` today.
-- **`accumulate`**: a virtual function that runs every level of the hierarchy without calling
-  `super::`. Reflection already writes save and load once for every class.
-- **Code coverage** in the compiler.
-- **The library registry on kpp.net**: `kpp add zlib`, versions locked by content hash, library
-  options listed when you add one ([docs/library-registry.md](docs/library-registry.md)). Not for
-  this stage.
-
-## Status
-
-kpp is young, under heavy development, and changes every day; releases are numbered
-`0.MINOR.PATCH`.
-
-- The compiler (lexer, parser, resolver, type checker, templates, compile-time evaluation, code
-  generation through LLVM) and its own standard library work on real programs.
-- **Factorio 2.1.25 is converted to kpp** and runs: its 9,501 unit tests pass with the same results,
-  checked step by step against the C++ build's (CRCs), and its 45 menu maps replay identically, in
-  debug and release. Its C libraries (zlib, zstd, ogg, stb_image, ...) are being converted too.
-- Every construct the compiler supports has a test in `compiler/tests/spec/`; the decided rules are in
-  [docs/design.md](docs/design.md).
 
 ## License
 

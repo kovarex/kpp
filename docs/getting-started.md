@@ -78,13 +78,13 @@ Targets, configurations (`debug`, `release`, your own), library options and the 
 
 ## Measuring the readme's compile times yourself
 
-In a checkout of factorio-in-kpp, with the kpp you installed:
+In a checkout of the game in kpp (wube/kpp-factorio, its kpp branch), with the kpp you installed:
 
 ```
 kpp measure
 ```
 
-It times, in 3 rounds, each row of the readme's table: an edit of one function and an edit of an
+It times, in 3 rounds, each row of the readme's Factorio table: an edit of one function and an edit of an
 inline function used across the game (each made, built, put back and built, through the compile
 server), the clean build of the game (the server stopped, the C and C++ libraries kept), and the whole
 builds of factorio.exe and factorio-test.exe (the libraries too). It prints kpp's version, the
@@ -107,8 +107,7 @@ project's build.kpp ([build.md](build.md), "kpp measure"), so any project can be
 
 ## Projects that link Visual Studio-built C++ libraries
 
-A project whose `build.kpp` says `--toolchain msvc` (factorio-in-kpp does, because it links C++
-libraries built the Visual Studio way) needs Visual Studio 2022 or its Build Tools with:
+A project whose `build.kpp` says `--toolchain msvc` needs Visual Studio 2022 or its Build Tools with:
 - "MSVC v143 - VS 2022 C++ x64/x86 build tools",
 - "C++ Clang Compiler for Windows",
 - a Windows 10 or 11 SDK.

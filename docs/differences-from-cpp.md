@@ -15,7 +15,7 @@ Each entry has a status:
 - **undecided**: proposed or under consideration, with no decision yet.
 
 Rules marked *open* belong to a planned feature whose details are not decided yet. The readme's
-[Planned](../readme.md#planned) has the stages.
+[Planned](../readme.md#planned) lists what is planned, and design.md's [Roadmap](design.md#roadmap) the stages.
 
 Not here: bugs and missing C++ features, unless the refusal is deliberate; platform ABI choices that
 match what a C++ compiler does on that target. Where the standard library falls short of its own
@@ -541,7 +541,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   (below), checked in each instance of a class template whose base is its parameter.
 - **Status:** an error since 2026-11-07 ([design 23b](design.md)).
 - **Why:** a change in a base cannot silently unhook an override.
-- **See:** [design 6][d6]; the readme's Planned.
+- **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
 
 ### `super` names the first base (built)
 
@@ -588,7 +588,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   stdlib and libraries too; imported headers are exempt. A member function is called `this.update()`, a
   static one `This::create()`.
 - **Status:** built, the only meaning (2026-11-10): in every kpp file, the stdlib's too; `--this-pointer` gives a program's own files C++'s meaning for `--this-warnings`, which lists each bare member with its fix ([design 23c](design.md)).
-- **See:** [design 6][d6]; the readme's Planned.
+- **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
 
 ### `this` is a reference (built)
 
@@ -606,7 +606,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   `this_reference_old_forms_is_error`, `this_reference_capture_of_this_is_error` and
   `this_reference_old_form_in_a_requires_expression_is_error`.
 - **Why:** one meaning of `this` in every place, and `*this` gone from the code.
-- **See:** [design 6][d6]; the readme's Planned.
+- **See:** [design 6][d6]; the [readme](../readme.md#safer-by-default).
 
 ### Explicit by default (built)
 
@@ -761,8 +761,7 @@ InventoryIndex slot = stack; // error: a value of type ItemStackIndex does not c
 ### Under consideration (undecided)
 
 Access levels between `private` and public (a member visible to its directory, where C++ uses
-`friend`) and `accumulate`, a virtual function that runs every level of a hierarchy. See the readme's
-Planned.
+`friend`). See the readme's Planned.
 
 ## Enums, switch and typed unions
 
