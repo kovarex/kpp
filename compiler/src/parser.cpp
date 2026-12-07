@@ -9326,6 +9326,8 @@ namespace
     // `offsetof(T, member)` (C's macro, from <cstddef>): read as what it expands to, the address of
     // the member in a T at address 0 as a size_t, `size_t(&((T*)nullptr)->member)`. The member may
     // be a path, `a.b[2]`. A union member of an unnamed type, `offsetof(struct cD, u)`, works too.
+    // `__builtin_offsetof(T, member)`, what C's offsetof is in stddef.h (clang's and GCC's), the same, in
+    // kpp and in C headers' functions (winnt.h's FIELD_OFFSET, which its inline NtCurrentTeb calls).
     Expr* parseOffsetof(uint32_t start)
     {
       advance(); // offsetof
@@ -9641,7 +9643,7 @@ namespace
               return node<ErrorExpr>(start);
           }
         case TokenKind::Identifier:
-          if (at(P::LParen, 1) && !isC() && spelling() == "offsetof")
+          if (at(P::LParen, 1) && (spelling() == "__builtin_offsetof" || (!isC() && spelling() == "offsetof")))
             return parseOffsetof(start);
           if (at(P::LParen, 1) && !isC() && spelling() == "va_arg")
             return parseVaArg(start);

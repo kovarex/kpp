@@ -31,7 +31,7 @@ error.
 | An `alloca` | A local array of bytes of its size and alignment |
 | A value (`%t5`) | A local `t5`; one used once, by its own block, is written where it is used |
 | A basic block | A label; a branch is a `goto`, a `phi` an assignment on each branch into its block |
-| `load`, `store` | `*(u32_a*)p`: through a type that may alias anything, as LLVM's memory does |
+| `load`, `store` | `*(u32_a*)p`: through a type that may alias anything, as LLVM's memory does; one in x86's GS or FS segment (address space 256 or 257: `__readgsqword`) through a pointer in that address space (`address_space`) |
 | `getelementptr` | Byte arithmetic on a `char*`, the offsets folded by the module's data layout |
 | Integers | Unsigned types of their size; a signed operation casts its operands |
 | A struct or array as a value | A struct `T<n>` of the same layout, asserted by `static_assert` |
@@ -105,8 +105,8 @@ function, which would take most of that back.
 ## What the C++ compiler has to accept
 
 clang and GCC extensions, which Nintendo's clang has and Visual C++ has not: `__asm__` labels, `__attribute__`
-(`may_alias`, `aligned`, `used`, `constructor`, `vector_size`, `weak`, `target`), `__int128`, the `__atomic_*` and
-`__builtin_*` functions, `__thread`.
+(`may_alias`, `aligned`, `used`, `constructor`, `vector_size`, `weak`, `target`, `address_space`), `__int128`, the
+`__atomic_*` and `__builtin_*` functions, `__thread`.
 
 The flags, besides the level and the target: `-x c++ -std=c++17 -fexceptions -fcxx-exceptions -fno-rtti
 -fno-strict-aliasing -fno-threadsafe-statics -ffp-contract=off -Wno-everything -Werror=global-constructors`.
@@ -116,8 +116,8 @@ The flags, besides the level and the target: `-x c++ -std=c++17 -fexceptions -fc
 A construct the writer does not translate fails the module by name ("kpp's C++ back end does not write ..."),
 never a guess: an integer wider than 64 bits that is no i128, module-level and inline assembly other than the
 code generator's own `nop`, `pause`, `yield` and `cpuid`, an alias that is no global of its module at an
-offset, a volatile atomic access, a calling convention that is not C's, `indirectbr`, an intrinsic it has no
-builtin for.
+offset, a volatile atomic access, an access in an address space other than x86's GS and FS segments, a calling
+convention that is not C's, `indirectbr`, an intrinsic it has no builtin for.
 
 ## Debug information
 

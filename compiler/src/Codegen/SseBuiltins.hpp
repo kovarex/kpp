@@ -85,7 +85,9 @@
 
     // MSVC's intrin.h (and stdlib.h) functions that are instructions: _BitScanReverse and
     // _BitScanForward (32 and 64 bits), __cpuid and __cpuidex, the byte swaps, the rotations,
-    // __popcnt, __debugbreak and _ReturnAddress, as MSVC and clang-cl emit them. Nothing for other names.
+    // __popcnt, __debugbreak and _ReturnAddress, the 128-bit products (_umul128, _mul128, __umulh, __mulh) and the
+    // segment reads (__readgsbyte ... __readgsqword, __readfs*), as MSVC and clang-cl emit them. Nothing for other
+    // names.
     std::optional<Value> msvcBuiltin(NameExpr* n, CallExpr* c);
 
     // GCC's builtins that C code calls, which the import declares (clang declares them itself, so no

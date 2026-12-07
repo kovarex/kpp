@@ -962,6 +962,16 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
       return "*(" + qualifier + memoryType(t, align) + "*)" + address + " = " + (t->isIntegerTy(1) ? "(u8)" + stored : stored) + ";";
     }
 
+    // A pointer into x86's GS or FS segment, LLVM's address spaces 256 and 257 (MSVC's __readgsqword, winnt.h's
+    // NtCurrentTeb), as clang's address_space attribute writes one: an access through it is relative to that segment.
+    // No other address space is written (a plain pointer would read another place).
+    std::string segmentPointer(Type* t, unsigned space, const std::string& address, bool isVolatile)
+    {
+      if ((space != 256 && space != 257) || !t->isIntegerTy() || isOdd(t) || t->isIntegerTy(1))
+        fail("an access in address space " + number(space));
+      return "((" + std::string(isVolatile ? "volatile " : "") + ty(t) + " __attribute__((address_space(" + number(space) + ")))*)(u64)" + address + ")";
+    }
+
     static const char* ordering(AtomicOrdering order)
     {
       switch (order)
@@ -1520,7 +1530,11 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
         auto& l = cast<LoadInst>(i);
         if ((l.isVolatile() || isOdd(l.getType())) && l.isAtomic())
           fail("an atomic load that is volatile or of an odd width");
-        if (l.isAtomic())
+        if (unsigned space = l.getPointerAddressSpace(); space && l.isAtomic())
+          fail("an atomic load in address space " + number(space));
+        if (unsigned space = l.getPointerAddressSpace())
+          assign("(*" + segmentPointer(l.getType(), space, value(l.getPointerOperand()), l.isVolatile()) + ")");
+        else if (l.isAtomic())
           assign("__atomic_load_n((" + ty(l.getType()) + "*)" + value(l.getPointerOperand()) + ", " + ordering(l.getOrdering()) + ")");
         else
           assign(load(l.getType(), value(l.getPointerOperand()), l.getAlign(), l.isVolatile()));
@@ -1532,7 +1546,11 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
         Type* t = s.getValueOperand()->getType();
         if ((s.isVolatile() || isOdd(t)) && s.isAtomic())
           fail("an atomic store that is volatile or of an odd width");
-        if (s.isAtomic())
+        if (unsigned space = s.getPointerAddressSpace(); space && s.isAtomic())
+          fail("an atomic store in address space " + number(space));
+        if (unsigned space = s.getPointerAddressSpace())
+          statement("*" + segmentPointer(t, space, value(s.getPointerOperand()), s.isVolatile()) + " = " + value(s.getValueOperand()) + ";");
+        else if (s.isAtomic())
           statement("__atomic_store_n((" + ty(t) + "*)" + value(s.getPointerOperand()) + ", " + value(s.getValueOperand()) + ", " + ordering(s.getOrdering()) + ");");
         else if (s.getMetadata(LLVMContext::MD_nontemporal) && t->isVectorTy() && !s.isVolatile())
           statement("__builtin_nontemporal_store(" + value(s.getValueOperand()) + ", (" + ty(t) + "*)" + value(s.getPointerOperand()) + ");"); // (_mm_stream_ps)
