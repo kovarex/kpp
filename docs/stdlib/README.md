@@ -45,8 +45,9 @@ Files:
   they report with (std::error_code, std::errc, std::system_error).
 - [Enum names](enumnames.md): an enum value's name in snake_case or kebab-case, made at compile time (snakeName,
   kebabName, fromSnakeName, fromKebabName, snakeCase, kebabCase).
-- [Text](text.md): numbers as text (std::to_string) and the formatting pieces (hex, fixed,
-  significant, alignRight, zeroPadded, address, ...; design.md 14).
+- [Text](text.md): numbers as text (std::to_string), the formatting pieces (hex, fixed,
+  significant, alignRight, zeroPadded, address, ...; design.md 14), and run-time formats, a pattern known only when
+  the program runs (formatRuntime, fmt::format(fmt::runtime(pattern), ...)).
 - [Regex](regex.md): regular expressions in ECMAScript's grammar over bytes (std::regex, std::regex_search,
   std::smatch, std::sregex_iterator, std::regex_replace).
 

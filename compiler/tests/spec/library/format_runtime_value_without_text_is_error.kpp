@@ -1,0 +1,33 @@
+// spec: a value whose type has no text (a pointer that is no C text and no void*, a struct without appendTo) is no argument of std::formatRuntime or std::formatRuntimeTo, and an enumeration neither, as {fmt} refuses one, its name (e.str()) or its number being the program's to choose: the call does not compile, the error naming its line, as {fmt} refuses such a value when compiling
+// error: static assertion failed: "formatRuntime: a value whose type has no text is no argument of a run-time format" (in Values = int32*, asked for at
+// error: format_runtime_value_without_text_is_error.kpp:27)
+// error: static assertion failed: "formatRuntime: a value whose type has no text is no argument of a run-time format" (in Values = std::String, Opaque, asked for at
+// error: format_runtime_value_without_text_is_error.kpp:28)
+// error: static assertion failed: "formatRuntimeTo: a value whose type has no text is no argument of a run-time format" (in It = std::BackInsertIterator<std::String>, Values = Opaque, asked for at
+// error: format_runtime_value_without_text_is_error.kpp:29)
+// error: static assertion failed: "formatRuntime: an enumeration is no argument of a run-time format (as in {fmt}): pass e.str() or its number" (in Values = Color, asked for at
+// error: format_runtime_value_without_text_is_error.kpp:30)
+// error: static assertion failed: "formatRuntimeTo: an enumeration is no argument of a run-time format (as in {fmt}): pass e.str() or its number" (in It = std::BackInsertIterator<std::String>, Values = std::NamedFormatArgument<Color>, asked for at
+// error: format_runtime_value_without_text_is_error.kpp:31)
+struct Opaque
+{
+  i32 id = 0;
+};
+
+enum class Color : u8
+{
+  Red,
+  Green
+};
+
+i32 main()
+{
+  i32 count = 3;
+  Opaque opaque;
+  std::String a = std::formatRuntime("{}", &count);
+  std::String b = std::formatRuntime("{} {}", std::String("x"), opaque);
+  std::formatRuntimeTo(std::BackInsertIterator<std::String>(a), "{}", opaque);
+  std::String c = std::formatRuntime("{}", Color::Green);
+  std::formatRuntimeTo(std::BackInsertIterator<std::String>(c), "{color}", std::namedArgument("color", Color::Red));
+  return i32(a.size() + b.size() + c.size());
+}

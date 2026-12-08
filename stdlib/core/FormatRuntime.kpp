@@ -1,0 +1,1296 @@
+// kpp standard library: run-time formats (docs/stdlib/text.md, Run-time formats). A pattern known only when the
+// program runs (a translated text, a pattern a user typed) in {fmt}'s grammar, its fields filled from the values after
+// it: `formatRuntime(translated, name, count)` is the text {fmt} 12.1's `fmt::format(fmt::runtime(pattern), name,
+// count)` writes, and it throws FormatError, with {fmt}'s message, where {fmt} throws fmt::format_error. A literal
+// pattern is no run-time format: its pieces are written as they are (print, toString, format: design.md 14).
+
+// What a run-time format throws for a pattern it cannot fill: a field it cannot read, an option its value does not
+// take, an argument it names that is not there, a width or precision that is no integer. what() is {fmt}'s message.
+class FormatError : public RuntimeError
+{
+public:
+  FormatError(const String& message) : RuntimeError(message) {}
+};
+
+// One value of a run-time format's call, as {fmt} types its arguments: an integer as 64 bits of its signedness, a bool,
+// a char, a float, a double, a text, C text, a pointer, or the text of any other value that has appendTo.
+union enum class FormatValue : u8
+{
+  { {Signed, i64}, {Unsigned, u64}, {Boolean, bool}, {Character, char}, {Float, f32}, {Double, f64},
+    {Characters, StringView}, {CText, const char*}, {Pointer, const void*}, {Piece, TextPiece} }
+};
+
+// A value and, for a named one (namedArgument), its name.
+struct FormatArgument
+{
+  FormatValue value;
+  StringView name;
+};
+
+// fmt::arg: a value that a field can name (`{count}`) as well as number.
+template<typename T>
+struct NamedFormatArgument
+{
+  StringView name;
+  const T& value;
+};
+
+template<typename T>
+NamedFormatArgument<T> namedArgument(StringView name, const T& value) { return NamedFormatArgument<T>{name, value}; }
+
+// A value of a call as the FormatArgument it is: the value is referred to (a text, a piece), not copied, so the
+// argument lives as long as the value does.
+template<typename T>
+FormatArgument formatArgument(const T& value)
+{
+  // (an explicit type is its value; an enumeration is refused, as {fmt} refuses one: its name or its number is chosen)
+  static_assert(!isEnum<T> || isExplicitType<T>,
+                "formatArgument: an enumeration is no argument of a run-time format (as in {fmt}): pass e.str() or its number");
+  if constexpr (isEnum<T>)
+    return formatArgument(static_cast<UnderlyingType<T>>(value));
+  if constexpr (isSame<T, bool>)
+    return FormatArgument{FormatValue::Boolean(value)};
+  if constexpr (isSame<T, char>)
+    return FormatArgument{FormatValue::Character(value)};
+  if constexpr (isIntegral<T> && isSigned<T>)
+    return FormatArgument{FormatValue::Signed(i64(value))};
+  if constexpr (isIntegral<T>)
+    return FormatArgument{FormatValue::Unsigned(u64(value))};
+  if constexpr (isSame<T, f32>)
+    return FormatArgument{FormatValue::Float(value)};
+  if constexpr (isFloatingPoint<T>)
+    return FormatArgument{FormatValue::Double(f64(value))};
+  if constexpr (isSame<T, String> || isSame<T, StringView>)
+    return FormatArgument{FormatValue::Characters(StringView(value))};
+  if constexpr (isSame<T, const char*> || isSame<T, char*>)
+    return FormatArgument{FormatValue::CText(value)};
+  if constexpr (isSame<T, void*> || isSame<T, const void*> || isSame<T, decltype(nullptr)>)
+    return FormatArgument{FormatValue::Pointer(value)};
+  if constexpr (requires(String& out) { value.appendTo(out); })
+    return FormatArgument{FormatValue::Piece(TextPiece{&value, &appendMemberPiece<T>})};
+  if constexpr (isConvertible<const T&, StringView>)
+    return FormatArgument{FormatValue::Characters(StringView(value))};
+  static_assert(!isSame<T, T>, "formatArgument: a value whose type has no text is no argument of a run-time format");
+  return FormatArgument();
+}
+
+// (an array of chars: its text, to its first zero, as {fmt} reads a string literal)
+template<ContainerSize N>
+FormatArgument formatArgument(const char (&text)[N]) { return FormatArgument{FormatValue::Characters(StringView(text))}; }
+
+template<typename T>
+FormatArgument formatArgument(const NamedFormatArgument<T>& named)
+{
+  FormatArgument argument = formatArgument(named.value);
+  argument.name = named.name;
+  return argument;
+}
+
+// Whether formatArgument takes a value of type T: formatRuntime and formatRuntimeTo assert it, so that a call with a
+// value that has no text fails at its own line.
+template<typename T>
+consteval bool takesFormatArgument()
+{
+  if constexpr (isEnum<T>)
+    return isExplicitType<T>;
+  if constexpr (isIntegral<T> || isFloatingPoint<T> || isSame<T, String> || isSame<T, StringView>)
+    return true;
+  if constexpr (isSame<T, const char*> || isSame<T, char*> || isSame<T, void*> || isSame<T, const void*> ||
+                isSame<T, decltype(nullptr)>)
+    return true;
+  if constexpr (requires(const T& value, String& out) { value.appendTo(out); })
+    return true;
+  return isConvertible<const T&, StringView>;
+}
+
+template<typename T>
+struct IsFormatArgument : BoolConstant<takesFormatArgument<T>()> {};
+template<typename T>
+struct IsFormatArgument<NamedFormatArgument<T>> : IsFormatArgument<T> {};
+template<typename T>
+struct IsFormatEnumeration : BoolConstant<isEnum<T> && !isExplicitType<T>> {};
+template<typename T>
+struct IsFormatEnumeration<NamedFormatArgument<T>> : IsFormatEnumeration<T> {};
+
+// The text of a run-time format: pattern's fields filled from values, as {fmt} 12.1 fills them.
+template<typename... Values>
+String formatRuntime(StringView pattern, const Values&... values)
+{
+  static_assert(!(IsFormatEnumeration<Values>::value || ...),
+                "formatRuntime: an enumeration is no argument of a run-time format (as in {fmt}): pass e.str() or its number");
+  static_assert(((IsFormatArgument<Values>::value || IsFormatEnumeration<Values>::value) && ...),
+                "formatRuntime: a value whose type has no text is no argument of a run-time format");
+  if constexpr (!(IsFormatArgument<Values>::value && ...))
+    return String();
+  // (one more element than the values, so that a call with none has an array)
+  const FormatArgument arguments[sizeof...(Values) + 1] = {formatArgument(values)..., FormatArgument()};
+  String out;
+  appendFormatRuntime(out, pattern, Span<const FormatArgument>(arguments, sizeof...(Values)));
+  return out;
+}
+
+// The same text written through an output iterator a character at a time, as fmt::format_to writes it; the result is
+// the iterator past the last character. A pattern it cannot fill throws before anything is written.
+template<typename It, typename... Values>
+It formatRuntimeTo(It out, StringView pattern, const Values&... values)
+{
+  static_assert(!(IsFormatEnumeration<Values>::value || ...),
+                "formatRuntimeTo: an enumeration is no argument of a run-time format (as in {fmt}): pass e.str() or its number");
+  static_assert(((IsFormatArgument<Values>::value || IsFormatEnumeration<Values>::value) && ...),
+                "formatRuntimeTo: a value whose type has no text is no argument of a run-time format");
+  if constexpr (!(IsFormatArgument<Values>::value && ...))
+    return out;
+  String written = formatRuntime(pattern, values...);
+  for (char c : written)
+  {
+    *out = c;
+    ++out;
+  }
+  return out;
+}
+
+// The text of a run-time format appended to out (what formatRuntime calls, compiled once): {fmt}'s vformat.
+void appendFormatRuntime(String& out, StringView pattern, Span<const FormatArgument> arguments)
+{
+  String written;
+  RuntimeFormatter(written, pattern, arguments).run();
+  out.append(written);
+}
+
+// --- Reading a pattern: {fmt}'s parse_format_string, parse_replacement_field and parse_format_specs ---
+
+private enum class FieldAlign : u8
+{
+  None,
+  Left,
+  Right,
+  Center,
+  Numeric
+};
+
+private enum class FieldSign : u8
+{
+  None,
+  Minus,
+  Plus,
+  Space
+};
+
+private enum class FieldType : u8
+{
+  None,
+  String,
+  Decimal,
+  Hex,
+  Octal,
+  Binary,
+  Character,
+  Pointer,
+  Exponent,
+  Fixed,
+  General,
+  HexFloat,
+  // ({fmt}'s quoted and escaped form of a text or char: refused where it would be written)
+  Debug
+};
+
+// How a dynamic width or precision names its argument.
+private enum class DynamicKind : u8
+{
+  None,
+  Index,
+  Name
+};
+
+// The options of one field, as {fmt}'s format_specs keeps them.
+private struct FieldSpecs
+{
+  FieldType type = FieldType::None;
+  FieldAlign align = FieldAlign::None;
+  FieldSign sign = FieldSign::None;
+  bool upper = false;
+  bool alternate = false;
+  bool localized = false;
+  char fill[4] = {' ', '\0', '\0', '\0'};
+  i32 fillSize = 1;
+  i32 width = 0;
+  i32 precision = -1;
+  DynamicKind widthKind = DynamicKind::None;
+  i32 widthIndex = 0;
+  StringView widthName;
+  DynamicKind precisionKind = DynamicKind::None;
+  i32 precisionIndex = 0;
+  StringView precisionName;
+};
+
+// {fmt}'s argument types, as bits of the sets its options allow (a piece is a text).
+private u32 typeBit(const FormatValue& value)
+{
+  switch (value.tag())
+  {
+    case FormatValue::Tag::Signed:
+      return 1;
+    case FormatValue::Tag::Unsigned:
+      return 2;
+    case FormatValue::Tag::Boolean:
+      return 4;
+    case FormatValue::Tag::Character:
+      return 8;
+    case FormatValue::Tag::Float, FormatValue::Tag::Double:
+      return 16;
+    case FormatValue::Tag::Characters, FormatValue::Tag::Piece:
+      return 32;
+    case FormatValue::Tag::CText:
+      return 64;
+    case FormatValue::Tag::Pointer:
+      return 128;
+  }
+}
+
+private const u32 SIGNED_SET = 1;
+private const u32 INTEGRAL_SET = 1 | 2 | 4 | 8;
+private const u32 ARITHMETIC_SET = 1 | 2 | 4 | 8 | 16;
+private const u32 BOOL_SET = 4;
+private const u32 CHAR_SET = 8;
+private const u32 FLOAT_SET = 16;
+private const u32 STRING_SET = 32;
+private const u32 CSTRING_SET = 64;
+private const u32 POINTER_SET = 128;
+
+private FieldAlign alignOf(char c)
+{
+  switch (c)
+  {
+    case '<':
+      return FieldAlign::Left;
+    case '>':
+      return FieldAlign::Right;
+    case '^':
+      return FieldAlign::Center;
+    default:
+      return FieldAlign::None;
+  }
+}
+
+private bool isNameStart(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+private bool isDigit(char c) { return c >= '0' && c <= '9'; }
+[[noreturn]] private void formatFail(const char* message) { throw FormatError(String(message)); }
+
+// The bytes {fmt} takes for a fill's code point from its first byte (code_point_length: no check of the rest).
+private i64 fillBytes(char first) { return i64((0x3a55000000000000ull >> (2 * (u64(u8(first)) >> 3))) & 3) + 1; }
+
+// Columns a code point takes, as {fmt}'s display_width_of: 2 for East Asian wide ones and some emoji, else 1 (an
+// invalid one too).
+private i64 displayWidthOf(u32 cp)
+{
+  bool wide = cp >= 0x1100 &&
+    (cp <= 0x115f || cp == 0x2329 || cp == 0x232a || (cp >= 0x2e80 && cp <= 0xa4cf && cp != 0x303f) ||
+     (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe10 && cp <= 0xfe19) ||
+     (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) ||
+     (cp >= 0x20000 && cp <= 0x2fffd) || (cp >= 0x30000 && cp <= 0x3fffd) || (cp >= 0x1f300 && cp <= 0x1f64f) ||
+     (cp >= 0x1f900 && cp <= 0x1f9ff));
+  return wide ? 2 : 1;
+}
+
+private char signChar(FieldSign sign) { return sign == FieldSign::Plus ? '+' : sign == FieldSign::Space ? ' ' : '-'; }
+
+// The fill of a field, count times.
+private void appendFill(String& out, const FieldSpecs& specs, i64 count)
+{
+  for (i64 i = 0; i < count; ++i)
+    out.append(specs.fill, ContainerSize(specs.fillSize));
+}
+
+// body in the field's width (width: body's columns), {fmt}'s write_padded: aligned as the field says, else to the left
+// (text) or to the right (numbers); the numeric alignment of a '0' puts the fill before it.
+private void appendPadded(String& out, const FieldSpecs& specs, StringView body, i64 width, bool rightByDefault)
+{
+  i64 padding = i64(specs.width) > width ? i64(specs.width) - width : 0;
+  i64 left = 0;
+  switch (specs.align)
+  {
+    case FieldAlign::None:
+      left = rightByDefault ? padding : 0;
+    case FieldAlign::Left:
+      left = 0;
+    case FieldAlign::Right, FieldAlign::Numeric:
+      left = padding;
+    case FieldAlign::Center:
+      left = padding / 2;
+  }
+  appendFill(out, specs, left);
+  out.append(body.data(), body.size());
+  appendFill(out, specs, padding - left);
+}
+
+private void appendPadded(String& out, const FieldSpecs& specs, StringView body, bool rightByDefault)
+{
+  appendPadded(out, specs, body, i64(body.size()), rightByDefault);
+}
+
+// Digits of value in base 2, 8, 10 or 16.
+private void appendDigits(String& out, u64 value, u32 base, bool upper)
+{
+  char buffer[64];
+  i32 n = 0;
+  do
+  {
+    u32 digit = u32(value % base);
+    buffer[n] = char(digit < 10 ? '0' + digit : (upper ? 'A' : 'a') + digit - 10);
+    ++n;
+    value /= base;
+  } while (value != 0);
+  while (n > 0)
+  {
+    --n;
+    out.append(buffer[n]);
+  }
+}
+
+// A character field, {fmt}'s write_char.
+private void appendCharacter(String& out, char c, const FieldSpecs& specs)
+{
+  char body[1] = {c};
+  appendPadded(out, specs, StringView(body, 1), false);
+}
+
+// An integer field: the sign or the field's sign option, the 0x, 0b or 0 of '#', the digits ({fmt}'s write_int). The
+// '0' option's zeros go after the sign and prefix; with 'L' they are the fill before them, as {fmt}'s localized
+// writer writes them.
+private void appendInteger(String& out, bool negative, u64 magnitude, const FieldSpecs& specs)
+{
+  String prefix;
+  if (negative)
+    prefix.append('-');
+  else if (specs.sign == FieldSign::Plus || specs.sign == FieldSign::Space)
+    prefix.append(signChar(specs.sign));
+  String digits;
+  switch (specs.type)
+  {
+    case FieldType::Hex:
+      appendDigits(digits, magnitude, 16, specs.upper);
+      if (specs.alternate)
+        prefix.append(specs.upper ? "0X" : "0x");
+    case FieldType::Octal:
+      appendDigits(digits, magnitude, 8, false);
+      if (specs.alternate && specs.precision <= i32(digits.size()) && magnitude != 0)
+        prefix.append('0');
+    case FieldType::Binary:
+      appendDigits(digits, magnitude, 2, false);
+      if (specs.alternate)
+        prefix.append(specs.upper ? "0B" : "0b");
+    case FieldType::Character:
+      appendCharacter(out, char(magnitude), specs);
+      return;
+    default:
+      appendDigits(digits, magnitude, 10, false);
+  }
+  String body = prefix;
+  if (!specs.localized && specs.align == FieldAlign::Numeric && specs.width > i32(prefix.size() + digits.size()))
+    for (i64 i = i64(prefix.size() + digits.size()); i < specs.width; ++i)
+      body.append('0');
+  body.append(digits);
+  if (!specs.localized && specs.align == FieldAlign::Numeric)
+  {
+    out.append(body);
+    return;
+  }
+  appendPadded(out, specs, body, true);
+}
+
+// A text field, {fmt}'s write of a string: the precision is columns (a code point that does not fit in them ends the
+// text), the width too.
+private void appendText(String& out, StringView text, const FieldSpecs& specs)
+{
+  if (specs.precision < 0 && specs.width == 0)
+  {
+    out.append(text.data(), text.size());
+    return;
+  }
+  i64 limit = specs.precision < 0 ? INT64_MAX : i64(specs.precision);
+  i64 columns = 0;
+  i64 bytes = 0;
+  i64 size = i64(text.size());
+  while (bytes < size)
+  {
+    i64 length = 0;
+    u32 cp = fmtCodePoint(text.data() + bytes, size - bytes, length);
+    i64 width = displayWidthOf(cp);
+    if (columns + width > limit)
+      break;
+    columns += width;
+    bytes += length;
+  }
+  appendPadded(out, specs, StringView(text.data(), ContainerSize(bytes)), columns, false);
+}
+
+// A pointer: 0x and its lowercase hexadecimal digits, to the right by default.
+private void appendPointer(String& out, u64 address, const FieldSpecs& specs)
+{
+  String body("0x");
+  appendDigits(body, address, 16, false);
+  appendPadded(out, specs, body, true);
+}
+
+// --- Floating values: {fmt}'s write of a float or a double ---
+
+// Decimal digits of a value and the power of ten of the last: value = digits * 10^exponent.
+private struct DecimalDigits
+{
+  String digits;
+  i32 exponent = 0;
+};
+
+// The mantissa's digits and the exponent of a C %e text ("1.2345e+06").
+private DecimalDigits readScientific(const char* text, i32 length)
+{
+  DecimalDigits d;
+  i32 i = 0;
+  while (i < length && text[i] != 'e')
+  {
+    if (text[i] != '.')
+      d.digits.append(text[i]);
+    ++i;
+  }
+  i32 power = i32(strtol(text + i + 1, nullptr, 10));
+  d.exponent = power - i32(d.digits.size()) + 1;
+  return d;
+}
+
+// C's %.*e of a non-negative value at digits significant digits.
+private DecimalDigits scientificDigits(f64 magnitude, i32 digits)
+{
+  i32 capacity = digits + 32;
+  String text;
+  text.resize(ContainerSize(capacity));
+  i32 n = snprintf(text.data(), usize(capacity), "%.*e", digits - 1, magnitude);
+  return readScientific(text.data(), n);
+}
+
+// Whether a decimal text reads back as the value, as a double or a float.
+private bool readsBack(const char* text, f64 magnitude, bool single)
+{
+  if (single)
+    return f64(strtof(text, nullptr)) == magnitude;
+  return strtod(text, nullptr) == magnitude;
+}
+
+// %e's form of digits (one before the point) at the power of ten of the first.
+private String scientificText(const String& digits, i32 power)
+{
+  String text;
+  text.append(digits[0]);
+  if (digits.size() > 1)
+  {
+    text.append('.');
+    text.append(digits.data() + 1, digits.size() - 1);
+  }
+  text << "e" << power;
+  return text;
+}
+
+// The shortest digits that read back as a finite non-negative value, the one nearest the value where two of that many
+// digits do, a tie to the even one, as Dragonbox (the shortest form of {fmt}'s `{}`): C's %e at 1, 2, ... significant
+// digits, and at each the other neighbour of the value at that many, where %e's nearest does not read back but that one
+// does. Trailing zeros removed.
+private DecimalDigits shortestDigits(f64 magnitude, bool single)
+{
+  DecimalDigits result;
+  if (magnitude == 0)
+  {
+    result.digits.append('0');
+    return result;
+  }
+  i32 most = single ? 9 : 17;
+  for (i32 n = 1; n <= most; ++n)
+  {
+    char text[48];
+    snprintf(text, 48, "%.*e", n - 1, magnitude);
+    if (readsBack(text, magnitude, single))
+    {
+      result = readScientific(text, i32(strlen(text)));
+      break;
+    }
+    // (%e rounded the value up or down to n digits; the n digits on its other side)
+    DecimalDigits nearest = readScientific(text, i32(strlen(text)));
+    u64 mantissa = 0;
+    for (char c : nearest.digits)
+      mantissa = mantissa * 10 + u64(c - '0');
+    u64 low = 1;
+    for (i32 k = 1; k < n; ++k)
+      low *= 10;
+    i32 power = nearest.exponent + n - 1;
+    if (strtod(text, nullptr) > magnitude)
+    {
+      --mantissa;
+      if (mantissa < low)
+      {
+        mantissa = low * 10 - 1;
+        --power;
+      }
+    }
+    else
+    {
+      ++mantissa;
+      if (mantissa == low * 10)
+      {
+        mantissa = low;
+        ++power;
+      }
+    }
+    String digits;
+    appendDigits(digits, mantissa, 10, false);
+    String other = scientificText(digits, power);
+    if (readsBack(other.c_str(), magnitude, single))
+    {
+      result.digits = digits;
+      result.exponent = power - n + 1;
+      break;
+    }
+  }
+  release_assert(!result.digits.empty());
+  while (result.digits.size() > 1 && result.digits[result.digits.size() - 1] == '0')
+  {
+    result.digits.resize(result.digits.size() - 1);
+    ++result.exponent;
+  }
+  return result;
+}
+
+// The power of ten of a finite positive value's first significant digit, exactly (a %e at few digits can round 9.99...
+// up to the next power).
+private i32 firstDigitPower(f64 magnitude)
+{
+  DecimalDigits d = scientificDigits(magnitude, 40);
+  i32 power = d.exponent + 39;
+  bool allZeros = d.digits[0] == '1';
+  for (ContainerSize i = 1; i < d.digits.size() && allZeros; ++i)
+    allZeros = d.digits[i] == '0';
+  if (!allZeros)
+    return power;
+  // (a power of ten itself, or a value just below one: its whole expansion, 767 digits at most, says which)
+  DecimalDigits exact = scientificDigits(magnitude, 800);
+  return exact.exponent + 799;
+}
+
+// {fmt}'s format_float: digits of a finite non-negative value at a precision (significant digits, or for 'f' the digits
+// after the point), rounded to the nearest and a tie to even; at most 767 significant digits, the most a double's exact
+// value has; trailing zeros removed but for 'f' and '#'.
+private DecimalDigits precisionDigits(f64 magnitude, i32 precision, const FieldSpecs& specs)
+{
+  bool fixed = specs.type == FieldType::Fixed;
+  DecimalDigits result;
+  if (magnitude == 0)
+  {
+    if (precision <= 0 || !fixed)
+    {
+      result.digits.append('0');
+      return result;
+    }
+    for (i32 i = 0; i < precision; ++i)
+      result.digits.append('0');
+    result.exponent = -precision;
+    return result;
+  }
+  if (fixed)
+  {
+    i32 power = firstDigitPower(magnitude);
+    if (power + 1 > 0 && precision > INT_MAX - (power + 1))
+      formatFail("number is too big");
+    i32 count = precision + power + 1;
+    if (count > 767)
+      return scientificDigits(magnitude, 767);
+    i32 capacity = precision + 340;
+    String text;
+    text.resize(ContainerSize(capacity));
+    i32 n = snprintf(text.data(), usize(capacity), "%.*f", precision, magnitude);
+    for (i32 i = 0; i < n; ++i)
+      if (text[ContainerSize(i)] != '.' && (!result.digits.empty() || text[ContainerSize(i)] != '0'))
+        result.digits.append(text[ContainerSize(i)]);
+    if (result.digits.empty())
+      result.digits.append('0');
+    result.exponent = -precision;
+    return result;
+  }
+  result = scientificDigits(magnitude, precision < 767 ? precision : 767);
+  if (!specs.alternate)
+    while (!result.digits.empty() && result.digits[result.digits.size() - 1] == '0')
+    {
+      result.digits.resize(result.digits.size() - 1);
+      ++result.exponent;
+    }
+  return result;
+}
+
+// The exponent of %e: its sign and at least two digits.
+private void appendExponent(String& out, i32 exponent)
+{
+  out.append(exponent < 0 ? '-' : '+');
+  u32 magnitude = u32(exponent < 0 ? -exponent : exponent);
+  if (magnitude < 10)
+    out.append('0');
+  appendDigits(out, magnitude, 10, false);
+}
+
+private void appendZeros(String& out, i64 count)
+{
+  for (i64 i = 0; i < count; ++i)
+    out.append('0');
+}
+
+// Digits at their decimal point, {fmt}'s write_fixed.
+private void appendFixed(String& out, const DecimalDigits& d, const FieldSpecs& specs, FieldSign sign)
+{
+  i32 size = i32(d.digits.size());
+  i32 point = d.exponent + size;
+  String body;
+  if (sign != FieldSign::None)
+    body.append(signChar(sign));
+  if (d.exponent >= 0)
+  {
+    // 1234e5 is 123400000[.0+]
+    body.append(d.digits);
+    appendZeros(body, d.exponent);
+    i32 zeros = specs.precision - point;
+    if (specs.alternate)
+    {
+      if (zeros <= 0 && specs.type != FieldType::Fixed)
+        zeros = 0;
+      body.append('.');
+      if (zeros > 0)
+        appendZeros(body, zeros);
+    }
+  }
+  else if (point > 0)
+  {
+    // 1234e-2 is 12.34[0+]
+    i32 zeros = specs.alternate ? specs.precision - size : 0;
+    body.append(d.digits.data(), ContainerSize(point));
+    body.append('.');
+    body.append(d.digits.data() + point, ContainerSize(size - point));
+    if (zeros > 0)
+      appendZeros(body, zeros);
+  }
+  else
+  {
+    // 1234e-6 is 0.001234
+    i32 zeros = -point;
+    if (size == 0 && specs.precision >= 0 && specs.precision < zeros)
+      zeros = specs.precision;
+    body.append('0');
+    if (zeros != 0 || size != 0 || specs.alternate)
+    {
+      body.append('.');
+      appendZeros(body, zeros);
+      body.append(d.digits);
+    }
+  }
+  appendPadded(out, specs, body, true);
+}
+
+// Digits as a field writes them, {fmt}'s do_write_float: positional where the first digit's power is from -4 to below
+// the precision (or 16, 7 for a float, without one), else with an exponent.
+private void appendDecimal(String& out, const DecimalDigits& d, const FieldSpecs& specs, FieldSign sign, i32 upper)
+{
+  i32 size = i32(d.digits.size());
+  i32 power = d.exponent + size - 1;
+  i32 limit = specs.precision > 0 ? specs.precision : upper;
+  if (specs.type == FieldType::Fixed || (specs.type != FieldType::Exponent && power >= -4 && power < limit))
+  {
+    appendFixed(out, d, specs, sign);
+    return;
+  }
+  String body;
+  if (sign != FieldSign::None)
+    body.append(signChar(sign));
+  body.append(d.digits[0]);
+  if (specs.alternate || size != 1)
+    body.append('.');
+  body.append(d.digits.data() + 1, d.digits.size() - 1);
+  if (specs.alternate && specs.precision > size)
+    appendZeros(body, specs.precision - size);
+  body.append(specs.upper ? 'E' : 'e');
+  appendExponent(body, power);
+  appendPadded(out, specs, body, true);
+}
+
+// {fmt}'s hexfloat ('a'): a double's bits as 0x1.hhhp+e (a float as the double it is), the precision rounding its
+// hexadecimal digits half up, trailing zeros removed.
+private String hexFloatText(f64 value, const FieldSpecs& specs)
+{
+  u64 bits = bitCast<u64>(value);
+  u64 fraction = bits & ((1ull << 52) - 1);
+  i32 biased = i32((bits >> 52) & 0x7ff);
+  if (biased == 0)
+    biased = 1;
+  else
+    fraction += 1ull << 52;
+  i32 exponent = biased - 1023;
+  i32 shown = 13;
+  if (specs.precision >= 0 && shown > specs.precision)
+  {
+    i32 shift = (shown - specs.precision - 1) * 4;
+    u64 v = (fraction >> u32(shift)) & 0xF;
+    if (v >= 8)
+    {
+      u64 step = 1ull << u32(shift + 4);
+      fraction += step;
+      fraction &= ~(step - 1);
+    }
+    shown = specs.precision;
+  }
+  char digits[14];
+  u64 rest = fraction;
+  for (i32 i = 13; i >= 0; --i)
+  {
+    u32 digit = u32(rest & 0xF);
+    digits[i] = char(digit < 10 ? '0' + digit : (specs.upper ? 'A' : 'a') + digit - 10);
+    rest >>= 4;
+  }
+  while (shown > 0 && digits[shown] == '0')
+    --shown;
+  String text(specs.upper ? "0X" : "0x");
+  text.append(digits[0]);
+  if (specs.alternate || shown > 0 || shown < specs.precision)
+    text.append('.');
+  text.append(digits + 1, ContainerSize(shown));
+  for (i32 i = shown; i < specs.precision; ++i)
+    text.append('0');
+  text.append(specs.upper ? 'P' : 'p');
+  text.append(exponent < 0 ? '-' : '+');
+  appendDigits(text, u64(exponent < 0 ? -exponent : exponent), 10, false);
+  return text;
+}
+
+// A floating field: {fmt}'s write of a float or a double.
+private void appendFloating(String& out, f64 value, bool single, FieldSpecs specs)
+{
+  FieldSign sign = signbit(value) ? FieldSign::Minus : specs.sign;
+  if (value != value || value - value != 0)
+  {
+    // (an infinity or a NaN: its sign and name, to the left by default; a '0' fill is a space)
+    String body;
+    if (sign != FieldSign::None)
+      body.append(signChar(sign));
+    bool nan = value != value;
+    body.append(nan ? (specs.upper ? "NAN" : "nan") : (specs.upper ? "INF" : "inf"));
+    if (specs.fillSize == 1 && specs.fill[0] == '0')
+      specs.fill[0] = ' ';
+    appendPadded(out, specs, body, false);
+    return;
+  }
+  if (specs.align == FieldAlign::Numeric && sign != FieldSign::None)
+  {
+    out.append(signChar(sign));
+    sign = FieldSign::None;
+    if (specs.width != 0)
+      --specs.width;
+  }
+  f64 magnitude = value < 0 ? -value : value;
+  i32 upper = single ? 7 : 16;
+  i32 precision = specs.precision;
+  if (precision < 0)
+  {
+    if (specs.type != FieldType::None)
+      precision = 6;
+    else
+    {
+      appendDecimal(out, shortestDigits(magnitude, single), specs, sign, upper);
+      return;
+    }
+  }
+  if (specs.type == FieldType::HexFloat)
+  {
+    String body;
+    if (sign != FieldSign::None)
+      body.append(signChar(sign));
+    body.append(hexFloatText(magnitude, specs));
+    appendPadded(out, specs, body, true);
+    return;
+  }
+  if (specs.type == FieldType::Exponent)
+  {
+    if (precision == INT_MAX)
+      formatFail("number is too big");
+    ++precision;
+    if (specs.precision != 0)
+      specs.alternate = true;
+  }
+  else if (specs.type == FieldType::Fixed)
+  {
+    if (specs.precision != 0)
+      specs.alternate = true;
+  }
+  else if (precision == 0)
+    precision = 1;
+  DecimalDigits d = precisionDigits(magnitude, precision, specs);
+  specs.precision = precision;
+  appendDecimal(out, d, specs, sign, upper);
+}
+
+// What a field of a char's own presentation takes: no '0', sign or '#' ({fmt}'s check_char_specs). False for a char
+// written as a number.
+private bool charSpecs(const FieldSpecs& specs)
+{
+  if (specs.type != FieldType::None && specs.type != FieldType::Character && specs.type != FieldType::Debug)
+    return false;
+  if (specs.align == FieldAlign::Numeric || specs.sign != FieldSign::None || specs.alternate)
+    formatFail("invalid format specifier for char");
+  return true;
+}
+
+// The debug form ('?': quoted, escaped) is not written: a FormatError where {fmt} would write it, after every error
+// {fmt} reports first, never a text without its escapes.
+private void refuseDebug(const FieldSpecs& specs)
+{
+  if (specs.type == FieldType::Debug)
+    formatFail("the debug format '?' is not supported");
+}
+
+// One value as a field with these options writes it.
+private void appendValue(String& out, const FormatValue& value, const FieldSpecs& specs)
+{
+  switch (value.tag())
+  {
+    case FormatValue::Tag::Signed:
+      i64 v = value[FormatValue::Tag::Signed];
+      appendInteger(out, v < 0, v < 0 ? 0 - u64(v) : u64(v), specs);
+    case FormatValue::Tag::Unsigned:
+      appendInteger(out, false, value[FormatValue::Tag::Unsigned], specs);
+    case FormatValue::Tag::Boolean:
+      bool b = value[FormatValue::Tag::Boolean];
+      if (specs.type != FieldType::None && specs.type != FieldType::String)
+        appendInteger(out, false, b ? 1 : 0, specs);
+      else
+        appendPadded(out, specs, StringView(b ? "true" : "false"), false);
+    case FormatValue::Tag::Character:
+      char c = value[FormatValue::Tag::Character];
+      if (!charSpecs(specs))
+      {
+        appendInteger(out, false, u8(c), specs);
+        return;
+      }
+      refuseDebug(specs);
+      appendCharacter(out, c, specs);
+    case FormatValue::Tag::Float:
+      appendFloating(out, f64(value[FormatValue::Tag::Float]), true, specs);
+    case FormatValue::Tag::Double:
+      appendFloating(out, value[FormatValue::Tag::Double], false, specs);
+    case FormatValue::Tag::Characters:
+      refuseDebug(specs);
+      appendText(out, value[FormatValue::Tag::Characters], specs);
+    case FormatValue::Tag::CText:
+      const char* text = value[FormatValue::Tag::CText];
+      if (specs.type == FieldType::Pointer)
+      {
+        appendPointer(out, u64(usize(text)), specs);
+        return;
+      }
+      if (text == nullptr)
+        formatFail("string pointer is null");
+      refuseDebug(specs);
+      appendText(out, StringView(text), specs);
+    case FormatValue::Tag::Pointer:
+      appendPointer(out, u64(usize(value[FormatValue::Tag::Pointer])), specs);
+    case FormatValue::Tag::Piece:
+      refuseDebug(specs);
+      const TextPiece& piece = value[FormatValue::Tag::Piece];
+      String written;
+      piece.append(piece.object, written);
+      appendText(out, written, specs);
+  }
+}
+
+// One run of a pattern over its arguments: {fmt}'s format_handler with its parse_context.
+private class RuntimeFormatter
+{
+public:
+  RuntimeFormatter(String& out, StringView pattern, Span<const FormatArgument> arguments)
+    : out(out), data(pattern.data()), size(i64(pattern.size())), arguments(arguments)
+  {
+  }
+
+  void run()
+  {
+    i64 begin = 0;
+    i64 p = 0;
+    while (p != this.size)
+    {
+      char c = this.data[p];
+      ++p;
+      if (c == '{')
+      {
+        this.appendPattern(begin, p - 1);
+        p = this.replacementField(p - 1);
+        begin = p;
+      }
+      else if (c == '}')
+      {
+        if (p == this.size || this.data[p] != '}')
+          formatFail("unmatched '}' in format string");
+        this.appendPattern(begin, p);
+        ++p;
+        begin = p;
+      }
+    }
+    this.appendPattern(begin, this.size);
+  }
+
+private:
+  void appendPattern(i64 begin, i64 end) { this.out.append(this.data + begin, ContainerSize(end - begin)); }
+
+  // The next argument of a `{}`; an error after a field that named or numbered its argument.
+  i32 nextArgumentID()
+  {
+    if (this.nextID < 0)
+      formatFail("cannot switch from manual to automatic argument indexing");
+    i32 id = this.nextID;
+    ++this.nextID;
+    return id;
+  }
+
+  // A numbered argument; an error after a `{}`.
+  void checkArgumentID()
+  {
+    if (this.nextID > 0)
+      formatFail("cannot switch from automatic to manual argument indexing");
+    this.nextID = -1;
+  }
+
+  // The first argument of that name, -1 for none.
+  i32 namedID(StringView name) const
+  {
+    for (ContainerSize i = 0; i < this.arguments.size(); ++i)
+      if (!this.arguments[i].name.empty() && this.arguments[i].name == name)
+        return i32(i);
+    return -1;
+  }
+
+  // {fmt}'s parse_nonnegative_int: the digits at begin (one at least), errorValue past INT_MAX.
+  i32 nonnegative(i64& begin, i32 errorValue)
+  {
+    u32 value = 0;
+    u32 previous = 0;
+    i64 p = begin;
+    do
+    {
+      previous = value;
+      value = value * 10 + u32(this.data[p] - '0');
+      ++p;
+    } while (p != this.size && isDigit(this.data[p]));
+    i64 digits = p - begin;
+    begin = p;
+    if (digits <= 9)
+      return i32(value);
+    return digits == 10 && u64(previous) * 10 + u64(this.data[p - 1] - '0') <= u64(INT_MAX) ? i32(value) : errorValue;
+  }
+
+  // A field's argument id after its `{`: a number or a name ({fmt}'s parse_arg_id).
+  i64 fieldID(i64 begin, i32& id)
+  {
+    char c = this.data[begin];
+    if (isDigit(c))
+    {
+      i32 index = 0;
+      if (c != '0')
+        index = this.nonnegative(begin, INT_MAX);
+      else
+        ++begin;
+      if (begin == this.size || (this.data[begin] != '}' && this.data[begin] != ':'))
+        formatFail("invalid format string");
+      this.checkArgumentID();
+      id = index;
+      return begin;
+    }
+    if (!isNameStart(c))
+      formatFail("invalid format string");
+    i64 end = begin;
+    do
+      ++end;
+    while (end != this.size && (isNameStart(this.data[end]) || isDigit(this.data[end])));
+    this.nextID = -1;
+    id = this.namedID(StringView(this.data + begin, ContainerSize(end - begin)));
+    if (id < 0)
+      formatFail("argument not found");
+    return end;
+  }
+
+  // A field from its `{`; the position after its `}`.
+  i64 replacementField(i64 begin)
+  {
+    ++begin;
+    if (begin == this.size)
+      formatFail("invalid format string");
+    i32 id = 0;
+    char c = this.data[begin];
+    if (c == '}')
+    {
+      this.appendDefault(this.nextArgumentID());
+      return begin + 1;
+    }
+    if (c == '{')
+    {
+      this.appendPattern(begin, begin + 1);
+      return begin + 1;
+    }
+    if (c == ':')
+      id = this.nextArgumentID();
+    else
+    {
+      begin = this.fieldID(begin, id);
+      char next = begin != this.size ? this.data[begin] : '\0';
+      if (next == '}')
+      {
+        this.appendDefault(id);
+        return begin + 1;
+      }
+      if (next != ':')
+        formatFail("missing '}' in format string");
+    }
+    begin = this.fieldWithSpecs(id, begin + 1);
+    if (begin == this.size || this.data[begin] != '}')
+      formatFail("unknown format specifier");
+    return begin + 1;
+  }
+
+  // A field with no options.
+  void appendDefault(i32 id)
+  {
+    if (id >= i32(this.arguments.size()))
+      formatFail("argument not found");
+    FieldSpecs specs;
+    appendValue(this.out, this.arguments[ContainerSize(id)].value, specs);
+  }
+
+  // A field with options, from the first after its `:`; the position after them.
+  i64 fieldWithSpecs(i32 id, i64 begin)
+  {
+    if (id >= i32(this.arguments.size()))
+      formatFail("argument not found");
+    const FormatValue& value = this.arguments[ContainerSize(id)].value;
+    FieldSpecs specs;
+    begin = this.parseSpecs(begin, specs, typeBit(value));
+    if (specs.widthKind != DynamicKind::None)
+      specs.width = this.dynamicValue(specs.widthKind, specs.widthIndex, specs.widthName);
+    if (specs.precisionKind != DynamicKind::None)
+      specs.precision = this.dynamicValue(specs.precisionKind, specs.precisionIndex, specs.precisionName);
+    appendValue(this.out, value, specs);
+    return begin;
+  }
+
+  // A width or precision taken from an argument: an integer from 0 to INT_MAX ({fmt}'s handle_dynamic_spec).
+  i32 dynamicValue(DynamicKind kind, i32 index, StringView name)
+  {
+    i32 id = kind == DynamicKind::Index ? index : this.namedID(name);
+    if (id < 0 || id >= i32(this.arguments.size()))
+      formatFail("argument not found");
+    const FormatValue& value = this.arguments[ContainerSize(id)].value;
+    u64 result = 0;
+    if (value == FormatValue::Tag::Signed)
+    {
+      i64 v = value[FormatValue::Tag::Signed];
+      result = v < 0 ? ~0ull : u64(v);
+    }
+    else if (value == FormatValue::Tag::Unsigned)
+      result = value[FormatValue::Tag::Unsigned];
+    else
+      formatFail("width/precision is not integer");
+    if (result > u64(INT_MAX))
+      formatFail("width/precision is out of range");
+    return i32(result);
+  }
+
+  // A width or precision: digits, or `{` an argument id or none `}` ({fmt}'s parse_dynamic_spec).
+  i64 dynamicSpec(i64 begin, i32& value, DynamicKind& kind, i32& index, StringView& name)
+  {
+    if (isDigit(this.data[begin]))
+    {
+      i32 parsed = this.nonnegative(begin, -1);
+      if (parsed == -1)
+        formatFail("number is too big");
+      value = parsed;
+      return begin;
+    }
+    if (this.data[begin] == '{')
+    {
+      ++begin;
+      if (begin != this.size)
+      {
+        char c = this.data[begin];
+        if (c == '}' || c == ':')
+        {
+          index = this.nextArgumentID();
+          kind = DynamicKind::Index;
+        }
+        else if (isDigit(c))
+        {
+          i32 number = 0;
+          if (c != '0')
+            number = this.nonnegative(begin, INT_MAX);
+          else
+            ++begin;
+          if (begin == this.size || (this.data[begin] != '}' && this.data[begin] != ':'))
+            formatFail("invalid format string");
+          index = number;
+          kind = DynamicKind::Index;
+          this.checkArgumentID();
+        }
+        else
+        {
+          if (!isNameStart(c))
+            formatFail("invalid format string");
+          i64 end = begin;
+          do
+            ++end;
+          while (end != this.size && (isNameStart(this.data[end]) || isDigit(this.data[end])));
+          name = StringView(this.data + begin, ContainerSize(end - begin));
+          kind = DynamicKind::Name;
+          this.nextID = -1;
+          begin = end;
+        }
+      }
+      if (begin != this.size && this.data[begin] == '}')
+        return begin + 1;
+    }
+    formatFail("invalid format string");
+  }
+
+  // {fmt}'s state order of a field's options: each at most once, in this order.
+  void enterState(i32& state, i32 next, bool valid)
+  {
+    if (state >= next || !valid)
+      formatFail("invalid format specifier");
+    state = next;
+  }
+
+  // A presentation type: the last option, one its value's type takes.
+  i64 presentation(i64 begin, FieldSpecs& specs, FieldType type, u32 allowed, u32 argumentType)
+  {
+    if ((allowed & argumentType) == 0)
+      formatFail("invalid format specifier");
+    specs.type = type;
+    return begin + 1;
+  }
+
+  // A field's options, {fmt}'s parse_format_specs: [[fill]align][sign][#][0][width][.precision][L][type]; the
+  // position after them.
+  i64 parseSpecs(i64 begin, FieldSpecs& specs, u32 argumentType)
+  {
+    char c = '\0';
+    if (this.size - begin > 1)
+      c = alignOf(this.data[begin + 1]) == FieldAlign::None ? this.data[begin] : '\0';
+    else
+    {
+      if (begin == this.size)
+        return begin;
+      c = this.data[begin];
+    }
+    // (start, align, sign, #, 0, width, precision, L)
+    i32 state = 0;
+    while (true)
+    {
+      switch (c)
+      {
+        case '<', '>', '^':
+          this.enterState(state, 1, true);
+          specs.align = alignOf(c);
+          ++begin;
+        case '+', ' ':
+          specs.sign = c == ' ' ? FieldSign::Space : FieldSign::Plus;
+          fallthrough;
+        case '-':
+          this.enterState(state, 2, (argumentType & (SIGNED_SET | FLOAT_SET)) != 0);
+          ++begin;
+        case '#':
+          this.enterState(state, 3, (argumentType & ARITHMETIC_SET) != 0);
+          specs.alternate = true;
+          ++begin;
+        case '0':
+          this.enterState(state, 4, true);
+          if ((argumentType & ARITHMETIC_SET) == 0)
+            formatFail("format specifier requires numeric argument");
+          if (specs.align == FieldAlign::None)
+          {
+            // (a '0' after an alignment is ignored, as std::format ignores it)
+            specs.align = FieldAlign::Numeric;
+            specs.fill[0] = '0';
+            specs.fillSize = 1;
+          }
+          ++begin;
+        case '1', '2', '3', '4', '5', '6', '7', '8', '9', '{':
+          this.enterState(state, 5, true);
+          begin = this.dynamicSpec(begin, specs.width, specs.widthKind, specs.widthIndex, specs.widthName);
+        case '.':
+          this.enterState(state, 6, (argumentType & (FLOAT_SET | STRING_SET | CSTRING_SET)) != 0);
+          ++begin;
+          if (begin == this.size)
+            formatFail("invalid precision");
+          begin = this.dynamicSpec(begin, specs.precision, specs.precisionKind, specs.precisionIndex,
+                                   specs.precisionName);
+        case 'L':
+          this.enterState(state, 7, (argumentType & ARITHMETIC_SET) != 0);
+          specs.localized = true;
+          ++begin;
+        case 'd':
+          return this.presentation(begin, specs, FieldType::Decimal, INTEGRAL_SET, argumentType);
+        case 'x', 'X':
+          specs.upper = c == 'X';
+          return this.presentation(begin, specs, FieldType::Hex, INTEGRAL_SET, argumentType);
+        case 'o':
+          return this.presentation(begin, specs, FieldType::Octal, INTEGRAL_SET, argumentType);
+        case 'b', 'B':
+          specs.upper = c == 'B';
+          return this.presentation(begin, specs, FieldType::Binary, INTEGRAL_SET, argumentType);
+        case 'e', 'E':
+          specs.upper = c == 'E';
+          return this.presentation(begin, specs, FieldType::Exponent, FLOAT_SET, argumentType);
+        case 'f', 'F':
+          specs.upper = c == 'F';
+          return this.presentation(begin, specs, FieldType::Fixed, FLOAT_SET, argumentType);
+        case 'g', 'G':
+          specs.upper = c == 'G';
+          return this.presentation(begin, specs, FieldType::General, FLOAT_SET, argumentType);
+        case 'a', 'A':
+          specs.upper = c == 'A';
+          return this.presentation(begin, specs, FieldType::HexFloat, FLOAT_SET, argumentType);
+        case 'c':
+          if (argumentType == BOOL_SET)
+            formatFail("invalid format specifier");
+          return this.presentation(begin, specs, FieldType::Character, INTEGRAL_SET, argumentType);
+        case 's':
+          return this.presentation(begin, specs, FieldType::String, BOOL_SET | STRING_SET | CSTRING_SET, argumentType);
+        case 'p':
+          return this.presentation(begin, specs, FieldType::Pointer, POINTER_SET | CSTRING_SET, argumentType);
+        case '?':
+          return this.presentation(begin, specs, FieldType::Debug, CHAR_SET | STRING_SET | CSTRING_SET, argumentType);
+        case '}':
+          return begin;
+        default:
+          if (this.data[begin] == '}')
+            return begin;
+          i64 fillEnd = begin + fillBytes(this.data[begin]);
+          if (this.size - fillEnd <= 0)
+            formatFail("invalid format specifier");
+          if (this.data[begin] == '{')
+            formatFail("invalid fill character '{'");
+          FieldAlign alignment = alignOf(this.data[fillEnd]);
+          this.enterState(state, 1, alignment != FieldAlign::None);
+          specs.fillSize = i32(fillEnd - begin);
+          for (i32 i = 0; i < specs.fillSize; ++i)
+            specs.fill[i] = this.data[begin + i];
+          specs.align = alignment;
+          begin = fillEnd + 1;
+      }
+      if (begin == this.size)
+        return begin;
+      c = this.data[begin];
+    }
+  }
+
+  String& out;
+  const char* data = nullptr;
+  i64 size = 0;
+  Span<const FormatArgument> arguments;
+  // {fmt}'s next_arg_id_: the next `{}`'s argument, -1 once a field numbered or named its own
+  i32 nextID = 0;
+};

@@ -1300,10 +1300,12 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **C++:** `printf` format strings, streams with `<<` and state, or `std::format`.
 - **kpp:** `std::println("x = ", x)`, nothing parsed. A function takes text as a `std::Text` parameter (`void
   log(std::Text text)`, called as `log("x = ", x)`), valid during the call only, and storing one is an error.
-  `std::format` exists only with a literal format, checked against its arguments at compile time. The library has no
-  `printf` or `cout`: C's `printf` is there only when imported. A bool prints as `true`, an enum as its name, a `u8`
-  or `i8` as its number (a character comes only from a `char`), and a pointer only through `std::address(p)`, but a
-  char pointer, which prints its C text as C++'s `<<` does (a null one stops, where C++'s is undefined).
+  `std::format` exists only with a literal format, checked against its arguments at compile time; a pattern known only
+  when the program runs (a translated text) is `std::formatRuntime(pattern, values...)`, in {fmt}'s grammar, checked
+  when it runs. The library has no `printf` or `cout`: C's `printf` is there only when imported. A bool prints as
+  `true`, an enum as its name, a `u8` or `i8` as its number (a character comes only from a `char`), and a pointer only
+  through `std::address(p)`, but a char pointer, which prints its C text as C++'s `<<` does (a null one stops, where
+  C++'s is undefined).
 - **Why:** a text that is not a literal can contain `%` or `{}`.
 - **See:** [design 14][d14]; specs `language/text_parameter_takes_arguments`,
   `language/text_parameter_placement_is_error`.

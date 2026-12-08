@@ -314,11 +314,12 @@ CountedUtf16Text counted(const char16_t* text, Count count) { return CountedUtf1
 template<typename Count>
 CountedUtf32Text counted(const char32_t* text, Count count) { return CountedUtf32Text{text, i64(count)}; }
 
-// The bytes of the code point that begins at text (size bytes left, at least one), as {fmt}'s utf8_decode reads it:
-// its lead byte's length where the sequence is valid UTF-8, else one, for a byte that begins no sequence (a continuation
-// byte, 0xF8 to 0xFF), a sequence cut short, an overlong form, a surrogate or a value past U+10FFFF. Bytes past the end
-// read as zeros, as {fmt} reads the text's last bytes from a buffer of zeros.
-private i64 codePointBytes(const char* text, i64 size)
+// The code point that begins at text (size bytes left, at least one) as {fmt}'s utf8_decode reads it, and its bytes in
+// length: its lead byte's length where the sequence is valid UTF-8, else 0xFFFFFFFF and one byte, for a byte that begins
+// no sequence (a continuation byte, 0xF8 to 0xFF), a sequence cut short, an overlong form, a surrogate or a value past
+// U+10FFFF. Bytes past the end read as zeros, as {fmt} reads the text's last bytes from a buffer of zeros. (codePoints
+// and the run-time format's precision and width read text by it.)
+u32 fmtCodePoint(const char* text, i64 size, i64& length)
 {
   constexpr i32 lengths[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 3, 3, 4, 0};
   constexpr u32 masks[] = {0x00, 0x7f, 0x1f, 0x0f, 0x07};
@@ -328,17 +329,23 @@ private i64 codePointBytes(const char* text, i64 size)
   u32 bytes[4] = {0, 0, 0, 0};
   for (i64 k = 0; k < 4 && k < size; ++k)
     bytes[k] = u8(text[k]);
-  i32 length = lengths[bytes[0] >> 3];
-  u32 value = (bytes[0] & masks[length]) << 18 | (bytes[1] & 0x3f) << 12 | (bytes[2] & 0x3f) << 6 | (bytes[3] & 0x3f);
-  value >>= valueShifts[length];
-  u32 error = u32(value < mins[length]) << 6 | u32((value >> 11) == 0x1b) << 7 | u32(value > 0x10FFFF) << 8;
+  i32 count = lengths[bytes[0] >> 3];
+  u32 value = (bytes[0] & masks[count]) << 18 | (bytes[1] & 0x3f) << 12 | (bytes[2] & 0x3f) << 6 | (bytes[3] & 0x3f);
+  value >>= valueShifts[count];
+  u32 error = u32(value < mins[count]) << 6 | u32((value >> 11) == 0x1b) << 7 | u32(value > 0x10FFFF) << 8;
   error |= (bytes[1] & 0xc0) >> 2 | (bytes[2] & 0xc0) >> 4 | bytes[3] >> 6;
-  error = (error ^ 0x2a) >> errorShifts[length];
-  return error != 0 ? 1 : length;
+  error = (error ^ 0x2a) >> errorShifts[count];
+  if (error != 0)
+  {
+    length = 1;
+    return 0xFFFFFFFF;
+  }
+  length = count;
+  return value;
 }
 
 // At most `count` code points of a text, as {fmt}'s precision cuts a string (`{:.50s}`, a std::string_view's, a C
-// text's), its UTF-8 read as {fmt} reads it (codePointBytes): the whole text where it has no more. A count below 0 throws
+// text's), its UTF-8 read as {fmt} reads it (fmtCodePoint): the whole text where it has no more. A count below 0 throws
 // InvalidArgument, as {fmt} throws for a negative precision.
 struct CodePointsText
 {
@@ -353,7 +360,11 @@ struct CodePointsText
     i64 size = i64(this.text.size());
     i64 length = 0;
     for (i64 n = 0; n < this.count && length < size; ++n)
-      length += codePointBytes(data + length, size - length);
+    {
+      i64 bytes = 0;
+      fmtCodePoint(data + length, size - length, bytes);
+      length += bytes;
+    }
     out.append(data, length);
   }
 };
