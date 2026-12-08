@@ -1,0 +1,77 @@
+// spec: a special member function defaulted by a definition after its declaration (`~Flow();` in the class, `Flow::~Flow() = default;` outside) is user-provided, as C++ has it ([dcl.fct.def.default] 5): its class is not trivially destructible, default constructible or copyable by it, and a constructor's exception specification is its declaration's (without `noexcept`, potentially-throwing: [except.spec] 7), wherever the trait is read (a value printed, a constant, a static_assert, an `if constexpr` of a template's instance), while it runs as the implicit one would (the members' initializers, the members copied)
+// found 2026-12-08: code generation made such a declaration defaulted as it began, after the walks had read it, and then read it as defaulted where it is declared: a trait only code generation evaluated, `std::isTriviallyDestructible<Flow>` printed, answered true where a static_assert or `if constexpr` of another such class had false (clang and g++: false), and so did isNothrowDefaultConstructible<Start> and isTriviallyCopyable<Copied>
+class Flow
+{
+public:
+  ~Flow();
+
+  i32 x = 1;
+};
+
+Flow::~Flow() = default;
+
+class Start
+{
+public:
+  Start();
+
+  i32 y = 2;
+};
+
+Start::Start() = default;
+
+class Copied
+{
+public:
+  Copied() {}
+  Copied(const Copied& other);
+
+  i32 z = 3;
+};
+
+Copied::Copied(const Copied& other) = default;
+
+class Ended
+{
+public:
+  ~Ended();
+
+  i32 w = 5;
+};
+
+Ended::~Ended() = default;
+
+class Begun
+{
+public:
+  Begun();
+
+  i32 v = 6;
+};
+
+Begun::Begun() = default;
+
+template<typename T> i32 branch()
+{
+  if constexpr (std::isTriviallyDestructible<T>)
+    return 1;
+  return 0;
+}
+
+static_assert(!std::isTriviallyDestructible<Ended>);
+static_assert(!std::isTriviallyDefaultConstructible<Begun>);
+static_assert(!std::isNothrowDefaultConstructible<Begun>);
+
+int main()
+{
+  Flow flow;
+  Start start;
+  Copied copied;
+  copied.z = 4;
+  Copied copy(copied);
+  std::println(std::isTriviallyDestructible<Flow>, " ", std::isTriviallyDefaultConstructible<Start>, " ", std::isNothrowDefaultConstructible<Start>, " ",
+               std::isTriviallyCopyable<Copied>);
+  constexpr bool atCompileTime = std::isTriviallyDestructible<Ended>;
+  std::println(atCompileTime, " ", branch<Ended>(), " ", flow.x, " ", start.y, " ", copy.z, " ", Ended().w, " ", Begun().v);
+  return 0;
+}

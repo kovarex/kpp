@@ -1,0 +1,132 @@
+// spec: a compile server builds from the program it kept a data member added to the base of a class whose default constructor is defaulted by a definition after its declaration (`Context();` in the class, `Context::Context() = default;` outside): the walks of the derived classes' constructors, walked again, default-construct its members as the first build's did (2026-12-08: code generation made the declaration defaulted only as it began, so the first build's walks left its members to it and the next build's, reading it defaulted, reached instances only codegen had made: "not incremental: the new code instantiates what the old did not", Unreal Engine's FOutputDevice member added, beside `FFeedbackContext::FFeedbackContext() = default;`)
+// steps: incremental
+//--- step: the program
+int main()
+{
+  Derived derived;
+  std::println(derived.extra, " ", derived.items.value, " ", sizeof(Device) >= 1);
+  return 0;
+}
+// expect: 1 0 true
+//--- file: device.kpp
+class Device
+{
+public:
+  Device() : ready(true) {}
+  virtual ~Device() {}
+
+  bool ready = false;
+};
+//--- file: context.kpp
+template<typename T> class Box
+{
+public:
+  Box() : value() {}
+
+  T value;
+};
+
+class Context : public Device
+{
+public:
+  Context();
+
+  Box<i32> items;
+};
+
+Context::Context() = default;
+
+class Derived : public Context
+{
+public:
+  Derived() : extra(1) {}
+
+  i32 extra = 0;
+};
+//--- step: a data member added to the base
+int main()
+{
+  Derived derived;
+  std::println(derived.extra, " ", derived.items.value, " ", sizeof(Device) >= 1);
+  return 0;
+}
+// expect: 1 0 true
+//--- file: device.kpp
+class Device
+{
+public:
+  Device() : ready(true) {}
+  virtual ~Device() {}
+
+  bool ready = false;
+  bool marked = false;
+};
+//--- file: context.kpp
+template<typename T> class Box
+{
+public:
+  Box() : value() {}
+
+  T value;
+};
+
+class Context : public Device
+{
+public:
+  Context();
+
+  Box<i32> items;
+};
+
+Context::Context() = default;
+
+class Derived : public Context
+{
+public:
+  Derived() : extra(1) {}
+
+  i32 extra = 0;
+};
+//--- step: the member taken out again
+int main()
+{
+  Derived derived;
+  std::println(derived.extra, " ", derived.items.value, " ", sizeof(Device) >= 1);
+  return 0;
+}
+// expect: 1 0 true
+//--- file: device.kpp
+class Device
+{
+public:
+  Device() : ready(true) {}
+  virtual ~Device() {}
+
+  bool ready = false;
+};
+//--- file: context.kpp
+template<typename T> class Box
+{
+public:
+  Box() : value() {}
+
+  T value;
+};
+
+class Context : public Device
+{
+public:
+  Context();
+
+  Box<i32> items;
+};
+
+Context::Context() = default;
+
+class Derived : public Context
+{
+public:
+  Derived() : extra(1) {}
+
+  i32 extra = 0;
+};

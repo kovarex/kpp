@@ -181,6 +181,11 @@ struct FunctionDecl : Decl
   // __returns_twice__)) __intrinsic_setjmpex(jmp_buf _Buf, void *_Ctx);`): a call returns twice, as of the names clang
   // knows (codegen's returnsTwice). In the padding after testCode: no larger a FunctionDecl.
   bool returnsTwice = false;
+  // `Flow(); ... Flow::Flow() = default;`: a declaration in its class that a definition after it defaults, which the
+  // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
+  // has it ([dcl.fct.def.default] 5): never trivial, its exception specification its own (defaultedWhereDeclared). In the
+  // padding after returnsTwice: no larger a FunctionDecl.
+  bool defaultedOutOfLine = false;
   Span<CtorInit> ctorInits;
   Expr* requiresClause = nullptr;
   Expr* condition = nullptr; // conditional(expr): calls compile to nothing while expr is false.
@@ -214,6 +219,10 @@ struct FunctionDecl : Decl
   // refQualifier: no larger a FunctionDecl).
   uint32_t asmLabel = UINT32_MAX;
 };
+// Defaulted where it is declared (`Flow() = default;` in its class): not user-provided, so trivial where the implicit one
+// would be, its exception specification the implicit one's. One that a definition after it defaults is user-provided
+// (FunctionDecl::defaultedOutOfLine), though its body is the implicit one's too.
+inline bool defaultedWhereDeclared(const FunctionDecl* f) { return (f->flags & DF_Default) && !f->defaultedOutOfLine; }
 struct VariableDecl : Decl
 {
   Type* type = nullptr; // Type of the first declarator; others share the base type with their own declarator.

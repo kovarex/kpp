@@ -586,15 +586,8 @@ auto codegen::Emitter::settleDefinitionFlags(Span<Decl*> decls) -> void
       settleDefinitionFlags(static_cast<NamespaceDecl*>(d)->decls);
     if (d->kind == NodeKind::ClassDecl)
     {
-      // `Flow(Flow&&) noexcept;` in the class and `Flow::Flow(Flow&&) noexcept = default;`
-      // outside: the declaration is defaulted too. Found from the declaration, as useFunction
-      // finds the definition (declarationOf finds no constructor or destructor), so that
-      // useFunction never has to write the flag while other threads read it.
-      for (Decl* m : static_cast<ClassDecl*>(d)->members)
-        if (m->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(m)->body && !(m->flags & DF_Default))
-          if (Decl* def = global.definitionOf(m);
-              def && def != m && def->kind == NodeKind::FunctionDecl && (def->flags & DF_Default) && !static_cast<FunctionDecl*>(def)->body)
-            m->flags |= DF_Default;
+      // (`Flow(Flow&&) noexcept;` in the class and `Flow::Flow(Flow&&) noexcept = default;` outside: the index made the
+      // declaration defaulted too, GlobalScope::settleDefaulted, before the walks read it)
       settleDefinitionFlags(static_cast<ClassDecl*>(d)->members); // nested classes
       continue;
     }
@@ -602,8 +595,6 @@ auto codegen::Emitter::settleDefinitionFlags(Span<Decl*> decls) -> void
       continue;
     auto* def = static_cast<FunctionDecl*>(d);
     FunctionDecl* declaration = global.declarationOf(def);
-    if (declaration && (def->flags & DF_Default) && !def->body && !(declaration->flags & DF_Default))
-      declaration->flags |= DF_Default;
     // `template<> void LuaDefines::setKey<const String&>(lua_State*, ...) {...}`: an explicit
     // specialisation of a member function template is static when the template is (`static` is
     // written in the class only, and the declaration lookup matches no template). Without it the

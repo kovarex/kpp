@@ -1553,10 +1553,10 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
 {
   if (f->flags & DF_Delete)
     return false;
-  if (f->flags & DF_Default)
+  if (defaultedWhereDeclared(f))
     return std::nullopt;
   if (form == TraitForm::Trivially)
-    return false;
+    return false; // (a user-provided one, defaulted after its declaration too: FunctionDecl::defaultedOutOfLine)
   if (form == TraitForm::Nothrow)
   {
     // (as its noexcept condition says under the class's arguments: `noexcept(false)` is not)
@@ -2008,7 +2008,7 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
   ClassDecl* def = classDefinition(s.cls);
   if (!def)
     return std::nullopt;
-  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((d->flags & DF_Delete) || !(d->flags & DF_Default) || (d->flags & (DF_Virtual | DF_Override))))
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((d->flags & DF_Delete) || !defaultedWhereDeclared(d) || (d->flags & (DF_Virtual | DF_Override))))
     return false;
   if (hasVirtualDestructor(s.cls))
     return false; // (a polymorphic class's, virtual by kpp's rule: design.md 23b)
@@ -2202,11 +2202,11 @@ auto GlobalScope::Impl::triviallyCopyable(const Ty* t) -> std::optional<bool>
     return std::nullopt;
   // Its own members decide, whoever may call them: a private copy constructor, `C(C&)` and
   // `operator=(C&)` copy as a public one does; a deleted destructor is none of its own.
-  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && (!(d->flags & (DF_Default | DF_Delete)) || (d->flags & (DF_Virtual | DF_Override))))
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((!defaultedWhereDeclared(d) && !(d->flags & DF_Delete)) || (d->flags & (DF_Virtual | DF_Override))))
     return false;
   SpecialMembers own = specialMembersOf(def, s.cls);
   for (FunctionDecl* f : {own.copyCtor, own.copyCtorNonConst, own.moveCtor, own.copyAssign, own.copyAssignNonConst, own.moveAssign})
-    if (f && !(f->flags & (DF_Default | DF_Delete)))
+    if (f && !defaultedWhereDeclared(f) && !(f->flags & DF_Delete))
       return false;
   if (std::optional<bool> boxed = boxesAnyAlternative(s.cls, def); !boxed || *boxed)
     return boxed ? std::optional<bool>(false) : std::nullopt; // (a boxed alternative's copy allocates: design.md 8.5, "inline(N)")
@@ -2300,8 +2300,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
     if (f->access == Access::Private || (depth == 0 && f->access == Access::Protected))
       if (!constructing || !constructing->ownScope || !grantingFriend(def, nullptr, {constructing->ownScope}))
         return false;
-    if (!(f->flags & DF_Default))
-      return true; // a user-provided default constructor
+    if (!defaultedWhereDeclared(f))
+      return true; // a user-provided default constructor (one defaulted after its declaration too: never deleted, C++ rejects it)
     break; // `= default`: as the implicit one, below
   }
   Subst s = substFor(u);
@@ -2351,7 +2351,7 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
     return false; // `int[]`: no object of it, as the libraries answer
   if (closureWithCaptures(t))
     return false; // a closure of a lambda-capture has no default constructor
-  if (FunctionDecl* f = enumWithConstructors(t) ? chooseConstructor(types.unqualified(t), {}, nullptr, nullptr) : nullptr; f && !(f->flags & DF_Default))
+  if (FunctionDecl* f = enumWithConstructors(t) ? chooseConstructor(types.unqualified(t), {}, nullptr, nullptr) : nullptr; f && !defaultedWhereDeclared(f))
     return false; // a kpp enum whose default constructor makes its values (kovarex, 2026-11-11); without one, the zero (design.md 29)
   TrivialSubject s = trivialSubject(t);
   if (!s.cls)
@@ -2371,7 +2371,7 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
       takesNone = takesNone && static_cast<ParamDecl*>(p)->defaultValue;
     if (!takesNone)
       continue; // (other constructors leave the implicit default one, kovarex 2026-11-17)
-    if ((f->flags & DF_Delete) || !(f->flags & DF_Default))
+    if ((f->flags & DF_Delete) || !defaultedWhereDeclared(f))
       return false;
   }
   for (const ClassDecl::Base& b : def->bases)
@@ -2551,7 +2551,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
   {
     // A kpp enum's default constructor (kovarex, 2026-11-11): as its noexcept says.
     FunctionDecl* f = chooseConstructor(u, {}, nullptr, nullptr);
-    return !f || (f->flags & DF_Default) || ((f->flags & DF_Noexcept) && !f->noexceptCondition); // (none declared or `= default`: the implicit zero, design.md 29)
+    return !f || defaultedWhereDeclared(f) || ((f->flags & DF_Noexcept) && !f->noexceptCondition); // (none declared or `= default`: the implicit zero, design.md 29)
   }
   if (u->kind != TyKind::Class)
     return true; // a scalar, a pointer, an enum, a closure without captures: nothing runs
@@ -2570,8 +2570,8 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
       takesNone = takesNone && (static_cast<ParamDecl*>(p)->defaultValue || static_cast<ParamDecl*>(p)->isPack);
     if (!takesNone)
       continue;
-    if ((f->flags & DF_Default) && !(f->flags & DF_Noexcept))
-      break; // `= default`: as the implicit one, below
+    if (defaultedWhereDeclared(f) && !(f->flags & DF_Noexcept))
+      break; // `= default`: as the implicit one, below (one defaulted after its declaration: as that says, C++'s [except.spec] 7)
     // Declared: as its noexcept says, and its default arguments, evaluated by the call.
     std::optional<bool> nothrow = isNoexcept(f, sp);
     for (Decl* p : f->params)
@@ -2900,9 +2900,9 @@ auto GlobalScope::Impl::classInitializerNothrow(Expr* e, const Ty* part, const S
   FunctionDecl* f = chooseConstructor(part, argTypes, nullptr, nullptr, copyInit, &ambiguous);
   if (!f || ambiguous)
     return std::nullopt;
-  if (!(f->flags & DF_Noexcept) && !(f->flags & DF_Default))
+  if (!(f->flags & DF_Noexcept) && !defaultedWhereDeclared(f))
     return false; // potentially-throwing
-  if (!f->templateParams.empty() || (f->flags & DF_Default))
+  if (!f->templateParams.empty() || defaultedWhereDeclared(f))
     return std::nullopt;
   Subst s = substFor(part);
   const Subst* sp = s.pairs.empty() ? nullptr : &s;

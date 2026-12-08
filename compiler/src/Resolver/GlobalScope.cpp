@@ -481,6 +481,8 @@ void GlobalScope::finishIndex()
       impl->reportCheckerError(f->file, f->token,
                                "the out-of-line definition of " + qualifiedName(f) + " matches no declaration in " + qualifiedName(cls));
   }
+  for (FunctionDecl* f : attached)
+    settleDefaulted(f);
   std::stable_sort(impl->splitDefaultFiles.begin(), impl->splitDefaultFiles.end(), [](ParsedFile* a, ParsedFile* b) { return a->index < b->index; });
   for (ParsedFile* file : impl->splitDefaultFiles)
   {
@@ -494,6 +496,42 @@ void GlobalScope::finishIndex()
   // (Lookup.hpp, keptChain; Instantiation.hpp, DeclaredAnswer).
   impl->forgetKeptAnswers();
   impl->answersKept.store(true, std::memory_order_relaxed);
+}
+
+// `Flow(); ... Flow::Flow() = default;`: the declaration in the class is defaulted too, by the definition after it (and
+// user-provided: FunctionDecl::defaultedOutOfLine). Decided with the index, so that the walks, the evaluator and codegen
+// read one answer from the start. Until 2026-12-08 codegen set it as it began (settleDefinitionFlags), after the walks had
+// read it unset: the walk never default-constructed a defaulted default constructor's members, so that a member's ambiguous
+// default constructor compiled, codegen choosing one, where one defaulted in its class is an error; a trait that codegen's
+// evaluations read answered otherwise than the walk's (`isTriviallyDestructible` printed true where `if constexpr` took
+// false); and a compile server's next build walked again with it set, reaching the members' instances only codegen had
+// made: not incremental.
+void GlobalScope::settleDefaulted(FunctionDecl* def)
+{
+  if (!(def->flags & DF_Default) || def->body || def->name.parts.size() <= 1 || Impl::isMemberSpecialization(def) ||
+      def->name.last().hasTemplateArgs || ((def->flags & DF_Specialization) && def->templateParams.empty()))
+    return; // (an explicit specialisation's defaults that instance's only)
+  Impl::TokenScope tokenScope(def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view());
+  auto settle = [](FunctionDecl* declaration)
+  {
+    declaration->flags |= DF_Default;
+    declaration->defaultedOutOfLine = true;
+  };
+  if (FunctionDecl* declaration = impl->declarationOfDefinition(def))
+  {
+    if (!(declaration->flags & DF_Default))
+      settle(declaration);
+    return;
+  }
+  // A constructor or a destructor, which is no entry of its class's scope: the member it is the definition of.
+  Decl* cls = impl->owningClassOf(def);
+  if (!cls || cls->kind != NodeKind::ClassDecl)
+    return;
+  const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
+  for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+    if (m->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(m)->body && !(m->flags & DF_Default) &&
+        (m->flags & special) == (def->flags & special) && definitionOf(m) == def)
+      settle(static_cast<FunctionDecl*>(m));
 }
 
 // `int f(int a, int b = 2); int f(int a = 1, int b) { ... }`: C++ adds a declaration's default arguments
@@ -2964,7 +3002,7 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
     if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true))
       return false;
     for (Decl* m : membersRead(def))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Default))
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !defaultedWhereDeclared(static_cast<FunctionDecl*>(m)))
         return false;
       else if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !plain(impl.declaredTypeOf(m, nullptr, 0), depth + 1))
         return false;

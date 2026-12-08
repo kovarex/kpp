@@ -310,8 +310,10 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   bool templated = !args.empty();
   if (def->file && def->file->isImported)
     def = f, templated = false; // inline C functions are declared, the library provides them
+  // (`Flow::~Flow() = default;` out of line: the index made the declaration defaulted too, GlobalScope::settleDefaulted; one
+  // it did not, an explicit specialisation's definition, here)
   if (def != f && (def->flags & DF_Default) && !def->body && !(f->flags & DF_Default))
-    f->flags |= DF_Default; // `Flow::~Flow() = default;` out of line: the declaration is defaulted too (settled before emitting)
+    f->flags |= DF_Default;
   if ((f->flags & DF_Default) && !f->body)
   {
     // `= default`: the compiler's memberwise function, defined where first needed (a vtable

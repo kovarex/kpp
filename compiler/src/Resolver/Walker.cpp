@@ -1380,7 +1380,7 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
     if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true))
       return false;
     for (Decl* m : membersRead(def))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Default))
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !defaultedWhereDeclared(static_cast<FunctionDecl*>(m)))
         return false;
       else if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) &&
                !plain(impl.declaredTypeOf(m, nullptr, 0), depth + 1))
@@ -12135,8 +12135,8 @@ auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, 
   // implies, which is one function; classes/equality_ignores_tied_three_way_operators)
   OperatorTie ignored;
   FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &ignored);
-  if (!f || !(f->flags & DF_Default))
-    return false;
+  if (!f || !defaultedWhereDeclared(f))
+    return false; // (one defaulted after its declaration implies no ==, as in C++: [class.compare.default] 5)
   if (function)
     *function = f;
   if (member)
@@ -14168,7 +14168,7 @@ auto GlobalScope::Impl::Walker::constructingThrows(const Ty* t, const std::vecto
   Subst subst = impl.substFor(u);
   if (f && !f->templateParams.empty())
     impl.deduceCall(f, impl.declaredTypeOf(f, &subst, 0), argTypes, subst);
-  if (f && (!(f->flags & DF_Default) || (f->flags & DF_Noexcept)))
+  if (f && (!defaultedWhereDeclared(f) || (f->flags & DF_Noexcept)))
     return functionThrows(f, subst.pairs.empty() ? nullptr : &subst, unsupported);
   // No default constructor (constructors declared, none taking no argument, or a deleted one): no construction
   // to ask about, the construction's own error (checkDefaultConstruction), not the parts' of an implicit one.
