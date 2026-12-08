@@ -333,8 +333,43 @@
   void declContextFor(Decl* d, DeclContext& out);
 
   // Declared type of a declaration, seen through an optional substitution (for members of
-  // template instantiations). Non-dependent results are cached on the declaration.
+  // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in
+  // declaredShards (DeclaredAnswer).
   const Ty* declaredTypeOf(Decl* d, const Subst* subst, int depth);
+  // A declaration's type under a substitution (a class template's member given its instance's arguments: a member
+  // function's signature, a member alias, a data member's type), kept by the declaration, the substitution and the file
+  // its lookups are made for (lookupFile), as a scope chain's answer is (keptChain): computed as if asked from the top (a
+  // CachedEvaluation, as each one is) and its reads replayed to each asker (CollectUses). Every walk of an instance asks
+  // for the types of the members it uses, every overload resolution for the candidates' signatures, and code generation
+  // for each function it names, again and again: Unreal's BlankProgram asked for 25 M of them in its resolve, 785 k
+  // different. Kept as the declaration's own type is: known, without auto or unknown parts, computed without a trip, a
+  // cycle cut from outside or a lookup's guard (lookupCuts). Not a declaration in a function (a local's type, a local
+  // class's member), which its function's walk may still change, and none kept or used while a static_assert's condition
+  // is evaluated with the code generator's layout (exactLayoutOnly). Kept from the end of finishIndex; forgotten with the
+  // scope chains' answers (forgetKeptAnswers) and where an edit forgets walks or declared types.
+  struct DeclaredAnswer
+  {
+    bool same(const Decl* d, const ParsedFile* f, const Subst& s) const
+    {
+      if (decl != d || file != f || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization || subst.pairs.size() != s.pairs.size())
+        return false;
+      for (size_t i = 0; i < s.pairs.size(); ++i)
+        if (subst.pairs[i].param != s.pairs[i].param || subst.pairs[i].type != s.pairs[i].type)
+          return false;
+      return true;
+    }
+
+    const Decl* decl;
+    const ParsedFile* file;
+    Subst subst;
+    size_t hash;
+    const Ty* type;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s);
+  static bool declaredInFunction(const Decl* d);
+  KeptShard<DeclaredAnswer> declaredShards[64];
 
   // t with C's calling convention on each function type in it (through pointers, references and
   // arrays; nested: in a function type's parameters and result too) that takes or returns a class

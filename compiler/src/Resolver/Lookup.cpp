@@ -1063,7 +1063,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     return out;
   // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
   // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive.
-  if (!chainAsked && !frames && chainsKept.load(std::memory_order_relaxed) &&
+  if (!chainAsked && !frames && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
     return keptChain(symbol, context, locals, qualifierOnly);
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
@@ -1188,25 +1188,13 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   return out;
 }
 
-auto GlobalScope::Impl::chainAnswer(const ChainShard& shard, const ChainKey& key, size_t hash) -> const ChainAnswer*
-{
-  const ChainTable* t = shard.table.load(std::memory_order_acquire);
-  if (!t)
-    return nullptr;
-  for (size_t i = hash & t->mask;; i = (i + 1) & t->mask)
-  {
-    const ChainAnswer* a = t->slots[i].load(std::memory_order_acquire);
-    if (!a || (a->hash == hash && a->key == key))
-      return a;
-  }
-}
-
 auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly) -> Lookup
 {
   ChainKey key{symbol, qualifierOnly, context, lookupFile, locals ? locals->writtenIn : nullptr};
   size_t hash = ChainKeyHash()(key);
-  ChainShard& shard = chainShards[(hash >> 52) % std::size(chainShards)];
-  if (const ChainAnswer* hit = chainAnswer(shard, key, hash))
+  KeptShard<ChainAnswer>& shard = chainShards[(hash >> 52) % std::size(chainShards)];
+  auto same = [&key](const ChainAnswer& a) { return a.key == key; };
+  if (const ChainAnswer* hit = shard.find(hash, same))
   {
     replayUses(hit->uses);
     if (!cachedNestingFits(hit->needed))
@@ -1223,44 +1211,22 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   writtenIn.writtenIn = key.writtenIn;
   computingChain = true;
   Lookup found = lookupUnqualified(symbol, context, &writtenIn, 0, qualifierOnly);
-  if (evaluation.tripped() || evaluation.cutFromOutside() || lookupCuts != cuts)
-    return found;
-  std::lock_guard lock(shard.mutex);
-  if (chainAnswer(shard, key, hash))
-    return found; // (another thread kept it first: the same answer)
-  shard.answers.push_back(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}));
-  const ChainAnswer* kept = shard.answers.back().get();
-  auto place = [](const ChainTable& t, const ChainAnswer* a)
-  {
-    size_t i = a->hash & t.mask;
-    while (t.slots[i].load(std::memory_order_relaxed))
-      i = (i + 1) & t.mask;
-    t.slots[i].store(a, std::memory_order_release);
-  };
-  const ChainTable* t = shard.table.load(std::memory_order_relaxed);
-  if (t && shard.answers.size() * 2 <= t->mask + 1)
-  {
-    place(*t, kept);
-    return found;
-  }
-  // (a bigger table, all of them in it, then published: a reader in the old one finds what it held)
-  auto bigger = std::make_unique<ChainTable>(t ? (t->mask + 1) * 2 : 256);
-  for (const std::unique_ptr<ChainAnswer>& a : shard.answers)
-    place(*bigger, a.get());
-  shard.table.store(bigger.get(), std::memory_order_release);
-  shard.tables.push_back(std::move(bigger));
+  if (!evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
+    shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
   return found;
 }
 
-auto GlobalScope::Impl::forgetChains() -> void
+auto GlobalScope::Impl::forgetKeptAnswers() -> void
 {
-  for (ChainShard& shard : chainShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    shard.table.store(nullptr, std::memory_order_relaxed);
-    shard.tables.clear();
-    shard.answers.clear();
-  }
+  for (KeptShard<ChainAnswer>& shard : chainShards)
+    shard.forget();
+  forgetDeclaredAnswers();
+}
+
+auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
+{
+  for (KeptShard<DeclaredAnswer>& shard : declaredShards)
+    shard.forget();
 }
 
 auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*
@@ -1663,7 +1629,7 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
 
 auto GlobalScope::Impl::forgetMergedOverloads() -> void
 {
-  forgetChains(); // (their answers may hold the sets, or entries the change moved)
+  forgetKeptAnswers(); // (their answers may hold the sets, or entries the change moved)
   {
     std::lock_guard lock(mergedOverloadsMutex);
     for (auto& [key, set] : mergedOverloads)

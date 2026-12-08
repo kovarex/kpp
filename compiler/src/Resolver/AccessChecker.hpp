@@ -476,13 +476,16 @@
   // Declared types under a substitution (a class template's member alias given its instance's
   // arguments) are not kept in their declaration; within one outermost such computation each one
   // is computed once (`using A2 = P<A1, A1>;` in a class template computed A1 twice per level: time
-  // doubling with each alias), and an asker it answers nests as much deeper as it did.
+  // doubling with each alias), and an asker it answers nests as much deeper as it did and reads what it read (a cached
+  // answer's computation inside the outermost one, a DeclaredAnswer's, collects them: one made after the entry hears of
+  // them only so).
   struct SubstTypeMemo
   {
     struct Entry
     {
       const Ty* type;
       Nesting needed;
+      std::vector<CollectedUse> uses;
     };
     std::optional<std::map<std::vector<const void*>, Entry>> types; // made at the first entry (most computations keep none)
     int rootLevel = 0; // the outermost computation's level

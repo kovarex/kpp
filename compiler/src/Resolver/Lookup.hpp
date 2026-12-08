@@ -243,8 +243,7 @@
   // (CollectUses), as the evaluator's cached answers are; one that tripped, that a cycle cut through a computation
   // around it (cutFromOutside) or that a lookup's guard cut short (lookupCuts) is not kept. Where the locals take part
   // (a member function of a local class past whose scope the search comes, a block's using-directive) the chain is
-  // searched as before. Kept from the end of finishIndex; an index change forgets them all (forgetMergedOverloads, the
-  // index's changes, forgetCachedAnswers).
+  // searched as before. Kept from the end of finishIndex; an index change forgets them all (forgetKeptAnswers).
   struct ChainKey
   {
     uint32_t symbol;
@@ -273,32 +272,90 @@
     std::vector<CollectedUse> uses;
     Nesting needed;
   };
-  // A shard's answers, read without a lock (a shared lock's counter, written by every reader, was 8% of the samples):
-  // open addressing, each slot set once, a table replaced by a bigger one that holds the same answers, the old one kept
-  // for the readers still in it until forgetChains, which no lookup runs beside.
-  struct ChainTable
+  // A shard of answers kept by their keys (keptChain's, the declared types under a substitution declaredTypeOf keeps), read
+  // without a lock (a shared lock's counter, written by every reader, was 8% of the samples): open addressing, each slot
+  // set once, a table replaced by a bigger one that holds the same answers, the old one kept for the readers still in it
+  // until forgetKeptAnswers, which nothing runs beside.
+  template<typename Answer>
+  struct KeptShard
   {
-    explicit ChainTable(size_t size) : mask(size - 1), slots(new std::atomic<const ChainAnswer*>[size])
+    struct Table
     {
-      for (size_t i = 0; i < size; ++i)
-        slots[i].store(nullptr, std::memory_order_relaxed);
+      explicit Table(size_t size) : mask(size - 1), slots(new std::atomic<const Answer*>[size])
+      {
+        for (size_t i = 0; i < size; ++i)
+          slots[i].store(nullptr, std::memory_order_relaxed);
+      }
+
+      size_t mask;
+      std::unique_ptr<std::atomic<const Answer*>[]> slots;
+    };
+
+    // The answer of the key that hash and same (the key's comparison) give, if one is kept.
+    template<typename Same>
+    const Answer* find(size_t hash, const Same& same) const
+    {
+      const Table* t = table.load(std::memory_order_acquire);
+      if (!t)
+        return nullptr;
+      for (size_t i = hash & t->mask;; i = (i + 1) & t->mask)
+      {
+        const Answer* a = t->slots[i].load(std::memory_order_acquire);
+        if (!a || (a->hash == hash && same(*a)))
+          return a;
+      }
     }
 
-    size_t mask;
-    std::unique_ptr<std::atomic<const ChainAnswer*>[]> slots;
-  };
-  struct ChainShard
-  {
+    // (unless another thread kept the key first: the same answer)
+    template<typename Same>
+    void keep(std::unique_ptr<Answer> answer, const Same& same)
+    {
+      std::lock_guard lock(mutex);
+      if (find(answer->hash, same))
+        return;
+      answers.push_back(std::move(answer));
+      auto place = [](const Table& t, const Answer* a)
+      {
+        size_t i = a->hash & t.mask;
+        while (t.slots[i].load(std::memory_order_relaxed))
+          i = (i + 1) & t.mask;
+        t.slots[i].store(a, std::memory_order_release);
+      };
+      const Table* t = table.load(std::memory_order_relaxed);
+      if (t && answers.size() * 2 <= t->mask + 1)
+      {
+        place(*t, answers.back().get());
+        return;
+      }
+      // (a bigger table, all of them in it, then published: a reader in the old one finds what it held)
+      auto bigger = std::make_unique<Table>(t ? (t->mask + 1) * 2 : 256);
+      for (const std::unique_ptr<Answer>& a : answers)
+        place(*bigger, a.get());
+      table.store(bigger.get(), std::memory_order_release);
+      tables.push_back(std::move(bigger));
+    }
+
+    void forget()
+    {
+      std::lock_guard lock(mutex);
+      table.store(nullptr, std::memory_order_relaxed);
+      tables.clear();
+      answers.clear();
+    }
+
     std::mutex mutex; // (the writers')
-    std::atomic<const ChainTable*> table{nullptr};
-    std::vector<std::unique_ptr<ChainTable>> tables; // the current one last
-    std::vector<std::unique_ptr<ChainAnswer>> answers;
+    std::atomic<const Table*> table{nullptr};
+    std::vector<std::unique_ptr<Table>> tables; // the current one last
+    std::vector<std::unique_ptr<Answer>> answers;
   };
-  ChainShard chainShards[64];
-  std::atomic<bool> chainsKept{false};
-  static const ChainAnswer* chainAnswer(const ChainShard& shard, const ChainKey& key, size_t hash);
+  KeptShard<ChainAnswer> chainShards[64];
+  // Answers are kept from the end of finishIndex.
+  std::atomic<bool> answersKept{false};
   Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly);
-  void forgetChains();
+  // Every kept answer, the scope chains' and the declared types' (an index change).
+  void forgetKeptAnswers();
+  // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.
+  void forgetDeclaredAnswers();
 
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);
   // `a` alone when either found something other than functions.

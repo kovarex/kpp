@@ -243,10 +243,29 @@ inline thread_local std::unique_ptr<Recent<RecordedName>> recentNames;
 inline thread_local std::unique_ptr<Recent<const void*>> recentLists;
 inline thread_local const void* lastUse = nullptr;
 
+// What the current collection took already, the last of 4096 in each slot: a name or a use (a reported error is taken each
+// time), which it does not take again. A computation asks for one declaration's type many times, and a cached answer
+// replays what it read; and what an inner collection gathered goes to the outer one, which may have most of it already.
+// Until 2026-12-08 each was taken every time: the declared types BlankProgram's compile server keeps under a substitution
+// collected 206 M reads, 14 M of them different within their answers (4.7 GB).
+inline thread_local std::unique_ptr<Recent<uint64_t>> recentCollected;
+inline bool collectedAlready(const CollectedUse& u)
+{
+  if (u.first >= USE_ReportedError)
+    return false;
+  // (a name odd, a use's address and kind even)
+  uint64_t key = u.first == 0 ? uint64_t(reinterpret_cast<uintptr_t>(u.second)) << 1 | 1
+                              : uint64_t(reinterpret_cast<uintptr_t>(u.second) + u.first) << 1;
+  if (!recentCollected)
+    recentCollected = std::make_unique<Recent<uint64_t>>();
+  return recentCollected->taken(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52));
+}
+
 inline void collectName(RecordedName n)
 {
-  if (usesCollector)
-    usesCollector->push_back({0, reinterpret_cast<const void*>(uintptr_t(n))});
+  CollectedUse u{0, reinterpret_cast<const void*>(uintptr_t(n))};
+  if (usesCollector && !collectedAlready(u))
+    usesCollector->push_back(u);
 }
 
 // A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
@@ -299,11 +318,11 @@ inline void recordUse(uint8_t kind, const void* what)
     // of an answer is then a compile server's, whichever asker computed it first (until 2026-11-10 a static constant's debug
     // value, which a function run leaves out, was in a build in its own process and not in a server's: FixedPointCyclicProgress's
     // ValuesPerOne, whose MaxValue an earlier asker had computed by running std::Limits<u16>::max()).
-    if (kind == USE_RanBody && usesCollector)
+    if (kind == USE_RanBody && usesCollector && !collectedAlready({kind, what}))
       usesCollector->push_back({kind, what});
     return;
   }
-  if (usesCollector)
+  if (usesCollector && !collectedAlready({kind, what}))
     usesCollector->push_back({kind, what});
   DependencyList* r = recordingInto;
   // (what is a declaration, a scope or a record: aligned, so the kind fits in its low bits)
@@ -337,7 +356,9 @@ struct CollectUses
     usesCollector = saved;
     collectionNumber = savedNumber;
     if (saved)
-      saved->insert(saved->end(), uses.begin(), uses.end());
+      for (const CollectedUse& u : uses)
+        if (!collectedAlready(u))
+          saved->push_back(u);
   }
   CollectUses(const CollectUses&) = delete;
 

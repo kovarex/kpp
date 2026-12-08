@@ -3327,6 +3327,20 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   if (useCache)
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire))
       return cachedNestingFits(unpackNesting(d->typeNeeded.load(std::memory_order_relaxed))) ? cached : types.unknown();
+  // Under a substitution, the answer kept for the declaration, the substitution and the file (DeclaredAnswer). Not
+  // while a static_assert's condition is evaluated (exactLayoutOnly), as directBases' and variableTemplateValue's: there
+  // a class's size is the code generator's, which an answer computed with the ordinary layout would decide instead.
+  const ParsedFile* keptFile = lookupFile;
+  bool keep = !useCache && !exactLayoutOnly && answersKept.load(std::memory_order_relaxed) && !declaredInFunction(d);
+  size_t keptHash = keep ? declaredHash(d, keptFile, *subst) : 0;
+  KeptShard<DeclaredAnswer>& keptShard = declaredShards[(keptHash >> 52) % std::size(declaredShards)];
+  auto same = [&](const DeclaredAnswer& a) { return a.same(d, keptFile, *subst); };
+  if (keep)
+    if (const DeclaredAnswer* hit = keptShard.find(keptHash, same))
+    {
+      replayUses(hit->uses);
+      return cachedNestingFits(hit->needed) ? hit->type : types.unknown();
+    }
   // What computing it reads belongs to the declaration's type, which any later asker shares;
   // seen through a substitution it is the asker's own (and not cached).
   std::optional<RecordInto> into;
@@ -3361,7 +3375,10 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     }
     if (substTypeMemo->types)
       if (auto it = substTypeMemo->types->find(memoKey); it != substTypeMemo->types->end())
+      {
+        replayUses(it->second.uses);
         return cachedNestingFits(it->second.needed) ? it->second.type : types.unknown();
+      }
   }
   struct MemoScope
   {
@@ -3380,6 +3397,10 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
 
     bool active;
   } memoScope(ownMemo);
+  // What computing it reads, for the askers a kept answer or the memo's entry answers.
+  std::optional<CollectUses> collected;
+  if (keep || !memoKey.empty())
+    collected.emplace();
   // As if asked from the top, whoever asks from how deep: a level of its own (CachedEvaluation),
   // which bounds a recursion through declarations (`using A2 = W<A1>;`, a member alias naming
   // its class's next instance's) and keeps how much deeper it nested beside the type it keeps.
@@ -3405,6 +3426,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
 
     bool own;
   } inProgress(d, useCache);
+  uint64_t cuts = lookupCuts;
   const Ty* result = computeDeclaredType(d, subst, 0);
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
   // asker came, not for every asker (kept, it would answer by which came first).
@@ -3422,8 +3444,10 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   {
     if (!substTypeMemo->types)
       substTypeMemo->types.emplace();
-    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed()});
+    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses});
   }
+  if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts)
+    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, *subst, keptHash, result, collected->uses, level.needed()}), same);
   if (useCache && result->isKnown() && !containsAuto(result) && !level.tripped() && !cutFromOutside)
     if (std::optional<uint32_t> needed = packNesting(level.needed()))
     {
@@ -3431,6 +3455,27 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
       d->cachedType.store(result, std::memory_order_release);
     }
   return result;
+}
+
+auto GlobalScope::Impl::declaredHash(const Decl* d, const ParsedFile* file, const Subst& s) -> size_t
+{
+  uint64_t h = reinterpret_cast<uintptr_t>(d) * 0x9E3779B97F4A7C15ull;
+  h = (h ^ reinterpret_cast<uintptr_t>(file)) * 0xFF51AFD7ED558CCDull;
+  h = (h ^ (uint64_t(s.failed) | uint64_t(s.ofSpecialization) << 1)) * 0xC4CEB9FE1A85EC53ull;
+  for (const Subst::Pair& p : s.pairs)
+  {
+    h = (h ^ reinterpret_cast<uintptr_t>(p.param)) * 0x9E3779B97F4A7C15ull;
+    h = (h ^ reinterpret_cast<uintptr_t>(p.type)) * 0xFF51AFD7ED558CCDull;
+  }
+  return size_t(h ^ (h >> 29));
+}
+
+auto GlobalScope::Impl::declaredInFunction(const Decl* d) -> bool
+{
+  for (const Decl* p = d->parent; p; p = p->parent)
+    if (p->kind == NodeKind::FunctionDecl)
+      return true;
+  return false;
 }
 
 auto GlobalScope::Impl::withCConvention(const Ty* t, bool nested, int depth) -> const Ty*

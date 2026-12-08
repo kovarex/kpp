@@ -1,0 +1,125 @@
+// spec: a class template's member alias seen through an instance (Box<u8>::Storage, named by functions in two files the edits leave alone, through the alias and through a member function's return type) has the type its name finds after a compile server's edit adds a class of that name nearer to it in another file, and again after the edit takes it out, as a build from scratch, each step built from the program the server kept: a declaration's type under a substitution is kept by the declaration, the substitution and the file its lookups are made for (GlobalScope::Impl::DeclaredAnswer), and forgotten when the index changes: each function the edit walks again finds the class now nearest
+// steps: incremental
+//--- step: the global Cell
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 1 1 2 3
+//--- file: box.kpp
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Cell;
+
+    Storage storage() const { return Storage{}; }
+  };
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return sizeof(Box<u8>::Storage); }
+  usize height() { return sizeof(Box<u8>::Storage) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return sizeof(Box<u8>().storage()); }
+  usize depth() { return sizeof(Box<u8>::Storage) * 3; }
+}
+//--- step: a Cell of the namespace added in another file
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 16 16 32 48
+//--- file: box.kpp
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Cell;
+
+    Storage storage() const { return Storage{}; }
+  };
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return sizeof(Box<u8>::Storage); }
+  usize height() { return sizeof(Box<u8>::Storage) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+
+  struct Cell
+  {
+    u64 a = 0;
+    u64 b = 0;
+  };
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return sizeof(Box<u8>().storage()); }
+  usize depth() { return sizeof(Box<u8>::Storage) * 3; }
+}
+//--- step: removed again
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 1 1 2 3
+//--- file: box.kpp
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Cell;
+
+    Storage storage() const { return Storage{}; }
+  };
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return sizeof(Box<u8>::Storage); }
+  usize height() { return sizeof(Box<u8>::Storage) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return sizeof(Box<u8>().storage()); }
+  usize depth() { return sizeof(Box<u8>::Storage) * 3; }
+}
