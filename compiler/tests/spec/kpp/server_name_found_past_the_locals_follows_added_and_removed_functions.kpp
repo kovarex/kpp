@@ -1,0 +1,104 @@
+// spec: a name found past a function's locals, in the scopes around it (the namespaces, the file's private names), is found again after a compile server's edit adds or removes a function that hides it, and two files that look it up from one namespace each find their own: the scope chain's answer is kept by the name, the scope and the file it is looked up for (GlobalScope::Impl::keptChain), and forgotten when the index changes
+//--- step: a file's private function hides the global one there
+i32 helper()
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(tools::first(), " ", tools::second());
+  return 0;
+}
+// expect: 1 2
+//--- file: a.kpp
+namespace tools
+{
+  i32 first() { return helper(); }
+}
+//--- file: b.kpp
+private i32 helper()
+{
+  return 2;
+}
+
+namespace tools
+{
+  i32 second() { return helper(); }
+}
+//--- step: the private function removed
+i32 helper()
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(tools::first(), " ", tools::second());
+  return 0;
+}
+// expect: 1 1
+//--- file: a.kpp
+namespace tools
+{
+  i32 first() { return helper(); }
+}
+//--- file: b.kpp
+namespace tools
+{
+  i32 second() { return helper(); }
+}
+//--- step: a function of the namespace added, nearer than the global one
+i32 helper()
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(tools::first(), " ", tools::second());
+  return 0;
+}
+// expect: 3 3
+//--- file: a.kpp
+namespace tools
+{
+  i32 first() { return helper(); }
+}
+//--- file: b.kpp
+namespace tools
+{
+  i32 second() { return helper(); }
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 helper() { return 3; }
+}
+//--- step: back
+i32 helper()
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(tools::first(), " ", tools::second());
+  return 0;
+}
+// expect: 1 2
+//--- file: a.kpp
+namespace tools
+{
+  i32 first() { return helper(); }
+}
+//--- file: b.kpp
+private i32 helper()
+{
+  return 2;
+}
+
+namespace tools
+{
+  i32 second() { return helper(); }
+}

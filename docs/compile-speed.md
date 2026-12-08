@@ -50,6 +50,18 @@ the spot, at its own depth, whoever queued it.
 The output does not depend on the thread count or on timing: the report, the errors and the IR are the same,
 byte for byte, at 1, 8 and 32 threads, and under load (tests/determinism.ps1, tests/concurrency.ps1).
 
+### Name lookups
+
+A name's search past a function's locals, through the scopes around it (the classes with their bases, the
+namespaces and those their using-directives nominate, the file's private names), gives the same answer each time it
+is made from the same scope in the same file, and it is made again and again: in each instance's check of a
+template's body, for each type codegen asks for. Its answer is kept, by the name, the scope and the file, computed
+as if asked at the top level, and what the search read (the compile server's dependency record, below) is read
+again by each asker it answers, as the evaluator's cached answers are. An answer that a guard against a cycle cut
+short, or that ran past a bound of nesting, is not kept; a search that a block's using-directive, or the function
+around a local class, takes part in is made each time. A change of the index (a compile server's edit) forgets every
+kept answer.
+
 ### Inlining trivial functions
 
 A debug build compiles at -O0, where LLVM inlines nothing across modules, so calls of small accessors (`move`,
