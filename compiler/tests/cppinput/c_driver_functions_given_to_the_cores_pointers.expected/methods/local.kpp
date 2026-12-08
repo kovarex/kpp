@@ -1,0 +1,6 @@
+// macro written out at its uses: LOCAL_H
+
+struct methods_layer_st
+{
+  int a;
+};

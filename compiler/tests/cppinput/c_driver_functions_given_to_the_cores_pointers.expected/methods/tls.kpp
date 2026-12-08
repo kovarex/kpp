@@ -1,0 +1,21 @@
+extern "C" int tls_release(methods_layer_st *layer)
+{
+  return layer->a;
+}
+
+private int tls_get(methods_layer_st *layer, methods_layer_st **out)
+{
+  methods_layer_st *copy = (methods_layer_st*)malloc(sizeof(*copy));
+  copy->a = layer->a + 1;
+  *out = copy;
+  return 1;
+}
+
+private methods_layer_st *tls_new(int a)
+{
+  methods_layer_st *layer = (methods_layer_st*)malloc(sizeof(*layer));
+  layer->a = a;
+  return layer;
+}
+
+extern "C" const METHOD tls_method = {(decltype(((method_st*)nullptr)->create))tls_new, (decltype(((method_st*)nullptr)->release))tls_release, (decltype(((method_st*)nullptr)->get))tls_get};

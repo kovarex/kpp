@@ -1,0 +1,21 @@
+struct quic_layer_st
+{
+  long b;
+};
+
+private int quic_release(quic_layer_st *layer) { return (int)layer->b; }
+
+private int quic_get(quic_layer_st *layer, quic_layer_st **out)
+{
+  *out = layer;
+  return 2;
+}
+
+private quic_layer_st *quic_new(int b)
+{
+  quic_layer_st *layer = (quic_layer_st*)malloc(sizeof(*layer));
+  layer->b = b;
+  return layer;
+}
+
+extern "C" const METHOD quic_method = {(decltype(((method_st*)nullptr)->create))quic_new, (decltype(((method_st*)nullptr)->release))quic_release, (decltype(((method_st*)nullptr)->get))quic_get};

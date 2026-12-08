@@ -448,11 +448,75 @@
       std::string tag = side == CDriverSide::Core ? std::string() : cDriverTagPointee(t);
       if (tag.empty() || spelled.empty())
         return spelled;
-      for (size_t at = spelled.find(tag); at != std::string::npos; at = spelled.find(tag, at + 1))
-        if ((at == 0 || !isIdentChar(spelled[at - 1])) &&
-            (at + tag.size() == spelled.size() || !isIdentChar(spelled[at + tag.size()])))
-          return spelled.replace(at, tag.size(), cDriverTags->at(tag).renamed);
+      auto renamed = [&](const std::string& name, const std::string& to)
+      {
+        for (size_t at = spelled.find(name); at != std::string::npos; at = spelled.find(name, at + 1))
+          if ((at == 0 || !isIdentChar(spelled[at - 1])) &&
+              (at + name.size() == spelled.size() || !isIdentChar(spelled[at + name.size()])))
+          {
+            spelled.replace(at, name.size(), to);
+            return true;
+          }
+        return false;
+      };
+      if (renamed(tag, cDriverTags->at(tag).renamed))
+        return spelled;
+      // (spelled by the core's typedef of the struct, which this driver's files name renamed too, cDriverTagAliases:
+      // OpenSSL's quic_tls.c `OSSL_RECORD_LAYER *rl = OPENSSL_zalloc(sizeof(*rl));` casts to quic_ossl_record_layer_st*)
+      if (cDriverTagAliases && cStaticRenames)
+        for (const std::string& alias : *cDriverTagAliases)
+          if (auto to = cStaticRenames->find(alias); to != cStaticRenames->end() && renamed(alias, to->second))
+            break;
       return spelled;
+    }
+    // The struct of cDriverTags that a type names, through pointers, arrays, const and typedefs (OpenSSL's `OSSL_RECORD_LAYER
+    // **retrl`), or empty.
+    std::string cDriverTagMentioned(Type* t) const
+    {
+      if (!cDriverTags || cDriverTags->empty())
+        return {};
+      for (int depth = 0; t && depth < 32; ++depth)
+      {
+        if (t->kind == NodeKind::ConstType)
+          t = static_cast<ConstType*>(t)->inner;
+        else if (t->kind == NodeKind::PointerType)
+          t = static_cast<PointerType*>(t)->pointee;
+        else if (t->kind == NodeKind::ArrayType)
+          t = static_cast<ArrayType*>(t)->element;
+        else if (t->kind == NodeKind::NamedType)
+        {
+          auto* named = static_cast<NamedType*>(t);
+          if (cDriverTagNamed(named))
+            return std::string(symbols.name(named->name.parts[0].symbol));
+          Decl* d = named->resolved;
+          if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
+            return {};
+          t = static_cast<VariableDecl*>(d)->type;
+        }
+        else
+          return {};
+      }
+      return {};
+    }
+    // The struct of cDriverTags whose pointer a function of this file's driver takes or returns where member, a pointer
+    // to a function of the core's declaration, has the core's struct: value names the function (OpenSSL's record layer
+    // methods, tls_common.c's `const OSSL_RECORD_METHOD ossl_tls_record_method = { tls_new_record_layer, tls_free, ...
+    // }`, functions of the methods' OSSL_RECORD_LAYER given to recordmethod.h's pointers, whose OSSL_RECORD_LAYER is the
+    // core's). C's translation unit has one struct of the name, kpp names each driver's apart. Empty where it is not so.
+    std::string cDriverFunctionForTheCore(Expr* value, const Decl* member) const
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value || value->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(value)->resolved ||
+          static_cast<NameExpr*>(value)->resolved->kind != NodeKind::FunctionDecl || !member ||
+          member->kind != NodeKind::VariableDecl || !cIsFunctionPointer(static_cast<const VariableDecl*>(member)->type))
+        return {};
+      auto* f = static_cast<FunctionDecl*>(static_cast<NameExpr*>(value)->resolved);
+      std::string tag = cDriverTagMentioned(f->returnType);
+      for (size_t a = 0; a < f->params.size() && tag.empty(); ++a)
+        if (f->params[a]->kind == NodeKind::ParamDecl)
+          tag = cDriverTagMentioned(static_cast<ParamDecl*>(f->params[a])->type);
+      return !tag.empty() && !cDeclOfTheCore(f, tag) && cDeclOfTheCore(member, tag) ? tag : std::string();
     }
     // The last token of an expression that ends in a name or a bracket (a name, a member, a call, an index, a parenthesized
     // expression), or UINT32_MAX.
@@ -652,6 +716,59 @@
           return found->second->returnType;
       return nullptr;
     }
+    // The name a call of `written` at offset calls where written is an object-like macro that names a function, a
+    // header's (headerAliases: ogg's `#define _ogg_malloc malloc`, OpenSSL's bio_local.h `#define UP_fclose fclose`) or the
+    // file's own (OpenSSL's legacy_blake2.c `#define blake2s_update ossl_blake2s_update`): what the conversion writes
+    // there, and the parse, which reads the name, does not know. written itself where it is no such macro.
+    std::string cAliasedCallee(const std::string& written, uint32_t offset)
+    {
+      std::string called = written;
+      if (headerAliases)
+        if (auto alias = headerAliases->find(called); alias != headerAliases->end())
+          called = alias->second;
+      // (a C header's object-like macros are objectMacros, the file's own cOwnObjectAt's: cMacroTextAt; a name only)
+      if (std::optional<std::string> text = cMacroTextAt(called, offset))
+      {
+        size_t a = text->find_first_not_of(" \t\r\n"), b = text->find_last_not_of(" \t\r\n");
+        std::string name = a == std::string::npos ? std::string() : text->substr(a, b - a + 1);
+        if (!name.empty() && !isdigit((unsigned char)name[0]) && std::all_of(name.begin(), name.end(), [](char c) { return isIdentChar(c); }))
+          called = name;
+      }
+      return called;
+    }
+    // The library's function of a name, as cLibraryCallees has its declarations, where they all declare one function
+    // of the same parameters: what a call of it through a macro converts its arguments to. Null where there is none, a
+    // variable of a function pointer type is one, or two files' static functions of the name take different parameters.
+    FunctionDecl* cLibraryFunction(const std::string& name) const
+    {
+      if (!cLibraryCallees)
+        return nullptr;
+      auto found = cLibraryCallees->find(name);
+      if (found == cLibraryCallees->end())
+        return nullptr;
+      FunctionDecl* first = nullptr;
+      for (Decl* d : found->second)
+      {
+        if (d->kind != NodeKind::FunctionDecl)
+          return nullptr;
+        auto* f = static_cast<FunctionDecl*>(d);
+        if (first)
+        {
+          if (f->params.size() != first->params.size())
+            return nullptr;
+          for (size_t a = 0; a < f->params.size(); ++a)
+          {
+            if (f->params[a]->kind != NodeKind::ParamDecl || first->params[a]->kind != NodeKind::ParamDecl)
+              return nullptr;
+            if (cSpelling(static_cast<ParamDecl*>(f->params[a])->type) != cSpelling(static_cast<ParamDecl*>(first->params[a])->type))
+              return nullptr;
+          }
+        }
+        else
+          first = f;
+      }
+      return first;
+    }
     // The type of a C expression, as far as the conversions below need it: null when unknown.
     Type* cTypeOf(Expr* e)
     {
@@ -735,19 +852,14 @@
           if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX && callee->token < toks.size())
           {
             // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`, or the file's own)
-            std::string written(symbols.name(name->name.parts[0].symbol)), called = written;
+            std::string written(symbols.name(name->name.parts[0].symbol));
             uint32_t offset = toks[callee->token].offset;
             if (Type* result = cCalleeResult(written, offset))
               return result;
             if (const LocalMacro* macro = localMacroAt(written, offset))
               if (Type* member = cMacroMemberType(*macro, static_cast<CallExpr*>(e)))
                 return member;
-            if (headerAliases)
-              if (auto alias = headerAliases->find(called); alias != headerAliases->end())
-                called = alias->second;
-            if (cWrittenOutMacros && cWrittenOutMacros->count("*"))
-              if (const std::string* own = cOwnObjectAt(called, offset))
-                called = cExpandedObject(*own, offset);
+            std::string called = cAliasedCallee(written, offset);
             if (called != written)
               if (Type* result = cCalleeResult(called, offset))
                 return result;
@@ -1830,9 +1942,12 @@
       return true;
     }
     // Whether a C expression is a string literal, or a conditional one of whose values is one (`window->title ?
-    // window->title : ""`): C types a literal char[N], whose characters the program must not change but may point to
-    // as a `char *`, kpp as C++ does, const char[N].
-    static bool cStringLiteral(Expr* e)
+    // window->title : ""`), or the name of a macro whose text is one, the macros it names written out as the conversion
+    // writes them (cMacroTextAt), in parentheses or not: OpenSSL gives core_names.h's `#define OSSL_DIGEST_NAME_SHA1
+    // "SHA1"` to an OSSL_ITEM's `void *ptr` (`{ NID_sha1, OSSL_DIGEST_NAME_SHA1 }`), and its `#define
+    // OSSL_KDF_PARAM_DIGEST OSSL_ALG_PARAM_DIGEST` is a string too. C types a literal char[N], whose characters the
+    // program must not change but may point to as a `char *`, kpp as C++ does, const char[N].
+    bool cStringLiteral(Expr* e)
     {
       while (e && e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
@@ -1840,7 +1955,322 @@
         return false;
       if (e->kind == NodeKind::ConditionalExpr)
         return cStringLiteral(static_cast<ConditionalExpr*>(e)->then) || cStringLiteral(static_cast<ConditionalExpr*>(e)->else_);
+      if (e->kind == NodeKind::NameExpr)
+      {
+        auto* name = static_cast<NameExpr*>(e);
+        if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
+            e->token >= toks.size())
+          return false;
+        std::string written(symbols.name(name->name.parts[0].symbol));
+        if (written == "__FILE__" || written == "__FILE_NAME__")
+          return true;
+        // (macros.h's `#define OPENSSL_FILE __FILE__`: the file's name, as the conversion writes it)
+        std::optional<std::string> text = cMacroTextAt(written, toks[e->token].offset);
+        return text && isStringLiterals(cWithoutOuterParentheses(withFileAndLine(*text, toks[e->token].offset)));
+      }
+      if (e->kind == NodeKind::CallExpr)
+      {
+        // (a function-like macro's use, which the conversion writes as its expansion: macros.h's `#define
+        // OPENSSL_MSTR(x) OPENSSL_MSTR_HELPER(x)`, `#x`, rand_lib.c's `OPENSSL_MSTR(OPENSSL_DEFAULT_SEED_SRC)`)
+        std::optional<std::string> text = cMacroUseText(e);
+        return text && isStringLiterals(cWithoutOuterParentheses(*text));
+      }
       return e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String;
+    }
+    // The text a call of a function-like macro, the file's own or a header's (a local macro), is written as where the
+    // parse reads the call e (expandMacro, as run() expands the use), or nothing where e is no such call.
+    std::optional<std::string> cMacroUseText(const Expr* e)
+    {
+      if (!e || e->kind != NodeKind::CallExpr)
+        return std::nullopt;
+      const Expr* callee = static_cast<const CallExpr*>(e)->callee;
+      if (!callee || callee->kind != NodeKind::NameExpr || static_cast<const NameExpr*>(callee)->resolved)
+        return std::nullopt;
+      uint32_t i = callee->token;
+      if (i + 1 >= toks.size() || toks[i].getKind() != TokenKind::Identifier || !toks[i + 1].is(P::LParen))
+        return std::nullopt;
+      const LocalMacro* lm = localMacroAt(std::string(spelling(i)), toks[i].offset);
+      if (!lm)
+        lm = aliasedFunctionMacroAt(i);
+      if (!lm)
+        return std::nullopt;
+      // the arguments: the texts between top-level commas, up to the matching ')' (as the token pass collects them)
+      std::vector<std::string> args;
+      uint32_t j = i + 2, argStart = j;
+      for (int depth = 0;; ++j)
+      {
+        if (j >= toks.size() || toks[j].getKind() == TokenKind::End)
+          return std::nullopt;
+        const Token& t = toks[j];
+        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+          ++depth;
+        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+        {
+          if (depth == 0)
+            break;
+          --depth;
+        }
+        else if (t.is(P::Comma) && depth == 0)
+        {
+          args.push_back(j > argStart ? std::string(text.substr(toks[argStart].offset, endOffset(j - 1) - toks[argStart].offset)) : std::string());
+          argStart = j + 1;
+        }
+      }
+      if (!toks[j].is(P::RParen))
+        return std::nullopt;
+      if (j > argStart || !args.empty())
+        args.push_back(j > argStart ? std::string(text.substr(toks[argStart].offset, endOffset(j - 1) - toks[argStart].offset)) : std::string());
+      if (!argumentsFit(*lm, args.size()))
+        return std::nullopt;
+      return expandMacro(*lm, args, toks[i].offset);
+    }
+    // The types that a function-like macro's body gives its parameters to, by the parameter's index: where the body
+    // gives one whole, `p` or `(p)`, to a call of a function the conversion knows (a system one, cSystemDeclarations,
+    // the library's, cLibraryFunction, this file's, cOwnFunction, or another such macro's), that function's parameter's
+    // type. C converts the argument there as on assignment, kpp with a cast, which goes on the use's argument, whose
+    // tokens the use keeps (LocalMacroUse): x509_vfy.c gives its void* other_ctx to safestack.h's `#define
+    // sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))`, whose function takes a `const STACK_OF(X509)
+    // *`. Where the use is a value of the braces of a struct, braced, a body that is braces, `{ (key), (type), (addr),
+    // (sz), OSSL_PARAM_UNMODIFIED }` (params.h's OSSL_PARAM_DEFN), or one call of a macro whose body is, gives the
+    // parameter that is a value whole its member's type: kmac_prov.c's `OSSL_PARAM_utf8_string("digest",
+    // OSSL_DIGEST_NAME_KECCAK_KMAC128, sizeof(...))` gives a string to the OSSL_PARAM's `void *data`. A parameter given
+    // to two types, quoted or pasted (`#p`, `p##_x`), or used anywhere else in the body (`sizeof(p)`, `p->x`, `&p`,
+    // which the cast would change) has none. (braces: set where the body is braces, or one call of a macro whose body
+    // is.)
+    std::map<size_t, Type*> cMacroParameterTargets(const LocalMacro& m, uint32_t offset, int depth = 0, ClassDecl* braced = nullptr,
+                                                   bool* braces = nullptr)
+    {
+      std::map<size_t, Type*> targets;
+      if (depth > 4)
+        return targets;
+      std::string b = directiveWithoutComments(m.body);
+      auto parameter = [&](std::string_view word) -> size_t
+      {
+        for (size_t k = 0; k < m.params.size(); ++k)
+          if (m.params[k] == word)
+            return k;
+        return SIZE_MAX;
+      };
+      // (the parameter an argument is, without the white space and the parentheses around it)
+      auto whole = [&](std::string text) { return parameter(cWithoutOuterParentheses(std::move(text))); };
+      std::set<size_t> refused;
+      std::map<size_t, int> occurrences, typed; // (each parameter's uses in the body, and those given a type)
+      auto give = [&](size_t p, Type* type)
+      {
+        ++typed[p];
+        if (auto [t, fresh] = targets.emplace(p, type); !fresh && cSpelling(t->second) != cSpelling(type))
+          refused.insert(p);
+      };
+      // the text from from to the bracket that closes the one there (its index), or npos; and its parts between
+      // top-level commas
+      auto closing = [&](size_t from) -> size_t
+      {
+        for (int nesting = 0; from < b.size(); ++from)
+        {
+          char d = b[from];
+          if (d == '"' || d == '\'')
+          {
+            for (++from; from < b.size() && b[from] != d; ++from)
+              if (b[from] == '\\')
+                ++from;
+            continue;
+          }
+          if (d == '(' || d == '[' || d == '{')
+            ++nesting;
+          else if ((d == ')' || d == ']' || d == '}') && --nesting == 0)
+            return from;
+        }
+        return std::string::npos;
+      };
+      auto parts = [&](size_t open, size_t close)
+      {
+        std::vector<std::string> out;
+        size_t start = open + 1;
+        for (size_t k = start; k < close; ++k)
+        {
+          char d = b[k];
+          if (d == '"' || d == '\'')
+          {
+            for (++k; k < close && b[k] != d; ++k)
+              if (b[k] == '\\')
+                ++k;
+            continue;
+          }
+          if (d == '(' || d == '[' || d == '{')
+            k = closing(k);
+          else if (d == ',')
+          {
+            out.push_back(b.substr(start, k - start));
+            start = k + 1;
+          }
+          if (k == std::string::npos)
+            return std::vector<std::string>();
+        }
+        out.push_back(b.substr(start, close - start));
+        return out;
+      };
+      size_t first = b.find_first_not_of(" \t\r\n"), last = b.find_last_not_of(" \t\r\n");
+      if (first != std::string::npos && b[first] == '{' && closing(first) == last)
+      {
+        if (braces)
+          *braces = true;
+        std::vector<Type*> types;
+        if (braced && cInitializedMembers(braced, types))
+        {
+          std::vector<std::string> values = parts(first, last);
+          for (size_t v = 0; v < values.size() && v < types.size(); ++v)
+            if (size_t p = whole(values[v]); p != SIZE_MAX)
+              give(p, types[v]);
+        }
+      }
+      for (size_t i = 0; i < b.size();)
+      {
+        char c = b[i];
+        if (c == '"' || c == '\'')
+        {
+          for (++i; i < b.size() && b[i] != c; ++i)
+            if (b[i] == '\\')
+              ++i;
+          ++i;
+          continue;
+        }
+        if (c == '#')
+        {
+          // (`#p`, `p ## x`, `x ## p`: the parameters next to it)
+          size_t before = i;
+          while (before > 0 && isspace((unsigned char)b[before - 1]))
+            --before;
+          size_t start = before;
+          while (start > 0 && isIdentChar(b[start - 1]))
+            --start;
+          if (start < before)
+            if (size_t k = parameter(std::string_view(b).substr(start, before - start)); k != SIZE_MAX)
+              refused.insert(k);
+          size_t after = i + 1;
+          while (after < b.size() && (b[after] == '#' || isspace((unsigned char)b[after])))
+            ++after;
+          size_t end = after;
+          while (end < b.size() && isIdentChar(b[end]))
+            ++end;
+          if (end > after)
+            if (size_t k = parameter(std::string_view(b).substr(after, end - after)); k != SIZE_MAX)
+              refused.insert(k);
+          i = after;
+          continue;
+        }
+        if (isdigit((unsigned char)c))
+        {
+          // (a number, whose letters name nothing: `0x7f`, `1e5`, `10UL`)
+          while (i < b.size() && (isIdentChar(b[i]) || b[i] == '.'))
+            ++i;
+          continue;
+        }
+        if (!(isalpha((unsigned char)c) || c == '_'))
+        {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while (j < b.size() && isIdentChar(b[j]))
+          ++j;
+        std::string name = b.substr(i, j - i);
+        size_t at = i;
+        i = j;
+        if (size_t k = parameter(name); k != SIZE_MAX)
+        {
+          ++occurrences[k];
+          continue;
+        }
+        size_t open = j;
+        while (open < b.size() && isspace((unsigned char)b[open]))
+          ++open;
+        if (open >= b.size() || b[open] != '(')
+          continue;
+        // the call's arguments, between top-level commas, to the `)` that closes it
+        size_t close = closing(open);
+        if (close == std::string::npos || b[close] != ')')
+          continue;
+        std::vector<std::string> args = parts(open, close);
+        // the callee's parameters: another macro's targets (the braces' too where the call is the whole body), or a
+        // function's
+        std::map<size_t, Type*> inner;
+        FunctionDecl* f = nullptr;
+        if (const LocalMacro* nested = localMacroAt(name, offset))
+        {
+          bool entire = at == first && close == last;
+          inner = cMacroParameterTargets(*nested, offset, depth + 1, entire ? braced : nullptr, entire ? braces : nullptr);
+        }
+        else if (auto declared = cSystemDeclarations ? cSystemDeclarations->find(name) : std::map<std::string, FunctionDecl*>::const_iterator();
+                 cSystemDeclarations && declared != cSystemDeclarations->end())
+          f = declared->second;
+        else if (!(f = cOwnFunction(name)))
+          f = cLibraryFunction(name);
+        for (size_t a = 0; a < args.size(); ++a)
+        {
+          size_t p = whole(args[a]);
+          if (p == SIZE_MAX)
+            continue;
+          Type* type = nullptr;
+          if (auto t = inner.find(a); t != inner.end())
+            type = t->second;
+          else if (f && a < f->params.size() && f->params[a]->kind == NodeKind::ParamDecl)
+            type = cParameterType(static_cast<ParamDecl*>(f->params[a])->type);
+          if (type)
+            give(p, type);
+        }
+      }
+      for (const auto& [k, n] : occurrences)
+        if (typed[k] != n)
+          refused.insert(k);
+      for (size_t k : refused)
+        targets.erase(k);
+      return targets;
+    }
+    // Whether a macro's text is an integer literal, signed or in parentheses or not (`2`, `(-1)`, `0x10UL`).
+    static bool cIntegerText(const std::string& text)
+    {
+      std::string t = cWithoutOuterParentheses(text);
+      if (!t.empty() && (t[0] == '-' || t[0] == '+'))
+        t = cWithoutOuterParentheses(t.substr(1));
+      bool hex = t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X');
+      size_t k = hex ? 2 : 0, digits = k;
+      while (k < t.size() && (hex ? isxdigit((unsigned char)t[k]) : isdigit((unsigned char)t[k])))
+        ++k;
+      if (k == digits)
+        return false;
+      while (k < t.size() && (t[k] == 'u' || t[k] == 'U' || t[k] == 'l' || t[k] == 'L'))
+        ++k;
+      return k == t.size();
+    }
+    // A macro's text without the white space around it and the parentheses around all of it (`("paren")`: "paren").
+    static std::string cWithoutOuterParentheses(std::string text)
+    {
+      for (;;)
+      {
+        size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+        text = a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
+        if (text.size() < 2 || text.front() != '(' || text.back() != ')')
+          return text;
+        int depth = 0;
+        size_t close = std::string::npos;
+        for (size_t k = 0; k < text.size() && close == std::string::npos; ++k)
+        {
+          char c = text[k];
+          if (c == '"' || c == '\'')
+          {
+            for (++k; k < text.size() && text[k] != c; ++k)
+              if (text[k] == '\\')
+                ++k;
+          }
+          else if (c == '(')
+            ++depth;
+          else if (c == ')' && --depth == 0)
+            close = k;
+        }
+        if (close != text.size() - 1)
+          return text;
+        text = text.substr(1, text.size() - 2);
+      }
     }
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a
@@ -2307,8 +2737,9 @@
       return true;
     }
     // The data members a braced initializer of the struct or union c gives values to in order (a union's
-    // first), or false where this does not follow it (an anonymous struct or union among them).
-    bool cInitializedMembers(ClassDecl* c, std::vector<Type*>& out) const
+    // first), their types (and the members themselves, in members if given), or false where this does not follow it (an
+    // anonymous struct or union among them).
+    bool cInitializedMembers(ClassDecl* c, std::vector<Type*>& out, std::vector<VariableDecl*>* members = nullptr) const
     {
       for (Decl* m : c->members)
       {
@@ -2317,6 +2748,8 @@
         if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
           continue; // (a type defined in it, an unnamed bit-field: no value)
         out.push_back(static_cast<VariableDecl*>(m)->type);
+        if (members)
+          members->push_back(static_cast<VariableDecl*>(m));
         if (c->keyword == Kw::union_)
           break;
       }
@@ -2327,6 +2760,77 @@
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved || static_cast<NamedType*>(t)->resolved->kind != NodeKind::ClassDecl)
         return nullptr;
       return static_cast<ClassDecl*>(static_cast<NamedType*>(t)->resolved);
+    }
+    // A value of braces of an arithmetic type, which kpp's brace initialization refuses where it narrows: a floating
+    // value for an integer, an integer that the type does not hold, cast as C converts them. Whether it wrote the cast.
+    bool cBracedArithmetic(Expr* value, Type* type)
+    {
+      CArithmetic from = cArithmeticOf(value);
+      if (cArithmeticOfType(type) == CArithmetic::Integer && (from == CArithmetic::Float || from == CArithmetic::Double))
+        cWriteCast(value, cSpelling(type), "floating values in an integer's braces converted, as C converts them (C)");
+      else if (cIntegerNarrows(value, type))
+        cWriteCast(value, cSpelling(cWithoutQualifiers(type)), "integers narrowed in braces converted, as C converts them (C)");
+      else
+        return false;
+      return true;
+    }
+    // Whether a macro's text is one pair of braces, `{ NULL, 0, NULL, 0, 0 }`.
+    static bool cBracesText(const std::string& text)
+    {
+      size_t first = text.find_first_not_of(" \t\r\n"), last = text.find_last_not_of(" \t\r\n");
+      if (first == std::string::npos || text[first] != '{' || text[last] != '}')
+        return false;
+      int nesting = 0;
+      for (size_t k = first; k <= last; ++k)
+      {
+        char d = text[k];
+        if (d == '"' || d == '\'')
+        {
+          for (++k; k < last && text[k] != d; ++k)
+            if (text[k] == '\\')
+              ++k;
+          continue;
+        }
+        if (d == '(' || d == '[' || d == '{')
+          ++nesting;
+        else if ((d == ')' || d == ']' || d == '}') && --nesting == 0 && k != last)
+          return false;
+      }
+      return nesting == 0;
+    }
+    // A value of the braces of a struct c that is a macro's use whose expansion is braces of its own, c's: params.h's
+    // `OSSL_PARAM_utf8_string(key, addr, sz)`, whose body is OSSL_PARAM_DEFN's `{ (key), (type), (addr), (sz),
+    // OSSL_PARAM_UNMODIFIED }`, and the object-like OSSL_PARAM_END, `{ NULL, 0, NULL, 0, 0 }`. The arguments that are
+    // its members' values are converted to their types, as its own braces' values are (cMacroParameterTargets):
+    // kmac_prov.c's `OSSL_PARAM_utf8_string("digest", OSSL_DIGEST_NAME_KECCAK_KMAC128, sizeof(...))` gives a string to
+    // the `void *data`, which kpp casts. Whether it is one: the values after it are the next members'.
+    bool cMacroBracesValue(Expr* value, ClassDecl* c)
+    {
+      Expr* callee = value->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(value)->callee : value;
+      if (callee->kind != NodeKind::NameExpr || callee->token >= toks.size())
+        return false;
+      auto* name = static_cast<NameExpr*>(callee);
+      if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX)
+        return false;
+      std::string written(symbols.name(name->name.parts[0].symbol));
+      uint32_t offset = toks[callee->token].offset;
+      if (value->kind != NodeKind::CallExpr)
+      {
+        std::optional<std::string> text = cMacroTextAt(written, offset);
+        return text && cBracesText(*text);
+      }
+      const LocalMacro* lm = localMacroAt(written, offset);
+      if (!lm)
+        return false;
+      bool braces = false;
+      std::map<size_t, Type*> targets = cMacroParameterTargets(*lm, offset, 0, c, &braces);
+      if (!braces)
+        return false;
+      auto* call = static_cast<CallExpr*>(value);
+      for (const auto& [index, type] : targets)
+        if (index < call->args.size() && !cBracedArithmetic(call->args[index], type))
+          cConvert(call->args[index], type);
+      return true;
     }
     // A braced initializer of an object of type target: C converts each value to its member's or element's
     // type as on assignment, and kpp's brace initialization, as C++'s, refuses one that narrows
@@ -2342,11 +2846,12 @@
       if (!t)
         return;
       std::vector<Type*> types;
+      std::vector<VariableDecl*> members; // (a struct's or union's)
       if (t->kind == NodeKind::ArrayType)
         types.assign(braces->args.size(), static_cast<ArrayType*>(t)->element);
       else if (ClassDecl* c = cClassOf(t))
       {
-        if (!cInitializedMembers(c, types))
+        if (!cInitializedMembers(c, types, &members))
           return;
       }
       else
@@ -2360,13 +2865,22 @@
           continue;
         }
         Type* member = cBare(types[a]);
+        if (ClassDecl* c = member ? cClassOf(member) : nullptr; c && cMacroBracesValue(value, c))
+          continue;
         if (!member || member->kind == NodeKind::ArrayType || cClassOf(member))
           return; // (brace elision, or a string for a char array: not followed)
-        CArithmetic from = cArithmeticOf(value);
-        if (cArithmeticOfType(types[a]) == CArithmetic::Integer && (from == CArithmetic::Float || from == CArithmetic::Double))
-          cWriteCast(value, cSpelling(types[a]), "floating values in an integer's braces converted, as C converts them (C)");
-        else if (cIntegerNarrows(value, types[a]))
-          cWriteCast(value, cSpelling(cWithoutQualifiers(types[a])), "integers narrowed in braces converted, as C converts them (C)");
+        if (cBracedArithmetic(value, types[a]))
+          continue;
+        if (std::string aggregate = a < members.size() && !cDriverFunctionForTheCore(value, members[a]).empty() ? cSpelling(t) : "";
+            !aggregate.empty())
+        {
+          // (a function of a driver's struct for the core's pointer, cDriverFunctionForTheCore: cast to the member's type,
+          // which has no spelling of cSpelling's, `(decltype(((ossl_record_method_st*)nullptr)->free))tls_free`)
+          std::string name(symbols.name(members[a]->name.last().symbol));
+          name += lookupKeyword(name) != UINT32_MAX ? "_" : ""; // (renamed as the C names are)
+          cWriteCast(value, "decltype(((" + aggregate + "*)nullptr)->" + name + ")",
+                     "functions of a driver's struct given to the core's pointers to functions, cast (C)", true);
+        }
         else
           cConvert(value, types[a]);
       }
@@ -2544,6 +3058,13 @@
           auto* name = static_cast<NameExpr*>(e);
           if ((name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl) || cSystemEnumeration(name))
             return CArithmetic::Integer;
+          // (a C macro constant of an integer, the conversion's text of it: evp.h's `#define EVP_RAND_STATE_ERROR 2`,
+          // which drbg.c gives its enum drbg_status_e state)
+          if (!name->resolved && !name->name.global && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX &&
+              e->token < toks.size())
+            if (std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(name->name.parts[0].symbol)), toks[e->token].offset);
+                text && cIntegerText(*text))
+              return CArithmetic::Integer;
           return cArithmeticOfType(cTypeOf(e));
         }
         case NodeKind::MemberExpr:
@@ -2984,11 +3505,17 @@
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
           {
             // (not a macro of the name: vorbis's os.h makes rint `floor((x)+0.5f)` on Windows, its argument as it is)
-            std::string_view name = symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol);
-            bool macro = callee->token >= toks.size() || localMacroAt(std::string(name), toks[callee->token].offset);
+            std::string written(symbols.name(static_cast<NameExpr*>(callee)->name.parts[0].symbol));
+            bool macro = callee->token >= toks.size() || localMacroAt(written, toks[callee->token].offset);
+            // (the function an object-like macro of the name names, as the call's type has it, cAliasedCallee: OpenSSL's
+            // bss_file.c calls `UP_fclose(a->ptr)` of its BIO's void* ptr, bio_local.h's `#define UP_fclose fclose` off
+            // Windows, and legacy_blake2.c's `#define blake2s_update ossl_blake2s_update` takes EVP_MD_CTX_get0_md_data's
+            // void* as its BLAKE2S_CTX*)
+            std::string called = macro ? written : cAliasedCallee(written, toks[callee->token].offset);
+            std::string_view name = called;
             // (a system function as kpp's C import declares it: its pointer parameters take what C converts, OpenSSL's
             // `SSL_SESSION_free(ptr)` a void* ptr)
-            auto declared = cSystemDeclarations && !macro ? cSystemDeclarations->find(std::string(name)) : std::map<std::string, FunctionDecl*>::const_iterator();
+            auto declared = cSystemDeclarations && !macro ? cSystemDeclarations->find(called) : std::map<std::string, FunctionDecl*>::const_iterator();
             if (cSystemDeclarations && !macro && declared != cSystemDeclarations->end())
             {
               // (and its enumeration parameters an integer: glibc's `getrlimit(resource, &limit)` of an int resource, whose
@@ -2999,7 +3526,7 @@
                       !cIntegerToEnumeration(call->args[a], type) && !cZeroMacroToNullPointer(call->args[a], type))
                     cConvertPointer(call->args[a], type);
             }
-            else if (Decl* d = macro ? nullptr : cMacroDeclared(std::string(name)))
+            else if (Decl* d = macro ? nullptr : cMacroDeclared(called))
             {
               // (one that a macro's expansion at file scope declares, a function or a pointer to one: SDL_x11dyn.h's
               // SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`, whose X11_XrmGetResource takes the literals SDL
@@ -3009,12 +3536,24 @@
               else
                 cConvertThroughPointer(call, callee, d);
             }
-            else if (FunctionDecl* own = !macro ? cOwnFunction(name) : nullptr)
+            else if (FunctionDecl* f = called != written ? cLibraryFunction(called) : nullptr)
+              cConvertArguments(call, f); // (the library's function a macro names, which the parse does not resolve)
+            else if (FunctionDecl* own = !macro ? cOwnFunction(written) : nullptr)
               cConvertArguments(call, own); // (this file's, which the parse resolved to none of the program's: cOwnFunction)
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
+            {
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
                   cCast(call->args[index], spelled);
+            }
+            else if (const LocalMacro* lm = macro && callee->token < toks.size() ? localMacroAt(written, toks[callee->token].offset) : nullptr)
+            {
+              // (a macro's argument, as the function its body gives it to takes it: cMacroParameterTargets)
+              for (const auto& [index, type] : cMacroParameterTargets(*lm, toks[callee->token].offset))
+                if (index < call->args.size() && !cIntegerToEnumeration(call->args[index], type) &&
+                    !cZeroMacroToNullPointer(call->args[index], type))
+                  cConvertPointer(call->args[index], type);
+            }
             if (!macro)
               cMathArguments(call, name);
           }

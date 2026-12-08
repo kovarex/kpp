@@ -2503,6 +2503,7 @@
     // C: a struct the library's core declares and each of its drivers completes in its own files (SDL3's SDL_WindowData,
     // ConvertToKpp's cDriverTags), as this file sees it (CDriverTag)
     const std::map<std::string, CDriverTag>* cDriverTags = nullptr;
+    const std::set<std::string>* cDriverTagAliases = nullptr; // (the core's typedefs of those structs, renamed as they are)
     // and of each such struct the definition each file of the conversion sees (its file; SIZE_MAX: none, the core's), and
     // the file of each declaration of the conversion at file scope or in a struct (where a pointer to it is the core's)
     const std::map<std::string, std::vector<size_t>>* cDriverTagDefiners = nullptr;

@@ -1,0 +1,13 @@
+/* (the file's own macro that names the library's function, as legacy_blake2.c's `#define blake2s_update
+   ossl_blake2s_update`) */
+// macro written out at its uses: my_update
+
+extern "C" int length_of(void *text)
+{
+  return (int)strlen((const char*)text);
+}
+
+extern "C" int update_it(void)
+{
+  return ctx_update((CTX*)get_data(), "abc", 3) + ctx_update((CTX*)get_data(), "de", 2);
+}

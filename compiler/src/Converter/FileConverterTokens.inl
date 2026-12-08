@@ -4129,6 +4129,7 @@
             (!inClassBody(t.offset) ||
              (!cMemberNameAt(i) && ((cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
                                     (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
+                                    (cDriverTagAliases && cDriverTagAliases->count(std::string(spelling(i)))) ||
                                     (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))))
           if (auto renamed = cStaticRenames->find(std::string(spelling(i))); renamed != cStaticRenames->end())
           {

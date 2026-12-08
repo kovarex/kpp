@@ -1718,6 +1718,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // file of the conversion's that sees two of them is an error, as C's is. Only the files of the build count: a header of
   // another platform's, which none of its files includes (curl's config-win32.h beside curl_config.h), is none of them.
   std::vector<std::map<std::string, FileConverter::CDriverTag>> cDriverTags(inputs.size());
+  std::vector<std::set<std::string>> cDriverTagAliases(inputs.size()); // (the core's aliases of them, renamed so too)
   std::map<std::string, std::vector<size_t>> cDriverTagDefiners;
   std::unordered_map<const Decl*, size_t> cDeclFiles;
   {
@@ -1819,6 +1820,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             cDriverTags[k][tag] = FileConverter::CDriverTag{names[definerOf[k]], definers.at(definerOf[k]), definerOf[k]};
             cStaticRenames[&inputs[k]][tag] = names[definerOf[k]];
           }
+        // (and an alias of the core's for the struct, OpenSSL's recordmethod.h `typedef struct ossl_record_layer_st
+        // OSSL_RECORD_LAYER;`, which the drivers' code names: the record layer methods' tls_common.c `static int
+        // tls_free(OSSL_RECORD_LAYER *rl) { ... rl->rbuf ... }` and quic_tls.c's own: in a driver's files the driver's
+        // struct too, else the core's struct, defined nowhere, "has no member" (621 errors of kpp's check of OpenSSL's
+        // conversion). A typedef of the tag alone, no pointer, in a file of no driver's.)
+        for (size_t f = 0; f < inputs.size(); ++f)
+        {
+          if (!inputs[f].c || !inputs[f].parsed || definerOf[f] != SIZE_MAX)
+            continue;
+          for (Decl* d : inputs[f].parsed->decls)
+          {
+            auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+            if (!v || !(d->flags & DF_Typedef) || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || !v->type ||
+                v->type->kind != NodeKind::NamedType)
+              continue;
+            auto* named = static_cast<NamedType*>(v->type);
+            if (named->name.parts.size() != 1 || named->name.parts[0].symbol == UINT32_MAX ||
+                symbols.name(named->name.parts[0].symbol) != tag)
+              continue;
+            std::string alias(symbols.name(v->name.last().symbol));
+            if (alias == tag)
+              continue; // (SDL's `typedef struct SDL_WindowData SDL_WindowData;`: the tag's own rename)
+            for (size_t k = 0; k < inputs.size(); ++k)
+              if (definerOf[k] != SIZE_MAX)
+              {
+                cDriverTagAliases[k].insert(alias);
+                cStaticRenames[&inputs[k]][alias] = names[definerOf[k]];
+              }
+          }
+        }
       }
       auto declare = [&](auto& self, Span<Decl*> decls, size_t k) -> void
       {
@@ -3779,6 +3810,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (!cDriverTags[size_t(&in - inputs.data())].empty())
     {
       fc.cDriverTags = &cDriverTags[size_t(&in - inputs.data())];
+      fc.cDriverTagAliases = &cDriverTagAliases[size_t(&in - inputs.data())];
       fc.cDriverTagDefiners = &cDriverTagDefiners;
       fc.cDeclFiles = &cDeclFiles;
     }

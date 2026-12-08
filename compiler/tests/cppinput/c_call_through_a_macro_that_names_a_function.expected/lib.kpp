@@ -1,0 +1,29 @@
+// macro written out at its uses: LIB_H
+
+/* (a header's macros that name a function, as bio_local.h's `#define UP_fclose fclose` off Windows: a system function
+   and one of the library's) */
+// macro written out at its uses: UP_strlen
+// macro written out at its uses: UP_update
+
+typedef struct ctx_st
+{
+  int n;
+} CTX;
+
+private CTX the_ctx;
+
+extern "C" int ctx_update(CTX *c, const void *data, unsigned long len)
+{
+  c->n += (int)len;
+  return ((const char *)data)[0] == 'a' || ((const char *)data)[0] == 'd';
+}
+
+extern "C" void *get_data(void)
+{
+  return &the_ctx;
+}
+
+extern "C" int ctx_n(void)
+{
+  return the_ctx.n;
+}
