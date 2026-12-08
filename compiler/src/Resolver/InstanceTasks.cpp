@@ -38,8 +38,7 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
     const FunctionInstanceTask& ft = *inst->task;
     if (!ft.def->file || !ft.def->file->tokens)
     {
-      inst->state.store(2, std::memory_order_release); // nothing to check: built, as an inline check would leave it
-      inst->state.notify_all();
+      markBuilt(inst->state); // nothing to check: built, as an inline check would leave it
       return;
     }
     ResolveStats scratch;

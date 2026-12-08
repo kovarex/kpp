@@ -1923,8 +1923,7 @@
     if (known)
       callTy = types.function(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, false);
     inst->deducedReturn = callTy;
-    inst->state.store(2, std::memory_order_release);
-    inst->state.notify_all();
+    markBuilt(inst->state);
     if (body)
       *body = l;
     return callTy;
@@ -2121,8 +2120,7 @@
       w.thisType = types.pointer(s.empty() ? selfType(cls) : substitute(selfType(cls), s));
     indexLambdaBodies(copy, scope, &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     w.walkExpr(copy);
-    record->state.store(2, std::memory_order_release);
-    record->state.notify_all();
+    markBuilt(record->state);
     return copy;
   }
 

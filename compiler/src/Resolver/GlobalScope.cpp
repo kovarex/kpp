@@ -2493,8 +2493,7 @@ FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& arg
   copy->instanceMark = impl.instanceMarkOf(subst);
   record->body = copy;
   record->deducedReturn = typeFunctionFor(f, copy, args, objectType);
-  record->state.store(2, std::memory_order_release);
-  record->state.notify_all();
+  markBuilt(record->state);
   return copy;
 }
 
@@ -2773,8 +2772,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
         impl.checkAccessIn(v, self, copy);
       }
     }
-    checked->state.store(2, std::memory_order_release);
-    checked->state.notify_all();
+    markBuilt(checked->state);
   };
   if (checks && !lambda)
     check(v->init, false);
@@ -2802,8 +2800,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   w.lambdaFile = v->file; // (its generic lambdas' call operators are walked for each call in v's file: lambdaCopy)
   impl.indexLambdaBodies(copy, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(copy);
-  record->state.store(2, std::memory_order_release);
-  record->state.notify_all();
+  markBuilt(record->state);
   into.reset();
   if (checks && lambda)
     check(copy, true);

@@ -2586,8 +2586,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   impl.addInstanceStats(mine, inst); // counted once, whoever asked (Impl::instanceStatsTotal)
   ++impl.instBodies;
   inst->counted |= 1;
-  inst->state.store(2, std::memory_order_release);
-  inst->state.notify_all();
+  markBuilt(inst->state);
 }
 
 auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMembers) -> void
@@ -2626,8 +2625,7 @@ auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMemb
     impl.queueMemberBody(task);
     if (producer)
     {
-      inst->state.store(2, std::memory_order_release);
-      inst->state.notify_all();
+      markBuilt(inst->state);
     }
     return;
   }
@@ -2637,8 +2635,7 @@ auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMemb
   impl.instNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
   if (producer)
   {
-    inst->state.store(2, std::memory_order_release);
-    inst->state.notify_all();
+    markBuilt(inst->state);
   }
 }
 
@@ -3072,8 +3069,7 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
   }, inst);
   inst->deducedReturn = deduced ? impl.deducedShape(pattern, deduced) : nullptr;
   impl.instNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
-  inst->state.store(2, std::memory_order_release);
-  inst->state.notify_all();
+  markBuilt(inst->state);
   return inst->deducedReturn;
 }
 

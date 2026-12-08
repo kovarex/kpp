@@ -35,6 +35,20 @@
 extern "C" __declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(unsigned long long* lowLimit, unsigned long long* highLimit);
 #endif
 
+// A state that other threads wait for (std::atomic's wait: an instance record's, a class's bases') set to 2, built,
+// and those threads woken, with a sequentially consistent fence between the store and the notify. GCC 16's libstdc++
+// (16.2's __notify_impl) reads its count of the address's waiters with no fence after the store, so on x86-64 that read
+// can pass the store while the store waits in the store buffer: a waiter that read 1 and counted itself in that gap
+// slept on with the state 2, woken by no one (GCC PR127757, a fix posted in October 2026). kpp's check of zlib's
+// conversion hung so on Arch Linux (GCC 16.2.1), 3 times in 1,500 runs under gdb and once in 3,000 without it: a
+// codegen thread waiting in instanceInitializer on a futex whose word was 2, every other thread idle. With the fence,
+// no hang in 3,000 runs.
+inline void markBuilt(std::atomic<int>& state)
+{
+  state.store(2, std::memory_order_release);
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  state.notify_all();
+}
 
 enum class ScopeKind : uint8_t { Namespace, Class, Enum };
 

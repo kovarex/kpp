@@ -35,6 +35,11 @@ public:
   void unlock()
   {
     if (state.exchange(0, std::memory_order_release) == 2)
+    {
+      // (a fence before the notify: GCC 16's libstdc++ reads its count of the waiters with none, so where that read can
+      // pass the exchange, as on ARM64, a sleeper can be missed: Resolver/GlobalScopeImpl.hpp's markBuilt)
+      std::atomic_thread_fence(std::memory_order_seq_cst);
       state.notify_one();
+    }
   }
 };

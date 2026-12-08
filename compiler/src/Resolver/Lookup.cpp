@@ -355,8 +355,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
         }
     cls->baseScopes = std::move(bases);
     cls->baseScopeDependent = std::move(dependent);
-    cls->baseState.store(2, std::memory_order_release);
-    cls->baseState.notify_all();
+    markBuilt(cls->baseState);
     return;
   }
   // Another thread is resolving; if it is us (a cycle through aliases), give up on bases.
