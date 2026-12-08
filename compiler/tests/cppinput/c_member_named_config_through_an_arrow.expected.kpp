@@ -1,0 +1,31 @@
+/* A member named config reached through `->`. C's names `config` are renamed, as kpp's build configuration is the
+   namespace `config` (config::debug), but not a member, which keeps its name wherever it is reached: through `->` with
+   no call after it, the member was renamed and its declaration not (OpenSSL's hashtable.c, `new->config.ht_free_fn`),
+   `new_->config_`, a member the struct does not have. */
+
+private typedef struct {
+    int neighborhoods;
+} HT_CONFIG;
+
+private struct ht_internal_st {
+    HT_CONFIG config;
+    int size;
+};
+
+private int make(struct ht_internal_st *new_, const HT_CONFIG *conf)
+{
+    int config_ = 2; /* a local of the name, renamed */
+
+    memcpy(&new_->config, conf, sizeof(*conf));
+    if (new_->config.neighborhoods != 0)
+        new_->size = new_->config.neighborhoods * config_;
+    return new_->size;
+}
+
+int main(void)
+{
+    HT_CONFIG conf = { 4 };
+    struct ht_internal_st table;
+
+    return make(&table, &conf) == 8 && table.config.neighborhoods == 4 ? 0 : 1;
+}

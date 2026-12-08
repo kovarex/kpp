@@ -1727,9 +1727,6 @@
       return nullptr; // (before its first definition, or between an #undef and the next, as macroHoldsAt has it)
     }
 
-    // The name at token i is a member reached through `.`, or a method called through `->`
-    // (`immediateContext->Map(...)`, a COM method): not the game's class of that name, so none of the
-    // renames for those apply. (After `->` a name not called is a trailing return type, `-> Vector`.)
     // Whether toks[i] is the name a declaration declares rather than one it uses: after a class
     // key, `using`, `namespace` or `goto`, or after a type (a name, `>`, a pointer or reference)
     // and before what follows a declarator (`Set set(...)`: set, not Set). Never a name the parser
@@ -1752,9 +1749,16 @@
              (toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Semi) || toks[i + 1].is(P::Assign) || toks[i + 1].is(P::LBrace) ||
               toks[i + 1].is(P::LBracket) || toks[i + 1].is(P::Comma) || toks[i + 1].is(P::Colon) || toks[i + 1].is(P::RParen));
     }
+    // The name at token i is a member reached through `.`, or a method called through `->`
+    // (`immediateContext->Map(...)`, a COM method): not the game's class of that name, so none of the
+    // renames for those apply. (After `->` a name not called is a trailing return type, `-> Vector`.)
+    // C has no trailing return types: there a name after `->` is a member, called or not (OpenSSL's hashtable.c
+    // `new->config.ht_free_fn`, whose member the rename of C's `config` took for a name of its own, `new_->config_`,
+    // until 2026-12-08: cppinput/c_member_named_config_through_an_arrow).
     bool memberAccessAt(uint32_t i) const
     {
-      return i > 0 && (toks[i - 1].is(P::Dot) || (toks[i - 1].is(P::Arrow) && i + 1 < toks.size() && toks[i + 1].is(P::LParen)));
+      return i > 0 && (toks[i - 1].is(P::Dot) ||
+                       (toks[i - 1].is(P::Arrow) && (in.c || (i + 1 < toks.size() && toks[i + 1].is(P::LParen)))));
     }
     // Whether the bare name at token i is the library's, which C++ finds through a `using namespace std;`
     // (stdDirectiveRanges, or a header's in headerStdNames) or a header's `using std::NAME;` in a namespace around it
@@ -5571,7 +5575,11 @@
               }
             }
           }
-          const std::string* am = declaresFunction(name) || ownMacro(name) ? nullptr : argumentMacroFor(name);
+          // (C: not a member called so, which a macro's use never is where the library has no macro of the name: OpenSSL's
+          // x509_vfy.c `ctx->verify(ctx)`, a function pointer of X509_STORE_CTX, took the game's verify for it,
+          // `ctx->[&] { ... }()`, until 2026-12-08: cppinput/c_member_called_like_a_known_macro)
+          const std::string* am =
+            declaresFunction(name) || ownMacro(name) || (in.c && memberAccessAt(i)) ? nullptr : argumentMacroFor(name);
           if (am && toks[i + 1].is(P::LParen))
           {
             // Recorded with its arguments' token ranges; the tokens inside stay in the stream for
