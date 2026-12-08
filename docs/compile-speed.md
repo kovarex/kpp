@@ -220,8 +220,9 @@ each build. Then, by what changed:
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
 template's, an enumeration's, a virtual function's), a file was added or removed, a C header or a `config::`
-value changed, or a unit that read the change cannot be checked again on its own. Another option is another
-server's build.
+value changed, a unit that read the change cannot be checked again on its own, or a walk done again found another
+declaration for a name whose old answer a declared type or the compile-time evaluator had taken (the dependency
+record, below). Another option is another server's build.
 
 ### The dependency record
 
@@ -231,7 +232,11 @@ scope's bases and usings. Each records the names it looked up, found or not (a l
 its class, any other by its symbol alone), and the declarations, scopes and instances it used; a cached answer
 keeps the reads that made it and gives them to each later asker. An edit's changed names and declarations are
 followed through the record to the units that read them, which are walked or checked again; an instance only
-codegen made is dropped and made anew. Only a server's builds record, so a build in its own process pays
+codegen made is dropped and made anew. A declaration's declared type and the compile-time evaluator take what a
+walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
+without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
+compared with what they found before, and one that finds another declaration where such a reader took its old
+answer makes the build one from scratch. Only a server's builds record, so a build in its own process pays
 nothing for it.
 
 ### Codegen's kept session

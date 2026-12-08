@@ -1599,6 +1599,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         return true;
     return false;
   };
+  GlobalScope::Decisions decisions; // what the reading walks and instances decided before they are walked and checked again
   if (!names.empty() || !constantBodies.empty())
   {
     std::vector<const ParsedFile*> readers;
@@ -1608,6 +1609,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       logBuildNote("not incremental: " + why);
       return false;
     }
+    decisions = global.decisionsOf(readingWalks, readingInstances);
     for (const ParsedFile* p : readers)
       if (p && !p->isImported)
         rewalk.insert(p->index);
@@ -1715,7 +1717,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   for (size_t n = 0; n < typedByWalk.size(); ++n)
     typesSame = typesSame && global.typeOfDecl(const_cast<Decl*>(typedByWalk[n])) == typesBefore[n];
   bool walkedSame = global.endRewalk();
-  bool same = walkedSame && rechecked && typesSame;
+  // A walk's or an instance check's decision made anew that a declared type or the evaluator's run read without a lookup of
+  // its own (GlobalScope::Decisions): what read it may hold the old one's answer.
+  std::string decidedWhy;
+  bool decidedSame = global.decisionsStand(decisions, decidedWhy);
+  bool same = walkedSame && rechecked && typesSame && decidedSame;
+  if (!decidedSame)
+    why = decidedWhy;
   if (!typesSame)
     why = "a declaration typed by its walk (decltype, auto) got another type";
   if ((!templateBodies.empty() || !readingInstances.empty()) && rechecked)

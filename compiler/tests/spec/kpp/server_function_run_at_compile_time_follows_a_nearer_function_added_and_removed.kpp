@@ -1,0 +1,279 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a function that the compile-time evaluator runs calls another by its name (twice() in a constant template argument, thrice() in an `if constexpr`, a function template's instance in an array bound), after an edit adds a function of that name nearer to it in another file, and after the edit that takes it out again: the walk or the instance's check decides the call anew, and nothing the evaluator ran of the old decision is kept (the server builds from scratch, and its log names the walk)
+//--- step: the global functions
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 2 3 5
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
+//--- step: a helper of the namespace added in another file
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 6 3 5
+// log: the walk of tools::twice decided anew what the compile-time evaluator ran of it
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+}
+//--- step: a factor of the namespace added too
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 6 9 5
+// log: the walk of tools::thrice decided anew what the compile-time evaluator ran of it
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+  i32 factor() { return 3; }
+}
+//--- step: a piece of the namespace added too
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 6 9 15
+// log: the walk of tools::fiveTimes decided anew what the compile-time evaluator ran of it
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+  i32 factor() { return 3; }
+  i32 piece() { return 3; }
+}
+//--- step: the piece taken out again
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 6 9 5
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+  i32 factor() { return 3; }
+}
+//--- step: the factor taken out again
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 6 3 5
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+}
+//--- step: the helper taken out again
+i32 helper() { return 1; }
+i32 factor() { return 1; }
+i32 piece() { return 1; }
+
+int main()
+{
+  std::println(sizeof(tools::Storage), " ", tools::length(), " ", sizeof(tools::Row));
+  return 0;
+}
+// expect: 2 3 5
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  i32 twice() { return helper() * 2; }
+  using Storage = Bytes<usize(twice())>;
+  i32 thrice() { return factor() * 3; }
+
+  i32 length()
+  {
+    if constexpr (thrice() == 3)
+      return 3;
+    return 9;
+  }
+
+  template<typename T> T fiveTimes() { return T(piece()) * 5; }
+  using Row = u8[fiveTimes<usize>()];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}

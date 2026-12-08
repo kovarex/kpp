@@ -548,6 +548,30 @@ public:
   // Their declared types as they are, then forgotten (with what computing them read): after their
   // walks, typeOfDecl gives them anew, and a build that changed one is built from scratch.
   std::vector<const Ty*> forgetTypesFromWalks(const std::vector<const Decl*>& decls);
+  // What the walks and the instances' checks that read a change decided in their nodes, before they are walked and checked
+  // again: the declaration each name and member was found to be, the function each operator, call of an object and subscript
+  // calls, each call's template arguments (the walk's annotations). Another computation reads such a decision without a
+  // lookup of its own, so with no record of the names behind it: a declaration's declared type, which evaluates the array
+  // bounds and constant template arguments in the declaration's own nodes, and the evaluator, which runs a body as its walk
+  // or its instance's check decided it (for a walk's constant or `if constexpr`, a declared type's, a cached answer's).
+  // decisionsStand compares them with what the walks and checks decide now: false where one of them changed that such a
+  // computation may have read, which then holds what the old decision gave, and why says which (a build from scratch makes
+  // it anew). (Until 2026-12-08 such a computation kept the old decision's answer: a nearer function of the name a
+  // declaration's constant called, added in another file, left `using Storage = u8[usize(helper()) * 2];` its old size.)
+  struct Decisions
+  {
+    struct Unit
+    {
+      const Decl* walk = nullptr;         // a walk's declaration, or
+      const void* instance = nullptr;     // an instance's record (checked again, its body is a new copy)
+      const Decl* ran = nullptr;          // what the evaluator's runs of its body or initializer record (null: none runs)
+      std::vector<const void*> declared;  // the decisions in the nodes its declared type is made from
+      std::vector<const void*> rest;      // in the others (a body, an initializer)
+    };
+    std::vector<Unit> units;
+  };
+  Decisions decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances);
+  bool decisionsStand(const Decisions& before, std::string& why);
   uint32_t functionSymbolOf(const FunctionDecl* f);
   ChangedName changedNameOf(const FunctionDecl* f);
   ChangedName changedNameOf(const VariableDecl* v);

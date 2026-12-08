@@ -1,0 +1,182 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a declaration's type that calls a function by its name in a constant template argument or an array bound (a class template's member alias, seen through Box<u8>, and a namespace's alias), after an edit adds a function of that name nearer to it in another file, and after the edit that takes it out again: the declaration's walk decides the call anew, and no type the old decision gave is kept (the server builds from scratch, and its log names the walk)
+//--- step: the global functions
+i32 helper() { return 1; }
+i32 scale() { return 1; }
+
+int main()
+{
+  tools::Box<u8> box;
+  std::println(sizeof(box.storage()), " ", tools::length(), " ", sizeof(tools::Buffer));
+  return 0;
+}
+// expect: 2 2 4
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Bytes<usize(helper()) * 2>;
+
+    Storage storage() const { return Storage{}; }
+  };
+
+  usize length() { return sizeof(Box<u8>().storage().data); }
+
+  using Buffer = u8[usize(scale()) * 4];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
+//--- step: a helper of the namespace added in another file
+i32 helper() { return 1; }
+i32 scale() { return 1; }
+
+int main()
+{
+  tools::Box<u8> box;
+  std::println(sizeof(box.storage()), " ", tools::length(), " ", sizeof(tools::Buffer));
+  return 0;
+}
+// expect: 6 6 4
+// log: the walk of tools::Box::Storage decided anew what its declared type evaluates
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Bytes<usize(helper()) * 2>;
+
+    Storage storage() const { return Storage{}; }
+  };
+
+  usize length() { return sizeof(Box<u8>().storage().data); }
+
+  using Buffer = u8[usize(scale()) * 4];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+}
+//--- step: a scale of the namespace added too
+i32 helper() { return 1; }
+i32 scale() { return 1; }
+
+int main()
+{
+  tools::Box<u8> box;
+  std::println(sizeof(box.storage()), " ", tools::length(), " ", sizeof(tools::Buffer));
+  return 0;
+}
+// expect: 6 6 12
+// log: the walk of tools::Buffer decided anew what its declared type evaluates
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Bytes<usize(helper()) * 2>;
+
+    Storage storage() const { return Storage{}; }
+  };
+
+  usize length() { return sizeof(Box<u8>().storage().data); }
+
+  using Buffer = u8[usize(scale()) * 4];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+  i32 scale() { return 3; }
+}
+//--- step: the scale taken out again
+i32 helper() { return 1; }
+i32 scale() { return 1; }
+
+int main()
+{
+  tools::Box<u8> box;
+  std::println(sizeof(box.storage()), " ", tools::length(), " ", sizeof(tools::Buffer));
+  return 0;
+}
+// expect: 6 6 4
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Bytes<usize(helper()) * 2>;
+
+    Storage storage() const { return Storage{}; }
+  };
+
+  usize length() { return sizeof(Box<u8>().storage().data); }
+
+  using Buffer = u8[usize(scale()) * 4];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+  i32 helper() { return 3; }
+}
+//--- step: the helper taken out again
+i32 helper() { return 1; }
+i32 scale() { return 1; }
+
+int main()
+{
+  tools::Box<u8> box;
+  std::println(sizeof(box.storage()), " ", tools::length(), " ", sizeof(tools::Buffer));
+  return 0;
+}
+// expect: 2 2 4
+//--- file: box.kpp
+template<usize N> struct Bytes
+{
+  u8 data[N];
+};
+
+namespace tools
+{
+  template<typename T> struct Box
+  {
+    using Storage = Bytes<usize(helper()) * 2>;
+
+    Storage storage() const { return Storage{}; }
+  };
+
+  usize length() { return sizeof(Box<u8>().storage().data); }
+
+  using Buffer = u8[usize(scale()) * 4];
+}
+//--- file: c.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
