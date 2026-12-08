@@ -612,8 +612,10 @@
     // each word was made by), a name so left being 0. Left as written: `defined`'s operand, clang's feature tests and
     // __has_include with their arguments, a name whose entry is empty (a -D define without a value, which the
     // evaluator takes as true) and clang's __LINE__ and the like. The macros written out go into `looked`. False
-    // where a use's arguments do not close or the line grows past 100,000 words.
-    static bool writeOutMacros(const std::string& text, const MacroTable& table, std::string& out, std::set<std::string>* looked)
+    // where a use's arguments do not close or the line grows past 100,000 words. `code`: text of code, not of an #if
+    // line, where a macro of nothing is nothing and a name left unwritten is that name (braceMacroText).
+    static bool writeOutMacros(const std::string& text, const MacroTable& table, std::string& out, std::set<std::string>* looked,
+                               bool code = false)
     {
       struct Word
       {
@@ -675,7 +677,9 @@
           ++k;
         return k;
       };
-      // (`##` in a replacement: the words before and after it joined, one word where their text is one)
+      // (`##` in a replacement: the words before and after it joined, one word where their text is one; an empty
+      // argument beside it is a placemarker, an empty word, which joined with a word is that word (C11 6.10.3.3p2-3:
+      // json.hpp's `json_abi ## a ## b` of two empty tags is `json_abi`), and goes once all are joined)
       auto paste = [&](std::vector<Word>& words)
       {
         for (size_t k = 0; k < words.size(); ++k)
@@ -688,13 +692,20 @@
           size_t b = nonSpace(words, k + 1);
           if (a == 0 || b >= words.size())
             continue;
-          std::vector<Word> joined = split(words[a - 1].text + words[b].text);
-          for (Word& w : joined)
-            w.madeBy = words[a - 1].madeBy;
+          std::vector<Word> joined;
+          if (words[a - 1].text.empty() || words[b].text.empty())
+            joined = {words[a - 1].text.empty() ? words[b] : words[a - 1]};
+          else
+          {
+            joined = split(words[a - 1].text + words[b].text);
+            for (Word& w : joined)
+              w.madeBy = words[a - 1].madeBy;
+          }
           words.erase(words.begin() + (a - 1), words.begin() + (b + 1));
           words.insert(words.begin() + (a - 1), joined.begin(), joined.end());
           k = a - 1;
         }
+        std::erase_if(words, [](const Word& w) { return w.text.empty(); });
       };
       static const std::set<std::string> kept = {"__has_attribute", "__has_builtin", "__has_warning", "__has_feature",
                                                   "__has_extension", "__has_cpp_attribute", "__has_c_attribute",
@@ -733,7 +744,7 @@
             continue;
           }
           auto found = table.find(w.text);
-          if (found == table.end() || found->second.empty() || w.madeBy.count(w.text) || clangValueMacros.count(w.text))
+          if (found == table.end() || (found->second.empty() && !code) || w.madeBy.count(w.text) || clangValueMacros.count(w.text))
           {
             ++i;
             continue;
@@ -844,6 +855,8 @@
                 return false;
               if (!pasted)
                 replacement.push_back({" "});
+              if (pasted && argument.empty())
+                replacement.push_back({""});
               replacement.insert(replacement.end(), argument.begin(), argument.end());
               if (!pasted)
                 replacement.push_back({" "});
@@ -872,7 +885,7 @@
       // (a name left unwritten because it is the macro it was made by is 0, as any name C leaves after the expansion)
       out.clear();
       for (const Word& w : words)
-        out += w.name && w.madeBy.count(w.text) ? "0" : w.text;
+        out += w.name && w.madeBy.count(w.text) && !code ? "0" : w.text;
       return true;
     }
 

@@ -65,7 +65,7 @@ public:
   // library (with overridesDir's defines.txt), and the parse sees through C's macros that are
   // nothing, one keyword or their argument (cKeywordMacros).
   // braceMacros (C++): the macros whose uses it writes out where they open or close braces at namespace scope, as C has
-  // them there, in the files no input includes (cppBraceMacroNames, editedText).
+  // them there (cppBraceMacroNames, editedText).
   SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                       const std::vector<std::filesystem::path>& roots, bool cSources = false,
                       const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr);

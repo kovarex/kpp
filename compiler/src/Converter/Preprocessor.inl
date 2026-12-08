@@ -580,6 +580,46 @@
         text += out[i];
     while (!text.empty() && text.back() == ' ')
       text.pop_back();
+    // (a namespace's name that macros make, json.hpp's `inline namespace NLOHMANN_JSON_NAMESPACE_CONCAT(
+    // NLOHMANN_JSON_ABI_TAGS, NLOHMANN_JSON_NAMESPACE_VERSION) {`, written out whole, as C has it: `json_abi_v3_11_3`,
+    // where it is a name so, or names joined by `::`)
+    std::vector<std::pair<size_t, size_t>> made; // (from `namespace` to its `{`)
+    identifiersIn(text, 0, text.size(), false, [&](const std::string& word, size_t at)
+    {
+      size_t from = at + word.size(), open = text.find('{', from);
+      if (word == "namespace" && open != std::string::npos && text.find('(', from) < open)
+        made.push_back({from, open});
+    });
+    for (auto m = made.rbegin(); m != made.rend(); ++m)
+    {
+      std::string written, name;
+      if (!IfEval::writeOutMacros(text.substr(m->first, m->second - m->first), table, written, nullptr, true))
+        continue;
+      bool nameNext = true;
+      size_t k = 0;
+      while (k < written.size())
+        if (isspace((unsigned char)written[k]))
+          ++k;
+        else if (nameNext && (isalpha((unsigned char)written[k]) || written[k] == '_'))
+        {
+          size_t e = k;
+          while (e < written.size() && isIdentChar(written[e]))
+            ++e;
+          name.append(written, k, e - k);
+          k = e;
+          nameNext = false;
+        }
+        else if (!nameNext && written.compare(k, 2, "::") == 0)
+        {
+          name += "::";
+          k += 2;
+          nameNext = true;
+        }
+        else
+          break;
+      if (k == written.size() && !nameNext)
+        text.replace(m->first, m->second - m->first, " " + name + " ");
+    }
     return text;
   }
 
