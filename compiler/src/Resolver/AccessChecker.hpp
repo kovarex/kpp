@@ -29,8 +29,11 @@
   // context holds, name owner's private members: a friend class one of them is, by name, or a
   // friend function fn is, by name (one qualified by a class, `friend void A::f();`, names a member
   // of a class named A, or a function outside classes; an unqualified one no member). Null if none
-  // does.
-  Decl* grantingFriend(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context);
+  // does. A friend that a parameter of owner's template names (`friend Owner;`) is the class the argument of ownerType, the
+  // instance of owner whose member is named, is, where it is known; one of the context classes, and the instance self
+  // when that class is a template's.
+  Decl* grantingFriend(Decl* owner, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* ownerType = nullptr,
+                       const Ty* self = nullptr);
 
   std::string namePartText(const NamePart& p) const;
 
@@ -55,13 +58,15 @@
     bool isProtected = false;
     Decl* grantedBy = nullptr; // the friend declaration that allows it
   };
-  AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self);
+  AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
+                          const Ty* namingType = nullptr);
 
   // A use of the declaration used at node at, in the code of d (fn: the function it is in, if any)
   // whose context classes are context: what accessOf denies (`Account::balance is private, named in
   // the function thief`), else empty; a warning of the report too unless access errors are on, a
   // note when a friend declaration allows it.
-  std::string checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self = nullptr);
+  std::string checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self = nullptr,
+                             const Ty* namingType = nullptr);
 
   // The object `a->b` names b of, for the access checks: a pointer's pointee, or what a class's
   // operator-> gives, followed (`handle->forceID` with a Handle<Character> names Character's);
@@ -83,10 +88,11 @@
 
   // What node n names, for the access checks: a name's, a member's or a type name's declaration, and
   // for a member the class it is named through (naming: its object's, a pointer's pointee, what an
-  // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent).
+  // operator-> gives; under self's arguments, the instance whose walk named it, where the object's type is dependent),
+  // and namingType, where given, that class's type, an instance's with its arguments (null where not known).
   // An operator's node names the function the walk chose for it (`a = b`, `a < b`, `-a` of a class's operator), recorded
   // on the node or, in a requirement's probe, in probed, named through its object's class when a member.
-  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr);
+  Decl* usedAt(Node* n, Scope*& naming, const Ty* self = nullptr, const ProbedOperatorCalls* probed = nullptr, const Ty** namingType = nullptr);
 
   // Whether every declaration a typed requirement (n: a private copy, typed by its probe) names is
   // one the code of fn in the classes of context may name. C++ checks access in a requires-expression
