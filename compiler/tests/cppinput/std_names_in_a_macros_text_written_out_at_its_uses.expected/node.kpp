@@ -1,0 +1,16 @@
+namespace ccl {
+struct NodeType {
+  std::String name;
+};
+
+class Node {
+public:
+  virtual ~Node() = default;
+  i32 value = 0;
+};
+
+/* Declarations written out where a class names the macro (Cycles' graph/node.h). */
+// macro written out at its uses: NODE_DECLARE
+
+/* Definitions written out where a source file calls the macro. */
+}  // namespace ccl
