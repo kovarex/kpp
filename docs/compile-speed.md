@@ -298,7 +298,9 @@ Codegen runs again in full on the kept program when it cannot follow a change by
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
 file), a constant global (no constructor to emit again) read an edited function, an enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
-values are all written as numbers has its own functions emitted again), a module's object is missing or was written
+values are all written as numbers has its own functions emitted again), a function's declared type read a name the
+edit changed and a name codegen gave it or an instance of it is another now (a class added nearer than the typedef its
+parameter's type names: its callers' calls name it by that name), a module's object is missing or was written
 by another build, the last build generated no code and changed what codegen does not follow, or the rebuild declines
 a change it cannot follow alone (a polymorphic class instance that no text uses any more, a `--coverage` build).
 

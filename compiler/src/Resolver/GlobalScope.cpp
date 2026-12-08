@@ -4241,7 +4241,7 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
 bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                                     std::vector<const Decl*>* walks, const std::vector<const FunctionDecl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
-                                    const std::vector<const Decl*>& classes)
+                                    const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped)
 {
   std::unordered_set<const void*> lists(classes.begin(), classes.end()); // classes whose member lists changed
   std::vector<const Scope*> relations;
@@ -4331,6 +4331,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         continue;
       if (!typeChangeFollowed(owner))
         return fail("the declared type of a data member, a global or a class read a changed function (a layout may change)");
+      if (retyped && owner->kind == NodeKind::FunctionDecl)
+        retyped->push_back({owner, owner->cachedType.load(std::memory_order_acquire)});
       const_cast<Decl*>(owner)->cachedType.store(nullptr, std::memory_order_release);
       {
         std::lock_guard l(deps->mutex);

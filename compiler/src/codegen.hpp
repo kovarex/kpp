@@ -207,6 +207,11 @@ void addEditPieces(CodegenSession& session, const std::vector<std::string>& path
 // fixed static_assert linked the object from before the edit, silently; thread K, 2026-11-07).
 void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedModules);
 
+// Whether each name the kept session's emitters gave one of the functions (an instance's too) is the name its declared type
+// gives it now: a compile server's build whose edit changed what a function's declared type names (BodyGraft's retyped), the
+// name its callers' calls and its definition have. False sets changed to the first that is not.
+bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed);
+
 // A file whose kept tokens an edit moved (a compile server's build, remapKeptFile): each line before the edit that a kept token
 // is on, all of them on one line now, with that line (sorted, from 1: a line whose tokens are on two lines now is left out), the
 // lines before the edit on which a kept token's column changed (sorted), or all: every position in it counts as moved (the kept

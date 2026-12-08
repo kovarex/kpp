@@ -1,0 +1,76 @@
+// spec: a compile server's build calls a function by the type its declaration has after an edit that changes that type through lookup alone: a class added nearer than the typedef its parameter's type names (`std::String describe(Count tries) const;` declared in a class and defined outside it, a namespace's function, a function template's instance), then taken out again (0.2.2370: the server's program called the old function with the new argument, printing a pointer's bits)
+//--- step: the program
+using Count = u32;
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(7), " ", logs::show(8), " ", logs::pair(9, 1));
+  return 0;
+}
+// expect: 7 8 9 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector
+  {
+  public:
+    std::String describe(Count tries) const;
+  };
+
+  std::String show(Count shown) { return std::toString(shown); }
+  template<typename T> std::String pair(Count first, T second) { return std::toString(first, " ", second); }
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+//--- step: a class added nearer than the typedef, in the functions' file
+using Count = u32;
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(7), " ", logs::show(8), " ", logs::pair(9, 1));
+  return 0;
+}
+// expect: 70 80 90 1
+//--- file: redirector.kpp
+namespace logs
+{
+  struct Count
+  {
+    implicit Count(i32 value) : value(value * 10) {}
+
+    void appendTo(std::String& out) const { out << this.value; }
+
+    i32 value = 0;
+  };
+
+  class Redirector
+  {
+  public:
+    std::String describe(Count tries) const;
+  };
+
+  std::String show(Count shown) { return std::toString(shown); }
+  template<typename T> std::String pair(Count first, T second) { return std::toString(first, " ", second); }
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+//--- step: that class taken out
+using Count = u32;
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(7), " ", logs::show(8), " ", logs::pair(9, 1));
+  return 0;
+}
+// expect: 7 8 9 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector
+  {
+  public:
+    std::String describe(Count tries) const;
+  };
+
+  std::String show(Count shown) { return std::toString(shown); }
+  template<typename T> std::String pair(Count first, T second) { return std::toString(first, " ", second); }
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }

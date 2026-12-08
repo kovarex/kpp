@@ -540,11 +540,12 @@ public:
   // and member instances that read them, to be checked again (recheckInstancesOf); without it such
   // an instance makes it false. typedByWalk: the declarations among the reading walks whose type the
   // walk gives (decltype, a deduced auto), to be compared after the walk (forgetTypesFromWalks);
-  // without it such a declaration makes it false.
+  // without it such a declaration makes it false. retyped: the functions whose declared types it
+  // forgot, each with the type it had (codegen named the function, and its callers' calls, by it).
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
                          std::vector<const Decl*>* walks = nullptr, const std::vector<const FunctionDecl*>& bodies = {}, std::string* why = nullptr,
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
-                         const std::vector<const Decl*>& classes = {});
+                         const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr);
   // Their declared types as they are, then forgotten (with what computing them read): after their
   // walks, typeOfDecl gives them anew, and a build that changed one is built from scratch.
   std::vector<const Ty*> forgetTypesFromWalks(const std::vector<const Decl*>& decls);

@@ -2525,6 +2525,24 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   return out;
 }
 
+bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed)
+{
+  std::unordered_set<const Decl*> asked(functions.begin(), functions.end());
+  for (auto& em : session.emitters)
+    for (auto& [key, name] : em->functionNames)
+      if (asked.count(key.f))
+      {
+        TemplateArgs args;
+        args.pairs = key.args;
+        if (em->computeFunctionName(key.f, args, key.classTy) != name)
+        {
+          changed = name;
+          return false;
+        }
+      }
+  return true;
+}
+
 void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedModules)
 {
   if (!session.shared)

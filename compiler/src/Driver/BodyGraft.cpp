@@ -1475,6 +1475,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   std::vector<const Decl*> gone;
   std::vector<const void*> readingInstances; // instances that read a changed name, type or body: checked again
   std::vector<const Decl*> typedByWalk;      // reading walks' declarations whose type the walk gives: compared after it
+  // The functions whose declared types read a change (a class added nearer than the typedef a parameter's type names), each with
+  // the type it had: compared after the walks.
+  std::vector<std::pair<const Decl*, const Ty*>> retyped;
   size_t entriesBefore = global.entryCount(), scopesBefore = global.scopeCount();
   // What the walks and declared types of the declarations taken out asked for, by file: with what the file's old walks asked
   // for, the instances to take out when nothing asks for them now (the instance a removed fixture test's function asked for,
@@ -1628,7 +1631,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     std::vector<const ParsedFile*> readers;
     std::vector<const Decl*> readingWalks;
-    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, kept.changedLayouts))
+    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, kept.changedLayouts,
+                                  &retyped))
     {
       logBuildNote("not incremental: " + why);
       return false;
@@ -1785,6 +1789,22 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     logBuildNote("not incremental: " + why);
     return false;
+  }
+  // A function whose declared type is another now: codegen names it by its type, so a name it gave the function (or an
+  // instance of it) that is another now makes codegen run in full: its callers walked again called the old name with the new
+  // type's arguments, and its old definition stayed beside the new one. The resolver followed the change (the walks that read
+  // its declared type are done again), and a new result type alone keeps the names: what codegen emits again of the function
+  // and its callers has it. (Until 2026-12-08 the function's definition and its callers were emitted again, codegen keeping the
+  // names: a class added nearer than the typedef a parameter's type names, `std::String describe(Count tries) const;` and
+  // logs::Count, made the server's program call the old function with the new argument, silently printing a pointer's bits.)
+  {
+    std::vector<const Decl*> retypedNow; // (one whose type is not kept, Decl::cachedType, compared by its names too)
+    for (const auto& [f, before] : retyped)
+      if (!before || global.typeOfDecl(const_cast<Decl*>(f)) != before)
+        retypedNow.push_back(f);
+    std::string renamed;
+    if (codegenCanFollow && kept.codegen && !retypedNow.empty() && !namesStand(*kept.codegen, retypedNow, renamed))
+      inFull("codegen's name " + renamed + " is another function's now: its declared type changed");
   }
   // The class instances' static_asserts and overrides checked by the builds before (GlobalScope::checkInstanceStaticAsserts) keep
   // their answers unless the edit could change them: a declaration changed, added or removed, a name read anew, a body the
