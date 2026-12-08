@@ -1,0 +1,10 @@
+// c_system_macro_of_two_texts_of_one_constant's system headers: FreeBSD's <limits.h> and <sys/param.h> as
+// system-macros.py writes them with clang for x86_64-unknown-freebsd14 and FreeBSD 14.3's headers, cut to what the case
+// asks (it converts for Windows, the converter's default: the mechanism is every platform's), <sys/param.h>'s section
+// as <stddef.h>'s, which every platform has (main.c).
+#include <limits.h>
+#define INT_MAX __INT_MAX__
+#include <stddef.h>
+#define INT_MAX __INT_MAX
+#define __INT_MAX 0x7fffffff
+same INT_MAX __INT_MAX__

@@ -1318,7 +1318,7 @@ struct SourceConfiguration::Impl
         {
           auto t = cycle.table.find(name);
           std::optional<std::string> value = t == cycle.table.end() ? std::nullopt : std::optional<std::string>(t->second);
-          if (!(read.system && cycle.system.count(name)) && !sameMacro(value, read.value) &&
+          if (!(read.system && cycle.system.count(name)) && !sameMacro(value, read.value, includedSystemHeaders()) &&
               (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skips)))
           {
             otherwise = true;
@@ -1329,7 +1329,8 @@ struct SourceConfiguration::Impl
             }
           }
         }
-        if (std::string why = headerDifference(converted, *cycle.run, cycle.table, nullptr, membersMayDiffer && otherwise); !why.empty())
+        if (std::string why = headerDifference(converted, *cycle.run, cycle.table, nullptr, membersMayDiffer && otherwise, includedSystemHeaders());
+            !why.empty())
           cycleErrors.push_back({cycle.includer, Preprocessed::IncluderError{cycle.at, cycle.name,
                                                                              "an #include of " + (cycle.angled ? "<" + cycle.name + ">" : "\"" + cycle.name + "\"") +
                                                                              ", which reaches this file again by its own #include "

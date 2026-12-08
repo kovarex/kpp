@@ -1,0 +1,2 @@
+# sockets.h's guard, which table.h tests: undefined there where table.h is preprocessed alone
+SOCKETS_H

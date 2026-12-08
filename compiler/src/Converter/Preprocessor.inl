@@ -410,8 +410,9 @@
   // `__attribute__ ((visibility("default")))` in SDL_begin_code.h and nothing in SDL_internal.h, which defines it
   // first, wherever a header that uses it is included; so are two floating literals of one type and value, written with
   // other digits: glibc's math.h's M_1_PI, `0.31830988618379067154`, and that of Blender's BLI_math_constants.hh where
-  // it is undefined, `0.318309886183790671538`, one double)
-  bool sameMacro(const std::optional<std::string>& a, const std::optional<std::string>& b)
+  // it is undefined, `0.318309886183790671538`, one double; and two texts that a library's system headers say clang
+  // compiles as one constant, SystemHeaders::same: FreeBSD's INT_MAX, `__INT_MAX` and `__INT_MAX__`)
+  bool sameMacro(const std::optional<std::string>& a, const std::optional<std::string>& b, const SystemHeaders* system = nullptr)
   {
     if (a.has_value() != b.has_value())
       return false;
@@ -419,7 +420,13 @@
       return true;
     char typeA = 0, typeB = 0;
     long double valueA = 0, valueB = 0;
-    return floatingLiteral(*a, typeA, valueA) && floatingLiteral(*b, typeB, valueB) && typeA == typeB && valueA == valueB;
+    if (floatingLiteral(*a, typeA, valueA) && floatingLiteral(*b, typeB, valueB) && typeA == typeB && valueA == valueB)
+      return true;
+    if (system)
+      for (const auto& [x, y] : system->same)
+        if (macroTokens(x) == macroTokens(*a) && macroTokens(y) == macroTokens(*b))
+          return true;
+    return false;
   }
 
   // A file's configured text (Preprocessed::configured) with its comments and #error and #warning lines spaces, the
@@ -811,10 +818,10 @@
   // the program having one class, of the predefine, as the build's implementation of the class has it (Blender's
   // GHOST_IWindow, whose input method functions the GPU module's files, built without WITH_INPUT_IME, do not see;
   // GHOST_Types.hh's NDOF events, after which the next events' values are others in those files' builds than in GHOST's).
-  // The lines of a function or an initializer still differ.
+  // The lines of a function or an initializer still differ. `system`: the library's system headers (sameMacro).
   std::string headerDifference(const Preprocessed& header, const Preprocessed& here, const MacroTable& table,
                                std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>>* afterward = nullptr,
-                               bool membersMayDiffer = false)
+                               bool membersMayDiffer = false, const SystemHeaders* system = nullptr)
   {
     const std::string& is = here.configured;
     auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
@@ -834,7 +841,7 @@
       auto compare = [&](const std::string& name)
       {
         std::optional<std::string> converted = after(header, name), c = after(here, name);
-        if (!sameMacro(converted, c) && !leaves.count(name))
+        if (!sameMacro(converted, c, system) && !leaves.count(name))
         {
           leaves[name] = "it is " + shownMacro(c) + " after it here, and " + shownMacro(converted) + " where the converter preprocessed it";
           if (afterward)
@@ -1369,7 +1376,7 @@
         return now;
       std::set<std::string> readOtherwise;
       for (const auto& [name, value] : it->second.read)
-        if (!sameMacro(valueOf(name), value))
+        if (!sameMacro(valueOf(name), value, system))
           readOtherwise.insert(name);
       if (now)
       {
@@ -1395,7 +1402,7 @@
       l.forced = false;
       --forcedOpen;
       for (const auto& [name, was] : l.before)
-        if (!sameMacro(valueOf(name), was.value))
+        if (!sameMacro(valueOf(name), was.value, system))
         {
           out.rereadChanged.push_back({l.forcedAt, name, valueOf(name), was.value});
           if (was.value)
@@ -1932,7 +1939,7 @@
             // (none in a run of it here, an include cycle's, which is C's preprocessing of it here: Preprocessed::atInclude)
             if (!header->atInclude)
               for (const auto& [readName, read] : header->reads)
-                if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value) &&
+                if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value, system) &&
                     (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skipsOrigin)))
                 {
                   if (otherwise.empty())
@@ -1980,7 +1987,7 @@
                                                                  "which converts a header once: " + otherwise + ", and the converter does not preprocess it "
                                                                  "here as C does (an #include of itself, or one 200 such headers deep)"});
             if (here)
-              if (std::string why = headerDifference(*header, *here, table, &afterward, membersMayDiffer); !why.empty())
+              if (std::string why = headerDifference(*header, *here, table, &afterward, membersMayDiffer, system); !why.empty())
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
                                                                    "which converts a header once: " + otherwise + ", and " + why +
                                                                    (c ? " (includer-headers.txt gives a header the macros of the header its includers include first)" : "")});

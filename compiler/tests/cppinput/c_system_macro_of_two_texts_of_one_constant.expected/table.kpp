@@ -1,0 +1,2 @@
+// macro written out at its uses: TABLE_H
+/* (a name main.c has otherwise, sockets.h included before it: the converter preprocesses it there again) */

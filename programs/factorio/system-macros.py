@@ -102,13 +102,15 @@ files = [f for f in files if os.path.normcase(f) not in excluded]
 files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
 # (and the files in-place-includes.txt writes into the files that include them, `FILE: HEADER` below the converter's
 # --convert-base, FACTORIO here: their #if lines and code are their includers', OpenSSL's crypto/LPdir_unix.c in o_dir.c,
-# whose preprocessing reads them, as they do not compile alone)
+# whose preprocessing reads them, as they do not compile alone; also where sources.txt names one, as OpenSSL's names
+# LPdir_unix.c, which a source edit changes)
 in_place = set()
 for line in lines("in-place-includes.txt"):
     if ": " in line:
         path = os.path.normpath(os.path.join(args.factorio, native(line.split(": ", 1)[1])))
-        if path not in files and os.path.exists(path):
-            files.append(path)
+        if os.path.exists(path):
+            if path not in files:
+                files.append(path)
             in_place.add(path)
 
 # The headers the files include or ask about, the names their #if lines test and their #define lines use, and
@@ -477,9 +479,23 @@ def printed(text, view, cache={}):
     return cache[(text, view)]
 
 
+def included(spelled, cache={}):
+    # The text that reads a header for its declarations: an #include of it alone, or after <sys/types.h> where kpp's C
+    # import does not read it alone but does after that, as FreeBSD's headers expect (style(9): <sys/types.h> or
+    # <sys/param.h> first; its sys/ktls.h and crypto/cryptodev.h name uint8_t) and the library's files have it, which
+    # include sys/types.h before them. kpp's C import reads the program's headers in one file, in the order the code
+    # imports them.
+    if spelled not in cache:
+        alone = "#include %s\n" % spelled
+        after = "#include <sys/types.h>\n" + alone
+        cache[spelled] = after if not cl and spelled != "<sys/types.h>" and isinstance(printed(alone, "import"), str) and \
+            isinstance(printed(after, "import"), dict) else alone
+    return cache[spelled]
+
+
 def import_functions(spelled):
     # the functions kpp's C import declares after an #include of the header, by name (none where it does not read it)
-    functions = printed("#include %s\n" % spelled, "import")
+    functions = printed(included(spelled), "import")
     return set(functions) if isinstance(functions, dict) else set()
 
 
@@ -673,7 +689,8 @@ for quote, header in sorted(headers, key=lambda h: h[1]):
 # the macros of the header's section there (the context's), so after a header the build reads, and at one whose
 # guard it skips, the build's values of them must be the section's (a header read first where the library had not
 # yet defined _GNU_SOURCE, then included again after its #define, keeps the first's macros in C); a difference is an
-# error, and the script writes no file.
+# error (but for one in the text alone, same(), which the file says where the tokens differ: `same NAME BODY` after the
+# section's lines, the build's text), and the script writes no file.
 marker_line = re.compile(r'^#(?:line)? *[0-9]+ +"((?:[^"\\]|\\.)*)"')
 directive_line = re.compile(r"^#(define|undef) ([A-Za-z_][A-Za-z0-9_]*)(.*)$")
 include_line = re.compile(r'^#\s*include(?:_next)?\s*[<"]([^>"]+)[>"].*/\* clang -E -dI \*/$')
@@ -721,14 +738,45 @@ def section_in(spelled, context):
 
 
 differences = {}  # (header, context, name) -> (the build's value, the section's, a file where)
+other_texts = {}  # (header, context) -> {name: the build's texts of it there that are the section's constant: `same` lines}
+
+
+def same(spelled, context, built, line, cache={}):
+    # Two definitions of a name that differ in their text alone, which the converter may take for one another: the same
+    # tokens (C's NULL, `((void*)0)` in clang's stddef.h and `((void *)0)` in FreeBSD's sys/_null.h, which defines it
+    # where no header has), or object-like macros whose bodies are integer constants of the same value and type (a
+    # FreeBSD build's CHAR_BIT after its <limits.h> is clang's limits.h's `__CHAR_BIT__`, which <sys/param.h> alone
+    # has as sys/limits.h's `__CHAR_BIT`: clang's limits.h includes FreeBSD's, then defines its own), as clang compiles
+    # the two after the header in the context. The converter takes the same tokens for one another, and the constants
+    # where the file says so (other_texts: SystemHeaders::same).
+    if built is None:
+        return False
+    a, b = define.match(built), define.match(line)
+    if not a or not b or a.group(1) != b.group(1) or a.group(2) != b.group(2):
+        return False
+    if token.findall(a.group(3) or "") == token.findall(b.group(3) or ""):
+        return True
+    if a.group(2) or not a.group(3) or not b.group(3):
+        return False
+    if (spelled, context, built, line) not in cache:
+        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
+        cache[(spelled, context, built, line)] = run(first + included(spelled) + "_Static_assert((%s) == (%s) && _Generic((%s), "
+                                                     "__typeof__(%s): 1, default: 0), \"the same\");\n"
+                                                     % (a.group(3), b.group(3), a.group(3), b.group(3)),
+                                                     ["-fsyntax-only"]).returncode == 0
+    return cache[(spelled, context, built, line)]
 
 
 def check(spelled, context, table, source):
     # the build's values after an #include of the header, against the section's that the converter defines there
     for name, line in section_in(spelled, context)[0].items():
         built = "#define " + table[name] if name in table else None
-        if built != line and (spelled, context, name) not in differences:
+        if built == line or (spelled, context, name) in differences:
+            continue
+        if not same(spelled, context, built, line):
             differences[(spelled, context, name)] = (built, line, source)
+        elif token.findall(define.match(built).group(3) or "") != token.findall(define.match(line).group(3) or ""):
+            other_texts.setdefault((spelled, context), {}).setdefault(name, set()).add(define.match(built).group(3))
 
 
 contexts, plain = {}, set()  # (plain: the headers some #include of the library's reads where it has made no `depends` macro otherwise)
@@ -838,7 +886,7 @@ def spelled_as(prototypes):
 
 
 for spelled in sorted(sections, key=lambda s: s[1:-1]):
-    imported = printed("#include %s\n" % spelled, "import")
+    imported = printed(included(spelled), "import")
     if isinstance(imported, str):
         importDifferences.append("kpp's C import does not read %s: %s" % (spelled, imported))
         continue
@@ -852,7 +900,7 @@ for spelled in sorted(sections, key=lambda s: s[1:-1]):
     for context in ([()] if plainly else []) + sorted(contexts.get(spelled, set()), key=lambda c: [(n, v or "") for n, v in c]):
         first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
         where = " where the library has " + first.strip().replace("\n", "; ") if context else ""
-        built = printed(first + "#include %s\n" % spelled, "release") if imported else {}
+        built = printed(first + included(spelled), "release") if imported else {}
         if isinstance(built, str):
             importDifferences.append("%s does not compile%s: %s" % (spelled, where, built))
             continue
@@ -873,8 +921,8 @@ for name in sorted(set(accepted) - set(differing)):
 # *`, its CARD8 an unsigned char; PulseAudio's pa_sample_spec has a member `pa_sample_format_t format`).
 type_texts = {}  # name -> its declarations in the headers kpp's C import reads
 for spelled in sorted(sections, key=lambda s: s[1:-1]):
-    printed("#include %s\n" % spelled, "import")
-    for name, text in printed_type_lists.get(("#include %s\n" % spelled, "import"), {}).items():
+    printed(included(spelled), "import")
+    for name, text in printed_type_lists.get((included(spelled), "import"), {}).items():
         type_texts.setdefault(name, set()).add(text)
 type_declarations = {name: min(texts) for name, texts in type_texts.items()}
 
@@ -971,6 +1019,9 @@ with open(out, "w", newline="\n") as f:
             f.write("functions %s\n" % " ".join(functions[spelled]))
         for line in sections[spelled]:
             f.write(line + "\n")
+        for name, texts in sorted(other_texts.get((spelled, ()), {}).items()):
+            for text in sorted(texts):
+                f.write("same %s %s\n" % (name, text))
         for context, otherwise, kept in variants.get(spelled, []):
             f.write("#include %s\n" % spelled)
             for n, v in context:
@@ -981,6 +1032,9 @@ with open(out, "w", newline="\n") as f:
                 f.write("functions %s\n" % " ".join(context_functions[(spelled, context)]))
             for name in sorted(kept):
                 f.write(kept[name] + "\n")
+            for name, texts in sorted(other_texts.get((spelled, context), {}).items()):
+                for text in sorted(texts):
+                    f.write("same %s %s\n" % (name, text))
     for text in type_lines:
         f.write("declare %s;\n" % text)
     for name in sorted(declarations):

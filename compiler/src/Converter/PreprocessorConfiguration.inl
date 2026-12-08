@@ -748,6 +748,14 @@
     std::map<std::string, std::string> strings;
     std::set<std::string> featureTests;          // the feature tests the build's compiler defines (`feature` lines)
     std::map<std::string, std::string> features; // and its answers, by query (featureQuery), each an #if's number
+    // Two texts of an object-like macro's body that clang compiles as one constant, of one value and type (`same`
+    // lines), both ways: a section's, and the one C has for the name after the header where another header defined it
+    // first, which C keeps. FreeBSD's INT_MAX is sys/limits.h's `__INT_MAX` (machine/_limits.h's 0x7fffffff) in
+    // <sys/param.h>'s section, which includes that file alone, and clang's limits.h's `__INT_MAX__` (2147483647) after
+    // an #include of it where <limits.h> came first: clang's limits.h includes FreeBSD's, which includes sys/limits.h,
+    // then defines its own, and sys/param.h's include of sys/limits.h reads nothing then, the file's guard defined.
+    // sameMacro takes one for the other, as the conversion of either makes the same of the code that uses it.
+    std::set<std::pair<std::string, std::string>> same;
     std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
     const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
   };
@@ -763,7 +771,9 @@
   // `#include <H>` begins H's macros where the library has made some of its `depends` macros otherwise than the
   // build's flags: `with #define NAME BODY` and `with #undef NAME` lines, the library's values there, first, then its
   // `optimization`, `functions` and #define lines. `declare DECLARATION;` lines, after the headers' sections, declare a
-  // function or a type (a typedef, an enumeration, a struct, a union) as kpp's C import does. `feature NAME` names a
+  // function or a type (a typedef, an enumeration, a struct, a union) as kpp's C import does. `same NAME BODY`, after a
+  // section's `#define NAME BODY` of an object-like macro, is another text of it that C has after the header in some
+  // files, one constant with it (SystemHeaders::same). `feature NAME` names a
   // feature test the build's compiler defines (featureTestNames) and `feature NAME(ARGUMENT) VALUE` its answer to a
   // query, a number, outside the headers' sections. Empty on an error, which `error` says.
   SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
@@ -945,6 +955,23 @@
             out.optimization.insert(line.substr(a, b - a));
           a = b;
         }
+        continue;
+      }
+      if (line.rfind("same ", 0) == 0 && section)
+      {
+        // (the name's #define before it in the section, an object-like macro's)
+        size_t nameEnd = line.find(' ', 5);
+        std::string name = line.substr(5, nameEnd == std::string::npos ? std::string::npos : nameEnd - 5);
+        const MacroTable& macros = context ? context->macros : section->macros;
+        auto defined = macros.find(name);
+        if (nameEnd == std::string::npos || defined == macros.end() || isFunctionMacroEntry(defined->second) ||
+            defined->second.empty())
+        {
+          error = "line " + std::to_string(number) + ": a `same NAME BODY` line of no object-like macro the section defines before it: " + line;
+          return {};
+        }
+        out.same.insert({defined->second, line.substr(nameEnd + 1)});
+        out.same.insert({line.substr(nameEnd + 1), defined->second});
         continue;
       }
       if (line.rfind("#define ", 0) != 0 || !section)
