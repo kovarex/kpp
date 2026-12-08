@@ -1,0 +1,74 @@
+// spec: a compile server's build after a class is added whose name an elaborated type specifier has, where the specifier declared a class of its own because the program had none (`class Tag* make()` in namespace tools, declaring tools::Tag), is what a build from scratch gives: the specifier names the new class (lookup finds it) and declares none, so the server builds from scratch; and a function added with an elaborated type specifier of its own, which may declare a class, likewise (2026-12-08: the server kept tools::Tag, and `std::isSame<decltype(tools::make()), Tag*>` was false, a build from scratch's true)
+//--- step: an elaborated type specifier that declares tools::Tag
+int main()
+{
+  std::println(tools::make() == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: tools.kpp
+namespace tools
+{
+  class Tag* make() { return nullptr; }
+}
+//--- file: other.kpp
+i32 unrelated() { return 1; }
+//--- step: a class Tag added in another file, which the specifier names instead
+int main()
+{
+  std::println(tools::make() == nullptr, " ", std::isSame<decltype(tools::make()), Tag*>);
+  return 0;
+}
+// expect: true true
+// log: an added class's name is an elaborated type specifier's
+//--- file: tools.kpp
+namespace tools
+{
+  class Tag* make() { return nullptr; }
+}
+//--- file: other.kpp
+i32 unrelated() { return 1; }
+
+class Tag
+{
+public:
+  i64 first = 0;
+  i64 second = 0;
+};
+//--- step: a function added with an elaborated type specifier of its own
+int main()
+{
+  std::println(tools::make() == nullptr, " ", std::isSame<decltype(tools::make()), Tag*>, " ", tools::gadget() == nullptr);
+  return 0;
+}
+// expect: true true true
+// log: an added declaration has an elaborated type specifier
+//--- file: tools.kpp
+namespace tools
+{
+  class Tag* make() { return nullptr; }
+  class Gadget* gadget() { return nullptr; }
+}
+//--- file: other.kpp
+i32 unrelated() { return 1; }
+
+class Tag
+{
+public:
+  i64 first = 0;
+  i64 second = 0;
+};
+//--- step: both taken out again
+int main()
+{
+  std::println(tools::make() == nullptr);
+  return 0;
+}
+// expect: true
+//--- file: tools.kpp
+namespace tools
+{
+  class Tag* make() { return nullptr; }
+}
+//--- file: other.kpp
+i32 unrelated() { return 1; }

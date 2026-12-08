@@ -101,6 +101,7 @@ struct ParsedFile
     NamedType* type;
     Decl* where;
     Kw keyword;
+    ClassDecl* declared = nullptr; // the class it declared (finishIndex), at its place: a compile server's graft moves it (remapKeptFile)
   };
   std::vector<ElaboratedName> elaboratedNames;
   // `template struct Registry<int>;`: the class an explicit instantiation names, with the

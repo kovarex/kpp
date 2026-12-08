@@ -458,6 +458,14 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     if (!staleSources.count(source))
       forEachNode(copy, remap);
   });
+  // A class an elaborated type specifier of the file declared (`class Cache* getCache();`, declareElaborated) is no node of its
+  // declarations: it is at its specifier's place, which moved with them.
+  for (ParsedFile::ElaboratedName& e : file.elaboratedNames)
+    if (e.declared && !skip.count(e.type))
+    {
+      e.declared->token = e.type->token;
+      e.declared->endToken = e.type->token + 1;
+    }
   return !lost;
 }
 
@@ -1091,10 +1099,24 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     for (const DeclaredFunction* d : added)
       if (where == d->f)
         return why = "an added function has a cast to rewrite", false;
-  // A class an elaborated type specifier declares (`class Cache* getCache();`, ParsedFile::elaboratedNames) is the whole
-  // index's to declare, where the program declares none: a declaration added or taken out in a file that has one is built whole.
-  if (!old.elaboratedNames.empty() || !out.parsed->elaboratedNames.empty())
-    return why = "a declaration added or taken out beside an elaborated type specifier, which may declare a class", false;
+  // An elaborated type specifier (`class Cache* getCache();`, ParsedFile::elaboratedNames) declares its class where the lookup from
+  // it finds none and its namespace has nothing of the name (GlobalScope::finishIndex, declareElaborated), which only a whole index
+  // decides: one in a declaration added or taken out is built whole, and so is a function of a namespace added or taken out that
+  // has the name of one, anywhere in the program (the lookup passes over functions, the namespace's entries do not; an added class
+  // of the name is below). A kept one names what it named, and the class it declared is at its place (remapKeptFile).
+  for (const ParsedFile::ElaboratedName& e : old.elaboratedNames)
+    if (e.type->token < oldCovered.size() && oldCovered[e.type->token])
+      return why = "a declaration taken out has an elaborated type specifier, which may have declared a class", false;
+  for (const ParsedFile::ElaboratedName& e : out.parsed->elaboratedNames)
+    if (e.type->token < newCovered.size() && newCovered[e.type->token])
+      return why = "an added declaration has an elaborated type specifier, which may declare a class", false;
+  if (old.elaboratedNames.size() != out.parsed->elaboratedNames.size())
+    return why = "the elaborated type specifiers kept are not the same", false;
+  for (const auto* list : {&added, &removed})
+    for (const DeclaredFunction* d : *list)
+      if ((!d->container || d->container->kind == NodeKind::NamespaceDecl) && !d->f->name.empty() &&
+          kept.global->namedByElaborated(d->f->name.last().symbol))
+        return why = "an added or removed function of a namespace has an elaborated type specifier's name, which decides whether it declares a class", false;
   // A private one's name is in its file's private scope, which only a whole index makes (a name
   // made private or global is one of these: removed as the one, added as the other).
   for (const DeclaredFunction* d : added)
@@ -1157,6 +1179,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       }
       if (!addedNames.insert(d->c->name.last().symbol).second || !kept.global->declaredOnlyBy(keptContainer, d->c->name.last().symbol, removedSet))
         return why = "an added class's name is declared elsewhere in its namespace too", false;
+      if (kept.global->namedByElaborated(d->c->name.last().symbol))
+        return why = "an added class's name is an elaborated type specifier's, which may name it instead of what it named or declared", false;
       for (Decl* m : d->c->members)
       {
         for (auto& [b, where] : out.parsed->castCandidates)

@@ -91,8 +91,9 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
   localTypesOfOutOfLine.clear();
 }
 
-auto GlobalScope::Impl::declareElaborated(ParsedFile& file, const ParsedFile::ElaboratedName& e) -> void
+auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::ElaboratedName& e) -> void
 {
+  e.declared = nullptr;
   uint32_t symbol = e.type->name.parts[0].symbol;
   if (symbol == UINT32_MAX)
     return;
@@ -151,6 +152,7 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, const ParsedFile::El
   c->name.parts = Span<NamePart>{e.type->name.parts.data, 1};
   indexDecl(c, target);
   adoptTag(target, symbol, c);
+  e.declared = c;
 }
 
 auto GlobalScope::Impl::absentName(const Decl* d) -> uint32_t

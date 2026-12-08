@@ -367,7 +367,7 @@ void GlobalScope::finishIndex()
   {
     FileOfLookups ofFile(file);
     Impl::TokenScope tokenScope(file->tokens, file->text);
-    for (const ParsedFile::ElaboratedName& e : file->elaboratedNames)
+    for (ParsedFile::ElaboratedName& e : file->elaboratedNames)
       impl->declareElaborated(*file, e);
   }
   impl->elaboratedFiles.clear();

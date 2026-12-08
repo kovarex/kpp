@@ -1,0 +1,125 @@
+// spec: a compile server builds from the program it kept a data member or a function added to a file, or taken out of it, where the file's declarations have elaborated type specifiers (`void dump(class Archive& archive)`, naming a class another file defines, and `class Cache* getCache();`, declaring the class no file defines): the specifiers are kept as they were, each naming the class it named, the declared one moving with its file's tokens, and each build is what a build from scratch gives (2026-12-08: any declaration added to or taken out of such a file built the program from scratch, "a declaration added or taken out beside an elaborated type specifier": Unreal Engine's FOutputDevice, beside `virtual void Dump(class FArchive& Ar)`, a member added in 7.0-7.3 s, where C++ takes 10.3 s)
+// steps: incremental
+//--- step: the program
+int main()
+{
+  Device device;
+  Archive archive;
+  device.dump(archive);
+  std::println(archive.written, " ", getCache() == nullptr, " ", device.total());
+  return 0;
+}
+// expect: 1 true 1
+//--- file: device.kpp
+class Device
+{
+public:
+  void dump(class Archive& archive) const { archive.written += this.count; }
+  i32 total() const { return this.count; }
+
+  i32 count = 1;
+};
+
+class Cache* getCache();
+//--- file: archive.kpp
+class Archive
+{
+public:
+  i32 written = 0;
+};
+
+Cache* getCache() { return nullptr; }
+//--- step: a data member added beside them
+int main()
+{
+  Device device;
+  Archive archive;
+  device.dump(archive);
+  std::println(archive.written, " ", getCache() == nullptr, " ", device.total());
+  return 0;
+}
+// expect: 1 true 3
+//--- file: device.kpp
+class Device
+{
+public:
+  void dump(class Archive& archive) const { archive.written += this.count; }
+  i32 total() const { return this.count + this.extra; }
+
+  i32 count = 1;
+  i32 extra = 2;
+};
+
+class Cache* getCache();
+//--- file: archive.kpp
+class Archive
+{
+public:
+  i32 written = 0;
+};
+
+Cache* getCache() { return nullptr; }
+//--- step: a function added above them, which moves them
+int main()
+{
+  Device device;
+  Archive archive;
+  device.dump(archive);
+  std::println(archive.written, " ", getCache() == nullptr, " ", device.total(), " ", twice(device.total()));
+  return 0;
+}
+// expect: 1 true 3 6
+//--- file: device.kpp
+i32 twice(i32 value)
+{
+  return value * 2;
+}
+
+class Device
+{
+public:
+  void dump(class Archive& archive) const { archive.written += this.count; }
+  i32 total() const { return this.count + this.extra; }
+
+  i32 count = 1;
+  i32 extra = 2;
+};
+
+class Cache* getCache();
+//--- file: archive.kpp
+class Archive
+{
+public:
+  i32 written = 0;
+};
+
+Cache* getCache() { return nullptr; }
+//--- step: both taken out again
+int main()
+{
+  Device device;
+  Archive archive;
+  device.dump(archive);
+  std::println(archive.written, " ", getCache() == nullptr, " ", device.total());
+  return 0;
+}
+// expect: 1 true 1
+//--- file: device.kpp
+class Device
+{
+public:
+  void dump(class Archive& archive) const { archive.written += this.count; }
+  i32 total() const { return this.count; }
+
+  i32 count = 1;
+};
+
+class Cache* getCache();
+//--- file: archive.kpp
+class Archive
+{
+public:
+  i32 written = 0;
+};
+
+Cache* getCache() { return nullptr; }

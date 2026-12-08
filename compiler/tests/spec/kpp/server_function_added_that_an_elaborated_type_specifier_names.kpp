@@ -1,0 +1,43 @@
+// spec: a compile server's build after a function is added to a namespace, or taken out of it, whose name an elaborated type specifier there has (`class Cache* getCache();`, which declares the class where the program declares nothing of the name: a function of it in the namespace hides it instead, as in C++, so that the plain `Cache` names no class), is what a build from scratch gives: the server builds from scratch (2026-12-08: it kept the class it had declared, and the program built)
+//--- step: an elaborated type specifier declares Cache, which another file names
+int main()
+{
+  std::println(getCache() == nullptr, " ", third());
+  return 0;
+}
+// expect: true 3
+//--- file: cache.kpp
+class Cache* getCache();
+//--- file: definition.kpp
+Cache* getCache() { return nullptr; }
+//--- file: other.kpp
+i32 third() { return 3; }
+//--- step: a function named Cache added in another file
+int main()
+{
+  std::println(getCache() == nullptr, " ", third());
+  return 0;
+}
+// error: the call of getCache with () is ambiguous
+// log: an added or removed function of a namespace has an elaborated type specifier's name
+//--- file: cache.kpp
+class Cache* getCache();
+//--- file: definition.kpp
+Cache* getCache() { return nullptr; }
+//--- file: other.kpp
+i32 third() { return 3; }
+
+void Cache() {}
+//--- step: taken out again
+int main()
+{
+  std::println(getCache() == nullptr, " ", third());
+  return 0;
+}
+// expect: true 3
+//--- file: cache.kpp
+class Cache* getCache();
+//--- file: definition.kpp
+Cache* getCache() { return nullptr; }
+//--- file: other.kpp
+i32 third() { return 3; }
