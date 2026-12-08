@@ -6,9 +6,9 @@ namespace
   // A text with its comments blanked, its newlines and literals kept: a `#define` in a comment defines nothing
   // (SDL_begin_code.h's `/** FIXME` block holds MSVC's SDL_MALLOC under GCC's, whose taken definition, an
   // attribute, was then one of two and not read as nothing). A line comment goes on past a backslash at its end,
-  // as C splices the lines before it reads comments. A block comment that a directive's line opens loses its line
-  // ends too, so that the directive goes on after it, as C reads it (logicalLineEnd: `#define SUM 1 /* ...`, the
-  // comment closed on the next line before its `+ 2`).
+  // as C splices the lines before it reads comments. A block comment that a directive's line opens, its first or a
+  // continued one, loses its line ends too, so that the directive goes on after it, as C reads it (logicalLineEnd:
+  // `#define SUM 1 /* ...`, the comment closed on the next line before its `+ 2`; logicalLineStart).
   std::string commentsBlanked(const std::string& t)
   {
     std::string out;
@@ -68,7 +68,7 @@ namespace
       else
       {
         out += t[i];
-        if (t[i++] == '\n')
+        if (t[i++] == '\n' && !continuedAt(t, i - 1))
           lineStarts(i);
       }
     }

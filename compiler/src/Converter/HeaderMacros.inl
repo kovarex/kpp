@@ -39,7 +39,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
     size_t bom = byteOrderMarkLength(raw);
     raw.erase(0, bom);
     // The dropped #if branches are blank; comments out (they may hold a #define or span lines). One that a directive's
-    // line opens is a space, its line ends gone, so that the directive goes on after it, as C reads it (logicalLineEnd).
+    // logical line opens, on its first line or a continued one (logicalLineStart), is a space, its line ends gone, so
+    // that the directive goes on after it, as C reads it (logicalLineEnd).
     std::string text;
     std::set<size_t> joined; // (the line ends of raw gone so: each other one is one of text's, in order)
     for (size_t i = 0; i < raw.size();)
@@ -48,8 +49,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       {
         size_t end = raw.find("*/", i + 2);
         end = end == std::string::npos ? raw.size() : end + 2;
-        size_t lineStart = text.rfind('\n');
-        size_t first = text.find_first_not_of(" \t", lineStart == std::string::npos ? 0 : lineStart + 1);
+        size_t first = text.find_first_not_of(" \t", logicalLineStart(text, text.size()));
         bool directive = first != std::string::npos && text[first] == '#';
         for (size_t k = i; k < end; ++k)
           if (!directive)
