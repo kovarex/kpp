@@ -3906,6 +3906,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.c && configuration)
         for (const auto& [name, body] : configuration->impl->cNameDefines)
           fc.objectMacros.emplace(name, body);
+      // C: and one that is a string (OpenSSL's `OPENSSLDIR="/etc/ssl"`), as a header's string macro is: cversion.c's
+      // `"OPENSSLDIR: \"" OPENSSLDIR "\""` and x509_def.c's `OPENSSLDIR "/certs"` kept the name, "a name next to a string
+      // literal"; not where the file defines or undefines the name itself
+      if (in.c && configuration)
+        for (const auto& [name, body] : configuration->impl->cStringDefines)
+          if (!(fc.preprocessed && (fc.preprocessed->defined.count(name) || fc.preprocessed->undefined.count(name))))
+            fc.objectMacros.emplace(name, body);
       // C: the library's system headers' string macros, written out at their uses as its own are (`"%" PRIu32`)
       if (in.c && configuration && configuration->impl->systemHeaders())
         for (const auto& [name, body] : configuration->impl->cSystemStrings)

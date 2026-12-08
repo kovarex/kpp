@@ -1,0 +1,2 @@
+# The build's define of a string, as OpenSSL's `--openssldir=/etc/ssl` makes OPENSSLDIR="/etc/ssl" (c_string_define_of_the_build)
+LIBDIR="/etc/lib"

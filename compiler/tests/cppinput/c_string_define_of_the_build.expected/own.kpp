@@ -1,0 +1,6 @@
+/* A file that defines LIBDIR itself: its uses are its own definition's. */
+
+extern "C" const char *own_dir(void)
+{
+    return "/own" "/x";
+}

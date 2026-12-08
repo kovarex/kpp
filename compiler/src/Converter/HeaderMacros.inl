@@ -378,6 +378,8 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       if (equals != std::string::npos && equals + 1 < line.size() && (isalpha((unsigned char)line[equals + 1]) || line[equals + 1] == '_') &&
           std::all_of(line.begin() + equals + 1, line.end(), [](char c) { return isIdentChar(c); }))
         impl->cNameDefines[line.substr(0, equals)] = line.substr(equals + 1);
+      if (equals != std::string::npos && isStringLiterals(line.substr(equals + 1)))
+        impl->cStringDefines[line.substr(0, equals)] = line.substr(equals + 1);
       if (equals != std::string::npos && equals + 1 == line.size())
         impl->cEmptyDefines.insert(line.substr(0, equals));
     }
