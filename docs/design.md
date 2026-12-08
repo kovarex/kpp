@@ -4445,17 +4445,18 @@ Every target but Windows (section 2: two phases, the types matched in phase 1).
   13.7, kpp's x86-64 target is 10.15.
 - **Tests:** CI's macos_build job builds every spec snippet for macos and macos-x64 against a stand-in SDK beside the
   spec (a snippet that imports C headers is skipped there; one that links against the stand-in's libSystem.tbd, which
-  lists the functions the kpp/macos_* programs link, is linked), and macos_host builds and runs the spec on a Mac
+  lists the functions the kpp/macos_* programs link, is linked), and macos_spec builds and runs the spec on a Mac
   (stage 9).
 
 ### Stage 9, kpp on a macOS host
 
-- **Built and tested** by CI's macos_host job on GitHub's macos-15 arm64 runner: kpp built with Apple's clang (CMake,
-  Ninja) for macOS 13.3 (13.3's libc++ is the oldest with the floating-point std::to_chars kpp uses), its programs
-  with the bundled LLVM; hello world with `--run`, the C library project in debug and release, the compile server (a
-  Unix socket in $TMPDIR), the language server, Apple's framework headers through the C import, `--toolchain xcode`,
-  iOS, and the spec built and run natively (output that differs goes in <name>.macos.expected, else
-  <name>.linux.expected; compiler/tests/spec/macos-host-known-failures.txt lists what is another host's).
+- **Built and tested** by CI's macos_host and macos_spec jobs on GitHub's macos-15 arm64 runners: kpp built with
+  Apple's clang (CMake, Ninja) for macOS 13.3 (13.3's libc++ is the oldest with the floating-point std::to_chars kpp
+  uses), its programs with the bundled LLVM; hello world with `--run`, the C library project in debug and release, the
+  compile server (a Unix socket in $TMPDIR), the language server, Apple's framework headers through the C import,
+  `--toolchain xcode`, iOS, and in macos_spec the spec built and run natively (output that differs goes in
+  <name>.macos.expected, else <name>.linux.expected; compiler/tests/spec/macos-host-known-failures.txt lists what is
+  another host's).
 - **What it takes in kpp:** hostTarget() is macos or macos-x64 by the processor; the compile server's descriptors are
   made not inherited after socket, accept and pipe (macOS has no SOCK_CLOEXEC, accept4 or pipe2) and a file's time is
   st_mtimespec; the language server ends with std::_Exit; `--run` compares the target with the host's by system and

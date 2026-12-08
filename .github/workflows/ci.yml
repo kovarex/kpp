@@ -326,14 +326,21 @@ jobs:
 
   # FreeBSD (docs/design.md, "Targets and hosts", stage 6): the spec built and linked for FreeBSD 14.3
   # here (run_spec.py --target freebsd, against tools\sysroot\freebsd.ps1's sysroot), then run in a
-  # FreeBSD 14.3 VM (freebsd_run). On every run. The known failures (stages 3 and 4,
-  # design.md) are compiler\tests\spec\freebsd-known-failures.txt: either job fails on a new failure,
-  # and on a known one that works (its line must go). Both write their counts in the run's summary;
-  # publish does not wait for them.
+  # FreeBSD 14.3 VM (freebsd_run). On every run, in 2 parts at once (run_spec.py --shard 1/2 and 2/2), each
+  # built and then run on its own: in one job the spec's build took 11 of the job's 13 minutes (2026-12-07,
+  # run 2304), after build's 4.5. The known failures (stages 3 and 4, design.md) are
+  # compiler\tests\spec\freebsd-known-failures.txt: either job fails on a new failure, and on a known one
+  # that works (its line must go). Both write their counts in the run's summary; publish does not wait for
+  # them.
   freebsd_build:
     needs: build
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
+    name: freebsd_build ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     permissions:
       contents: read
     env:
@@ -395,12 +402,12 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue' # (Actions' 'stop' would end the step on python's stderr)
-          $out = & python -X utf8 -I compiler\tests\spec\run_spec.py --target freebsd 2>&1 | ForEach-Object { "$_" }
+          $out = & python -X utf8 -I compiler\tests\spec\run_spec.py --target freebsd --shard ${{ matrix.shard }}/2 2>&1 | ForEach-Object { "$_" }
           $code = $LASTEXITCODE
           $out
           $crashes = @($out | Where-Object { $_ -match 'crashed|timed out' })
-          @('### spec built for FreeBSD 14.3', '', '    ' + ($out | Select-Object -Last 1)) + @($crashes | ForEach-Object { "    $_" }) | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-          if ($code -gt 1) { throw "run_spec.py --target freebsd: exit code $code" }
+          @('### spec built for FreeBSD 14.3, part ${{ matrix.shard }}/2', '', '    ' + ($out | Select-Object -Last 1)) + @($crashes | ForEach-Object { "    $_" }) | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($code -gt 1) { throw "run_spec.py --target freebsd --shard ${{ matrix.shard }}/2: exit code $code" }
           if ($crashes.Count) { throw "kpp crashed or timed out on $($crashes.Count) snippet(s)" }
           # (exit 0 here: the upload runs first, and the step after it fails on run_spec.py's 1)
           "KPP_FREEBSD_BUILD=$code" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
@@ -408,7 +415,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: spec-freebsd
+          name: spec-freebsd-${{ matrix.shard }}
           path: |
             compiler/build/spec-freebsd/run.sh
             compiler/build/spec-freebsd/known.txt
@@ -421,7 +428,7 @@ jobs:
         shell: powershell
         run: if ($env:KPP_FREEBSD_BUILD -ne '0') { throw 'snippets fail to build for FreeBSD that freebsd-known-failures.txt does not list, or listed ones build (spec built for FreeBSD, above)' }
 
-  # The bundle in a FreeBSD 14.3 VM: vmactions/freebsd-vm (QEMU with KVM on the Ubuntu runner; v1.5.9,
+  # Each part's bundle in a FreeBSD 14.3 VM: vmactions/freebsd-vm (QEMU with KVM on the Ubuntu runner; v1.5.9,
   # pinned by its commit). It copies the workspace in and back with rsync and runs run.sh there; its
   # log comes back for the summary. The action downloads its own FreeBSD image (anyvm-org's, not
   # FreeBSD's), its scripts and SSH keys, none of them hash-checked: the job's token can only read.
@@ -431,12 +438,17 @@ jobs:
     if: ${{ !cancelled() && needs.freebsd_build.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    name: freebsd_run ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     permissions:
       contents: read
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: spec-freebsd
+          name: spec-freebsd-${{ matrix.shard }}
           path: spec-freebsd
 
       - name: spec on FreeBSD 14.3
@@ -459,11 +471,11 @@ jobs:
           log=spec-freebsd/run.log
           last=$(tail -n 1 "$log" 2>/dev/null || true)
           [ -n "$last" ] || last='no result: run.sh did not finish (the VM step failed)'
-          { echo '### spec on FreeBSD 14.3'; echo; echo "    $last"; grep -E '^(FAIL|FIXED)' "$log" 2>/dev/null | sed 's/^/    /' || true; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### spec on FreeBSD 14.3, part ${{ matrix.shard }}/2'; echo; echo "    $last"; grep -E '^(FAIL|FIXED)' "$log" 2>/dev/null | sed 's/^/    /' || true; } >> "$GITHUB_STEP_SUMMARY"
           case "$last" in "spec freebsd: ALL PASSED"*) ;; *) exit 1 ;; esac
 
   # macOS (docs/design.md, "Targets and hosts", stage 8): every snippet built for macos and macos-x64
-  # here (run_spec.py --target macos, macos-x64) against the stand-in SDK beside the spec's
+  # here, a job each (run_spec.py --target macos, macos-x64) against the stand-in SDK beside the spec's
   # kpp/macos_sdk_checked_before_the_build.kpp, until CI has a real one (the macOS plan's M10, for
   # kovarex): its modules compiled to Mach-O objects, and linked by ld64.lld where the snippet brings a
   # stub SDK of its own (the stand-in's link is deferred: its libSystem.tbd lists only what the macOS
@@ -474,6 +486,11 @@ jobs:
     needs: build
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
+    name: macos_build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos, macos-x64]
     permissions:
       contents: read
     steps:
@@ -498,21 +515,16 @@ jobs:
         shell: powershell
         run: tools\sysroot\llvm-macos.ps1
 
-      - name: spec built for macOS
+      - name: spec built for ${{ matrix.target }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue' # (Actions' 'stop' would end the step on python's stderr)
-          $failed = @()
-          foreach ($target in @('macos', 'macos-x64'))
-          {
-            $out = & python -X utf8 -I compiler\tests\spec\run_spec.py --target $target 2>&1 | ForEach-Object { "$_" }
-            $code = $LASTEXITCODE
-            $out
-            $crashes = @($out | Where-Object { $_ -match 'crashed|timed out' })
-            @("### spec built for $target (Mach-O objects)", '', '    ' + ($out | Select-Object -Last 1)) + @($crashes | ForEach-Object { "    $_" }) | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-            if ($code -ne 0) { $failed += "$target (exit $code)" }
-          }
-          if ($failed.Count) { throw "run_spec.py failed for $($failed -join ', ')" }
+          $out = & python -X utf8 -I compiler\tests\spec\run_spec.py --target ${{ matrix.target }} 2>&1 | ForEach-Object { "$_" }
+          $code = $LASTEXITCODE
+          $out
+          $crashes = @($out | Where-Object { $_ -match 'crashed|timed out' })
+          @('### spec built for ${{ matrix.target }} (Mach-O objects)', '', '    ' + ($out | Select-Object -Last 1)) + @($crashes | ForEach-Object { "    $_" }) | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) { throw "run_spec.py --target ${{ matrix.target }}: exit code $code" }
 
   # The libraries' tests on FreeBSD (libraries/targets.md; kovarex, 2026-11-04: "If we
   # want to make sure freeBSD binaries are correct, it should be part of kpp workflow testing"): each
@@ -819,10 +831,19 @@ jobs:
   # kpp with LLVM's back end and TPDE in it (compiler/third_party/tpde), built with Ubuntu's LLVM 19 (llvm-19-dev's
   # static libraries; no release has it), and the back end KPP_BACKEND=tpde selects: TPDE compiles a debug build's
   # functions, LLVM those it does not take. Hello world (its report counts no function LLVM compiled), then the spec
-  # with it, without and with --debug-info (the DWARF kpp writes for TPDE's functions).
+  # with it, without --debug-info and with it (the DWARF kpp writes for TPDE's functions), each in 2 parts
+  # (run_spec.py --shard): four jobs at once, each building kpp. In one job the two took 6 and 8 minutes after a
+  # 4-minute build (2026-12-07, run 2304); in a job each, on slower runners, up to 18.6 minutes (build 7.1, spec
+  # 10.8; run 2316), the run's longest job.
   linux_tpde:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    name: linux_tpde ${{ matrix.config }} ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, debug-info]
+        shard: [1, 2]
     steps:
       # The whole history, as linux_build's.
       - uses: actions/checkout@v4
@@ -856,11 +877,8 @@ jobs:
           grep -q "; TPDE [0-9]* functions, LLVM 0)" build.txt
           [ "$(./hello)" = "hello from tpde" ]
 
-      - name: spec with TPDE
-        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)"
-
-      - name: spec with TPDE, --debug-info
-        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --debug-info
+      - name: spec with TPDE, ${{ matrix.config }}, part ${{ matrix.shard }}/2
+        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --shard ${{ matrix.shard }}/2 ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
 
   linux_host:
     needs: linux_build
@@ -1446,9 +1464,8 @@ jobs:
   # now"), natively on GitHub's macos-15 arm64 runner: kpp built there with Apple's clang (CMake, Ninja),
   # its programs built with Homebrew's LLVM 19 and lld (KPP_CLANG) against the Mac's own SDK, which kpp
   # asks xcrun for (no SDKROOT here): hello world, the C library project in debug and release, the compile
-  # server (a build, the same again replayed, an edit built incrementally, --stop-server), the language
-  # server, and the spec's snippets built and run natively (run_spec.py on a Mac: .macos.expected files,
-  # compiler/tests/spec/macos-host-known-failures.txt). Its last step packages kpp's macOS release
+  # server (a build, the same again replayed, an edit built incrementally, --stop-server) and the language
+  # server; macos_spec runs the spec's snippets beside it. Its last step packages kpp's macOS release
   # (tools/release/package-macos.sh, kovarex 2026-12-04: "Bundle LLVM's clang and lld"), which publish uploads
   # beside the Windows and Linux packages: publish waits for it, as for linux_host.
   macos_host:
@@ -1775,9 +1792,6 @@ jobs:
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 
-      - name: spec on a macOS host
-        run: python3 compiler/tests/spec/run_spec.py --jobs "$(sysctl -n hw.ncpu)"
-
       # The toolchain kpp's macOS release brings (tools/sysroot/llvm-macos-toolchain.sh: LLVM 19.1.7's clang, lld and
       # llvm-ar with clang's headers and the macOS runtimes, 346 MB streamed out of LLVM's 1.41 GB macOS arm64 release),
       # kept by actions/cache under the script's hash, which pins the archive's SHA-256 and each file's.
@@ -1806,13 +1820,60 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+  # The spec's snippets built and run natively on a Mac (run_spec.py there: .macos.expected files,
+  # compiler/tests/spec/macos-host-known-failures.txt), by kpp built as macos_host builds it, with the same tools.
+  # A job of its own, so that it runs beside macos_host: in one job its 10 minutes came after the rest's 11
+  # (2026-12-07, run 2304), the run's longest job. publish waits for it.
+  macos_spec:
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      # The whole history: kpp's version counts the commits since VERSION changed (version.cmake).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tools
+        run: |
+          brew install llvm@19 lld@19 ninja
+          echo "KPP_CLANG=$(brew --prefix llvm@19)/bin/clang" >> "$GITHUB_ENV"
+          "$(brew --prefix llvm@19)/bin/clang" --version | head -n 1
+          echo "SDK: $(xcrun --sdk macosx --show-sdk-path), CPUs: $(sysctl -n hw.ncpu), $(uname -m), macOS $(sw_vers -productVersion)"
+
+      - name: SDL3's zip
+        id: sdl-zip
+        uses: ./.github/actions/pinned-download
+        with:
+          url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip
+          sha256: 78d84602ae616cfe26b33a73b7d3b9b6b56e8a6650e53d92c9c6ca938f747acd
+          name: SDL3-devel-3.4.18-VC.zip
+
+      - name: SDL3 headers
+        run: |
+          dir="$RUNNER_TEMP/sdl"
+          mkdir -p "$dir"
+          unzip -q "${{ steps.sdl-zip.outputs.file }}" 'SDL3-3.4.18/include/*' -d "$dir"
+          test -f "$dir/SDL3-3.4.18/include/SDL3/SDL.h"
+          echo "KPP_SDL_INCLUDE=$dir/SDL3-3.4.18/include" >> "$GITHUB_ENV"
+
+      - name: Build kpp
+        run: |
+          cmake -S compiler -B compiler/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build compiler/build
+          compiler/build/kpp --version
+
+      - name: spec on a macOS host
+        run: python3 compiler/tests/spec/run_spec.py --jobs "$(sysctl -n hw.ncpu)"
+
   # Publishes the package, only when the jobs it needs are green: run_tests' halves, every spec shard,
-  # package, linux_spec, linux_host and macos_host. If one of them is red or cancelled it publishes nothing: no
-  # release, no tag, no kpp.net upload, and Latest stays where it was. It does not wait for the FreeBSD jobs
-  # (freebsd_build, freebsd_run, libraries_freebsd_build, libraries_freebsd_run), macos_build or linux_arm64:
-  # a red one of those alone does not stop a release.
+  # differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host and macos_spec. If one
+  # of them is red or cancelled it publishes nothing: no release, no tag, no kpp.net upload, and Latest stays where
+  # it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run, libraries_freebsd_build,
+  # libraries_freebsd_run), macos_build or linux_tpde: a red one of those alone does not stop a release.
   publish:
-    needs: [run_tests, spec, differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host]
+    needs: [run_tests, spec, differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 30

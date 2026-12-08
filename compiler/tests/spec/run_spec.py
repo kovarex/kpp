@@ -95,7 +95,8 @@ runner itself on a snippet that passes and one that fails).
 --shard I/N runs the I-th of N parts (1 <= I <= N): every N-th snippet of the sorted list, starting at
 the I-th, so each part gets a share of every area. CI runs the parts as parallel jobs (docs/build.md,
 "Continuous integration"); a part writes no spec-status.md (the first part of Windows' debug run
-checks it), and its summary line names it.
+checks it), and its summary line names it. A part of the FreeBSD run holds freebsd-known-failures.txt's
+lines of its own snippets against them, and its first part also fails on a line that names no snippet.
 
 --release and --debug-info build every snippet with that kpp option too (the release and the
 debug-info configurations), into build\\spec-release or build\\spec-debug-info,
@@ -845,10 +846,13 @@ def example_differences():
     return differences
 
 
-def apply_known_freebsd(results, whole, path=KNOWN_FREEBSD, bundle=True):
+def apply_known_freebsd(results, whole, path=KNOWN_FREEBSD, bundle=True, part=None):
     """FreeBSD's known failures (macOS's too, path): a known build failure becomes "known", a known one
     that builds "fixed"; known.txt in the bundle (FreeBSD's) lists the run lines and the pending
-    snippets that built. Returns the lines naming no snippet (checked on a whole run only)."""
+    snippets that built. Returns the lines naming no snippet (checked on a whole run only), or, for a
+    part of a run (part: the snippets of this part, every snippet, whether it is the first part), the
+    lines naming none of this part's built snippets among its own, and in the first part those naming no
+    snippet at all: the parts together report what a whole run would."""
     known = {}
     if os.path.exists(path):
         for line in open(path, encoding="utf-8"):
@@ -880,7 +884,15 @@ def apply_known_freebsd(results, whole, path=KNOWN_FREEBSD, bundle=True):
                         for r in sorted(results, key=lambda r: (r["area"], r["name"])) if r["info"]["exit"] is not None)
         with open(os.path.join(OUT, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write(FREEBSD_RUN_SH.replace("@EXITS@", exits))
+    if part:
+        mine, every, first = part
+        return sorted(name for name in known if name not in seen and (name in mine or (first and name not in every)))
     return sorted(name for name in known if name not in seen) if whole else []
+
+
+def snippet_key(path):
+    """A snippet's area/name, as its results and the known-failure lists name it."""
+    return f"{os.path.basename(os.path.dirname(path))}/{os.path.splitext(os.path.basename(path))[0]}"
 
 
 def main():
@@ -939,7 +951,7 @@ def main():
     # linux-arm64 on AArch64 (CI's linux_arm64 job: its `// arch:` skips and .linux-arm64.expected files).
     arm64 = platform.machine().lower() in ("aarch64", "arm64")
     if sys.platform == "darwin" and args.target in (None, "macos", "macos-x64"):
-        # On a Mac (CI's macos_host job, thread O 2026-11-13) the snippets are built for it and run here,
+        # On a Mac (CI's macos_spec job, thread O 2026-11-13) the snippets are built for it and run here,
         # with the Mac's own SDK (kpp asks xcrun), `run:` and `test:` ones too; output that differs goes
         # in <name>.macos.expected (macos-x64's own first), else <name>.linux.expected.
         TARGET, NATIVE = ("macos" if arm64 else "macos-x64"), True
@@ -1053,6 +1065,7 @@ def main():
     files = [f for f in snippet_files() if args.filter in os.path.relpath(f, SNIPPETS).replace("\\", "/")]
     if only:
         files = [f for f in files if os.path.relpath(f, SNIPPETS).replace("\\", "/") in only]
+    every = files
     if shard:
         files = files[int(shard.group(1)) - 1::int(shard.group(2))]
     start = time.time()
@@ -1067,7 +1080,10 @@ def main():
     results = [r for r in results if r["status"] != "skip"]
     stale = []
     if TARGET == "freebsd":
-        stale = apply_known_freebsd(results, not args.filter and not only)
+        part = None
+        if shard and not args.filter and not only:
+            part = ({snippet_key(f) for f in files}, {snippet_key(f) for f in every}, shard.group(1) == "1")
+        stale = apply_known_freebsd(results, not args.filter and not only and not shard, part=part)
     elif TARGET in MACOS_TARGETS and not NATIVE:
         stale = apply_known_freebsd(results, not args.filter and not only, KNOWN_MACOS, bundle=False)
     elif TARGET in MACOS_TARGETS:
