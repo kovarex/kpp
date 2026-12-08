@@ -1,0 +1,50 @@
+// spec: Atomic's operations in each memory order, given at run time (the instruction in that order, chosen among them: once inlined with a constant order, the one instruction) or to the library's builtins as a constant: load, store, exchange, fetch_add and fetch_sub (floating point too), fetch_and, fetch_or and fetch_xor (each one atomicrmw, not a compare-exchange loop), compare_exchange_strong and _weak with one order (failing in C++'s order derived from it) or two, the fences; an order C++ gives an operation none of (a load's release) given at run time is sequentially consistent; a release store read by an acquire load hands over what was written before it
+void runIn(std::MemoryOrder order)
+{
+  std::Atomic<u32> bits{0xF0F0u};
+  u32 o = bits.fetch_or(0x000Fu, order);
+  u32 a = bits.fetchAnd(0xFF0Fu, order);
+  u32 x = bits.fetch_xor(0x00FFu, order);
+  std::Atomic<i64> n{5};
+  i64 added = n.fetch_add(10, order);
+  i64 subtracted = n.fetchSub(3, order);
+  i64 exchanged = n.exchange(40, order);
+  n.store(n.load(order) + 1, order);
+  i64 expected = 0;
+  bool missed = n.compare_exchange_strong(expected, 50, order);
+  bool hit = n.compare_exchange_weak(expected, 50, order);
+  i64 stale = 7;
+  bool both = n.compare_exchange_strong(stale, 60, order, std::memory_order_acquire);
+  std::Atomic<f64> f{0.5};
+  f64 before = f.fetch_add(0.25, order);
+  std::atomic_thread_fence(order);
+  std::atomic_signal_fence(order);
+  std::println(order, ": ", std::hex(o), " ", std::hex(a), " ", std::hex(x), " ", std::hex(bits.load(order)), " ", added, " ", subtracted, " ",
+               exchanged, " ", missed, " ", expected, " ", hit, " ", both, " ", stale, " ", n.load(), " ", before, " ", f.load(order));
+}
+
+int main()
+{
+  for (std::MemoryOrder order : std::MemoryOrder::values)
+    runIn(order);
+
+  u32 word = 3;
+  u32 seen = std::kpp_atomic_or_explicit32(&word, 4u, 0);
+  u32 swapped = std::kpp_atomic_cas_explicit32(&word, 9u, 7u, 4, 2);
+  std::kpp_atomic_fence(1);
+  std::println("builtins ", seen, " ", swapped, " ", std::kpp_atomic_load_explicit32(&word, 2));
+
+  i32 data = 0;
+  std::Atomic<bool> ready{false};
+  std::Thread producer([&]
+  {
+    data = 42;
+    ready.store(true, std::memory_order_release);
+  });
+  while (!ready.load(std::memory_order_acquire))
+  {
+  }
+  std::println("handed over ", data);
+  producer.join();
+  return 0;
+}

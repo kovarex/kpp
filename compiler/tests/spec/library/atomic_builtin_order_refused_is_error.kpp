@@ -1,0 +1,18 @@
+// spec: the library's atomic builtins given a constant memory order their operation has none of in C++ are an error: a load's release, a store's acquire, a failed compare-exchange's acq_rel, an order outside relaxed (0) to seq_cst (5) (atomic_memory_orders)
+// error: atomic_builtin_order_refused_is_error.kpp:7: error: kpp_atomic_load_explicit32 in the memory order release, which C++ does not give it
+// error: atomic_builtin_order_refused_is_error.kpp:8: error: kpp_atomic_store_explicit32 in the memory order acquire, which C++ does not give it
+// error: atomic_builtin_order_refused_is_error.kpp:9: error: kpp_atomic_cas_explicit32 failing in the memory order acq_rel, which C++ does not give it
+// error: atomic_builtin_order_refused_is_error.kpp:10: error: kpp_atomic_fence with the memory order 6, none of relaxed (0) to seq_cst (5)
+
+u32 loadReleased(u32* x) { return std::kpp_atomic_load_explicit32(x, 3); }
+void storeAcquired(u32* x) { std::kpp_atomic_store_explicit32(x, 1u, 2); }
+u32 failedAcqRel(u32* x) { return std::kpp_atomic_cas_explicit32(x, 1u, 0u, 5, 4); }
+void fenceOutside() { std::kpp_atomic_fence(6); }
+
+int main()
+{
+  u32 x = 0;
+  storeAcquired(&x);
+  fenceOutside();
+  return i32(loadReleased(&x) + failedAcqRel(&x));
+}

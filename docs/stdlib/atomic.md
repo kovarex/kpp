@@ -1,9 +1,10 @@
 # Atomic<T>
 
 A value that threads read and write without a lock of their own: every operation on an
-`Atomic<T>` happens as one indivisible step, and all of them, on every Atomic, appear in one order
-that every thread agrees on (sequential consistency). An operation by one thread that reads a value
-written by another also sees everything that thread did before the write.
+`Atomic<T>` happens as one indivisible step. An operation given no memory order is sequentially
+consistent: all of them, on every Atomic, appear in one order that every thread agrees on, and an
+operation by one thread that reads a value written by another also sees everything that thread did
+before the write. One given a weaker order promises what C++ promises of it.
 
 ## Atomic<T> for small T
 
@@ -24,16 +25,23 @@ Members:
   before; `++`, `--` (prefix returns the new value, postfix the old), `+=`, `-=` (returning the new
   value). The arithmetic wraps around for every integer type, signed ones too.
 - Integers (not bool): `fetchAnd(mask)` / `fetch_and`, `fetchOr` / `fetch_or`, `fetchXor` /
-  `fetch_xor`, returning the value before; `&=`, `|=`, `^=` returning the new value.
+  `fetch_xor`, returning the value before; `&=`, `|=`, `^=` returning the new value. Each is one
+  atomic read-modify-write instruction where the processor has one (on x86-64, `lock and`, `lock or`,
+  `lock xor` when the value before is not used, and a compare-exchange loop when it is).
 - Floating point: `fetchAdd`, `fetchSub`, `+=`, `-=` as for integers, each one indivisible.
 - Pointers (`Atomic<T*>`): `fetchAdd(n)` / `fetch_add`, `fetchSub(n)` / `fetch_sub`, `++`, `--`,
   `+=`, `-=` move the pointer by n elements of T, as pointer arithmetic does.
 - Every operation also takes C++'s memory-order arguments (`load(order)`, `store(value, order)`,
   `exchange`, `compareExchange` and `compare_exchange_strong`/`_weak` with one order or a success
-  and a failure order, `fetch_add` ... `fetch_xor`, `wait`): `MemoryOrder` (also `memory_order`)
-  relaxed, consume, acquire, release, acq_rel, seq_cst, and the constants `memory_order_relaxed` ...
-  `memory_order_seq_cst`. Each operation stays sequentially consistent whatever order it is
-  given, which is at least what every order asks.
+  and a failure order, `fetchAdd` ... `fetchXor` and `fetch_add` ... `fetch_xor`, `wait`):
+  `MemoryOrder` (also `memory_order`) relaxed, consume, acquire, release, acq_rel, seq_cst, and the
+  constants `memory_order_relaxed` ... `memory_order_seq_cst`. Each operation is done in the order it
+  is given, consume as acquire; a constant order costs nothing in an optimized build (the same
+  instruction as C++'s), and one chosen at run time picks among the instructions. A compare-exchange
+  given one order fails in acquire for acq_rel, relaxed for release, and that order otherwise. An
+  order C++ gives an operation none of (a load's release or acq_rel, a store's acquire, consume or
+  acq_rel, a failure's release or acq_rel) is sequentially consistent. `wait` is sequentially
+  consistent whatever its order.
 - `== value`, `!= value`: comparisons of the loaded value.
 - `is_lock_free()`: true.
 - `wait(old)`: blocks while the value's bytes equal old's; returns at once when they differ.
@@ -61,9 +69,9 @@ value)`, `atomicFetchAdd(a, delta)`, `atomicFetchSub`, `atomicFetchAnd(a, mask)`
 the member of that name, returning what it returns.
 
 `atomicThreadFence(order)` / `atomic_thread_fence` and `atomicSignalFence(order)` /
-`atomic_signal_fence`: a sequentially consistent fence (an atomic read-modify-write of a word of the
-library's own), whatever the order.
+`atomic_signal_fence`: a fence in that order (none for relaxed); a signal fence orders accesses only
+against the same thread (what the compiler may move, not the processor).
 
-*Differences from C++*: a weaker memory order is accepted and gives sequential consistency (the
-cost of a stronger order on x86-64 is one locked instruction for a store, nothing for a load), and
-there is no Atomic of a type larger than 8 bytes other than SharedPtr.
+*Differences from C++*: an order C++ leaves undefined for an operation is sequentially consistent,
+`compare_exchange_weak` never fails spuriously, `Atomic<SharedPtr<T>>` takes its lock whatever the
+order, and there is no Atomic of a type larger than 8 bytes other than SharedPtr.
