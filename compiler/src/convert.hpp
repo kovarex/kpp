@@ -127,8 +127,10 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
 std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                  const std::vector<std::string*>& texts);
 // C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
-// inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl).
-std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts);
+// inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl);
+// with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header.
+std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
+                                                          std::set<std::string, std::less<>>* specializations = nullptr);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for
