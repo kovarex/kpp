@@ -1368,6 +1368,15 @@
         if (cMacros && (cMacros->empty.count(std::string(spelling(i))) || cMacros->layoutAttributes.count(std::string(spelling(i))) ||
                         cMacros->noreturn.count(std::string(spelling(i)))))
           continue;
+        // (nor a name before `const` and a type keyword: a declaration has one type, so the name is a macro's that keeps
+        // its place, OpenSSL's `OSSL_DEPRECATEDIN_3_0 const struct rsa_st *EVP_PKEY_get0_RSA(...)`, GCC's deprecation in
+        // its build and `extern` in a fallback, which the conversion writes out as the preprocessor did)
+        if (const Token& next = toks[i + 2]; next.is(Kw::struct_) || next.is(Kw::union_) || next.is(Kw::enum_) ||
+                                              next.is(Kw::void_) || next.is(Kw::bool_) || next.is(Kw::char_) ||
+                                              next.is(Kw::wchar_t_) || next.is(Kw::short_) || next.is(Kw::int_) ||
+                                              next.is(Kw::long_) || next.is(Kw::signed_) || next.is(Kw::unsigned_) ||
+                                              next.is(Kw::float_) || next.is(Kw::double_))
+          continue;
         uint32_t first = i;
         if (i > 0 && (toks[i - 1].is(Kw::struct_) || toks[i - 1].is(Kw::union_) || toks[i - 1].is(Kw::enum_)))
           first = i - 1;

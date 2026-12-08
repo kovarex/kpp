@@ -1,0 +1,11 @@
+/* A deprecation macro before `const struct`, as OpenSSL's OSSL_DEPRECATEDIN_3_0 before `const struct rsa_st
+   *EVP_PKEY_get0_RSA(...)` (GCC's deprecated attribute in its build), and a noreturn macro of C11's spelling, as
+   e_os2.h's `#define ossl_noreturn _Noreturn` before OPENSSL_die. */
+// macro written out at its uses: LIB_H
+
+// macro written out at its uses: lib_noreturn
+
+struct rsa_st
+{
+    int bits;
+};

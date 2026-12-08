@@ -820,6 +820,13 @@ namespace
               out.push_back(w->second);
             continue;
           }
+          // C11's function specifier, GCC's noreturn attribute in C11's spelling (OpenSSL's e_os2.h: `#define
+          // ossl_noreturn _Noreturn` in C11, `__attribute__((noreturn))` before it, nothing elsewhere)
+          if (word == "_Noreturn")
+          {
+            noreturn = true;
+            continue;
+          }
           auto other = bodies.find(word);
           if (depth > 8 || other == bodies.end() || other->second.size() != 1 || (*other->second.begin())[0] != ' ' ||
               !words(other->second.begin()->substr(1), out, layout, noreturn, depth + 1))
