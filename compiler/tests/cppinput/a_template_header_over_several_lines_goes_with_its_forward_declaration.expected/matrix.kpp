@@ -1,0 +1,17 @@
+template<typename T,
+         /* The number of columns. */
+         i32 NumCol = 2,
+         i32 Alignment = ((NumCol > 2) ? 16 : 8)>
+struct MatBase {
+  T values[NumCol];
+};
+
+template<typename T, i32 NumCol, i32 NumRow>
+struct MatView {
+  const MatBase<T, NumCol> *base;
+};
+
+template<typename T, i32 NumCol, i32 NumRow>
+struct MutableMatView {
+  MatBase<T, NumCol> *base;
+};

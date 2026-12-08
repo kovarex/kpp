@@ -2456,19 +2456,76 @@
       return first;
     }
 
+    // Where the line starts of a `template<...>` header whose closing `>` is the last token before offset, with only white
+    // space between them, and whose `template` starts its line: a header over several lines (UINT32_MAX: none such).
+    uint32_t templateHeaderLineBefore(uint32_t offset) const
+    {
+      auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
+      if (at == toks.begin())
+        return UINT32_MAX;
+      uint32_t close = uint32_t(at - toks.begin()) - 1;
+      if (!toks[close].is(P::Greater) && !toks[close].is(P::Shr))
+        return UINT32_MAX;
+      for (uint32_t c = toks[close].offset + toks[close].length; c < offset; ++c)
+        if (!isspace((unsigned char)text[c]))
+          return UINT32_MAX;
+      uint32_t k = close;
+      for (int depth = toks[close].is(P::Shr) ? 2 : 1; depth > 0;)
+      {
+        if (k == 0)
+          return UINT32_MAX;
+        --k;
+        if (toks[k].is(P::RParen)) // (a default argument's parentheses, `(a > b)`)
+          for (int parens = 1; parens > 0;)
+          {
+            if (k == 0)
+              return UINT32_MAX;
+            --k;
+            parens += toks[k].is(P::RParen) ? 1 : toks[k].is(P::LParen) ? -1 : 0;
+          }
+        else if (toks[k].is(P::Greater) || toks[k].is(P::Shr))
+          depth += toks[k].is(P::Shr) ? 2 : 1;
+        else if (toks[k].is(P::Less))
+          --depth;
+        else if (toks[k].is(P::Semi) || toks[k].is(P::LBrace) || toks[k].is(P::RBrace))
+          return UINT32_MAX;
+      }
+      if (k == 0 || !toks[k - 1].is(Kw::template_))
+        return UINT32_MAX;
+      uint32_t lineStart = toks[k - 1].offset;
+      while (lineStart > 0 && text[lineStart - 1] != '\n')
+        --lineStart;
+      for (uint32_t c = lineStart; c < toks[k - 1].offset; ++c)
+        if (!isspace((unsigned char)text[c]))
+          return UINT32_MAX;
+      return lineStart;
+    }
+
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
     uint32_t declStart(Decl* d) const
     {
       uint32_t start = toks[declFirstToken(d)].offset;
-      while (start > 0 && text[start - 1] != '\n' && text[start - 1] != ';' && text[start - 1] != '{' && text[start - 1] != '}')
-        --start;
+      if (uint32_t header = templateHeaderLineBefore(start); header != UINT32_MAX)
+        start = header; // (`int Alignment> struct MatView;`, the header's last line)
+      else
+        while (start > 0 && text[start - 1] != '\n' && text[start - 1] != ';' && text[start - 1] != '{' && text[start - 1] != '}')
+          --start;
       // A `template<...>` header or `[[attributes]]` alone on the lines above belong to it too
       // (`template<size_t N2> friend class ImmutableString;` written on two lines).
       for (;;)
       {
         if (start == 0 || text[start - 1] != '\n')
           break;
+        // (a header over several lines too, from the line its `template` starts: Blender's BLI_math_matrix_types.hh
+        // declares `template<typename T,` ... `int Alignment>` above `struct MatView;`, whose removal left the header, and
+        // the next class, MatBase, took it as headers of its own, until 2026-12-08: "MatBase takes 19 to 20 template
+        // arguments", 183 errors of kpp's check of Blender's conversion)
+        if (uint32_t header = templateHeaderLineBefore(start); header != UINT32_MAX)
+        {
+          start = header;
+          continue;
+        }
         uint32_t prevEnd = start - 1;
         uint32_t prevStart = prevEnd;
         while (prevStart > 0 && text[prevStart - 1] != '\n')
