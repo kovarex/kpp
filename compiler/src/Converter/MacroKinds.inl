@@ -322,6 +322,19 @@
           i = k + 1;
           keyword = true;
         }
+        else if (w == "template")
+        {
+          // An explicit specialization's `template<>`, a declaration's start as the words after it are (Cycles'
+          // `#define ccl_device_template_spec template<> inline __attribute__((always_inline))`: until 2026-12-08 left
+          // with a TODO, its name standing before each specialization, 67 of them in 12 files)
+          size_t open = body.find_first_not_of(" \t", i);
+          size_t close = open == std::string::npos || body[open] != '<' ? std::string::npos
+                                                                          : body.find_first_not_of(" \t", open + 1);
+          if (close == std::string::npos || body[close] != '>')
+            return false;
+          i = close + 1;
+          keyword = true;
+        }
         else if (words.count(w))
           keyword = true;
         else

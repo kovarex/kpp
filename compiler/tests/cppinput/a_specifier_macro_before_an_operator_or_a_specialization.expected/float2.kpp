@@ -1,0 +1,35 @@
+struct float2 {
+  f32 x, y;
+};
+
+inline __attribute__((always_inline)) float2 make_float2(const f32 x, const f32 y)
+{
+  float2 a = {x, y};
+  return a;
+}
+
+template<typename T> inline __attribute__((always_inline)) T make_zero();
+
+template<> inline __attribute__((always_inline)) f32 make_zero() { return 0.0f; }
+template<> inline __attribute__((always_inline)) float2 make_zero() { return make_float2(0.0f, 0.0f); }
+inline __attribute__((always_inline)) float2 operator-(const float2 &a) { return make_float2(-a.x, -a.y); }
+
+inline __attribute__((always_inline)) float2 operator+(const float2 a, const float2 b)
+{
+  return make_float2(a.x + b.x, a.y + b.y);
+}
+
+inline __attribute__((always_inline)) float2 operator*(const float2 a, const f32 f)
+{
+  return make_float2(a.x * f, a.y * f);
+}
+
+template<i32 l, i32 m> inline __attribute__((always_inline)) f32 polynomial(const float2 v);
+
+template<> inline __attribute__((always_inline)) f32 polynomial<0, 0>(const float2 /*v*/)
+{
+  return 0.5f;
+}
+
+template<> inline __attribute__((always_inline)) f32 polynomial<1, 0>(const float2 v) { return 2.0f * v.x; }
+inline __attribute__((always_inline))  f32 *first_of( f32 *buffer) { return buffer; }

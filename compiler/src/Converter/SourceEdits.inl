@@ -2275,12 +2275,14 @@ std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, cons
 
 // C++: the object-like macros whose every definition in the texts is specifier words, those of storage, linkage or
 // inlining and attributes (Cycles' `#define ccl_device static inline`, `#define ccl_device_inline static inline
-// __attribute__((always_inline))` and `static __forceinline`, ufbx's ufbx_inline), nothing (`#define ccl_private`) or
-// such macros (`#define ccl_ray_data ccl_private`); not one a text defines function-like too, nor C++'s keywords and
-// contextual ones. The parse of the C++ the converter reads takes a name in capitals for a macro (`STBTT_DEF int f()`);
-// these are macros whatever their case (until 2026-12-07 `ccl_device int f()` was "a declaration that declares
-// nothing", 1,259 of the parse errors of Blender's conversion).
-std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts)
+// __attribute__((always_inline))` and `static __forceinline`, ufbx's ufbx_inline), an explicit specialization's
+// `template<>` among them (`#define ccl_device_template_spec template<> inline __attribute__((always_inline))`), nothing
+// (`#define ccl_private`) or such macros (`#define ccl_ray_data ccl_private`); not one a text defines function-like too,
+// nor C++'s keywords and contextual ones. The parse of the C++ the converter reads takes a name in capitals for a macro
+// (`STBTT_DEF int f()`); these are macros whatever their case (until 2026-12-07 `ccl_device int f()` was "a declaration
+// that declares nothing", 1,259 of the parse errors of Blender's conversion).
+std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
+                                                          std::set<std::string, std::less<>>* specializations)
 {
   std::map<std::string, std::set<std::string>> bodies;
   std::set<std::string> functionLike;
@@ -2348,6 +2350,16 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
           if (i++ >= body.size())
             return false;
         }
+        else if (word == "template")
+        {
+          // (an explicit specialization's `template<>`: Cycles' ccl_device_template_spec)
+          size_t open = body.find_first_not_of(' ', i);
+          size_t close = open == std::string::npos || body[open] != '<' ? std::string::npos
+                                                                          : body.find_first_not_of(' ', open + 1);
+          if (close == std::string::npos || body[close] != '>')
+            return false;
+          i = close + 1;
+        }
         else if (!words.count(word) && !out.count(word))
           return false;
       }
@@ -2364,6 +2376,29 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
           std::all_of(of.begin(), of.end(), specifierBody))
       {
         out.insert(name);
+        added = true;
+      }
+  }
+  // (those whose every body begins with `template<>`, or with the name of such a macro: the parse reads the name as an
+  // explicit specialization's header, so that the declaration after it is a specialization, as the preprocessor makes it,
+  // not a function of its own beside the template it specializes)
+  auto beginsSpecialization = [&](const std::string& body)
+  {
+    size_t i = body.find_first_not_of(' ');
+    std::string word = i == std::string::npos ? std::string() : cMacroIdentifierAt(body, i);
+    if (word != "template")
+      return !word.empty() && specializations->count(word) != 0;
+    size_t open = body.find_first_not_of(' ', i + word.size());
+    size_t close = open == std::string::npos || body[open] != '<' ? std::string::npos : body.find_first_not_of(' ', open + 1);
+    return close != std::string::npos && body[close] == '>';
+  };
+  for (bool added = specializations != nullptr; added;)
+  {
+    added = false;
+    for (const std::string& name : out)
+      if (!specializations->count(name) && std::all_of(bodies[name].begin(), bodies[name].end(), beginsSpecialization))
+      {
+        specializations->insert(name);
         added = true;
       }
   }

@@ -21,6 +21,9 @@ struct ParsedFile
   // C++ the converter reads: its macros of specifier words, which the parse takes as macros whatever their case (Cycles'
   // `#define ccl_device static inline`; a name in capitals is taken for one anyway), or null.
   const std::set<std::string, std::less<>>* specifierMacros = nullptr;
+  // And those of them whose text begins with an explicit specialization's `template<>`, which the parse reads as that
+  // header (Cycles' `#define ccl_device_template_spec template<> inline __attribute__((always_inline))`), or null.
+  const std::set<std::string, std::less<>>* specializationMacros = nullptr;
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;

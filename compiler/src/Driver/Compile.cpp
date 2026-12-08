@@ -1017,7 +1017,7 @@ int compile(int argc, char** argv)
       else
       {
         writeOutNamespaceMacros(editTexts);
-        options.specifierMacros = cppSpecifierMacroNames(editTexts);
+        options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros);
       }
     }
     std::vector<std::filesystem::path> cppPaths;

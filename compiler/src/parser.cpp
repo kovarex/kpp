@@ -935,6 +935,16 @@ namespace
       // Never the class's own name.
       if (tok().id == currentClassName)
         return false;
+      // A macro of specifier words of the C++ the converter reads (ParsedFile::specifierMacros: each of its definitions is
+      // such words, attributes or nothing) is passed over whatever follows it, as no guess is made of what it is: Cycles'
+      // `ccl_device_forceinline ccl_global float *f(`, two of them before the type, glog's `GOOGLE_GLOG_DLL_DECL
+      // std::ostream& operator<<(`, fast_float's `fastfloat_really_inline FASTFLOAT_CONSTEXPR20 bool` (until 2026-12-08
+      // the first was read as a type, the second as the name it declared, and the parse lost there).
+      if (out.specifierMacros && out.specifierMacros->count(spelling()))
+      {
+        advance();
+        return true;
+      }
       // MACRO before a constructor or destructor, which no type stands before: in its class (`FORCE_INLINE Vector3(Scalar
       // x)`, `MACRO ~Vector3()`) or outside it (`MACRO Vector3::Vector3(`, `MACRO Vector3::~Vector3(`). Bullet's
       // `SIMD_FORCE_INLINE btVector3(...)` was a member function named like its class returning SIMD_FORCE_INLINE, no
@@ -977,7 +987,11 @@ namespace
         advance();
         return true;
       }
-      if (atIdent(1) && (atIdent(2) || at(P::Star, 2) || at(P::Amp, 2) || at(P::AndAnd, 2) || (at(P::Less, 2) && nameFollowsTemplateArguments(2))))
+      // (and before the return type of an operator function, `MACRO Foo operator-(const Foo& a)`: Cycles' `ccl_device_inline
+      // float2 operator-(const float2 &a)`, until 2026-12-08 a declaration of float2 of the type ccl_device_inline, the
+      // parse lost at `operator`, 215 of the parse errors of Blender's conversion)
+      if (atIdent(1) && (atIdent(2) || at(P::Star, 2) || at(P::Amp, 2) || at(P::AndAnd, 2) || at(Kw::operator_, 2) ||
+                         (at(P::Less, 2) && nameFollowsTemplateArguments(2))))
       {
         advance();
         return true;
@@ -2867,6 +2881,15 @@ namespace
         parseTemplate(scope);
         return;
       }
+      // A macro of the C++ the converter reads whose text begins with an explicit specialization's `template<>` (Cycles'
+      // ccl_device_template_spec, ParsedFile::specializationMacros): that header, so that what follows specializes the
+      // template it names, as the preprocessor makes it (passed over as a macro of specifier words, it declared a function
+      // of its own beside the template, whose declaration the conversion then took for a forward one and dropped).
+      if (out.specializationMacros && atIdent() && out.specializationMacros->count(spelling(0)) && !at(P::LParen, 1))
+      {
+        parseTemplate(scope, 0, true);
+        return;
+      }
       if (at(Kw::namespace_))
       {
         parseNamespace();
@@ -3734,6 +3757,14 @@ namespace
         }
       }
       skipAttributes();
+      // (and a macro of specifier words of the C++ the converter reads where an attribute stands after the name: Cycles'
+      // `Ray ray ccl_optional_struct_init;`, a macro of nothing, ParsedFile::specifierMacros; until 2026-12-08 the parse
+      // lost there)
+      while (out.specifierMacros && !d.name.empty() && atIdent() && out.specifierMacros->count(spelling()))
+      {
+        advance();
+        skipAttributes();
+      }
       if (at(P::LBracket) && !at(P::LBracket, 1))
       {
         d.type = parseArraySuffixes(d.type);
@@ -3934,6 +3965,10 @@ namespace
       size_t savedDiagnostics = out.diagnostics.size();
       uint32_t nodes = out.nodeCount;
       advance(); // '('
+      // (past the macros of specifier words of the C++ the converter reads before the first parameter's type, as its
+      // parse passes over them: Cycles' `film_write_pass(ccl_global float *buffer)`, ccl_global a macro of nothing)
+      while (out.specifierMacros && atIdent() && out.specifierMacros->count(spelling()))
+        advance();
       bool expression = at(P::Star) || at(P::Amp) || at(P::LParen) || at(P::Bang) || at(P::Tilde) || at(P::Plus) ||
                         at(P::PlusPlus) || at(P::MinusMinus);
       if (!expression && (atIdent() || at(P::ColonColon) || (at(TokenKind::Keyword) && isBuiltinTypeKeyword(Kw(tok().id)))))
@@ -4828,13 +4863,17 @@ namespace
       return type;
     }
 
-    void parseTemplate(Scope scope, uint32_t flags = 0)
+    void parseTemplate(Scope scope, uint32_t flags = 0, bool specializationMacro = false)
     {
       uint32_t start = pos;
       advance();
       TemplateHeader header;
       header.present = true;
-      if (at(P::Less))
+      if (specializationMacro)
+      {
+        // (the macro's `template<>`, a header of no parameters)
+      }
+      else if (at(P::Less))
       {
         noteRole(pos, FormatTemplateOpen);
         advance();

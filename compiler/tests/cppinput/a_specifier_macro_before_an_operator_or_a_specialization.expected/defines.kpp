@@ -1,0 +1,6 @@
+/* Qualifiers of kernel code (Cycles' util/defines.h, its branch for GCC and clang). */
+// macro written out at its uses: ccl_device_inline
+// macro written out at its uses: ccl_device_forceinline
+// macro written out at its uses: ccl_device_template_spec
+// macro written out at its uses: ccl_global
+// macro written out at its uses: ccl_optional_struct_init
