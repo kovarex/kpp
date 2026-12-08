@@ -692,6 +692,9 @@
     std::set<std::string> failing;        // and those it finds that do not compile alone (an #error off their platform)
     std::set<std::string> optimization;   // the headers' optimization names, all of them (the errors name them so)
     std::vector<std::string> declarations; // the `declare` lines' C declarations: a function's or a type's
+    // Their string macros, which the conversion writes at every use as their literals, whatever a file includes
+    // (systemStringMacros): each one's body, as the headers define it
+    std::map<std::string, std::string> strings;
     std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
     const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
   };

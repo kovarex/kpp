@@ -1,0 +1,31 @@
+// cppinput: a C++ conversion with its system headers (system-macros-PLATFORM.txt) writes their string macros at its
+// uses, as a C library's conversion does: one in a format (inttypes.h's PRId64: Blender's `"%" PRId64`, gflags' `"%"
+// PRId32`), one in a macro of its own, and one in a printf call, whose format the rewrite into pieces then reads. Their
+// names stayed, and `"%" PRId64` is no kpp: an error of kpp's check at each. A header that includes a system header
+// only where its includer asks for it (loader.h, as Blender's volk.h includes vulkan_xlib.h) is no difference for the
+// string macros of that system header: each use is their one text (Vulkan's VK_KHR_XLIB_SURFACE_EXTENSION_NAME in
+// GHOST_ContextVK.cc was an error of the conversion: "which C++ has `"VK_KHR_xlib_surface"` here ..., and the converter
+// undefined").
+// macro written out at its uses: FAKE_USE_PLATFORM_SURFACE
+
+// TODO(kpp) macro: #define COUNT_FORMAT "count %" FAKE_PRId64
+
+private bool same(const char *a, const char *b)
+{
+  while (*a && *a == *b)
+  {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+i32 main()
+{
+  const char *format = "%" "ll" "d" " and %" "x";
+  const char *extension = "fake_surface";
+  char text[32];
+  snprintf(text, sizeof(text), "count %" "ll" "d", (i64)5);
+  std::print((i64)7, "\n");
+  return loader_ready() == 1 && same(format, "%lld and %x") && same(extension, "fake_surface") && same(text, "count 5") ? 0 : 1;
+}

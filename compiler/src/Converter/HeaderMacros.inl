@@ -21,9 +21,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
-  // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
+  // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`;
+  // and a C++ conversion's, where it has its system headers)
   const std::map<std::string, std::string>* systemStrings =
-    configuration && configuration->impl->systemHeaders() ? &configuration->impl->cSystemStrings : nullptr;
+    configuration && configuration->impl->includedSystemHeaders() ? &configuration->impl->cSystemStrings : nullptr;
   for (const std::filesystem::path& path : paths)
   {
     std::string raw;
@@ -461,6 +462,8 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         impl->cDefineErrors.push_back(name + ", " + error);
       impl->cSystem->file = name;
       impl->cSystem->context = &buildDefines();
+      // (their string macros, written out at the conversion's uses as a C library's are: glibc's `"%" PRId64`)
+      impl->cSystemStrings = systemStringMacros(*impl->cSystem);
     }
   }
   // The #if names nothing defines that the library's C build leaves undefined too, one a line,

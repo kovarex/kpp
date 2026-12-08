@@ -209,8 +209,8 @@
   // A C library's system headers' object-like macros that are string literals, through one another (glibc's
   // PRIu64, `__PRI64_PREFIX "u"`, is `"l" "u"`): the conversion writes them at their uses as it writes the
   // library's own string macros, and a macro of the library made of them is one too (SDL_PRIu32). A name two
-  // headers define otherwise is none of them.
-  std::map<std::string, std::string> systemStringMacros(const SystemHeaders& system)
+  // headers define otherwise is none of them. Each one's body, as the headers define it, goes in system.strings.
+  std::map<std::string, std::string> systemStringMacros(SystemHeaders& system)
   {
     std::map<std::string, std::string> objects;
     std::set<std::string> differing;
@@ -231,6 +231,7 @@
           if (std::string text = isStringLiterals(body) ? body : stringMacroText(body, out, noFunctions); !text.empty())
           {
             out[name] = text;
+            system.strings[name] = body;
             changed = true;
           }
     }

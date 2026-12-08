@@ -4039,8 +4039,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [name, body] : configuration->impl->cStringDefines)
           if (!(fc.preprocessed && (fc.preprocessed->defined.count(name) || fc.preprocessed->undefined.count(name))))
             fc.objectMacros.emplace(name, body);
-      // C: the library's system headers' string macros, written out at their uses as its own are (`"%" PRIu32`)
-      if (in.c && configuration && configuration->impl->systemHeaders())
+      // The system headers' string macros, written out at their uses as the file's own are (`"%" PRIu32`): a C library's,
+      // and a C++ conversion's where it has its system headers (gflags' `"%" PRId32`, Blender's `"%" PRId64`), whose
+      // format the printf rewrite then reads
+      if (configuration && configuration->impl->includedSystemHeaders())
         for (const auto& [name, body] : configuration->impl->cSystemStrings)
           fc.objectMacros.emplace(name, body);
       // C: the system headers' macros of type words and qualifiers the file reaches, and a header those of the files that
