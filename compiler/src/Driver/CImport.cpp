@@ -726,6 +726,7 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
   int longBits = bodies.count("__SIZEOF_LONG__") && bodies["__SIZEOF_LONG__"] == "4" ? 32 : 64;
   std::map<std::string, std::string> floatTypes;   // constants with a plain floating literal body (__FLT_MAX__), by name
   std::vector<std::pair<std::string, std::string>> laterAliases; // (name, the macro it names) not typed when read
+  std::vector<std::pair<std::string, std::string>> bracedInitializers; // (name, its body in braces), typed after the others
   std::set<std::string> constants; // every macro made a constant, of a type it shows (`((DWORD )0xC0000005L)`) or not, by name
   std::set<std::string> valueAliases; // constants that alias a declared function or enumerator (values)
   auto identifier = [](const std::string& s)
@@ -1080,6 +1081,12 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       constants.insert(name);
       continue;
     }
+    // (a list in braces, a type's static initializer: a constant of that type, after the others' (bracedInitializers))
+    if (body.size() >= 2 && body.front() == '{' && body.back() == '}')
+    {
+      bracedInitializers.emplace_back(name, body);
+      continue;
+    }
     bool hasNumber = false, ok = true, call = false, namesKnown = true;
     bool tagNext = false; // `struct` or `union` read in a sizeof's parentheses: its tag is the next name
     int depth = 0, sizeofDepth = -1; // the parentheses open, and their number outside the sizeof's that the text is in
@@ -1423,6 +1430,59 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       it = laterAliases.erase(it);
       typed = true;
     }
+  }
+  // The static initializers in braces (bracedInitializers), each a constant of the type that POSIX names it for: its
+  // name in lower case, with `_t` for its `_INIT` or `_INITIALIZER` (PTHREAD_ONCE_INIT pthread_once_t's,
+  // PTHREAD_MUTEX_INITIALIZER pthread_mutex_t's), where the headers declare that type and each of the list's values is
+  // a number, a constant or NULL (kpp's nullptr). C code initializes a declaration of the type with it: FreeBSD's
+  // pthread.h has `#define PTHREAD_ONCE_INIT { PTHREAD_NEEDS_INIT, NULL }` (glibc's is 0), which OpenSSL's crypto.h
+  // names, `#define CRYPTO_ONCE_STATIC_INIT PTHREAD_ONCE_INIT`. Until 2026-12-08 none was a constant:
+  // "'PTHREAD_ONCE_INIT' is not declared", 33 times in OpenSSL's conversion for FreeBSD. A list of lists is none yet
+  // (glibc's PTHREAD_MUTEX_INITIALIZER, whose union's member has braces of its own).
+  for (const auto& [name, body] : bracedInitializers)
+  {
+    std::string base = name;
+    for (std::string suffix : {"_INITIALIZER", "_INIT"})
+      if (base.size() > suffix.size() && base.compare(base.size() - suffix.size(), suffix.size(), suffix) == 0)
+      {
+        base.resize(base.size() - suffix.size());
+        break;
+      }
+    std::string type;
+    for (char ch : base)
+      type += char(tolower((unsigned char)ch));
+    type += "_t";
+    std::string inner = body.substr(1, body.size() - 2);
+    if (base == name || !typedefs.count(type) || inner.find_first_of("{}") != std::string::npos)
+      continue;
+    std::string list;
+    bool ok = true;
+    for (size_t start = 0; ok && start <= inner.size();)
+    {
+      size_t end = inner.find(',', start);
+      if (end == std::string::npos)
+        end = inner.size();
+      std::string value = inner.substr(start, end - start);
+      value.erase(0, value.find_first_not_of(' '));
+      value.erase(value.find_last_not_of(' ') + 1);
+      start = end + 1;
+      if (value.empty() && end == inner.size() && !list.empty()) // (a comma after the last value)
+        break;
+      std::string number = value.size() > 1 && value[0] == '-' ? value.substr(1) : value;
+      if (value == "NULL")
+        value = "nullptr";
+      else if (identifier(value))
+        ok = constants.count(value) || integerTypes.count(value) || floatTypes.count(value) || values.count(value) ||
+             valueAliases.count(value);
+      else
+        ok = !number.empty() && isdigit((unsigned char)number[0]) &&
+             (number.find_first_not_of("0123456789xXabcdefABCDEFuUlL") == std::string::npos || floatLiteral(number));
+      list += (list.empty() ? "" : ", ") + value;
+    }
+    if (!ok)
+      continue;
+    out += "const " + type + " " + name + " = {" + list + "};\n";
+    constants.insert(name);
   }
   return out;
 }
@@ -2217,8 +2277,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list; 25 for a cast to
   // a function pointer type written out, `(void (*)(int))1`; 26 for C's type of an integer literal, `0x80000000` an
-  // unsigned int; 27 for glibc's assert as a conditional, withGlibcAssertsAsConditionals), then what it is made from
-  for (unsigned char c : "kpp import 27\n" + wrapper + includeArgs + "\n" + toolchain)
+  // unsigned int; 27 for glibc's assert as a conditional, withGlibcAssertsAsConditionals; 28 for a static initializer in
+  // braces, FreeBSD's PTHREAD_ONCE_INIT, macroConstants' bracedInitializers), then what it is made from
+  for (unsigned char c : "kpp import 28\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);

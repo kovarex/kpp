@@ -1,0 +1,15 @@
+// spec: a C header's static initializer in braces, named for its type as POSIX names pthread.h's (its name in lower case, with `_t` for its `_INIT` or `_INITIALIZER`: PTHREAD_ONCE_INIT pthread_once_t's), is a constant of that type, its values numbers, constants and NULL, kpp's nullptr: a declaration of the type is initialized with it as C code writes it (`0 true`, `true -1 0.5 true`, `2`)
+// factorio: none; FreeBSD's pthread.h has `#define PTHREAD_ONCE_INIT { PTHREAD_NEEDS_INIT, NULL }`, which OpenSSL's crypto.h names for its CRYPTO_ONCE_STATIC_INIT: "'PTHREAD_ONCE_INIT' is not declared", 33 times in its conversion for FreeBSD
+extern "C" import "c_static_initializer_in_braces_is_a_constant_of_its_type.h";
+
+spec_once_t once = SPEC_ONCE_INIT;
+
+int main()
+{
+  spec_lock_t lock = SPEC_LOCK_INITIALIZER;
+  std::println(once.state, " ", once.mutex == nullptr);
+  std::println(lock.kind == SPEC_RECURSIVE, " ", lock.owner, " ", lock.weight, " ", lock.name == nullptr);
+  once.state = SPEC_DONE;
+  std::println(once.state);
+  return 0;
+}
