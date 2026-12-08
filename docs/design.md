@@ -1840,12 +1840,16 @@ format), each conversion its argument as the piece that writes it:
   conversion without a piece (the ' ' and `'` flags, `%E` `%G` `%a`, precision on integers and strings, wide strings),
   and calls inside macros whose expansion the rewrite does not see.
 
-**{fmt} as pieces.** A `fmt::format` call with a literal format, or `FMT_STRING(literal)`, is `toString(pieces)`, a
-`fmt::print` statement `print(pieces)` (its `FILE*` first where it names one), and `fmt::format_to(out, format,
+**{fmt} as pieces.** A `fmt::format` call with a literal format, `FMT_STRING(literal)`, `fmt::runtime(literal)` (whose
+fields the pieces check when compiling, where {fmt} checks them when it runs) or a macro that is its one argument
+(`N_(literal)` of `#define N_(msgid) msgid`), is `toString(pieces)`, a `fmt::print` or `fmt::println` statement
+`print(pieces)` or `println(pieces)` (its `FILE*` first where it names one), and `fmt::format_to(out, format,
 values...)` into an output iterator `std::formatTo(out, pieces...)`, the iterator kept as it is (a copy of a
-`std::BackInsertIterator<std::String>` still appends to its string). The format's text between its fields is literals
-(`{{` and `}}` one brace; a format of literals and string macros is the text they join), each field its argument as
-the piece that writes it:
+`std::BackInsertIterator<std::String>` still appends to its string). `fmt::to_string(x)` is `toString` of the piece
+that writes a `{}` field of x. A `fmt::memory_buffer` (and a `fmt::basic_memory_buffer<char, N>`) is a `std::String`,
+and `fmt::appender` the `std::BackInsertIterator<std::String>` that appends to one. The format's text between its
+fields is literals (`{{` and `}}` one brace; a format of literals and string macros is the text they join), each field
+its argument as the piece that writes it:
 - `{}` and `{N}` read the arguments, each argument where its fields read it, every argument by one at least. Each
   argument is evaluated once, in the pieces' order; an argument read twice is written twice only where its text is a
   name, a member, a literal, a cast or a condition choosing between them; a call whose fields read the arguments out

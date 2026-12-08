@@ -1211,7 +1211,8 @@
         size_t open = start ? i + 5 + word.size() : own ? i + ownName.size() : 0;
         while ((start || own) && open < t.size() && t[open] == ' ')
           ++open;
-        if ((!start && !own) || (start && word != "format" && word != "print" && word != "format_to") || open >= t.size() || t[open] != '(')
+        if ((!start && !own) || (start && word != "format" && word != "print" && word != "println" && word != "format_to") || open >= t.size() ||
+            t[open] != '(')
         {
           out += c;
           ++i;
@@ -1291,18 +1292,20 @@
       // (print's stream, before its format: `fmt::print(stderr, "...")`; format_to's iterator)
       size_t formatIndex = !ownName.empty()                                                                                      ? ownFormatIndex
                            : word == "format_to"                                                                                 ? 1
-                           : word == "print" && texts.size() >= 2 && fmtKindOfLiteral(withoutFmtString(texts[0])) != FmtKind::Text ? 1
+                           : (word == "print" || word == "println") && texts.size() >= 2 &&
+                                     fmtKindOfLiteral(withoutFmtString(texts[0])) != FmtKind::Text
+                               ? 1
                                                                                                                                   : 0;
       std::string left = !ownName.empty() ? "calls of the program's {fmt} format functions in macro expansions left as they are (" : "fmt calls in macro expansions left as they are (";
       if (formatIndex >= texts.size() || texts[formatIndex].empty())
         return std::string();
-      if (word == "print" && ownName.empty())
+      if ((word == "print" || word == "println") && ownName.empty())
       {
         // (print returns nothing: only a statement's, after `;`, `{`, `}`, `)` or `:` and before `;`)
         size_t last = before.find_last_not_of(" \t\r\n"), after = t.find_first_not_of(" \t", close + 1);
         if (!((last == std::string::npos || strchr(";{}):", before[last])) && after != std::string::npos && t[after] == ';'))
         {
-          counts.add("fmt::print calls in macro expansions left as they are (no statement)");
+          counts.add("fmt::" + word + " calls in macro expansions left as they are (no statement)");
           return std::string();
         }
       }
@@ -1375,7 +1378,11 @@
       }
       if (!segments.back().empty() || pieces.empty())
         pieces.push_back(literal(segments.back()));
-      std::string rewritten = !ownName.empty() ? ownName + "(" : word == "format" ? "std::toString(" : word == "format_to" ? "std::formatTo(" : "std::print(";
+      std::string rewritten = !ownName.empty()        ? ownName + "("
+                              : word == "format"     ? "std::toString("
+                              : word == "format_to"  ? "std::formatTo("
+                              : word == "println"    ? "std::println("
+                                                     : "std::print(";
       for (size_t a = 0; a < formatIndex; ++a)
         rewritten += texts[a] + ", ";
       for (size_t n = 0; n < pieces.size(); ++n)
@@ -1384,9 +1391,65 @@
       counts.add(!ownName.empty()        ? "calls of the program's {fmt} format functions in macro expansions written with pieces"
                  : word == "format"    ? "fmt::format calls in macro expansions written toString(pieces)"
                  : word == "format_to" ? "fmt::format_to calls in macro expansions written formatTo(iterator, pieces)"
+                 : word == "println"   ? "fmt::println statements in macro expansions written println(pieces)"
                                        : "fmt::print statements in macro expansions written print(pieces)");
       countFmtFields(fieldCounts);
       return rewritten;
+    }
+    // Whether a function-like macro the file sees is its one parameter alone, so that a use of it is its argument
+    // (Blender's `#define N_(msgid) msgid`, which marks a text for translation: `fmt::format(N_("..."), ...)`).
+    bool identityMacro(const std::string& name) const
+    {
+      if (!functionMacrosSeen)
+        return false;
+      FunctionMacroText macro = functionMacrosSeen(name);
+      if (!macro.params || !macro.body || macro.params->size() != 1)
+        return false;
+      const std::string& body = *macro.body;
+      size_t b = body.find_first_not_of(" \t"), e = body.find_last_not_of(" \t");
+      return b != std::string::npos && body.compare(b, e - b + 1, (*macro.params)[0]) == 0;
+    }
+    // `fmt::to_string(value)`, which is `fmt::format("{}", value)`: std::toString of the piece that writes a `{}` field
+    // of the value (fmtPiece: an enumeration's number where the program's formatter writes it, a class's text, the
+    // value as it is), as the call's other fields are (Blender's `fmt::to_string(int(...))` and `fmt::to_string(buf)`
+    // of a memory buffer, a String in kpp).
+    bool rewriteFmtToString(CallExpr* call, Decl* owner, uint32_t calleeFirst, uint32_t open)
+    {
+      std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1);
+      if (call->args.size() != 1 || ranges.size() != 1)
+      {
+        counts.add("fmt::to_string calls left as they are (arguments the converter does not find)");
+        return false;
+      }
+      FmtField field;
+      std::string underlying, piece, prefix, unsupported;
+      FmtKind kind = fmtKindOrMember(call->args[0], owner, underlying, nullptr);
+      if (!fmtPiece(field, kind, underlying, std::string(), true, fmtEnumerationsFormatter != nullptr, piece, prefix, unsupported) ||
+          !prefix.empty() || std::count(piece.begin(), piece.end(), '\x01') != 1 || piece.find_first_of("\x02\x03") != std::string::npos)
+      {
+        counts.add("fmt::to_string calls left as they are (" + (unsupported.empty() ? std::string("a value no piece writes") : unsupported) + ")");
+        return false;
+      }
+      replace(toks[calleeFirst].offset, endOffset(open - 1) - toks[calleeFirst].offset, "std::toString");
+      if (piece != "\x01")
+      {
+        // (as castArgument writes its cast: the argument's last token ends with the piece's closing, a one-token
+        // argument replaced whole)
+        size_t mark = piece.find('\x01');
+        uint32_t first = ranges[0].first, last = ranges[0].second - 1;
+        if (last == first)
+          replace(toks[first].offset, toks[first].length, piece.substr(0, mark) + std::string(spelling(first)) + piece.substr(mark + 1));
+        else
+        {
+          insert(toks[first].offset, piece.substr(0, mark));
+          replace(toks[last].offset, toks[last].length, std::string(spelling(last)) + piece.substr(mark + 1));
+        }
+      }
+      FmtFieldCounts fields;
+      fields.note(field, kind, std::string());
+      counts.add("fmt::to_string calls written toString(x)");
+      countFmtFields(fields);
+      return true;
     }
     // The rewrite of a call in code: `fmt::format(...)`, `fmt::print(...)`, or a call of one of the program's format
     // functions (fmtFormatFunctions), whose name stays: the function the callee names, by its qualified name (its first
@@ -1424,7 +1487,9 @@
       if (!callee->resolved && name.parts.size() == 2 && !name.global && name.parts[0].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "fmt")
       {
         word = symbols.name(name.parts[1].symbol);
-        if (word != "format" && word != "print" && word != "format_to")
+        if (word == "to_string")
+          return rewriteFmtToString(call, owner, calleeFirst, open);
+        if (word != "format" && word != "print" && word != "println" && word != "format_to")
           return false;
         // (format_to's output iterator, before its format)
         if (word == "format_to" && call->args.size() < 2)
@@ -1441,19 +1506,27 @@
       }
       else
         return false;
-      // the format: a literal, or FMT_STRING of one; print's after its stream
+      // the format: a literal, or one that a call wraps: FMT_STRING, fmt::runtime (a literal checked when it runs, which
+      // kpp's pieces check when compiling) or a macro that is its argument (Blender's `N_("...")`, which marks a text for
+      // translation: `#define N_(msgid) msgid`); print's after its stream
       auto literalOf = [&](Expr* e) -> Expr*
       {
         if (e && e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->args.size() == 1 && static_cast<CallExpr*>(e)->callee->kind == NodeKind::NameExpr)
         {
           auto* macro = static_cast<NameExpr*>(static_cast<CallExpr*>(e)->callee);
-          if (!macro->resolved && macro->name.parts.size() == 1 && macro->name.parts[0].symbol != UINT32_MAX &&
-              symbols.name(macro->name.parts[0].symbol) == "FMT_STRING")
+          const QualifiedName& wrapper = macro->name;
+          bool known = true;
+          for (const auto& part : wrapper.parts)
+            known = known && part.symbol != UINT32_MAX && !part.hasTemplateArgs;
+          if (!macro->resolved && known && !wrapper.global &&
+              ((wrapper.parts.size() == 1 && (symbols.name(wrapper.parts[0].symbol) == "FMT_STRING" ||
+                                              identityMacro(std::string(symbols.name(wrapper.parts[0].symbol))))) ||
+               (wrapper.parts.size() == 2 && symbols.name(wrapper.parts[0].symbol) == "fmt" && symbols.name(wrapper.parts[1].symbol) == "runtime")))
             e = static_cast<CallExpr*>(e)->args[0];
         }
         return e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String ? e : nullptr;
       };
-      if (word == "print" && call->args.size() >= 2 && !literalOf(call->args[0]))
+      if ((word == "print" || word == "println") && call->args.size() >= 2 && !literalOf(call->args[0]))
         formatIndex = 1;
       Expr* format = call->args[formatIndex];
       Expr* literal = literalOf(format);
@@ -1589,7 +1662,7 @@
         counts.add(left + "arguments not as many as the fields read)");
         return false;
       }
-      if (word == "print")
+      if (word == "print" || word == "println")
       {
         // (a statement: print returns nothing)
         uint32_t closeParen = allRanges.back().second;
@@ -1598,7 +1671,7 @@
               toks[calleeFirst - 1].is(P::RParen) || toks[calleeFirst - 1].is(Kw::else_) || toks[calleeFirst - 1].is(P::Colon)) ||
             !(closeParen < toks.size() && toks[closeParen].is(P::RParen) && closeParen + 1 < toks.size() && toks[closeParen + 1].is(P::Semi)))
         {
-          counts.add("fmt::print calls left as they are (no statement)");
+          counts.add("fmt::" + std::string(word) + " calls left as they are (no statement)");
           return false;
         }
       }
@@ -1684,10 +1757,15 @@
       uint32_t calleeLast = calleeFirst;
       while (calleeLast + 1 < toks.size() && !toks[calleeLast + 1].is(P::LParen))
         ++calleeLast;
-      std::string callee = word == "own" ? std::string() : word == "format" ? "std::toString" : word == "format_to" ? "std::formatTo" : "std::print";
+      std::string callee = word == "own"         ? std::string()
+                           : word == "format"    ? "std::toString"
+                           : word == "format_to" ? "std::formatTo"
+                           : word == "println"   ? "std::println"
+                                                 : "std::print";
       std::string written = word == "format"      ? "fmt::format calls written toString(pieces)"
                             : word == "format_to" ? "fmt::format_to calls written formatTo(iterator, pieces)"
                             : word == "print"     ? "fmt::print statements written print(pieces)"
+                            : word == "println"   ? "fmt::println statements written println(pieces)"
                                                   : "calls of the program's {fmt} format functions written with pieces";
       if (!inOrder)
       {

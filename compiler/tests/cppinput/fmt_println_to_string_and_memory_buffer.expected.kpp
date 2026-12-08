@@ -1,0 +1,30 @@
+// cppinput: {fmt}'s println, to_string and memory buffer, and a format that N_ marks for translation or fmt::runtime
+// wraps, as Blender uses them: mesh_bevel.cc's debug dumps `fmt::println("{}:", label);` and `fmt::println("");`,
+// interface.cc's `fmt::to_string(int(...))`, timeit.cc's `fmt::memory_buffer buf; fmt::format_to(fmt::appender(buf),
+// ...)` and dna_genfile.cc's `fmt::appender dst{buf};`, the asset indexer's `fmt::format(N_("file does not exist:
+// {:s}"), filepath)`, whose N_ is the literal itself, and node_geo_rename_attribute.cc's `fmt::runtime("...")` of a
+// literal. Until 2026-12-08 each stayed as it was, "'fmt' is not declared" in kpp.
+
+private void dump(std::BackInsertIterator<std::String> out, i32 value) { std::formatTo(out, "[", value, "]"); }
+
+i32 main()
+{
+	i32 failures = 0;
+	const char *label = "edges";
+	std::println(label, ":");
+	std::println("");
+	std::println(stderr, "to stderr ", 1);
+	if (std::toString(42) != "42") ++failures;
+	if (std::toString(2.5) != "2.5") ++failures;
+	std::String buf;
+	std::formatTo(std::BackInsertIterator<std::String>(buf), 12, " ns");
+	std::BackInsertIterator<std::String> dst{buf};
+	std::formatTo(dst, ", ", "x");
+	dump(std::BackInsertIterator<std::String>(buf), 3);
+	if (std::toString(buf) != "12 ns, x[3]") ++failures;
+	if (std::String(buf.data(), buf.size()) != "12 ns, x[3]") ++failures;
+	std::String path = "a.json";
+	if (std::toString("file does not exist: ", path) != "file does not exist: a.json") ++failures;
+	if (std::toString(1, " of ", 2) != "1 of 2") ++failures;
+	return failures;
+}

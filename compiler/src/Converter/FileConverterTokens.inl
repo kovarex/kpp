@@ -4897,6 +4897,31 @@
             counts.add("const keys of map entries dropped");
           }
         }
+        // {fmt}'s memory buffer and the output iterator that appends to it (Blender's `fmt::memory_buffer buf;
+        // fmt::format_to(fmt::appender(buf), ...)`, dna_genfile.cc's `fmt::appender dst{buf};`, dupli_persistent_id.cc's
+        // `fmt::basic_memory_buffer<char, 64> buf;`): a String and its std::BackInsertIterator, std::formatTo's output
+        // (design.md 14), whose characters data() and size() read as a buffer's.
+        if (!in.c && t.getKind() == TokenKind::Identifier && spelling(i) == "fmt" && i + 2 < toks.size() && toks[i + 1].is(P::ColonColon) &&
+            !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow))))
+        {
+          std::string_view name = spelling(i + 2);
+          uint32_t last = i + 2;
+          if (name == "basic_memory_buffer" && i + 5 < toks.size() && toks[i + 3].is(P::Less) && toks[i + 4].is(Kw::char_))
+          {
+            // (its arguments go with it: a String keeps a short text in place)
+            for (last = i + 5; last < toks.size() && !toks[last].is(P::Greater) && !toks[last].is(P::Semi); ++last)
+              ;
+            if (last >= toks.size() || !toks[last].is(P::Greater))
+              last = i + 2;
+          }
+          if (name == "memory_buffer" || name == "appender" || (name == "basic_memory_buffer" && last > i + 2))
+          {
+            replace(t.offset, endOffset(last) - t.offset, name == "appender" ? "std::BackInsertIterator<std::String>" : "std::String");
+            counts.add(name == "appender" ? "fmt::appender written std::BackInsertIterator<std::String>" : "fmt::memory_buffer written std::String");
+            i = last;
+            continue;
+          }
+        }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
         // header's `using std::string;`), which is converted as if `std::` were written: n is the name's token, i the
         // first one written (the `std`, or the name).
