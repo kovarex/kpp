@@ -1,0 +1,10 @@
+namespace shader {
+class NodeParserHere : public materialx::NodeParser { public: using materialx::NodeParser::NodeParser; i32 compute() override { using Item = i32;
+{
+ Item twice = this->value_ * 2;
+ return twice;
+}
+} }; i32 node_parse(i32 value) { return NodeParserHere(value).compute_full(); }
+
+ParseFunction shader_parser() { return node_parse; }
+}  // namespace shader

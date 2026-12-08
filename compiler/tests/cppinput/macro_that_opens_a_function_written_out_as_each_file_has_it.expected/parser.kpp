@@ -1,0 +1,18 @@
+namespace materialx {
+class NodeParser {
+ public:
+  implicit NodeParser(i32 value) : value_(value) {}
+  virtual ~NodeParser() = default;
+  virtual i32 compute() = 0;
+  i32 compute_full() { return this->compute() + 1; }
+
+ protected:
+  i32 value_;
+};
+}  // namespace materialx
+
+/* A node's parser: a class and the head of its function, whose body the node's file writes after a use, and the end
+ * of the function, after which a function that runs it. */
+// macro written out at its uses: NODE_PARSER_BEGIN
+
+// macro written out at its uses: NODE_PARSER_END

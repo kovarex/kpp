@@ -2582,6 +2582,192 @@ int writeOutStatementHeadMacros(const std::vector<std::string*>& texts)
 
 namespace
 {
+  // How far the braces of a macro's text (collapsed, without comments) leave it from balanced: its `{` less its `}`, and
+  // whether a `}` closes more than the text opened before it (outside its literals).
+  std::pair<int, bool> macroBraces(const std::string& body)
+  {
+    int depth = 0;
+    bool closesOutside = false;
+    for (size_t i = 0; i < body.size(); ++i)
+      if (size_t end = cMacroLiteralEnd(body, i); end != i)
+        i = end;
+      else if (body[i] == '{')
+        ++depth;
+      else if (body[i] == '}' && --depth < 0)
+        closesOutside = true;
+    return {depth, closesOutside};
+  }
+
+  // File text with the uses of the macros that open or close braces that the configuration's run of it (configured, the
+  // text as that run configured it, the branches it drops blank) found, as C has them there (Preprocessed::braceUses),
+  // written out where C++ reads them as declarations at namespace scope: a use that starts a declaration (the first word
+  // on its line, or after a `;`, `{` or `}`) where each brace open is a namespace's, a linkage block's (`extern "C" {`)
+  // or one that a use written out opened, and whose text closes only such braces; written on its line, so that the lines
+  // after it stay where they were. Empty where it writes none out.
+  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses)
+  {
+    enum class Brace
+    {
+      Namespace, // (a namespace's or a linkage block's)
+      Macro,     // (opened by a use written out)
+      Code
+    };
+    struct State
+    {
+      std::vector<Brace> braces;
+      bool namespaceNext = false; // (a `namespace` read, its `{` not yet)
+      int externNext = 0;         // (`extern` read, 1, and its string literal, 2: `extern "C" {`)
+      char previous = ';';        // (the last token read: its character, a name's first; `;` at the text's start)
+    } state;
+    // (a token of s read, of a use's text written out where `macro`: false where it closes a brace the code opened, or a
+    // namespace's where the text is not namespaces closed alone, namespaceMacroBraces: a `}` of a block that a
+    // function-like macro opened, which stays a name, Blender's END_DVAR_TYPEDEF after BEGIN_DVAR_TYPEDEF(type))
+    bool namespaces = false;
+    auto read = [&](const std::string& s, const CToken& token, bool macro)
+    {
+      char c = s[token.begin];
+      std::string word = token.kind == CToken::Kind::Word ? s.substr(token.begin, token.end - token.begin) : std::string();
+      if (word == "extern")
+        state.externNext = 1;
+      else
+        state.externNext = state.externNext == 1 && token.kind == CToken::Kind::Literal ? 2 : state.externNext == 2 && c == '{' ? 3 : 0;
+      if (word == "namespace")
+        state.namespaceNext = true;
+      else if (c == '{' && token.kind == CToken::Kind::Punctuator)
+      {
+        state.braces.push_back(state.namespaceNext || state.externNext == 3 ? Brace::Namespace : macro ? Brace::Macro : Brace::Code);
+        state.namespaceNext = false;
+      }
+      else if (c == '}' && token.kind == CToken::Kind::Punctuator)
+      {
+        if (macro && (state.braces.empty() || state.braces.back() == Brace::Code || (state.braces.back() == Brace::Namespace && !namespaces)))
+          return false;
+        if (!state.braces.empty())
+          state.braces.pop_back();
+      }
+      else if (c == ';' || c == '=' || c == '(')
+        state.namespaceNext = false; // (an alias, `namespace fs = std::filesystem;`, or `using namespace x;`)
+      state.previous = token.kind == CToken::Kind::Literal ? '"' : c;
+      return true;
+    };
+    std::string out;
+    size_t from = 0, next = 0;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(configured, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+        continue;
+      while (next < uses.size() && uses[next].at < token.begin)
+        ++next;
+      if (next < uses.size() && uses[next].at == token.begin && token.kind == CToken::Kind::Word &&
+          configured.compare(token.begin, token.end - token.begin, uses[next].name) == 0)
+      {
+        const Preprocessed::BraceUse& use = uses[next++];
+        size_t before = token.begin == 0 ? std::string::npos : configured.find_last_not_of(" \t", token.begin - 1);
+        bool startsDeclaration = state.previous == ';' || state.previous == '{' || state.previous == '}' || before == std::string::npos ||
+                                 configured[before] == '\n';
+        if (startsDeclaration && std::all_of(state.braces.begin(), state.braces.end(), [](Brace b) { return b != Brace::Code; }))
+        {
+          State saved = state;
+          namespaces = namespaceMacroBraces(use.text) < 0;
+          bool written = true, useLineStart = false;
+          CToken part;
+          for (size_t k = 0; written && cppNextTextToken(use.text, k, useLineStart, part);)
+            written = read(use.text, part, true);
+          if (written)
+          {
+            out.append(text, from, token.begin - from);
+            out += use.text;
+            from = token.end;
+            continue;
+          }
+          state = std::move(saved);
+        }
+      }
+      read(configured, token, false);
+    }
+    if (from == 0)
+      return std::string();
+    out.append(text, from, std::string_view::npos);
+    return out;
+  }
+}
+
+// C++: the object-like macros that the texts define with a text whose braces do not balance, in one definition at least
+// (Blender's MaterialX node macros: node_parser.h's `#define NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser :
+// public materialx::NodeParser { ... }; materialx::NodeItem MaterialXNodeParser::compute() { using NodeItem =
+// materialx::NodeItem;` and its NODE_SHADER_MATERIALX_END, `} static void node_shader_materialx(...) { ... }`), and
+// those whose text names such a macro, in any branch, but a definition for C alone (cplusplusBranch): the macros whose
+// uses the configuration writes out as C has them there (SourceConfiguration's braceMacros). A macro whose body is
+// namespaces opened or closed alone is one too: writeOutNamespaceMacros writes out those of one body.
+std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
+{
+  std::map<std::string, std::set<std::string>> bodies;
+  for (const std::string* text : texts)
+  {
+    if (text->find("define") == std::string::npos)
+      continue;
+    bool lineStart = true;
+    CToken token;
+    std::vector<int> branches; // (the conditional directives open at the line, cplusplusBranch)
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*text, token.begin, end);
+      std::string word = cDirectiveWord(line, after);
+      if (word == "if" || word == "ifdef" || word == "ifndef")
+        branches.push_back(cplusplusBranch(word, line.substr(after)));
+      else if ((word == "else" || word == "elif") && !branches.empty())
+        branches.back() = branches.back() == 1 ? -1 : word == "else" ? -branches.back() : 0;
+      else if (word == "endif" && !branches.empty())
+        branches.pop_back();
+      if (word != "define" || std::find(branches.begin(), branches.end(), -1) != branches.end())
+        continue;
+      size_t k = line.find_first_not_of(' ', after);
+      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+      if (!name.empty() && !(k + name.size() < line.size() && line[k + name.size()] == '('))
+        bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
+    }
+  }
+  std::set<std::string> names;
+  for (const auto& [name, of] : bodies)
+    for (const std::string& body : of)
+      if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside)
+        names.insert(name);
+  // (and those that name them, at any depth)
+  for (bool more = !names.empty(); more;)
+  {
+    more = false;
+    for (const auto& [name, of] : bodies)
+      if (!names.count(name))
+        for (const std::string& body : of)
+        {
+          bool naming = false;
+          for (size_t i = 0; i < body.size() && !naming; ++i)
+            if (size_t end = cMacroLiteralEnd(body, i); end != i)
+              i = end;
+            else if ((isalpha((unsigned char)body[i]) || body[i] == '_') && (i == 0 || !isIdentChar(body[i - 1])))
+            {
+              std::string word = cMacroIdentifierAt(body, i);
+              naming = names.count(word) != 0;
+              i += word.size() - 1;
+            }
+          if (naming)
+          {
+            names.insert(name);
+            more = true;
+            break;
+          }
+        }
+  }
+  return names;
+}
+
+namespace
+{
   // A macro of a header whose macros are written out in the texts (writeOutHeaderMacros): a function-like one's
   // parameters and body, an object-like one's body.
   struct WrittenOutMacro
