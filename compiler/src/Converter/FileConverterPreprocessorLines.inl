@@ -704,18 +704,27 @@
             for (const Token& t : toks)
               if (t.offset >= outermost->end && t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
                 namedAfter = true;
-            if (literals && namedAfter && !outermost->classBody && !alias)
+            // A header's is its includers' too, in their namespaces as after them (Blender's BKE_node.hh, `#define
+            // NODE_CLASS_INPUT 0` in namespace blender::bke, which material.cc names in namespace blender and the shader
+            // nodes in their own; until 2026-12-08 the constant was blender::bke's, "not declared" there, 1,046 errors of
+            // kpp's check of Blender's conversion): before its namespace too, a constant of the program, where no file of
+            // the conversion gives the name another text (macroNamesOfSeveralTexts; one of several stays in its namespace,
+            // as another file's of the name would clash with it there).
+            bool includersOwn = !namedAfter && (isHeader() || includedElsewhere) && innermost->namespaceBlock &&
+                                macroNamesOfSeveralTexts && !macroNamesOfSeveralTexts->count(name);
+            if (literals && (namedAfter || includersOwn) && !outermost->classBody && !alias)
             {
               uint32_t before = outermost->begin;
               if (uint32_t externAt = outermostExternCAt(outermost->begin); externAt != UINT32_MAX)
                 before = toks[externAt].offset;
+              // (at the start of the namespace's line, before what is written there: an insertion at the end of the line
+              // before it went with that line where the conversion removes it, Blender's filelist_intern.hh `struct
+              // BlendHandle;` before `namespace blender {`, and its FILEDIR_NBR_ENTRIES_UNSET was lost)
               size_t lineStart = text.rfind('\n', before);
               std::string constant = (isHeader() || includedElsewhere ? "" : "private ") + declared + trailing;
-              if (lineStart == std::string_view::npos)
-                insert(0, constant + "\n");
-              else
-                insert(uint32_t(lineStart), "\n" + constant);
-              counts.add("macro constants of a namespace that the code after it names written before it");
+              insertBefore(lineStart == std::string_view::npos ? 0 : uint32_t(lineStart + 1), constant + "\n");
+              counts.add(namedAfter ? "macro constants of a namespace that the code after it names written before it"
+                                    : "a header's macro constants of a namespace written before it");
               return std::string();
             }
           }

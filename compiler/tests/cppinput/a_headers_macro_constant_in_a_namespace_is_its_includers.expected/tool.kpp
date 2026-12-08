@@ -1,0 +1,4 @@
+// A source file's macro of the name that limits.h defines otherwise (it does not include limits.h).
+private const auto MAX_ITEMS = 8;
+
+i32 tool_capacity() { return MAX_ITEMS; }

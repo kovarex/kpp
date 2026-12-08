@@ -1,0 +1,8 @@
+// A header's macro constant whose name a source file gives another text: it stays in its namespace, where the source
+// file's constant, private to it, does not clash with it.
+
+namespace blender::limits {
+const auto MAX_ITEMS = 4;
+
+inline i32 capacity() { return MAX_ITEMS; }
+}  // namespace blender::limits

@@ -2544,6 +2544,9 @@
     // The names of the values that may vary (convertToKpp's varyingNames, namesVaryingValue): an object-like macro that
     // names one is written out at its uses.
     const std::set<std::string>* varyingNames = nullptr;
+    // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
+    // macro constant in a namespace is written before the namespace where its name has one text.
+    const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;
     // The names the converted files declare functions by, members' too (convertToKpp): where the program declares
     // one, the macro of that name the conversion knows (knownFunctionMacros, argumentMacros) is not defined, as C++
     // could not declare it otherwise (Unreal's FWindowsPlatformAtomics::InterlockedIncrement, after winnt.h's macro

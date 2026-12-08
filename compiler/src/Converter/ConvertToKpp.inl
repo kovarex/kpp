@@ -833,6 +833,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const auto& [directory, macros] : includedHeaderMacros)
     for (const auto& [name, macro] : macros)
       functionMacroNames.insert(name);
+  // And the names of the object-like ones that the files give two or more texts, in any of their #if branches: a header's
+  // macro constant in a namespace goes before the namespace, as a constant of the program, where its name has one text
+  // (macroNamesOfSeveralTexts).
+  std::map<std::string, std::string> objectMacroTexts;
+  std::set<std::string> macroNamesOfSeveralTexts;
   for (const auto& [key, k] : inputByPath)
   {
     std::string_view t = inputs[k].text;
@@ -851,6 +856,42 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         ++e;
       if (e > n && e < t.size() && t[e] == '(')
         functionMacroNames.insert(std::string(t.substr(n, e - n)));
+      else if (size_t line = t.find_last_not_of(" \t", hash - 2);
+               e > n && (e == t.size() || !isIdentChar(t[e])) && (hash == 1 || line == std::string_view::npos || t[line] == '\n'))
+      {
+        // (a directive's, `#` first on its line, not a comment's `#define` in a sentence; its text: the rest of the line and
+        // of the lines it continues on, without comments, its spaces one)
+        std::string body;
+        for (size_t i = e; i < t.size() && t[i] != '\n';)
+          if (t[i] == '\\' && (t.compare(i + 1, 1, "\n") == 0 || t.compare(i + 1, 2, "\r\n") == 0))
+          {
+            i = t.find('\n', i) + 1;
+            body += ' ';
+          }
+          else if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
+          {
+            size_t q = i + 1;
+            while (q < t.size() && t[q] != t[i] && t[q] != '\n')
+              q += t[q] == '\\' ? 2 : 1;
+            q = std::min(q + 1, t.size());
+            body += t.substr(i, q - i);
+            i = q;
+          }
+          else if (t.compare(i, 2, "/*") == 0)
+          {
+            size_t c = t.find("*/", i + 2);
+            i = c == std::string_view::npos ? t.size() : c + 2;
+            body += ' ';
+          }
+          else if (t.compare(i, 2, "//") == 0)
+            break;
+          else
+            body += t[i] == '\t' || t[i] == '\r' ? ' ' : t[i], ++i;
+        size_t a = body.find_first_not_of(' '), b = body.find_last_not_of(' ');
+        std::string text = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
+        if (auto [it, added] = objectMacroTexts.emplace(std::string(t.substr(n, e - n)), text); !added && it->second != text)
+          macroNamesOfSeveralTexts.insert(it->first);
+      }
     }
   }
   // The names of the values the converted files declare that may differ between an object-like macro's definition and a
@@ -3747,6 +3788,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.leftOutFiles = &leftOutFiles;
     fc.functionMacroNames = &functionMacroNames;
     fc.varyingNames = &varyingNames;
+    fc.macroNamesOfSeveralTexts = &macroNamesOfSeveralTexts;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.cSystemDeclarations = &cSystemDeclarations;
     fc.cSystemTypes = &cSystemTypes;
