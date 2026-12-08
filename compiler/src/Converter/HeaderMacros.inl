@@ -442,6 +442,27 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
         }
       }
   }
+  // A C++ conversion's system headers as its build finds them, where its overrides have them: the C library's
+  // system-macros-PLATFORM.txt, in its format (SystemHeaders; Blender's kpp/tools/system-macros.py writes it with its C++
+  // build's flags). An #include of one defines its macros, which the #if lines after it test as the build's do, and
+  // they answer __has_include. Without them the converter reads no header that it does not convert, and an #if of such a
+  // macro answers as if it were undefined: Blender's Cycles took `RTC_VERSION < 40400`, Embree's older interface, its
+  // GHOST X11 text input the one without X11's X_HAVE_UTF8_STRING, and BLI_simd.hh left the flush-to-zero mode unset,
+  // without xmmintrin.h's _MM_SET_FLUSH_ZERO_MODE (154 of its #if lines outside volk.h's, and volk.h's Vulkan device
+  // table had none of its functions without VK_VERSION_1_0).
+  if (!cSources && !overridesDir.empty())
+  {
+    std::string name = "system-macros-" + convertPlatform + (convertPredefines.count("__aarch64__") ? "-arm64" : "") + ".txt", text;
+    if (readFile(overridesDir / name, text))
+    {
+      std::string error;
+      impl->cSystem = readSystemHeaders(text, error);
+      if (!error.empty())
+        impl->cDefineErrors.push_back(name + ", " + error);
+      impl->cSystem->file = name;
+      impl->cSystem->context = &buildDefines();
+    }
+  }
   // The #if names nothing defines that the library's C build leaves undefined too, one a line,
   // checked against clang-cl's -dM of each of its source files with the library's flags: any other
   // is an error (convertToKpp), as the converter does not read the C runtime's and Windows' headers

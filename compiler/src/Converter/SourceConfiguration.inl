@@ -1193,7 +1193,7 @@ struct SourceConfiguration::Impl
       if (j != SIZE_MAX)
         includers[j].insert(i);
       return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
-    }, &defines, base, cBuild, systemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
+    }, &defines, base, cBuild, includedSystemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
@@ -1217,7 +1217,7 @@ struct SourceConfiguration::Impl
       {
         size_t k = resolve(j, inner, innerAngled);
         return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
-      }, &defines, &here, cBuild, systemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
+      }, &defines, &here, cBuild, includedSystemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
       --contextDepth;
       if (result->pragmaOnce && result->guard.empty())
         result->onceFile = uint32_t(j);
@@ -1244,7 +1244,7 @@ struct SourceConfiguration::Impl
   std::map<std::string, std::string> cIncluderHeaders; // includer-headers.txt: a header, by file name -> the header its includers include first
   MacroTable cLibraryBase;                         // cDefines without the library's defines.txt: how the program's imports see its headers
   std::set<std::string> cKnownUndefined;           // undefined.txt: the #if names the library's C build leaves undefined
-  std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C build finds them
+  std::optional<SystemHeaders> cSystem;            // system-macros-PLATFORM.txt: its system headers, as its C (or C++) build finds them
   std::map<std::string, std::string> cSystemStrings; // and their string macros' literals (systemStringMacros)
   std::set<std::string> cSystemFunctions;            // and their function-like macros that are functions too (SystemHeaders)
   // The system headers' function-like macros a C file reaches, written out where its code calls them (systemFunctionMacros).
@@ -1313,6 +1313,9 @@ struct SourceConfiguration::Impl
     return it == byPath.end() ? SIZE_MAX : it->second;
   }
   const SystemHeaders* systemHeaders() const { return cBuild && cSystem ? &*cSystem : nullptr; }
+  // The system headers whose #include defines their macros as a file is preprocessed: a C library's (systemHeaders), and a
+  // C++ conversion's where its overrides have them (system-macros-PLATFORM.txt), which only its #if lines read.
+  const SystemHeaders* includedSystemHeaders() const { return cSystem ? &*cSystem : nullptr; }
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;
   std::vector<std::filesystem::path> roots;
