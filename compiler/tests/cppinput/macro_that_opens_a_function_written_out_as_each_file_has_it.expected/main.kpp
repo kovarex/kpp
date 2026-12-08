@@ -1,0 +1,6 @@
+i32 main()
+{
+  if (shader::shader_parser()(20) != 41)
+    return 1;
+  return function::function_parser() == nullptr ? 0 : 2;
+}

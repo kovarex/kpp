@@ -1,0 +1,2 @@
+# The predefines each file's build lacks (function.cpp's, a node built without the parser).
+function.cpp: WITH_PARSER

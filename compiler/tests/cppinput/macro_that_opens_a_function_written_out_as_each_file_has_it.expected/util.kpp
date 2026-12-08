@@ -1,0 +1,1 @@
+using ParseFunction = i32 (*)(i32);
