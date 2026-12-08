@@ -1,0 +1,36 @@
+// spec: `->` on an array is on its first element, as `*` and `[0]` are: the array converts to a pointer to that element (`red->limb[0]` of a `Limbs red;`, C's `typedef struct gf_s { ... } gf[1];`), its member read, written and called
+// found: OpenSSL 3.5.10 (2026-12-08): curve448's `red->limb[j]` of a `gf red;` and DES's `ks->ks->deslong` of DES_key_schedule's array of unions were "codegen does not support the type <unknown> of MemberExpr yet", 17 errors in a build of its conversion
+struct Field
+{
+  u32 limb[4];
+
+  u32 first() const { return this.limb[0]; }
+};
+using Limbs = Field[1];
+
+union Block
+{
+  u32 words[2];
+  u8 bytes[8];
+};
+
+struct Schedule
+{
+  Block ks[3];
+};
+
+i32 main()
+{
+  Limbs red;
+  red->limb[0] = 3;
+  Field several[2] = {};
+  several->limb[1] = 4;
+  (several + 1)->limb[2] = 5;
+  Schedule s = {};
+  s.ks->words[0] = 6;
+  Schedule* p = &s;
+  const Field constant[1] = { Field{ { 7, 0, 0, 0 } } };
+  u32 sum = red->limb[0] + several[0].limb[1] + several[1].limb[2] + p->ks->words[0];
+  std::println(sum, " ", red->first(), " ", constant->limb[0] + constant->first());
+  return 0;
+}

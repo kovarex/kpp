@@ -4632,7 +4632,10 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, int depth, const Exp
     return t;
   if (depth > Impl::maxArrowChain) // (never the class the chain stopped at: a member of that name there would be the wrong one)
     return types.unknown();
-  if (t->kind == TyKind::Pointer)
+  // An array's `->` is its first element's: the array converts to a pointer to that element ([conv.array]), as codegen's
+  // value of the array is. OpenSSL's curve448 reads `red->limb[j]` of a `gf red;` (`typedef struct gf_s {...} gf_s, gf[1];`)
+  // and DES `ks->ks->deslong` of DES_key_schedule's array of unions: the member's type was unknown, which codegen refused.
+  if (t->kind == TyKind::Pointer || t->kind == TyKind::Array)
     return t->inner;
   if (t->kind == TyKind::Class)
   {
