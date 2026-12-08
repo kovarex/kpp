@@ -64,6 +64,7 @@ struct Dependency
   std::String minimum;
   std::String path;
   std::Vector<std::String> configs; // its options, NAME=VALUE (kppConfig), without the library's name
+  std::Vector<std::String> platforms; // use(NAME, Platform)'s: the platforms whose builds use it; none, every one
 
   Dependency& config(std::StringView name, bool value) { kppConfig(this.configs, name, value ? "true" : "false"); return this; }
   Dependency& config(std::StringView name, i32 value) { kppConfig(this.configs, name, std::toString(value)); return this; }
@@ -81,6 +82,13 @@ void kppUse(Dependency& d, std::StringView name, std::StringView minimum, std::S
   d.name = name;
   d.minimum = minimum;
   d.path = path;
+}
+
+// use(NAME, Platform)'s platform, as kpp's one table of them names it (kppPlatformLibrary).
+Dependency& kppUseOn(Dependency& d, Platform platform)
+{
+  d.platforms.push_back(config::platformName(platform));
+  return d;
 }
 
 // What kpp writes into a program as build/kpp/buildinfo/TARGET/BuildInfo.kpp before its build, when build.kpp
@@ -265,6 +273,20 @@ struct Executable
     Dependency& d = this.uses.emplace_back();
     kppUse(d, name, "", source.path);
     return d;
+  }
+
+  // A kpp library for one platform's builds alone (`use("openssl", Platform::Linux)`: by their --target, as
+  // systemLibrary(NAME, Platform)), one use() for each platform; also with the lowest version, or its directory.
+  Dependency& use(std::StringView name, Platform platform) { return kppUseOn(this.use(name), platform); }
+
+  Dependency& use(std::StringView name, std::StringView minimum, Platform platform)
+  {
+    return kppUseOn(this.use(name, minimum), platform);
+  }
+
+  Dependency& use(std::StringView name, LibrarySource source, Platform platform)
+  {
+    return kppUseOn(this.use(name, source), platform);
   }
 
   // A C library of the project (Project::cLibrary) by its name.
@@ -585,6 +607,20 @@ struct Library
     kppUse(d, name, "", source.path);
     return d;
   }
+
+  // A kpp library for one platform's builds alone (`use("openssl", Platform::Linux)`: by their --target, as
+  // systemLibrary(NAME, Platform)), one use() for each platform; also with the lowest version, or its directory.
+  Dependency& use(std::StringView name, Platform platform) { return kppUseOn(this.use(name), platform); }
+
+  Dependency& use(std::StringView name, std::StringView minimum, Platform platform)
+  {
+    return kppUseOn(this.use(name, minimum), platform);
+  }
+
+  Dependency& use(std::StringView name, LibrarySource source, Platform platform)
+  {
+    return kppUseOn(this.use(name, source), platform);
+  }
 };
 
 // What `kpp measure` times (docs/build.md, "kpp measure"): build.kpp's edits, each a row of its
@@ -735,6 +771,20 @@ struct Project
     return d;
   }
 
+  // A kpp library for one platform's builds alone (`use("openssl", Platform::Linux)`: by their --target, as
+  // systemLibrary(NAME, Platform)), one use() for each platform; also with the lowest version, or its directory.
+  Dependency& use(std::StringView name, Platform platform) { return kppUseOn(this.use(name), platform); }
+
+  Dependency& use(std::StringView name, std::StringView minimum, Platform platform)
+  {
+    return kppUseOn(this.use(name, minimum), platform);
+  }
+
+  Dependency& use(std::StringView name, LibrarySource source, Platform platform)
+  {
+    return kppUseOn(this.use(name, source), platform);
+  }
+
   // A config:: constant of every cell.
   void config(std::StringView name, bool value) { kppConfig(this.configs, name, value ? "true" : "false"); }
   void config(std::StringView name, i32 value) { kppConfig(this.configs, name, std::toString(value)); }
@@ -798,6 +848,7 @@ void kppUses(std::String& out, const std::Deque<Dependency>& uses)
     kppLine(out, "use", d.name);
     kppLine(out, "use-minimum", d.minimum);
     kppLine(out, "use-path", d.path);
+    kppLines(out, "use-platform", d.platforms);
     kppLines(out, "use-config", d.configs);
   }
 }

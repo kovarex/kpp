@@ -526,6 +526,14 @@ void build(Project& project)
   `json.use("base64")` in a library. `use("json", "0.2")` also states the lowest version that will
   do; a lower one is an error. `use("json", local("../json"))` gives the library's directory,
   relative to the build.kpp that says it.
+- **For some platforms:** `use("openssl", Platform::Linux)` uses it in a build for that platform alone (its
+  `--target`, as `systemLibrary(NAME, Platform)`), one `use()` for each platform, after a lowest version or a
+  directory too (`use("openssl", "3.5.10", Platform::FreeBSD)`). A build for another platform leaves it out, its
+  sources, options and system libraries, and so the libraries it uses unless something else uses them there; such a
+  library need not support that platform (`targets()`), as a program for Windows and Linux uses the OpenSSL port on
+  Linux and Windows' own TLS on Windows. Its code is the platform's own: in files that say `requires
+  config::platform == Platform::Linux`. Every `use()` is resolved whichever platform a build is for, so build.lock
+  pins its release all the same (tests/project.ps1, sections publish and registry).
 - **Where `use("json")` looks,** in order:
   1. the project's `libraries/json` (the root project's, for the whole graph: so it is also the
      override of a library a library uses, and of the registry's later);

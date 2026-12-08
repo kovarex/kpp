@@ -40,6 +40,7 @@ namespace projects
   {
     std::string name, minimum, path;
     std::vector<std::string> configs; // its options' values given here (use(...).config): NAME=VALUE
+    std::vector<std::string> platforms; // use(NAME, Platform)'s: the platforms whose builds use it; none, every one
   };
 
   // An option a kpp library declares (Project.kpp's LibraryOption).
@@ -60,6 +61,7 @@ namespace projects
     std::string by;
     std::vector<Option> options;
     std::vector<std::pair<std::string, std::string>> configs; // NAME=VALUE, and which use() in which build.kpp
+    std::vector<Use> uses; // the libraries its build.kpp uses, each for its platforms (usedFor)
   };
 
   // A named configuration (docs/build.md, "Targets and configurations"), its bases' settings in and the
