@@ -345,8 +345,9 @@
       return tag != cDriverTags->end() ? &tag->second : nullptr;
     }
     // The struct of cDriverTags that a pointer type points to, through typedefs (`SDL_WindowData *`, `struct
-    // joystick_hwdata *`), or empty.
-    std::string cDriverTagPointee(Type* t) const
+    // joystick_hwdata *`) and through pointers to pointers (OpenSSL's `OSSL_RECORD_LAYER **retrl`), or empty. levels:
+    // the pointers that lead to it, 1 for `SDL_WindowData *`, 2 for `OSSL_RECORD_LAYER **`.
+    std::string cDriverTagPointee(Type* t, int* levels = nullptr) const
     {
       if (!cDriverTags || cDriverTags->empty())
         return {};
@@ -354,14 +355,25 @@
       if (!t || t->kind != NodeKind::PointerType)
         return {};
       Type* pointee = static_cast<PointerType*>(t)->pointee;
+      int pointers = 1;
       for (int depth = 0; depth < 16; ++depth)
       {
         pointee = cWithoutQualifiers(pointee);
+        if (pointee && pointee->kind == NodeKind::PointerType)
+        {
+          pointee = static_cast<PointerType*>(pointee)->pointee;
+          ++pointers;
+          continue;
+        }
         if (!pointee || pointee->kind != NodeKind::NamedType)
           return {};
         auto* named = static_cast<NamedType*>(pointee);
         if (cDriverTagNamed(named))
+        {
+          if (levels)
+            *levels = pointers;
           return std::string(symbols.name(named->name.parts[0].symbol));
+        }
         Decl* d = named->resolved;
         if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef))
           return {};
@@ -372,9 +384,10 @@
     // Whose a pointer to a struct of cDriverTags is where a driver's code has it: the core's, a declaration in a file that
     // sees no driver's definition of it (SDL_Window's `SDL_WindowData *internal`, read as `window->internal`; a core
     // function's result), or this file's driver's (any other here: a local, a parameter, a cast, a member of the driver's
-    // own structs). The two are one type in C, two in kpp. None: no such pointer.
+    // own structs). The two are one type in C, two in kpp. None: no such pointer. levelsOut: the pointers that lead to
+    // the struct (cDriverTagPointee's levels).
     enum class CDriverSide { None, Core, Driver };
-    CDriverSide cDriverSideOf(Expr* e, std::string* tagOut = nullptr)
+    CDriverSide cDriverSideOf(Expr* e, std::string* tagOut = nullptr, int* levelsOut = nullptr)
     {
       if (!e || !cDriverTags || cDriverTags->empty())
         return CDriverSide::None;
@@ -384,23 +397,49 @@
       // SDL_PrivateAudioData *)SDL_calloc(...)` gives its driver's h the core's pointer)
       if (auto* assign = e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
           assign && !assign->isKeyword && P(assign->op) == P::Assign)
-        return cDriverSideOf(assign->lhs, tagOut);
+        return cDriverSideOf(assign->lhs, tagOut, levelsOut);
       // (a conditional's is its values': the core's where one is and the other is none, X11's `SDL_WindowData
       // *parent_data = parent ? parent->internal : NULL;`; none where they differ)
       if (e->kind == NodeKind::ConditionalExpr)
       {
         auto* c = static_cast<ConditionalExpr*>(e);
         std::string thenTag, elseTag;
-        CDriverSide thenSide = cDriverSideOf(c->then ? c->then : c->cond, &thenTag), elseSide = cDriverSideOf(c->else_, &elseTag);
-        if (thenSide != CDriverSide::None && elseSide != CDriverSide::None && (thenSide != elseSide || thenTag != elseTag))
+        int thenLevels = 0, elseLevels = 0;
+        CDriverSide thenSide = cDriverSideOf(c->then ? c->then : c->cond, &thenTag, &thenLevels),
+                    elseSide = cDriverSideOf(c->else_, &elseTag, &elseLevels);
+        if (thenSide != CDriverSide::None && elseSide != CDriverSide::None &&
+            (thenSide != elseSide || thenTag != elseTag || thenLevels != elseLevels))
           return CDriverSide::None;
         if (tagOut)
           *tagOut = thenSide != CDriverSide::None ? thenTag : elseTag;
+        if (levelsOut)
+          *levelsOut = thenSide != CDriverSide::None ? thenLevels : elseLevels;
         return thenSide != CDriverSide::None ? thenSide : elseSide;
       }
       Decl* d = nullptr;
       Type* type = nullptr;
-      if (e->kind == NodeKind::NameExpr)
+      // (an address, `&x`, is x's: a driver's own struct, OpenSSL's bio_core_test.c `OSSL_CORE_BIO corebio;` given as
+      // `&corebio` to the core's `BIO_new_from_core_bio(OSSL_LIB_CTX *, OSSL_CORE_BIO *)`, the driver's; a member of
+      // the core's that points to the struct, the core's)
+      auto* address = e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
+      if (address && !address->isKeyword && !address->postfix && P(address->op) == P::Amp)
+      {
+        Expr* operand = address->operand;
+        while (operand && operand->kind == NodeKind::ParenExpr)
+          operand = static_cast<ParenExpr*>(operand)->inner;
+        if (operand && operand->kind == NodeKind::NameExpr)
+          d = static_cast<NameExpr*>(operand)->resolved;
+        else if (operand && operand->kind == NodeKind::MemberExpr)
+        {
+          auto* m = static_cast<MemberExpr*>(operand);
+          if (m->member.parts.size() == 1)
+            d = cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow);
+          if (!d)
+            d = m->resolved;
+        }
+        type = cTypeOf(e);
+      }
+      else if (e->kind == NodeKind::NameExpr)
         type = cDeclType(d = static_cast<NameExpr*>(e)->resolved);
       else if (e->kind == NodeKind::MemberExpr)
       {
@@ -422,11 +461,14 @@
       }
       else
         type = cTypeOf(e);
-      std::string tag = cDriverTagPointee(type);
+      int levels = 0;
+      std::string tag = cDriverTagPointee(type, &levels);
       if (tag.empty())
         return CDriverSide::None;
       if (tagOut)
         *tagOut = tag;
+      if (levelsOut)
+        *levelsOut = levels;
       return d && cDeclOfTheCore(d, tag) ? CDriverSide::Core : CDriverSide::Driver;
     }
     // Whether a declaration is in a file that sees another definition of the struct tag than this file's driver's: the
@@ -560,7 +602,8 @@
     void cDriverBaseCast(Expr* base)
     {
       std::string tag;
-      if (cDriverSideOf(base, &tag) != CDriverSide::Core)
+      int levels = 0;
+      if (cDriverSideOf(base, &tag, &levels) != CDriverSide::Core || levels != 1)
         return;
       uint32_t first = cFirstToken(base), last = cLastToken(base);
       if (last == UINT32_MAX || first >= toks.size())
@@ -574,7 +617,8 @@
     void cDriverDerefCast(Expr* operand)
     {
       std::string tag;
-      if (cDriverSideOf(operand, &tag) != CDriverSide::Core)
+      int levels = 0;
+      if (cDriverSideOf(operand, &tag, &levels) != CDriverSide::Core || levels != 1)
         return;
       cWriteCast(operand, cDriverTags->at(tag).renamed + " *",
                  "pointers of the core to a struct each driver defines cast to the driver's where it reads its members (C)");
@@ -598,13 +642,16 @@
       cInsertClosing(endOffset(last), ")");
       counts.add("C casts of postfix expressions parenthesized");
     }
-    // A pointer value given to a pointer of the other side (cDriverSideOf): cast to it, as C's one type takes it. Whether
-    // it was.
+    // A pointer value given to a pointer of the other side (cDriverSideOf): cast to it, as C's one type takes it, a
+    // pointer to such a pointer too (OpenSSL's tls13encryptiontest.c, whose `OSSL_RECORD_LAYER *wrl` is the record layer
+    // methods' struct, gives `&wrl` to the core's `new_record_layer(..., OSSL_RECORD_LAYER **retrl)`). Whether it was.
     bool cDriverValueCast(Expr* value, Type* target, CDriverSide targetSide)
     {
-      std::string valueTag, targetTag = cDriverTagPointee(target);
-      CDriverSide valueSide = cDriverSideOf(value, &valueTag);
-      if (valueSide == CDriverSide::None || targetSide == CDriverSide::None || valueSide == targetSide || valueTag != targetTag)
+      int valueLevels = 0, targetLevels = 0;
+      std::string valueTag, targetTag = cDriverTagPointee(target, &targetLevels);
+      CDriverSide valueSide = cDriverSideOf(value, &valueTag, &valueLevels);
+      if (valueSide == CDriverSide::None || targetSide == CDriverSide::None || valueSide == targetSide || valueTag != targetTag ||
+          valueLevels != targetLevels)
         return false;
       cWriteCast(value, cDriverSpelling(cWithoutQualifiers(target), targetSide), cDriverCastLabel);
       return true;
@@ -615,8 +662,10 @@
     void cDriverComparison(Expr* a, Expr* b)
     {
       std::string tagA, tagB;
-      CDriverSide sideA = cDriverSideOf(a, &tagA), sideB = cDriverSideOf(b, &tagB);
-      if (sideA == CDriverSide::None || sideB == CDriverSide::None || sideA == sideB || tagA != tagB)
+      int levelsA = 0, levelsB = 0;
+      CDriverSide sideA = cDriverSideOf(a, &tagA, &levelsA), sideB = cDriverSideOf(b, &tagB, &levelsB);
+      if (sideA == CDriverSide::None || sideB == CDriverSide::None || sideA == sideB || tagA != tagB || levelsA != 1 ||
+          levelsB != 1)
         return;
       cWriteCast(sideA == CDriverSide::Core ? a : b, cDriverTags->at(tagA).renamed + " *", cDriverCastLabel);
     }
@@ -885,6 +934,17 @@
             Type* t = cBare(cTypeOf(u->operand));
             return t && t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee : nullptr;
           }
+          // (an address, `&x`: a pointer to x's type, OpenSSL's property_test.c `ossl_method_store_add(store, &prov,
+          // ...)` of its own `OSSL_PROVIDER prov`)
+          if (!u->isKeyword && u->op == uint32_t(P::Amp) && !u->postfix)
+            if (Type* t = cTypeOf(u->operand))
+            {
+              PointerType& pointer = cAddressTypes.emplace_back();
+              pointer.kind = NodeKind::PointerType;
+              pointer.token = t->token;
+              pointer.pointee = t;
+              return &pointer;
+            }
           return nullptr;
         }
         case NodeKind::BinaryExpr:
@@ -1946,7 +2006,8 @@
     // writes them (cMacroTextAt), in parentheses or not: OpenSSL gives core_names.h's `#define OSSL_DIGEST_NAME_SHA1
     // "SHA1"` to an OSSL_ITEM's `void *ptr` (`{ NID_sha1, OSSL_DIGEST_NAME_SHA1 }`), and its `#define
     // OSSL_KDF_PARAM_DIGEST OSSL_ALG_PARAM_DIGEST` is a string too. C types a literal char[N], whose characters the
-    // program must not change but may point to as a `char *`, kpp as C++ does, const char[N].
+    // program must not change but may point to as a `char *`, kpp as C++ does, const char[N]. The address of one of its
+    // characters counts too: OpenSSL's test_test.c `TEST_str_eq(p = &("123456"[1]), "23456")` of its `char *p`.
     bool cStringLiteral(Expr* e)
     {
       while (e && e->kind == NodeKind::ParenExpr)
@@ -1955,6 +2016,14 @@
         return false;
       if (e->kind == NodeKind::ConditionalExpr)
         return cStringLiteral(static_cast<ConditionalExpr*>(e)->then) || cStringLiteral(static_cast<ConditionalExpr*>(e)->else_);
+      if (auto* u = e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr)
+      {
+        Expr* operand = u->operand;
+        while (operand && operand->kind == NodeKind::ParenExpr)
+          operand = static_cast<ParenExpr*>(operand)->inner;
+        return !u->isKeyword && !u->postfix && P(u->op) == P::Amp && operand && operand->kind == NodeKind::IndexExpr &&
+               cStringLiteral(static_cast<IndexExpr*>(operand)->base);
+      }
       if (e->kind == NodeKind::NameExpr)
       {
         auto* name = static_cast<NameExpr*>(e);
@@ -3530,6 +3599,7 @@
       return &pointer;
     }
     std::deque<PointerType> cAdjustedParameters; // (cParameterType's pointers, which stay where they are)
+    std::deque<PointerType> cAddressTypes; // (cTypeOf's pointers of addresses, `&x`, which stay where they are)
     // A call of C's math functions: each double parameter's argument that is not a double already is
     // converted to one, as C converts it (see cMathDoubleParameters).
     void cMathArguments(CallExpr* call, std::string_view function)
@@ -3783,7 +3853,28 @@
           }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
-            cConvertArguments(call, cOwnFunctionFor(static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved)));
+          {
+            // (a call of a function-like macro of the file's, or of a header's, that one of the program's functions is
+            // named as too: C calls the macro, whose arguments go as the function its body gives them to takes them,
+            // cMacroParameterTargets, where the parse takes the function: OpenSSL's bss_dgram_pair.c `#define
+            // ring_buf_push(r, num_bytes) ring_buf_push_pop((r), 0, (num_bytes))` of its own struct ring_buf, beside
+            // ring_buf.h's function ring_buf_push of another struct ring_buf, the QUIC streams'; not `(name)(...)`, which
+            // C does not expand)
+            auto* named = static_cast<NameExpr*>(callee);
+            const LocalMacro* lm = call->callee == callee && named->name.parts.size() == 1 && named->name.parts[0].symbol != UINT32_MAX &&
+                                           callee->token < toks.size()
+                                     ? localMacroAt(std::string(symbols.name(named->name.parts[0].symbol)), toks[callee->token].offset)
+                                     : nullptr;
+            if (lm && !lm->system && !lm->params.empty())
+            {
+              for (const auto& [index, type] : cMacroParameterTargets(*lm, toks[callee->token].offset))
+                if (index < call->args.size() && !cIntegerToEnumeration(call->args[index], type) &&
+                    !cZeroMacroToNullPointer(call->args[index], type))
+                  cConvertPointer(call->args[index], type);
+            }
+            else
+              cConvertArguments(call, cOwnFunctionFor(static_cast<FunctionDecl*>(named->resolved)));
+          }
           else if (FunctionDecl* own = cOwnFunctionDeclaredByType(callee))
             cConvertArguments(call, own);
           else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)

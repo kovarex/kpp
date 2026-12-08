@@ -1,0 +1,21 @@
+private HANDLE *kept = nullptr;
+
+extern "C" HANDLE *handle_keep(HANDLE *handle)
+{
+  kept = handle;
+  return handle;
+}
+
+extern "C" int handle_take(HANDLE **out)
+{
+  *out = kept;
+  return kept != nullptr;
+}
+
+extern "C" int handle_peek(const HANDLE **out)
+{
+  *out = kept;
+  return kept != nullptr;
+}
+
+extern "C" const HANDLES core_handles = {handle_take};

@@ -1,0 +1,7 @@
+/* (a user of the header's ring, as quic_sstream.c is of ring_buf.h's) */
+private struct internal_ring sent;
+
+extern "C" size_t stream_push(size_t count)
+{
+  return ring_push(&sent, count);
+}

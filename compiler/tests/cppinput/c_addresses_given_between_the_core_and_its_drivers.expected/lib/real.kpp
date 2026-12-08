@@ -1,0 +1,17 @@
+struct lib_handle_st
+{
+  long id;
+};
+
+extern "C" long handle_id(void)
+{
+  lib_handle_st *handle = (lib_handle_st*)malloc(sizeof(*handle));
+  lib_handle_st *back = nullptr;
+  long id = -1;
+  handle->id = 7;
+  handle_keep((HANDLE*)handle);
+  if (handle_take((HANDLE**)(&back)))
+    id = back->id;
+  free(handle);
+  return id;
+}

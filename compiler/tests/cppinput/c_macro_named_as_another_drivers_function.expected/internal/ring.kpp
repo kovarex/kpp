@@ -1,0 +1,15 @@
+// macro written out at its uses: RING_H
+
+/* (the streams' ring, as OpenSSL's include/internal/ring_buf.h has its struct ring_buf and its static inline functions,
+   ring_buf_push among them) */
+struct internal_ring
+{
+  unsigned char data[16];
+  size_t head;
+};
+
+inline size_t ring_push(struct internal_ring *r, size_t count)
+{
+  r->head += count;
+  return r->head;
+}

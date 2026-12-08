@@ -1,0 +1,22 @@
+struct test_handle_st
+{
+  int dummy;
+  int value;
+};
+
+extern "C" int test_run(void)
+{
+  test_handle_st mine = {0, 42};
+  test_handle_st *back = nullptr;
+  const test_handle_st *peeked = nullptr;
+  if ((test_handle_st *)handle_keep((HANDLE*)(&mine)) != &mine)
+    return 1;
+  if (!handle_take((HANDLE**)(&back)) || back->value != 42)
+    return 2;
+  if (!handle_peek((const HANDLE**)(&peeked)) || peeked->value != 42)
+    return 3;
+  back = nullptr;
+  if (!core_handles.take((HANDLE**)(&back)) || back != &mine)
+    return 4;
+  return handle_id() == 7 ? 0 : 5;
+}
