@@ -2050,6 +2050,11 @@ by one, again at every upstream update.
 - A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
   file never names again, goes: C++ sees it in that translation unit only, where nothing calls it, and in kpp every
   file would see it beside the program's function of its name. One the file names stays.
+- A namespace's name that C++ looks up where it is written (the first name of a qualified name, a using-directive's or
+  a namespace alias's namespace) is written as the translation unit finds it, the whole namespace from the global one
+  (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where a namespace around the code
+  declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
+  every file's namespaces, and would find that one.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.

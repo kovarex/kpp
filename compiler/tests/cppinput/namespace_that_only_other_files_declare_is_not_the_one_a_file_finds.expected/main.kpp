@@ -1,0 +1,8 @@
+i32 main()
+{
+  i32 keyed = lib::ed::object::keyed(1);
+  i32 inserted = lib::ed::object::inserted(3);
+  i32 aliased = lib::ed::object::aliased(4);
+  i32 posed = lib::ed::anim::pose(5);
+  return keyed == 2 && inserted == 6 && aliased == 13 && posed == 1006 ? 0 : 1;
+}

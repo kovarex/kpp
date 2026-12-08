@@ -2685,6 +2685,12 @@
     // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
     std::vector<std::pair<uint32_t, uint32_t>> stdDirectiveRanges;
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
+    // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's
+    // blender::ed::animrig and blender::animrig), by the name, as ScopeNames keys, and those of them this file's
+    // translation unit declares, in the file and the headers it includes, directly or not (convertToKpp): where C++ finds
+    // a namespace of such a name further out than kpp does (namespaceAsTranslationUnitFinds).
+    const std::map<std::string, std::set<std::string>>* nestedNamespaces = nullptr;
+    const std::set<std::string>* visibleNamespaces = nullptr;
     // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
     // found bare, and the names of chrono's that block declares itself (a local `hours`), which are not chrono's.
     uint32_t chronoUsingEnd = 0;

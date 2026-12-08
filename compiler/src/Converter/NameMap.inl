@@ -340,6 +340,24 @@
       }
   }
 
+  // The namespaces decls declare, by their ScopeNames keys (`namespace a::b {` declares "a::" and "a::b::"); none in an
+  // anonymous one, whose names are its file's.
+  void collectNamespacePaths(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::set<std::string>& out)
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        if (name.empty() || name.compare(0, 2, "::") == 0)
+          continue;
+        for (size_t end = name.find("::"); end != std::string::npos; end = name.find("::", end + 2))
+          out.insert(prefix + name.substr(0, end) + "::");
+        out.insert(prefix + name + "::");
+        collectNamespacePaths(n->decls, prefix + name + "::", symbols, out);
+      }
+  }
+
   // Each directive collectNamespaceDirectives found as the ScopeNames key of the namespace it names, looked up as C++
   // does, from the namespace it is written in outwards (`using namespace Math;` in UE::Geometry names UE::Math where UE
   // has a Math), `::UE::Math` in the global namespace alone. One naming a namespace the program declares nothing in
