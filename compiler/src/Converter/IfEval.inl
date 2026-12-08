@@ -276,6 +276,10 @@
           guess();
           return Value{};
         }
+        // (C++: the build's answer where the conversion has its system headers and they name the header, Blender's
+        // fast_float.h `__has_include(<endian.h>)`; else the standard headers the game asks about)
+        if (system && (system->found.count(header) || system->failing.count(header) || system->missing.count(header)))
+          return truth(!system->missing.count(header));
         return truth(availableHeaders.count(header) != 0);
       }
       if (name.empty())

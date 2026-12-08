@@ -1,0 +1,7 @@
+// The case's system headers as its build would find them (kpp's SystemHeaders, the format of a C library's
+// system-macros-PLATFORM.txt): what an #include of each defines. Blender's kpp/tools/system-macros.py writes its own.
+#include <fakelib/version.h>
+#define FAKELIB_VERSION 40401
+#define FAKELIB_HAS_UTF8 1
+#define FAKELIB_MAKE_VERSION(major, minor) ((major) * 10000 + (minor) * 100)
+missing <fakelib/windows_only.h>

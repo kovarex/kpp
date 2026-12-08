@@ -1,0 +1,13 @@
+// cppinput: a C++ conversion whose overrides have its system headers (system-macros-PLATFORM.txt, the format of a C
+// library's: what an #include of each defines as the build finds it) takes the #if branches its build takes after an
+// #include of one: a version a function-like macro of the header makes (Blender's Cycles: Embree's `RTC_VERSION >= 40400`),
+// a macro the header defines (X11's X_HAVE_UTF8_STRING), and __has_include of a header the build finds or does not. The
+// converter read no header it did not convert: each such macro was undefined, and the branches the older interface's,
+// a silent wrong answer, and __has_include named only some standard headers.
+
+private i32 before() { return 0; } // (before the #include, the header's macros are not there, as in the build)
+
+private i32 api() { return 4; }
+private i32 text_input() { return 8; }
+private i32 found() { return 1; }
+i32 main() { return before() == 0 && api() == 4 && text_input() == 8 && found() == 1 ? 0 : 1; }

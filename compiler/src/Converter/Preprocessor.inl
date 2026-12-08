@@ -1618,11 +1618,13 @@
             // <netinet/in.h>, whose INADDR_LOOPBACK, defined `#ifndef INADDR_LOOPBACK`, socketpair.c defines too,
             // after its includes).)
             std::string spelled = rest.substr(open, close - open + 1);
+            // (a C++ conversion's: its build, Blender's, with the build's flags)
+            std::string build = c ? "the library's C build" : "the build", flags = c ? "the library's flags" : "the build's flags";
             if (system && system->missing.count(name))
-              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which the library's C build does not find on this platform (" +
+              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which " + build + " does not find on this platform (" +
                                                                system->file + "): the build takes no branch that includes it"});
             else if (system && system->failing.count(name))
-              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which does not compile alone with the library's flags on this platform (" +
+              out.systemErrors.push_back({uint32_t(start), "an #include of " + spelled + ", which does not compile alone with " + flags + " on this platform (" +
                                                                system->file + "), so the converter does not know what it defines"});
             else if (system)
               if (auto found = system->found.find(name); found != system->found.end())
