@@ -2702,12 +2702,14 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
     const ParsedFile* askedIn = current && file ? file : nullptr;
     uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
     record->memberOf = classTy;
+    record->owner.store(std::thread::id()); // no thread's until one takes it over (instantiateFunction's recursion check)
     record->queued.store(1);
     Impl::MemberTask task{classTy, def, askedIn, askedAt, instantiationDepth};
     task.rootFile = activeSubst ? rootFile : askedIn;
     task.rootToken = activeSubst ? rootToken : askedAt;
     task.claimedMember = record;
     impl.queueMemberBody(task);
+    impl.takeoverTestQueued(record);
     return;
   }
   checkDemandedMember(def, classTy, record);
@@ -2999,7 +3001,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         return inst->deducedReturn;
       }
       if (inst->owner.load() == std::this_thread::get_id())
-        return nullptr; // Recursive auto function.
+        return nullptr; // Recursive auto function (a queued check is no thread's: taken over by another, it is waited for).
       ++impl.instWaits;
       for (int seen = inst->state.load(std::memory_order_acquire); seen != 2; seen = inst->state.load(std::memory_order_acquire))
         inst->state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
@@ -3015,8 +3017,14 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
     // While the files are resolved: a check nobody waits for is a task for whichever worker
     // is free (docs/compile-speed.md, "The front end in parallel"), not a weight on the file that asked first.
     inst->task = std::make_unique<Impl::FunctionInstanceTask>(std::move(task));
+    // No thread's until one takes it over (above: the recursion check). The claim named this thread, and a
+    // worker that takes it over names itself only once it runs it: in between, this thread asking for its
+    // result (a constant evaluation of the call this walk typed) took it for its own recursion, and the
+    // evaluator ran the template's own body, whose `requires { T::mark; }` is no instance's.
+    inst->owner.store(std::thread::id());
     inst->queued.store(1);
     impl.queueMemberBody({nullptr, nullptr, nullptr, 0, 0, inst});
+    impl.takeoverTestQueued(inst);
     return nullptr;
   }
   return runFunctionInstance(inst, task);

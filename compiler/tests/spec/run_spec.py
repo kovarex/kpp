@@ -27,6 +27,8 @@ snippet says what it is about:
                                                   windows has windows-gnu too, windows-msvc is MSVC's ABI alone)
     // arch: x86_64 (why)                        (the snippet is about that processor alone, x86's SSE or cpuid:
                                                   skipped for the others' targets, linux-arm64's)
+    // env: KPP_TEST_TAKEOVER=hasMark            (the snippet's build has this in its environment: a test hook of
+                                                  the compiler's, one that forces a race of its threads)
 
 Statuses: pass, FAIL (a regression), pending (a known gap, still failing), fixed (a pending
 snippet that passes: remove its pending line).
@@ -269,6 +271,10 @@ def program_env(exe):
     env["TEMP"] = env["TMP"] = temp
     return env
 
+def build_env(info):
+    """The environment of a snippet's build: this process's, with what its `// env:` lines add (None: this process's)."""
+    return {**os.environ, **info["env"]} if info["env"] else None
+
 def wsl_path(path):
     drive, rest = os.path.splitdrive(os.path.abspath(path))
     return "/mnt/" + drive[0].lower() + rest.replace("\\", "/")
@@ -294,12 +300,12 @@ AREA_TITLES = {
 
 def header(path):
     info = {"spec": os.path.splitext(os.path.basename(path))[0], "factorio": "", "pending": None, "errors": [], "warnings": [], "no-warnings": [], "run": None, "test": None,
-            "exit": None, "kpp": "", "target": None, "arch": None, "this": "", "steps": ""}
+            "exit": None, "kpp": "", "target": None, "arch": None, "this": "", "steps": "", "env": {}}
     with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("//--- step"):
                 break # (a snippet of steps: each step's own expect and error lines are its own)
-            m = re.match(r"//\s*(spec|factorio|pending(?: on [\w -]+?)?|error|warning|no-warning|run|test|exit|kpp|target|arch|this|steps):\s*(.*)", line.strip())
+            m = re.match(r"//\s*(spec|factorio|pending(?: on [\w -]+?)?|error|warning|no-warning|run|test|exit|kpp|target|arch|this|steps|env):\s*(.*)", line.strip())
             if not m:
                 if line.strip() and not line.startswith("//"):
                     break
@@ -313,6 +319,9 @@ def header(path):
                     info["pending"] = m.group(2).strip()
             elif m.group(1) in ("error", "warning", "no-warning"):
                 info[m.group(1) + "s"].append(m.group(2).strip())
+            elif m.group(1) == "env":
+                name, _, value = m.group(2).strip().partition("=")
+                info["env"][name.strip()] = value.strip()
             else:
                 info[m.group(1)] = m.group(2).strip()
     return info
@@ -434,7 +443,7 @@ def build_and_run(path, area, name, work):
     # (macOS with the stand-in SDK: the link deferred, unless the snippet names its own SDK)
     defer = ["--defer-link"] if TARGET in MACOS_TARGETS and MACOS_STAND_IN and not NATIVE and "--sysroot" not in info["kpp"] else []
     try:
-        c = subprocess.run([KPP, "--quiet", *extra_for(info), *shlex.split(info["kpp"]), *modules, *libs, *defer, "--exe", exe, *sources], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        c = subprocess.run([KPP, "--quiet", *extra_for(info), *shlex.split(info["kpp"]), *modules, *libs, *defer, "--exe", exe, *sources], env=build_env(info), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
         result["status"] = "FAIL"; result["note"] = "compiler timed out"; return finish(result)
     if info["errors"]:
@@ -572,7 +581,7 @@ def run_command(path, info, libs, expected_path, result, work):
             cwd = os.path.join(work, "project")
             shutil.copytree(project, cwd)
     try:
-        r = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=360)
+        r = subprocess.run(command, cwd=cwd, env=build_env(info), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=360)
     except subprocess.TimeoutExpired:
         result["status"] = "FAIL"; result["note"] = f"kpp {command[len(extra) + len(libs) + 2]} timed out"; return result
     want = int(info["exit"]) if info["exit"] is not None else None
@@ -667,7 +676,7 @@ def run_steps(path, info, work, options, result):
                             f.write(content)
             started = time.time()
             try:
-                c = subprocess.run([KPP, "--server", "--verify-incremental", *arguments], capture_output=True, text=True, encoding="utf-8",
+                c = subprocess.run([KPP, "--server", "--verify-incremental", *arguments], env=build_env(info), capture_output=True, text=True, encoding="utf-8",
                                    errors="replace", timeout=300)
             except subprocess.TimeoutExpired:
                 result["status"] = "FAIL"; result["note"] = f"{step}: the compiler timed out"; return result

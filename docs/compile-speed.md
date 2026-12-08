@@ -44,8 +44,10 @@ The files are read, lexed and parsed on every thread (`-j N`, the hardware threa
 takes the files' walks and the template instances' checks as tasks (GlobalScope::resolveAll), so that no file
 drags the instances it asks for onto its own thread. A class instance's member functions are checked where
 something uses them, as C++ instantiates a member function's definition; its virtual functions and destructor
-with the class, since its vtable names them. A walk that needs an instance's deduced return type checks it on
-the spot, at its own depth, whoever queued it.
+with the class, since its vtable names them. A walk that needs an instance's result (its deduced return type, or
+the body the compile-time evaluator runs) checks it on the spot, at its own depth, whoever queued it. A queued check
+belongs to no thread until one takes it over, so one that another thread has taken is waited for, also by the walk
+that queued it; only a check that the asking thread itself is running is a recursion.
 
 The output does not depend on the thread count or on timing: the report, the errors and the IR are the same,
 byte for byte, at 1, 8 and 32 threads, and under load (tests/determinism.ps1, tests/concurrency.ps1).

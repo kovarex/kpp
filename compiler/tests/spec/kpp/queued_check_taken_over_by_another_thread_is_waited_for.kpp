@@ -1,0 +1,92 @@
+// spec: a check of an instance that a walk queued and another thread took over is waited for when that walk asks for its result, not taken for its own recursion (KPP_TEST_TAKEOVER makes the other thread take it over first, every time)
+// env: KPP_TEST_TAKEOVER=hasMark
+// Box<T>'s layout reads viaFunction and viaMember: the walk of each initializer's copy queues the check of hasMark<T>()
+// or Traits<T>::hasMark() and then evaluates it. Until 2026-12-08 the queued check still named the thread that queued
+// it until the thread that took it over named itself, and the first, asking in between, took the instance for its own
+// recursion: the evaluation ran the template's own body, whose requirement is no instance's, and a constant read both
+// ways (about once in a hundred builds of Unreal Engine's BlankProgram, TOptional<TSharedPtr<FElement, 1>>).
+template<typename T>
+constexpr bool hasMark()
+{
+  if constexpr (requires { T::mark; })
+    return true;
+  return false;
+}
+
+template<typename T>
+struct Traits
+{
+  static constexpr bool hasMark()
+  {
+    if constexpr (requires { T::mark; })
+      return true;
+    return false;
+  }
+};
+
+template<typename T>
+struct Box
+{
+  static constexpr bool viaFunction = hasMark<T>();
+  static constexpr bool viaMember = Traits<T>::hasMark();
+
+  i32 describe() const
+  {
+    i32 n = 0;
+    if constexpr (This::viaFunction)
+      n += 1;
+    if constexpr (This::viaMember)
+      n += 2;
+    return n;
+  }
+
+  std::Conditional<viaFunction, u8, u64> first = 0;
+  std::Conditional<viaMember, u16, u32> second = 0;
+};
+
+struct Red
+{
+  static constexpr i32 mark = 1;
+};
+
+struct Green
+{
+  static constexpr i32 mark = 2;
+};
+
+struct Blue
+{
+  static constexpr i32 mark = 3;
+};
+
+struct Iron
+{
+  i32 weight = 0;
+};
+
+struct Copper
+{
+  i32 weight = 0;
+};
+
+struct Stone
+{
+  i32 weight = 0;
+};
+
+template<typename T>
+void report(Box<T> box)
+{
+  std::println(box.describe(), " ", sizeof(box.first), " ", sizeof(box.second));
+}
+
+i32 main()
+{
+  report(Box<Red>{});
+  report(Box<Green>{});
+  report(Box<Blue>{});
+  report(Box<Iron>{});
+  report(Box<Copper>{});
+  report(Box<Stone>{});
+  return 0;
+}

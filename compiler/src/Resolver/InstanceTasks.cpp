@@ -11,6 +11,28 @@ auto GlobalScope::Impl::queueMemberBody(const MemberTask& t) -> void
   memberTaskCv.notify_one();
 }
 
+auto GlobalScope::Impl::takeoverTested(const InstanceRecord* inst) -> bool
+{
+  static const char* name = std::getenv("KPP_TEST_TAKEOVER");
+  if (!name || !inst->of || inst->of->kind != NodeKind::FunctionDecl)
+    return false;
+  const QualifiedName& named = static_cast<const FunctionDecl*>(inst->of)->name;
+  return !named.empty() && named.last().symbol != UINT32_MAX && symbols.name(named.last().symbol) == name;
+}
+
+auto GlobalScope::Impl::takeoverTestQueued(const InstanceRecord* inst) -> void
+{
+  if (takeoverTested(inst))
+    for (int waited = 0; waited < 1000 && inst->queued.load() == 1; ++waited)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+auto GlobalScope::Impl::takeoverTestTaken(const InstanceRecord* inst) -> void
+{
+  if (takeoverTested(inst))
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
 auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
 {
   if (const DeclWalk* dw = t.declWalk.get())
@@ -35,6 +57,7 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
     // A function instance's check, unless a walk that needed its result took it over first.
     if (inst->queued.exchange(0) != 1)
       return;
+    takeoverTestTaken(inst);
     const FunctionInstanceTask& ft = *inst->task;
     if (!ft.def->file || !ft.def->file->tokens)
     {
@@ -52,6 +75,8 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
   // A member a use claimed and queued (demandMember), unless a walk that needed it took it over first.
   if (t.claimedMember && t.claimedMember->queued.exchange(0) != 1)
     return;
+  if (t.claimedMember)
+    takeoverTestTaken(t.claimedMember);
   auto* c = static_cast<ClassDecl*>(t.classTy->decl);
   if (!c->file || !c->file->tokens)
     return;

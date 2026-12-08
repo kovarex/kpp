@@ -570,7 +570,7 @@
     };
 
     std::atomic<int> state{0}; // 1 being built (by owner), 2 built
-    std::atomic<std::thread::id> owner; // who builds it (whoever takes a queued check over)
+    std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
     std::atomic<int> queued{0};         // 1: its check is queued, not started; taken by whoever exchanges it to 0 first
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
     std::unique_ptr<Recheck> recheck;

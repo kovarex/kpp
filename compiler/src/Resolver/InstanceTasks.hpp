@@ -41,3 +41,11 @@
   int memberTasksRunning = 0;
   void queueMemberBody(const MemberTask& t);
   void runMemberTask(const MemberTask& t);
+  // KPP_TEST_TAKEOVER=NAME, a test of the take-over (the spec snippet kpp/queued_check_taken_over_by_another_thread_is_
+  // waited_for): the queued check of an instance of a function named NAME is taken over by another thread before the
+  // thread that queued it goes on (or a second has passed: no thread was free), and the thread that took it over waits
+  // 50 ms before it runs it, the moment in which the queuing thread asks for its result while another holds it, which a
+  // build meets about once in a hundred otherwise (Unreal Engine's BlankProgram).
+  bool takeoverTested(const InstanceRecord* inst);
+  void takeoverTestQueued(const InstanceRecord* inst);
+  void takeoverTestTaken(const InstanceRecord* inst);
