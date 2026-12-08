@@ -1,0 +1,28 @@
+/* A library's namespace macros, as nlohmann's json.hpp has them: an inline namespace whose name macros paste
+ * together from its ABI tags, empty unless the build asks for them, and its version. */
+const auto LIB_DIAGNOSTICS = 0;
+
+// macro written out at its uses: LIB_ABI_TAG_DIAGNOSTICS
+// macro written out at its uses: LIB_ABI_TAG_LEGACY
+
+const auto LIB_VERSION_MAJOR = 3;
+const auto LIB_VERSION_MINOR = 11;
+
+// macro written out at its uses: LIB_NAMESPACE_BEGIN
+
+// macro written out at its uses: LIB_NAMESPACE_END
+
+namespace lib { inline namespace lib_abi_v3_11 {
+namespace detail
+{
+template<typename T> T twice(T value) { return value * 2; }
+}  // namespace detail
+} }
+
+namespace lib { inline namespace lib_abi_v3_11 {
+struct Counter
+{
+    i32 value = 0;
+    i32 doubled() const { return detail::twice(this->value); }
+};
+} }

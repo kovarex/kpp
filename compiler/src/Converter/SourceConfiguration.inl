@@ -1377,16 +1377,18 @@ struct SourceConfiguration::Impl
     return once;
   }
 
-  // C++: the uses of the macros that open or close braces (braceMacros), Blender's MaterialX node macros, which C++
-  // reads as code where they stand and the conversion's parse cannot read as a name, written out in each file that no
-  // input includes, as C has them there (Preprocessed::braceUses), where C++ reads them as declarations at namespace
-  // scope (cppBraceMacrosWrittenOut), and the file preprocessed again so (editedTexts): the conversion converts the code
-  // they make. Until 2026-12-08 their names stood where they were used, and the parse lost the declarations after them:
-  // node_parser.h's `#define NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser ... {...}; materialx::NodeItem
-  // MaterialXNodeParser::compute() { using NodeItem = materialx::NodeItem;`, whose uses in 67 shader nodes were 363 parse
-  // errors, and the 5 function and geometry nodes built without WITH_MATERIALX, where node_shader_util.hh defines it as
-  // `bke::NodeMaterialXFunction node_shader_materialx = nullptr;`, were errors (C++ has another macro there than the
-  // converter, which converts the header once). A file that another includes, or of an include cycle, keeps its uses.
+  // C++: the uses of the macros that open or close braces (braceMacros), which C++ reads as code where they stand and the
+  // conversion's parse cannot read as a name, written out in each file as C has them there (Preprocessed::braceUses), a
+  // header's as its own run has them, as the rest of it (an includer where C++ reads one otherwise has an error at its
+  // #include: headerDifference), where C++ reads them as declarations at namespace scope (cppBraceMacrosWrittenOut), and
+  // the file preprocessed again so (editedTexts): the conversion converts the code they make. Until 2026-12-08 their
+  // names stood where they were used, and the parse lost the declarations after them: Blender's node_parser.h's `#define
+  // NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser ... {...}; materialx::NodeItem MaterialXNodeParser::compute() {
+  // using NodeItem = materialx::NodeItem;`, whose uses in 67 shader nodes were 363 parse errors, and the 5 function and
+  // geometry nodes built without WITH_MATERIALX, where node_shader_util.hh defines it as `bke::NodeMaterialXFunction
+  // node_shader_materialx = nullptr;`, were errors (C++ has another macro there than the converter, which converts the
+  // header once); json.hpp's NLOHMANN_JSON_NAMESPACE_BEGIN, whose inline namespace's name macros paste together
+  // (braceMacroText), 73 parse errors. A file of an include cycle keeps its uses.
   void writeOutBraceMacros()
   {
     std::set<size_t> cycled;
@@ -1397,7 +1399,7 @@ struct SourceConfiguration::Impl
     }
     for (size_t i = 0; i < results.size(); ++i)
     {
-      if (!results[i] || results[i]->braceUses.empty() || !includers[i].empty() || cycled.count(i))
+      if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
         continue;
       std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses);
       if (written.empty())
