@@ -1,0 +1,41 @@
+// spec: a friend named by a class template's parameter befriends the class the instance's argument is and no other: a class that is not the argument, and another instance of the argument's class template, may not name the instance's private members
+// error: friend_named_by_a_template_parameter_befriends_no_other_class_is_error.kpp:23: error: Cursor::position is private, named in Stranger::peek
+// error: friend_named_by_a_template_parameter_befriends_no_other_class_is_error.kpp:30: error: Cursor::position is private, named in Registry::read
+template<typename Owner>
+class Cursor
+{
+  friend Owner;
+
+public:
+  Cursor(i32 position) : position(position) {}
+
+private:
+  i32 position = 0;
+};
+
+class List
+{
+};
+
+class Stranger
+{
+public:
+  i32 peek(const Cursor<List>& cursor) const { return cursor.position; }
+};
+
+template<typename T>
+class Registry
+{
+public:
+  i32 read(const Cursor<Registry<i64>>& cursor) const { return cursor.position + i32(sizeof(T)); }
+};
+
+i32 main()
+{
+  Stranger stranger;
+  Cursor<List> a(3);
+  Registry<i32> registry;
+  Cursor<Registry<i64>> c(4);
+  std::println(stranger.peek(a), " ", registry.read(c));
+  return 0;
+}

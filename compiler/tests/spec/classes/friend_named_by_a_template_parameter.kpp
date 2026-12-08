@@ -1,0 +1,52 @@
+// spec: a friend named by a class template's parameter (`template<typename Owner> class Cursor { friend Owner; ... }`) befriends the class the instance's argument is, its cv-qualifiers ignored, and no class where the argument is none ([class.friend] 3): List's members read the private members of Cursor<List> and of Cursor<const List>, Registry<i32>'s those of Cursor<Registry<i32>>, a member reached through a pointer and through a derived class's object too, and Cursor<i32> befriends nothing; clang prints the same
+// found converting Blender (2026-12-08): nlohmann json's iter_impl, `friend BasicJsonType;`, befriended a class named BasicJsonType, which no class is: "iter_impl::m_it is private, named in basic_json::find"
+template<typename Owner>
+class Cursor
+{
+  friend Owner;
+
+public:
+  Cursor(i32 position) : position(position) {}
+
+private:
+  i32 step() const { return 1; }
+
+  i32 position = 0;
+};
+
+template<typename Owner>
+class Marker : public Cursor<Owner>
+{
+public:
+  Marker(i32 position) : Cursor<Owner>(position) {}
+};
+
+class List
+{
+public:
+  i32 at(const Cursor<List>& cursor) const { return cursor.position + cursor.step(); }
+  i32 atConst(const Cursor<const List>& cursor) const { return cursor.position + 2; }
+  i32 through(const Cursor<List>* cursor) const { return cursor->position * 2; }
+  i32 marked(const Marker<List>& marker) const { return marker.position + 100; }
+};
+
+template<typename T>
+class Registry
+{
+public:
+  T read(const Cursor<Registry>& cursor) const { return T(cursor.position) * 10; }
+};
+
+i32 main()
+{
+  List list;
+  Cursor<List> a(3);
+  Cursor<const List> b(5);
+  Registry<i32> registry;
+  Cursor<Registry<i32>> c(4);
+  Marker<List> m(8);
+  Cursor<i32> d(6);
+  (void)d;
+  std::println(list.at(a), " ", list.atConst(b), " ", list.through(&a), " ", list.marked(m), " ", registry.read(c));
+  return 0;
+}
