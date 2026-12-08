@@ -1,0 +1,27 @@
+{1} von {0} -> [3 von Blender]
+{} + {} = {} -> [1 + 2 = 3]
+{name} has {count} {{items}} -> [Suzanne has 12 {items}]
+{:>8}|{:<8}|{:^8}|{:*^9} -> [      ab|cd      |   ef   |***12****]
+{:é>6}|{:6}|{:.3}| -> [éééééx|日本  |日|]
+a byte that begins no UTF-8 character is one column: 5 bytes
+{:+} {: } {:05} {:#x} {:#o} {:#b} {:X} {:c} {:L} -> [+7  7 -0042 0xff 010 0b101 BEE A 1234567]
+{} {:d} {:#x} {:>4} {:3}| -> [z 122 0x7a true false|]
+{} {} {} {} {} -> [0.1 1e+16 0.33333334 123456789 -0]
+{:.3f} {:e} {:.2e} {:g} {:.3g} {:a} -> [3.142 1.234500e+03 1.25e-04 1e-05 1.23e+06 0x1p+0]
+{:#} {:#.0f} {:08.3f} {:+.1e} {:>6} {:F} -> [3. 2. -003.142 +1.5e+01    inf NAN]
+{0:{1}.{2}f}|{0:<{1}}|{3:^{1}.{2}}| -> [     2.500|2.5       |   abc    |]
+{} {:p} -> [0x7ffd5e8c0a10 0x0]
+{} at {:>10} -> [(1, 2) at     (3, 4)]
+{:04}|{:x}|{}|{:>6} -> [0007|ff|true| false]
+log: 3 of 4
+{} {} {} {} -> error: argument not found
+{0} {} -> error: cannot switch from manual to automatic argument indexing
+{} {1} -> error: cannot switch from automatic to manual argument indexing
+{x} -> error: argument not found
+{:d} {:d} -> error: invalid format specifier
+{:s} -> error: invalid format specifier
+value } -> error: unmatched '}' in format string
+{ value -> error: invalid format string
+{:{}} -> error: width/precision is not integer
+{} {:?} -> error: the debug format '?' is not supported
+{} -> error: string pointer is null

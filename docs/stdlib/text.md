@@ -4,7 +4,8 @@ Text output (design.md §14) puts a text together from pieces, one after another
 `print("Hello ", name, " you are ", age, " years old")`, `out << value << ", "`. Every type that can be
 a piece has `void appendTo(String& out) const`, which writes its text at the end of `out`. This page
 specifies the texts of numbers and the formatting pieces, which choose another text for a value. The
-pieces are what converted printf specifiers become.
+pieces are what converted printf specifiers become. The one text that is parsed is a pattern known only when the
+program runs (Run-time formats, below).
 
 ## Numbers
 
@@ -78,6 +79,100 @@ These are what a converted {fmt} field becomes where printf has no specifier for
   Calendar time).
 
 Infinities and NaN are `inf`, `-inf` and `nan` in every floating piece, on every platform.
+
+## Run-time formats
+
+`formatRuntime(pattern, values...)` is the text of a pattern known only when the program runs, a translated text or
+one a user types, its fields filled from the values after it: `formatRuntime(translated, name, count)` with
+`"{1} von {0}"` writes the count first. The grammar and the texts are {fmt}'s (`fmt::format(fmt::runtime(pattern),
+...)`), written out below. A literal pattern is no run-time format: its pieces are written as they are (`format`,
+`print`). `formatRuntimeTo(out, pattern, values...)` writes the same text through the output iterator out a
+character at a time and gives the iterator past the last one. A pattern that does not fit its values throws
+`FormatError`, a `RuntimeError` whose `what()` is one of the messages below, at the first field that does not fit, in
+the pattern's order; nothing is written then, through out either.
+
+Values:
+- An integer of any type, `bool`, `char`, `f32`, `f64`, an explicit type of one of them (`using ItemIndex = explicit
+  u16;`), which is its value, a text (`String`, `StringView`, a char array, C text: a `const char*` or `char*`), a
+  `void*`, `const void*` or `nullptr`, and a value of any other type that has `appendTo`, which is its text.
+  `namedArgument("count", value)` names a value as well. A value of another type (a pointer to anything else, a struct
+  without appendTo) does not compile, the error at the call, and an enumeration neither, as in {fmt}: the program
+  passes its name, `e.str()`, or its number.
+- A value is read when the text is written: a text or a piece is referred to, not copied.
+- `appendFormatRuntime(out, pattern, arguments)` appends the text to a String from a `Span<const FormatArgument>`,
+  each made by `formatArgument(value)`, for a call whose values are known only when it runs.
+
+Fields: the text between fields is written as it is, `{{` and `}}` as one brace. A field is `{`, an id or none, then
+`:` and its options or none, then `}`:
+- No id is the next value, from the first; `{N}`, decimal digits without a leading zero (`{0}`, `{12}`), the Nth from
+  0; `{name}`, a letter or `_` then letters, digits and `_`, the first value given that name. A width's or
+  precision's `{}` (below) takes the next value as a field with no id does. One with no id after a numbered or named
+  one throws "cannot switch from manual to automatic argument indexing", a numbered one after one with no id "cannot
+  switch from automatic to manual argument indexing" (a named one may follow either). An id past the last value, or
+  a name no value has, throws "argument not found".
+- A `}` that is no field's end throws "unmatched '}' in format string"; a `{` that begins none of these forms, or
+  digits not followed by `}` or `:`, "invalid format string"; a name not followed by `}` or `:` "missing '}' in
+  format string"; options not followed by the field's `}`, a character or the pattern's end, "unknown format
+  specifier".
+
+Options, in this order, each at most once: `[[fill]align][sign][#][0][width][.precision][L][type]`. One out of this
+order, a second one, or one the value does not take throws "invalid format specifier", and a character after the
+type "unknown format specifier". Arithmetic values below are integers, bools, chars and floating values.
+- align: `<` left, `>` right, `^` centered, the extra fill of an odd padding after the text. A fill before it is one
+  character: its first byte and, where that byte is C0 to DF, E0 to EF or F0 to F7 in hexadecimal, the 1, 2 or 3
+  bytes after it, unchecked; `{` throws "invalid fill character '{'", and a `}` ends the field. Without an align a
+  number or pointer goes right, any other value left; the fill is a space.
+- sign: `+` writes a `+` before a value that is not negative, a space a space, `-` nothing (as none): an integer of a
+  signed type or a floating value only.
+- `#`: an integer's `x` `X` `b` `B` and `o` digits have `0x`, `0X`, `0b`, `0B` and `0` before them (`0` alone has none
+  in octal); a floating value always has its point, and `g`'s zeros at its end stay. Arithmetic values only.
+- `0`: zeros between the sign or prefix and the digits, up to the width, for an arithmetic value only ("format
+  specifier requires numeric argument"); after an align it changes nothing; an infinity or NaN is padded with spaces
+  instead, a bool's `true` with zeros before it. With `L` the zeros go before the sign and prefix (`{:08L}` of -42 is
+  `00000-42`).
+- width: decimal digits (more than 2147483647 throws "number is too big") or a value's, `{}`, `{N}` or `{name}` as a
+  field's id: an integer of any type from 0 to 2147483647 ("width/precision is out of range" outside it, "width/
+  precision is not integer" for a value that is no integer, a bool or char too). The text is padded with the fill
+  to at least that many columns: before it (right), after it (left), or half before and the rest after (centered).
+- precision: `.` then the same, a floating value's digits or a text's columns (below); a floating value or a text
+  only. A `.` that ends the pattern throws "invalid precision", one followed by neither digits nor `{` "invalid format
+  string".
+- `L`: the C locale's text, the same as without it but for `0`'s zeros. Arithmetic values only.
+- type: an integer `d` (decimal, as none), `x` `X` (hexadecimal, lowercase or uppercase digits and prefix), `o`, `b`
+  `B`, `c` (the char of the low 8 bits of its magnitude); a floating value `e` `E` `f` `F` `g` `G` `a` `A`, or none
+  (below); a bool `s` or none, `true` or `false` as a text, or an integer type, 1 or 0 as an integer (not `c`); a char
+  `c` or none, itself as a text, or an integer type, its value as an unsigned char (0 to 255) as an integer (`#` and
+  `0` with no type or `c` throw "invalid format specifier for char" where the field is written); a text `s` or none;
+  a pointer `p` or none and C text `p`: its address, `0x` and lowercase hexadecimal digits from the first that is not
+  0 (`0x0` for null). C text without `p` that is null throws "string pointer is null". `?`, a char's or a text's
+  quoted and escaped form, throws "the debug format '?' is not supported" where the field would be written, after
+  any error before it. *Difference from {fmt}*, which writes that form.
+
+Integers: the sign, the prefix, then the magnitude's digits in the type's base.
+
+Floating values, an `f32` in its own precision and an `f64` in its own:
+- An infinity is `inf`, a NaN `nan` (`INF` and `NAN` for an uppercase type), after `-` when its sign bit is set (a
+  NaN too) or the sign option's character; it goes left without an align.
+- No type and no precision: the shortest digits that read back as the same value of its own type, positional when
+  the first digit's decimal exponent X is from -4 to 15 (an f32: to 6), else one digit, the point if more follow, the
+  rest and `e`, the exponent's sign and at least two digits: `0.1`, `1e+16`, `123456789`, the f32 `1.0f / 3`
+  `0.33333334`, `1e+07` the f32 1e7. A negative zero is `-0`.
+- `e`: one digit, the point and P more (6 without a precision), then the exponent as above; `f`: the digits before
+  the point, the point and P digits (6 without a precision); both leave the point out where P is 0, unless `#`. `g`,
+  and none with a precision: P significant digits (6 without a precision, 1 for 0), the `e` form where X is below -4
+  or at least P and positional otherwise, the zeros at the end and a point left alone removed unless `#`.
+- Each is the exact binary value rounded to the digits written, a tie to even (as `fixed` and `scientific`).
+- `a`: the f64 value (an f32 converted) in hexadecimal: `0x`, its first hexadecimal digit (1, or 0 for 0 and a
+  subnormal value), the point and the fraction's digits without the zeros at its end (P digits with a precision,
+  rounded half up, a carry going into the first digit: `{:.1a}` of 1.96875 is `0x2.0p+0`), `p`, the binary
+  exponent's sign and decimal digits (`0x1p+0`, `0x0.0000000000001p-1022` for the least subnormal, `0x0p-1022` for 0).
+
+Texts: a text's width and its precision count display columns. A character in U+1100 to U+115F, U+2329, U+232A,
+U+2E80 to U+A4CF but U+303F, U+AC00 to U+D7A3, U+F900 to U+FAFF, U+FE10 to U+FE19, U+FE30 to U+FE6F, U+FF00 to
+U+FF60, U+FFE0 to U+FFE6, U+1F300 to U+1F64F, U+1F900 to U+1F9FF, U+20000 to U+2FFFD or U+30000 to U+3FFFD is two
+columns, any other one, and so is each byte that begins no valid UTF-8 sequence (a continuation byte, a sequence cut
+short, an overlong form, a surrogate, a value past U+10FFFF). The precision keeps the longest start of the text whose
+columns are at most P: `{:.3}` of `日本語` is `日`.
 
 ## Appending and printing
 

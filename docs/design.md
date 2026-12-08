@@ -1800,10 +1800,12 @@ one after another, with nothing parsed.
 - **No silent fallback:** printing, `<<`, `+` or `Text` with a type that has no `appendTo` is a compile error naming
   the type; a pointer prints only through an explicit `address(p)` or `pointer(p)`, but a char pointer, which is C text
   to its first zero.
-- **Localisation** (where the order of the parts changes per language) is not this mechanism: a later localisation
-  library with its own tools. `format("{}", ...)` (stdlib/core/Format.kpp) takes only a compile-time literal pattern,
-  its `{}` counted against the pieces when compiling; `formatTo(out, pieces...)` writes the pieces through an output
-  iterator, as std::format_to does.
+- **A pattern known only when the program runs** (a translated text, where the order of the parts changes per
+  language, or one a user types) is the one text that is parsed: `formatRuntime(pattern, values...)`
+  (stdlib/core/FormatRuntime.kpp, docs/stdlib/text.md "Run-time formats"), {fmt}'s grammar, checked when it runs: a
+  pattern that does not fit its values throws FormatError. `format("{}", ...)` (stdlib/core/Format.kpp) takes only a
+  compile-time literal pattern, its `{}` counted against the pieces when compiling; `formatTo(out, pieces...)` writes
+  the pieces through an output iterator, as std::format_to does.
 - **Converted code is kpp too:** the converter rewrites every printf-family and {fmt} call, in C++ and in converted C
   libraries, into `print`/`println`/`toString`/`<<` with the formatting objects for the specifiers; where C++ read a
   value narrower than its type (`%u` of a 64-bit value) it writes the narrowing (`u32(x)`), so the text stays
