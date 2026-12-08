@@ -1,0 +1,3 @@
+assertion failed: (u64)&object % sizeof(T) == 0
+assertion failed: (u64)&object % sizeof(T) == 0
+3

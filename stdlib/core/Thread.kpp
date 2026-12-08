@@ -1274,6 +1274,177 @@ struct Atomic
   void notify_all() volatile { atomicNotify(&this.self()); }
 };
 
+// Atomic operations on a T that lives elsewhere (std::atomic_ref), lock-free only: the T sizes Atomic<T> takes.
+// Atomic<T> is its T's bytes aligned to their size, so an object so aligned is operated on as the Atomic at its
+// address, and an AtomicRef and an Atomic or another AtomicRef there meet in wait and notify. C++ leaves an object
+// that is not so aligned undefined; here it is an assertion failure. A copy refers to the same object.
+template<typename T>
+struct AtomicRef
+{
+  static_assert(sizeof(Atomic<T>) == sizeof(T) && alignof(Atomic<T>) == sizeof(T), "Atomic<T> must be exactly T's bytes");
+  using value_type = T;
+  using difference_type = Conditional<isPointer<T>, i64, T>;
+
+  static constexpr usize required_alignment = sizeof(T);
+  static constexpr bool is_always_lock_free = true;
+
+  AtomicRef(T& object) : target((Atomic<T>*)&object) { assert((u64)&object % sizeof(T) == 0); }
+  AtomicRef(const AtomicRef<T>&) = default;
+  AtomicRef<T>& operator=(const AtomicRef<T>&) = delete;
+
+  Atomic<T>& atomic() const { return *this.target; }
+  T* address() const noexcept { return &this.target->value; }
+  bool is_lock_free() const noexcept { return true; }
+  T load() const noexcept { return this.atomic().load(); }
+  T load(MemoryOrder order) const noexcept { return this.atomic().load(order); }
+  implicit operator T() const noexcept { return this.atomic().load(); }
+  void store(T v) const noexcept { this.atomic().store(v); }
+  void store(T v, MemoryOrder order) const noexcept { this.atomic().store(v, order); }
+
+  T operator=(T v) const noexcept
+  {
+    this.atomic().store(v);
+    return v;
+  }
+
+  T exchange(T v) const noexcept { return this.atomic().exchange(v); }
+  T exchange(T v, MemoryOrder order) const noexcept { return this.atomic().exchange(v, order); }
+  bool compareExchange(T& expected, T desired) const noexcept { return this.atomic().compareExchange(expected, desired); }
+
+  bool compareExchange(T& expected, T desired, MemoryOrder order) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, order);
+  }
+
+  bool compareExchange(T& expected, T desired, MemoryOrder success, MemoryOrder failure) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, success, failure);
+  }
+
+  bool compare_exchange_strong(T& expected, T desired) const noexcept { return this.atomic().compareExchange(expected, desired); }
+
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder order) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, order);
+  }
+
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder success, MemoryOrder failure) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, success, failure);
+  }
+
+  bool compare_exchange_weak(T& expected, T desired) const noexcept { return this.atomic().compareExchange(expected, desired); }
+
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder order) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, order);
+  }
+
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder success, MemoryOrder failure) const noexcept
+  {
+    return this.atomic().compareExchange(expected, desired, success, failure);
+  }
+
+  bool operator==(T other) const { return this.atomic().load() == other; }
+  void wait(T old) const { this.atomic().wait(old); }
+  void wait(T old, MemoryOrder order) const { this.atomic().wait(old, order); }
+  void notifyOne() const { this.atomic().notifyOne(); }
+  void notifyAll() const { this.atomic().notifyAll(); }
+  void notify_one() const { this.atomic().notifyOne(); }
+  void notify_all() const { this.atomic().notifyAll(); }
+
+  T fetchAnd(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic().fetchAnd(mask); }
+  T fetchOr(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic().fetchOr(mask); }
+  T fetchXor(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic().fetchXor(mask); }
+
+  T fetchAnd(T mask, MemoryOrder order) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetchAnd(mask, order);
+  }
+
+  T fetchOr(T mask, MemoryOrder order) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetchOr(mask, order);
+  }
+
+  T fetchXor(T mask, MemoryOrder order) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetchXor(mask, order);
+  }
+
+  T fetch_and(T mask, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetch_and(mask, order);
+  }
+
+  T fetch_or(T mask, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetch_or(mask, order);
+  }
+
+  T fetch_xor(T mask, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires isIntegral<T> && !isSame<T, bool>
+  {
+    return this.atomic().fetch_xor(mask, order);
+  }
+
+  T operator&=(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic() &= mask; }
+  T operator|=(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic() |= mask; }
+  T operator^=(T mask) const noexcept requires isIntegral<T> && !isSame<T, bool> { return this.atomic() ^= mask; }
+
+  // A pointer moves by elements of what it points to.
+  T fetchAdd(i64 delta) const noexcept requires isPointer<T> { return this.atomic().fetchAdd(delta); }
+  T fetchAdd(i64 delta, MemoryOrder order) const noexcept requires isPointer<T> { return this.atomic().fetchAdd(delta, order); }
+  T fetchSub(i64 delta) const noexcept requires isPointer<T> { return this.atomic().fetchSub(delta); }
+  T fetchSub(i64 delta, MemoryOrder order) const noexcept requires isPointer<T> { return this.atomic().fetchSub(delta, order); }
+
+  T fetch_add(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires isPointer<T>
+  {
+    return this.fetchAdd(delta, order);
+  }
+
+  T fetch_sub(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires isPointer<T>
+  {
+    return this.fetchSub(delta, order);
+  }
+
+  T operator+=(i64 delta) const noexcept requires isPointer<T> { return this.atomic() += delta; }
+  T operator-=(i64 delta) const noexcept requires isPointer<T> { return this.atomic() -= delta; }
+
+  T fetchAdd(T delta) const noexcept requires (!isPointer<T>) { return this.atomic().fetchAdd(delta); }
+  T fetchAdd(T delta, MemoryOrder order) const noexcept requires (!isPointer<T>) { return this.atomic().fetchAdd(delta, order); }
+  T fetchSub(T delta) const noexcept requires (!isPointer<T>) { return this.atomic().fetchSub(delta); }
+  T fetchSub(T delta, MemoryOrder order) const noexcept requires (!isPointer<T>) { return this.atomic().fetchSub(delta, order); }
+
+  T fetch_add(T delta, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires (!isPointer<T>)
+  {
+    return this.fetchAdd(delta, order);
+  }
+
+  T fetch_sub(T delta, MemoryOrder order = MemoryOrder::seq_cst) const noexcept
+    requires (!isPointer<T>)
+  {
+    return this.fetchSub(delta, order);
+  }
+
+  T operator+=(T delta) const noexcept requires (!isPointer<T>) { return this.atomic() += delta; }
+  T operator-=(T delta) const noexcept requires (!isPointer<T>) { return this.atomic() -= delta; }
+  T operator++() const noexcept { return ++this.atomic(); }
+  T operator++(i32) const noexcept { return this.atomic()++; }
+  T operator--() const noexcept { return --this.atomic(); }
+  T operator--(i32) const noexcept { return this.atomic()--; }
+
+  Atomic<T>* target;
+};
+
 // The lock and condition variable that Atomic::wait sleeps on, one of 64 picked by the Atomic's
 // address; Atomics that share one wake each other's waiters, who check their values again.
 struct AtomicWaitSlot
