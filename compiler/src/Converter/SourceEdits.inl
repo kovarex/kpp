@@ -2636,6 +2636,17 @@ namespace
     return false;
   }
 
+  // Whether a function-like macro's text (collapsed, without comments) is what C++ reads as the end of the words before
+  // it, which no expression or declaration starts with: a requires clause (oneTBB's `#define __TBB_requires(...) requires
+  // __VA_ARGS__` where the compiler has concepts, after a template's head), or a text that starts with `,` or `=` (its
+  // `#define __TBB_FLOW_GRAPH_METAINFO_ARG(metainfo) , metainfo`, one parameter or argument more where a preview is on,
+  // and `#define RML_PURE(T) = 0;`, a pure virtual function's specifier, after its parameters).
+  bool macroContinuation(const std::string& text)
+  {
+    return (text.compare(0, 8, "requires") == 0 && (text.size() == 8 || !isIdentChar(text[8]))) ||
+           (!text.empty() && (text[0] == ',' || text[0] == '='));
+  }
+
   // Whether a macro's text (collapsed, without comments) is a template's head alone, `template<...>`: json.hpp's
   // NLOHMANN_BASIC_JSON_TPL_DECLARATION, basic_json's eleven parameters, before the functions of a basic_json.
   bool templateHead(const std::string& text)
@@ -2658,14 +2669,51 @@ namespace
     return false;
   }
 
+  // The text C has at a use of a function-like macro (use.text) whose arguments go on over lines (lineBreaks, the use's),
+  // to be written out on its first line: the arguments as the file writes them, their line breaks and comments with them,
+  // where the text has them as they are, one after another (oneTBB's `requires __VA_ARGS__`), and lineBreaks less the
+  // ones so written.
+  std::string argumentsAsWritten(const std::string& configured, std::string_view text, size_t name, const Preprocessed::BraceUse& use,
+                                 size_t& lineBreaks)
+  {
+    size_t open = configured.find_first_not_of(" \t", name);
+    if (lineBreaks == 0 || open == std::string::npos || configured[open] != '(' || open + 2 > use.end)
+      return use.text;
+    std::string arguments = configured.substr(open + 1, use.end - 1 - (open + 1));
+    std::vector<CToken> argumentTokens, writtenTokens;
+    bool lineStart = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(arguments, i, lineStart, token);)
+      argumentTokens.push_back(token);
+    for (size_t i = 0; cppNextTextToken(use.text, i, lineStart, token);)
+      writtenTokens.push_back(token);
+    for (size_t p = 0; !argumentTokens.empty() && p + argumentTokens.size() <= writtenTokens.size(); ++p)
+    {
+      size_t k = 0;
+      while (k < argumentTokens.size() &&
+             arguments.compare(argumentTokens[k].begin, argumentTokens[k].end - argumentTokens[k].begin, use.text, writtenTokens[p + k].begin,
+                               writtenTokens[p + k].end - writtenTokens[p + k].begin) == 0)
+        ++k;
+      if (k < argumentTokens.size())
+        continue;
+      size_t from = argumentTokens.front().begin, to = argumentTokens.back().end;
+      lineBreaks -= size_t(std::count(arguments.begin() + from, arguments.begin() + to, '\n'));
+      return use.text.substr(0, writtenTokens[p].begin) + std::string(text.substr(open + 1 + from, to - from)) +
+             use.text.substr(writtenTokens[p + k - 1].end);
+    }
+    return use.text;
+  }
+
   // File text with the uses of the macros that open or close braces that the configuration's run of it (configured, the
   // text as that run configured it, the branches it drops blank) found, as C has them there (Preprocessed::braceUses),
   // written out where C++ reads them as declarations at namespace scope: a use that starts a declaration (the first word
   // on its line, or after a `;`, `{` or `}`) where each brace open is a namespace's, a linkage block's (`extern "C" {`)
   // or one that a use written out opened, and whose text closes only such braces; written on its line, so that the lines
   // after it stay where they were. Wherever they are: diagnostic pragmas (nothing), the heads of a try block, a catch
-  // clause (a function-like macro's, written out with its arguments) or statements; an access specifier where its `:`
-  // follows. Empty where it writes none out.
+  // clause (a function-like macro's, written out with its arguments) or statements, and a function-like macro's text
+  // that goes on from the words before it (macroContinuation) or nothing; an access specifier where its `:` follows. A
+  // use whose arguments go on over lines is written on its first line, as many line breaks after it. Empty where it
+  // writes none out.
   std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses)
   {
     enum class Brace
@@ -2732,10 +2780,15 @@ namespace
           from = token.end;
           continue;
         }
-        if (use.text == "try" || catchHead(use.text) || statementHeads(use.text, {}))
+        if (use.text == "try" || catchHead(use.text) || statementHeads(use.text, {}) ||
+            (use.end != token.end && (use.text.empty() || macroContinuation(use.text))))
         {
           out.append(text, from, token.begin - from);
-          out += use.text;
+          // (a use whose arguments go on over lines: its arguments as written where the text has them so, the other line
+          // breaks after it, so that the lines after it stay where they were)
+          size_t lineBreaks = size_t(std::count(text.begin() + token.begin, text.begin() + use.end, '\n'));
+          out += argumentsAsWritten(configured, text, token.end, use, lineBreaks);
+          out.append(lineBreaks, '\n');
           from = use.end;
           read(configured, token, false);
           // (a function-like macro's arguments, read as the code they are)
@@ -2810,7 +2863,9 @@ namespace
 std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
 {
   std::map<std::string, std::set<std::string>> bodies;
-  std::set<std::string> catches; // (function-like macros of a catch clause's head, in a definition at least)
+  // (function-like macros of a catch clause's head or of a text that goes on from the words before it, in a definition at
+  // least)
+  std::set<std::string> functionLike;
   for (const std::string* text : texts)
   {
     if (text->find("define") == std::string::npos)
@@ -2839,12 +2894,12 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
         continue;
       if (!(k + name.size() < line.size() && line[k + name.size()] == '('))
         bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
-      else if (size_t close = line.find(')', k + name.size());
-               close != std::string::npos && catchHead(cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1)))))
-        catches.insert(name);
+      else if (size_t close = line.find(')', k + name.size()); close != std::string::npos)
+        if (std::string body = cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1))); catchHead(body) || macroContinuation(body))
+          functionLike.insert(name);
     }
   }
-  std::set<std::string> names = catches;
+  std::set<std::string> names = functionLike;
   for (const auto& [name, of] : bodies)
     for (const std::string& body : of)
       if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside || body == "public" || body == "protected" ||

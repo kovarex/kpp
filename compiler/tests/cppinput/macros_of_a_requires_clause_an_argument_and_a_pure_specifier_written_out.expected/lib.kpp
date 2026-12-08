@@ -1,0 +1,24 @@
+/* A library's macros of what follows a template's head or a function's parameters, as oneTBB's: a requires clause where
+ * the compiler has concepts, nothing where it has none; one argument more where a preview is on, nothing where it is
+ * off; a pure virtual function's specifier, or a body that reports the call where the build has a handler. */
+const auto LIB_CONCEPTS_PRESENT = 1;
+
+namespace lib
+{
+template <typename T>
+concept summable = requires(T a, T b) { a + b; };
+
+template <typename T>
+    requires summable<T> &&
+                 (sizeof(T) <= 8)
+T sum(const T& a, const T& b ) { return a + b; }
+
+class Source
+{
+  public:
+    virtual ~Source() {}
+
+    //! The next value.
+    virtual i32 next() = 0;
+};
+}  // namespace lib

@@ -1623,24 +1623,63 @@
             std::set<std::string> hidden = {name};
             if (isFunctionMacroEntry(t->second))
             {
-              // (a function-like one, its arguments on its line: json.hpp's `JSON_CATCH (std::out_of_range&)`, written out
-              // with them, as C has it)
+              // (a function-like one, its `(` on its line, written out with its arguments, as C has it: json.hpp's
+              // `JSON_CATCH (std::out_of_range&)`; arguments that go on over lines, oneTBB's `__TBB_requires(
+              // tbb::detail::hash_compare<HashCompare, Key> &&` and the line after it, but not past a directive, their
+              // comments and line breaks a space each)
               size_t open = at + name.size(), close = open;
               while (open < end && (text[open] == ' ' || text[open] == '\t'))
                 ++open;
               if (open >= end || text[open] != '(')
                 return;
               int depth = 0;
-              for (close = open; close < end; ++close)
+              std::string use(text.substr(at, open - at));
+              for (close = open; close < text.size(); ++close)
                 if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
-                  for (char quote = text[close++]; close < end && text[close] != quote; ++close)
+                {
+                  size_t from = close;
+                  for (char quote = text[close++]; close < text.size() && text[close] != quote && text[close] != '\n'; ++close)
                     close += text[close] == '\\';
-                else if (text[close] == '(')
-                  ++depth;
-                else if (text[close] == ')' && --depth == 0)
-                  break;
+                  use.append(text, from, close + 1 - from);
+                }
+                else if (text.compare(close, 2, "//") == 0)
+                {
+                  size_t lineEnd = text.find('\n', close);
+                  if (lineEnd == std::string_view::npos)
+                    return;
+                  close = lineEnd - 1; // (its line break next)
+                }
+                else if (text.compare(close, 2, "/*") == 0)
+                {
+                  size_t commentEnd = text.find("*/", close + 2);
+                  if (commentEnd == std::string_view::npos)
+                    return;
+                  close = commentEnd + 1;
+                  use += ' ';
+                }
+                else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')
+                {
+                  ++close;
+                  use += ' ';
+                }
+                else if (text[close] == '\n')
+                {
+                  if (size_t next = text.find_first_not_of(" \t", close + 1); next != std::string_view::npos && text[next] == '#')
+                    return;
+                  use += ' ';
+                }
+                else if (text[close] == '\r')
+                  use += ' ';
+                else
+                {
+                  use += text[close];
+                  if (text[close] == '(')
+                    ++depth;
+                  else if (text[close] == ')' && --depth == 0)
+                    break;
+                }
               std::string written;
-              if (close >= end || !IfEval::writeOutMacros(std::string(text.substr(at, close + 1 - at)), table, written, nullptr, true))
+              if (close >= text.size() || !IfEval::writeOutMacros(use, table, written, nullptr, true))
                 return;
               out.braceUses.push_back({uint32_t(at), uint32_t(close + 1), name, braceMacroText(written, table, *braceMacros, hidden)});
               return;

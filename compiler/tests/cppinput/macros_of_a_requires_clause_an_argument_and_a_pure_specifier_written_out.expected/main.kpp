@@ -1,0 +1,16 @@
+class Counter : public lib::Source
+{
+  public:
+    i32 next() override { return ++this->count; }
+
+  private:
+    i32 count = 0;
+};
+
+i32 main()
+{
+    Counter counter;
+    lib::Source& source = counter;
+    source.next();
+    return lib::sum(source.next(), 1 ) == 3 ? 0 : 1;
+}
