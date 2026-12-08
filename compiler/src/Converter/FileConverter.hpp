@@ -2487,6 +2487,10 @@
     // headers, that they leave defined (the X-macro lists a header defines and its .cpp expands), in
     // include order.
     std::vector<const std::map<std::string, std::pair<std::vector<std::string>, std::string>>*> includedMacros;
+    // The function-like macros the file sees wherever they are defined, its own too (convertToKpp's visibleObjectMacros,
+    // which decides by them which of its object-like macros are written out at their uses; none where unset): a #define
+    // line whose text calls one whose text can be no constant is written out at its uses (callsMacroOfNoConstant).
+    FunctionMacroLookup functionMacrosSeen;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)

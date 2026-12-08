@@ -506,39 +506,6 @@
       }
       return out;
     }
-    // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
-    // without the white space around it. None for an empty text.
-    static std::vector<std::string> macroArgumentsOf(const std::string& text)
-    {
-      std::vector<std::string> arguments;
-      if (text.find_first_not_of(" \t\r\n") == std::string::npos)
-        return arguments;
-      size_t from = 0;
-      int depth = 0;
-      for (size_t k = 0; k <= text.size(); ++k)
-      {
-        if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
-        {
-          char quote = text[k];
-          for (++k; k < text.size() && text[k] != quote; ++k)
-            if (text[k] == '\\')
-              ++k;
-          continue;
-        }
-        if (k < text.size() && text[k] == '(')
-          ++depth;
-        else if (k < text.size() && text[k] == ')')
-          --depth;
-        else if (k == text.size() || (text[k] == ',' && depth == 0))
-        {
-          std::string argument = text.substr(from, k - from);
-          size_t a = argument.find_first_not_of(" \t\r\n"), b = argument.find_last_not_of(" \t\r\n");
-          arguments.push_back(a == std::string::npos ? std::string() : argument.substr(a, b - a + 1));
-          from = k + 1;
-        }
-      }
-      return arguments;
-    }
     // A function-like macro's body with the arguments put in as C puts them in (C11 6.10.3.1 to 6.10.3.3): after `#` the
     // argument as written, stringized; next to `##` as written, pasted; elsewhere with the macros in it expanded
     // (preExpandedSpelling, with the names hidden where the use stands).

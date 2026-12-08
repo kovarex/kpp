@@ -2037,10 +2037,50 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         return p;
     return SIZE_MAX;
   };
+  // The inputs that define each function-like macro's name (macrosOf), in input order, read at the first lookup of
+  // functionMacrosSeenFrom (every input's macros are read once a file is converted).
+  std::unordered_map<std::string, std::vector<size_t>> functionMacroDefiners;
+  bool functionMacroDefinersRead = false;
+  // The function-like macros of the files seen (an input and the files it reaches, its own too), of the `included` headers'
+  // directories they include and of the headers the conversion expands in every file, the first to define a name giving
+  // its text, by which an object-like macro's text that calls one is read (callsMacroOfNoConstant).
+  auto functionMacrosSeenFrom = [&](const std::set<size_t>& seen) -> FunctionMacroLookup
+  {
+    std::vector<const MacroMap*> others;
+    std::set<std::string> directories;
+    for (size_t h : seen)
+      for (const std::string& name : externalIncludes[h])
+        if (auto directory = includedHeaderDirectory.find(name);
+            directory != includedHeaderDirectory.end() && directories.insert(directory->second).second)
+          others.push_back(&includedHeaderMacros[directory->second]);
+    others.push_back(&headerMacros);
+    return [&, seen, others](const std::string& name) -> FunctionMacroText
+    {
+      if (!functionMacroDefinersRead)
+      {
+        functionMacroDefinersRead = true;
+        for (size_t h = 0; h < inputs.size(); ++h)
+          for (const auto& [macro, definition] : macrosOf(h))
+            functionMacroDefiners[macro].push_back(h);
+      }
+      if (auto definers = functionMacroDefiners.find(name); definers != functionMacroDefiners.end())
+        for (size_t h : definers->second)
+          if (seen.count(h))
+          {
+            const auto& definition = macrosOf(h).at(name);
+            return {&definition.first, &definition.second};
+          }
+      for (const MacroMap* macros : others)
+        if (auto m = macros->find(name); m != macros->end())
+          return {&m->second.first, &m->second.second};
+      return {};
+    };
+  };
   // The string and name macros an input sees: all of its own (TestLuaTerritory.cpp #undefs its
   // NINE_CHUNKS at the end) and those the headers it reaches leave defined (the first to define a
-  // name gives its text).
-  auto visibleObjectMacros = [&](size_t k)
+  // name gives its text). functionMacros, where given, gets the function-like macros it sees (functionMacrosSeenFrom), by
+  // which the file's #define lines tell what they are.
+  auto visibleObjectMacros = [&](size_t k, FunctionMacroLookup* functionMacros = nullptr)
   {
     std::map<std::string, std::string> out;
     std::set<size_t> seen;
@@ -2065,7 +2105,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // own text, written out at its uses with the other's in it (Blender's UI_view2d.hh, `#define UI_TIME_SCRUB_MARGIN_Y
     // (23 * UI_SCALE_FAC)`, DNA_theme_types.h's UI_SCALE_FAC the preferences' scale; until 2026-12-08 a constant that read the
     // scale once, when the program started). The file's own are all it defines (definedNames), also one it #undefs after
-    // its uses (Blender's interface.cc, `#define PREVIEW_TILE_PAD (0.225f * UI_UNIT_X)`).
+    // its uses (Blender's interface.cc, `#define PREVIEW_TILE_PAD (0.225f * UI_UNIT_X)`). And a C++ file's macro whose text
+    // calls a function-like macro whose text, the arguments in it, can be no constant (callsMacroOfNoConstant: libmv's
+    // `#define LG VLOG(1)`, a glog message): the function-like macros of the files it reaches (its own too), of the
+    // `included` headers' directories and of the headers the conversion expands in every file, the first to define a
+    // name giving its text, as its #define lines see them (FileConverter::functionMacrosSeen).
+    FunctionMacroLookup functions = functionMacrosSeenFrom(seen);
     for (bool more = true; more;)
     {
       more = false;
@@ -2076,7 +2121,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             continue;
           if (!isPlainName(target))
           {
-            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, &varyingNames))
+            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, &varyingNames, 0, &functions) ||
+                callsMacroOfNoConstant(target, functions, out, &functionMacroNames, &varyingNames))
             {
               out.emplace(name, target);
               more = true;
@@ -2084,13 +2130,15 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
           else if (auto text = out.find(target);
                    text != out.end() && (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second) ||
-                                         textCanBeNoConstant(text->second, out, &functionMacroNames, &varyingNames)))
+                                         textCanBeNoConstant(text->second, out, &functionMacroNames, &varyingNames, 0, &functions)))
           {
             out.emplace(name, std::string(text->second));
             more = true;
           }
         }
     }
+    if (functionMacros)
+      *functionMacros = std::move(functions);
     return out;
   };
   // C: the names a file leaves undefined, those whose last #define or #undef in it gives no value (objectMacrosAt).
@@ -3911,7 +3959,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.includedMacros = visibleMacros(ip->second);
       if (const MacroMap* context = includerContext(ip->second))
         fc.includedMacros.push_back(context);
-      fc.objectMacros = visibleObjectMacros(ip->second);
+      fc.objectMacros = visibleObjectMacros(ip->second, &fc.functionMacrosSeen);
       // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
       {
         std::set<size_t> seen;
