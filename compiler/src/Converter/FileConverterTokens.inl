@@ -1801,7 +1801,11 @@
       }
       if (!directive && !declaration)
         return false;
-      if (declaredNameAt(i) || memberAccessAt(i) || shadowedAt(name, offset) || programFunctionFoundAt(name, offset))
+      // (nor a member's name in offsetof's designator, which C++ looks up in the class alone: Mantaflow's pvec3.cpp
+      // `offsetof(PbVec3, data)` after its headers' `using namespace std;` was written `offsetof(PbVec3, std::data)`
+      // until 2026-12-08, where no global of the program was named data)
+      if (declaredNameAt(i) || memberAccessAt(i) || offsetofMemberAt(i) || shadowedAt(name, offset) ||
+          programFunctionFoundAt(name, offset))
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }
