@@ -2924,6 +2924,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     return it->second;
   };
+  // The class a noted type's layout is kept under (sh.structs' key, its canonical class): a definition notes a class as its
+  // code spells it (Shared::Definition::layouts), `const Entry` where it reads an element of a constant array, and the layouts
+  // the dropped definitions used are looked for by their keys (lostLayouts, unusedLayouts, below). Until 2026-12-08 they were
+  // looked for as spelled: `const Entry` used no `Entry`
+  // (kpp/server_class_held_by_a_constant_array_stays_laid_out_after_an_edit_of_its_first_reader).
+  auto layoutKey = [&](const Ty* t) -> const Ty*
+  {
+    if (!t || sh.structs.count(t))
+      return t;
+    const Ty* u = e.types.unqualified(t);
+    if (u == t || sh.structs.count(u) || !e.isClass(u))
+      return u;
+    try
+    {
+      if (const Ty* key = e.canonicalClass(u, nullptr); sh.structs.count(key))
+        return key;
+    }
+    catch (Emitter::Unsupported&)
+    {
+    }
+    return u;
+  };
   if (!changedLayouts.empty())
   {
     std::unordered_set<const Decl*> changedClasses(changedLayouts.begin(), changedLayouts.end());
@@ -3890,8 +3912,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // A class that is no instance has the program's own functions for members, which are always emitted. One whose layout a
   // definition emitted now uses lost nothing, as a name does not.
   std::unordered_set<const Ty*> lostLayouts;
-  for (const Ty* t : droppedUses)
-    if (t && !t->args.empty())
+  for (const Ty* used : droppedUses)
+    if (const Ty* t = layoutKey(used); t && !t->args.empty())
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
         lostLayouts.insert(t);
   if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty())
@@ -3909,7 +3931,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           for (auto [at, length] : d.names)
             named(std::string_view(d.text).substr(at, length));
           for (const Ty* t : d.layouts)
-            lostLayouts.erase(t);
+            lostLayouts.erase(layoutKey(t));
         }
       for (size_t i = dropped[k].keptOwned; i < sh.ownedEntries[k].size(); ++i)
         if (const Shared::OwnedEntry& o = sh.ownedEntries[k][i]; sh.programOwned(o.owner) || !lost.count(o.owner))
@@ -4189,32 +4211,32 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return out;
     }
   // The layouts only the dropped definitions used, which no definition uses now (a local `Boxed
-  // extra(2.5)` taken out: Boxed<double>), nor another layout or a closure holds: a build from scratch
-  // never lays them out, nor counts them. (One needed for a use no definition notes is laid out again
-  // by that use.)
+  // extra(2.5)` taken out: Boxed<double>), nor another layout, a closure or a global holds: a build from
+  // scratch never lays them out, nor counts them. (One needed for a use no definition notes is laid out
+  // again by that use.)
   if (!droppedUses.empty())
   {
     std::unordered_set<const Ty*> unusedLayouts;
-    for (const Ty* t : droppedUses)
-      if (sh.structs.count(t))
+    for (const Ty* used : droppedUses)
+      if (const Ty* t = layoutKey(used); t && sh.structs.count(t))
         unusedLayouts.insert(t);
     // (the definitions emitted now first, after each module's kept ones: an edited function's emission mostly uses what its old
     // one did; the others' only while some layout is left)
     for (unsigned k = 0; k < sh.moduleCount && !unusedLayouts.empty(); ++k)
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
-          unusedLayouts.erase(t);
+          unusedLayouts.erase(layoutKey(t));
     for (unsigned k = 0; k < sh.moduleCount && !unusedLayouts.empty(); ++k)
       for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
-          unusedLayouts.erase(t);
+          unusedLayouts.erase(layoutKey(t));
     // (a field's class, also one held in an array: `RowCell cells[2]`)
     auto held = [&](const Ty* f)
     {
       while (f && f->kind == TyKind::Array)
         f = f->inner;
       if (f)
-        unusedLayouts.erase(e.types.unqualified(f));
+        unusedLayouts.erase(layoutKey(f));
     };
     if (!unusedLayouts.empty())
       for (auto& [key, info] : sh.structs)
@@ -4224,6 +4246,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [t, info] : sh.closures)
         for (const Ty* f : info.fieldTypes)
           held(f);
+    // (a global's class, also its array's elements: the global's definition names it, constant data in the shared
+    // declarations too, which the emission that first named the global laid out as that definition's use; emitted again,
+    // that function names the global that is there, and `const void* at() { return &entries; }` names no class)
+    if (!unusedLayouts.empty())
+      for (auto& [decl, name] : sh.globals)
+        if (decl->kind == NodeKind::VariableDecl)
+          held(e.global.typeOfDecl(decl));
+    if (!unusedLayouts.empty())
+      for (auto& [name, member] : sh.instanceGlobalMembers)
+        if (VariableDecl* def = e.variableDefinition(member.first, member.second))
+          held(e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
     if (!unusedLayouts.empty())
     {
       std::unordered_set<const StructInfo*> gone;

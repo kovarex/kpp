@@ -1,0 +1,83 @@
+// spec: a compile server's build after an edit of the function that first read a constant array of a struct is what a build from scratch gives with --debug-info: the array is constant data in the shared declarations, laid out with its element's class when that function's emission first named it, and the function's code names the element as `const Entry`; emitted again, it names the array that is there, and the class is laid out as the array holds it, so its home module defines it in the debug information. Until 2026-12-08 the server's build dropped the class's layout and its debug definition (the layouts the definitions use were compared as their code spelled them, `const Entry` is not `Entry`, and a class only a constant array held counted for none): --verify-incremental "what it wrote differs", found by an edit of Unreal Engine's TOptional::IsSet, which emitted FUnitExpressionParser::ConsumeNumberWithUnits again, the first reader of its ParseCandidates
+// kpp: --debug-info
+//--- step: the program
+struct Entry
+{
+  const char* name;
+  i32 unit;
+};
+constexpr Entry entries[] = { {"m", 1}, {"km", 1000} };
+struct Slot
+{
+  i32 first;
+  i32 second;
+};
+constexpr Slot slots[] = { {1, 2}, {3, 4} };
+i32 unitOf(const char* name)
+{
+  for (const Entry& entry : entries)
+    if (entry.name[0] == name[0] && entry.name[1] == name[1])
+      return entry.unit;
+  return 0;
+}
+const void* slotsAt() { return &slots; }
+int main()
+{
+  std::println(unitOf("km"), " ", slotsAt() != nullptr);
+  return 0;
+}
+// expect: 1000 true
+//--- step: the readers' bodies edited
+struct Entry
+{
+  const char* name;
+  i32 unit;
+};
+constexpr Entry entries[] = { {"m", 1}, {"km", 1000} };
+struct Slot
+{
+  i32 first;
+  i32 second;
+};
+constexpr Slot slots[] = { {1, 2}, {3, 4} };
+i32 unitOf(const char* name)
+{
+  for (const Entry& entry : entries)
+    if (entry.name[0] == name[0] && entry.name[1] == name[1])
+      return entry.unit;
+  return -1;
+}
+const void* slotsAt() { return &slots[0]; }
+int main()
+{
+  std::println(unitOf("km"), " ", slotsAt() != nullptr);
+  return 0;
+}
+// expect: 1000 true
+//--- step: back
+struct Entry
+{
+  const char* name;
+  i32 unit;
+};
+constexpr Entry entries[] = { {"m", 1}, {"km", 1000} };
+struct Slot
+{
+  i32 first;
+  i32 second;
+};
+constexpr Slot slots[] = { {1, 2}, {3, 4} };
+i32 unitOf(const char* name)
+{
+  for (const Entry& entry : entries)
+    if (entry.name[0] == name[0] && entry.name[1] == name[1])
+      return entry.unit;
+  return 0;
+}
+const void* slotsAt() { return &slots; }
+int main()
+{
+  std::println(unitOf("km"), " ", slotsAt() != nullptr);
+  return 0;
+}
+// expect: 1000 true
