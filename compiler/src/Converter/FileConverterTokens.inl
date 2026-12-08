@@ -5018,6 +5018,23 @@
         {
           std::string_view name = spelling(i + 2);
           uint32_t last = i + 2;
+          // The run-time format's types (docs/stdlib/text.md, Run-time formats): the error it throws, and the text a
+          // format is where a function takes one chosen at run time (Blender's Format String node's
+          // `format_with_fmt(const fmt::runtime_format_string<> format, ...)`), its template arguments with it.
+          if (name == "format_error" || name == "runtime_format_string")
+          {
+            if (name == "runtime_format_string" && i + 3 < toks.size() && toks[i + 3].is(P::Less))
+            {
+              for (last = i + 4; last < toks.size() && !toks[last].is(P::Greater) && !toks[last].is(P::Semi); ++last)
+                ;
+              if (last >= toks.size() || !toks[last].is(P::Greater))
+                last = i + 2;
+            }
+            replace(t.offset, endOffset(last) - t.offset, name == "format_error" ? "std::FormatError" : "std::StringView");
+            counts.add(name == "format_error" ? "fmt::format_error written std::FormatError" : "fmt::runtime_format_string written std::StringView");
+            i = last;
+            continue;
+          }
           if (name == "basic_memory_buffer" && i + 5 < toks.size() && toks[i + 3].is(P::Less) && toks[i + 4].is(Kw::char_))
           {
             // (its arguments go with it: a String keeps a short text in place)

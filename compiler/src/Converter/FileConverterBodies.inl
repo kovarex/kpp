@@ -1638,6 +1638,7 @@
           pathNativeAsString(call);
           if (!rewritePrintfCall(call))
             narrowFormatArguments(call);
+          noteFmtRuntimeArguments(call);
           rewriteFmtCall(call, owner);
           noteMacroArguments(call, owner);
           if (variants && call->callee->kind == NodeKind::NameExpr)
