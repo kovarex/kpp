@@ -1,0 +1,9 @@
+# Headers that test the macros of a header they do not include, which each of their includers includes before them:
+# HEADER PROVIDER, by file name (kpp --convert). e_os2.h includes opensslconf.h (with configuration.h's OPENSSL_NO_*)
+# and <stdint.h>, and defines OPENSSL_SYS_LINUX: numbers.h's `#ifndef INT32_MAX` fallbacks are not taken in any C
+# compile (<stdint.h>'s first), and ktls.h tests OPENSSL_SYS_LINUX and OPENSSL_NO_KTLS before anything it includes.
+numbers.h e_os2.h
+ktls.h e_os2.h
+# bio_tfo.h's `#if defined(TCP_FASTOPEN) && !defined(OPENSSL_NO_TFO)`, which its three includers (bss_conn.c,
+# bio_sock2.c, bss_sock.c) answer by internal/sockets.h, with <netinet/tcp.h> and the configuration, before it.
+bio_tfo.h sockets.h

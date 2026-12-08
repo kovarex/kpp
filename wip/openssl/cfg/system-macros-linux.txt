@@ -1,0 +1,2721 @@
+// openssl's system headers on linux, as its C build finds them: written by programs/factorio/system-macros.py
+// (`python system-macros.py openssl linux`, clang's -dM of each header alone with the library's flags), for the
+// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words,
+// calls and members' paths that the code names. kpp's converter reads it (SystemHeaders).
+#include <alloca.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define alloca(size) __builtin_alloca (size)
+#include <arpa/inet.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <arpa/inet.h>
+with #define _GNU_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <assert.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __ASSERT_VOID_CAST (void)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define assert(expr) (__ASSERT_VOID_CAST (0))
+#include <assert.h>
+with #define _GNU_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __ASSERT_VOID_CAST (void)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define assert(expr) (__ASSERT_VOID_CAST (0))
+#include <brotli/decode.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define BROTLI_BOOL int
+#define BROTLI_FALSE 0
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <brotli/encode.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define BROTLI_BOOL int
+#define BROTLI_FALSE 0
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <ctype.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+optimization __tobody tolower
+functions isalnum isdigit isspace
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __isctype(c,type) ((*__ctype_b_loc ())[(int) (c)] & (unsigned short int) type)
+#define isalnum(c) __isctype((c), _ISalnum)
+#define isdigit(c) __isctype((c), _ISdigit)
+#define isspace(c) __isctype((c), _ISspace)
+#include <dirent.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define NAME_MAX 255
+#define PATH_MAX 4096
+#define SSIZE_MAX LONG_MAX
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <dlfcn.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define RTLD_GLOBAL 0x00100
+#define RTLD_NEXT ((void *) -1l)
+#define RTLD_NOW 0x00002
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <endian.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <errno.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define EACCES 13
+#define EAGAIN 11
+#define EALREADY 114
+#define EBUSY 16
+#define ECONNRESET 104
+#define EINPROGRESS 115
+#define EINTR 4
+#define EINVAL 22
+#define EIO 5
+#define EMSGSIZE 90
+#define ENODEV 19
+#define ENOTCONN 107
+#define ENOTTY 25
+#define ENXIO 6
+#define EPERM 1
+#define EPIPE 32
+#define EPROTO 71
+#define EWOULDBLOCK EAGAIN
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define errno (*__errno_location ())
+#include <errno.h>
+with #define _GNU_SOURCE
+#define EACCES 13
+#define EAGAIN 11
+#define EALREADY 114
+#define EBUSY 16
+#define ECONNRESET 104
+#define EINPROGRESS 115
+#define EINTR 4
+#define EINVAL 22
+#define EIO 5
+#define EMSGSIZE 90
+#define ENODEV 19
+#define ENOTCONN 107
+#define ENOTTY 25
+#define ENXIO 6
+#define EPERM 1
+#define EPIPE 32
+#define EPROTO 71
+#define EWOULDBLOCK EAGAIN
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define errno (*__errno_location ())
+#include <fcntl.h>
+depends R_OK _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_CLOEXEC 1
+#define FNDELAY O_NDELAY
+#define F_GETFL 3
+#define F_SETFL 4
+#define O_CREAT 0100
+#define O_NDELAY O_NONBLOCK
+#define O_NONBLOCK 04000
+#define O_RDONLY 00
+#define R_OK 4
+#define SEEK_SET 0
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define W_OK 2
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#include <fcntl.h>
+with #define _GNU_SOURCE
+#define FD_CLOEXEC 1
+#define FNDELAY O_NDELAY
+#define F_GETFL 3
+#define F_SETFL 4
+#define O_CREAT 0100
+#define O_NDELAY O_NONBLOCK
+#define O_NONBLOCK 04000
+#define O_RDONLY 00
+#define R_OK 4
+#define SEEK_SET 0
+#define SPLICE_F_GIFT 8
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define W_OK 2
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#include <inttypes.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#include <inttypes.h>
+with #define _GNU_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#include <limits.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define PATH_MAX 4096
+#define SSIZE_MAX LONG_MAX
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <limits.h>
+with #define _GNU_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define PATH_MAX 4096
+#define SSIZE_MAX LONG_MAX
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <linux/aio_abi.h>
+#define NAME_MAX 255
+#define PATH_MAX 4096
+#define SEEK_SET 0
+#include <linux/if_alg.h>
+#include <linux/mman.h>
+#define MADV_DONTDUMP 16
+#define MAP_ANONYMOUS 0x20
+#define MLOCK_ONFAULT 0x01
+#include <linux/socket.h>
+#include <linux/tls.h>
+#define TLS_RX 2
+#include <linux/version.h>
+#define KERNEL_VERSION(a,b,c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))
+#define LINUX_VERSION_CODE 395276
+#include <malloc.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define BUFSIZ 8192
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#define stderr stderr
+#define stdin stdin
+#define stdout stdout
+#include <memory.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <netdb.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define AI_ADDRCONFIG 0x0020
+#define AI_NUMERICHOST 0x0004
+#define AI_PASSIVE 0x0001
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define EAI_MEMORY -10
+#define EAI_SYSTEM -11
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define NI_MAXHOST 1025
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define h_errno (*__h_errno_location ())
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <netdb.h>
+with #define _GNU_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define AI_ADDRCONFIG 0x0020
+#define AI_NUMERICHOST 0x0004
+#define AI_PASSIVE 0x0001
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define EAI_MEMORY -10
+#define EAI_SYSTEM -11
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define NI_MAXHOST 1025
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define h_errno (*__h_errno_location ())
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <netinet/in.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <netinet/in.h>
+with #define _GNU_SOURCE
+optimization htonl htons ntohs
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define IN6_IS_ADDR_V4MAPPED(a) (__extension__ ({ const struct in6_addr *__a = (const struct in6_addr *) (a); __a->__in6_u.__u6_addr32[0] == 0 && __a->__in6_u.__u6_addr32[1] == 0 && __a->__in6_u.__u6_addr32[2] == htonl (0xffff); }))
+#define IPPROTO_IP IPPROTO_IP
+#define IPPROTO_IPV6 IPPROTO_IPV6
+#define IPPROTO_TCP IPPROTO_TCP
+#define IPPROTO_UDP IPPROTO_UDP
+#define IPV6_DONTFRAG 62
+#define IPV6_MTU 24
+#define IPV6_MTU_DISCOVER 23
+#define IPV6_PKTINFO 50
+#define IPV6_PMTUDISC_DO 2
+#define IPV6_PMTUDISC_DONT 0
+#define IPV6_PMTUDISC_PROBE 3
+#define IPV6_RECVPKTINFO 49
+#define IPV6_V6ONLY 26
+#define IP_MTU 14
+#define IP_MTU_DISCOVER 10
+#define IP_PKTINFO 8
+#define IP_PMTUDISC_DO 2
+#define IP_PMTUDISC_DONT 0
+#define IP_PMTUDISC_PROBE 3
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define s6_addr32 __in6_u.__u6_addr32
+#include <netinet/tcp.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SIZE_MAX (18446744073709551615UL)
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TCP 6
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define TCP_FASTOPEN 23
+#define TCP_FASTOPEN_CONNECT 30
+#define TCP_NODELAY 1
+#define TCP_ULP 31
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define __UINT64_C(c) c ## UL
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <netinet/tcp.h>
+with #define _GNU_SOURCE
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SIZE_MAX (18446744073709551615UL)
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TCP 6
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define TCP_FASTOPEN 23
+#define TCP_FASTOPEN_CONNECT 30
+#define TCP_NODELAY 1
+#define TCP_ULP 31
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define __UINT64_C(c) c ## UL
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <openssl/md2.h>
+depends OPENSSL_API_LEVEL OPENSSL_CONFIGURATION_H OPENSSL_FILE OPENSSL_FUNC OPENSSL_MACROS_H OPENSSL_NO_DEPRECATED_3_0 OPENSSL_OPENSSLCONF_H OPENSSL_OPENSSLV_H OPENSSL_SUPPRESS_DEPRECATED OSSL_CRYPTO_ALLOC OSSL_DEPRECATED
+#define OPENSSL_API_LEVEL (OPENSSL_CONFIGURED_API)
+#define OPENSSL_CONFIGURATION_H
+#define OPENSSL_CONFIGURED_API 30500
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_FUNC __func__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_MACROS_H
+#define OPENSSL_MSTR(x) OPENSSL_MSTR_HELPER(x)
+#define OPENSSL_MSTR_HELPER(x) #x
+#define OPENSSL_NO_ACVP_TESTS
+#define OPENSSL_NO_ASAN
+#define OPENSSL_NO_ASM
+#define OPENSSL_NO_BROTLI
+#define OPENSSL_NO_BROTLI_DYNAMIC
+#define OPENSSL_NO_COMP_ALG
+#define OPENSSL_NO_CRYPTO_MDEBUG
+#define OPENSSL_NO_CRYPTO_MDEBUG_BACKTRACE
+#define OPENSSL_NO_DEMOS
+#define OPENSSL_NO_DEVCRYPTOENG
+#define OPENSSL_NO_DSO
+#define OPENSSL_NO_DYNAMIC_ENGINE
+#define OPENSSL_NO_EC_NISTP_64_GCC_128
+#define OPENSSL_NO_EGD
+#define OPENSSL_NO_EXTERNAL_TESTS
+#define OPENSSL_NO_FIPS_JITTER
+#define OPENSSL_NO_FIPS_POST
+#define OPENSSL_NO_FIPS_SECURITYCHECKS
+#define OPENSSL_NO_FUZZ_AFL
+#define OPENSSL_NO_FUZZ_LIBFUZZER
+#define OPENSSL_NO_H3DEMO
+#define OPENSSL_NO_HQINTEROP
+#define OPENSSL_NO_JITTER
+#define OPENSSL_NO_KTLS
+#define OPENSSL_NO_LOADERENG
+#define OPENSSL_NO_MD2
+#define OPENSSL_NO_MSAN
+#define OPENSSL_NO_PIE
+#define OPENSSL_NO_RC5
+#define OPENSSL_NO_SCTP
+#define OPENSSL_NO_SSL3
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_NO_SSLKEYLOG
+#define OPENSSL_NO_TFO
+#define OPENSSL_NO_TRACE
+#define OPENSSL_NO_UBSAN
+#define OPENSSL_NO_UNIT_TEST
+#define OPENSSL_NO_UPLINK
+#define OPENSSL_NO_WEAK_SSL_CIPHERS
+#define OPENSSL_NO_WINSTORE
+#define OPENSSL_NO_ZLIB
+#define OPENSSL_NO_ZLIB_DYNAMIC
+#define OPENSSL_NO_ZSTD
+#define OPENSSL_NO_ZSTD_DYNAMIC
+#define OPENSSL_OPENSSLCONF_H
+#define OPENSSL_OPENSSLV_H
+#define OPENSSL_RAND_SEED_OS
+#define OPENSSL_THREADS
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 5
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |0x0L )
+#define OPENSSL_VERSION_PATCH 10
+#define OSSL_CRYPTO_ALLOC __attribute__((__malloc__))
+#define OSSL_DEPRECATED(since) __attribute__((deprecated))
+#define OSSL_DEPRECATEDIN_3_0 OSSL_DEPRECATED(3.0)
+#define OSSL_DEPRECATEDIN_3_4_FOR(msg) OSSL_DEPRECATED_FOR(3.4, msg)
+#define OSSL_DEPRECATED_FOR(since,message) __attribute__((deprecated))
+#define RC4_INT unsigned int
+#define SIXTY_FOUR_BIT_LONG
+#include <openssl/rc5.h>
+depends OPENSSL_API_LEVEL OPENSSL_CONFIGURATION_H OPENSSL_FILE OPENSSL_FUNC OPENSSL_MACROS_H OPENSSL_NO_DEPRECATED_3_0 OPENSSL_OPENSSLCONF_H OPENSSL_OPENSSLV_H OPENSSL_SUPPRESS_DEPRECATED OSSL_CRYPTO_ALLOC OSSL_DEPRECATED
+#define OPENSSL_API_LEVEL (OPENSSL_CONFIGURED_API)
+#define OPENSSL_CONFIGURATION_H
+#define OPENSSL_CONFIGURED_API 30500
+#define OPENSSL_FILE __FILE__
+#define OPENSSL_FUNC __func__
+#define OPENSSL_LINE __LINE__
+#define OPENSSL_MACROS_H
+#define OPENSSL_MSTR(x) OPENSSL_MSTR_HELPER(x)
+#define OPENSSL_MSTR_HELPER(x) #x
+#define OPENSSL_NO_ACVP_TESTS
+#define OPENSSL_NO_ASAN
+#define OPENSSL_NO_ASM
+#define OPENSSL_NO_BROTLI
+#define OPENSSL_NO_BROTLI_DYNAMIC
+#define OPENSSL_NO_COMP_ALG
+#define OPENSSL_NO_CRYPTO_MDEBUG
+#define OPENSSL_NO_CRYPTO_MDEBUG_BACKTRACE
+#define OPENSSL_NO_DEMOS
+#define OPENSSL_NO_DEVCRYPTOENG
+#define OPENSSL_NO_DSO
+#define OPENSSL_NO_DYNAMIC_ENGINE
+#define OPENSSL_NO_EC_NISTP_64_GCC_128
+#define OPENSSL_NO_EGD
+#define OPENSSL_NO_EXTERNAL_TESTS
+#define OPENSSL_NO_FIPS_JITTER
+#define OPENSSL_NO_FIPS_POST
+#define OPENSSL_NO_FIPS_SECURITYCHECKS
+#define OPENSSL_NO_FUZZ_AFL
+#define OPENSSL_NO_FUZZ_LIBFUZZER
+#define OPENSSL_NO_H3DEMO
+#define OPENSSL_NO_HQINTEROP
+#define OPENSSL_NO_JITTER
+#define OPENSSL_NO_KTLS
+#define OPENSSL_NO_LOADERENG
+#define OPENSSL_NO_MD2
+#define OPENSSL_NO_MSAN
+#define OPENSSL_NO_PIE
+#define OPENSSL_NO_RC5
+#define OPENSSL_NO_SCTP
+#define OPENSSL_NO_SSL3
+#define OPENSSL_NO_SSL3_METHOD
+#define OPENSSL_NO_SSLKEYLOG
+#define OPENSSL_NO_TFO
+#define OPENSSL_NO_TRACE
+#define OPENSSL_NO_UBSAN
+#define OPENSSL_NO_UNIT_TEST
+#define OPENSSL_NO_UPLINK
+#define OPENSSL_NO_WEAK_SSL_CIPHERS
+#define OPENSSL_NO_WINSTORE
+#define OPENSSL_NO_ZLIB
+#define OPENSSL_NO_ZLIB_DYNAMIC
+#define OPENSSL_NO_ZSTD
+#define OPENSSL_NO_ZSTD_DYNAMIC
+#define OPENSSL_OPENSSLCONF_H
+#define OPENSSL_OPENSSLV_H
+#define OPENSSL_RAND_SEED_OS
+#define OPENSSL_THREADS
+#define OPENSSL_VERSION_MAJOR 3
+#define OPENSSL_VERSION_MINOR 5
+#define OPENSSL_VERSION_NUMBER ( (OPENSSL_VERSION_MAJOR<<28) |(OPENSSL_VERSION_MINOR<<20) |(OPENSSL_VERSION_PATCH<<4) |0x0L )
+#define OPENSSL_VERSION_PATCH 10
+#define OSSL_CRYPTO_ALLOC __attribute__((__malloc__))
+#define OSSL_DEPRECATED(since) __attribute__((deprecated))
+#define OSSL_DEPRECATEDIN_3_0 OSSL_DEPRECATED(3.0)
+#define OSSL_DEPRECATEDIN_3_4_FOR(msg) OSSL_DEPRECATED_FOR(3.4, msg)
+#define OSSL_DEPRECATED_FOR(since,message) __attribute__((deprecated))
+#define RC4_INT unsigned int
+#define SIXTY_FOUR_BIT_LONG
+#include <poll.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define POLLIN 0x001
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <poll.h>
+with #define _GNU_SOURCE
+#define POLLIN 0x001
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <pthread.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CLOCK_REALTIME 0
+#define NULL ((void*)0)
+#define PTHREAD_ONCE_INIT 0
+#define PTHREAD_RWLOCK_INITIALIZER { { __PTHREAD_RWLOCK_INITIALIZER (PTHREAD_RWLOCK_DEFAULT_NP) } }
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __PTHREAD_RWLOCK_ELISION_EXTRA 0, { 0, 0, 0, 0, 0, 0, 0 }
+#define __PTHREAD_RWLOCK_INITIALIZER(__flags) 0, 0, 0, 0, 0, 0, 0, 0, __PTHREAD_RWLOCK_ELISION_EXTRA, 0, __flags
+#include <pthread.h>
+with #define _GNU_SOURCE
+#define CLOCK_REALTIME 0
+#define NULL ((void*)0)
+#define PTHREAD_ONCE_INIT 0
+#define PTHREAD_RWLOCK_INITIALIZER { { __PTHREAD_RWLOCK_INITIALIZER (PTHREAD_RWLOCK_DEFAULT_NP) } }
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __PTHREAD_RWLOCK_ELISION_EXTRA 0, { 0, 0, 0, 0, 0, 0, 0 }
+#define __PTHREAD_RWLOCK_INITIALIZER(__flags) 0, 0, 0, 0, 0, 0, 0, 0, __PTHREAD_RWLOCK_ELISION_EXTRA, 0, __flags
+#include <sanitizer/msan_interface.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <sanitizer/tsan_interface.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <setjmp.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sgtty.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FIONBIO 0x5421
+#define TCGETA 0x5405
+#define TCSETA 0x5406
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <signal.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define SIGKILL 9
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGWINCH 28
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define sa_handler __sigaction_handler.sa_handler
+#include <stdarg.h>
+#include <stdatomic.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+functions atomic_thread_fence
+#define ATOMIC_INT_LOCK_FREE __CLANG_ATOMIC_INT_LOCK_FREE
+#define ATOMIC_POINTER_LOCK_FREE __CLANG_ATOMIC_POINTER_LOCK_FREE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define atomic_fetch_add_explicit __c11_atomic_fetch_add
+#define atomic_fetch_sub_explicit __c11_atomic_fetch_sub
+#define atomic_load_explicit __c11_atomic_load
+#define atomic_store_explicit __c11_atomic_store
+#define atomic_thread_fence(order) __c11_atomic_thread_fence(order)
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <stdatomic.h>
+with #define _GNU_SOURCE
+functions atomic_thread_fence
+#define ATOMIC_INT_LOCK_FREE __CLANG_ATOMIC_INT_LOCK_FREE
+#define ATOMIC_POINTER_LOCK_FREE __CLANG_ATOMIC_POINTER_LOCK_FREE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define NULL ((void*)0)
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#define atomic_fetch_add_explicit __c11_atomic_fetch_add
+#define atomic_fetch_sub_explicit __c11_atomic_fetch_sub
+#define atomic_load_explicit __c11_atomic_load
+#define atomic_store_explicit __c11_atomic_store
+#define atomic_thread_fence(order) __c11_atomic_thread_fence(order)
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <stdbool.h>
+#include <stddef.h>
+#define NULL ((void*)0)
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <stdint.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#include <stdio.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define BUFSIZ 8192
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define stderr stderr
+#define stdin stdin
+#define stdout stdout
+#include <stdio.h>
+with #define _GNU_SOURCE
+#define BUFSIZ 8192
+#define NULL ((void*)0)
+#define SEEK_SET 0
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define stderr stderr
+#define stdin stdin
+#define stdout stdout
+#include <stdlib.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define alloca(size) __builtin_alloca (size)
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <stdlib.h>
+with #define _GNU_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define alloca(size) __builtin_alloca (size)
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <string.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <string.h>
+with #define _GNU_SOURCE
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <strings.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <strings.h>
+with #define _GNU_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/auxv.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define INT16_MAX (32767)
+#define INT32_MAX (2147483647)
+#define INT64_MAX (__INT64_C(9223372036854775807))
+#define INT64_MIN (-__INT64_C(9223372036854775807)-1)
+#define INT8_MAX (127)
+#define INTMAX_MAX (__INT64_C(9223372036854775807))
+#define SIZE_MAX (18446744073709551615UL)
+#define UINT32_C(c) c ## U
+#define UINT32_MAX (4294967295U)
+#define UINT64_C(c) c ## UL
+#define UINT64_MAX (__UINT64_C(18446744073709551615))
+#define UINTMAX_MAX (__UINT64_C(18446744073709551615))
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __INT64_C(c) c ## L
+#define __UINT64_C(c) c ## UL
+#include <sys/ioctl.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FIONBIO 0x5421
+#define TCGETA 0x5405
+#define TCSETA 0x5406
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/ioctl.h>
+with #define _GNU_SOURCE
+#define FIONBIO 0x5421
+#define TCGETA 0x5405
+#define TCSETA 0x5406
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/mman.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define MADV_DONTDUMP 16
+#define MAP_ANON MAP_ANONYMOUS
+#define MAP_ANONYMOUS 0x20
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/param.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define NULL ((void*)0)
+#define PATH_MAX 4096
+#define SIGKILL 9
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGWINCH 28
+#define SSIZE_MAX LONG_MAX
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define sa_handler __sigaction_handler.sa_handler
+#include <sys/param.h>
+with #define _GNU_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define NULL ((void*)0)
+#define PATH_MAX 4096
+#define R_OK 4
+#define SEEK_SET 0
+#define SIGKILL 9
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGWINCH 28
+#define SSIZE_MAX LONG_MAX
+#define STDIN_FILENO 0
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define W_OK 2
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define _POSIX_TIMERS 200809L
+#define _POSIX_VERSION 200809L
+#define _SC_PAGESIZE _SC_PAGESIZE
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define sa_handler __sigaction_handler.sa_handler
+#include <sys/random.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/select.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/sendfile.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/shm.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/shm.h>
+with #define _GNU_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/socket.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/socket.h>
+with #define _GNU_SOURCE
+#define AF_ALG PF_ALG
+#define AF_INET PF_INET
+#define AF_INET6 PF_INET6
+#define AF_UNIX PF_UNIX
+#define AF_UNSPEC PF_UNSPEC
+#define CMSG_ALIGN(len) (((len) + sizeof (size_t) - 1) & (size_t) ~(sizeof (size_t) - 1))
+#define CMSG_DATA(cmsg) ((cmsg)->__cmsg_data)
+#define CMSG_FIRSTHDR(mhdr) ((size_t) (mhdr)->msg_controllen >= sizeof (struct cmsghdr) ? (struct cmsghdr *) (mhdr)->msg_control : (struct cmsghdr *) 0)
+#define CMSG_LEN(len) (CMSG_ALIGN (sizeof (struct cmsghdr)) + (len))
+#define CMSG_NXTHDR(mhdr,cmsg) __cmsg_nxthdr (mhdr, cmsg)
+#define CMSG_SPACE(len) (CMSG_ALIGN (len) + CMSG_ALIGN (sizeof (struct cmsghdr)))
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define MSG_FASTOPEN MSG_FASTOPEN
+#define MSG_WAITFORONE MSG_WAITFORONE
+#define PF_ALG 38
+#define PF_INET 2
+#define PF_INET6 10
+#define PF_LOCAL 1
+#define PF_UNIX PF_LOCAL
+#define PF_UNSPEC 0
+#define SHUT_RD SHUT_RD
+#define SHUT_RDWR SHUT_RDWR
+#define SHUT_WR SHUT_WR
+#define SOCK_CLOEXEC SOCK_CLOEXEC
+#define SOCK_DGRAM SOCK_DGRAM
+#define SOCK_NONBLOCK SOCK_NONBLOCK
+#define SOCK_SEQPACKET SOCK_SEQPACKET
+#define SOL_ALG 279
+#define SOL_TLS 282
+#define SOMAXCONN 4096
+#define SO_RCVTIMEO SO_RCVTIMEO_OLD
+#define SO_RCVTIMEO_OLD 20
+#define SO_SNDTIMEO SO_SNDTIMEO_OLD
+#define SO_SNDTIMEO_OLD 21
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/stat.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define S_ISDIR(mode) __S_ISTYPE((mode), __S_IFDIR)
+#define S_ISREG(mode) __S_ISTYPE((mode), __S_IFREG)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#define __S_ISTYPE(mode,mask) (((mode) & __S_IFMT) == (mask))
+#include <sys/stat.h>
+with #define _GNU_SOURCE
+#define S_IFDIR __S_IFDIR
+#define S_IFMT __S_IFMT
+#define S_IFREG __S_IFREG
+#define S_ISDIR(mode) __S_ISTYPE((mode), __S_IFDIR)
+#define S_ISREG(mode) __S_ISTYPE((mode), __S_IFREG)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __S_IFDIR 0040000
+#define __S_IFMT 0170000
+#define __S_IFREG 0100000
+#define __S_ISTYPE(mode,mask) (((mode) & __S_IFMT) == (mask))
+#include <sys/syscall.h>
+#define SYS_mlock2 __NR_mlock2
+#define __NR_getrandom 318
+#define __NR_io_getevents 208
+#define __NR_mlock2 325
+#define __X32_SYSCALL_BIT 0x40000000
+#include <sys/time.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/time.h>
+with #define _GNU_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#include <sys/types.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/types.h>
+with #define _GNU_SOURCE
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#include <sys/un.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <sys/un.h>
+with #define _GNU_SOURCE
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <sys/utsname.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <sys/utsname.h>
+with #define _GNU_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <syslog.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define LOG_EMERG 0
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <termio.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define B0 0000000
+#define FF0 0000000
+#define FF1 0100000
+#define FIONBIO 0x5421
+#define TCGETA 0x5405
+#define TCSANOW 0
+#define TCSETA 0x5406
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <termios.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define B0 0000000
+#define FF0 0000000
+#define FF1 0100000
+#define TCSANOW 0
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <time.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CLOCK_REALTIME 0
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <time.h>
+with #define _GNU_SOURCE
+#define CLOCK_REALTIME 0
+#define NULL ((void*)0)
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <ucontext.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <unistd.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define NULL ((void*)0)
+#define R_OK 4
+#define SEEK_SET 0
+#define STDIN_FILENO 0
+#define W_OK 2
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_TIMERS 200809L
+#define _POSIX_VERSION 200809L
+#define _SC_PAGESIZE _SC_PAGESIZE
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <unistd.h>
+with #define _GNU_SOURCE
+#define NULL ((void*)0)
+#define R_OK 4
+#define SEEK_SET 0
+#define STDIN_FILENO 0
+#define W_OK 2
+#define _DEFAULT_SOURCE 1
+#define _ISOC11_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_TIMERS 200809L
+#define _POSIX_VERSION 200809L
+#define _SC_PAGESIZE _SC_PAGESIZE
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _XOPEN_SOURCE 700
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#include <valgrind/memcheck.h>
+#define VALGRIND_DO_CLIENT_REQUEST_EXPR(_zzq_default,_zzq_request,_zzq_arg1,_zzq_arg2,_zzq_arg3,_zzq_arg4,_zzq_arg5) __extension__ ({ volatile unsigned long int _zzq_args[6]; volatile unsigned long int _zzq_result; _zzq_args[0] = (unsigned long int)(_zzq_request); _zzq_args[1] = (unsigned long int)(_zzq_arg1); _zzq_args[2] = (unsigned long int)(_zzq_arg2); _zzq_args[3] = (unsigned long int)(_zzq_arg3); _zzq_args[4] = (unsigned long int)(_zzq_arg4); _zzq_args[5] = (unsigned long int)(_zzq_arg5); __asm__ volatile(__SPECIAL_INSTRUCTION_PREAMBLE "xchgq %%rbx,%%rbx" : "=d" (_zzq_result) : "a" (&_zzq_args[0]), "0" (_zzq_default) : "cc", "memory" ); _zzq_result; })
+#define VALGRIND_MAKE_MEM_DEFINED(_qzz_addr,_qzz_len) VALGRIND_DO_CLIENT_REQUEST_EXPR(0 , VG_USERREQ__MAKE_MEM_DEFINED, (_qzz_addr), (_qzz_len), 0, 0, 0)
+#define VALGRIND_MAKE_MEM_UNDEFINED(_qzz_addr,_qzz_len) VALGRIND_DO_CLIENT_REQUEST_EXPR(0 , VG_USERREQ__MAKE_MEM_UNDEFINED, (_qzz_addr), (_qzz_len), 0, 0, 0)
+#define __SPECIAL_INSTRUCTION_PREAMBLE "rolq $3,  %%rdi ; rolq $13, %%rdi\n\t" "rolq $61, %%rdi ; rolq $51, %%rdi\n\t"
+#include <zlib.h>
+depends VMS _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define FD_SET(fd,fdsetp) __FD_SET (fd, fdsetp)
+#define FD_ZERO(fdsetp) __FD_ZERO (fdsetp)
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define NULL ((void*)0)
+#define PATH_MAX 4096
+#define R_OK 4
+#define SEEK_SET 0
+#define SSIZE_MAX LONG_MAX
+#define STDIN_FILENO 0
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define W_OK 2
+#define ZLIB_VERSION "1.3"
+#define Z_NULL 0
+#define Z_OK 0
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define _POSIX_TIMERS 200809L
+#define _POSIX_VERSION 200809L
+#define _SC_PAGESIZE _SC_PAGESIZE
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define __FDS_BITS(set) ((set)->fds_bits)
+#define __FD_ELT(d) ((d) / __NFDBITS)
+#define __FD_MASK(d) ((__fd_mask) (1UL << ((d) % __NFDBITS)))
+#define __FD_SET(d,s) ((void) (__FDS_BITS (s)[__FD_ELT(d)] |= __FD_MASK(d)))
+#define __FD_ZERO(s) do { unsigned int __i; fd_set *__arr = (s); for (__i = 0; __i < sizeof (fd_set) / sizeof (__fd_mask); ++__i) __FDS_BITS (__arr)[__i] = 0; } while (0)
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define __NFDBITS (8 * (int) sizeof (__fd_mask))
+#define be16toh(x) __bswap_16 (x)
+#define be32toh(x) __bswap_32 (x)
+#define be64toh(x) __bswap_64 (x)
+#define deflateInit(strm,level) deflateInit_((strm), (level), ZLIB_VERSION, (int)sizeof(z_stream))
+#define htobe16(x) __bswap_16 (x)
+#define htobe32(x) __bswap_32 (x)
+#define htobe64(x) __bswap_64 (x)
+#define htole16(x) __uint16_identity (x)
+#define htole32(x) __uint32_identity (x)
+#define htole64(x) __uint64_identity (x)
+#define inflateInit(strm) inflateInit_((strm), ZLIB_VERSION, (int)sizeof(z_stream))
+#define le16toh(x) __uint16_identity (x)
+#define le32toh(x) __uint32_identity (x)
+#define le64toh(x) __uint64_identity (x)
+#define offsetof(t,d) __builtin_offsetof(t, d)
+#include <zstd.h>
+depends _GNU_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE
+#define CHAR_BIT __CHAR_BIT__
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define NAME_MAX 255
+#define NULL ((void*)0)
+#define PATH_MAX 4096
+#define SSIZE_MAX LONG_MAX
+#define UINT_MAX (__INT_MAX__ *2U +1U)
+#define ZSTD_H_235446
+#define ZSTD_VERSION_MAJOR 1
+#define ZSTD_VERSION_MINOR 5
+#define _DEFAULT_SOURCE 1
+#define _POSIX_C_SOURCE 200809L
+#define _POSIX_SSIZE_MAX 32767
+#define __GLIBC_MINOR__ 39
+#define __GLIBC_PREREQ(maj,min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))
+#define __GLIBC__ 2
+#define offsetof(t,d) __builtin_offsetof(t, d)
+declare typedef enum { BROTLI_DECODER_NO_ERROR = 0, BROTLI_DECODER_SUCCESS = 1, BROTLI_DECODER_NEEDS_MORE_INPUT = 2, BROTLI_DECODER_NEEDS_MORE_OUTPUT = 3, BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_NIBBLE = -1, BROTLI_DECODER_ERROR_FORMAT_RESERVED = -2, BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_META_NIBBLE = -3, BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_ALPHABET = -4, BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_SAME = -5, BROTLI_DECODER_ERROR_FORMAT_CL_SPACE = -6, BROTLI_DECODER_ERROR_FORMAT_HUFFMAN_SPACE = -7, BROTLI_DECODER_ERROR_FORMAT_CONTEXT_MAP_REPEAT = -8, BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_1 = -9, BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_2 = -10, BROTLI_DECODER_ERROR_FORMAT_TRANSFORM = -11, BROTLI_DECODER_ERROR_FORMAT_DICTIONARY = -12, BROTLI_DECODER_ERROR_FORMAT_WINDOW_BITS = -13, BROTLI_DECODER_ERROR_FORMAT_PADDING_1 = -14, BROTLI_DECODER_ERROR_FORMAT_PADDING_2 = -15, BROTLI_DECODER_ERROR_FORMAT_DISTANCE = -16, BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH = -17, BROTLI_DECODER_ERROR_COMPOUND_DICTIONARY = -18, BROTLI_DECODER_ERROR_DICTIONARY_NOT_SET = -19, BROTLI_DECODER_ERROR_INVALID_ARGUMENTS = -20, BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES = -21, BROTLI_DECODER_ERROR_ALLOC_TREE_GROUPS = -22, BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MAP = -25, BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_1 = -26, BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_2 = -27, BROTLI_DECODER_ERROR_ALLOC_BLOCK_TYPE_TREES = -30, BROTLI_DECODER_ERROR_UNREACHABLE = -31 } BrotliDecoderErrorCode;
+declare typedef enum { BROTLI_DECODER_RESULT_ERROR = 0, BROTLI_DECODER_RESULT_SUCCESS = 1, BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT = 2, BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT = 3 } BrotliDecoderResult;
+declare typedef struct BrotliDecoderStateStruct BrotliDecoderState;
+declare typedef enum BrotliEncoderMode { BROTLI_MODE_GENERIC = 0, BROTLI_MODE_TEXT = 1, BROTLI_MODE_FONT = 2 } BrotliEncoderMode;
+declare typedef enum BrotliEncoderOperation { BROTLI_OPERATION_PROCESS = 0, BROTLI_OPERATION_FLUSH = 1, BROTLI_OPERATION_FINISH = 2, BROTLI_OPERATION_EMIT_METADATA = 3 } BrotliEncoderOperation;
+declare typedef struct BrotliEncoderStateStruct BrotliEncoderState;
+declare typedef unsigned char Byte;
+declare typedef Byte Bytef;
+declare typedef struct __dirstream DIR;
+declare typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
+declare typedef void _IO_lock_t;
+declare typedef long __off64_t;
+declare typedef long __off_t;
+declare typedef unsigned long size_t;
+declare struct _IO_FILE { int _flags; char *_IO_read_ptr; char *_IO_read_end; char *_IO_read_base; char *_IO_write_base; char *_IO_write_ptr; char *_IO_write_end; char *_IO_buf_base; char *_IO_buf_end; char *_IO_save_base; char *_IO_backup_base; char *_IO_save_end; struct _IO_marker *_markers; struct _IO_FILE *_chain; int _fileno; int _flags2; __off_t _old_offset; unsigned short _cur_column; signed char _vtable_offset; char _shortbuf[1]; _IO_lock_t *_lock; __off64_t _offset; struct _IO_codecvt *_codecvt; struct _IO_wide_data *_wide_data; struct _IO_FILE *_freeres_list; void *_freeres_buf; size_t __pad5; int _mode; char _unused2[20]; };
+declare typedef struct _IO_FILE FILE;
+declare typedef struct ZSTD_CCtx_s ZSTD_CCtx;
+declare typedef ZSTD_CCtx ZSTD_CStream;
+declare typedef struct ZSTD_DCtx_s ZSTD_DCtx;
+declare typedef ZSTD_DCtx ZSTD_DStream;
+declare typedef enum { ZSTD_e_continue = 0, ZSTD_e_flush = 1, ZSTD_e_end = 2 } ZSTD_EndDirective;
+declare struct ZSTD_inBuffer_s { const void *src; size_t size; size_t pos; };
+declare typedef struct ZSTD_inBuffer_s ZSTD_inBuffer;
+declare struct ZSTD_outBuffer_s { void *dst; size_t size; size_t pos; };
+declare typedef struct ZSTD_outBuffer_s ZSTD_outBuffer;
+declare typedef int (*__compar_fn_t)(const void *, const void *);
+declare typedef unsigned int __gid_t;
+declare typedef __builtin_va_list __gnuc_va_list;
+declare typedef long __kernel_long_t;
+declare typedef unsigned int __mode_t;
+declare typedef int __pid_t;
+declare typedef void (*__sighandler_t)(int);
+declare typedef unsigned int __socklen_t;
+declare typedef long __ssize_t;
+declare typedef unsigned int __uid_t;
+declare typedef unsigned short __uint16_t;
+declare typedef unsigned int __uint32_t;
+declare typedef unsigned long __uint64_t;
+declare typedef unsigned int __useconds_t;
+declare typedef unsigned long __kernel_ulong_t;
+declare typedef __kernel_ulong_t aio_context_t;
+declare typedef unsigned int uInt;
+declare typedef void *voidpf;
+declare typedef voidpf (*alloc_func)(voidpf, uInt, uInt);
+declare typedef void *(*brotli_alloc_func)(void *, size_t);
+declare typedef void (*brotli_free_func)(void *, void *);
+declare typedef char *__caddr_t;
+declare typedef __caddr_t caddr_t;
+declare typedef int __clockid_t;
+declare typedef __clockid_t clockid_t;
+declare typedef unsigned long __dev_t;
+declare typedef __dev_t dev_t;
+declare typedef long __fd_mask;
+declare typedef struct { __fd_mask fds_bits[16]; } fd_set;
+declare typedef void (*free_func)(voidpf, voidpf);
+declare typedef __uint32_t uint32_t;
+declare typedef uint32_t in_addr_t;
+declare typedef unsigned long __ino_t;
+declare typedef __ino_t ino_t;
+declare typedef long __intmax_t;
+declare typedef __intmax_t intmax_t;
+declare typedef long __intptr_t;
+declare typedef __intptr_t intptr_t;
+declare typedef long __jmp_buf[8];
+declare typedef struct { unsigned long __val[16]; } __sigset_t;
+declare struct __jmp_buf_tag { __jmp_buf __jmpbuf; int __mask_was_saved; __sigset_t __saved_mask; };
+declare typedef struct __jmp_buf_tag jmp_buf[1];
+declare typedef int __key_t;
+declare typedef __key_t key_t;
+declare typedef enum memory_order { memory_order_relaxed = 0, memory_order_consume = 1, memory_order_acquire = 2, memory_order_release = 3, memory_order_acq_rel = 4, memory_order_seq_cst = 5 } memory_order;
+declare typedef __mode_t mode_t;
+declare typedef unsigned long nfds_t;
+declare typedef __off_t off_t;
+declare typedef __pid_t pid_t;
+declare union pthread_attr_t { char __size[56]; long __align; };
+declare typedef union pthread_attr_t pthread_attr_t;
+declare typedef union { unsigned long long __value64; struct { unsigned int __low; unsigned int __high; } __value32; } __atomic_wide_counter;
+declare struct __pthread_cond_s { __atomic_wide_counter __wseq; __atomic_wide_counter __g1_start; unsigned int __g_refs[2]; unsigned int __g_size[2]; unsigned int __g1_orig_size; unsigned int __wrefs; unsigned int __g_signals[2]; };
+declare typedef union { struct __pthread_cond_s __data; char __size[48]; long long __align; } pthread_cond_t;
+declare typedef union { char __size[4]; int __align; } pthread_condattr_t;
+declare typedef unsigned int pthread_key_t;
+declare struct __pthread_internal_list { struct __pthread_internal_list *__prev; struct __pthread_internal_list *__next; };
+declare typedef struct __pthread_internal_list __pthread_list_t;
+declare struct __pthread_mutex_s { int __lock; unsigned int __count; int __owner; unsigned int __nusers; int __kind; short __spins; short __elision; __pthread_list_t __list; };
+declare typedef union { struct __pthread_mutex_s __data; char __size[40]; long __align; } pthread_mutex_t;
+declare typedef union { char __size[4]; int __align; } pthread_mutexattr_t;
+declare typedef int pthread_once_t;
+declare struct __pthread_rwlock_arch_t { unsigned int __readers; unsigned int __writers; unsigned int __wrphase_futex; unsigned int __writers_futex; unsigned int __pad3; unsigned int __pad4; int __cur_writer; int __shared; signed char __rwelision; unsigned char __pad1[7]; unsigned long __pad2; unsigned int __flags; };
+declare typedef union { struct __pthread_rwlock_arch_t __data; char __size[56]; long __align; } pthread_rwlock_t;
+declare typedef union { char __size[8]; long __align; } pthread_rwlockattr_t;
+declare typedef unsigned long pthread_t;
+declare typedef int __sig_atomic_t;
+declare typedef __sig_atomic_t sig_atomic_t;
+declare typedef __socklen_t socklen_t;
+declare typedef __ssize_t ssize_t;
+declare typedef unsigned short sa_family_t;
+declare struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
+declare struct addrinfo { int ai_flags; int ai_family; int ai_socktype; int ai_protocol; socklen_t ai_addrlen; struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next; };
+declare typedef unsigned int __u32;
+declare typedef unsigned char __u8;
+declare struct af_alg_iv { __u32 ivlen; __u8 iv[]; };
+declare struct cmsghdr { size_t cmsg_len; int cmsg_level; int cmsg_type; unsigned char __cmsg_data[]; };
+declare struct dirent { __ino_t d_ino; __off_t d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };
+declare struct hostent { char *h_name; char **h_aliases; int h_addrtype; int h_length; char **h_addr_list; };
+declare typedef __uint16_t uint16_t;
+declare typedef unsigned char __uint8_t;
+declare typedef __uint8_t uint8_t;
+declare struct in6_addr { union { uint8_t __u6_addr8[16]; uint16_t __u6_addr16[8]; uint32_t __u6_addr32[4]; } __in6_u; };
+declare struct in6_pktinfo { struct in6_addr ipi6_addr; unsigned int ipi6_ifindex; };
+declare struct in_addr { in_addr_t s_addr; };
+declare struct in_pktinfo { int ipi_ifindex; struct in_addr ipi_spec_dst; struct in_addr ipi_addr; };
+declare typedef long long __s64;
+declare typedef unsigned long long __u64;
+declare struct io_event { __u64 data; __u64 obj; __s64 res; __s64 res2; };
+declare typedef int __kernel_rwf_t;
+declare typedef short __s16;
+declare typedef unsigned short __u16;
+declare struct iocb { __u64 aio_data; __u32 aio_key; __kernel_rwf_t aio_rw_flags; __u16 aio_lio_opcode; __s16 aio_reqprio; __u32 aio_fildes; __u64 aio_buf; __u64 aio_nbytes; __s64 aio_offset; __u64 aio_reserved2; __u32 aio_flags; __u32 aio_resfd; };
+declare struct iovec { void *iov_base; size_t iov_len; };
+declare struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; size_t msg_iovlen; void *msg_control; size_t msg_controllen; int msg_flags; };
+declare struct mmsghdr { struct msghdr msg_hdr; unsigned int msg_len; };
+declare struct pollfd { int fd; short events; short revents; };
+declare struct servent { char *s_name; char **s_aliases; int s_port; char *s_proto; };
+declare typedef long __clock_t;
+declare union sigval { int sival_int; void *sival_ptr; };
+declare typedef union sigval __sigval_t;
+declare typedef struct { int si_signo; int si_errno; int si_code; int __pad0; union { int _pad[28]; struct { __pid_t si_pid; __uid_t si_uid; } _kill; struct { int si_tid; int si_overrun; __sigval_t si_sigval; } _timer; struct { __pid_t si_pid; __uid_t si_uid; __sigval_t si_sigval; } _rt; struct { __pid_t si_pid; __uid_t si_uid; int si_status; __clock_t si_utime; __clock_t si_stime; } _sigchld; struct { void *si_addr; short si_addr_lsb; union { struct { void *_lower; void *_upper; } _addr_bnd; __uint32_t _pkey; } _bounds; } _sigfault; struct { long si_band; int si_fd; } _sigpoll; struct { void *_call_addr; int _syscall; unsigned int _arch; } _sigsys; } _sifields; } siginfo_t;
+declare struct sigaction { union { __sighandler_t sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); } __sigaction_handler; __sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); };
+declare struct sockaddr_alg { __u16 salg_family; __u8 salg_type[14]; __u32 salg_feat; __u32 salg_mask; __u8 salg_name[64]; };
+declare typedef uint16_t in_port_t;
+declare struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
+declare struct sockaddr_in6 { sa_family_t sin6_family; in_port_t sin6_port; uint32_t sin6_flowinfo; struct in6_addr sin6_addr; uint32_t sin6_scope_id; };
+declare struct sockaddr_storage { sa_family_t ss_family; char __ss_padding[118]; unsigned long __ss_align; };
+declare struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };
+declare typedef long __blkcnt_t;
+declare typedef long __blksize_t;
+declare typedef unsigned long __nlink_t;
+declare typedef long __syscall_slong_t;
+declare typedef long __time_t;
+declare struct timespec { __time_t tv_sec; __syscall_slong_t tv_nsec; };
+declare struct stat { __dev_t st_dev; __ino_t st_ino; __nlink_t st_nlink; __mode_t st_mode; __uid_t st_uid; __gid_t st_gid; int __pad0; __dev_t st_rdev; __off_t st_size; __blksize_t st_blksize; __blkcnt_t st_blocks; struct timespec st_atim; struct timespec st_mtim; struct timespec st_ctim; __syscall_slong_t __glibc_reserved[3]; };
+declare typedef unsigned char cc_t;
+declare typedef unsigned int speed_t;
+declare typedef unsigned int tcflag_t;
+declare struct termios { tcflag_t c_iflag; tcflag_t c_oflag; tcflag_t c_cflag; tcflag_t c_lflag; cc_t c_line; cc_t c_cc[32]; speed_t c_ispeed; speed_t c_ospeed; };
+declare typedef long __suseconds_t;
+declare struct timeval { __time_t tv_sec; __suseconds_t tv_usec; };
+declare struct tls_crypto_info { __u16 version; __u16 cipher_type; };
+declare struct tls12_crypto_info_aes_ccm_128 { struct tls_crypto_info info; unsigned char iv[8]; unsigned char key[16]; unsigned char salt[4]; unsigned char rec_seq[8]; };
+declare struct tls12_crypto_info_aes_gcm_128 { struct tls_crypto_info info; unsigned char iv[8]; unsigned char key[16]; unsigned char salt[4]; unsigned char rec_seq[8]; };
+declare struct tls12_crypto_info_aes_gcm_256 { struct tls_crypto_info info; unsigned char iv[8]; unsigned char key[32]; unsigned char salt[4]; unsigned char rec_seq[8]; };
+declare struct tls12_crypto_info_chacha20_poly1305 { struct tls_crypto_info info; unsigned char iv[12]; unsigned char key[32]; unsigned char salt[0]; unsigned char rec_seq[8]; };
+declare struct tm { int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; int tm_yday; int tm_isdst; long tm_gmtoff; const char *tm_zone; };
+declare struct utsname { char sysname[65]; char nodename[65]; char release[65]; char version[65]; char machine[65]; char domainname[65]; };
+declare typedef __time_t time_t;
+declare typedef unsigned long uLong;
+declare typedef uLong uLongf;
+declare typedef __uint64_t u_int64_t;
+declare struct _libc_fpxreg { unsigned short significand[4]; unsigned short exponent; unsigned short __glibc_reserved1[3]; };
+declare struct _libc_xmmreg { __uint32_t element[4]; };
+declare struct _libc_fpstate { __uint16_t cwd; __uint16_t swd; __uint16_t ftw; __uint16_t fop; __uint64_t rip; __uint64_t rdp; __uint32_t mxcsr; __uint32_t mxcr_mask; struct _libc_fpxreg _st[8]; struct _libc_xmmreg _xmm[16]; __uint32_t __glibc_reserved1[24]; };
+declare typedef struct _libc_fpstate *fpregset_t;
+declare typedef long long greg_t;
+declare typedef greg_t gregset_t[23];
+declare typedef struct { gregset_t gregs; fpregset_t fpregs; unsigned long long __reserved1[8]; } mcontext_t;
+declare typedef __sigset_t sigset_t;
+declare typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
+declare struct ucontext_t { unsigned long uc_flags; struct ucontext_t *uc_link; stack_t uc_stack; mcontext_t uc_mcontext; sigset_t uc_sigmask; struct _libc_fpstate __fpregs_mem; unsigned long long __ssp[4]; };
+declare typedef struct ucontext_t ucontext_t;
+declare typedef unsigned long __uintmax_t;
+declare typedef __uintmax_t uintmax_t;
+declare typedef __builtin_va_list va_list;
+declare struct z_stream_s { Bytef *next_in; uInt avail_in; uLong total_in; Bytef *next_out; uInt avail_out; uLong total_out; char *msg; struct internal_state *state; alloc_func zalloc; free_func zfree; voidpf opaque; int data_type; uLong adler; uLong reserved; };
+declare typedef struct z_stream_s z_stream;
+declare typedef z_stream *z_streamp;
+declare BrotliDecoderState *BrotliDecoderCreateInstance(brotli_alloc_func alloc_func, brotli_free_func free_func, void *opaque);
+declare BrotliDecoderResult BrotliDecoderDecompress(size_t encoded_size, const uint8_t encoded_buffer[], size_t *decoded_size, uint8_t decoded_buffer[]);
+declare BrotliDecoderResult BrotliDecoderDecompressStream(BrotliDecoderState *state, size_t *available_in, const uint8_t **next_in, size_t *available_out, uint8_t **next_out, size_t *total_out);
+declare void BrotliDecoderDestroyInstance(BrotliDecoderState *state);
+declare const char *BrotliDecoderErrorString(BrotliDecoderErrorCode c);
+declare BrotliDecoderErrorCode BrotliDecoderGetErrorCode(const BrotliDecoderState *state);
+declare int BrotliDecoderHasMoreOutput(const BrotliDecoderState *state);
+declare int BrotliDecoderIsFinished(const BrotliDecoderState *state);
+declare int BrotliEncoderCompress(int quality, int lgwin, BrotliEncoderMode mode, size_t input_size, const uint8_t input_buffer[], size_t *encoded_size, uint8_t encoded_buffer[]);
+declare int BrotliEncoderCompressStream(BrotliEncoderState *state, BrotliEncoderOperation op, size_t *available_in, const uint8_t **next_in, size_t *available_out, uint8_t **next_out, size_t *total_out);
+declare BrotliEncoderState *BrotliEncoderCreateInstance(brotli_alloc_func alloc_func, brotli_free_func free_func, void *opaque);
+declare void BrotliEncoderDestroyInstance(BrotliEncoderState *state);
+declare int BrotliEncoderHasMoreOutput(BrotliEncoderState *state);
+declare size_t ZSTD_CStreamInSize(void);
+declare size_t ZSTD_DStreamInSize(void);
+declare size_t ZSTD_compress(void *dst, size_t dstCapacity, const void *src, size_t srcSize, int compressionLevel);
+declare size_t ZSTD_compressStream2(ZSTD_CCtx *cctx, ZSTD_outBuffer *output, ZSTD_inBuffer *input, ZSTD_EndDirective endOp);
+declare ZSTD_CStream *ZSTD_createCStream(void);
+declare ZSTD_DStream *ZSTD_createDStream(void);
+declare size_t ZSTD_decompress(void *dst, size_t dstCapacity, const void *src, size_t compressedSize);
+declare size_t ZSTD_decompressStream(ZSTD_DStream *zds, ZSTD_outBuffer *output, ZSTD_inBuffer *input);
+declare size_t ZSTD_endStream(ZSTD_CStream *zcs, ZSTD_outBuffer *output);
+declare size_t ZSTD_flushStream(ZSTD_CStream *zcs, ZSTD_outBuffer *output);
+declare size_t ZSTD_freeCStream(ZSTD_CStream *zcs);
+declare size_t ZSTD_freeDStream(ZSTD_DStream *zds);
+declare const char *ZSTD_getErrorName(size_t code);
+declare size_t ZSTD_initCStream(ZSTD_CStream *zcs, int compressionLevel);
+declare size_t ZSTD_initDStream(ZSTD_DStream *zds);
+declare unsigned int ZSTD_isError(size_t code);
+declare __uint16_t __bswap_16(__uint16_t __bsx);
+declare __uint32_t __bswap_32(__uint32_t __bsx);
+declare __uint64_t __bswap_64(__uint64_t __bsx);
+declare struct cmsghdr *__cmsg_nxthdr(struct msghdr *__mhdr, struct cmsghdr *__cmsg);
+declare const unsigned short **__ctype_b_loc(void);
+declare int *__h_errno_location(void);
+declare void __msan_unpoison(const volatile void *a, size_t size);
+declare void __tsan_mutex_post_lock(void *addr, unsigned int flags, int recursion);
+declare void __tsan_mutex_post_unlock(void *addr, unsigned int flags);
+declare void __tsan_mutex_pre_lock(void *addr, unsigned int flags);
+declare int __tsan_mutex_pre_unlock(void *addr, unsigned int flags);
+declare __uint16_t __uint16_identity(__uint16_t __x);
+declare __uint32_t __uint32_identity(__uint32_t __x);
+declare __uint64_t __uint64_identity(__uint64_t __x);
+declare void _exit(int __status);
+declare void _longjmp(struct __jmp_buf_tag __env[1], int __val);
+declare int _setjmp(struct __jmp_buf_tag __env[1]);
+declare void abort(void);
+declare int accept(int __fd, struct sockaddr *__addr, socklen_t *__addr_len);
+declare void *aligned_alloc(size_t __alignment, size_t __size);
+declare int atexit(void (*__func)(void));
+declare double atof(const char *__nptr);
+declare int atoi(const char *__nptr);
+declare long atol(const char *__nptr);
+declare void atomic_thread_fence(memory_order);
+declare int bind(int __fd, const struct sockaddr *__addr, socklen_t __len);
+declare int chmod(const char *__file, __mode_t __mode);
+declare void clearerr(FILE *__stream);
+declare int clock_gettime(clockid_t __clock_id, struct timespec *__tp);
+declare int close(int __fd);
+declare int closedir(DIR *__dirp);
+declare void closelog(void);
+declare int compress(Bytef *dest, uLongf *destLen, const Bytef *source, uLong sourceLen);
+declare int connect(int __fd, const struct sockaddr *__addr, socklen_t __len);
+declare int deflate(z_streamp strm, int flush);
+declare int deflateEnd(z_streamp strm);
+declare int deflateInit_(z_streamp strm, int level, const char *version, int stream_size);
+declare int dladdr(const void *__address, Dl_info *__info);
+declare int dlclose(void *__handle);
+declare char *dlerror(void);
+declare void *dlopen(const char *__file, int __mode);
+declare void *dlsym(void *__handle, const char *__name);
+declare int dup(int __fd);
+declare int fclose(FILE *__stream);
+declare int fcntl(int __fd, int __cmd, ...);
+declare FILE *fdopen(int __fd, const char *__modes);
+declare int feof(FILE *__stream);
+declare int ferror(FILE *__stream);
+declare int fflush(FILE *__stream);
+declare char *fgets(char *__s, int __n, FILE *__stream);
+declare int fileno(FILE *__stream);
+declare FILE *fopen(const char *__filename, const char *__modes);
+declare int fprintf(FILE *__stream, const char *__format, ...);
+declare int fputs(const char *__s, FILE *__stream);
+declare unsigned long fread(void *__ptr, size_t __size, size_t __n, FILE *__stream);
+declare void free(void *__ptr);
+declare void freeaddrinfo(struct addrinfo *__ai);
+declare int fseek(FILE *__stream, long __off, int __whence);
+declare int fstat(int __fd, struct stat *__buf);
+declare long ftell(FILE *__stream);
+declare unsigned long fwrite(const void *__ptr, size_t __size, size_t __n, FILE *__s);
+declare const char *gai_strerror(int __ecode);
+declare int getaddrinfo(const char *__name, const char *__service, const struct addrinfo *__req, struct addrinfo **__pai);
+declare unsigned long getauxval(unsigned long __type);
+declare int getcontext(ucontext_t *__ucp);
+declare __gid_t getegid(void);
+declare int getentropy(void *__buffer, size_t __length);
+declare char *getenv(const char *__name);
+declare __uid_t geteuid(void);
+declare __gid_t getgid(void);
+declare struct hostent *gethostbyaddr(const void *__addr, __socklen_t __len, int __type);
+declare struct hostent *gethostbyname(const char *__name);
+declare int getnameinfo(const struct sockaddr *__sa, socklen_t __salen, char *__host, socklen_t __hostlen, char *__serv, socklen_t __servlen, int __flags);
+declare int getpeername(int __fd, struct sockaddr *__addr, socklen_t *__len);
+declare __pid_t getpid(void);
+declare ssize_t getrandom(void *__buffer, size_t __length, unsigned int __flags);
+declare struct servent *getservbyname(const char *__name, const char *__proto);
+declare int getsockname(int __fd, struct sockaddr *__addr, socklen_t *__len);
+declare int getsockopt(int __fd, int __level, int __optname, void *__optval, socklen_t *__optlen);
+declare int gettimeofday(struct timeval *__tv, void *__tz);
+declare __uid_t getuid(void);
+declare struct tm *gmtime(const time_t *__timer);
+declare struct tm *gmtime_r(const time_t *__timer, struct tm *__tp);
+declare uint32_t htonl(uint32_t __hostlong);
+declare uint16_t htons(uint16_t __hostshort);
+declare char *index(const char *__s, int __c);
+declare char *inet_ntoa(struct in_addr __in);
+declare int inflate(z_streamp strm, int flush);
+declare int inflateEnd(z_streamp strm);
+declare int inflateInit_(z_streamp strm, const char *version, int stream_size);
+declare int ioctl(int __fd, unsigned long __request, ...);
+declare int isalnum(int);
+declare int isatty(int __fd);
+declare int isdigit(int);
+declare int isspace(int);
+declare int listen(int __fd, int __n);
+declare __off_t lseek(int __fd, __off_t __offset, int __whence);
+declare int lstat(const char *__file, struct stat *__buf);
+declare int madvise(void *__addr, size_t __len, int __advice);
+declare void makecontext(ucontext_t *__ucp, void (*__func)(void), int __argc, ...);
+declare void *malloc(size_t __size);
+declare void *memchr(const void *__s, int __c, size_t __n);
+declare int memcmp(const void *__s1, const void *__s2, size_t __n);
+declare void *memcpy(void *__dest, const void *__src, size_t __n);
+declare void *memmove(void *__dest, const void *__src, size_t __n);
+declare void *memset(void *__s, int __c, size_t __n);
+declare int mlock(const void *__addr, size_t __len);
+declare void *mmap(void *__addr, size_t __len, int __prot, int __flags, int __fd, __off_t __offset);
+declare int mprotect(void *__addr, size_t __len, int __prot);
+declare int munmap(void *__addr, size_t __len);
+declare int nanosleep(const struct timespec *__requested_time, struct timespec *__remaining);
+declare uint16_t ntohs(uint16_t __netshort);
+declare int open(const char *__file, int __oflag, ...);
+declare DIR *opendir(const char *__name);
+declare void openlog(const char *__ident, int __option, int __facility);
+declare long pathconf(const char *__path, int __name);
+declare void perror(const char *__s);
+declare int pipe(int __pipedes[2]);
+declare int pkey_free(int __key);
+declare int poll(struct pollfd *__fds, nfds_t __nfds, int __timeout);
+declare int posix_memalign(void **__memptr, size_t __alignment, size_t __size);
+declare int printf(const char *__format, ...);
+declare int pthread_attr_destroy(pthread_attr_t *__attr);
+declare int pthread_attr_init(pthread_attr_t *__attr);
+declare int pthread_attr_setdetachstate(pthread_attr_t *__attr, int __detachstate);
+declare int pthread_cond_broadcast(pthread_cond_t *__cond);
+declare int pthread_cond_destroy(pthread_cond_t *__cond);
+declare int pthread_cond_init(pthread_cond_t *__cond, const pthread_condattr_t *__cond_attr);
+declare int pthread_cond_signal(pthread_cond_t *__cond);
+declare int pthread_cond_timedwait(pthread_cond_t *__cond, pthread_mutex_t *__mutex, const struct timespec *__abstime);
+declare int pthread_cond_wait(pthread_cond_t *__cond, pthread_mutex_t *__mutex);
+declare int pthread_create(pthread_t *__newthread, const pthread_attr_t *__attr, void *(*__start_routine)(void *), void *__arg);
+declare int pthread_equal(pthread_t __thread1, pthread_t __thread2);
+declare void pthread_exit(void *__retval);
+declare void *pthread_getspecific(pthread_key_t __key);
+declare int pthread_join(pthread_t __th, void **__thread_return);
+declare int pthread_key_create(pthread_key_t *__key, void (*__destr_function)(void *));
+declare int pthread_key_delete(pthread_key_t __key);
+declare int pthread_mutex_destroy(pthread_mutex_t *__mutex);
+declare int pthread_mutex_init(pthread_mutex_t *__mutex, const pthread_mutexattr_t *__mutexattr);
+declare int pthread_mutex_lock(pthread_mutex_t *__mutex);
+declare int pthread_mutex_trylock(pthread_mutex_t *__mutex);
+declare int pthread_mutex_unlock(pthread_mutex_t *__mutex);
+declare int pthread_mutexattr_destroy(pthread_mutexattr_t *__attr);
+declare int pthread_mutexattr_init(pthread_mutexattr_t *__attr);
+declare int pthread_mutexattr_settype(pthread_mutexattr_t *__attr, int __kind);
+declare int pthread_once(pthread_once_t *__once_control, void (*__init_routine)(void));
+declare int pthread_rwlock_destroy(pthread_rwlock_t *__rwlock);
+declare int pthread_rwlock_init(pthread_rwlock_t *__rwlock, const pthread_rwlockattr_t *__attr);
+declare int pthread_rwlock_rdlock(pthread_rwlock_t *__rwlock);
+declare int pthread_rwlock_unlock(pthread_rwlock_t *__rwlock);
+declare int pthread_rwlock_wrlock(pthread_rwlock_t *__rwlock);
+declare pthread_t pthread_self(void);
+declare int pthread_setspecific(pthread_key_t __key, const void *__pointer);
+declare void qsort(void *__base, size_t __nmemb, size_t __size, __compar_fn_t __compar);
+declare int raise(int __sig);
+declare int rand(void);
+declare long random(void);
+declare ssize_t read(int __fd, void *__buf, size_t __nbytes);
+declare struct dirent *readdir(DIR *__dirp);
+declare void *realloc(void *__ptr, size_t __size);
+declare ssize_t recv(int __fd, void *__buf, size_t __n, int __flags);
+declare ssize_t recvfrom(int __fd, void *__buf, size_t __n, int __flags, struct sockaddr *__addr, socklen_t *__addr_len);
+declare int recvmmsg(int __fd, struct mmsghdr *__vmessages, unsigned int __vlen, int __flags, struct timespec *__tmo);
+declare ssize_t recvmsg(int __fd, struct msghdr *__message, int __flags);
+declare char *secure_getenv(const char *__name);
+declare int select(int __nfds, fd_set *__readfds, fd_set *__writefds, fd_set *__exceptfds, struct timeval *__timeout);
+declare ssize_t send(int __fd, const void *__buf, size_t __n, int __flags);
+declare ssize_t sendfile(int __out_fd, int __in_fd, off_t *__offset, size_t __count);
+declare int sendmmsg(int __fd, struct mmsghdr *__vmessages, unsigned int __vlen, int __flags);
+declare ssize_t sendmsg(int __fd, const struct msghdr *__message, int __flags);
+declare ssize_t sendto(int __fd, const void *__buf, size_t __n, int __flags, const struct sockaddr *__addr, socklen_t __addr_len);
+declare void setbuf(FILE *__stream, char *__buf);
+declare int setcontext(const ucontext_t *__ucp);
+declare int setsockopt(int __fd, int __level, int __optname, const void *__optval, socklen_t __optlen);
+declare void *shmat(int __shmid, const void *__shmaddr, int __shmflg);
+declare int shmdt(const void *__shmaddr);
+declare int shmget(key_t __key, size_t __size, int __shmflg);
+declare int shutdown(int __fd, int __how);
+declare int sigaction(int __sig, const struct sigaction *__act, struct sigaction *__oact);
+declare __sighandler_t signal(int __sig, __sighandler_t __handler);
+declare unsigned int sleep(unsigned int __seconds);
+declare int socket(int __domain, int __type, int __protocol);
+declare int socketpair(int __domain, int __type, int __protocol, int __fds[2]);
+declare __ssize_t splice(int __fdin, __off64_t *__offin, int __fdout, __off64_t *__offout, size_t __len, unsigned int __flags);
+declare void srand(unsigned int __seed);
+declare void srandom(unsigned int __seed);
+// sscanf: the build declares it `int sscanf(const char *__s, const char *__format, ...) and int sscanf(const char *__s, const char *__format, ...) asm("__isoc99_sscanf")`, kpp's C import `int sscanf(const char *__s, const char *__format, ...) and int sscanf(const char *__s, const char *__format, ...) asm("__isoc23_sscanf")` (import-differences-linux.txt: C23's (glibc's __isoc23_sscanf) reads %i and %b otherwise (a 0b prefix, binary), which no format of OpenSSL's has: http_lib.c's are %u and %d)
+declare int sscanf(const char *__s, const char *__format, ...);
+declare int stat(const char *__file, struct stat *__buf);
+declare char *strcat(char *__dest, const char *__src);
+declare char *strchr(const char *__s, int __c);
+declare int strcmp(const char *__s1, const char *__s2);
+declare char *strcpy(char *__dest, const char *__src);
+declare unsigned long strcspn(const char *__s, const char *__reject);
+declare char *strdup(const char *__s);
+declare char *strerror(int __errnum);
+// strerror_r: the build declares it `int strerror_r(int __errnum, char *__buf, size_t __buflen) asm("__xpg_strerror_r")`, kpp's C import `char *strerror_r(int __errnum, char *__buf, size_t __buflen)` (import-differences-linux.txt: its conversion takes openssl_strerror_r's glibc branch (source-edits.txt), which reads GNU's result, the message)
+declare char *strerror_r(int __errnum, char *__buf, size_t __buflen);
+declare unsigned long strlen(const char *__s);
+declare int strncmp(const char *__s1, const char *__s2, size_t __n);
+declare char *strncpy(char *__dest, const char *__src, size_t __n);
+declare char *strpbrk(const char *__s, const char *__accept);
+declare char *strrchr(const char *__s, int __c);
+declare unsigned long strspn(const char *__s, const char *__accept);
+declare char *strstr(const char *__haystack, const char *__needle);
+declare char *strtok(char *__s, const char *__delim);
+// strtol: the build declares it `long strtol(const char *__nptr, char **__endptr, int __base)`, kpp's C import `long strtol(const char *__nptr, char **__endptr, int __base) and long strtol(const char *__nptr, char **__endptr, int __base) asm("__isoc23_strtol")` (import-differences-linux.txt: C23's (__isoc23_strtol) reads a 0b prefix in base 0 or 2, and every call's base is 10)
+declare long strtol(const char *__nptr, char **__endptr, int __base);
+// strtoul: the build declares it `unsigned long strtoul(const char *__nptr, char **__endptr, int __base)`, kpp's C import `unsigned long strtoul(const char *__nptr, char **__endptr, int __base) and unsigned long strtoul(const char *__nptr, char **__endptr, int __base) asm("__isoc23_strtoul")` (import-differences-linux.txt: C23's (__isoc23_strtoul) reads a 0b prefix in base 0 or 2: OPENSSL_strtoul (ssl_conf.c's record padding) and the string table's, the string mask's and the address family's values in a configuration (asn_mstbl.c, a_strnid.c, v3_addr.c) are read with base 0, so "0b11" is 3 where C reads 0 and stops at the b (README.md, Known gaps))
+declare unsigned long strtoul(const char *__nptr, char **__endptr, int __base);
+declare int swapcontext(ucontext_t *__oucp, const ucontext_t *__ucp);
+declare long syscall(long __sysno, ...);
+declare long sysconf(int __name);
+declare void syslog(int __pri, const char *__fmt, ...);
+declare int tcgetattr(int __fd, struct termios *__termios_p);
+declare int tcsetattr(int __fd, int __optional_actions, const struct termios *__termios_p);
+declare time_t time(time_t *__timer);
+declare int tolower(int __c);
+declare __mode_t umask(__mode_t __mask);
+declare int uname(struct utsname *__name);
+declare int uncompress(Bytef *dest, uLongf *destLen, const Bytef *source, uLong sourceLen);
+declare int usleep(__useconds_t __useconds);
+declare int vfprintf(FILE *__s, const char *__format, __gnuc_va_list __arg);
+declare __ssize_t vmsplice(int __fdout, const struct iovec *__iov, size_t __count, unsigned int __flags);
+declare ssize_t write(int __fd, const void *__buf, size_t __n);
+declare const char *zError(int);
+missing "../vms_rms.h"
+missing <Availability.h>
+missing <CommonCrypto/CommonCryptoError.h>
+missing <CommonCrypto/CommonRandom.h>
+missing "LPdir.h"
+missing "LPdir_nyi.c"
+missing "LPdir_vms.c"
+missing "LPdir_win32.c"
+missing "LPdir_wince.c"
+missing "arch_32/arch_intrinsics.h"
+missing "arch_32/f_impl.h"
+missing "arm_arch.h"
+missing <atomic.h>
+missing <bcrypt.h>
+missing <builtin.h>
+missing <c_asm.h>
+missing <cextdecs.h(PROCESSHANDLE_DECOMPOSE_)>
+missing <cextdecs.h(PROCESSHANDLE_GETMINE_)>
+missing <cextdecs.h(PROCESS_DELAY_)>
+missing "cipher_aes_ccm_hw_aesni.inc"
+missing "cipher_aes_ccm_hw_rv32i.inc"
+missing "cipher_aes_ccm_hw_rv64i.inc"
+missing "cipher_aes_ccm_hw_s390x.inc"
+missing "cipher_aes_ccm_hw_t4.inc"
+missing "cipher_aes_gcm_hw_aesni.inc"
+missing "cipher_aes_gcm_hw_armv8.inc"
+missing "cipher_aes_gcm_hw_ppc.inc"
+missing "cipher_aes_gcm_hw_rv32i.inc"
+missing "cipher_aes_gcm_hw_rv64i.inc"
+missing "cipher_aes_gcm_hw_s390x.inc"
+missing "cipher_aes_gcm_hw_t4.inc"
+missing "cipher_aes_hw_aesni.inc"
+missing "cipher_aes_hw_armv8.inc"
+missing "cipher_aes_hw_rv32i.inc"
+missing "cipher_aes_hw_rv64i.inc"
+missing "cipher_aes_hw_s390x.inc"
+missing "cipher_aes_hw_t4.inc"
+missing "cipher_aes_xts_s390x.inc"
+missing "cipher_camellia_hw_t4.inc"
+missing "cipher_sm4_ccm_hw_rv64i.inc"
+missing "cipher_sm4_gcm_hw_rv64i.inc"
+missing "cipher_sm4_hw_rv64i.inc"
+missing "cipher_sm4_xts_hw_rv64i.inc"
+missing <conio.h>
+missing "crypto/arm_arch.h"
+missing "crypto/ppc_arch.h"
+missing "crypto/riscv_arch.h"
+missing "crypto/s390x_arch.h"
+missing "crypto/sparc_arch.h"
+missing <descrip.h>
+missing <dl.h>
+missing "e_capi_err.c"
+missing "e_capi_err.h"
+missing "fipscommon.h"
+missing <in.h>
+missing <inet.h>
+missing <io.h>
+missing <ioLib.h>
+missing <iodef.h>
+missing <jitterentropy.h>
+missing <lib$routines.h>
+missing <libfisdef.h>
+missing <libkern/OSByteOrder.h>
+missing "loongarch_arch.h"
+missing "ms/uplink.h"
+missing <mstcpip.h>
+missing <mswsock.h>
+missing <netinet/sctp.h>
+missing <opcdef.h>
+missing <process.h>
+missing "riscv_arch.h"
+missing <rld_interface.h>
+missing <rms.h>
+missing "s390x_arch.h"
+missing <sockLib.h>
+missing <socket.h>
+missing <socketshr.h>
+missing <spt_extensions.h>
+missing <spthread.h>
+missing <ssdef.h>
+missing <starlet.h>
+missing <stsdef.h>
+missing <sys/endian.h>
+missing <sys/filio.h>
+missing <sys/ktls.h>
+missing <sys/ldr.h>
+missing <sys/sysctl.h>
+missing <sysLib.h>
+missing <taskLib.h>
+missing <tchar.h>
+missing <tcp.h>
+missing <tdmsig.h>
+missing <tickLib.h>
+missing <tlhelp32.h>
+missing <ttdef.h>
+missing <unixio.h>
+missing <unixlib.h>
+missing <vxWorks.h>
+missing <wincon.h>
+missing <wincrypt.h>
+missing <windows.h>
+missing <winsock.h>
+missing <winsock2.h>
+missing <ws2tcpip.h>
+missing <wspiapi.h>
+// <intrin.h> does not compile alone here: 'intrin.h' file not found
+failing <intrin.h>

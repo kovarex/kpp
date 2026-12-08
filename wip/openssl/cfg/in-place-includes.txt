@@ -1,0 +1,26 @@
+# Files that a file includes as its own code (kpp --convert, compiler/src/Converter/SourceEdits.inl): `FILE: HEADER`.
+libraries/openssl/crypto/des/cbc_enc.c: libraries/openssl/crypto/des/ncbc_enc.c
+libraries/openssl/crypto/des/des_enc.c: libraries/openssl/crypto/des/ncbc_enc.c
+libraries/openssl/crypto/o_dir.c: libraries/openssl/crypto/LPdir_unix.c
+libraries/openssl/engines/e_afalg.c: libraries/openssl/engines/e_afalg_err.c
+libraries/openssl/providers/baseprov.c: libraries/openssl/providers/encoders.inc
+libraries/openssl/providers/baseprov.c: libraries/openssl/providers/decoders.inc
+libraries/openssl/providers/baseprov.c: libraries/openssl/providers/stores.inc
+libraries/openssl/providers/defltprov.c: libraries/openssl/providers/encoders.inc
+libraries/openssl/providers/defltprov.c: libraries/openssl/providers/decoders.inc
+libraries/openssl/providers/defltprov.c: libraries/openssl/providers/stores.inc
+libraries/openssl/providers/implementations/ciphers/cipher_aes.c: libraries/openssl/providers/implementations/ciphers/cipher_aes_cts.inc
+libraries/openssl/providers/implementations/ciphers/cipher_camellia.c: libraries/openssl/providers/implementations/ciphers/cipher_camellia_cts.inc
+libraries/openssl/providers/implementations/keymgmt/ec_kmgmt.c: libraries/openssl/providers/implementations/keymgmt/ec_kmgmt_imexport.inc
+libraries/openssl/providers/implementations/macs/blake2b_mac.c: libraries/openssl/providers/implementations/macs/blake2_mac_impl.c
+libraries/openssl/providers/implementations/macs/blake2s_mac.c: libraries/openssl/providers/implementations/macs/blake2_mac_impl.c
+libraries/openssl/crypto/md4/md4_local.h: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/md5/md5_local.h: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/ripemd/rmd_local.h: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/sha/sha_local.h: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/sm3/sm3_local.h: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/sha/sha256.c: libraries/openssl/include/crypto/md32_common.h
+libraries/openssl/crypto/async/async_local.h: libraries/openssl/crypto/async/arch/async_null.h
+libraries/openssl/include/internal/qlog.h: libraries/openssl/include/internal/qlog_events.h
+libraries/openssl/ssl/quic/qlog.c: libraries/openssl/include/internal/qlog_events.h
+libraries/openssl/crypto/asn1/asn1_item_list.c: libraries/openssl/crypto/asn1/asn1_item_list.h

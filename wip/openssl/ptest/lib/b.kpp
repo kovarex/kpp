@@ -1,0 +1,2 @@
+private int num(const S *x) { return x ? 2 : 0; }
+int callB(const S *s) { return num(s); }

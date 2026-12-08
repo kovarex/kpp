@@ -1,0 +1,69 @@
+# Hand edits of OpenSSL's C before the converter reads it (kpp's Converter/SourceEdits.inl): `@ FILE: why`, then the old
+# text's lines after `- ` and the new text's after `+ `; an old text the file no longer has is an error.
+
+@ libraries/openssl/crypto/thread/arch/thread_posix.c: its `#define _GNU_SOURCE` comes after internal/thread_arch.h, which includes openssl/crypto.h and with it the C library's headers, so glibc's features.h has read its feature macros before it and the define changes nothing in the C build; the converter would read the system headers after it with _GNU_SOURCE (system-macros.py: "7 macros of system headers differ from the build's")
+- #define _GNU_SOURCE
++
+
+@ libraries/openssl/crypto/o_str.c: on Linux, kpp's C import reads glibc with _GNU_SOURCE, where strerror_r is GNU's, which returns the message (import-differences-linux.txt): the conversion takes openssl_strerror_r's GNU branch on glibc, OpenSSL's C build (without _GNU_SOURCE) the POSIX one. Both fill buf with the message
+- #elif defined(_GNU_SOURCE)
++ #elif defined(_GNU_SOURCE) || defined(__GLIBC__)
+
+@ libraries/openssl/include/openssl/bio.h: BIO_ADDRINFO is the C library's struct addrinfo wherever it has one (AI_PASSIVE: every target kpp builds for), which bio_local.h says for its own includers only, with `#define bio_addrinfo_st addrinfo` before it includes bio.h; the converter converts bio.h once, for every includer, so bio.h names that struct itself
+- typedef struct bio_addrinfo_st BIO_ADDRINFO;
++ typedef struct addrinfo BIO_ADDRINFO;
+
+@ libraries/openssl/include/openssl/bio.h: GCC's printf format checks of BIO_printf and its kin (ossl_bio__attr__, `__attribute__` there and a function-like macro of nothing elsewhere), which check calls at compile time and change no code: kpp has no such attribute
+-     ossl_bio__attr__((__format__(ossl_bio__printf__, 2, 3)));
++     ;
+
+@ libraries/openssl/include/openssl/bio.h: (as above, BIO_vprintf)
+-     ossl_bio__attr__((__format__(ossl_bio__printf__, 2, 0)));
++     ;
+
+@ libraries/openssl/include/openssl/bio.h: (as above, BIO_snprintf)
+-     ossl_bio__attr__((__format__(ossl_bio__printf__, 3, 4)));
++     ;
+
+@ libraries/openssl/include/openssl/bio.h: (as above, BIO_vsnprintf)
+-     ossl_bio__attr__((__format__(ossl_bio__printf__, 3, 0)));
++     ;
+
+@ libraries/openssl/include/internal/constant_time.h: its BN_ULONG functions are read where the compile included openssl/bn.h before it (20 of the 33 C compiles that include it on Linux, not the other 13), and the converter converts the header once: bn.h included here gives every includer BN_ULONG, as the 20 have it (the functions are static inline, called by none of the 13)
+- #include <openssl/e_os2.h> /* For 'ossl_inline' */
+-
++ #include <openssl/e_os2.h> /* For 'ossl_inline' */
++ #include <openssl/bn.h>
+
+@ libraries/openssl/include/openssl/e_os2.h: OSSL_SSIZE_MAX is SSIZE_MAX where the compile included <limits.h> before e_os2.h, else `((ssize_t)(SIZE_MAX >> 1))`, the same number on every target kpp builds for (ssize_t is size_t's signed type: LONG_MAX); the converter converts e_os2.h once, so it gets the one spelling every C compile can read
+- #if defined(SSIZE_MAX)
+- #define OSSL_SSIZE_MAX SSIZE_MAX
+- #elif defined(_POSIX_SSIZE_MAX)
+- #define OSSL_SSIZE_MAX _POSIX_SSIZE_MAX
+- #else
+- #define OSSL_SSIZE_MAX ((ssize_t)(SIZE_MAX >> 1))
+- #endif
++ #define OSSL_SSIZE_MAX ((ssize_t)(SIZE_MAX >> 1))
++
++
++
++
++
++
+
+@ libraries/openssl/crypto/aes/aes_ige.c: on x86 IGE loads and stores its blocks through a type GCC aligns to 1 byte (`aes_block_t __attribute((__aligned__(1)))`), and kpp has no type aligned below its members: the memcpy of every other architecture, the same bytes
+- #if defined(__i386__) || defined(__x86_64__)
++ #if 0 /* kpp: no type aligned below its members (was: defined(__i386__) || defined(__x86_64__)) */
+
+
+@ libraries/openssl/crypto/ebcdic.c: NON_EMPTY_TRANSLATION_UNIT (openssl/macros.h, `static void *dummy = &dummy;`) only keeps a pedantic C compiler from warning of an empty file, which kpp takes as it is; the converter reads an object-like macro of declarations alone at file scope as no declaration
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+@ libraries/openssl/crypto/ec/curve448/arch_32/f_impl32.c: (as above)
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+@ libraries/openssl/crypto/rand/rand_deprecated.c: (as above)
+- NON_EMPTY_TRANSLATION_UNIT
++

@@ -1,0 +1,120 @@
+    621 error: ossl_record_layer_st is only declared (no definition in the program): it has no member 'X'
+    532 error: the literal N is no pointer: write nullptr (design.md, "The core language")
+    377 error: 'X' is not declared
+    282 error: unexpected keyword in expression (at ..)
+     77 error: expected 'X' after declaration (at ..)
+     39 error: a type where a value is expected: `T x(...)` in a body is a variable, a body declares no function (design.md N) (at ..)
+     38 error: expected 'X' (at ..)
+     22 error: a case label is a statement of its switch's body: nested in another statement it means nothing where every case ends with a break (design.md "No implicit fallthrough")
+     20 error: 'X' is declared here and at ...
+     18 error: ht_internal_st has no member 'X'
+     14 error: the call of sk_BIGNUM_num with (stack_st_BIGNUM*&) is ambiguous between intN(const stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and intN(const stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+     13 error: the call of reduce_once with (intN) is ambiguous between uintN(uintN) (/home/user/work/conv/final/libraries/openssl/crypto/ml_kem/ml_kem.kpp:N) and uintN(uintN) (/home/user/work/conv/final/libraries/openssl/crypto/ml_dsa/ml_dsa_local.kpp:N)
+     12 error: `(T)(x)` followed by `.`, `->`, `[`, `(`, `++` or `--` is a cast of the whole postfix expression in C++; write `T(x)` or `(T)((x)...)` to say which
+     12 error: __anonN_N has no member 'X'
+     10 error: the call of sk_BIGNUM_insert with (stack_st_BIGNUM*&, bignum_st*&, intN) is ambiguous between intN(stack_st_BIGNUM*, bignum_st*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and intN(stack_st_BIGNUM*, bignum_st*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+     10 error: expected declaration (at ..)
+      9 error: the call of sk_BIGNUM_delete with (stack_st_BIGNUM*&, intN) is ambiguous between bignum_st*(stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+      8 error: the call of sk_OSSL_PROVIDER_value with (stack_st_OSSL_PROVIDER*&, intN&) is ambiguous between ossl_provider_st*(const stack_st_OSSL_PROVIDER*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/provider_child.kpp:N) and ossl_provider_st*(const stack_st_OSSL_PROVIDER*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/provider_core.kpp:N)
+      7 error: OPENSSL_dir_context_st is only declared (no definition in the program): it has no member 'X'
+      6 error: the call of sk_BIGNUM_value with (stack_st_BIGNUM*&, intN) is ambiguous between bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+      6 error: the call of sk_BIGNUM_const_value with (stack_st_BIGNUM_const*&, intN) is ambiguous between const bignum_st*(const stack_st_BIGNUM_const*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and const bignum_st*(const stack_st_BIGNUM_const*, intN) (/home/user/work/conv/final/libraries/openssl/providers/implementations/encode_decode/encode_keyNtext.kpp:N)
+      5 error: the parameter r of ssl_undefined_function_N is never used: use it, or keep it with `(void)r;` or [[maybe_unused]]
+      5 error: the parameter prov_ctx of shaN_newctx is never used: use it, or keep it with `(void)prov_ctx;` or [[maybe_unused]]
+      5 error: the call of sk_BIGNUM_value with (stack_st_BIGNUM*&, intN) is ambiguous between bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      5 error: the call of sk_BIGNUM_delete with (stack_st_BIGNUM*&, intN) is ambiguous between bignum_st*(stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      5 error: the call of sk_BIGNUM_const_push with (stack_st_BIGNUM_const*&, const bignum_st*) is ambiguous between intN(stack_st_BIGNUM_const*, const bignum_st*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and intN(stack_st_BIGNUM_const*, const bignum_st*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      5 error: expected expression (at ..)
+      4 error: the parameter provctx of shaN_N_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      4 error: the parameter provctx of keccak_N_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      4 error: the parameter params of shaN_internal_init is never used: use it, or keep it with `(void)params;` or [[maybe_unused]]
+      4 error: the parameter err of safe_abs_size_t is never used: use it, or keep it with `(void)err;` or [[maybe_unused]]
+      3 error: unexpected 'X' (at ..)
+      3 error: the parameter t of ssl_undefined_function_N is never used: use it, or keep it with `(void)t;` or [[maybe_unused]]
+      3 error: the parameter s of ssl_undefined_function_N is never used: use it, or keep it with `(void)s;` or [[maybe_unused]]
+      3 error: the parameter provctx of rcN_N_cbc_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of aes_Nwrappadinv_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of aes_Nwrappad_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of aes_Nwrapinv_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of aes_Nwrap_newctx is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNslh_dsa_shake_Ns_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNslh_dsa_shake_Nf_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNslh_dsa_shaN_Ns_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNslh_dsa_shaN_Nf_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNml_kem_N_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of SubjectPublicKeyInfo_derNml_dsa_N_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNslh_dsa_shake_Ns_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNslh_dsa_shake_Nf_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNslh_dsa_shaN_Ns_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNslh_dsa_shaN_Nf_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNml_kem_N_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter provctx of PrivateKeyInfo_derNml_dsa_N_does_selection is never used: use it, or keep it with `(void)provctx;` or [[maybe_unused]]
+      3 error: the parameter prov_ctx of shaN_N_newctx is never used: use it, or keep it with `(void)prov_ctx;` or [[maybe_unused]]
+      3 error: the parameter params of shaN_N_internal_init is never used: use it, or keep it with `(void)params;` or [[maybe_unused]]
+      3 error: the parameter osslcb of slh_dsa_shake_Ns_gen is never used: use it, or keep it with `(void)osslcb;` or [[maybe_unused]]
+      3 error: the parameter osslcb of slh_dsa_shake_Nf_gen is never used: use it, or keep it with `(void)osslcb;` or [[maybe_unused]]
+      3 error: the parameter osslcb of slh_dsa_shaN_Ns_gen is never used: use it, or keep it with `(void)osslcb;` or [[maybe_unused]]
+      3 error: the parameter osslcb of slh_dsa_shaN_Nf_gen is never used: use it, or keep it with `(void)osslcb;` or [[maybe_unused]]
+      3 error: the parameter osslcb of ml_dsa_N_gen is never used: use it, or keep it with `(void)osslcb;` or [[maybe_unused]]
+      3 error: the parameter keybits of ossl_prov_cipher_hw_camellia_cfbN is never used: use it, or keep it with `(void)keybits;` or [[maybe_unused]]
+      3 error: the parameter keybits of ossl_prov_cipher_hw_aria_cfbN is never used: use it, or keep it with `(void)keybits;` or [[maybe_unused]]
+      3 error: the parameter keybits of ossl_prov_cipher_hw_aes_cfbN is never used: use it, or keep it with `(void)keybits;` or [[maybe_unused]]
+      3 error: the parameter id of do_one is never used: use it, or keep it with `(void)id;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Ns_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shake_Nf_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Ns_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of slh_dsa_shaN_Nf_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_kem_N_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_SubjectPublicKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_SubjectPublicKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_PrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_PrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_EncryptedPrivateKeyInfo_pem_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter ctx of ml_dsa_N_to_EncryptedPrivateKeyInfo_der_does_selection is never used: use it, or keep it with `(void)ctx;` or [[maybe_unused]]
+      3 error: the parameter cbarg of slh_dsa_shake_Ns_gen is never used: use it, or keep it with `(void)cbarg;` or [[maybe_unused]]
+      3 error: the parameter cbarg of slh_dsa_shake_Nf_gen is never used: use it, or keep it with `(void)cbarg;` or [[maybe_unused]]
+      3 error: the parameter cbarg of slh_dsa_shaN_Ns_gen is never used: use it, or keep it with `(void)cbarg;` or [[maybe_unused]]
+      3 error: the parameter cbarg of slh_dsa_shaN_Nf_gen is never used: use it, or keep it with `(void)cbarg;` or [[maybe_unused]]
+      3 error: the parameter cbarg of ml_dsa_N_gen is never used: use it, or keep it with `(void)cbarg;` or [[maybe_unused]]
+      3 error: the call of sk_OSSL_STORE_INFO_push with (stack_st_OSSL_STORE_INFO*&, ossl_store_info_st*&) is ambiguous between intN(stack_st_OSSL_STORE_INFO*, ossl_store_info_st*) (/home/user/work/conv/final/libraries/openssl/crypto/store/store_local.kpp:N) and intN(stack_st_OSSL_STORE_INFO*, ossl_store_info_st*) (/home/user/work/conv/final/libraries/openssl/providers/implementations/storemgmt/file_store.kpp:N)
+      3 error: the call of sk_OSSL_PROVIDER_find with (stack_st_OSSL_PROVIDER*&, ossl_provider_st*) is ambiguous between intN(stack_st_OSSL_PROVIDER*, ossl_provider_st*) (/home/user/work/conv/final/libraries/openssl/crypto/provider_child.kpp:N) and intN(stack_st_OSSL_PROVIDER*, ossl_provider_st*) (/home/user/work/conv/final/libraries/openssl/crypto/provider_core.kpp:N)
+      3 error: the call of sk_BIGNUM_value with (stack_st_BIGNUM*&, intN&) is ambiguous between bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(const stack_st_BIGNUM*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+      3 error: the call of sk_BIGNUM_pop_free with (stack_st_BIGNUM*&, void(bignum_st*)) is ambiguous between void(stack_st_BIGNUM*, void(bignum_st*)*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and void(stack_st_BIGNUM*, void(bignum_st*)*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+      3 error: the call of sk_BIGNUM_pop with (stack_st_BIGNUM*&) is ambiguous between bignum_st*(stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and bignum_st*(stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_num with (stack_st_BIGNUM*&) is ambiguous between intN(const stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and intN(const stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_free with (stack_st_BIGNUM*&) is ambiguous between void(stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N) and void(stack_st_BIGNUM*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_gen.kpp:N)
+      3 error: the call of sk_BIGNUM_const_value with (stack_st_BIGNUM_const*&, intN&) is ambiguous between const bignum_st*(const stack_st_BIGNUM_const*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and const bignum_st*(const stack_st_BIGNUM_const*, intN) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_const_push with (stack_st_BIGNUM_const*&, bignum_st*&) is ambiguous between intN(stack_st_BIGNUM_const*, const bignum_st*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and intN(stack_st_BIGNUM_const*, const bignum_st*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_const_num with (stack_st_BIGNUM_const*&) is ambiguous between intN(const stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and intN(const stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_const_free with (stack_st_BIGNUM_const*&) is ambiguous between void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/providers/implementations/encode_decode/encode_keyNtext.kpp:N)
+      3 error: the call of sk_BIGNUM_const_free with (stack_st_BIGNUM_const*&) is ambiguous between void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_lib.kpp:N)
+      3 error: the call of sk_BIGNUM_const_free with (stack_st_BIGNUM_const*&) is ambiguous between void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/param_build_set.kpp:N) and void(stack_st_BIGNUM_const*) (/home/user/work/conv/final/libraries/openssl/crypto/rsa/rsa_backend.kpp:N)
+      3 error: kpp has no macros (design.md N): a name alone is no declaration (at ..)
+      3 error: expected 'X' after arguments (at ..)
+      2 error: the parameter vprsactx of rsa_gettable_ctx_params is never used: use it, or keep it with `(void)vprsactx;` or [[maybe_unused]]
+      2 error: the parameter vctx of kdf_pbkdfN_get_ctx_params is never used: use it, or keep it with `(void)vctx;` or [[maybe_unused]]

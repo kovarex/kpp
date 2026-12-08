@@ -1,0 +1,3 @@
+struct S;
+private int num(const S *x) { return x ? 1 : 0; }
+int callA(const S *s) { return num(s); }
