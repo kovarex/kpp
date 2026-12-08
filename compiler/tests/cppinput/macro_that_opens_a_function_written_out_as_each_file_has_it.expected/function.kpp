@@ -1,0 +1,5 @@
+namespace function {
+ParseFunction node_parse = nullptr;
+
+ParseFunction function_parser() { return node_parse; }
+}  // namespace function

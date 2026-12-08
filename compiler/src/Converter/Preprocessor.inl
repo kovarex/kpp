@@ -282,6 +282,14 @@
       std::vector<std::pair<uint32_t, uint32_t>> args;
     };
     std::vector<DeclarationUse> declarationUses;
+    // C++: the uses in its code of the macros that open or close braces (SourceConfiguration's braceMacros), each with
+    // the text C has there (braceMacroText), in a file's own run (SourceConfiguration's `of`).
+    struct BraceUse
+    {
+      uint32_t at;
+      std::string name, text;
+    };
+    std::vector<BraceUse> braceUses;
   };
 
   // A macro that a C file has otherwise than the converter (Preprocessed::differing) that its conversion writes out at
@@ -527,6 +535,52 @@
       }
       else
         ++i;
+  }
+
+  // What a use of an object-like macro of names (SourceConfiguration's braceMacros) is where the macros are table's: its
+  // text on one line, the uses of such macros in it written out in turn, as the preprocessor rescans it, but those of
+  // hidden (the ones being written out, whose own names C leaves in their expansion).
+  std::string braceMacroText(const std::string& body, const MacroTable& table, const std::set<std::string>& names,
+                             std::set<std::string>& hidden)
+  {
+    std::string out;
+    size_t from = 0;
+    identifiersIn(body, 0, body.size(), false, [&](const std::string& name, size_t at)
+    {
+      if (!names.count(name) || hidden.count(name))
+        return;
+      auto t = table.find(name);
+      if (t == table.end() || isFunctionMacroEntry(t->second))
+        return;
+      out.append(body, from, at - from);
+      hidden.insert(name);
+      out += braceMacroText(t->second, table, names, hidden);
+      hidden.erase(name);
+      from = at + name.size();
+    });
+    out.append(body, from, std::string::npos);
+    // (its spaces outside its literals one each, its line breaks among them)
+    std::string text;
+    for (size_t i = 0; i < out.size(); ++i)
+      if (out[i] == ' ' || out[i] == '\t' || out[i] == '\r' || out[i] == '\n')
+      {
+        if (!text.empty() && text.back() != ' ')
+          text += ' ';
+      }
+      else if (out[i] == '"' || (out[i] == '\'' && !isDigitSeparator(out, i)))
+      {
+        size_t j = i + 1;
+        while (j < out.size() && out[j] != out[i] && out[j] != '\n')
+          j += out[j] == '\\' ? 2 : 1;
+        j = std::min(j, out.size() - 1);
+        text.append(out, i, j - i + 1);
+        i = j;
+      }
+      else
+        text += out[i];
+    while (!text.empty() && text.back() == ' ')
+      text.pop_back();
+    return text;
   }
 
   // A macro's value in a message: `undefined`, `defined` (as nothing), its text, or a function-like macro's (its first
@@ -1110,6 +1164,8 @@
   // `varying`): the reads of only these are kept (Preprocessed::reads), every name's without it. `fileUndefined`: C++'s
   // predefines that some files' builds lack (SourceConfiguration's, file-undefines.txt): a header that reads otherwise
   // here only names of these may differ here in a class's or an enum's members (headerDifference's membersMayDiffer).
+  // `braceMacros`: C++'s macros that open or close braces (SourceConfiguration's), whose uses in the code it keeps, as C
+  // has them there (Preprocessed::braceUses).
   // (each with the #include's header as written and whether it is written <header>, which C looks for in the include
   // directories only, never beside the file that includes it; `included` with the `once` files included before
   // there too, and the #include line's offset)
@@ -1122,7 +1178,7 @@
                               const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
                               const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
                               const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr,
-                              const std::set<std::string>* fileUndefined = nullptr)
+                              const std::set<std::string>* fileUndefined = nullptr, const std::set<std::string>* braceMacros = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -1514,6 +1570,17 @@
                     next.push_back(use);
                   }
             }
+          });
+        if (active && braceMacros)
+          identifiersIn(text, start, end, commentAtStart, [&](const std::string& name, size_t at)
+          {
+            if (!braceMacros->count(name))
+              return;
+            auto t = table.find(name);
+            if (t == table.end() || isFunctionMacroEntry(t->second) || t->second.find("##") != std::string::npos)
+              return;
+            std::set<std::string> hidden = {name};
+            out.braceUses.push_back({uint32_t(at), name, braceMacroText(t->second, table, *braceMacros, hidden)});
           });
         continue;
       }

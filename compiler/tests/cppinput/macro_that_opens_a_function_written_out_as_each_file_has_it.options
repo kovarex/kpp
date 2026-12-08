@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines macro_that_opens_a_function_written_out_as_each_file_has_it.predefines

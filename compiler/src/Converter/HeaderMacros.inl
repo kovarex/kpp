@@ -301,9 +301,11 @@ void eraseMacrosOfNothing(std::map<std::string, std::pair<std::vector<std::strin
 
 SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                                          const std::vector<std::filesystem::path>& roots, bool cSources,
-                                         const std::filesystem::path& overridesDir)
+                                         const std::filesystem::path& overridesDir, const std::set<std::string>* braceMacros)
   : impl(std::make_unique<Impl>())
 {
+  if (!cSources && braceMacros)
+    impl->braceMacros = *braceMacros;
   if (cSources)
   {
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);
@@ -760,6 +762,8 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     }
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
+  if (!impl->braceMacros.empty())
+    impl->writeOutBraceMacros();
   // (the #include lines of an include cycle's that C reads otherwise than the converter: checkCycles; one at a line)
   std::set<std::pair<size_t, uint32_t>> cycleErrorAt;
   for (auto& [file, error] : impl->cycleErrors)
@@ -796,4 +800,10 @@ const std::set<std::string>& SourceConfiguration::cFunctionStatementMacros() con
 SourceConfiguration::~SourceConfiguration() = default;
 
 const std::string& SourceConfiguration::configuredText(size_t i) const { return impl->results[i]->configured; }
+
+const std::string* SourceConfiguration::editedText(size_t i) const
+{
+  auto edited = impl->editedTexts.find(i);
+  return edited == impl->editedTexts.end() ? nullptr : &edited->second;
+}
 

@@ -974,6 +974,7 @@ int compile(int argc, char** argv)
   std::unique_ptr<SourceConfiguration>& configuration = build->configuration;
   if (!options.convertDir.empty())
   {
+    std::set<std::string> braceMacros; // (C++: those the configuration writes out, cppBraceMacroNames)
     {
       // (the hand edits of the C++ the conversion reads: overrides\source-edits.txt)
       std::vector<std::filesystem::path> editPaths;
@@ -1029,6 +1030,7 @@ int compile(int argc, char** argv)
         writeOutNamespaceMacros(editTexts);
         writeOutStatementHeadMacros(editTexts);
         options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros);
+        braceMacros = cppBraceMacroNames(editTexts);
       }
     }
     std::vector<std::filesystem::path> cppPaths;
@@ -1043,9 +1045,14 @@ int compile(int argc, char** argv)
       }
     configuration = std::make_unique<SourceConfiguration>(cppPaths, cppTexts,
                                                           std::vector<std::filesystem::path>(options.roots.begin(), options.roots.end()),
-                                                          options.cSources, options.overridesDir);
+                                                          options.cSources, options.overridesDir, &braceMacros);
+    // (and the texts in which it wrote such macros out: the conversion reads them as the configuration read them)
     for (size_t k = 0; k < cppFiles.size(); ++k)
+    {
+      if (const std::string* edited = configuration->editedText(k))
+        files[cppFiles[k]].text = *edited;
       configured[cppFiles[k]] = configuration->configuredText(k);
+    }
     options.configuration = configuration.get();
   }
   double collectTime = seconds(Clock::now() - startCollect);

@@ -1058,6 +1058,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
   }
 }
 
+namespace
+{
+  // (SourceEdits.inl)
+  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses);
+}
+
 struct SourceConfiguration::Impl
 {
   // A header as the program imports it (C: without the library's own defines, its *_IMPLEMENTATION
@@ -1226,7 +1232,8 @@ struct SourceConfiguration::Impl
     if (pragmaOnceOutsideGroups(i))
       self.insert(uint32_t(i));
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
-                                                                headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined));
+                                                                headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined,
+                                                                braceMacros.empty() ? nullptr : &braceMacros));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
@@ -1368,6 +1375,39 @@ struct SourceConfiguration::Impl
     }
     pragmaOnceFiles[i] = once ? 1 : 0;
     return once;
+  }
+
+  // C++: the uses of the macros that open or close braces (braceMacros), Blender's MaterialX node macros, which C++
+  // reads as code where they stand and the conversion's parse cannot read as a name, written out in each file that no
+  // input includes, as C has them there (Preprocessed::braceUses), where C++ reads them as declarations at namespace
+  // scope (cppBraceMacrosWrittenOut), and the file preprocessed again so (editedTexts): the conversion converts the code
+  // they make. Until 2026-12-08 their names stood where they were used, and the parse lost the declarations after them:
+  // node_parser.h's `#define NODE_SHADER_MATERIALX_BEGIN class MaterialXNodeParser ... {...}; materialx::NodeItem
+  // MaterialXNodeParser::compute() { using NodeItem = materialx::NodeItem;`, whose uses in 67 shader nodes were 363 parse
+  // errors, and the 5 function and geometry nodes built without WITH_MATERIALX, where node_shader_util.hh defines it as
+  // `bke::NodeMaterialXFunction node_shader_materialx = nullptr;`, were errors (C++ has another macro there than the
+  // converter, which converts the header once). A file that another includes, or of an include cycle, keeps its uses.
+  void writeOutBraceMacros()
+  {
+    std::set<size_t> cycled;
+    for (const CycleRun& cycle : cycles)
+    {
+      cycled.insert(cycle.file);
+      cycled.insert(cycle.includer);
+    }
+    for (size_t i = 0; i < results.size(); ++i)
+    {
+      if (!results[i] || results[i]->braceUses.empty() || !includers[i].empty() || cycled.count(i))
+        continue;
+      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses);
+      if (written.empty())
+        continue;
+      editedTexts[i] = std::move(written);
+      texts[i] = editedTexts[i];
+      results[i].reset();
+      state[i] = 0;
+      of(i);
+    }
   }
 
   // An include cycle's run (atInclude) of a file, kept until `of` has preprocessed the file: compared with it there,
@@ -1528,6 +1568,10 @@ struct SourceConfiguration::Impl
   // buildDefines() alone
   std::optional<MacroTable> programDefines;
   const MacroTable& programBase() const { return programDefines ? *programDefines : buildDefines(); }
+  // C++: the macros that open or close braces (cppBraceMacroNames), whose uses `of` keeps (Preprocessed::braceUses), and
+  // the texts it preprocessed with them written out instead of texts' (writeOutBraceMacros), by input.
+  std::set<std::string> braceMacros;
+  std::map<size_t, std::string> editedTexts;
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 
