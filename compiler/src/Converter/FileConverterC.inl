@@ -125,6 +125,12 @@
             std::string part(symbols.name(name.parts[i].symbol));
             s += (i ? "::" : "") + part + (lookupKeyword(part) != UINT32_MAX ? "_" : ""); // (renamed as the C names are)
           }
+          // (C: one of this file's aliases that another file declares too, by its name here, fileAliasRenames': ml_kem_kmgmt.c's
+          // and mlx_kmgmt.c's `typedef struct { ... } PROV_ML_KEM_GEN_CTX;`, each PROV_ML_KEM_GEN_CTXOf its file, which the
+          // cast of `PROV_ML_KEM_GEN_CTX *gctx = vgctx;` spelled with C's name, "not declared")
+          if (in.c && name.parts.size() == 1 && !name.global)
+            if (auto renamed = fileAliasRenames.find(s); renamed != fileAliasRenames.end())
+              return renamed->second;
           // (a scoped library's type, qualified as the code's uses are: minizip's `(const zlib::Bytef*)buf`)
           if (name.parts.size() == 1 && !name.global && scopedLibraryNames)
             if (auto library = scopedLibraryNames->find(s); library != scopedLibraryNames->end())
@@ -3084,8 +3090,10 @@
     // T NAME;` (no pointer, bound, initializer, typedef or tag), and it goes when the expansion defines a function of its
     // name (`NAME(...) {`), the file does (defined), or, without static, another file (definedFunctions): C refuses an
     // object and a function of one name in one scope, and a program that links has no object of a function's name, so T
-    // is a function type. Its line breaks stay. removed counts the declarations.
-    static std::string cFunctionsDeclaredByTypeIn(const std::string& expansion, const std::set<std::string>& defined,
+    // is a function type. Its line breaks stay. removed counts the declarations. The functions the expansion defines join
+    // defined, the file's, for the expansions after it: cipher_aes.c's IMPLEMENT_cts_cipher declares `static
+    // OSSL_FUNC_cipher_get_params_fn aes_256_cbc_get_params;` again after IMPLEMENT_generic_cipher defined it.
+    static std::string cFunctionsDeclaredByTypeIn(const std::string& expansion, std::set<std::string>& defined,
                                                   const std::set<std::string>* definedFunctions, int& removed)
     {
       struct Piece
@@ -3217,6 +3225,7 @@
         out.replace(it->begin, it->end - it->begin, breaks);
         ++removed;
       }
+      defined.insert(definedHere.begin(), definedHere.end());
       return out;
     }
     // The name a declaration in a macro's expansion declares, its words from `from` on: the last before its parameters,
@@ -4131,14 +4140,18 @@
     // file's is: OpenSSL's decode_der2key.c and decode_msblob2key.c each `typedef void free_key_fn(void *);`, and
     // decode_der2key.c's `#define dh_free (free_key_fn *)DH_free`, which MAKE_DECODER's expansion names, kept
     // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). Not a member's name, after `.` or
-    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt).
+    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt). And an enumerator
+    // of an enumeration in a struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators):
+    // ec_local.h's SETPRECOMP pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec }
+    // pre_comp_type;`, and ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
     std::string cStaticRenamesIn(const std::string& expansion, uint32_t offset)
     {
-      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty())
+      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
+          (!cStructEnumerators || cStructEnumerators->empty()))
         return expansion;
       std::string out;
       out.reserve(expansion.size());
-      bool member = false; // (the last token was `.` or `->`)
+      bool member = false; // (the last token was `.`, `->` or `::`)
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
@@ -4166,7 +4179,7 @@
         if (!(isalpha((unsigned char)ch) || ch == '_'))
         {
           out += ch;
-          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-'))
+          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || (ch == ':' && i > 0 && expansion[i - 1] == ':'))
             member = true;
           else if (!isspace((unsigned char)ch))
             member = false;
@@ -4184,10 +4197,16 @@
         if (!member && !renamed)
           if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
             renamed = &found->second;
+        std::string qualifier = member || renamed ? std::string() : cStructEnumeratorQualifier(word, offset);
         if (renamed)
         {
           out += *renamed;
           counts.add("C statics and aliases another file declares too renamed with their file's name in macros' expansions");
+        }
+        else if (!qualifier.empty())
+        {
+          out += qualifier + word;
+          counts.add("C enumerators of a struct's enumeration written qualified by it in macros' expansions");
         }
         else
           out += word;
@@ -4195,6 +4214,48 @@
         i = end;
       }
       return out;
+    }
+    // C: a static's tentative definition, one without an initializer, that the file defines again after it with one:
+    // provider_core.c's `static const OSSL_DISPATCH *core_dispatch; /* Define further down */`, and its `static const
+    // OSSL_DISPATCH *core_dispatch = core_dispatch_;` after the table. One declaration in kpp, whose top-level names need
+    // none before their uses, where two were "declared twice": the first goes, to its `;`. Not one declarator of several.
+    bool cRemoveTentativeStatic(Decl* d, Span<Decl*> decls)
+    {
+      auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+      if (!v || !(d->flags & DF_Static) || (d->flags & (DF_Typedef | DF_Extern | DF_ExternC)) || v->init ||
+          v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || d->token >= toks.size())
+        return false;
+      bool after = false, definedLater = false;
+      uint32_t start = declStart(d);
+      for (Decl* other : decls)
+      {
+        if (other == d)
+        {
+          after = true;
+          continue;
+        }
+        if (other->kind == NodeKind::VariableDecl && declStart(other) == start)
+          return false; // (`static int a, b;`)
+        auto* w = other->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(other) : nullptr;
+        if (after && w && w->init && (other->flags & DF_Static) && w->name.parts.size() == 1 &&
+            w->name.last().symbol == v->name.last().symbol)
+          definedLater = true;
+      }
+      if (!definedLater)
+        return false;
+      uint32_t semi = d->token;
+      for (int depth = 0; semi < toks.size(); ++semi)
+        if (toks[semi].is(P::LParen) || toks[semi].is(P::LBrace) || toks[semi].is(P::LBracket))
+          ++depth;
+        else if (toks[semi].is(P::RParen) || toks[semi].is(P::RBrace) || toks[semi].is(P::RBracket))
+          --depth;
+        else if (depth == 0 && toks[semi].is(P::Semi))
+          break;
+      if (semi >= toks.size())
+        return false;
+      remove(start, endOffset(semi) - start);
+      counts.add("C statics' tentative definitions that the file defines later with an initializer: removed");
+      return true;
     }
     void convertC(Span<Decl*> decls)
     {
@@ -4213,6 +4274,8 @@
         // `private` and no C linkage is written on it (`static k_handler_fn k_self;` was `private ;`, and `counted_fn
         // fifth;` without static `extern "C"  = {};`)
         if (functionDeclaredByType(d, decls))
+          continue;
+        if (cRemoveTentativeStatic(d, decls))
           continue;
         if (cInterfaceText && !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body) && d->token < toks.size())
         {

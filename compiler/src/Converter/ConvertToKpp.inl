@@ -3352,6 +3352,46 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         fileAliasRenames[&in][name] = name + "Of" + stem;
       }
   }
+  // C: and a .c file's static function named as a function one of the library's headers declares, which the file does
+  // not read (OpenSSL's ml_kem.c `static uint16_t reduce_once(uint16_t x)`, and ml_dsa_local.h's `static inline uint32_t
+  // reduce_once(uint32_t x)`, which ml_dsa's files include): C compiles each in its own translation units, kpp finds both
+  // for the file's calls, its private function and the header's, global ("ambiguous", 14 errors of kpp's check of
+  // OpenSSL's conversion). It gets its file's name after it too. (A header the file reads declares the file's own
+  // function, as C has it there: `static int f(void);` before the file's definition.)
+  {
+    std::map<std::string, std::vector<size_t>> headerFunctions; // a name -> the headers that declare a function of it
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].c && inputs[k].parsed && reached[k] && inputs[k].path.extension() != ".c" && !cInterfaceInputs.count(k))
+        for (Decl* d : inputs[k].parsed->decls)
+          if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
+              static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX)
+            headerFunctions[std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol))].push_back(k);
+    for (size_t k = 0; k < inputs.size() && !headerFunctions.empty(); ++k)
+    {
+      const ConvertInput& in = inputs[k];
+      if (!in.c || !in.parsed || !reached[k] || in.path.extension() != ".c")
+        continue;
+      for (Decl* d : in.parsed->decls)
+      {
+        auto* f = static_cast<FunctionDecl*>(d);
+        if (d->kind != NodeKind::FunctionDecl || !(d->flags & DF_Static) || f->name.parts.size() != 1 ||
+            f->name.last().symbol == UINT32_MAX)
+          continue;
+        std::string name(symbols.name(f->name.last().symbol));
+        auto headers = headerFunctions.find(name);
+        if (headers == headerFunctions.end() || fileAliasRenames[&in].count(name))
+          continue;
+        const std::vector<std::set<size_t>>& reads = cReadsOf();
+        if (std::any_of(headers->second.begin(), headers->second.end(), [&](size_t h) { return reads[k].count(h) != 0; }))
+          continue;
+        std::string stem;
+        for (char c : in.path.stem().string())
+          if (isIdentChar(c))
+            stem += c;
+        fileAliasRenames[&in][name] = name + "Of" + stem;
+      }
+    }
+  }
   // Headers' global aliases of one name for different types, which no file sees two of (OpenTTD's linkgraph_base.h
   // `typedef LinkGraph::BaseNode Node;` for the game's files and linkgraphjob_base.h's `typedef
   // LinkGraphJob::NodeAnnotation Node;` for the link graph's jobs): C++ compiles each in the files that include it,
