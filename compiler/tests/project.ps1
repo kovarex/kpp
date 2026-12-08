@@ -241,6 +241,15 @@ void build(Project& project)
       $tests = & ".\build\$directory\game-tests.exe"
       if ("$game" -ne 'game 41' -or "$tests" -ne 'tests 42') { Fail "$configuration printed '$game' and '$tests'" }
     }
+    # kpp --test builds the C libraries its program links, in its configuration's directory, where no build
+    # made them (it linked build\clib\flags-HASH\plus.lib, which a debug build had left, or failed without one).
+    cmd /c rd /s /q 'build\clib'
+    Set-Content 'tests\plus.kpp' "test PlusOne`n{`n  check(plus_one(1) == 2);`n}"
+    $output = (Kpp @('--test', 'game-tests', '--no-server', '--set', "INCLUDE_ROOT=$root")) -join "`n"
+    if ($code -ne 0 -or $output -notmatch '\b1 test\b') { Fail "kpp --test with no C library built: exit $code`n$output" }
+    Remove-Item 'tests\plus.kpp'
+    $output = Kpp @('--release', '--no-server', '--set', "INCLUDE_ROOT=$root")
+    if ($code -ne 0) { Fail "kpp --release after kpp --test`n$($output -join "`n")" }
 
     $good = Get-Content 'build.kpp' -Raw
     # A configuration with C flags of its own and whole-program optimization, as factorio-in-kpp's final
