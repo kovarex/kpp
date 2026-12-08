@@ -1785,10 +1785,11 @@ one after another, with nothing parsed.
   converter meets: `hex(x)`, `hex(x, digits)`, `hexUpper(x)`, `hexUpper(x, digits)`, `octal(x)`, `binary(x)`,
   `binary(x, digits)`, `fixed(x, decimals)`, `significant(x, digits)` (C's `%g`), `scientific(x, digits)` (C's `%e`),
   `withSign(piece)` (C's `%+`), `alignRight(x, width)` and `alignLeft(x, width)` (fill optional; a negative width
-  aligns the other way, as printf's), `zeroPadded(x, width)` (the sign first, as C's `%05d`), `address(p)` (16
+  aligns the other way, as printf's), `alignRightColumns(x, width)` and `alignLeftColumns(x, width)` (in display
+  columns, as {fmt} counts a field's width), `zeroPadded(x, width)` (the sign first, as C's `%05d`), `address(p)` (16
   uppercase hex digits, as MSVC's `%p`), `pointer(p)` (0x and lowercase digits, as {fmt} writes a pointer),
-  `codePoints(text, n)` (a text's precision, `{:.50s}`), `join(range, separator)` and `utcTime(seconds, pattern)`
-  (`{:%Y-%m-%d %H:%M:%S}`, its pattern checked when compiling). `out << 65` appends the text "65"; a character is
+  `codePoints(text, n)` and `columns(text, n)` (a text's precision, `{:.50s}`, as {fmt} 11 and 12 count it), `join(range,
+  separator)` and `utcTime(seconds, pattern)` (`{:%Y-%m-%d %H:%M:%S}`, its pattern checked when compiling). `out << 65` appends the text "65"; a character is
   appended only from a `char`. A float or double prints, by default, the shortest text that reads back to exactly the
   same value (`0.1` is "0.1", `0.1 + 0.2` is "0.30000000000000004"), so nothing is lost; `fixed(x, n)` is for a chosen
   number of decimals. Not built yet: the containers' `appendTo`.
@@ -1860,10 +1861,13 @@ its argument as the piece that writes it:
 - `{:x}` `{:X}` `{:o}` `{:b}` are `hex`, `hexUpper`, `octal` and `binary`, `{:08X}` `hexUpper(x, 8)`, `{:#x}` `"0x",
   hex(x)`; of a char, and its `{:d}`, they are its number as an unsigned char, as {fmt} writes a char (`{:02X}` of
   '\xC3' `hexUpper(u8(c), 2)`); `{:02}` is `zeroPadded(x, 2)`, `{:4.1f}` `alignRight(fixed(x, 1), 4)`; `{:e}`, `{:g}`
-  and a float's `{:.3}` are `scientific` and `significant`, `{:+}` `withSign`, `{:<4}` and `{:>4}` `alignLeft` and
-  `alignRight` with the fill; with no alignment a number goes right and text left, as in {fmt}. `fmt::join(range,
-  separator)` is `std::join`, `fmt::ptr(p)` and the field of a `void*` `std::pointer(p)`, a text's precision
-  `std::codePoints(text, n)`, and `fmt::gmtime(t)`'s time fields `std::utcTime(t, pattern)`.
+  and a float's `{:.3}` are `scientific` and `significant`, `{:+}` `withSign`, a number's `{:<4}` and `{:>4}`
+  `alignLeft` and `alignRight` with the fill, any other value's `alignLeftColumns` and `alignRightColumns`, which count
+  display columns as {fmt} counts a field's width (a wide character two, a number's text as many as its bytes); with no
+  alignment a number goes right and text left, as in {fmt}. `fmt::join(range, separator)` is `std::join`, `fmt::ptr(p)`
+  and the field of a `void*` `std::pointer(p)`, a text's precision `std::columns(text, n)` where the program's {fmt} is
+  12 or later, which counts display columns, and `std::codePoints(text, n)` where it is older, which counts code points
+  (`kpp --convert-fmt-version N`), and `fmt::gmtime(t)`'s time fields `std::utcTime(t, pattern)`.
 - An enumeration's field is its number, `u8(x)` by its underlying type, as a program's formatter of every
   enumeration writes it; a value whose type the converter does not know is `fmtText(x)` where the program has that
   formatter, which the conversion writes in the formatter's place: an enumeration's number, a value of the concept of
@@ -1892,7 +1896,8 @@ its argument as the piece that writes it:
 - Left as they are, counted in the conversion report: `{:x}` and `{:b}` of a signed value or one of unknown type (a
   negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` (the library's shortest text, positional to
   1e16, where {fmt} chose the shorter form), options on a fmt::join's field, another time field, fmt::localtime (kpp
-  has no time zones), and a format chosen at run time that fmt::print or a program's format function takes.
+  has no time zones), a text's precision where the conversion is not given the program's {fmt} version, and a format
+  chosen at run time that fmt::print or a program's format function takes.
 
 **How a Text is built.**
 - **What a Text is:** stdlib/core/Text.kpp, which the compiler builds directly as it does InitializerList: a pointer to

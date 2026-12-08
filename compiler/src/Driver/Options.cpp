@@ -183,6 +183,8 @@ void usage(FILE* out)
           "                -D flags, with --convert-platform linux, freebsd or mac, or with windows in place of MSVC's:\n"
           "                a program's whole build, none of the game's defines\n"
           "  --convert-game-defines  with --convert-predefines: the game's defines too (its conversions give clang's alone)\n"
+          "  --convert-fmt-version N  with --convert: the program's {fmt} major version (11 or later), whose precision cuts\n"
+          "                a text: to code points before 12, to display columns from 12 (without it no such field is written)\n"
           "  --convert-merge-platform W L OUT  one configuration's marked Windows and Linux conversions as one, by config::platform\n"
           "  --convert-define NAME, --convert-undefine NAME  with --convert: a variant of the build, NAME defined or not\n"
           "                (UNICODE: a wide build, Windows' W functions where the game's narrow one has A)\n"

@@ -35,6 +35,6 @@ i32 main()
 	i32 failures = 0;
 	if (std::toString("slot ", fmtText(slot.base())) != "slot 1") ++failures;
 	if (std::toString(fmtText(label.base()), " ", fmtText(kind.base()), " ", fmtText(count.base())) != "depot 2 -7") ++failures;
-	if (std::toString(std::alignRight(fmtText(kind.base()), 3), "|", fmtText(slot.base())) != "  2|1") ++failures;
+	if (std::toString(std::alignRightColumns(fmtText(kind.base()), 3), "|", fmtText(slot.base())) != "  2|1") ++failures;
 	return failures;
 }

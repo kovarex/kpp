@@ -86,7 +86,7 @@ i32 main()
 	slot.value = Fresh;
 	i32 failures = 0;
 	if (std::toString("vehicle ", vehicle, " to ", destination) != "vehicle 42 to 7") ++failures;
-	if (std::toString(label, " ", std::alignRight(vehicle, 4), "|") != "depot   42|") ++failures;
+	if (std::toString(label, " ", std::alignRightColumns(vehicle, 4), "|") != "depot   42|") ++failures;
 	if (std::toString(u8(kind), " ", counter.base()) != "1 3") ++failures;
 	if (slot.base() != Fresh) ++failures;
 	return failures;

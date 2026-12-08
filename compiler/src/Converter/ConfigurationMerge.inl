@@ -27,6 +27,17 @@ void setConvertGameDefines()
   convertGameDefines = true;
 }
 
+bool setConvertFmtVersion(const std::string& version)
+{
+  if (version.empty() || version.size() > 3 || version.find_first_not_of("0123456789") != std::string::npos)
+    return false;
+  int major = std::stoi(version);
+  if (major < 11)
+    return false;
+  convertFmtVersion = major;
+  return true;
+}
+
 bool setConvertPlatform(const std::string& platform)
 {
   // (mac: macOS, a POSIX platform as Linux and FreeBSD are, with its own C headers' macros: FileConverterTokens'

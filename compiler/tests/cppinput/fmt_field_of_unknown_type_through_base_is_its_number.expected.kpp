@@ -53,7 +53,7 @@ i32 main()
 	PoolItem<std::String> label(std::String("depot"));
 	i32 failures = 0;
 	if (std::toString("client ", std::hex(fmtText(item.index), 2), "|", std::hex(fmtText(item.index)), "|", std::hexUpper(fmtText(item.index), 4)) != "client 2a|2a|002A") ++failures;
-	if (std::toString(fmtText(item.index), " ", std::alignRight(fmtText(item.index), 4), "|", fmtText(kind.index)) != "42   42|2") ++failures;
-	if (std::toString(fmtText(label.index), " ", std::alignRight(fmtText(label.index), 6), "|") != "depot  depot|") ++failures;
+	if (std::toString(fmtText(item.index), " ", std::alignRightColumns(fmtText(item.index), 4), "|", fmtText(kind.index)) != "42   42|2") ++failures;
+	if (std::toString(fmtText(label.index), " ", std::alignRightColumns(fmtText(label.index), 6), "|") != "depot  depot|") ++failures;
 	return failures;
 }

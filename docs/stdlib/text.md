@@ -65,11 +65,19 @@ These are what a converted {fmt} field becomes where printf has no specifier for
   `hex`'s: `binary(-1)` of an `i8` is `11111111`, where {fmt} writes `-1`.
 - `pointer(p)`: a pointer as {fmt} writes one (`{}` of a `void*`, `fmt::ptr(p)`): `0x` and its lowercase
   hexadecimal digits from the first that is not 0, on every platform: `0x7ffd5e8c0a10`, `0x0` for null.
-- `codePoints(text, n)`: at most n code points of a text (a String, a StringView, a C text), as {fmt}'s precision
+- `alignRightColumns(x, width)`, `alignRightColumns(x, width, fill)`, `alignLeftColumns(...)`: the text of any piece
+  `x` in `width` display columns, as {fmt} counts a field's width (`{:>6}`, `{:<6}`): a wide character (East Asian wide
+  or fullwidth, and the emoji {fmt} counts so) two columns, any other code point one, a byte that begins no valid
+  sequence one (its UTF-8 read as `codePoints` reads it): `alignRightColumns("café", 6)` is `  café`, where
+  `alignRight` counts its five bytes. A text wider than the field is not cut.
+- `codePoints(text, n)`: at most n code points of a text (a String, a StringView, a C text), as {fmt} 11's precision
   cuts a string (`{:.50s}`): `codePoints("h\xc3\xa9llo", 2)` is `h\xc3\xa9` (`hé`). Its UTF-8 is read as {fmt}
   reads it: a byte that begins no valid sequence (a continuation byte, a sequence cut short, an overlong form, a
   surrogate, a value past U+10FFFF) is one code point. A negative n throws `InvalidArgument`, as {fmt} throws for a
   negative precision; a null C text stops at a release_assert, as a C text piece does.
+- `columns(text, n)`: the longest start of a text within n display columns, as {fmt} 12's precision cuts a string,
+  each code point's columns as `alignRightColumns` counts them: `columns("日本語", 3)` is `日`. A negative n throws
+  `InvalidArgument`; a null C text stops at a release_assert.
 - `join(range, separator)`: the elements of a range, each the piece it is, with the separator between them, as
   `fmt::join`: `join(version, ".")` of a Vector holding 1, 2 and 3 is `1.2.3`. `join(range, separator,
   makePiece)`: each element the piece `makePiece(element)` makes, as a {fmt} field's options apply to each element

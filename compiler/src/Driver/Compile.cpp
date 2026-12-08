@@ -307,6 +307,11 @@ int compile(int argc, char** argv)
       setConvertNativeTests();
     else if (arg == "--convert-game-defines")
       setConvertGameDefines();
+    else if (arg == "--convert-fmt-version" && i + 1 < argc)
+    {
+      if (!setConvertFmtVersion(argv[++i]))
+        return optionError(arg + std::string(" ") + argv[i]);
+    }
     else if (arg == "--convert-platform" && i + 1 < argc)
     {
       if (!setConvertPlatform(argv[++i]))

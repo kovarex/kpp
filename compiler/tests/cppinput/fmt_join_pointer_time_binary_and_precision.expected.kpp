@@ -1,8 +1,8 @@
 // cppinput: the {fmt} fields that printf has no specifier for are the library's pieces of them, as OpenTTD writes them:
 // `fmt::join(version, ".")` std::join(version, "."), `{:b}` and `{:0{}b}` std::binary(x) and std::binary(x, width),
-// `{:.2s}` std::codePoints(text, 2) (that many code points, as {fmt} counts them), fmt::ptr(p) and a void pointer
-// std::pointer(p), and the time's fields of fmt::gmtime(t) std::utcTime(t, pattern); in a macro's expansion (OpenTTD's
-// Debug) too.
+// `{:.2s}` std::codePoints(text, 2) (that many code points, as {fmt} 11 counts them: --convert-fmt-version 11, OpenTTD's
+// {fmt}), fmt::ptr(p) and a void pointer std::pointer(p), and the time's fields of fmt::gmtime(t) std::utcTime(t,
+// pattern); in a macro's expansion (OpenTTD's Debug) too.
 
 struct Vehicle
 {
