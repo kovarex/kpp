@@ -1,0 +1,6 @@
+# Names written-out-macros.txt refuses (c_written_out_macros_listed_wrongly): no macro's name, a macro no #define
+# defines, one the headers define two ways and one a C file defines two ways.
+not-a-name
+MISSING
+PICK
+OWN

@@ -1,0 +1,10 @@
+# The library's macros written out at each use before the converter reads the code (c_written_out_macros): a type where
+# a declaration's stands, a stack's definition, braces one use opens and another closes, an object-like macro that
+# closes them, and a macro each C file defines itself.
+STACK_OF
+DEFINE_STACK_OF
+LAST_OF
+TABLE
+TABLE_END
+TABLE_CLOSE
+SUM

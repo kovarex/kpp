@@ -1,0 +1,5 @@
+/* A type where a declaration's stands, as OpenSSL's safestack.h's STACK_OF, and a macro that defines a stack and a
+   function of it, whose body names STACK_OF again: written out at each use (written-out-macros.txt), the conversion
+   reads the struct and the function, where the parse read `STACK_OF(ITEM) *top;` as a call. A branch the build leaves
+   out (undefined.txt: NO_STACKS) defines STACK_OF too, which C never reads. */
+// macro written out at its uses: STACK_H

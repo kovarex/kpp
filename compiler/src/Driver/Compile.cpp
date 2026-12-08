@@ -1008,6 +1008,13 @@ int compile(int argc, char** argv)
       // then those it uses as statements, SDL_gpu_vulkan.c's TRACK_RESOURCE)
       if (options.cSources)
       {
+        // (first the macros its recipe has written out at each use, written-out-macros.txt: OpenSSL's STACK_OF)
+        int written = 0;
+        if (std::string errors = writeOutCListedMacros(options.overridesDir, editPaths, editTexts, written); !errors.empty())
+        {
+          fprintf(stderr, "%s", errors.c_str());
+          return 1;
+        }
         writeOutCFunctionMacros(editTexts);
         writeOutCStatementMacros(editTexts);
       }

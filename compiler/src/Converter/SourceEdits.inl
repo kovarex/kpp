@@ -1035,12 +1035,59 @@ namespace
     std::map<std::string, std::vector<CMacroDefinition>> functionLike;
   };
 
-  // The #defines of the library's texts.
-  CMacroTable cMacroTableOf(const std::vector<std::string*>& texts)
+  // Whether an #if, #ifdef, #ifndef or #elif line's condition is true or false by the names decided alone (each true where
+  // the build defines it, false where it leaves it undefined): `#ifdef NAME`, `#ifndef NAME`, `#if defined(NAME)`, `#if
+  // !defined NAME`; nothing for any other condition, or a name not decided.
+  std::optional<bool> cConditionByNames(const std::string& word, const std::string& condition,
+                                        const std::map<std::string, bool>& decided)
+  {
+    std::vector<std::pair<CToken::Kind, std::string>> tokens = cTokensOf(condition);
+    bool negated = word == "ifndef";
+    size_t k = 0;
+    if (word == "if" || word == "elif")
+    {
+      if (k < tokens.size() && tokens[k].second == "!")
+      {
+        negated = true;
+        ++k;
+      }
+      if (k >= tokens.size() || tokens[k].second != "defined")
+        return std::nullopt;
+      ++k;
+      bool parenthesized = k < tokens.size() && tokens[k].second == "(";
+      k += parenthesized;
+      if (k >= tokens.size() || tokens[k].first != CToken::Kind::Word)
+        return std::nullopt;
+      std::string name = tokens[k++].second;
+      if (parenthesized && (k >= tokens.size() || tokens[k++].second != ")"))
+        return std::nullopt;
+      if (k != tokens.size())
+        return std::nullopt;
+      auto known = decided.find(name);
+      return known == decided.end() ? std::nullopt : std::optional<bool>(known->second != negated);
+    }
+    if (tokens.size() != 1 || tokens[0].first != CToken::Kind::Word)
+      return std::nullopt;
+    auto known = decided.find(tokens[0].second);
+    return known == decided.end() ? std::nullopt : std::optional<bool>(known->second != negated);
+  }
+
+  // The #defines of the library's texts. With decided, not those of a branch its build leaves out, as far as the #if
+  // lines decide by those names alone (cConditionByNames): OpenSSL's types.h, whose `#ifdef NO_ASN1_TYPEDEFS` branch
+  // defines its ASN.1 types as macros (`#define ASN1_BIT_STRING ASN1_STRING`), where its build has their typedefs. A
+  // branch after one not decided is read.
+  CMacroTable cMacroTableOf(const std::vector<std::string*>& texts, const std::map<std::string, bool>* decided = nullptr)
   {
     CMacroTable table;
+    struct Branches
+    {
+      bool taken = false;   // (a branch of the #if decided true)
+      bool unknown = false; // (one not decided)
+      bool left = false;    // (this branch is decided false, or one around it)
+    };
     for (const std::string* text : texts)
     {
+      std::vector<Branches> open;
       bool lineStart = true;
       CToken token;
       for (size_t i = 0; cNextToken(*text, i, lineStart, token);)
@@ -1049,7 +1096,36 @@ namespace
           continue;
         size_t end = token.begin, after = 0;
         std::string line = cMacroLogicalLine(*text, token.begin, end);
-        if (cDirectiveWord(line, after) != "define")
+        std::string word = cDirectiveWord(line, after);
+        if (decided)
+        {
+          bool outerLeft = open.size() > 1 && open[open.size() - 2].left;
+          if (word == "if" || word == "ifdef" || word == "ifndef")
+          {
+            bool around = !open.empty() && open.back().left;
+            std::optional<bool> c = cConditionByNames(word, line.substr(after), *decided);
+            open.push_back({c == true, !c, around || c == false});
+            continue;
+          }
+          if ((word == "elif" || word == "else") && !open.empty())
+          {
+            Branches& b = open.back();
+            std::optional<bool> c = word == "else" ? std::optional<bool>(true) : cConditionByNames(word, line.substr(after), *decided);
+            bool decidedFalse = b.taken || (!b.unknown && c == false);
+            b.unknown = b.unknown || (!b.taken && !c);
+            b.taken = b.taken || (!b.unknown && c == true);
+            b.left = outerLeft || decidedFalse;
+            continue;
+          }
+          if (word == "endif" && !open.empty())
+          {
+            open.pop_back();
+            continue;
+          }
+          if (!open.empty() && open.back().left)
+            continue;
+        }
+        if (word != "define")
           continue;
         size_t k = line.find_first_not_of(' ', after);
         std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
@@ -1110,6 +1186,10 @@ namespace
                 return true;
       return false;
     }
+
+    // Whether the library's function-like macro name may stringize or paste the argument at position k of a use as
+    // written (C puts that argument in without expanding it first).
+    bool quotesArgument(const std::string& name, size_t k) { return quotes(name, k); }
 
   private:
     // Whether C leaves name as it is in an expansion with these names: whether it is one, or a name in the bodies of the
@@ -1288,6 +1368,354 @@ namespace
       ++i;
     }
   }
+}
+
+// C: the macros a library's recipe names (overrides/written-out-macros.txt: a name a line, # starts a comment), written
+// out at each use in its code before anything reads its texts, as C expands them there. OpenSSL's `#define
+// STACK_OF(type) struct stack_st_##type` is a type where a declaration's stands (`STACK_OF(X509) *chain;`), which the
+// parse read as a call ("the declaration declares nothing"), and its ASN.1 templates' `ASN1_SEQUENCE(X509_ALGOR) = {
+// ... } ASN1_SEQUENCE_END(X509_ALGOR)` declare a template's array and the function that returns its item, braces
+// opened in one use and closed in another. A use's definition is its C file's own where that file defines the macro
+// before it (OpenSSL's cipher_aes_wrp.c and cipher_aes_xts.c have their own IMPLEMENT_cipher), else the headers', and
+// the macros the checks below read are the headers' and its file's own (another C file's do not reach it: rsa_sign.c's
+// `#define ASN1_SEQUENCE 0x30` is nothing to asn1t.h's `DECLARE_ASN1_ITEM(ASN1_SEQUENCE)`), in the branches the build
+// takes as far as defines.txt and undefined.txt decide them (cMacroTableOf). A use's expansion is C's: the arguments
+// put in as written (cMacroExpansion), then the uses of listed macros in it written out the same way, but those of the
+// macros being written out, which C leaves as they are there. A use in a directive stays: a #define's body is
+// expanded where its macro is used, as the conversion expands it. The expansion is one line, and the use's line breaks
+// follow it. An object-like macro listed is written out so too, each use its name (its body, one line, the uses of
+// listed macros in it written out): digestcommon.h's IMPLEMENT_digest_functions ends with the empty
+// PROV_DISPATCH_FUNC_DIGEST_GET_CTX_PARAMS_APPEND and PROV_DISPATCH_FUNC_DIGEST_CONSTRUCT_END, the `{ 0, NULL } };` that
+// closes the table its use opens, two names in an initializer to the parse ("expected '}' to close initializer") where
+// they stayed. An error: a name no #define of the inputs defines, or the headers or a C file in several ways (which
+// one C reads at a use is not known here), or the headers both as a function-like macro and as an object-like one, a
+// use where no definition is known, a use whose `(` does not close, one where C leaves the name as it is in the
+// expansion (CMacroUseChecks::namesItself), one where C expands an argument before a macro in the body stringizes or
+// pastes it (expandedThenQuoted), one in an argument that a macro around it may stringize or paste (C puts in the use
+// as written there), one of a name its file defines as an object-like macro too, and an expansion that ends with a
+// listed function-like macro's name, whose arguments C would take from the text after the use. Returns the errors,
+// empty if none; written counts the uses written out.
+std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
+                                  const std::vector<std::string*>& texts, int& written)
+{
+  written = 0;
+  std::string list;
+  std::filesystem::path listPath = overridesDir / "written-out-macros.txt";
+  std::error_code ec;
+  if (overridesDir.empty() || !std::filesystem::exists(listPath, ec) || !readFile(listPath, list))
+    return std::string();
+  std::string errors;
+  std::map<std::string, int> listed; // name -> its line in the list
+  int lineNumber = 0;
+  for (size_t at = 0; at < list.size();)
+  {
+    size_t end = list.find('\n', at);
+    if (end == std::string::npos)
+      end = list.size();
+    std::string line = list.substr(at, end - at);
+    at = end + 1;
+    ++lineNumber;
+    size_t a = line.find_first_not_of(" \t\r"), b = line.find_last_not_of(" \t\r");
+    if (a == std::string::npos || line[a] == '#')
+      continue;
+    std::string name = line.substr(a, b - a + 1);
+    if (cMacroIdentifierAt(name, 0) != name)
+      errors += listPath.generic_string() + ":" + std::to_string(lineNumber) + ": `" + name + "` is not a macro's name\n";
+    else
+      listed.emplace(name, lineNumber);
+  }
+  // (the macros of the branches the build takes, as far as defines.txt and undefined.txt decide them)
+  std::map<std::string, bool> decided;
+  for (const char* file : {"undefined.txt", "defines.txt"})
+    if (std::string names; readFile(overridesDir / file, names))
+      for (size_t at = 0; at < names.size();)
+      {
+        size_t end = std::min(names.find('\n', at), names.size());
+        std::string line = names.substr(at, end - at);
+        at = end + 1;
+        size_t a = line.find_first_not_of(" \t\r");
+        if (a == std::string::npos || line[a] == '#')
+          continue;
+        std::string name = cMacroIdentifierAt(line, a);
+        if (!name.empty())
+          decided[name] = std::string(file) == "defines.txt";
+      }
+  auto isC = [&](size_t k) { return paths[k].extension() == ".c"; };
+  std::vector<std::string*> headerTexts;
+  for (size_t k = 0; k < texts.size(); ++k)
+    if (!isC(k))
+      headerTexts.push_back(texts[k]);
+  CMacroTable headerTable = cMacroTableOf(headerTexts, &decided);
+  // Each C file's own macros, and where it first defines each listed one as a function-like macro or an object-like one.
+  std::vector<CMacroTable> own(texts.size());
+  std::vector<std::map<std::string, size_t>> ownFunctionAt(texts.size()), ownObjectAt(texts.size());
+  std::set<std::string> definedSomewhere;
+  for (const auto& [name, definitions] : headerTable.functionLike)
+    if (listed.count(name))
+      definedSomewhere.insert(name);
+  for (const auto& [name, bodies] : headerTable.objectLike)
+    if (listed.count(name))
+      definedSomewhere.insert(name);
+  for (size_t k = 0; k < texts.size(); ++k)
+  {
+    if (isC(k))
+    {
+      own[k] = cMacroTableOf({texts[k]}, &decided);
+      auto ways = [&](const std::string& name, size_t count)
+      {
+        if (!listed.count(name))
+          return;
+        definedSomewhere.insert(name);
+        if (count != 1)
+          errors += paths[k].generic_string() + ": error: it defines " + name + " " + std::to_string(count) +
+                    " ways, so which one C reads at a use is not known here (written-out-macros.txt)\n";
+      };
+      for (const auto& [name, definitions] : own[k].functionLike)
+        ways(name, definitions.size());
+      for (const auto& [name, bodies] : own[k].objectLike)
+        ways(name, bodies.size());
+    }
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cNextToken(*texts[k], i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*texts[k], token.begin, end);
+      if (cDirectiveWord(line, after) != "define")
+        continue;
+      size_t n = line.find_first_not_of(' ', after);
+      std::string name = n == std::string::npos ? std::string() : cMacroIdentifierAt(line, n);
+      if (!listed.count(name))
+        continue;
+      CMacroDefinition d;
+      (cMacroDefined(line, d).empty() ? ownObjectAt : ownFunctionAt)[k].emplace(name, token.begin);
+    }
+  }
+  for (const auto& [name, line] : listed)
+  {
+    auto h = headerTable.functionLike.find(name);
+    auto o = headerTable.objectLike.find(name);
+    size_t ways = (h != headerTable.functionLike.end() ? h->second.size() : 0) + (o != headerTable.objectLike.end() ? o->second.size() : 0);
+    if (!definedSomewhere.count(name))
+      errors += listPath.generic_string() + ":" + std::to_string(line) + ": " + name + " is defined by no #define of the inputs\n";
+    else if (ways > 1)
+      errors += listPath.generic_string() + ":" + std::to_string(line) + ": the headers define " + name + " " +
+                std::to_string(ways) + " ways, so which one C reads at a use is not known here\n";
+  }
+  if (!errors.empty() || listed.empty())
+    return errors;
+  CMacroUseChecks headerChecks(headerTable);
+  std::unique_ptr<CMacroTable> fileTable;
+  std::unique_ptr<CMacroUseChecks> fileChecks;
+  const CMacroTable* useTable = &headerTable;
+  CMacroUseChecks* checksHere = &headerChecks;
+  size_t file = 0;    // (the file whose uses are being read)
+  size_t useAt = 0;   // (and where its use being written out is)
+  // The definition C reads at a use in the file: its own, after its #define, else the headers'.
+  auto definitionOf = [&](const std::string& name) -> const CMacroDefinition*
+  {
+    if (auto at = ownFunctionAt[file].find(name); at != ownFunctionAt[file].end() && at->second < useAt && isC(file))
+      return &own[file].functionLike.at(name)[0];
+    auto h = headerTable.functionLike.find(name);
+    return h == headerTable.functionLike.end() ? nullptr : &h->second[0];
+  };
+  // And the body of an object-like one there, null where the name is a function-like macro's there or no macro's.
+  auto objectBodyOf = [&](const std::string& name) -> const std::string*
+  {
+    auto object = ownObjectAt[file].find(name);
+    auto function = ownFunctionAt[file].find(name);
+    bool ownObject = isC(file) && object != ownObjectAt[file].end() && object->second < useAt;
+    bool ownFunction = isC(file) && function != ownFunctionAt[file].end() && function->second < useAt;
+    if (ownObject && (!ownFunction || function->second < object->second))
+      return &own[file].objectLike.at(name)[0];
+    if (ownFunction)
+      return nullptr;
+    auto o = headerTable.objectLike.find(name);
+    return o == headerTable.objectLike.end() ? nullptr : &o->second[0];
+  };
+  struct Use
+  {
+    size_t begin = 0, end = 0;
+    std::string expansion;
+  };
+  std::function<bool(const std::string&, bool, std::set<std::string>&, std::vector<Use>&, size_t&, std::string&)> usesIn;
+  // (a use's expansion, with the uses of listed macros in it written out but those of painted, which C leaves)
+  auto expandUse = [&](const std::string& name, const CMacroDefinition& d, const std::vector<std::string>& args,
+                       std::set<std::string>& painted, std::string& out, std::string& why)
+  {
+    if (checksHere->namesItself(name, d, args))
+    {
+      why = "C leaves " + name + " as it is in the expansion of this use of it";
+      return false;
+    }
+    if (checksHere->expandedThenQuoted(d, args))
+    {
+      why = "C expands an argument of this use of " + name + " before a macro in its expansion stringizes or pastes it";
+      return false;
+    }
+    out = cMacroExpansion(d, args);
+    std::vector<Use> inner;
+    painted.insert(name);
+    size_t innerAt = 0;
+    bool ok = usesIn(out, false, painted, inner, innerAt, why);
+    painted.erase(name);
+    if (!ok)
+      return false;
+    for (auto it = inner.rbegin(); it != inner.rend(); ++it)
+      out.replace(it->begin, it->end - it->begin, it->expansion);
+    return true;
+  };
+  // The uses in text of the listed macros but those of painted, each with its expansion; text is a file's (where a `#`
+  // that starts a line starts a directive) or an expansion's. False at an error: its offset in errorAt, said in why.
+  usesIn = [&](const std::string& text, bool whole, std::set<std::string>& painted, std::vector<Use>& uses, size_t& errorAt,
+               std::string& why) -> bool
+  {
+    struct Open
+    {
+      std::string macro; // the library's function-like macro whose use the parenthesis opens, if any
+      size_t argument = 0;
+    };
+    std::vector<Open> opens;
+    std::string previousWord;
+    bool lineStart = whole;
+    CToken t;
+    for (size_t i = 0; cNextToken(text, i, lineStart, t);)
+    {
+      std::string word = t.kind == CToken::Kind::Word ? text.substr(t.begin, t.end - t.begin) : std::string();
+      if (t.kind == CToken::Kind::Punctuator)
+      {
+        char c = text[t.begin];
+        if (c == '(')
+          opens.push_back({useTable->functionLike.count(previousWord) ? previousWord : std::string()});
+        else if (c == ')' && !opens.empty())
+          opens.pop_back();
+        else if (c == ',' && !opens.empty())
+          ++opens.back().argument;
+      }
+      previousWord = word;
+      if (word.empty() || !listed.count(word) || painted.count(word))
+        continue;
+      if (whole)
+        useAt = t.begin;
+      // (an object-like macro's use is its name: its body, with the uses of listed macros in it written out)
+      if (const std::string* body = objectBodyOf(word))
+      {
+        errorAt = t.begin;
+        for (const Open& o : opens)
+          if (!o.macro.empty() && checksHere->quotesArgument(o.macro, o.argument))
+          {
+            why = "a use of " + word + " in an argument that " + o.macro + " may stringize or paste, which C puts in as written";
+            return false;
+          }
+        std::string expansion = cMacroCollapsed(cMacroWithoutComments(*body));
+        std::vector<Use> inner;
+        painted.insert(word);
+        size_t innerAt = 0;
+        bool ok = usesIn(expansion, false, painted, inner, innerAt, why);
+        painted.erase(word);
+        if (!ok)
+          return false;
+        for (auto it = inner.rbegin(); it != inner.rend(); ++it)
+          expansion.replace(it->begin, it->end - it->begin, it->expansion);
+        uses.push_back({t.begin, t.end, std::move(expansion)});
+        previousWord.clear();
+        continue;
+      }
+      size_t next = i;
+      bool nextLineStart = lineStart;
+      CToken open;
+      if (!cNextToken(text, next, nextLineStart, open) || open.kind != CToken::Kind::Punctuator || text[open.begin] != '(')
+      {
+        // (a function-like macro's name without a `(` after it is no use of it, but at an expansion's end, where C takes
+        // the text after the use)
+        if (!whole && next >= text.size())
+        {
+          errorAt = t.begin;
+          why = "an expansion ends with " + word + ", whose arguments C would take from the text after the use";
+          return false;
+        }
+        continue;
+      }
+      errorAt = t.begin;
+      if (auto object = ownObjectAt[file].find(word); object != ownObjectAt[file].end())
+      {
+        why = "a use of " + word + ", which this file defines as an object-like macro too";
+        return false;
+      }
+      const CMacroDefinition* d = definitionOf(word);
+      if (!d)
+      {
+        why = "a use of " + word + ", which no header defines, nor this file before it";
+        return false;
+      }
+      for (const Open& o : opens)
+        if (!o.macro.empty() && checksHere->quotesArgument(o.macro, o.argument))
+        {
+          why = "a use of " + word + " in an argument that " + o.macro + " may stringize or paste, which C puts in as written";
+          return false;
+        }
+      std::vector<std::string> args;
+      size_t close = cMacroArguments(text, open.begin, *d, args);
+      if (close == std::string::npos)
+      {
+        why = "the arguments of this use of " + word + " do not close";
+        return false;
+      }
+      std::string expansion;
+      if (!expandUse(word, *d, args, painted, expansion, why))
+        return false;
+      uses.push_back({t.begin, close + 1, std::move(expansion)});
+      i = close + 1;
+      previousWord.clear();
+    }
+    return true;
+  };
+  for (size_t k = 0; k < texts.size(); ++k)
+  {
+    std::string& text = *texts[k];
+    std::vector<Use> uses;
+    std::set<std::string> painted;
+    size_t errorAt = 0;
+    std::string why;
+    file = k;
+    useTable = &headerTable;
+    checksHere = &headerChecks;
+    if (isC(k) && !own[k].bodies.empty())
+    {
+      fileTable = std::make_unique<CMacroTable>(headerTable);
+      for (const auto& [name, bodies] : own[k].bodies)
+        for (const std::string& b : bodies)
+          if (auto& of = fileTable->bodies[name]; std::find(of.begin(), of.end(), b) == of.end())
+            of.push_back(b);
+      for (const auto& [name, bodies] : own[k].objectLike)
+        for (const std::string& b : bodies)
+          if (auto& of = fileTable->objectLike[name]; std::find(of.begin(), of.end(), b) == of.end())
+            of.push_back(b);
+      for (const auto& [name, definitions] : own[k].functionLike)
+        for (const CMacroDefinition& d : definitions)
+          if (auto& of = fileTable->functionLike[name];
+              std::none_of(of.begin(), of.end(), [&](const CMacroDefinition& e) { return e.params == d.params && e.body == d.body; }))
+            of.push_back(d);
+      fileChecks = std::make_unique<CMacroUseChecks>(*fileTable);
+      useTable = fileTable.get();
+      checksHere = fileChecks.get();
+    }
+    if (!usesIn(text, true, painted, uses, errorAt, why))
+    {
+      long long line = 1 + std::count(text.begin(), text.begin() + std::min(errorAt, text.size()), '\n');
+      errors += paths[k].generic_string() + ":" + std::to_string(line) + ": error: " + why + " (written-out-macros.txt)\n";
+      continue;
+    }
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+    {
+      size_t lines = std::count(text.begin() + it->begin, text.begin() + it->end, '\n');
+      text.replace(it->begin, it->end - it->begin, it->expansion + std::string(lines, '\n'));
+    }
+    written += int(uses.size());
+  }
+  return errors;
 }
 
 // C: a library's function-like macros whose expansion defines one function or several (SDL_egl_c.h's

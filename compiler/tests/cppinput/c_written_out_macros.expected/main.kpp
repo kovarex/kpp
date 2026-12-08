@@ -1,0 +1,41 @@
+private typedef struct item_st
+{
+    int value;
+} ITEM;
+
+private struct stack_st_ITEM { ITEM *items[4]; int count; };
+private int sk_ITEM_push(struct stack_st_ITEM *sk, ITEM *item)
+{
+  if (sk->count == 4)
+    return 0;
+  sk->items[sk->count++] = item;
+  return sk->count;
+}
+
+/* This file's own SUM, which other.c defines otherwise: each file's uses are its own (OpenSSL's cipher_aes_wrp.c and
+   cipher_aes_xts.c each define IMPLEMENT_cipher). */
+
+private const struct entry numbers_entries[] = {
+    { 1, 10 },
+    { 2, 20 },
+{ 0, 0 } }; private const struct entry *numbers_table(void) { return numbers_entries; }
+
+private const struct entry others[] = {
+    { 3, 30 },
+{ 0, 0 } };
+
+private int table_sum(const struct entry *e) { int s = 0; for (; e->key; ++e) s += e->value; return s; }
+
+int main(void)
+{
+    ITEM a = { 5 }, b = { 7 };
+    struct stack_st_ITEM stack = { { &a, &a, &a, &a }, 0 };
+    struct stack_st_ITEM * top = &stack;
+    sk_ITEM_push(top, &a);
+    sk_ITEM_push(top, &b);
+    if (stack.count != 2 || stack.items[1]->value != 7)
+        return 1;
+    if (table_sum(numbers_table()) != 30 || table_sum(others) != 30)
+        return 2;
+    return other_sum() == 40 ? 0 : 3;
+}

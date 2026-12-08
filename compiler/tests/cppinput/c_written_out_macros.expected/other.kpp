@@ -1,0 +1,13 @@
+/* this file's SUM, the first two values */
+
+private const struct entry more_entries[] = {
+    { 4, 15 },
+    { 5, 25 },
+{ 0, 0 } }; private const struct entry *more_table(void) { return more_entries; }
+
+private int pair_sum(const struct entry *e) { return e[0].value + e[1].value; }
+
+extern "C" int other_sum(void)
+{
+    return pair_sum(more_table());
+}

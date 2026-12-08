@@ -1,0 +1,2 @@
+# The names the #if lines test that the build leaves undefined: stack.h's branch of NO_STACKS is not C's.
+NO_STACKS

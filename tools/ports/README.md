@@ -42,6 +42,7 @@ below `libraries/NAME/`, and those of a library the recipe uses below `libraries
 | `c-headers.txt` | headers that stay C: parsed with the library, not written, and an include of one imports it |
 | `includer-headers.txt` | `HEADER PROVIDER` a line: a header whose `#if` lines test a macro of a header its includers include first |
 | `expand-macros.txt` | C headers whose function-like macros the converted code uses, written out at their uses; `written-out HEADER`: a header of the port's own (beside this file, `#define`s alone) whose macros are written out wherever the sources use them, before the converter reads them |
+| `written-out-macros.txt` | the library's own macros, a name a line, written out at each use before the converter reads the code, as C expands them there: those whose uses the converter cannot read as code, a type where a declaration's stands (OpenSSL's `STACK_OF(X509) *chain;`) or braces that one use opens and another closes (`ASN1_SEQUENCE(X509_ALGOR) = { ... } ASN1_SEQUENCE_END(X509_ALGOR)`); a C file's own definition before a use is the one written out there |
 
 ## Making src/
 

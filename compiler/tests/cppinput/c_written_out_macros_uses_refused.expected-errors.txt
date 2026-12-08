@@ -1,0 +1,7 @@
+# The errors c_written_out_macros_uses_refused's conversion fails with, one a line (a part of the converter's output):
+# a use whose expansion ends with a listed function-like macro's name, whose arguments C takes from the text after the
+# use; a use in an argument that a macro around it stringizes, which C puts in as written; and a use whose expansion
+# names the macro itself, which C leaves as it is there.
+later.c:6: error: an expansion ends with APPLY, whose arguments C would take from the text after the use (written-out-macros.txt)
+quoted.c:6: error: a use of NAME in an argument that QUOTE may stringize or paste, which C puts in as written (written-out-macros.txt)
+self.c:11: error: C leaves SELF as it is in the expansion of this use of it (written-out-macros.txt)

@@ -1,0 +1,5 @@
+# Macros whose uses written-out-macros.txt refuses to write out (c_written_out_macros_uses_refused)
+NAME
+LATER
+APPLY
+SELF

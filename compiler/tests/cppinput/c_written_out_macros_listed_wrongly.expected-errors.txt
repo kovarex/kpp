@@ -1,0 +1,7 @@
+# The errors c_written_out_macros_listed_wrongly's conversion fails with, one a line (a part of the converter's output):
+# written-out-macros.txt names what is no macro's name, a macro no #define of the inputs defines, one pick.h defines
+# two ways (FAST_PICK is neither in defines.txt nor in undefined.txt) and one main.c defines two ways.
+written-out-macros.txt:3: `not-a-name` is not a macro's name
+written-out-macros.txt:4: MISSING is defined by no #define of the inputs
+written-out-macros.txt:5: the headers define PICK 2 ways, so which one C reads at a use is not known here
+main.c: error: it defines OWN 2 ways, so which one C reads at a use is not known here (written-out-macros.txt)
