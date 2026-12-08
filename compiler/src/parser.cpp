@@ -998,6 +998,30 @@ namespace
         advance();
         return true;
       }
+      // (and before another macro that a keyword starting a declaration follows, or its arguments: json.hpp's
+      // `JSON_HEDLEY_RETURNS_NON_NULL JSON_HEDLEY_CONST static const char* token_type_name(` and
+      // `JSON_HEDLEY_WARN_UNUSED_RESULT JSON_HEDLEY_DEPRECATED_FOR(3.8.0, parse(ptr, ptr + len)) static basic_json parse(`,
+      // attributes on Linux; until 2026-12-08 the first was read as a type, the second as the name it declared, and the
+      // parse lost there. Not before a name: a list of X-macro uses, Blender's `SOCKET_VALUE_SINGLE_TYPES
+      // SOCKET_VALUE_FIELD_TYPES DEFINE_TYPE(GField)`, is no declaration's specifiers; nor before arguments that `const`
+      // follows, a member function's (`RESULT GET_VALUE(int) const;`).)
+      if (atMacroName(1))
+      {
+        uint32_t save = pos;
+        advance();
+        advance();
+        bool arguments = at(P::LParen);
+        if (arguments)
+          skipBalanced();
+        bool declaration = at(TokenKind::Keyword) && isDeclStartKeyword(Kw(tok().id)) &&
+                           !(arguments && (at(Kw::const_) || at(Kw::volatile_)));
+        restore(save);
+        if (declaration)
+        {
+          advance();
+          return true;
+        }
+      }
       return false;
     }
 
