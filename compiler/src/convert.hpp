@@ -159,9 +159,13 @@ void setConvertNativeTests();
 // kpp --convert-platform windows|linux|freebsd|mac: the platform the game is preprocessed for (Windows' defines
 // and MSVC's predefines, or Linux's and those --convert-predefines FILE gives, clang's `-dM -E`
 // output; with windows the file's are another compiler's for MSVC's). FreeBSD and macOS (mac) take
-// Linux's defines with their own C headers' macros. False for another name or an unreadable file.
+// Linux's defines with their own C headers' macros. False for another name.
 bool setConvertPlatform(const std::string& platform);
+// kpp --convert-predefines FILE: a program's build, the file's predefines alone (clang's `-dM -E` output and the
+// build's -D flags), with none of the game's defines, unless --convert-game-defines (setConvertGameDefines) asks for
+// them: the game's own conversions, whose file is clang's alone. False for an unreadable file.
 bool setConvertPredefines(const std::filesystem::path& file);
+void setConvertGameDefines();
 // kpp --convert-define NAME / --convert-undefine NAME: the build preprocessed with NAME defined (empty) or
 // not, a variant of the game's build (STEAM, DEMO, HEADLESS, DISABLE_UPDATER; SPACE_AGE undefined for the
 // vanilla build), for --convert-merge-flag. UNICODE makes the build a wide one, as Unreal Engine's: Windows' functions

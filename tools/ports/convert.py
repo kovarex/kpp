@@ -384,8 +384,11 @@ def convert(kpp, port, used, work, base, tests=False):
             sources = [os.path.join(libraries, port.name, s) for s in listed(os.path.join(cfg, 'sources.txt'))]
         inputs = [os.path.join(libraries, i) for i in listed(os.path.join(cfg, 'inputs.txt'))]
         command = [kpp, '--no-std', '--quiet', '--c-sources', '--convert-marks'] + uses + ['--overrides', cfg]
+        # (clang's predefines for the platform and the game's defines beside them, as convert.cmd converts the game's C
+        # libraries: --convert-game-defines)
         if platform != 'windows':
-            command += ['--convert-platform', platform, '--convert-predefines', os.path.join(HERE, platform + '-predefines.txt')]
+            command += ['--convert-platform', platform, '--convert-predefines', os.path.join(HERE, platform + '-predefines.txt'),
+                        '--convert-game-defines']
         command += ['--convert', os.path.join(work, prefix + platform), '--convert-base', platform_base, '--ext', '.c,.h,.hpp'] + sources + inputs
         log = os.path.join(work, prefix + platform + '.txt')
         code = run(command, log)

@@ -57,7 +57,8 @@ python tools/ports/convert.py PORT --target linux --target windows-gnu=LLVM_MING
 
 `convert.py` checks upstream's files against `upstream.json`, converts them for each platform build.kpp's
 `targets()` names (Windows, Linux and FreeBSD; Linux's and FreeBSD's with clang's predefined macros,
-`linux-predefines.txt` and `freebsd-predefines.txt`), makes the conversions one text (`if constexpr
+`linux-predefines.txt` and `freebsd-predefines.txt`, and the game's defines beside them, as the game's C libraries
+are built: `--convert-game-defines`), makes the conversions one text (`if constexpr
 (config::platform == ...)` where they differ), then runs the passes: each literal 0 that is a pointer written
 `nullptr` (`fix-null.py`) and each name the unused checks report kept with `[[maybe_unused]]` (`tools/unused/fix.py`),
 from builds for each target. Last, the result must build for each target, debug and release, with the unused checks
