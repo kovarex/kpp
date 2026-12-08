@@ -1,0 +1,4 @@
+// c_object_macro_passing_null_to_a_macro's system headers on windows, cut to stddef.h's NULL as C's headers define
+// it, a cast of 0 (OpenSSL's system-macros-linux.txt has glibc's `((void*)0)`).
+#include <stddef.h>
+#define NULL ((void *)0)

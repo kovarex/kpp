@@ -1,0 +1,14 @@
+/* OpenSSL's params.h, cut to a parameter table's macros: each row is a function-like macro's braces, and PARAM_END
+   closes the table. */
+
+typedef struct param_st
+{
+    const char *key;
+    unsigned int type;
+    void *data;
+    size_t size;
+} PARAM;
+
+// macro written out at its uses: PARAM_END
+
+// macro written out at its uses: PARAM_DEFAULTS

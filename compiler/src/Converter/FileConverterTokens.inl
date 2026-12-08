@@ -4433,7 +4433,10 @@
             // takes its arguments' rewrites as they are, kept `opus_int32` bare. With the use's file, line and function, as
             // a function-like macro's expansion has them (SDL3's CHECK_COMMAND_BUFFER calls SDL_assert_release, which
             // reports `SDL_FUNCTION, SDL_FILE, SDL_LINE`).
-            std::string written = cStaticRenamesIn(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i))), t.offset);
+            // (Without the marks that its function-like macros put around an argument they rewrote, as an expansion is
+            // written: dsa_sig.c's `#define DSA_COMMON_SETTABLE_CTX_PARAMS OSSL_PARAM_uint(..., NULL), ...`, whose NULL is
+            // a system header's `((void*)0)`, was written `\x04(nullptr)\x05` until 2026-12-08, which no lexer reads.)
+            std::string written = cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)))), t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -4470,7 +4473,7 @@
             bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset, name);
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
-            std::string written = in.c                        ? cStaticRenamesIn(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name), t.offset)
+            std::string written = in.c                        ? cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)), t.offset)
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
                                                               : *body;
             written = withFileAndLine(written, t.offset);

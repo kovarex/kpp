@@ -1,0 +1,31 @@
+/* A C file's own object-like macros, written out at their uses, that pass the system header's NULL, `((void *)0)`,
+   which the conversion writes nullptr, to a function-like macro: OpenSSL's dsa_sig.c `#define
+   DSA_COMMON_SETTABLE_CTX_PARAMS OSSL_PARAM_uint(OSSL_SIGNATURE_PARAM_NONCE_TYPE, NULL), ... OSSL_PARAM_END`, the last
+   rows of its tables. The marks the function-like macro put around the argument it rewrote went into the code,
+   `(\x04(nullptr)\x05)`, which no lexer reads: in a macro defined once (COMMON_PARAMS) and in one defined again after
+   an #undef (LAST). A header's (params.h's PARAM_DEFAULTS) was written right already. */
+
+// macro written out at its uses: COMMON_PARAMS
+
+private const PARAM table[] = {
+    { (("digest")), (2), ((nullptr)), (sizeof(unsigned int)) },
+    { (("nonce-type")), (2), ((nullptr)), (sizeof(unsigned int)) },                    { nullptr, 0, nullptr, 0 }
+};
+
+private const PARAM defaults[] = {
+    { (("defaults")), (3), ((nullptr)), (sizeof(void *)) }, { nullptr, 0, nullptr, 0 }
+};
+
+private const PARAM first[] = { { (("first")), (3), ((nullptr)), (sizeof(void *)) }, { nullptr, 0, nullptr, 0 } };
+private const PARAM second[] = { { (("second")), (3), ((nullptr)), (sizeof(void *)) }, { nullptr, 0, nullptr, 0 } };
+
+int main(void)
+{
+    if (sizeof(table) / sizeof(table[0]) != 3 || table[1].data != nullptr || table[1].size != sizeof(unsigned int) || table[2].key != nullptr)
+        return 1;
+    if (defaults[0].type != 3 || defaults[0].data != nullptr || defaults[1].key != nullptr)
+        return 2;
+    if (first[0].key[0] != 'f' || second[0].key[0] != 's' || first[0].data != nullptr || second[0].data != nullptr)
+        return 3;
+    return 0;
+}
