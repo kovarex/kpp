@@ -1516,6 +1516,97 @@ LexResult lexInChunks(std::string_view text, SymbolTable& symbols, unsigned thre
   return whole;
 }
 
+// glibc's assert in C with GCC's extensions (assert.h: `((void) sizeof ((e) ? 1 : 0), __extension__ ({ if (e) ; else
+// __assert_fail (#e, __FILE__, __LINE__, __extension__ __PRETTY_FUNCTION__); }))`), a statement expression, which the
+// import's parse does not read, written as its strict C branch has it, `((e) ? (void) 0 : __assert_fail (...))`, with C's
+// __func__ for GCC's __PRETTY_FUNCTION__ (in C the same name): the inline function of a header that asserts in a build
+// without NDEBUG was lost, and with it, as the parse recovered, the declaration after it (Python's Py_SIZE and 60 more
+// inline functions in Blender's debug build, and _Py_IsImmortal, which Py_DECREF calls). The sizeof before it stays, as
+// glibc has it: it evaluates nothing.
+static std::string withGlibcAssertsAsConditionals(const std::string& text)
+{
+  if (text.find("__assert_fail") == std::string::npos)
+    return text;
+  auto identChar = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+  // (past the spaces at i, then the word or punctuation w, then the spaces after it; npos where w is not there)
+  auto expect = [&](size_t i, std::string_view w) -> size_t
+  {
+    while (i < text.size() && isspace((unsigned char)text[i]))
+      ++i;
+    if (text.compare(i, w.size(), w) != 0 || (identChar(w.back()) && i + w.size() < text.size() && identChar(text[i + w.size()])))
+      return std::string::npos;
+    return i + w.size();
+  };
+  // (the `)` that closes the `(` at open, past string and character literals; npos where the text ends first)
+  auto closing = [&](size_t open) -> size_t
+  {
+    int depth = 0;
+    for (size_t i = open; i < text.size(); ++i)
+    {
+      char c = text[i];
+      if (c == '"' || c == '\'')
+      {
+        for (++i; i < text.size() && text[i] != c; ++i)
+          if (text[i] == '\\')
+            ++i;
+        continue;
+      }
+      if (c == '(')
+        ++depth;
+      else if (c == ')' && --depth == 0)
+        return i;
+    }
+    return std::string::npos;
+  };
+  std::string out;
+  size_t from = 0;
+  for (size_t at = text.find("__extension__"); at != std::string::npos; at = text.find("__extension__", at + 1))
+  {
+    if (at > 0 && identChar(text[at - 1]))
+      continue;
+    size_t i = expect(at, "__extension__");
+    i = i == std::string::npos ? i : expect(i, "(");
+    i = i == std::string::npos ? i : expect(i, "{");
+    i = i == std::string::npos ? i : expect(i, "if");
+    size_t open = i == std::string::npos ? i : expect(i, "(");
+    if (open == std::string::npos)
+      continue;
+    --open;
+    size_t close = closing(open);
+    i = close == std::string::npos ? close : expect(close + 1, ";");
+    i = i == std::string::npos ? i : expect(i, "else");
+    i = i == std::string::npos ? i : expect(i, "__assert_fail");
+    size_t argsOpen = i == std::string::npos ? i : expect(i, "(");
+    if (argsOpen == std::string::npos)
+      continue;
+    --argsOpen;
+    size_t argsClose = closing(argsOpen);
+    i = argsClose == std::string::npos ? argsClose : expect(argsClose + 1, ";");
+    i = i == std::string::npos ? i : expect(i, "}");
+    size_t end = i == std::string::npos ? i : expect(i, ")");
+    if (end == std::string::npos)
+      continue;
+    std::string args = text.substr(argsOpen, argsClose + 1 - argsOpen);
+    for (size_t f = args.find("__PRETTY_FUNCTION__"); f != std::string::npos; f = args.find("__PRETTY_FUNCTION__", f))
+    {
+      size_t start = f;
+      if (size_t before = args.find_last_not_of(" \t\r\n", f - 1); before != std::string::npos && before >= 12 &&
+                                                                     args.compare(before - 12, 13, "__extension__") == 0)
+        start = before - 12;
+      args.replace(start, f + 19 - start, "__func__");
+      f = start + 8;
+    }
+    out.append(text, from, at - from);
+    out += "((" + text.substr(open + 1, close - open - 1) + ") ? (void) 0 : __assert_fail " + args + ")";
+    from = end;
+    at = end - 1;
+  }
+  if (from == 0)
+    return text;
+  out.append(text, from, std::string::npos);
+  return out;
+}
+
 std::string vaListForSysV(const std::string& text, bool aapcs64)
 {
   const std::string from = "__builtin_va_list", to = "__kpp_va_list";
@@ -2126,8 +2217,8 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   uint64_t hash = 1469598103934665603ull;
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list; 25 for a cast to
   // a function pointer type written out, `(void (*)(int))1`; 26 for C's type of an integer literal, `0x80000000` an
-  // unsigned int), then what it is made from
-  for (unsigned char c : "kpp import 26\n" + wrapper + includeArgs + "\n" + toolchain)
+  // unsigned int; 27 for glibc's assert as a conditional, withGlibcAssertsAsConditionals), then what it is made from
+  for (unsigned char c : "kpp import 27\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -2196,7 +2287,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     }
     std::string definesText = readWholeFile(defines);
     std::map<std::string, std::string> expansions = expandMacroCalls(definesText, wrapper, cacheDir / (own + ".x.c"), clang, includeArgs);
-    text = readWholeFile(preprocessed);
+    text = withGlibcAssertsAsConditionals(readWholeFile(preprocessed));
     std::set<std::string> renamedFunctions;
     std::string macroTypes = renameNamesBeforeTheirMacros(text, definesText, options.target.mac() ? "_" : "", renamedFunctions);
     text += macroTypes;
