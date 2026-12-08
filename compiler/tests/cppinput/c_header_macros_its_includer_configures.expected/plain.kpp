@@ -1,0 +1,10 @@
+extern "C" unsigned plain_round(unsigned l, unsigned r, unsigned s)
+{
+  { unsigned u; { u = (r) ^ (s); }; l ^= u; };
+  return l;
+}
+
+extern "C" unsigned plain_mix(unsigned x)
+{
+  return ((x) * 5u);
+}

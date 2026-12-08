@@ -277,6 +277,15 @@
     std::vector<DeclarationUse> declarationUses;
   };
 
+  // A macro that a C file has otherwise than the converter (Preprocessed::differing) that its conversion writes out at
+  // its uses as C has it there: a function-like macro of something either way (convertToKpp's cIncluderConfiguredMacros).
+  bool cConfiguredFunctionMacro(const Preprocessed::Differing& d)
+  {
+    auto something = [](const std::optional<std::string>& entry)
+    { return entry && isFunctionMacroEntry(*entry) && entry->find_first_not_of(" \t\r\n", entry->find(functionMacroMark, 1) + 1) != std::string::npos; };
+    return something(d.c) && something(d.converted);
+  }
+
   // A macro's entry (a MacroTable's) with only the spaces that keep two tokens apart, one each: entries of
   // the same tokens are the same macro for what code means (a system header's `((void*)0)` and a library's
   // `((void *) 0)`; C11 6.10.3.2 asks a redefinition for the same spaces, which change a # of it alone).
@@ -1714,11 +1723,14 @@
     // where it preprocessed the header that has it, once; but not a system header's string macro that C has as the
     // system header defines it, which the conversion writes at every use as its literals, SystemHeaders::strings:
     // Vulkan's VK_KHR_XLIB_SURFACE_EXTENSION_NAME, which vulkan_xlib.h defines where volk.h includes it, for an includer
-    // that defines VK_USE_PLATFORM_XLIB_KHR before it, GHOST_ContextVK.cc)
+    // that defines VK_USE_PLATFORM_XLIB_KHR before it, GHOST_ContextVK.cc; nor C's function-like ones, which the
+    // conversion writes out as C has them there: cConfiguredFunctionMacro)
     for (const auto& [name, use] : differingUses)
     {
       if (auto string = system ? system->strings.find(name) : std::map<std::string, std::string>::const_iterator();
           system && string != system->strings.end() && use.how.c == string->second)
+        continue;
+      if (c && cConfiguredFunctionMacro(use.how))
         continue;
       out.includerErrors.push_back({use.at, use.how.header, "a line of its code that uses " + name +
                                                             (use.through.empty() ? std::string() : " (its macro " + use.through + " does)") + ", which " + (c ? "C" : "C++") + " has " +

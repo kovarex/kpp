@@ -11,6 +11,32 @@ struct MacroDirective
   std::optional<std::string> object;
 };
 
+// A function-like macro as readHeaderMacros keeps it: its parameters, from the text between its parentheses, and its
+// body, the text after them with its spaces collapsed and C's NULL, a cast of 0 to void* and not a constant the import
+// makes, written nullptr.
+std::pair<std::vector<std::string>, std::string> functionMacroDefinition(const std::string& paramText, const std::string& bodyText)
+{
+  std::vector<std::string> params;
+  for (size_t start = 0; start <= paramText.size();)
+  {
+    size_t comma = paramText.find(',', start);
+    std::string param = paramText.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+    size_t a = param.find_first_not_of(" \t"), b = param.find_last_not_of(" \t");
+    if (a != std::string::npos)
+      params.push_back(param.substr(a, b - a + 1));
+    if (comma == std::string::npos)
+      break;
+    start = comma + 1;
+  }
+  size_t a = bodyText.find_first_not_of(" \t"), b = bodyText.find_last_not_of(" \t");
+  std::string body = a == std::string::npos ? std::string() : collapsedSpaces(bodyText.substr(a, b - a + 1));
+  for (size_t at = body.find("NULL"); at != std::string::npos; at = body.find("NULL", at + 1))
+    if ((at == 0 || !(isalnum((unsigned char)body[at - 1]) || body[at - 1] == '_')) &&
+        (at + 4 >= body.size() || !(isalnum((unsigned char)body[at + 4]) || body[at + 4] == '_')))
+      body.replace(at, 4, "nullptr");
+  return {params, body};
+}
+
 std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHeaderMacros(
   const std::vector<std::filesystem::path>& paths, const SourceConfiguration* configuration,
   std::map<std::string, std::string>* aliases, std::map<std::string, std::string>* objects = nullptr,
@@ -257,30 +283,9 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       size_t close = line.find(')', nameEnd);
       if (close == std::string::npos)
         continue;
-      std::vector<std::string> params;
-      std::string paramText = line.substr(nameEnd + 1, close - nameEnd - 1);
-      for (size_t start = 0; start <= paramText.size();)
-      {
-        size_t comma = paramText.find(',', start);
-        std::string param = paramText.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-        size_t a = param.find_first_not_of(" \t"), b = param.find_last_not_of(" \t");
-        if (a != std::string::npos)
-          params.push_back(param.substr(a, b - a + 1));
-        if (comma == std::string::npos)
-          break;
-        start = comma + 1;
-      }
-      std::string body = line.substr(close + 1);
-      size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
-      body = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
-      // C's NULL is a cast of 0 to void*, not a constant the import makes.
-      for (size_t at = body.find("NULL"); at != std::string::npos; at = body.find("NULL", at + 1))
-        if ((at == 0 || !(isalnum((unsigned char)body[at - 1]) || body[at - 1] == '_')) &&
-            (at + 4 >= body.size() || !(isalnum((unsigned char)body[at + 4]) || body[at + 4] == '_')))
-          body.replace(at, 4, "nullptr");
       // (one that is nothing too, whose uses go as the preprocessor's do: Blender's PRF_scope(category) built without Tracy,
       // in each of its includers; until 2026-12-07 a header's was left out, and its uses stayed calls of nothing declared)
-      macros[line.substr(p, nameEnd - p)] = {params, body};
+      macros[line.substr(p, nameEnd - p)] = functionMacroDefinition(line.substr(nameEnd + 1, close - nameEnd - 1), line.substr(close + 1));
     }
   }
   return macros;

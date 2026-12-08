@@ -2912,6 +2912,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     return context.empty() ? nullptr : &context;
   };
+  // C: the function-like macros of a file's headers that its own #defines before an #include make otherwise there than
+  // the header alone does (Preprocessed::differing, which the configuration finds preprocessing the header there, as C
+  // does), as C has them there: OpenSSL's crypto/des/fcrypt_b.c, `#define DES_FCRYPT` `#include "des_local.h"`, where
+  // LOAD_DATA and LOAD_DATA_tmp salt each round's data, which des_local.h's D_ENCRYPT loads through them. The
+  // conversion writes a header's function-like macros out at the file's uses, these first (seedHeaderMacros: the
+  // first to define a name gives it), so that its own and the header's other macros take them too. (A macro that is
+  // nothing either way goes as the C configuration's macros have it: preprocessText's error where the code uses it.)
+  std::map<size_t, MacroMap> cConfiguredMacros;
+  auto cIncluderConfiguredMacros = [&](size_t k, const Preprocessed* preprocessed) -> const MacroMap*
+  {
+    if (!preprocessed || !inputs[k].c)
+      return nullptr;
+    MacroMap& configured = cConfiguredMacros[k];
+    for (const auto& [name, differing] : preprocessed->differing)
+      if (cConfiguredFunctionMacro(differing))
+      {
+        const std::string& entry = *differing.c;
+        size_t mark = entry.find(functionMacroMark, 1);
+        std::string body = entry.substr(mark + 1);
+        std::replace(body.begin(), body.end(), '\n', ' '); // (a continued line's)
+        configured[name] = functionMacroDefinition(entry.substr(1, mark - 1), body);
+      }
+    return configured.empty() ? nullptr : &configured;
+  };
   // The string and name macros (objectMacros' kind) a C++ header's one includer, a source file, sees where it includes the
   // header, which its text is compiled with, as includerContext's macros are: the file's own before that line, then those
   // the headers it includes before it leave defined, depth first, each once (the first to define a name gives it).
@@ -3962,6 +3986,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.includedMacros = visibleMacros(ip->second);
       if (const MacroMap* context = includerContext(ip->second))
         fc.includedMacros.push_back(context);
+      if (const MacroMap* configured = cIncluderConfiguredMacros(ip->second, fc.preprocessed))
+        fc.includedMacros.insert(fc.includedMacros.begin(), configured);
       fc.objectMacros = visibleObjectMacros(ip->second, &fc.functionMacrosSeen);
       // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
       {

@@ -1,0 +1,6 @@
+// macro written out at its uses: CIPHER_LOCAL_H
+
+/* (a header of macros whose definitions its includer chooses, as OpenSSL's crypto/des/des_local.h, whose LOAD_DATA
+   fcrypt_b.c salts by its `#define DES_FCRYPT` before including it) */
+
+/* (one of the header's own that uses them, the same text either way, as des_local.h's D_ENCRYPT) */
