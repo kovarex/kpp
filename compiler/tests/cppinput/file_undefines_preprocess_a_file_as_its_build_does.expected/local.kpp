@@ -1,0 +1,1 @@
+inline i32 localValue() { return 20; }

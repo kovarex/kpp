@@ -1,0 +1,8 @@
+i32 lacking()
+{
+  Settings settings;
+  Box<i32> box;
+  return 2 + settings.size + box.value + Widget().height() - Widget().width() - 2;
+}
+
+i32 local() { return localValue(); }

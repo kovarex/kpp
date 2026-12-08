@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines file_undefines_header_code_that_differs_is_an_error.predefines

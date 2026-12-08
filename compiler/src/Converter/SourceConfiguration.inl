@@ -1157,6 +1157,8 @@ struct SourceConfiguration::Impl
     MacroTable withProvider;
     std::set<std::string> providerSystem;
     const MacroTable* base = cBuild ? &cDefines : nullptr;
+    if (auto fileBase = fileBases.find(i); fileBase != fileBases.end())
+      base = &fileBase->second;
     const std::set<std::string>* baseSystem = nullptr;
     if (!providerName.empty())
     {
@@ -1193,7 +1195,7 @@ struct SourceConfiguration::Impl
       if (j != SIZE_MAX)
         includers[j].insert(i);
       return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
-    }, &defines, base, cBuild, includedSystemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying));
+    }, &defines, base, cBuild, includedSystemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying, &fileUndefined));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
@@ -1217,7 +1219,8 @@ struct SourceConfiguration::Impl
       {
         size_t k = resolve(j, inner, innerAngled);
         return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
-      }, &defines, &here, cBuild, includedSystemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
+      }, &defines, &here, cBuild, includedSystemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying,
+         &fileUndefined));
       --contextDepth;
       if (result->pragmaOnce && result->guard.empty())
         result->onceFile = uint32_t(j);
@@ -1330,7 +1333,12 @@ struct SourceConfiguration::Impl
   // The names whose value can differ by where a file is included: those a #define or #undef of some file names, in
   // any branch, fallbacks too, and those a system header's #include or math.h's defines or leaves undefined (any
   // other has the build's value everywhere: an #if's read of it is the same at every #include, Preprocessed::reads).
+  // C++: and the predefines a file's build lacks (file-undefines.txt).
   std::set<std::string> varying;
+  // C++: the macros of the files whose build lacks some of the predefines, by input (file-undefines.txt): buildDefines()
+  // without them, where the file's preprocessing begins (of); and the predefines some file lacks.
+  std::map<size_t, MacroTable> fileBases;
+  std::set<std::string> fileUndefined;
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 
