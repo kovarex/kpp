@@ -54,29 +54,43 @@
         t = static_cast<ConstType*>(t)->inner;
       return t;
     }
+    // The type t names without its const and volatile, through the typedefs on either side of them: OpenSSL's `static
+    // const OSSL_ITEM map[] = { { 1, "explicit" } };` is of a const OSSL_ITEM, the typedef of a struct whose `void *ptr`
+    // the string is given to, and a typedef's type may be const itself (`typedef const char *str; const str s;`).
+    Type* cBare(Type* t) const
+    {
+      for (int depth = 0; t && depth < 16; ++depth)
+      {
+        Type* bare = cWithoutQualifiers(cUnaliased(t));
+        if (bare == t)
+          return t;
+        t = bare;
+      }
+      return t;
+    }
     // Whether t is a pointer to void (const or not), or to an object type other than void.
     bool cIsVoidPointer(Type* t) const
     {
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (!t || t->kind != NodeKind::PointerType)
         return false;
-      Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(t)->pointee));
+      Type* pointee = cBare(static_cast<PointerType*>(t)->pointee);
       return pointee && pointee->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(pointee)->keyword == Kw::void_;
     }
     bool cIsObjectPointer(Type* t) const
     {
-      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      Type* bare = cBare(t);
       if (!bare || bare->kind != NodeKind::PointerType || cIsVoidPointer(t))
         return false;
-      Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
+      Type* pointee = cBare(static_cast<PointerType*>(bare)->pointee);
       return pointee && pointee->kind != NodeKind::FunctionType;
     }
     bool cIsFunctionPointer(Type* t) const
     {
-      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      Type* bare = cBare(t);
       if (!bare || bare->kind != NodeKind::PointerType)
         return false;
-      Type* pointee = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(bare)->pointee));
+      Type* pointee = cBare(static_cast<PointerType*>(bare)->pointee);
       return pointee && pointee->kind == NodeKind::FunctionType;
     }
     // Whether a C expression is a pointer to a function: functionPointer (its type is a pointer to one), or a function's
@@ -193,12 +207,12 @@
     // system header's (cNamedTypeDecl: PulseAudio's pa_sample_spec, whose format is a pa_sample_format_t).
     Decl* cMemberOf(Type* t, uint32_t member, bool arrow) const
     {
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (arrow)
       {
         if (!t || (t->kind != NodeKind::PointerType && t->kind != NodeKind::ArrayType))
           return nullptr;
-        t = cWithoutQualifiers(cUnaliased(t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee : static_cast<ArrayType*>(t)->element));
+        t = cBare(t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee : static_cast<ArrayType*>(t)->element);
       }
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
@@ -245,7 +259,7 @@
     {
       if (!cDriverTags || cDriverTags->empty())
         return {};
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (!t || t->kind != NodeKind::PointerType)
         return {};
       Type* pointee = static_cast<PointerType*>(t)->pointee;
@@ -456,9 +470,9 @@
     {
       if (d && d->kind == NodeKind::FunctionDecl)
         return static_cast<FunctionDecl*>(d)->returnType;
-      Type* f = cWithoutQualifiers(cUnaliased(cDeclType(d)));
+      Type* f = cBare(cDeclType(d));
       if (f && f->kind == NodeKind::PointerType)
-        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+        f = cBare(static_cast<PointerType*>(f)->pointee);
       return f && f->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(f)->result : nullptr;
     }
     // The function a function-like macro's body calls where the body is that call alone, `F(...)` or `(F(...))`, F not
@@ -604,9 +618,9 @@
               static_cast<NameExpr*>(callee)->resolved->kind != NodeKind::FunctionDecl)
           {
             // through a function pointer (minizip's `bufio->filefunc.zopendisk_file(...)`)
-            Type* f = cWithoutQualifiers(cUnaliased(cTypeOf(callee)));
+            Type* f = cBare(cTypeOf(callee));
             if (f && f->kind == NodeKind::PointerType)
-              f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+              f = cBare(static_cast<PointerType*>(f)->pointee);
             if (f && f->kind == NodeKind::FunctionType)
               return static_cast<FunctionType*>(f)->result;
           }
@@ -643,7 +657,7 @@
         case NodeKind::FunctionalCastExpr: return static_cast<FunctionalCastExpr*>(e)->type; // (a compound literal)
         case NodeKind::IndexExpr:
         {
-          Type* t = cWithoutQualifiers(cUnaliased(cTypeOf(static_cast<IndexExpr*>(e)->base)));
+          Type* t = cBare(cTypeOf(static_cast<IndexExpr*>(e)->base));
           return !t ? nullptr : t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee : t->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(t)->element : nullptr;
         }
         case NodeKind::UnaryExpr:
@@ -651,7 +665,7 @@
           auto* u = static_cast<UnaryExpr*>(e);
           if (!u->isKeyword && u->op == uint32_t(P::Star) && !u->postfix)
           {
-            Type* t = cWithoutQualifiers(cUnaliased(cTypeOf(u->operand)));
+            Type* t = cBare(cTypeOf(u->operand));
             return t && t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee : nullptr;
           }
           return nullptr;
@@ -665,10 +679,10 @@
           {
             // pointer arithmetic keeps the pointer's type (a pointer minus a pointer is no pointer)
             Type* l = cTypeOf(b->lhs);
-            Type* bare = cWithoutQualifiers(cUnaliased(l));
+            Type* bare = cBare(l);
             if (bare && bare->kind == NodeKind::PointerType)
             {
-              Type* r = cWithoutQualifiers(cUnaliased(cTypeOf(b->rhs)));
+              Type* r = cBare(cTypeOf(b->rhs));
               return r && r->kind == NodeKind::PointerType ? nullptr : l;
             }
           }
@@ -682,7 +696,7 @@
           if (c->then && cNullPointerConstant(c->then))
           {
             Type* other = cTypeOf(c->else_);
-            Type* bare = cWithoutQualifiers(cUnaliased(other));
+            Type* bare = cBare(other);
             if (bare && bare->kind == NodeKind::PointerType)
               return other;
           }
@@ -1684,7 +1698,7 @@
     // toolkit tests `data->ctx == None` of a GC, a pointer; X11's other uses of None, for an XID, an integer, stay.
     bool cZeroMacroToNullPointer(Expr* value, Type* target)
     {
-      Type* bare = cWithoutQualifiers(cUnaliased(target));
+      Type* bare = cBare(target);
       if (!preprocessed || !bare || bare->kind != NodeKind::PointerType)
         return false;
       while (value && value->kind == NodeKind::ParenExpr)
@@ -1774,7 +1788,7 @@
     // Whether t is a pointer to a const type (a typedef's const too).
     bool cPointsToConst(Type* t) const
     {
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (!t || t->kind != NodeKind::PointerType)
         return false;
       for (Type* p = cUnaliased(static_cast<PointerType*>(t)->pointee); p && p->kind == NodeKind::ConstType; p = cUnaliased(static_cast<ConstType*>(p)->inner))
@@ -1803,7 +1817,7 @@
     // header's, PulseAudio's pa_stream_flags_t), or null.
     EnumDecl* cEnumerationOf(Type* t) const
     {
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (!t || t->kind != NodeKind::NamedType)
         return nullptr;
       Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
@@ -1862,7 +1876,7 @@
     std::string cIntegerName(Type* t)
     {
       std::string name = exactIntegerName(t);
-      Type* bare = name.empty() ? cWithoutQualifiers(cUnaliased(t)) : nullptr;
+      Type* bare = name.empty() ? cBare(t) : nullptr;
       if (bare && bare->kind == NodeKind::BuiltinType && static_cast<BuiltinType*>(bare)->keyword == Kw::char_)
       {
         auto* b = static_cast<BuiltinType*>(bare);
@@ -1890,7 +1904,7 @@
         return false;
       if (from.empty())
       {
-        Type* type = cWithoutQualifiers(cUnaliased(cTypeOf(value)));
+        Type* type = cBare(cTypeOf(value));
         return cIntegerOperation(value) && cIntegerBits(to, true) < 32 && !(type && type->kind == NodeKind::PointerType);
       }
       int fromBits = cIntegerBits(from, false), toBits = cIntegerBits(to, true);
@@ -2219,7 +2233,7 @@
     {
       if (!braces->designators.empty())
         return;
-      Type* t = cWithoutQualifiers(cUnaliased(target));
+      Type* t = cBare(target);
       if (!t)
         return;
       std::vector<Type*> types;
@@ -2240,7 +2254,7 @@
           cBracedInitializer(static_cast<BraceInitExpr*>(value), types[a]);
           continue;
         }
-        Type* member = cWithoutQualifiers(cUnaliased(types[a]));
+        Type* member = cBare(types[a]);
         if (!member || member->kind == NodeKind::ArrayType || cClassOf(member))
           return; // (brace elision, or a string for a char array: not followed)
         CArithmetic from = cArithmeticOf(value);
@@ -2342,7 +2356,7 @@
     enum class CArithmetic { Unknown, Integer, Float, Double };
     CArithmetic cArithmeticOfType(Type* t) const
     {
-      t = cWithoutQualifiers(cUnaliased(t));
+      t = cBare(t);
       if (!t)
         return CArithmetic::Unknown;
       if (t->kind == NodeKind::NamedType)
@@ -2637,9 +2651,9 @@
         if (!d)
           d = m->resolved;
       }
-      Type* f = cWithoutQualifiers(cUnaliased(d ? cDeclType(d) : cTypeOf(callee)));
+      Type* f = cBare(d ? cDeclType(d) : cTypeOf(callee));
       if (f && f->kind == NodeKind::PointerType)
-        f = cWithoutQualifiers(cUnaliased(static_cast<PointerType*>(f)->pointee));
+        f = cBare(static_cast<PointerType*>(f)->pointee);
       if (!f || f->kind != NodeKind::FunctionType)
         return;
       Span<Decl*> params = static_cast<FunctionType*>(f)->params;
@@ -2656,7 +2670,7 @@
     // uBuffer[65], ...)`, which C converts as to a `const unsigned char *`); any other as it is.
     Type* cParameterType(Type* t)
     {
-      Type* bare = cWithoutQualifiers(cUnaliased(t));
+      Type* bare = cBare(t);
       if (!bare || bare->kind != NodeKind::ArrayType)
         return t;
       PointerType& pointer = cAdjustedParameters.emplace_back();
@@ -3155,7 +3169,7 @@
     void cArrayDesignators(BraceInitExpr* braces)
     {
       auto known = cBracesTypes.find(braces);
-      Type* type = known == cBracesTypes.end() ? nullptr : cWithoutQualifiers(cUnaliased(known->second));
+      Type* type = known == cBracesTypes.end() ? nullptr : cBare(known->second);
       Type* element = type && type->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(type)->element : nullptr;
       if (element)
         for (Expr* a : braces->args)
@@ -3163,7 +3177,7 @@
             cBracesTypes.emplace(static_cast<BraceInitExpr*>(a), element);
       if (braces->indexes.empty())
         return;
-      Type* scalar = element ? cWithoutQualifiers(cUnaliased(element)) : nullptr;
+      Type* scalar = element ? cBare(element) : nullptr;
       auto braced = [](Expr* a) { return a && a->kind == NodeKind::BraceInitExpr; };
       bool elements = (scalar && (scalar->kind == NodeKind::PointerType || cArithmeticOfType(scalar) != CArithmetic::Unknown)) ||
                       std::all_of(braces->args.begin(), braces->args.end(), braced);
@@ -4045,7 +4059,7 @@
           // defined in kpp takes and returns structs as its target's C does (interop/c_callable_structs_by_value).
           auto byValue = [&](Type* t)
           {
-            t = cWithoutQualifiers(cUnaliased(t));
+            t = cBare(t);
             return t && t->kind == NodeKind::NamedType && static_cast<NamedType*>(t)->resolved &&
                    static_cast<NamedType*>(t)->resolved->kind == NodeKind::ClassDecl;
           };
