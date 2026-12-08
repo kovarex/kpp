@@ -99,6 +99,16 @@ for source in lines("sources.txt") or ["."]:
         files.append(path)
 files = [f for f in files if os.path.normcase(f) not in excluded]
 files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
+# (and the files in-place-includes.txt writes into the files that include them, `FILE: HEADER` below the converter's
+# --convert-base, FACTORIO here: their #if lines and code are their includers', OpenSSL's crypto/LPdir_unix.c in o_dir.c,
+# whose preprocessing reads them, as they do not compile alone)
+in_place = set()
+for line in lines("in-place-includes.txt"):
+    if ": " in line:
+        path = os.path.normpath(os.path.join(args.factorio, native(line.split(": ", 1)[1])))
+        if path not in files and os.path.exists(path):
+            files.append(path)
+            in_place.add(path)
 
 # The headers the files include or ask about, the names their #if lines test and their #define lines use, and
 # their own macros: each #define's text after `#define ` by name, None for an #undef.
@@ -723,7 +733,7 @@ def check(spelled, context, table, source):
 contexts, plain = {}, set()  # (plain: the headers some #include of the library's reads where it has made no `depends` macro otherwise)
 built_calls = set()
 for source in files:
-    if not source.endswith(".c"):
+    if not source.endswith(".c") or source in in_place:
         continue
     result = subprocess.run(clang + flags + preprocess + (["-Xclang", "-dI", "-Xclang", "-dD"] if cl else ["-dI", "-dD"]) + [source],
                             capture_output=True, text=True, errors="replace")

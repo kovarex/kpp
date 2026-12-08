@@ -109,6 +109,11 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
 // C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
 // Returns how many it spelled so.
 int spellCStaticAsserts(std::string& text);
+// The macros a C library's recipe names (overridesDir's written-out-macros.txt: OpenSSL's STACK_OF), written out at each
+// use in its inputs' texts before anything reads them, as C expands them (Converter/SourceEdits.inl). Returns the errors,
+// empty if none; written counts the uses it wrote out.
+std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
+                                  const std::vector<std::string*>& texts, int& written);
 // A C library's function-like macros whose expansion defines functions, written out where it uses them (SDL_egl_c.h's
 // SDL_EGL_CreateContext_impl(KMSDRM)), in its inputs' texts before anything reads them (Converter/SourceEdits.inl).
 // Returns how many uses it wrote out.

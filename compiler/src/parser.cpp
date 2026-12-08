@@ -961,10 +961,12 @@ namespace
       // MACRO followed by a keyword, or by an identifier that is itself followed by a type-like
       // continuation (`MACRO Foo x`, `MACRO Foo* x`). `ETA getETA(` and `ID id;` are types, not macros.
       // A name before `const` or `volatile` is a type's east const (`U32 const x`, `Box const* p`)
-      // unless a type follows the qualifier (`MACRO const Foo* x`, `MACRO const int x`).
+      // unless a type follows the qualifier (`MACRO const Foo* x`, `MACRO const int x`, OpenSSL's `OSSL_DEPRECATEDIN_3_0 const
+      // struct rsa_st *EVP_PKEY_get0_RSA(...)`).
       bool qualifier = at(Kw::const_, 1) || at(Kw::volatile_, 1);
       bool typeAfterQualifier = (atIdent(2) && (atIdent(3) || at(P::Star, 3) || at(P::Amp, 3) || at(P::AndAnd, 3) || at(P::ColonColon, 3) || at(P::Less, 3))) ||
-                                (at(TokenKind::Keyword, 2) && isBuiltinTypeKeyword(Kw(tok(2).id)));
+                                (at(TokenKind::Keyword, 2) && isBuiltinTypeKeyword(Kw(tok(2).id))) || at(Kw::struct_, 2) || at(Kw::union_, 2) ||
+                                at(Kw::enum_, 2) || at(Kw::class_, 2);
       // (`UTF32CHAR operator*() const`, Unreal's Utf8Iterator.h: the return type of an operator
       // function, which a macro before a conversion function, `MACRO operator bool()`, is not; nor
       // one after a type, the game's SSE.hpp `int32x4& VCALL operator+=(int32x4 right)`)
@@ -7849,8 +7851,12 @@ namespace
         advance();
         return m;
       }
-      // A macro statement, C and C++ only: kpp has no macros, a call in capitals is a call and ends with ';'.
-      if (!isKpp() && atMacroName() && at(P::LParen, 1))
+      // A macro statement, C and C++ only: kpp has no macros, a call in capitals is a call and ends with ';'. Not in the C
+      // the converter reads where a parenthesized declarator and its parameters or bound follow, a local pointer to a
+      // function whose type is in capitals (OpenSSL's `WORK_STATE (*post_work)(SSL_CONNECTION *s, WORK_STATE wst);`, which
+      // was a call and then "expected ')' (at 'wst')", and `MSG_PROCESS_RETURN (*process_message)(SSL_CONNECTION *s, PACKET
+      // *pkt);` a call of products), which looksLikeDeclaration reads.
+      if (!isKpp() && atMacroName() && at(P::LParen, 1) && !(out.cSource && parenthesisedDeclaratorAhead(1, true)))
       {
         uint32_t save = pos;
         size_t mark = scratch.size();

@@ -1064,27 +1064,32 @@ struct SourceConfiguration::Impl
   // switches): the configured text, the branches it leaves out blank.
   std::string interfaceConfigured(size_t i)
   {
-    return preprocessText(texts[i], [&](const std::string& name, const MacroTable&, const std::set<std::string>&) -> const Preprocessed*
+    return preprocessText(texts[i], [&](const std::string& name, bool angled, const MacroTable&, const std::set<std::string>&) -> const Preprocessed*
     {
-      size_t j = resolve(i, name);
+      size_t j = resolve(i, name, angled);
       return j == SIZE_MAX ? nullptr : of(j);
     }, &defines, &cLibraryBase, cBuild, systemHeaders()).configured;
   }
 
   // The file a `#include` in file i names, among the configured ones: next to file i, or under a
   // root or the directory above it (`<Util/X.hpp>` under src, `<CommonUtil/X.hpp>` under libraries).
-  // A C library's include directories come first, in their order, as its C build looks there: a root is
-  // each file its config names, where it names files, and the directory above one another directory
-  // (SDL3's `#include "SDL_build_config.h"` in src/SDL_internal.h found Factorio's build_config_linux/'s,
-  // the directory of an input, before kpp-native's sdl-linux/, the include directory before it, whose
-  // #undef lines leave out Wayland and PipeWire).
-  size_t resolve(size_t i, const std::string& name) const
+  // A C library's include directories come first, in their order, as its C build looks there (SDL3's `#include
+  // "SDL_build_config.h"` in src/SDL_internal.h found Factorio's build_config_linux/'s, the directory of an input,
+  // before kpp-native's sdl-linux/, the include directory before it, whose #undef lines leave out Wayland and
+  // PipeWire). A C library's `#include <header>` is looked for as C compilers look for it: never beside file i, and
+  // under the roots that are directories only (cRoots), as a root that is a file (each file a config's sources.txt
+  // names) is no include directory: OpenSSL's include/internal/e_os.h includes <time.h>, the C library's, which
+  // its own include/internal/time.h beside it, also an input, is not.
+  size_t resolve(size_t i, const std::string& name, bool angled = false) const
   {
     std::filesystem::path spelled(name);
-    std::vector<std::filesystem::path> candidates = {paths[i].parent_path() / spelled};
+    bool cAngled = cBuild && angled;
+    std::vector<std::filesystem::path> candidates;
+    if (!cAngled)
+      candidates.push_back(paths[i].parent_path() / spelled);
     for (const auto& directory : includeDirectories)
       candidates.push_back(directory / spelled);
-    for (const auto& root : roots)
+    for (const auto& root : cAngled ? cRoots : roots)
     {
       candidates.push_back(root / spelled);
       candidates.push_back(root.parent_path() / spelled);
@@ -1182,9 +1187,9 @@ struct SourceConfiguration::Impl
                 paths[i].string().c_str(), providerName.c_str(),
                 includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), providerName.c_str());
     }
-    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
+    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
     {
-      size_t j = resolve(i, name);
+      size_t j = resolve(i, name, angled);
       if (j != SIZE_MAX)
         includers[j].insert(i);
       return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
@@ -1201,16 +1206,16 @@ struct SourceConfiguration::Impl
   // such headers too; null past 200 of them deep, as deep as C compilers nest #include lines.
   HeaderInContext headerInContext(size_t i)
   {
-    return [this, i](const std::string& name, const MacroTable& here, const std::set<std::string>& hereSystem,
+    return [this, i](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem,
                      const FileSet& hereOnce, const std::set<std::string>& herePerturbed) -> std::unique_ptr<Preprocessed>
     {
-      size_t j = resolve(i, name);
+      size_t j = resolve(i, name, angled);
       if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
         return nullptr;
       ++contextDepth;
-      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], [&](const std::string& inner, const MacroTable& there, const std::set<std::string>& thereSystem) -> const Preprocessed*
+      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], [&](const std::string& inner, bool innerAngled, const MacroTable& there, const std::set<std::string>& thereSystem) -> const Preprocessed*
       {
-        size_t k = resolve(j, inner);
+        size_t k = resolve(j, inner, innerAngled);
         return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
       }, &defines, &here, cBuild, systemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying));
       --contextDepth;
@@ -1310,6 +1315,7 @@ struct SourceConfiguration::Impl
   std::vector<std::filesystem::path> paths;
   std::vector<std::string_view> texts;
   std::vector<std::filesystem::path> roots;
+  std::vector<std::filesystem::path> cRoots; // the roots that are directories (resolve)
   std::map<std::string, size_t> byPath; // pathKeyOf -> index
   std::vector<std::unique_ptr<Preprocessed>> results;
   std::vector<char> state; // 0: not yet, 1: being preprocessed (an include cycle stops there), 2: done

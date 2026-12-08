@@ -474,6 +474,9 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   impl->paths = paths;
   impl->texts = texts;
   impl->roots = roots;
+  for (const auto& root : roots)
+    if (std::error_code ec; std::filesystem::is_directory(root, ec))
+      impl->cRoots.push_back(root);
   impl->results.resize(paths.size());
   impl->state.assign(paths.size(), 0);
   impl->runOf.assign(paths.size(), SIZE_MAX);
