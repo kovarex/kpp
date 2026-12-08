@@ -1849,6 +1849,71 @@
         around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
       }
     }
+    // The text of a namespace's name at token i as C++'s translation unit finds it, where kpp finds another, empty where
+    // they agree: the first name of a qualified name (C++ looks it up among namespaces and types alone, [basic.lookup.qual]
+    // 1), a using-directive's or a namespace alias's namespace. kpp sees every file's namespaces, so where a namespace around
+    // the code declares a namespace of the name that the file and the headers it includes do not (nestedNamespaces,
+    // visibleNamespaces: Blender's blender::ed::animrig, which editors/animation's own files declare), kpp found that one
+    // where C++ finds the one further out that the translation unit declares (blender::animrig): `animrig::
+    // autokeyframe_property` in blender::ed::object was "not declared" in kpp's check (about 250 such errors in Blender's),
+    // and a name that the inner one declares too was the inner one's, silently. Written as the whole namespace C++ finds
+    // (`blender::animrig`), from the global namespace where a namespace around the code declares its first name.
+    std::string namespaceAsTranslationUnitFinds(uint32_t i) const
+    {
+      if (!nestedNamespaces || !visibleNamespaces || !scopeNames || in.c || toks[i].getKind() != TokenKind::Identifier ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+        return {};
+      bool qualifier = i + 1 < toks.size() && toks[i + 1].is(P::ColonColon);
+      bool directive = i >= 2 && toks[i - 1].is(Kw::namespace_) && toks[i - 2].is(Kw::using_);
+      bool alias = i >= 3 && toks[i - 1].is(P::Assign) && toks[i - 2].getKind() == TokenKind::Identifier && toks[i - 3].is(Kw::namespace_);
+      if ((!qualifier && !directive && !alias) || (!directive && i > 0 && toks[i - 1].is(Kw::namespace_)))
+        return {}; // (`namespace a::b {` declares)
+      std::string name(spelling(i));
+      auto keys = nestedNamespaces->find(name);
+      if (keys == nestedNamespaces->end())
+        return {};
+      auto declares = [&](const std::string& scope, const std::string& what)
+      {
+        auto it = scopeNames->find(scope.empty() ? "(global)" : scope);
+        return it != scopeNames->end() && it->second.count(what);
+      };
+      std::string kpp, cpp;
+      bool kppFound = false, cppFound = false;
+      const std::string around = namespaceAround(toks[i].offset);
+      for (std::string scope = around;;)
+      {
+        bool isNamespace = keys->second.count(scope + name + "::") > 0;
+        if (!kppFound && (isNamespace || declares(scope, name)))
+        {
+          if (!isNamespace)
+            return {}; // (another name of it first: a class's, a function's)
+          kppFound = true;
+          kpp = scope;
+        }
+        if (isNamespace && visibleNamespaces->count(scope + name + "::"))
+        {
+          cppFound = true;
+          cpp = scope;
+          break;
+        }
+        if (scope.empty())
+          break;
+        size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+        scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      }
+      if (!kppFound || !cppFound || kpp == cpp)
+        return {};
+      std::string written = cpp + name;
+      std::string first = written.substr(0, written.find("::"));
+      bool fromGlobal = cpp.empty();
+      for (std::string scope = around; !scope.empty() && !fromGlobal;)
+      {
+        fromGlobal = declares(scope, first);
+        size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+        scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      }
+      return fromGlobal ? "::" + written : written;
+    }
     // Whether the name at token i after its class-key is a use of the class (`struct Brush *brush`, `sizeof(struct
     // Brush)`), not a declaration of one (`struct Brush {`, `struct Brush;`, `struct Brush : Base`, `struct Brush<T>`).
     bool elaboratedTypeUseAt(uint32_t i) const
@@ -4968,6 +5033,12 @@
             i = last;
             continue;
           }
+        }
+        if (std::string found = namespaceAsTranslationUnitFinds(i); !found.empty())
+        {
+          replace(t.offset, endOffset(i) - t.offset, found);
+          counts.add("namespaces kpp finds elsewhere in the whole program written as C++'s translation unit finds them");
+          continue;
         }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
         // header's `using std::string;`), or one qualified with a namespace whose header's using-declaration or directive

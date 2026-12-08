@@ -1,0 +1,4 @@
+namespace lib::ed::anim {
+i32 key(i32 frame) { return frame + 100; }
+i32 pose(i32 frame) { return lib::anim::key(frame) + 1000; }
+}  // namespace lib::ed::anim

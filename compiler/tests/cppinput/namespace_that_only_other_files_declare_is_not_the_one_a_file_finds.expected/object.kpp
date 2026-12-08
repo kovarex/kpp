@@ -1,0 +1,18 @@
+namespace lib::ed::object {
+}  // namespace lib::ed::object
+
+namespace lib::ed::object {
+i32 keyed(i32 frame) { return lib::anim::key(frame); }
+
+i32 inserted(i32 frame)
+{
+  using namespace lib::anim;
+  return insert(frame);
+}
+
+i32 aliased(i32 frame)
+{
+  namespace keys = lib::anim;
+  return keys::key(frame) + keys::insert(frame);
+}
+}  // namespace lib::ed::object

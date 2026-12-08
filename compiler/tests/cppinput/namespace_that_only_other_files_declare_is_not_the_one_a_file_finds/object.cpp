@@ -1,0 +1,23 @@
+#include "keyframing.h"
+#include "object.h"
+
+namespace lib::ed::object {
+
+int keyed(int frame)
+{
+  return anim::key(frame);
+}
+
+int inserted(int frame)
+{
+  using namespace anim;
+  return insert(frame);
+}
+
+int aliased(int frame)
+{
+  namespace keys = anim;
+  return keys::key(frame) + keys::insert(frame);
+}
+
+}  // namespace lib::ed::object
