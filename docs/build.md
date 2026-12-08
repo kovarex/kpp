@@ -1310,7 +1310,8 @@ kpp --generate-visual-studio-files --generate-vs-code-files <build options> --ex
   sources (no build.kpp) has Clean stop its compile server (`kpp --stop-server` with the build's arguments) and delete
   the files `--clean` deletes, and Rebuild do that, then build.
 - **VS Code:** `.vscode\tasks.json`, `launch.json` and `settings.json`. A `.vscode` file kpp did not write is never
-  overwritten. A build task starts kpp itself (`"command"`: kpp's path, `"args"`, `"options": { "cwd" }`), no cmd
+  overwritten. Its debugger is the C/C++ extension's `cppvsdbg` on Windows (the PDB) and CodeLLDB's `lldb`
+  (`vadimcn.vscode-lldb`, with an lldb of its own) on Linux, FreeBSD and macOS (the DWARF). A build task starts kpp itself (`"command"`: kpp's path, `"args"`, `"options": { "cwd" }`), no cmd
   between, so a kpp under a path with blanks (an installed one, in Program Files) works.
 
 Both have debug (`--debug-info`, incremental link) and release (`--release`), each with its executable in
@@ -1538,7 +1539,8 @@ Build Tools or Windows SDK.
   toolchain with `--target windows` (it has no MSVC headers) and Visual Studio's clang with `--target windows-gnu` are
   errors. kpp's build line names the one taken (`(debug, bundled toolchain, total ...)`). For Linux and FreeBSD it
   names that toolchain's clang, which links with ld.lld and the target's sysroot, whole in debug too (`(debug,
-  freebsd: Visual Studio's clang and ld.lld, total ...)`). The build's report says more (`toolchain: ... (bundled,
+  freebsd: Visual Studio's clang and ld.lld, total ...)`; on a Linux host, whose own clang `msvc` is there, `linux: the
+  system's clang and ld.lld`). The build's report says more (`toolchain: ... (bundled,
   windows-gnu: links with lld)`). A compile server takes `bin\` next to its client's kpp.exe. A project's C libraries
   compile with clang's own flags under the bundled toolchain, with clang-cl's (`clang --driver-mode=cl`) under Visual
   Studio's.

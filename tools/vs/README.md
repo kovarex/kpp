@@ -21,7 +21,8 @@ arguments or adding a file. Once build.kpp exists, the arguments come from it.
   `--msvc-diagnostics`. Errors go to the Error List or the Problems view, with absolute paths, so
   a double-click opens the line.
 - **Run, debug:** F5 builds, then starts the program under the debugger. VS Code needs the C/C++
-  extension (cppvsdbg) for that; the generated settings allow breakpoints in .kpp files.
+  extension (cppvsdbg) for that on Windows, and CodeLLDB (`vadimcn.vscode-lldb`, which brings its own
+  lldb) on Linux, FreeBSD and macOS; the generated settings allow breakpoints in .kpp files.
 - **More options for generation:**
   - `--debug-command EXE`, `--debug-arguments "ARGS"`, `--debug-directory DIR`: what the debugger
     starts.
