@@ -490,6 +490,9 @@ void GlobalScope::finishIndex()
       mergeDefaultArguments(f);
   }
   impl->splitDefaultFiles.clear();
+  // The index is complete: the scope chains' answers are kept from here (Lookup.hpp, keptChain).
+  impl->forgetChains();
+  impl->chainsKept.store(true, std::memory_order_relaxed);
 }
 
 // `int f(int a, int b = 2); int f(int a = 1, int b) { ... }`: C++ adds a declaration's default arguments
@@ -3891,6 +3894,7 @@ void GlobalScope::makeAliasNames()
 void GlobalScope::unindexFunction(FunctionDecl* f)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   impl->specializationMembers.erase(f); // (the walk reads it for any declaration: semanticScopeFor)
   auto attachedTo = impl->outOfLineScope.find(f);
   if (attachedTo != impl->outOfLineScope.end())
@@ -3923,6 +3927,7 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
 void GlobalScope::unindexMember(VariableDecl* v)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   for (const Decl* p : v->templateParams)
     impl->outOfLineParamClass.erase(p); // (an out-of-line static member's: noteOutOfLineParams)
   impl->specializationMembers.erase(v);
@@ -3947,6 +3952,7 @@ void GlobalScope::unindexMember(VariableDecl* v)
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   // What indexing it counted (the index line's scopes and entries, which a build from scratch counts without it): its name in
   // its namespace, its scope and the entries in it, and each class or enumeration a member function's body declares, a scope
   // of its own with the entries in it (indexLocalType: a class's own name in its scope is no counted entry).
@@ -4077,6 +4083,7 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
 bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
   for (ClassDecl* c : added)
@@ -4094,6 +4101,7 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
 void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   for (VariableDecl* v : added)
     impl->indexDecl(v, containerScope(v->parent, impl->root));
   for (VariableDecl* v : added)
@@ -4112,6 +4120,7 @@ bool GlobalScope::membersReadOutsideUnits(const Decl* cls)
 bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
 {
   ++impl->indexVersion;
+  impl->forgetChains(); // (an answer may hold an entry this changes)
   for (FunctionDecl* f : added)
     impl->indexDecl(f, containerScope(f->parent, impl->root));
   std::vector<FunctionDecl*> attached;
@@ -4136,6 +4145,7 @@ void GlobalScope::indexGraftedBody(FunctionDecl* f)
 {
   if (!f->body)
     return;
+  impl->forgetChains();
   auto outOfLine = impl->outOfLineScope.find(f);
   Scope* scope = outOfLine != impl->outOfLineScope.end() ? outOfLine->second : impl->lexicalScopeOf(f);
   impl->indexFunctionLocalTypes(f, scope);

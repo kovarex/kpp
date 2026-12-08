@@ -93,6 +93,7 @@ auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
 
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
 {
+  forgetChains(); // (all of them: what they read is names and scopes, which an edit changes)
   auto meets = [&](const std::vector<CollectedUse>& uses)
   {
     for (const CollectedUse& u : uses)

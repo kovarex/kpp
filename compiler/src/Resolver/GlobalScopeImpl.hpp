@@ -166,6 +166,13 @@ inline thread_local const void* reportingUnit = nullptr;
 // are found before the global ones. Set by what walks or types a declaration (FileOfLookups).
 inline thread_local const ParsedFile* lookupFile = nullptr;
 
+// How many times a lookup's guard cut it short without cycleCutAt (a declaration's target looked up while it is, a
+// scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made): an
+// answer computed across one is the way its asker came, and the scope chains' cache keeps none (Impl::keptChain).
+inline thread_local uint64_t lookupCuts = 0;
+// Set by Impl::keptChain for the lookup that computes a scope chain's answer, which takes it at once.
+inline thread_local bool computingChain = false;
+
 namespace resolver_detail
 {
   struct FileOfLookups

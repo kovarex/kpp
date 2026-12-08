@@ -501,7 +501,7 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   // looked up, it names no enumerator to the lookups within that one.
   static thread_local std::vector<const UsingNameDecl*> targetsLookedUp;
   if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
-    return nullptr;
+    return ++lookupCuts, nullptr;
   targetsLookedUp.push_back(u);
   Lookup l = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
   targetsLookedUp.pop_back();

@@ -234,6 +234,72 @@
   Lookup hiddenFriendLookup(uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& subst, std::string* conflict = nullptr,
                             InstanceArgs* instances = nullptr);
 
+  // An unqualified lookup's answer past the locals, the scope chain's (the classes around the name with their bases, the
+  // namespaces and what their using-directives nominate, the file's private names), kept by what it depends on: the name,
+  // the context, the file its lookups are made for (lookupFile, which a namespace's private names follow) and the
+  // locals' writtenIn. One name is looked up from one context again and again: in every instance's walk of a template's
+  // body, in each type code generation asks for (Unreal's BlankProgram: 161 M lookups past the locals, 80,216 of them
+  // different). Computed as if asked from the top (depth 0, a CachedEvaluation) and its reads replayed to each asker
+  // (CollectUses), as the evaluator's cached answers are; one that tripped, that a cycle cut through a computation
+  // around it (cutFromOutside) or that a lookup's guard cut short (lookupCuts) is not kept. Where the locals take part
+  // (a member function of a local class past whose scope the search comes, a block's using-directive) the chain is
+  // searched as before. Kept from the end of finishIndex; an index change forgets them all (forgetMergedOverloads, the
+  // index's changes, forgetCachedAnswers).
+  struct ChainKey
+  {
+    uint32_t symbol;
+    bool qualifierOnly;
+    const Scope* context;
+    const ParsedFile* file;
+    const ParsedFile* writtenIn;
+    bool operator==(const ChainKey&) const = default;
+  };
+  struct ChainKeyHash
+  {
+    size_t operator()(const ChainKey& k) const
+    {
+      uint64_t h = (uint64_t(k.symbol) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
+      h = (h ^ reinterpret_cast<uintptr_t>(k.context)) * 0xFF51AFD7ED558CCDull;
+      h = (h ^ reinterpret_cast<uintptr_t>(k.file)) * 0xC4CEB9FE1A85EC53ull;
+      h = (h ^ reinterpret_cast<uintptr_t>(k.writtenIn)) * 0x9E3779B97F4A7C15ull;
+      return size_t(h ^ (h >> 29));
+    }
+  };
+  struct ChainAnswer
+  {
+    ChainKey key;
+    size_t hash;
+    Lookup found;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  // A shard's answers, read without a lock (a shared lock's counter, written by every reader, was 8% of the samples):
+  // open addressing, each slot set once, a table replaced by a bigger one that holds the same answers, the old one kept
+  // for the readers still in it until forgetChains, which no lookup runs beside.
+  struct ChainTable
+  {
+    explicit ChainTable(size_t size) : mask(size - 1), slots(new std::atomic<const ChainAnswer*>[size])
+    {
+      for (size_t i = 0; i < size; ++i)
+        slots[i].store(nullptr, std::memory_order_relaxed);
+    }
+
+    size_t mask;
+    std::unique_ptr<std::atomic<const ChainAnswer*>[]> slots;
+  };
+  struct ChainShard
+  {
+    std::mutex mutex; // (the writers')
+    std::atomic<const ChainTable*> table{nullptr};
+    std::vector<std::unique_ptr<ChainTable>> tables; // the current one last
+    std::vector<std::unique_ptr<ChainAnswer>> answers;
+  };
+  ChainShard chainShards[64];
+  std::atomic<bool> chainsKept{false};
+  static const ChainAnswer* chainAnswer(const ChainShard& shard, const ChainKey& key, size_t hash);
+  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly);
+  void forgetChains();
+
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);
   // `a` alone when either found something other than functions.
   std::mutex mergedOverloadsMutex;

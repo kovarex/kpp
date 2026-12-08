@@ -272,7 +272,7 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   static thread_local std::vector<const Decl*> targetsLookedUp;
   bool alias = d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
   if ((alias || d->kind == NodeKind::UsingNameDecl) && std::find(targetsLookedUp.begin(), targetsLookedUp.end(), d) != targetsLookedUp.end())
-    return nullptr;
+    return ++lookupCuts, nullptr;
   struct LookingUp
   {
     std::vector<const Decl*>* list;
@@ -360,7 +360,10 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
   }
   // Another thread is resolving; if it is us (a cycle through aliases), give up on bases.
   if (cls->baseResolver == std::this_thread::get_id())
+  {
+    ++lookupCuts;
     return;
+  }
   for (int seen = cls->baseState.load(std::memory_order_acquire); seen != 2; seen = cls->baseState.load(std::memory_order_acquire))
     cls->baseState.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
 }
@@ -512,6 +515,7 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
     return;
   }
   // Being resolved elsewhere: proceed without using-directives rather than risk a deadlock.
+  ++lookupCuts;
 }
 
 auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
@@ -533,10 +537,12 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
     }
     cls->usingEnumScopes = std::move(scopes);
     cls->usingEnumState.store(2, std::memory_order_release);
+    return;
   }
   // Otherwise being resolved: finishIndex resolves them all before any lookup that runs in
   // parallel, so only a lookup made while resolving them (the enum's name, in this scope) gets
   // here, and goes on without them.
+  ++lookupCuts;
 }
 
 auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
@@ -866,6 +872,8 @@ auto GlobalScope::Impl::typeHolds(const Node* type, const Node* t, int depth) ->
 
 auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly) -> Lookup
 {
+  const bool chainAsked = computingChain; // (keptChain computing the scope chain's answer: not looked up in it again)
+  computingChain = false;
   Lookup out;
   // `This` in kpp code (design.md 23c): the class lexically around the code, as its injected name would be (a
   // class template's current instance, a base's member its base), or the enum around an enum's method. Nothing
@@ -1053,6 +1061,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
+  // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
+  // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive.
+  if (!chainAsked && !frames && chainsKept.load(std::memory_order_relaxed) &&
+      !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
+    return keptChain(symbol, context, locals, qualifierOnly);
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
   // both the directive and that namespace ([namespace.udir] 2), and those of the namespaces its own directives nominate,
   // transitively, each in the nearest namespace enclosing both the directive and that one ([namespace.udir] 4): lexit's
@@ -1175,6 +1188,81 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   return out;
 }
 
+auto GlobalScope::Impl::chainAnswer(const ChainShard& shard, const ChainKey& key, size_t hash) -> const ChainAnswer*
+{
+  const ChainTable* t = shard.table.load(std::memory_order_acquire);
+  if (!t)
+    return nullptr;
+  for (size_t i = hash & t->mask;; i = (i + 1) & t->mask)
+  {
+    const ChainAnswer* a = t->slots[i].load(std::memory_order_acquire);
+    if (!a || (a->hash == hash && a->key == key))
+      return a;
+  }
+}
+
+auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly) -> Lookup
+{
+  ChainKey key{symbol, qualifierOnly, context, lookupFile, locals ? locals->writtenIn : nullptr};
+  size_t hash = ChainKeyHash()(key);
+  ChainShard& shard = chainShards[(hash >> 52) % std::size(chainShards)];
+  if (const ChainAnswer* hit = chainAnswer(shard, key, hash))
+  {
+    replayUses(hit->uses);
+    if (!cachedNestingFits(hit->needed))
+      return Lookup{};
+    return hit->found;
+  }
+  CollectUses collected;
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return Lookup{};
+  uint64_t cuts = lookupCuts;
+  // (the locals' part in it: the file whose private names an out-of-line member's body sees)
+  LocalStack writtenIn;
+  writtenIn.writtenIn = key.writtenIn;
+  computingChain = true;
+  Lookup found = lookupUnqualified(symbol, context, &writtenIn, 0, qualifierOnly);
+  if (evaluation.tripped() || evaluation.cutFromOutside() || lookupCuts != cuts)
+    return found;
+  std::lock_guard lock(shard.mutex);
+  if (chainAnswer(shard, key, hash))
+    return found; // (another thread kept it first: the same answer)
+  shard.answers.push_back(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}));
+  const ChainAnswer* kept = shard.answers.back().get();
+  auto place = [](const ChainTable& t, const ChainAnswer* a)
+  {
+    size_t i = a->hash & t.mask;
+    while (t.slots[i].load(std::memory_order_relaxed))
+      i = (i + 1) & t.mask;
+    t.slots[i].store(a, std::memory_order_release);
+  };
+  const ChainTable* t = shard.table.load(std::memory_order_relaxed);
+  if (t && shard.answers.size() * 2 <= t->mask + 1)
+  {
+    place(*t, kept);
+    return found;
+  }
+  // (a bigger table, all of them in it, then published: a reader in the old one finds what it held)
+  auto bigger = std::make_unique<ChainTable>(t ? (t->mask + 1) * 2 : 256);
+  for (const std::unique_ptr<ChainAnswer>& a : shard.answers)
+    place(*bigger, a.get());
+  shard.table.store(bigger.get(), std::memory_order_release);
+  shard.tables.push_back(std::move(bigger));
+  return found;
+}
+
+auto GlobalScope::Impl::forgetChains() -> void
+{
+  for (ChainShard& shard : chainShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    shard.table.store(nullptr, std::memory_order_relaxed);
+    shard.tables.clear();
+    shard.answers.clear();
+  }
+}
+
 auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*
 {
   for (Scope* x = a; x; x = x->parent)
@@ -1192,7 +1280,7 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
 {
   static thread_local std::vector<const UsingNameDecl*> underWay;
   if (std::find(underWay.begin(), underWay.end(), u) != underWay.end())
-    return Lookup{};
+    return ++lookupCuts, Lookup{};
   underWay.push_back(u);
   Lookup target = lookupQualified(u->name, lexicalScopeOf(const_cast<UsingNameDecl*>(u)), nullptr, depth);
   underWay.pop_back();
@@ -1575,6 +1663,7 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
 
 auto GlobalScope::Impl::forgetMergedOverloads() -> void
 {
+  forgetChains(); // (their answers may hold the sets, or entries the change moved)
   {
     std::lock_guard lock(mergedOverloadsMutex);
     for (auto& [key, set] : mergedOverloads)
