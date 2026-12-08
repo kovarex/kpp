@@ -92,6 +92,11 @@ enum : uint8_t { USE_DeclaredType = 1, USE_ScopeRelations, USE_ClassInstance, US
 // Not a use: a checker error a cached answer's computation reported (its text), collected
 // (CollectUses) so that the answer's later askers report it too (Impl::replayUses).
 enum : uint8_t { USE_ReportedError = 64 };
+// Not a use either, and never in a unit's record: a type whose layout a cached answer's computation took (its size, its
+// alignment, a member's offset: Impl::measuredLayout), collected so that the code generator lays it out for each later
+// asker it lends its layouts (Impl::replayUses), as for the asker that computed the answer. 7: collectedAlready keys it by
+// the type's address plus 7, which no use's address plus its kind is (each is aligned to 8, the kinds below 7).
+enum : uint8_t { USE_MeasuredLayout = 7 };
 
 // A recorded name: a symbol looked up in a namespace's or an enumeration's scope (or coarsely, by
 // the symbol alone), or a symbol looked up in a class's scope with that scope (memberName): an edit
@@ -382,7 +387,7 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
   for (const auto& [kind, what] : uses)
     if (kind == 0)
       takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
-    else if (kind != USE_ReportedError) // (Impl::replayUses reports that, which collects it again)
+    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout) // (Impl::replayUses replays those, which collects them again)
       recordUse(kind, what);
 }
 

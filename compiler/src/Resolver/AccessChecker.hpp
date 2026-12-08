@@ -333,6 +333,9 @@
   std::vector<const Ty*> classBasesOf(const Ty* cls, ClassDecl*& def, int depth);
 
   std::optional<int64_t> constAlignOf(const Ty* t, int depth);
+  // Whether the code generator's size or alignment of t lays out a class or a closure (a reference's referent's, an
+  // array's element's, a member function pointer's class's): what an evaluation with its hooks collects (measuredLayout).
+  bool measuresLayout(const Ty* t);
 
   // `static_cast<size_t>(value)` with value an enumerator or a constant parameter (a template
   // argument `bits.test<static_cast<size_t>(value)>()`), `(uint8_t)x`: the operand's value

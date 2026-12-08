@@ -143,6 +143,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
     for (const auto& [kind, what] : uses)
       if (kind == USE_RanBody)
         ranBody(static_cast<const FunctionDecl*>(what)); // (the bodies alone: recordUse)
+      else if (kind == USE_MeasuredLayout)
+        measuredLayout(static_cast<const Ty*>(what)); // (and the layouts: collectMeasured)
     return;
   }
   for (const auto& [kind, what] : uses)
@@ -150,7 +152,22 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       ranBody(static_cast<const FunctionDecl*>(what));
     else if (kind == USE_ReportedError)
       reportCheckerError(*static_cast<const CheckerError*>(what));
+    else if (kind == USE_MeasuredLayout)
+      measuredLayout(static_cast<const Ty*>(what));
   replayCollected(uses);
+}
+
+auto GlobalScope::Impl::measuredLayout(const Ty* t) -> void
+{
+  if (const ConstHooks* h = constHooks(); h && h->layout && !types.isDependent(t) && !mentionsUnknown(t))
+    h->layout(t, false); // (its answer is the cached one's: laid out, as by the evaluation that computed it)
+  collectMeasured(t);
+}
+
+auto GlobalScope::Impl::collectMeasured(const Ty* t) -> void
+{
+  if (usesCollector && !collectedAlready({USE_MeasuredLayout, t}))
+    usesCollector->push_back({USE_MeasuredLayout, t});
 }
 
 namespace

@@ -1673,7 +1673,11 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
   if (!t || depth > maxNestedLevels)
     return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->layout)
+  {
+    if (measuresLayout(t))
+      collectMeasured(t);
     return h->layout(t, false); // the code generator's layout, the exact one
+  }
   t = types.unqualified(t);
   if ((t->kind == TyKind::Class || (t->kind == TyKind::Lambda && t->decl)) && exactLayoutOnly)
   {
@@ -1694,6 +1698,7 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
       // code generator's model).
       if (!t->inner || t->inner->kind != TyKind::Function)
         return msvcAbi ? 4 : 8;
+      collectMeasured(t); // (the code generator's answer asks its class's layout)
       return !t->args.empty() && classHasBaseAtOffset(t->args[0], depth + 1) ? 16 : 8;
     case TyKind::Array:
     {
@@ -1716,6 +1721,7 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
     case TyKind::Class:
     {
       // The code generator's layout, ported (byteLayoutOf); the code generator checks it against its own.
+      collectMeasured(t);
       ByteLayoutScope scope;
       std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
       if (!l)
@@ -1734,11 +1740,23 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
   }
 }
 
+auto GlobalScope::Impl::measuresLayout(const Ty* t) -> bool
+{
+  t = types.unqualified(types.stripRef(t));
+  while ((t->kind == TyKind::Array || t->kind == TyKind::Vector) && t->inner)
+    t = types.unqualified(t->inner);
+  return t->kind == TyKind::Class || t->kind == TyKind::MemberPointer || t->kind == TyKind::Value || (t->kind == TyKind::Lambda && t->decl);
+}
+
 auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<int64_t>
 {
   if (!t || depth > maxNestedLevels) return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->layout)
+  {
+    if (measuresLayout(t))
+      collectMeasured(t);
     return h->layout(t, true);
+  }
   t = types.unqualified(t);
   if (t->kind == TyKind::Array)
     return constAlignOf(t->inner, depth + 1);
@@ -1749,6 +1767,7 @@ auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<in
   }
   if (t->kind == TyKind::Class || (t->kind == TyKind::Lambda && t->decl))
   {
+    collectMeasured(t);
     ByteLayoutScope scope;
     std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
     if (!l)
@@ -1773,13 +1792,17 @@ auto GlobalScope::Impl::constFieldOffset(const Ty* t, Decl* m, int depth) -> std
   if (t->kind != TyKind::Class)
     return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->offset)
+  {
+    collectMeasured(t);
     return h->offset(t, m);
+  }
   if (exactLayoutOnly)
   {
     layoutNeeded = true;
     return std::nullopt;
   }
   // The code generator's layout, ported (byteLayoutOf): a data member's own place, else its place in a base.
+  collectMeasured(t);
   ByteLayoutScope scope;
   std::shared_ptr<const ByteLayout> l = byteLayoutOf(t, depth + 1);
   if (!l)

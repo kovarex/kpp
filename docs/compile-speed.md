@@ -297,6 +297,11 @@ values are all written as numbers has its own functions emitted again), a module
 by another build, the last build generated no code and changed what codegen does not follow, or the rebuild declines
 a change it cannot follow alone (a polymorphic class instance that no text uses any more, a `--coverage` build).
 
+Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
+offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and
+`--debug-info` defines the classes laid out), and a constant that the evaluator answers from its cache, kept from an
+earlier build or computed first by a walk, gives it the types its computation measured, which it lays out the same.
+
 ## Release builds
 
 A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and lld optimizes across them in the

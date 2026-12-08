@@ -1,0 +1,132 @@
+// spec: a compile server's codegen in full lays out the types that the constants it reads measured, as a build from scratch does: an evaluation with the code generator's hooks lays out each type whose size, alignment or member offset it takes (a class template instance's layout asks for its vtable's functions, and --debug-info defines the classes laid out), and a constant the server kept from its last build (the member constant a class instance's static_assert reads) measured nothing in the new build. A kept answer replays the types its computation measured (Impl::measuredLayout). Until 2026-12-08 the server's build after a data member was added to a base (Derived::report's default argument: codegen in full) lacked Shaped<i64>::sides and the debug definition of Holder<i64>::Empty (--verify-incremental: "what it wrote differs"), as Unreal Engine's lacked TValueOrError<...>::FEmptyType's after a member was added to FOutputDevice
+// kpp: --debug-info
+//--- step: the program
+template<typename T>
+class Shaped
+{
+public:
+  virtual i32 sides() const { return 0; }
+
+  T value = {};
+};
+
+template<typename T>
+struct Holder
+{
+  struct Empty
+  {
+  };
+
+  static constexpr usize largest()
+  {
+    constexpr usize sizes[] = { sizeof(T), sizeof(Empty), sizeof(Shaped<T>) };
+    usize most = 0;
+    for (usize size : sizes)
+      if (size > most)
+        most = size;
+    return most;
+  }
+
+  static constexpr usize size = This::largest();
+  static_assert(This::size > 0, "a size");
+};
+
+template<typename U>
+void destroy(U* item)
+{
+  if constexpr (!std::isTriviallyDestructible<U>)
+    item->~U();
+}
+
+class Base
+{
+public:
+  i32 first = 1;
+};
+
+class Derived : public Base
+{
+public:
+  i32 level() const { return 2; }
+  i32 report(i32 extra = Derived::fallback()) const;
+  static i32 fallback() { return 3; }
+};
+
+i32 Derived::report(i32 extra) const { return this.first + this.level() + extra; }
+
+int main()
+{
+  Holder<i64> holder;
+  (void)holder;
+  destroy<Holder<i64>::Empty>(nullptr);
+  Derived derived;
+  std::println(derived.report());
+  return 0;
+}
+// expect: 6
+//--- step: a data member added to the base
+// log: codegen in full: the walk of Derived::report
+template<typename T>
+class Shaped
+{
+public:
+  virtual i32 sides() const { return 0; }
+
+  T value = {};
+};
+
+template<typename T>
+struct Holder
+{
+  struct Empty
+  {
+  };
+
+  static constexpr usize largest()
+  {
+    constexpr usize sizes[] = { sizeof(T), sizeof(Empty), sizeof(Shaped<T>) };
+    usize most = 0;
+    for (usize size : sizes)
+      if (size > most)
+        most = size;
+    return most;
+  }
+
+  static constexpr usize size = This::largest();
+  static_assert(This::size > 0, "a size");
+};
+
+template<typename U>
+void destroy(U* item)
+{
+  if constexpr (!std::isTriviallyDestructible<U>)
+    item->~U();
+}
+
+class Base
+{
+public:
+  i32 first = 1;
+  i32 second = 0;
+};
+
+class Derived : public Base
+{
+public:
+  i32 level() const { return 2; }
+  i32 report(i32 extra = Derived::fallback()) const;
+  static i32 fallback() { return 3; }
+};
+
+i32 Derived::report(i32 extra) const { return this.first + this.level() + extra; }
+
+int main()
+{
+  Holder<i64> holder;
+  (void)holder;
+  destroy<Holder<i64>::Empty>(nullptr);
+  Derived derived;
+  std::println(derived.report());
+  return 0;
+}
+// expect: 6

@@ -22,6 +22,17 @@
   // A cached answer's bodies are replayed through here for each asker it answers.
   void ranBody(const FunctionDecl* def);
 
+  // The evaluator took t's layout (its size, its alignment, a member's offset: constSizeOf, constAlignOf, constFieldOffset):
+  // into a cached answer's collection (USE_MeasuredLayout), and replayed through here for each asker it answers, so that the
+  // code generator, whose hooks lay out each type a constant measures (a class's layout can ask for its vtable's functions,
+  // and --debug-info defines the classes laid out), lays it out whichever asker computed the answer first. Until 2026-12-08
+  // a compile server's codegen in full (a member added to Unreal Engine's FOutputDevice) took the size a static_assert's
+  // member constant kept from the server's last build, where the build from scratch measured
+  // TValueOrError<...>::FEmptyType for it, so its debug definition was missing (--verify-incremental: "what it wrote differs").
+  void measuredLayout(const Ty* t);
+  // The collection's part of it alone (where the hooks have laid t out already).
+  static void collectMeasured(const Ty* t);
+
   // The cached answers whose collected reads meet a change (the evaluator's, the trait answers,
   // the specialisation cache): forgotten, computed again by whoever asks next (every unit that read
   // one had them replayed, and is found by its own record).
