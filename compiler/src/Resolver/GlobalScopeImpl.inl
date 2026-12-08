@@ -894,17 +894,24 @@
   }
   std::mutex instanceArenasMutex;
   std::vector<std::unique_ptr<Arena>> instanceArenas;
+  // This resolver's number among the process's (a compile server makes one for each build from scratch). What a thread
+  // keeps for a resolver, its arena, is told by it and not by the resolver's address, which a later resolver is given
+  // once the earlier one is freed with its arenas: then the thread copied into a freed arena (a server's build from
+  // scratch after one that was not incremental, its predecessor freed on a thread of its own, aborted copying a
+  // requires-expression with an arena's garbage capacity).
+  static inline std::atomic<uint64_t> resolversMade{0};
+  const uint64_t number = ++resolversMade;
   // The arena this thread copies instantiations' bodies into (one per thread: no locking per node).
   Arena& instanceArena()
   {
     thread_local Arena* mine = nullptr;
-    thread_local const void* owner = nullptr;
-    if (!mine || owner != this)
+    thread_local uint64_t owner = 0;
+    if (!mine || owner != number)
     {
       std::lock_guard lock(instanceArenasMutex);
       instanceArenas.push_back(std::make_unique<Arena>());
       mine = instanceArenas.back().get();
-      owner = this;
+      owner = number;
     }
     return *mine;
   }
