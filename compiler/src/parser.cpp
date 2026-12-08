@@ -357,6 +357,16 @@ namespace
     // stands there (`"read %" SDL_PRIu32 " bytes"`, SDL_stdinc.h's format of a Uint32), and its text is the
     // converter's to write (a string macro's literals).
     bool atPastedName(int ahead = 0) const { return dialect == Dialect::Cpp ? atIdent(ahead) : atMacroName(ahead); }
+    // After such a name, a function-like macro's arguments, which its use takes there in the C or C++ the converter
+    // reads: its expansion is literals too, `"drivers (" OPENSSL_MSTR(DEVCRYPTO_REQUIRE_ACCELERATED) "=use only
+    // accelerated drivers, "` (OpenSSL's e_devcrypto.c, whose OPENSSL_MSTR stringizes its argument's expansion), which
+    // the converter writes as they are. Until 2026-12-08 the literal ended before the name: "expected '}' to close
+    // initializer". (Not in kpp, whose literals concatenate with literals alone.)
+    void skipPastedMacroArguments()
+    {
+      if (!isKpp() && toks[pos - 1].getKind() == TokenKind::Identifier && at(P::LParen))
+        skipBalanced();
+    }
 
     // A name in capitals used where a declaration stands as C++ uses a macro (`GENERATED_BODY()`, `DECLARE_FIELD;`, a
     // call among an enum's values): C++'s, which the parser cannot expand and passes over (the converter's input). kpp
@@ -9655,13 +9665,14 @@ namespace
           LiteralExpr* l = node<LiteralExpr>(start);
           l->literalKind = TokenKind::String;
           l->keyword = Kw::Count;
-          while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !userSuffixAhead()))
+          while (at(TokenKind::String) || (atPastedName() && !(isKpp() && at(P::LParen, 1)) && !at(P::ColonColon, 1) && !userSuffixAhead()))
           {
             // In kpp only literals concatenate: `"a" NAME "b"` with NAME a string constant is C's
             // macro pasting (valid in the C++ the converter reads), whose pieces the literal would lose.
             if (!at(TokenKind::String) && isKpp())
               error("a name next to a string literal (only string literals concatenate)");
             advance();
+            skipPastedMacroArguments();
           }
           return standardLiteral(l, start);
         }
@@ -9834,8 +9845,11 @@ namespace
         LiteralExpr* l = node<LiteralExpr>(start);
         l->literalKind = TokenKind::String;
         l->keyword = Kw::Count;
-        while (at(TokenKind::String) || (atPastedName() && !at(P::LParen, 1) && !at(P::ColonColon, 1)))
+        while (at(TokenKind::String) || (atPastedName() && !(isKpp() && at(P::LParen, 1)) && !at(P::ColonColon, 1)))
+        {
           advance();
+          skipPastedMacroArguments();
+        }
         return l;
       }
       // In the C or C++ the converter reads, names in capitals side by side are a string's pieces too, macros of literals
