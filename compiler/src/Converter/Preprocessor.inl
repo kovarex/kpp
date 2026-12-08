@@ -608,6 +608,46 @@
             std::string word = text.substr(k, e - k);
             if (word != "namespace")
             {
+              // (its name, qualified too, C++17's nested namespace definition, `namespace blender::ed {`, and C++20's
+              // `namespace a::inline b {`: until 2026-12-08 the word before the last name was read, `::`, so a header's
+              // lines inside such a block were taken for a class's or a function's, and differences of declarations
+              // there, which kpp has for every file, were errors)
+              // (k: where the name read so far begins)
+              auto colons = [&] { return k >= 2 && text[k - 1] == ':' && text[k - 2] == ':'; };
+              for (;;)
+              {
+                size_t at = k;
+                back();
+                if (colons())
+                {
+                  k -= 2;
+                  back();
+                  size_t end = k;
+                  while (k > 0 && isIdentChar(text[k - 1]))
+                    --k;
+                  if (k < end)
+                    continue;
+                }
+                else
+                {
+                  // (`inline` after `::`)
+                  size_t end = k;
+                  while (k > 0 && isIdentChar(text[k - 1]))
+                    --k;
+                  if (end - k == 6 && text.compare(k, 6, "inline") == 0)
+                  {
+                    size_t inlineAt = k;
+                    back();
+                    if (colons())
+                    {
+                      k = inlineAt;
+                      continue;
+                    }
+                  }
+                }
+                k = at;
+                break;
+              }
               back();
               e = k;
               while (k > 0 && isIdentChar(text[k - 1]))
