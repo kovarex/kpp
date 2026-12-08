@@ -1451,6 +1451,112 @@
       countFmtFields(fields);
       return true;
     }
+    // fmt::runtime(text) calls whose fmt::runtime a rewrite of the call around them has dropped or read: rewriteFmtCall
+    // sees a call before its arguments.
+    std::set<const CallExpr*> fmtRuntimeWrappers;
+    // Whether e is `fmt::WORD(...)` of that many arguments, as the walk has it (fmt's names are not declared in the
+    // conversion): `fmt::runtime(text)`, `fmt::arg(name, value)`.
+    bool isFmtCall(const Expr* e, std::string_view word, size_t arguments) const
+    {
+      if (!e || e->kind != NodeKind::CallExpr || static_cast<const CallExpr*>(e)->args.size() != arguments ||
+          static_cast<const CallExpr*>(e)->callee->kind != NodeKind::NameExpr)
+        return false;
+      auto* callee = static_cast<const NameExpr*>(static_cast<const CallExpr*>(e)->callee);
+      const QualifiedName& name = callee->name;
+      return !callee->resolved && !name.global && name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX &&
+             name.parts[1].symbol != UINT32_MAX && !name.parts[1].hasTemplateArgs && symbols.name(name.parts[0].symbol) == "fmt" &&
+             symbols.name(name.parts[1].symbol) == word;
+    }
+    bool isFmtRuntimeCall(const Expr* e) const { return isFmtCall(e, "runtime", 1); }
+    // A run-time format's value as {fmt} wrote it, whatever its fields' options, as the pieces write a field's (fmtPiece):
+    // an enumeration is its number (`u8(x)` by its underlying type, as the program's formatter or format_as gave {fmt}
+    // one; the library's run-time format refuses an enumeration, as {fmt} does without them), a value of a class whose
+    // formatter writes a member's value that value (`tile.base()`), and one of unknown type, where the program has a
+    // formatter of every enumeration, fmtText(x); any other value as it is. [first, end): the value's tokens.
+    void fmtRuntimeValue(Expr* value, Decl* owner, uint32_t first, uint32_t end)
+    {
+      if (!value || end <= first)
+        return;
+      std::string underlying, member;
+      FmtKind kind = fmtKindOrMember(value, owner, underlying, &member);
+      uint32_t at = toks[first].offset, after = endOffset(end - 1);
+      if (kind == FmtKind::Enumeration)
+      {
+        insert(at, underlying + "(");
+        backEdits.push_back({after, 0, ")"});
+        counts.add("values of run-time formats of an enumeration written its number, as the program's formatter writes it (u8(x))");
+      }
+      else if (!member.empty())
+      {
+        bool postfix = fmtPostfix(std::string(text.substr(at, after - at)));
+        if (!postfix)
+          insert(at, "(");
+        backEdits.push_back({after, 0, std::string(postfix ? "" : ")") + "." + member + "()"});
+        counts.add("values of run-time formats of a class whose formatter writes a member's value written that value");
+      }
+      else if (kind == FmtKind::Unknown && fmtEnumerationsFormatter)
+      {
+        insert(at, "fmtText(");
+        backEdits.push_back({after, 0, ")"});
+        counts.add("values of run-time formats whose type the converter does not know written fmtText(x) (an enumeration's number)");
+      }
+    }
+    // A call whose format is chosen at run time is the library's run-time format (docs/stdlib/text.md, Run-time formats),
+    // {fmt}'s grammar and texts, which checks the format when it runs, as {fmt} does: `fmt::format(fmt::runtime(text),
+    // values...)` (Blender's translated texts, `fmt::runtime(TIP_("..."))`, whose fields a translation may reorder) is
+    // `std::formatRuntime(text, values...)`, and `fmt::format_to(out, format, values...)` of a fmt::runtime_format_string
+    // (the Format String node's pattern, which its user types) `std::formatRuntimeTo(out, format, values...)`. The
+    // fmt::runtime around the text goes: the text converts to the StringView the call takes. A format of another type
+    // (a program's own format function's, passed on) is not this call's.
+    bool rewriteFmtRuntime(CallExpr* call, std::string_view word, Decl* owner, uint32_t calleeFirst, uint32_t open, size_t formatIndex,
+                           const std::vector<std::pair<uint32_t, uint32_t>>& ranges)
+    {
+      Expr* format = call->args[formatIndex];
+      bool wrapped = isFmtRuntimeCall(format);
+      if (!wrapped && !isFmtRuntimeFormatString(fmtTypeOf(format, owner), symbols))
+        return false;
+      replace(toks[calleeFirst].offset, endOffset(open - 1) - toks[calleeFirst].offset, word == "format" ? "std::formatRuntime" : "std::formatRuntimeTo");
+      if (wrapped)
+      {
+        // (`fmt::runtime(` and its `)`, the format's last token: what is inside keeps its own rewrites)
+        fmtRuntimeWrappers.insert(static_cast<CallExpr*>(format));
+        auto [first, end] = ranges[formatIndex];
+        uint32_t paren = first;
+        while (paren < end && !toks[paren].is(P::LParen))
+          ++paren;
+        remove(toks[first].offset, endOffset(paren) - toks[first].offset);
+        remove(toks[end - 1].offset, toks[end - 1].length);
+      }
+      // (a named value's, fmt::arg's second argument, where rewriteFmtRuntimeName writes it)
+      for (size_t v = formatIndex + 1; v < call->args.size(); ++v)
+        if (!isFmtCall(call->args[v], "arg", 2))
+          fmtRuntimeValue(call->args[v], owner, ranges[v].first, ranges[v].second);
+      counts.add(word == "format" ? "fmt::format calls with a format chosen at run time written std::formatRuntime"
+                                  : "fmt::format_to calls with a format chosen at run time written std::formatRuntimeTo");
+      return true;
+    }
+    // `fmt::arg(name, value)`, a run-time format's named value, is `std::namedArgument(name, value)`, its value as {fmt}
+    // wrote it (fmtRuntimeValue); `fmt::runtime(text)` that a parameter of the program's of {fmt}'s run-time format takes
+    // (a std::StringView: fmtRuntimeArguments) is `std::StringView(text)`. Any other fmt::runtime(text) that no call's
+    // rewrite took (rewriteFmtRuntime, a literal's pieces) stays as it is, an error ('fmt' is not declared): a parameter
+    // of another type would take its text as text (mesh_validate.cc's `errors.add(fmt::runtime("Edge {} is a duplicate
+    // of {}"), ...)`, whose add takes a fmt::format_string, which a program's member format function stays).
+    bool rewriteFmtRuntimeName(CallExpr* call, std::string_view word, Decl* owner, uint32_t calleeFirst, uint32_t open)
+    {
+      if (call->args.size() != (word == "arg" ? 2u : 1u) || fmtRuntimeWrappers.count(call))
+        return false;
+      if (word == "runtime" && !fmtRuntimeArguments.count(call))
+      {
+        counts.add("fmt::runtime(text) passed to no parameter of fmt::runtime_format_string left as it is: an error");
+        return false;
+      }
+      replace(toks[calleeFirst].offset, endOffset(open - 1) - toks[calleeFirst].offset, word == "arg" ? "std::namedArgument" : "std::StringView");
+      if (word == "arg")
+        if (std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1); ranges.size() == 2)
+          fmtRuntimeValue(call->args[1], owner, ranges[1].first, ranges[1].second);
+      counts.add(word == "arg" ? "fmt::arg written std::namedArgument" : "fmt::runtime(text) passed on written std::StringView(text)");
+      return true;
+    }
     // The rewrite of a call in code: `fmt::format(...)`, `fmt::print(...)`, or a call of one of the program's format
     // functions (fmtFormatFunctions), whose name stays: the function the callee names, by its qualified name (its first
     // declaration, which may be another overload), or the one of its name where the walk did not resolve it (fmt's
@@ -1489,6 +1595,8 @@
         word = symbols.name(name.parts[1].symbol);
         if (word == "to_string")
           return rewriteFmtToString(call, owner, calleeFirst, open);
+        if (word == "arg" || word == "runtime")
+          return rewriteFmtRuntimeName(call, word, owner, calleeFirst, open);
         if (word != "format" && word != "print" && word != "println" && word != "format_to")
           return false;
         // (format_to's output iterator, before its format)
@@ -1531,10 +1639,19 @@
       Expr* format = call->args[formatIndex];
       Expr* literal = literalOf(format);
       std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1);
+      if (!literal && (word == "format" || word == "format_to") && ranges.size() == call->args.size() &&
+          rewriteFmtRuntime(call, word, owner, calleeFirst, open, formatIndex, ranges))
+        return true;
       auto kindOf = [&](size_t value, std::string& underlying, std::string* member)
       { return fmtKindOrMember(call->args[formatIndex + 1 + value], owner, underlying, member); };
       bool rewritten = literal && ranges.size() == call->args.size() &&
                        fmtRewriteInPlace(word, calleeFirst, cFirstToken(format), literal->token, format != literal, ranges, formatIndex, kindOf);
+      // (the fmt::runtime around a literal the pieces read is theirs, and around the format of a call left as it is that
+      // call's, an error as written: rewriteFmtRuntimeName leaves both)
+      if (rewritten && format != literal && format->kind == NodeKind::CallExpr)
+        fmtRuntimeWrappers.insert(static_cast<CallExpr*>(format));
+      if (!rewritten && isFmtRuntimeCall(format))
+        fmtRuntimeWrappers.insert(static_cast<CallExpr*>(format));
       std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
       if (!literal)
         counts.add(left + "a format chosen at run time)");
@@ -1893,6 +2010,52 @@
     // their own names, the qualified one (empty where two share it), which a call must name.
     const std::map<std::string, std::pair<size_t, size_t>, std::less<>>* fmtFormatFunctions = nullptr;
     const std::map<std::string, std::string, std::less<>>* fmtFormatFunctionNames = nullptr;
+    // Whether a type is {fmt}'s run-time format, `fmt::runtime_format_string<>`, const or a reference too.
+    static bool isFmtRuntimeFormatString(Type* type, const SymbolTable& symbols)
+    {
+      type = fmtPlain(type);
+      if (!type || type->kind != NodeKind::NamedType)
+        return false;
+      const QualifiedName& n = static_cast<NamedType*>(type)->name;
+      return n.parts.size() == 2 && !n.global && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
+             symbols.name(n.parts[0].symbol) == "fmt" && symbols.name(n.parts[1].symbol) == "runtime_format_string";
+    }
+    // A function's parameters that are {fmt}'s run-time format, a bit each (of the first 64).
+    static uint64_t fmtRuntimeParameterBits(const FunctionDecl* f, const SymbolTable& symbols)
+    {
+      uint64_t bits = 0;
+      for (size_t i = 0; i < f->params.size() && i < 64; ++i)
+        if (f->params[i]->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(f->params[i])->isPack &&
+            isFmtRuntimeFormatString(static_cast<ParamDecl*>(f->params[i])->type, symbols))
+          bits |= uint64_t(1) << i;
+      return bits;
+    }
+    // The program's functions that take {fmt}'s run-time format, by their own name (convertToKpp): the parameters that are
+    // one in every function of that name, member functions too (fmtRuntimeParameterBits), where any is.
+    const std::map<std::string, uint64_t, std::less<>>* fmtRuntimeParameters = nullptr;
+    // fmt::runtime(text) calls that a parameter of {fmt}'s run-time format takes (noteFmtRuntimeArguments), which
+    // rewriteFmtRuntimeName writes std::StringView(text).
+    std::set<const CallExpr*> fmtRuntimeArguments;
+    // A call of the program's function by a name whose parameter is {fmt}'s run-time format in every function so named
+    // (`format_with(fmt::runtime(pattern), value)`, `node.apply(fmt::runtime(pattern), value)`; fmtRuntimeParameters):
+    // its fmt::runtime(text) arguments there, which are the std::StringView that parameter is. rewriteFmtCall sees a call
+    // before its arguments.
+    void noteFmtRuntimeArguments(const CallExpr* call)
+    {
+      if (in.c || !fmtRuntimeParameters || fmtRuntimeParameters->empty() || call->args.empty())
+        return;
+      const QualifiedName* name = call->callee->kind == NodeKind::NameExpr     ? &static_cast<const NameExpr*>(call->callee)->name
+                                : call->callee->kind == NodeKind::MemberExpr ? &static_cast<const MemberExpr*>(call->callee)->member
+                                                                             : nullptr;
+      if (!name || name->empty() || name->last().symbol == UINT32_MAX || name->last().special)
+        return;
+      auto found = fmtRuntimeParameters->find(symbols.name(name->last().symbol));
+      if (found == fmtRuntimeParameters->end())
+        return;
+      for (size_t i = 0; i < call->args.size() && i < 64; ++i)
+        if ((found->second >> i & 1) && isFmtRuntimeCall(call->args[i]))
+          fmtRuntimeArguments.insert(static_cast<const CallExpr*>(call->args[i]));
+    }
     // The calls a format function's body passes its format on with, which it writes (convertFmtFormatFunction): their
     // first and last tokens, which the call rewrite leaves.
     std::vector<std::pair<uint32_t, uint32_t>> fmtPassedOn;

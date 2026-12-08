@@ -1,0 +1,63 @@
+// cppinput: {fmt}'s calls with a format chosen at run time are the library's run-time format (docs/stdlib/text.md,
+// Run-time formats), which reads {fmt}'s grammar when it runs: Blender's translated texts, `fmt::format(fmt::runtime(
+// TIP_("...")), values...)` std::formatRuntime(text, values...), whose fields a translation may reorder; its date
+// formats' named fields, fmt::arg std::namedArgument; and its Format String node, whose pattern the user types:
+// fmt::runtime_format_string a std::StringView, `fmt::format_to(out, format, values...)` std::formatRuntimeTo, the
+// fmt::runtime(text) passed to one, a function's or a member function's, std::StringView(text), and the
+// fmt::format_error it catches std::FormatError. A
+// value of an enumeration is its number, as the program's format_as gave it to {fmt} (`i32(mode)`, by its underlying
+// type), named too: the library's run-time format refuses an enumeration, as {fmt} does without one. Before, each
+// stayed as it was, "'fmt' is not declared" in kpp's check.
+
+const char *translate(const char *text) { return text; }
+
+enum class Mode { Idle, Busy };
+
+i32 format_as(Mode mode) { return i32(mode); }
+
+std::String format_with(const std::StringView format, i32 value, i32 width)
+{
+  std::String out;
+  try {
+    std::formatRuntimeTo(std::backInserter(out), format, value, width);
+  }
+  catch (const std::FormatError &) {
+    out = "invalid";
+  }
+  return out;
+}
+
+struct Sign
+{
+  std::String apply(const std::StringView format, i32 value) const { return std::formatRuntime(format, value); }
+};
+
+std::String time_of(i32 hour, i32 minute, bool twelve)
+{
+  const char *time_format = twelve ? "{I}:{M:02} {p}" : "{H:02}:{M:02}";
+  return std::formatRuntime(time_format,
+                     std::namedArgument("H", hour),
+                     std::namedArgument("M", minute),
+                     std::namedArgument("I", hour % 12 == 0 ? 12 : hour % 12),
+                     std::namedArgument("p", hour < 12 ? translate("AM") : translate("PM")));
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  std::String name = "Suzanne";
+  if (std::formatRuntime(translate("{} has {} faces"), name, 500) != "Suzanne has 500 faces") ++failures;
+  std::String reordered = "{1} von {0}";
+  if (std::formatRuntime(reordered, "Blender", 3) != "3 von Blender") ++failures;
+  if (time_of(7, 5, false) != "07:05" || time_of(19, 30, true) != "7:30 PM") ++failures;
+  std::String user = "{:>{}}";
+  if (format_with(std::StringView(user), 42, 5) != "   42") ++failures;
+  if (format_with(std::StringView(std::String("{:d")), 42, 5) != "invalid") ++failures;
+  Sign sign;
+  if (sign.apply(std::StringView(translate("{:+}")), 7) != "+7") ++failures;
+  Mode mode = Mode::Busy;
+  if (std::formatRuntime(translate("mode {}"), i32(mode)) != "mode 1") ++failures;
+  if (std::formatRuntime(reordered, std::namedArgument("m", i32(Mode::Idle)), i32(mode)) != "1 von 0") ++failures;
+  if (std::formatRuntime(std::String("{m:>3}"), std::namedArgument("m", i32(mode))) != "  1") ++failures;
+  return failures;
+}

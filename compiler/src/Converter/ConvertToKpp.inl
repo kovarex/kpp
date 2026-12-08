@@ -968,6 +968,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::set<std::string> variableTemplateNames; // (FileConverter::variableTemplateNames)
   std::map<std::string, std::pair<size_t, size_t>, std::less<>> fmtFormatFunctions; // (FileConverter::fmtFormatFunctions)
   std::map<std::string, std::string, std::less<>> fmtFormatFunctionNames;
+  std::map<std::string, uint64_t, std::less<>> fmtRuntimeParameters; // (FileConverter::fmtRuntimeParameters)
   auto collectFunctionNames = [&](auto& self, Span<Decl*> decls) -> void
   {
     for (Decl* d : decls)
@@ -991,6 +992,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (!first && named->second != qualified)
             named->second.clear();
         }
+        if (!f->name.empty() && f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
+          if (uint64_t bits = FileConverter::fmtRuntimeParameterBits(f, symbols))
+            if (auto [it, added] = fmtRuntimeParameters.insert({std::string(symbols.name(f->name.last().symbol)), bits}); !added)
+              it->second &= bits;
       }
       else if (d->kind == NodeKind::VariableDecl && d->isTemplate && !(d->flags & DF_Typedef))
       {
@@ -1002,6 +1007,28 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // (a parameter of {fmt}'s run-time format in every function of its name: the others of the name too, member functions'
+  // and those that take none)
+  auto narrowFmtRuntimeParameters = [&](auto& self, Span<Decl*> decls) -> void
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<NamespaceDecl*>(d)->decls);
+      else if (d->kind == NodeKind::ClassDecl)
+        self(self, static_cast<ClassDecl*>(d)->members);
+      else if (d->kind == NodeKind::FunctionDecl)
+      {
+        auto* f = static_cast<FunctionDecl*>(d);
+        if (!f->name.empty() && f->name.last().symbol != UINT32_MAX)
+          if (auto found = fmtRuntimeParameters.find(symbols.name(f->name.last().symbol)); found != fmtRuntimeParameters.end())
+            found->second &= FileConverter::fmtRuntimeParameterBits(f, symbols);
+      }
+  };
+  if (!fmtRuntimeParameters.empty())
+    for (const ConvertInput& input : inputs)
+      if (input.parsed)
+        narrowFmtRuntimeParameters(narrowFmtRuntimeParameters, input.parsed->decls);
+  std::erase_if(fmtRuntimeParameters, [](const auto& entry) { return entry.second == 0; });
   // C: the functions the library's code calls of its system headers, as kpp's C import declares them, which the code
   // compiles against (system-macros-PLATFORM.txt's `declare` lines, parsed as C): by name, FileConverter's
   // cSystemDeclarations. And the library's own functions, and its variables of a function pointer type, by name, all the
@@ -4018,6 +4045,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
+    fc.fmtRuntimeParameters = &fmtRuntimeParameters;
     fc.classesByName = &classesByName;
     fc.fmtTextMembers = &fmtTextMembers;
     fc.fmtFormatters = &fmtFormatters;

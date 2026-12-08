@@ -1879,10 +1879,20 @@ its argument as the piece that writes it:
   such a class whose options are more than its text writes (a presentation type, `0`, a sign, `#`, a precision, a
   width with no alignment) is the member's value, as {fmt}'s base formatter wrote it: `{:x}` of a TileIndex is
   `hex(tile.base())`.
+- A format chosen at run time is the library's run-time format, which reads {fmt}'s grammar when the program runs
+  (docs/stdlib/text.md, "Run-time formats"): `fmt::format(fmt::runtime(text), values...)` is `std::formatRuntime(text,
+  values...)` and `fmt::format_to(out, format, values...)` of a fmt::runtime_format_string `std::formatRuntimeTo(out,
+  format, values...)`; `fmt::arg(name, value)` is `std::namedArgument(name, value)`, a fmt::runtime_format_string a
+  `std::StringView`, `fmt::runtime(text)` that a parameter of one takes (in every function of the name) `std::StringView(
+  text)`, and fmt::format_error `std::FormatError`. Any other `fmt::runtime(text)` stays as it is, an error: a parameter
+  of another type would take its braces as text. Each value is the one {fmt} formatted, whatever the fields' options: an
+  enumeration's number (`u8(x)`, as the pieces write it: the run-time format refuses an enumeration), the member's value
+  of a class whose formatter writes one, and a value of unknown type fmtText(x) where the program has the formatter of
+  every enumeration.
 - Left as they are, counted in the conversion report: `{:x}` and `{:b}` of a signed value or one of unknown type (a
   negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` (the library's shortest text, positional to
   1e16, where {fmt} chose the shorter form), options on a fmt::join's field, another time field, fmt::localtime (kpp
-  has no time zones), and a format chosen at run time.
+  has no time zones), and a format chosen at run time that fmt::print or a program's format function takes.
 
 **How a Text is built.**
 - **What a Text is:** stdlib/core/Text.kpp, which the compiler builds directly as it does InitializerList: a pointer to
