@@ -597,12 +597,117 @@
       return out;
     }
 
+    // The case or default label that is the whole branch of an if (its else's where it has one) or the whole body of a
+    // loop, through the ifs and loops that are such a branch themselves (`if (a) if (b) case X:`), or null.
+    static Stmt* labelBranch(Stmt* s)
+    {
+      for (int depth = 0; s && depth < 64; ++depth)
+      {
+        if (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt)
+          return depth ? s : nullptr;
+        if (s->kind == NodeKind::IfStmt)
+          s = static_cast<IfStmt*>(s)->else_ ? static_cast<IfStmt*>(s)->else_ : static_cast<IfStmt*>(s)->then;
+        else if (s->kind == NodeKind::WhileStmt)
+          s = static_cast<WhileStmt*>(s)->body;
+        else if (s->kind == NodeKind::ForStmt)
+          s = static_cast<ForStmt*>(s)->body;
+        else
+          return nullptr;
+      }
+      return nullptr;
+    }
+
+    // A label that is the whole branch of an if or the whole body of a loop in a switch's body (OpenSSL's evp_test.c:
+    // `if ((process_mode_in_place = evp_test_process_mode(opt_arg())) == -1) case OPT_DATA_CHUNK: if
+    // (!opt_int(opt_arg(), &data_chunk_size)) return 0;`, where an -in_place that names no mode is read as a chunk
+    // size): the parser reads a label as a statement of its own, so the branch is the label alone and the statement C's
+    // label labels is the block's next one. The braces C's branch has around both are written, `if (...) { case
+    // OPT_DATA_CHUNK: if (...) return 0; }`, which makes it a label nested in a statement of its switch, which becomes
+    // the function's (rewriteNestedCaseLabels). The closing brace goes on a line of its own, indented as the if or the
+    // loop, where the labelled statement ends on another line than the label's (after a comment that ends the line),
+    // else after the statement. A label with no statement after it in its block, one whose statement does not end
+    // with a `;` or a `}` or is a break (which, its case's last, goes: walkSwitchBody), and labels side by side (`if
+    // (c) case A: case B: x();`, the second of which the walk of the switch's body takes for one of its own) stay, an
+    // error of kpp's.
+    void braceLabelBranches(Stmt* s)
+    {
+      if (!s)
+        return;
+      switch (s->kind)
+      {
+        case NodeKind::BlockStmt:
+        {
+          auto* b = static_cast<BlockStmt*>(s);
+          for (size_t i = 0; i < b->stmts.size(); ++i)
+          {
+            braceLabelBranches(b->stmts[i]);
+            Stmt* label = labelBranch(b->stmts[i]);
+            if (!label || label->token == 0 || i + 1 >= b->stmts.size())
+              continue;
+            Stmt* labelled = b->stmts[i + 1];
+            if (labelled->kind == NodeKind::CaseStmt || labelled->kind == NodeKind::DefaultStmt ||
+                labelled->kind == NodeKind::BreakStmt)
+              continue;
+            uint32_t next = i + 2 < b->stmts.size() ? b->stmts[i + 2]->token : b->endToken;
+            if (next == 0 || next <= labelled->token || next > toks.size())
+              continue;
+            uint32_t last = next - 1;
+            if (!toks[last].is(P::Semi) && !toks[last].is(P::RBrace))
+              continue;
+            uint32_t open = endOffset(label->token - 1), close = endOffset(last), labelAt = toks[label->token].offset;
+            if (text.substr(labelAt, close - labelAt).find('\n') == std::string_view::npos)
+              insertBefore(close, " }");
+            else
+            {
+              // (after a comment that ends the statement's line)
+              uint32_t at = close;
+              while (at < text.size() && (text[at] == ' ' || text[at] == '\t'))
+                ++at;
+              if (text.compare(at, 2, "//") == 0)
+                while (at < text.size() && text[at] != '\n' && text[at] != '\r')
+                  ++at;
+              else if (size_t end = text.compare(at, 2, "/*") == 0 ? text.find("*/", at + 2) : std::string_view::npos;
+                       end != std::string_view::npos && text.substr(at, end - at).find('\n') == std::string_view::npos)
+              {
+                uint32_t after = uint32_t(end + 2), k = after;
+                while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+                  ++k;
+                at = k >= text.size() || text[k] == '\n' || text[k] == '\r' ? after : close;
+              }
+              else
+                at = close;
+              // (indented as the if's or the loop's line)
+              uint32_t lineStart = toks[b->stmts[i]->token].offset;
+              while (lineStart > 0 && text[lineStart - 1] != '\n')
+                --lineStart;
+              uint32_t indentEnd = lineStart;
+              while (indentEnd < text.size() && (text[indentEnd] == ' ' || text[indentEnd] == '\t'))
+                ++indentEnd;
+              insertBefore(at, "\n" + std::string(text.substr(lineStart, indentEnd - lineStart)) + "}");
+            }
+            insertBefore(open, " {");
+            counts.add("labels that are an if's branch or a loop's body braced with the statement they label");
+          }
+          break;
+        }
+        case NodeKind::IfStmt:
+          braceLabelBranches(static_cast<IfStmt*>(s)->then);
+          braceLabelBranches(static_cast<IfStmt*>(s)->else_);
+          break;
+        case NodeKind::WhileStmt: braceLabelBranches(static_cast<WhileStmt*>(s)->body); break;
+        case NodeKind::ForStmt: braceLabelBranches(static_cast<ForStmt*>(s)->body); break;
+        case NodeKind::DoStmt: braceLabelBranches(static_cast<DoStmt*>(s)->body); break;
+        default: break; // (a switch's labels are its own: its walk braces them)
+      }
+    }
+
     // A switch whose body has a case or default label nested in another of its statements (SDL_memset4's Duff's device):
     // its text is rewritten once the edits inside it are known (rewriteNestedCaseLabels, in convert()'s last pass).
     void noteNestedCaseLabels(SwitchStmt* sw)
     {
       if (!sw->body || sw->body->kind != NodeKind::BlockStmt || !static_cast<BlockStmt*>(sw->body)->endToken)
         return;
+      braceLabelBranches(sw->body);
       bool nested = false;
       for (Stmt* s : static_cast<BlockStmt*>(sw->body)->stmts)
         if (s->kind != NodeKind::CaseStmt && s->kind != NodeKind::DefaultStmt)

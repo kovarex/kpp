@@ -1,0 +1,55 @@
+/* A cast to a struct whose name the variable given the value has: OpenSSL's tls13tickettest.c keeps its ticket counts
+   in a `struct stats`, which SSL_get_ex_data returns as a void*, `struct stats *stats = SSL_get_ex_data(ssl,
+   stats_idx);`. From its declarator on, `stats` names the variable, in C as in kpp: the converter's cast is written
+   with the struct's keyword, `(struct stats*)`, where `(stats*)` was the variable times the call ("'stats' is a
+   variable, not a type: a cast's target is a type"). An assignment to such a variable too, a union's and a pointer to
+   const's; another variable's cast keeps the name alone. */
+
+private struct stats {
+    int tickets;
+};
+
+private union slot {
+    int number;
+    float real;
+};
+
+private struct stats storage;
+private union slot slots[2];
+
+private void *get_data(int which) { return which ? (void *)&slots[which - 1] : (void *)&storage; }
+
+private int countOfc_cast_to_a_struct_a_variable_of_its_name_points_to(void)
+{
+    struct stats *stats = (struct stats*)get_data(0);
+    const struct stats *seen;
+    struct stats *other = (struct stats*)get_data(0);
+    if (stats == nullptr)
+        return 0;
+    stats->tickets++;
+    stats = (struct stats*)get_data(0);
+    seen = (const struct stats*)get_data(0);
+    return stats->tickets + seen->tickets + other->tickets;
+}
+
+private int read_only(void)
+{
+    const struct stats *stats = (const struct stats*)get_data(0);
+    return stats->tickets;
+}
+
+private int use_slot(void)
+{
+    union slot *slot = (union slot*)get_data(2);
+    slot->number = 4;
+    return slots[1].number;
+}
+
+int main(void)
+{
+    if (countOfc_cast_to_a_struct_a_variable_of_its_name_points_to() != 3)
+        return 1;
+    if (read_only() != 1 || use_slot() != 4)
+        return 2;
+    return 0;
+}

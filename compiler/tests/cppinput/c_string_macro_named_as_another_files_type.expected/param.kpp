@@ -1,0 +1,8 @@
+/* (a header's macros that write a parameter, as OpenSSL's params.h's OSSL_PARAM_utf8_string) */
+// macro written out at its uses: PARAM_H
+typedef struct param_st {
+    const char *key;
+    unsigned int data_type;
+    void *data;
+    size_t data_size;
+} PARAM;

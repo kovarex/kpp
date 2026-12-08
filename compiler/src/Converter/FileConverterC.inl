@@ -209,6 +209,30 @@
         return static_cast<ParamDecl*>(d)->type;
       return nullptr;
     }
+    // Whether d declares a type: a typedef, a struct, a union, an enumeration. A name of an expression the parse took
+    // for one is a macro's of this file where another file of the program has the type (the parse has one scope for
+    // the program, as kpp has): OpenSSL's tls-provider.c `#define ALGORITHM "XOR"`, the string it gives an OSSL_PARAM's
+    // `void *data` (`OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_ALG, ALGORITHM, sizeof(ALGORITHM))`), where
+    // property.c has `typedef struct { ... } ALGORITHM;`.
+    static bool cDeclaresType(const Decl* d)
+    {
+      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl ||
+                   d->kind == NodeKind::UsingAliasDecl ||
+                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
+    }
+    // What a call calls: its callee without parentheses, and a comma expression's right operand, its value in C: `(e,
+    // f)(...)` calls f, as OpenSSL's radix tests do through a macro (cFunctionOfMacroUse).
+    static Expr* cCalled(Expr* callee)
+    {
+      for (;;)
+        if (callee->kind == NodeKind::ParenExpr)
+          callee = static_cast<ParenExpr*>(callee)->inner;
+        else if (auto* comma = callee->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(callee) : nullptr;
+                 comma && !comma->isKeyword && comma->op == uint32_t(P::Comma) && comma->rhs)
+          callee = comma->rhs;
+        else
+          return callee;
+    }
     // C: the struct or union this file defines at file scope of d's tag, where d is another file's definition of it (the
     // parse has one scope for the program, and takes one of them, C's translation unit its own): OpenSSL's
     // decoder_meth.c, encoder_meth.c and store_meth.c each define a struct do_one_data_st, whose user_fn takes an
@@ -450,9 +474,7 @@
       }
       else if (e->kind == NodeKind::CallExpr)
       {
-        Expr* callee = static_cast<CallExpr*>(e)->callee;
-        while (callee->kind == NodeKind::ParenExpr)
-          callee = static_cast<ParenExpr*>(callee)->inner;
+        Expr* callee = cCalled(static_cast<CallExpr*>(e)->callee);
         if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
             static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
           type = static_cast<FunctionDecl*>(d = static_cast<NameExpr*>(callee)->resolved)->returnType;
@@ -845,12 +867,13 @@
         case NodeKind::NameExpr:
         {
           auto* name = static_cast<NameExpr*>(e);
-          if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
-              e->token >= toks.size())
+          if ((name->resolved && !cDeclaresType(name->resolved)) || name->name.global || name->name.parts.size() != 1 ||
+              name->name.parts[0].symbol == UINT32_MAX || e->token >= toks.size())
             return cDeclType(name->resolved);
-          // (a macro constant, which the parse reads as a name it does not know: its expansion's cast, the function-like
-          // macros its text calls expanded too, eglplatform.h's EGL_CAST; else a variable of a macro's expansion at file
-          // scope, cMacroDeclared: SDL_x11dyn.h's SDL_X11_SYM, `extern SDL_DYNX11FN_##fn X11_##fn;`)
+          // (a macro constant, which the parse reads as a name it does not know, or as another file's type of its name,
+          // cDeclaresType: its expansion's cast, the function-like macros its text calls expanded too, eglplatform.h's
+          // EGL_CAST; else a variable of a macro's expansion at file scope, cMacroDeclared: SDL_x11dyn.h's SDL_X11_SYM,
+          // `extern SDL_DYNX11FN_##fn X11_##fn;`)
           uint32_t offset = toks[e->token].offset;
           std::string spelled(symbols.name(name->name.parts[0].symbol));
           if (std::optional<std::string> text = cMacroTextAt(spelled, offset))
@@ -878,11 +901,11 @@
         }
         case NodeKind::CallExpr:
         {
-          Expr* callee = static_cast<CallExpr*>(e)->callee;
-          while (callee->kind == NodeKind::ParenExpr)
-            callee = static_cast<ParenExpr*>(callee)->inner;
+          Expr* callee = cCalled(static_cast<CallExpr*>(e)->callee);
           if (FunctionDecl* own = cOwnFunctionDeclaredByType(callee))
             return own->returnType;
+          if (FunctionDecl* named = cFunctionOfMacroUse(callee)) // (`OPGEN(LAST)(ctx)`)
+            return named->returnType;
           if (callee->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(callee)->resolved ||
               static_cast<NameExpr*>(callee)->resolved->kind != NodeKind::FunctionDecl)
           {
@@ -2027,8 +2050,9 @@
       if (e->kind == NodeKind::NameExpr)
       {
         auto* name = static_cast<NameExpr*>(e);
-        if (name->resolved || name->name.global || name->name.parts.size() != 1 || name->name.parts[0].symbol == UINT32_MAX ||
-            e->token >= toks.size())
+        // (a name the parse took for another file's type is a macro's of this file, cDeclaresType)
+        if ((name->resolved && !cDeclaresType(name->resolved)) || name->name.global || name->name.parts.size() != 1 ||
+            name->name.parts[0].symbol == UINT32_MAX || e->token >= toks.size())
           return false;
         std::string written(symbols.name(name->name.parts[0].symbol));
         if (written == "__FILE__" || written == "__FILE_NAME__")
@@ -2093,10 +2117,58 @@
         return std::nullopt;
       return expandMacro(*lm, args, toks[i].offset);
     }
+    // The function a macro's text names as its value, where that is a name alone, in parentheses or a comma
+    // expression's right operand, `(e, f)`: a system function, this file's or the library's, or none. OpenSSL's radix
+    // tests call their script steps through `#define OPGEN(n) (opgen_set_line(ctx, __FILE__, __LINE__), opgen_##n)`,
+    // `#define OP_PUSH_P(v) OPGEN(PUSH_P)(ctx, (v))`, a call of opgen_PUSH_P.
+    FunctionDecl* cFunctionNamedByText(std::string text) const
+    {
+      for (;;)
+      {
+        text = cWithoutOuterParentheses(std::move(text));
+        size_t comma = std::string::npos;
+        for (size_t k = 0, nesting = 0; k < text.size(); ++k)
+        {
+          char c = text[k];
+          if (c == '"' || c == '\'')
+          {
+            for (++k; k < text.size() && text[k] != c; ++k)
+              if (text[k] == '\\')
+                ++k;
+          }
+          else if (c == '(' || c == '[' || c == '{')
+            ++nesting;
+          else if ((c == ')' || c == ']' || c == '}') && nesting > 0)
+            --nesting;
+          else if (c == ',' && nesting == 0)
+            comma = k;
+        }
+        if (comma == std::string::npos)
+          break;
+        text.erase(0, comma + 1);
+      }
+      if (text.empty() || isdigit((unsigned char)text[0]) ||
+          !std::all_of(text.begin(), text.end(), [](char c) { return isalnum((unsigned char)c) || c == '_'; }))
+        return nullptr;
+      if (cSystemDeclarations)
+        if (auto declared = cSystemDeclarations->find(text); declared != cSystemDeclarations->end())
+          return declared->second;
+      if (FunctionDecl* own = cOwnFunction(text))
+        return own;
+      return cLibraryFunction(text);
+    }
+    // The function a callee that is a function-like macro's use expands to the name of (cFunctionNamedByText): radix's
+    // `OPGEN(PUSH_P)(ctx, p)`; or none.
+    FunctionDecl* cFunctionOfMacroUse(const Expr* callee)
+    {
+      std::optional<std::string> text = cMacroUseText(callee);
+      return text ? cFunctionNamedByText(*text) : nullptr;
+    }
     // The types that a function-like macro's body gives its parameters to, by the parameter's index: where the body
     // gives one whole, `p` or `(p)`, to a call of a function the conversion knows (a system one, cSystemDeclarations,
-    // the library's, cLibraryFunction, this file's, cOwnFunction, or another such macro's), that function's parameter's
-    // type. C converts the argument there as on assignment, kpp with a cast, which goes on the use's argument, whose
+    // the library's, cLibraryFunction, this file's, cOwnFunction, another such macro's, or one that another macro's use
+    // names, `M(x)(...)`, cFunctionNamedByText), that function's parameter's type. C converts the argument there as on
+    // assignment, kpp with a cast, which goes on the use's argument, whose
     // tokens the use keeps (LocalMacroUse): x509_vfy.c gives its void* other_ctx to safestack.h's `#define
     // sk_X509_num(sk) OPENSSL_sk_num(ossl_check_const_X509_sk_type(sk))`, whose function takes a `const STACK_OF(X509)
     // *`. Where the use is a value of the braces of a struct, braced, a body that is braces, `{ (key), (type), (addr),
@@ -2287,6 +2359,20 @@
           if (type)
             give(p, type);
         }
+        // (and a call of what a macro's use expands to where it names a function, `M(x)(...)`, cFunctionNamedByText:
+        // radix's `#define OP_PUSH_P(v) OPGEN(PUSH_P)(ctx, (v))`)
+        size_t then = b.find_first_not_of(" \t\r\n", close + 1);
+        const LocalMacro* expanded = then != std::string::npos && b[then] == '(' ? localMacroAt(name, offset) : nullptr;
+        if (size_t thenClose = expanded && argumentsFit(*expanded, args.size()) ? closing(then) : std::string::npos;
+            thenClose != std::string::npos && b[thenClose] == ')')
+          if (FunctionDecl* called = cFunctionNamedByText(expandMacro(*expanded, args, offset)))
+          {
+            std::vector<std::string> calledArgs = parts(then, thenClose);
+            for (size_t a = 0; a < calledArgs.size() && a < called->params.size(); ++a)
+              if (size_t p = whole(calledArgs[a]); p != SIZE_MAX && called->params[a]->kind == NodeKind::ParamDecl)
+                if (Type* type = cParameterType(static_cast<ParamDecl*>(called->params[a])->type))
+                  give(p, type);
+          }
       }
       for (const auto& [k, n] : occurrences)
         if (typed[k] != n)
@@ -2379,7 +2465,70 @@
       if (unnamed && first < toks.size() && last < toks.size() && first <= last)
         cDecltypeCasts.push_back({value, toks[first].offset, endOffset(last), label});
       else
-        cWriteCast(value, spelled, label);
+        cWriteCast(value, cTagHiddenByVariable(target, spelled), label);
+    }
+    // A cast's type with its tag's keyword where a variable has the tag's name, the walked function's (a parameter, a
+    // local) or the file's, which names the variable in its scope, in C as in kpp: OpenSSL's tls13tickettest.c
+    // `struct stats *stats = SSL_get_ex_data(ssl, stats_idx);`, cast `(struct stats*)`, where `(stats*)` is the
+    // variable times what follows ("'stats' is a variable, not a type"), the variable's own initializer and every
+    // cast of the function after it. The tag is the struct, union or enumeration the type points to (through pointers
+    // and const, not a typedef, whose name the cast cannot give a keyword). (A cast before the variable's declaration
+    // gets the keyword too, as C allows.)
+    std::set<uint32_t> cFunctionVariables, cFileVariables; // (their names' symbols: cVariablesOf)
+    std::string cTagHiddenByVariable(Type* target, std::string spelled)
+    {
+      Type* t = cWithoutQualifiers(target);
+      while (t && (t->kind == NodeKind::PointerType || t->kind == NodeKind::ConstType))
+        t = t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee
+                                             : static_cast<ConstType*>(t)->inner;
+      if (!t || t->kind != NodeKind::NamedType)
+        return spelled;
+      auto* named = static_cast<NamedType*>(t);
+      if (named->name.global || named->name.parts.size() != 1 || named->name.parts[0].symbol == UINT32_MAX)
+        return spelled;
+      uint32_t symbol = named->name.parts[0].symbol;
+      if (!cFunctionVariables.count(symbol) && !cFileVariables.count(symbol))
+        return spelled;
+      Decl* tag = cNamedTypeDecl(named);
+      const char* keyword = !tag                                                ? nullptr
+                            : tag->kind == NodeKind::EnumDecl                  ? "enum "
+                            : tag->kind != NodeKind::ClassDecl                 ? nullptr
+                            : static_cast<ClassDecl*>(tag)->keyword == Kw::union_ ? "union "
+                                                                                  : "struct ";
+      if (!keyword)
+        return spelled;
+      std::string name(symbols.name(symbol));
+      for (size_t at = spelled.find(name); at != std::string::npos; at = spelled.find(name, at + 1))
+        if ((at == 0 || !isIdentChar(spelled[at - 1])) &&
+            (at + name.size() == spelled.size() || !isIdentChar(spelled[at + name.size()])))
+        {
+          spelled.insert(at, keyword);
+          counts.add("casts to a struct a variable's name hides written with its keyword (C)");
+          break;
+        }
+      return spelled;
+    }
+    // The names of the variables a function declares (its parameters, its locals: f set), or of a file's at its scope.
+    static void cVariablesOf(FunctionDecl* f, Span<Decl*> fileDecls, std::set<uint32_t>& names)
+    {
+      auto add = [&](Node* n)
+      {
+        if (n->kind == NodeKind::VariableDecl && !(static_cast<VariableDecl*>(n)->flags & DF_Typedef) &&
+            !static_cast<VariableDecl*>(n)->name.empty())
+          names.insert(static_cast<VariableDecl*>(n)->name.last().symbol);
+        else if (n->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(n)->name != UINT32_MAX)
+          names.insert(static_cast<ParamDecl*>(n)->name);
+      };
+      if (!f)
+      {
+        for (Decl* d : fileDecls)
+          add(d);
+        return;
+      }
+      for (Decl* p : f->params)
+        add(p);
+      if (f->body)
+        forEachNode(f->body, add);
     }
     // A cast cConvertPointer writes once the edits inside the expression its type is spelled from are known (run()).
     struct CDecltypeCast
@@ -3330,9 +3479,7 @@
         }
         case NodeKind::CallExpr:
         {
-          Expr* callee = static_cast<CallExpr*>(e)->callee;
-          while (callee->kind == NodeKind::ParenExpr)
-            callee = static_cast<ParenExpr*>(callee)->inner;
+          Expr* callee = cCalled(static_cast<CallExpr*>(e)->callee);
           if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
           {
@@ -3792,9 +3939,7 @@
           auto* call = static_cast<CallExpr*>(e);
           cWalkExpr(call->callee);
           cWalkExprs(call->args);
-          Expr* callee = call->callee;
-          while (callee->kind == NodeKind::ParenExpr)
-            callee = static_cast<ParenExpr*>(callee)->inner;
+          Expr* callee = cCalled(call->callee);
           if (callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->name.parts.size() == 1 && static_cast<NameExpr*>(callee)->name.parts[0].symbol != UINT32_MAX)
           {
@@ -3877,6 +4022,8 @@
           }
           else if (FunctionDecl* own = cOwnFunctionDeclaredByType(callee))
             cConvertArguments(call, own);
+          else if (FunctionDecl* named = cFunctionOfMacroUse(callee)) // (`OPGEN(PUSH_P)(ctx, p)`)
+            cConvertArguments(call, named);
           else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)
             cConvertThroughPointer(call, callee);
           break;
@@ -4366,7 +4513,10 @@
     // decltype of the operand where it has no name. An operand that is a name or a chain of members of one (`a.b`,
     // `a->b`), so that writing it twice reads the same object; any other stays an error of kpp's. A compound assignment
     // likewise (SDL3's X11 driver keeps its window's pending operations as bits of an anonymous enumeration,
-    // `data->pending_operation |= X11_PENDING_OP_MOVE;`, `&= ~X11_PENDING_OP_MOVE;`): `x = (T)(x | v)`.
+    // `data->pending_operation |= X11_PENDING_OP_MOVE;`, `&= ~X11_PENDING_OP_MOVE;`): `x = (T)(x | v)`, also of the
+    // object such an operand points to, where the enumeration has a name (OpenSSL's tls13groupselection_test.c
+    // `*server_response *= HRR;` of its `enum SERVER_RESPONSE *server_response`: `*server_response =
+    // (SERVER_RESPONSE)(*server_response * HRR)`; decltype of `*p` would be a reference).
     struct CEnumerationStep
     {
       uint32_t operandBegin, operandEnd, opBegin, opEnd;
@@ -4440,14 +4590,17 @@
         {P::PipeAssign, "|"}, {P::AmpAssign, "&"},  {P::CaretAssign, "^"}, {P::PlusAssign, "+"}, {P::MinusAssign, "-"},
         {P::StarAssign, "*"}, {P::SlashAssign, "/"}, {P::PercentAssign, "%"}, {P::ShlAssign, "<<"}, {P::ShrAssign, ">>"}};
       auto written = b->isKeyword ? operators.end() : operators.find(P(b->op));
-      if (written == operators.end() || !b->rhs || !plain(b->lhs))
+      auto* deref = b->lhs && b->lhs->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(b->lhs) : nullptr;
+      bool pointed = deref && !deref->isKeyword && !deref->postfix && deref->op == uint32_t(P::Star) &&
+                     deref->operand && plain(deref->operand); // (`*p`)
+      if (written == operators.end() || !b->rhs || !(pointed || plain(b->lhs)))
         return;
       Type* type = cTypeOf(b->lhs);
       EnumDecl* enumeration = cEnumerationOf(type);
       if (!enumeration || enumeration->isClass)
         return;
-      uint32_t first = cFirstToken(b->lhs), last = cMemberChainEnd(first);
-      if (last == UINT32_MAX)
+      uint32_t first = cFirstToken(b->lhs), last = cMemberChainEnd(pointed ? first + 1 : first);
+      if (last == UINT32_MAX || (pointed && !toks[first].is(P::Star)))
         return;
       uint32_t op = last + 1;
       if (op >= toks.size() || !toks[op].is(written->first) || cFirstToken(b->rhs) != op + 1)
@@ -4455,6 +4608,8 @@
       std::string spelled = enumeration->name.empty() ? std::string() : cSpelling(cWithoutQualifiers(type));
       if (spelled.rfind("__anon", 0) == 0)
         spelled.clear();
+      if (pointed && spelled.empty())
+        return;
       cEnumerationSteps.push_back({toks[first].offset, endOffset(last), toks[op].offset, endOffset(op), false, false, spelled,
                                    written->second, cExpressionEnd(op + 1)});
       counts.add("C enumerations given a compound assignment written as C reads it (C)");
@@ -5238,6 +5393,7 @@
     {
       for (size_t i = 1; i < decls.size(); ++i)
         cSplitTypeFromFunction(decls[i - 1], decls[i]);
+      cVariablesOf(nullptr, decls, cFileVariables);
       if (cInterfaceText)
       {
         // The header imports itself: its interface is the C import's, one entity for the program
@@ -5284,7 +5440,9 @@
         cMakePrivate(d);
         if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
         {
+          cVariablesOf(static_cast<FunctionDecl*>(d), {}, cFunctionVariables);
           cWalkStmt(static_cast<FunctionDecl*>(d)->body, static_cast<FunctionDecl*>(d));
+          cFunctionVariables.clear();
           cGotosPastInitializations(static_cast<FunctionDecl*>(d)->body);
           // A function C code calls by its name (vorbis calls ogg's): C linkage, as every function
           // a C file defines without static has. (Its own flags may say C already: the resolver
