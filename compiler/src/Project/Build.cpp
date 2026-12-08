@@ -20,10 +20,20 @@ namespace projects
     }
     auto ownProcess = [&]
     {
-      std::string command;
-      for (const std::string& a : args)
-        command += (command.empty() ? "" : " ") + quoteArg(a);
-      return host::shell(command);
+      // cmd refuses a command line over 8191 characters, and a Release build passes the project's root some 70
+      // times: the child reads its arguments from a file, each followed by a NUL. Always, so the path stays tested.
+      static std::atomic<int> files = 0;
+      std::error_code ec;
+      fs::path file = fs::temp_directory_path(ec) / "kpp-arguments" /
+                      (std::to_string(host::processId()) + "-" + std::to_string(files++) + ".args");
+      std::string text;
+      for (size_t i = 1; i < args.size(); ++i)
+        text.append(args[i]).push_back('\0');
+      if (!writeText(file, text, "a compile's arguments"))
+        return 1;
+      int code = host::shell(quoteArg(args[0]) + " --arguments-file " + quoteArg(file.string()));
+      fs::remove(file, ec);
+      return code;
     };
     if (!server)
       return ownProcess();
