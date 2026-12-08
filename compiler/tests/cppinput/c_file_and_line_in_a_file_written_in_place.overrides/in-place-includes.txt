@@ -1,0 +1,2 @@
+# main.c includes part.c, its own code.
+libraries/thing/main.c: libraries/thing/part.c

@@ -1370,6 +1370,31 @@ namespace
   }
 }
 
+// C: a function-like macro's use in text, [begin, end), written out as its expansion, on one line, and the use's line
+// breaks after it, so that the lines after it keep theirs. The expansion's __LINE__ is written as the number of the
+// line of the use's closing parenthesis, end - 1 (FileConverter's sourceLine), which clang's C gives __LINE__ in a
+// function-like macro's body (FileConverter's withFileAndLine); left to the conversion, it read as the line it stands
+// on, the use's first. OpenSSL's tests' checks, written out at their uses (written-out-macros.txt: `#define
+// TEST_true(a) test_true(__FILE__, __LINE__, #a, (a) != 0)`), printed the line of a check's name where the check is
+// written on several lines (pemtest.c's `TEST_true(PEM_read_bio_ex(b, &name, &header, &data, &len,` then
+// `PEM_FLAG_ONLY_B64))`).
+static std::string cUseWrittenOut(const std::string& text, size_t begin, size_t end, std::string expansion)
+{
+  size_t lines = std::count(text.begin() + begin, text.begin() + end, '\n');
+  std::string line; // (read at the first __LINE__)
+  bool lineStart = false;
+  CToken token;
+  for (size_t i = 0; lines > 0 && cNextToken(expansion, i, lineStart, token);)
+    if (token.kind == CToken::Kind::Word && expansion.compare(token.begin, token.end - token.begin, "__LINE__") == 0)
+    {
+      if (line.empty())
+        line = std::to_string(FileConverter::sourceLine(text, end - 1));
+      expansion.replace(token.begin, token.end - token.begin, line);
+      i = token.begin + line.size();
+    }
+  return expansion + std::string(lines, '\n');
+}
+
 // C: the macros a library's recipe names (overrides/written-out-macros.txt: a name a line, # starts a comment), written
 // out at each use in its code before anything reads its texts, as C expands them there. OpenSSL's `#define
 // STACK_OF(type) struct stack_st_##type` is a type where a declaration's stands (`STACK_OF(X509) *chain;`), which the
@@ -1710,8 +1735,7 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
     }
     for (auto it = uses.rbegin(); it != uses.rend(); ++it)
     {
-      size_t lines = std::count(text.begin() + it->begin, text.begin() + it->end, '\n');
-      text.replace(it->begin, it->end - it->begin, it->expansion + std::string(lines, '\n'));
+      text.replace(it->begin, it->end - it->begin, cUseWrittenOut(text, it->begin, it->end, it->expansion));
     }
     written += int(uses.size());
   }
@@ -1820,8 +1844,7 @@ int writeOutCFunctionMacros(const std::vector<std::string*>& texts)
       bool ends = after == std::string::npos || (*text)[after] == '\n';
       if (!ends && text->compare(after, 2, "//") != 0 && text->compare(after, 2, "/*") != 0)
         return at;
-      size_t lines = std::count(text->begin() + at, text->begin() + i + 1, '\n');
-      uses.push_back({{at, i + 1}, cMacroExpansion(*macro->second, args) + std::string(lines, '\n')});
+      uses.push_back({{at, i + 1}, cUseWrittenOut(*text, at, i + 1, cMacroExpansion(*macro->second, args))});
       return i + 1;
     });
     for (auto it = uses.rbegin(); it != uses.rend(); ++it)
@@ -2118,8 +2141,7 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts)
         end = semicolon + 1;
         *expansion += ';';
       }
-      size_t lines = std::count(text.begin() + token.begin, text.begin() + end, '\n');
-      uses.push_back({{token.begin, end}, *expansion + std::string(lines, '\n')});
+      uses.push_back({{token.begin, end}, cUseWrittenOut(text, token.begin, end, *expansion)});
       skip = end;
     }
     for (auto it = uses.rbegin(); it != uses.rend(); ++it)

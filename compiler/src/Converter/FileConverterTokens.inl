@@ -4429,7 +4429,9 @@
             // (Without the marks that its function-like macros put around an argument they rewrote, as an expansion is
             // written: dsa_sig.c's `#define DSA_COMMON_SETTABLE_CTX_PARAMS OSSL_PARAM_uint(..., NULL), ...`, whose NULL is
             // a system header's `((void*)0)`, was written `\x04(nullptr)\x05` until 2026-12-08, which no lexer reads.)
-            std::string written = cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)))), t.offset);
+            std::string expanded = withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i))));
+            nameFunctionAsWritten(t.offset, expanded);
+            std::string written = cStaticRenamesIn(expanded, t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -4466,7 +4468,10 @@
             bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset, name);
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
-            std::string written = in.c                        ? cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)), t.offset)
+            std::string expanded = in.c ? withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)) : std::string();
+            if (in.c)
+              nameFunctionAsWritten(t.offset, expanded);
+            std::string written = in.c                        ? cStaticRenamesIn(expanded, t.offset)
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
                                                               : *body;
             written = withFileAndLine(written, t.offset);
@@ -4628,6 +4633,7 @@
                 LocalMacroUse use{t.offset, endOffset(j), {}, lm};
                 for (auto [a0, a1] : args)
                   use.args.push_back(a1 > a0 ? std::pair(toks[a0].offset, endOffset(a1 - 1)) : std::pair(toks[a0].offset, toks[a0].offset));
+                macroUseEnds[use.begin] = use.end;
                 localMacroUses.push_back(std::move(use));
                 counts.add(lm->system ? "C system header macro expanded"
                            : lm->from == 0 && lm->to == UINT32_MAX && headerMacros && headerMacros->count(std::string(spelling(i))) ? "C header macro expanded"

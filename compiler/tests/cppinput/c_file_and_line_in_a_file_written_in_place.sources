@@ -1,0 +1,3 @@
+# The files the case's conversion is given (cppinput.ps1: a C case with a .sources file is given them alone).
+libraries/thing/main.c
+libraries/thing/part.c

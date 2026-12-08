@@ -1,0 +1,47 @@
+/* __LINE__ in a function-like macro's body is the line of its use's closing parenthesis, as clang's C has it (GCC's is
+   the line of the macro's name): OpenSSL's tests print where a check failed, testutil.h's `#define TEST_info(...)
+   test_info(__FILE__, __LINE__, __VA_ARGS__)`, and its C build is clang's. A macro that the body uses has the use's
+   line too; a use written in an argument is a use of its own, and __LINE__ written there is its own line; an
+   object-like macro's __LINE__ is the line of its name, a list after it on other lines or not (OpenSSL's
+   `#define ERR_raise_data (ERR_new(), ERR_set_debug(OPENSSL_FILE, OPENSSL_LINE, OPENSSL_FUNC), ERR_set_error)`). A
+   macro written out at its uses (written-out-macros.txt, as OpenSSL's tests list testutil's TEST_ macros) too. */
+
+private int lines[16];
+private int count = 0;
+
+private int at(int line)
+{
+  lines[count++] = line;
+  return line;
+}
+private int pair(int first, int second)
+{
+  at(first);
+  return at(second);
+}
+
+// macro written out at its uses: AT_THEN
+
+int main(void)
+{
+  at(33);
+  at(36 + 0 * sizeof("two lines"));
+  at(39 + 0 * sizeof("three"
+        "lines"));
+  pair(42, 41);
+  pair(45, at(44 + 0 * sizeof("an argument's use")));
+  (at(46), pair)(
+    1, 2);
+  pair(50 + 0 * sizeof("several lines"), 3)
+
+;
+  static const int expected[] = {33, 36, 39, 42, 41, 44, 45, 44, 46, 1, 2, 50, 3};
+  int failed = count != (int)(sizeof(expected) / sizeof(expected[0]));
+  for (int k = 0; k < count && !failed; ++k)
+    if (lines[k] != expected[k])
+    {
+      std::print("line ", lines[k], " where ", expected[k], " was expected (use ", int32_t(k + 1), ")\n");
+      failed = 1;
+    }
+  return failed;
+}

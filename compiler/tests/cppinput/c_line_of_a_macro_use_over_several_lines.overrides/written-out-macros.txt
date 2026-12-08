@@ -1,0 +1,2 @@
+# WRITTEN_OUT, written out at each use, as OpenSSL's tests' recipe writes out testutil's TEST_ macros.
+WRITTEN_OUT

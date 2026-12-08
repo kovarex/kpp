@@ -693,12 +693,14 @@
       }
       return innermost && !scopes->second.count(innermost->key);
     }
-    // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name.
+    // The function definitions of the file: where each starts and ends, where its body starts, and its qualified name;
+    // in C also where its name is (nameFunctionAsWritten).
     struct FunctionRange
     {
       uint32_t begin, end;
       std::string name;
       uint32_t body = 0;
+      uint32_t nameOffset = UINT32_MAX;
     };
     void collectLocals(Span<Decl*> decls, const std::string& prefix = "")
     {
@@ -720,6 +722,14 @@
           uint32_t end = endOffset(d->endToken - 1);
           uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
           functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
+          // (C: the name's token, the first of its name before a parenthesis, which a macro may write otherwise)
+          if (in.c && f->name.parts.size() == 1)
+            for (uint32_t k = d->token; k + 1 < f->body->token && k + 1 < toks.size(); ++k)
+              if (toks[k].getKind() == TokenKind::Identifier && toks[k + 1].is(P::LParen) && spelling(k) == functionRanges.back().name)
+              {
+                functionRanges.back().nameOffset = toks[k].offset;
+                break;
+              }
           for (Decl* p : f->params)
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
               localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
@@ -1281,6 +1291,8 @@
     FileConverter(const ConvertInput& in, GlobalScope& global, const SymbolTable& symbols)
       : in(in), global(global), symbols(symbols), text(in.text), toks(*in.tokens)
     {
+      placedNames.push_back(in.path.filename().string());
+      placedLines = placedLinesOf(text, placedNames);
     }
 
     uint32_t lineOf(uint32_t offset) const
@@ -1321,8 +1333,16 @@
     }
     void replace(uint32_t offset, uint32_t length, const std::string& s) { edits.push_back({offset, length, s}); }
 
-    // s with __FILE__ and __LINE__ replaced by this file's name and the line of offset (clang's and GCC's __FILE_NAME__,
-    // the name without its directory, SDL3's SDL_FILE, by the name too).
+    // s with __FILE__ and __LINE__ replaced by the name of the file and the line that C's preprocessor gives them at
+    // offset, a macro's use or the name itself (sourcePlace: this file's, or a header's written in place; clang's and
+    // GCC's __FILE_NAME__, the name without its directory, SDL3's SDL_FILE, by the name too). In C the line of a
+    // function-like macro's use is that of its closing parenthesis, as clang's C has it (its Preprocessor's
+    // ExpandBuiltinMacro: the end of the expansion; GCC's is the line of the macro's name): OpenSSL's tests print where
+    // a check failed (testutil.h's `#define TEST_info(...) test_info(__FILE__, __LINE__, __VA_ARGS__)`), its C build is
+    // clang's, and a check written on several lines printed the line of its name. The macros its body uses have its
+    // line, and a use written in an argument has its own (each is a use of localMacroUses, macroUseEnds'). A use
+    // written out before the conversion (written-out-macros.txt) has its line's number written already
+    // (SourceEdits.inl's cUseWrittenOut).
     std::string withFileAndLine(std::string s, uint32_t offset) const
     {
       for (const char* macro : {"__FILE__", "__FILE_NAME__"})
@@ -1334,13 +1354,14 @@
             p += length;
             continue;
           }
-          std::string literal = "\"" + in.path.filename().string() + "\"";
+          std::string literal = "\"" + sourcePlace(offset).first + "\"";
           s.replace(p, length, literal);
           p += literal.size();
         }
       for (size_t p = s.find("__LINE__"); p != std::string::npos; p = s.find("__LINE__", p))
       {
-        std::string line = std::to_string(1 + std::count(text.begin(), text.begin() + std::min<size_t>(offset, text.size()), '\n'));
+        auto use = in.c ? macroUseEnds.find(offset) : macroUseEnds.end();
+        std::string line = std::to_string(sourcePlace(use != macroUseEnds.end() ? use->second - 1 : offset).second);
         s.replace(p, 8, line);
         p += line.size();
       }
@@ -1364,11 +1385,99 @@
         }
       return s;
     }
+    // The name of the file and the line that C's preprocessor gives the text at offset: this file's name and the line
+    // of offset, or in a header written in place (placedLines) the header's name and its own line, and after it the
+    // includer's own line again.
+    std::pair<std::string, uint32_t> sourcePlace(uint32_t offset) const
+    {
+      if (placedLines.empty())
+        return {in.path.filename().string(),
+                uint32_t(1 + std::count(text.begin(), text.begin() + std::min<size_t>(offset, text.size()), '\n'))};
+      auto after = std::upper_bound(placedLines.begin(), placedLines.end(), offset,
+                                    [](uint32_t o, const PlacedLine& line) { return o < line.offset; });
+      const PlacedLine& line = *(after - 1); // (the first starts at 0)
+      return {placedNames[line.name], line.line};
+    }
+    // The lines of a text where headers are written in place in it (in-place-includes.txt; SourceEdits.inl writes a
+    // comment line before each header's text, which stands on the line of its #include, and one after it, which ends
+    // that line): the start of each line, with its file's name (names: the text's own first, then each header's) and
+    // its line there, as C's preprocessor has them. Empty where no header is written in place: the lines are the text's
+    // own. A header's __FILE__ was its includer's name and its __LINE__ the line in the text, as were the includer's
+    // after it: the radix tests' quic_radix.c, which their terp.c is written into, printed `INFO: @ quic_radix.c:1101`
+    // for terp.c's line 853.
+    struct PlacedLine
+    {
+      uint32_t offset, line, name;
+    };
+    static std::vector<PlacedLine> placedLinesOf(std::string_view text, std::vector<std::string>& names)
+    {
+      static constexpr std::string_view placed = ", written here as the preprocessor reads it (in-place-includes.txt)";
+      static constexpr std::string_view placedEnd = "// (the end of ";
+      std::vector<PlacedLine> lines;
+      if (text.find(placed) == std::string_view::npos)
+        return lines;
+      std::vector<std::pair<uint32_t, uint32_t>> files{{0, 1}}; // (name, line) of the file, then of each header in it
+      for (size_t start = 0; start < text.size();)
+      {
+        size_t end = std::min(text.find('\n', start), text.size());
+        std::string_view line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r')
+          line.remove_suffix(1);
+        lines.push_back({uint32_t(start), files.back().second, files.back().first});
+        if (line.size() > 3 + placed.size() && line.substr(0, 3) == "// " && line.substr(line.size() - placed.size()) == placed)
+        {
+          names.push_back(std::string(line.substr(3, line.size() - 3 - placed.size())));
+          files.push_back({uint32_t(names.size() - 1), 1});
+          start = end + 1;
+          continue;
+        }
+        if (files.size() > 1 && line.substr(0, placedEnd.size()) == placedEnd &&
+            line.substr(placedEnd.size()) == names[files.back().first] + ")")
+        {
+          files.pop_back();
+          lines.back() = {uint32_t(start), files.back().second, files.back().first};
+        }
+        ++files.back().second;
+        start = end + 1;
+      }
+      return lines;
+    }
+    std::vector<PlacedLine> placedLines; // (this file's)
+    std::vector<std::string> placedNames;
+    // The line that C's preprocessor gives the text at offset, in a text that no FileConverter reads yet
+    // (SourceEdits.inl's cUseWrittenOut): sourcePlace's line.
+    static uint32_t sourceLine(std::string_view text, size_t offset)
+    {
+      std::vector<std::string> names{std::string()};
+      std::vector<PlacedLine> lines = placedLinesOf(text.substr(0, offset + 1), names); // (the last: offset's)
+      if (lines.empty())
+        return uint32_t(1 + std::count(text.begin(), text.begin() + std::min(offset, text.size()), '\n'));
+      return lines.back().line;
+    }
+    // C: where each function-like macro's use that localMacroUses holds ends, by where it starts, for the line of
+    // __LINE__ in its expansion (withFileAndLine).
+    std::unordered_map<uint32_t, uint32_t> macroUseEnds;
     // The qualified name of the innermost function whose definition holds offset, or null.
     const std::string* functionNameAt(uint32_t offset) const
     {
       const FunctionRange* best = functionRangeAt(offset);
       return best ? &best->name : nullptr;
+    }
+    // C: a function whose definition names it by an object-like macro is the function the macro's expansion names, and
+    // its __func__ is that name, as C's preprocessor has it: OpenSSL's test provider, p_test.c's `#define
+    // OSSL_provider_init PROVIDER_INIT_FUNCTION_NAME` with its build's -DPROVIDER_INIT_FUNCTION_NAME=p_test_init,
+    // records its errors as p_test_init's (`ctx->thisfunc = strdup(OPENSSL_FUNC)`), which were OSSL_provider_init's.
+    // expanded is the macro's expansion at offset, a use of it.
+    void nameFunctionAsWritten(uint32_t offset, const std::string& expanded)
+    {
+      for (FunctionRange& f : functionRanges)
+        if (f.nameOffset == offset)
+        {
+          size_t a = expanded.find_first_not_of(" \t"), b = expanded.find_last_not_of(" \t");
+          if (a != std::string::npos && isPlainName(expanded.substr(a, b + 1 - a)))
+            f.name = expanded.substr(a, b + 1 - a);
+          return;
+        }
     }
     // Whether offset is in a function's body (not in its declarator, before the body).
     bool inFunctionBody(uint32_t offset) const

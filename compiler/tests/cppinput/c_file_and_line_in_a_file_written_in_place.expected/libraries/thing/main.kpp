@@ -1,0 +1,33 @@
+/* __FILE__ and __LINE__ in a file written in place where it is included (in-place-includes.txt) are that file's name
+   and its own line, as C's preprocessor gives them, and the includer's after it are the includer's own lines again:
+   OpenSSL's radix tests, whose quic_radix.c includes terp.c, printed `INFO: @ quic_radix.c:1101` for terp.c's line 853,
+   and each line after an include of a file written in place was its lines further on. */
+
+private int failed = 0;
+
+private void check(const char *file, int line, const char *wantedFile, int wantedLine)
+{
+    const char *name = strrchr(file, '/') ? strrchr(file, '/') + 1 : file;
+    if (strcmp(name, wantedFile) != 0 || line != wantedLine)
+    {
+        std::print(name, ":", line, " where ", wantedFile, ":", wantedLine, " was expected\n");
+        failed = 1;
+    }
+}
+
+// part.c, written here as the preprocessor reads it (in-place-includes.txt)
+/* Written in place in main.c, which defines CHECK_HERE. */
+private void part(void)
+{
+    check("part.c", 4, "part.c", 4);
+    check("part.c", 5, "part.c", 5);
+}
+// (the end of part.c)
+
+int main(void)
+{
+    part();
+    check("main.c", 26, "main.c", 26);
+    check("main.c", 27, "main.c", 27);
+    return failed;
+}
