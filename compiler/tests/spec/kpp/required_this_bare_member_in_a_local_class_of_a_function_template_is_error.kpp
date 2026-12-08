@@ -1,0 +1,35 @@
+// spec: required `this.` (design.md 23c, under --this-reference): in a member function of a class declared in a function template's body, a bare name that finds a member of that class is the bare member error, also where the template has a parameter or a local of that spelling (Unreal's StringBuilder.h, AppendChars' local class FAppendChar: `Builder.AppendChar(Char)` beside the parameter Builder). A template whose walk types its signature (an `auto` result) is walked in place, and its local class's member function is then a walk of its own, a task while the files are resolved, which kept the function's locals but not the class's place among them (LocalStack::classFrames): it searched the function's locals before the class's members, so a build in kpp's own process took the parameter or the local and said nothing, where a compile server's build, which walks it in place, reported the member (until 2026-12-08)
+// kpp: --this-reference
+// error: required_this_bare_member_in_a_local_class_of_a_function_template_is_error.kpp:16: error: builder is a data member: write `this.builder`, not `builder` (design.md 23c)
+// error: required_this_bare_member_in_a_local_class_of_a_function_template_is_error.kpp:27: error: count is a data member: write `this.count`, not `count` (design.md 23c)
+struct Sink
+{
+  int written = 0;
+  void appendChar(char c) { (void)c; this.written += 1; }
+};
+template <typename T>
+auto appendChars(Sink& builder)
+{
+  struct Appender
+  {
+    Sink& builder;
+    void add(T c) { builder.appendChar(char(c)); }
+  };
+  return Appender{builder};
+}
+template <typename T>
+auto counted(T value)
+{
+  int count = 2;
+  struct Counter
+  {
+    int count = 0;
+    int next() { return ++count; }
+  };
+  Counter c;
+  return c.next() + count + int(value);
+}
+int main()
+{
+  return 0;
+}

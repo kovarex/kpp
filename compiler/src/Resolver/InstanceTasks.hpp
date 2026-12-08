@@ -12,7 +12,7 @@
     FunctionDecl* f;
     Scope* scope;
     const Ty* thisType;
-    std::vector<LocalStack::Item> locals;
+    LocalStack locals; // (whole: a local class's frame too, whose members come before the function's locals)
     const ParsedFile* file;
     ResolveStats* into;
   };

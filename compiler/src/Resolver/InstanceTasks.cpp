@@ -23,7 +23,7 @@ auto GlobalScope::Impl::runMemberTask(const MemberTask& t) -> void
     FileOfLookups walkedFile(dw->file);
     w.scope = dw->scope;
     w.thisType = dw->thisType;
-    w.locals.items = dw->locals;
+    w.locals = dw->locals;
     w.walkingQueued = true;
     w.walkDecl(dw->f);
     std::lock_guard lock(deferredStatsMutex);
