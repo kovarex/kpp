@@ -1,0 +1,34 @@
+// cppinput: a fmt::join's elements are written as {fmt} writes them, each as a `{}` field of it: an enumeration's is its
+// number, which the program's format_as gives {fmt}, where std::join alone writes an enumeration's name, so its join is
+// std::join(range, separator, [](const auto& x) { return i32(x); }); of a std::Vector, a std::Set and a std::Array, in
+// fmt::format and in fmt::to_string(fmt::join(range, separator)) (Blender's gpu shaders and keymaps), which is
+// std::toString(std::join(...)) as fmt::to_string(fmt::ptr(p)) is std::toString(std::pointer(p)). Texts and numbers are
+// std::join's own elements.
+
+enum class Mode { Idle, Busy, Lost };
+
+i32 format_as(Mode mode) { return i32(mode); }
+
+i32 main()
+{
+  std::Vector<Mode> modes = {Mode::Idle, Mode::Busy};
+  std::Set<Mode> kinds = {Mode::Lost, Mode::Busy};
+  std::Array<Mode, 2> pair = {Mode::Busy, Mode::Idle};
+  std::Vector<std::String> names = {"a", "b"};
+  std::Vector<i32> counts = {3, -4};
+  Mode *nothing = nullptr;
+  i32 failures = 0;
+  if (std::toString(std::join(modes, ",", [](const auto& x) { return i32(x); })) != "0,1")
+    ++failures;
+  if (std::toString("[", std::join(kinds, ", ", [](const auto& x) { return i32(x); }), "] ", std::join(pair, "", [](const auto& x) { return i32(x); })) != "[1, 2] 10")
+    ++failures;
+  if (std::toString(std::join(modes, "", [](const auto& x) { return i32(x); })) != "01")
+    ++failures;
+  if (std::toString(std::join(names, "-")) != "a-b")
+    ++failures;
+  if (std::toString(std::join(counts, "/"), " ", std::join(names, "")) != "3/-4 ab")
+    ++failures;
+  if (std::toString(std::pointer(nothing)) != "0x0")
+    ++failures;
+  return failures;
+}

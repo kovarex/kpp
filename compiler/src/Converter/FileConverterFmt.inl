@@ -764,9 +764,11 @@
     // piece writes it (unsupported names it). member: the member function whose value the field is, of kind (a class
     // whose formatter writes it, fmtThroughMember), called on the argument as it is where postfix, else in parentheses.
     // enumerationsText: the program has a formatter of every enumeration (fmtEnumerationsFormatter), and a value of
-    // unknown type is fmtText(value), its number where it is an enumeration.
+    // unknown type is fmtText(value), its number where it is an enumeration. joinElements: a fmt::join's makePiece, which
+    // writes each element as {fmt} did (fmtJoinElements; empty where each element is its own piece).
     static bool fmtPiece(const FmtField& f, FmtKind kind, const std::string& underlying, const std::string& member, bool postfix,
-                         bool enumerationsText, std::string& piece, std::string& prefix, std::string& unsupported)
+                         bool enumerationsText, std::string& piece, std::string& prefix, std::string& unsupported,
+                         const std::string& joinElements = std::string())
     {
       bool options = f.width >= 0 || f.widthArg != SIZE_MAX || f.precision >= 0 || f.precisionArg != SIZE_MAX || f.align || f.sign || f.alternate ||
                      f.zero;
@@ -806,7 +808,7 @@
           unsupported = kind == FmtKind::Join ? "options on a fmt::join, which apply to each element" : "options on a pointer";
           return false;
         }
-        piece = kind == FmtKind::Join ? "std::join(\x01)" : "std::pointer(\x01)";
+        piece = kind == FmtKind::Join ? "std::join(\x01" + (joinElements.empty() ? std::string() : ", " + joinElements) + ")" : "std::pointer(\x01)";
         return true;
       }
       std::string value = "\x01";
@@ -1032,6 +1034,48 @@
     static FmtKind fmtKindOfCall(const std::string& name)
     {
       return name == "join" ? FmtKind::Join : name == "ptr" ? FmtKind::Pointer : name == "gmtime" ? FmtKind::Time : FmtKind::Unknown;
+    }
+    // The makePiece of a fmt::join(range, separator)'s std::join, which writes each element as {fmt} wrote it, as a `{}`
+    // field of it (fmtPiece): `[](const auto& x) { return i32(x); }` of an enumeration (its number, as the program's
+    // formatter or format_as gave {fmt} one, where std::join writes an enumeration's name), the member's value of a class
+    // whose formatter writes one, fmtText(x) of an element of unknown type where the program has the formatter of every
+    // enumeration; empty where each element is its own piece. The element's kind is of the std sequence, set or list the
+    // range is, Unknown for any other range, for fmt::join(first, last, separator) and where there is no expression (join
+    // null: a macro's expansion); it is counted as a field's (fields).
+    std::string fmtJoinElements(Expr* join, Decl* owner, FmtFieldCounts& fields)
+    {
+      std::string underlying, member;
+      FmtKind kind = FmtKind::Unknown;
+      if (isFmtCall(join, "join", 2))
+      {
+        Type* range = fmtPlain(fmtTypeOf(static_cast<CallExpr*>(join)->args[0], owner));
+        Type* element = fmtSequenceElement(range, nullptr, 0);
+        if (!element && range && range->kind == NodeKind::NamedType && static_cast<NamedType*>(range)->name.parts.size() == 2)
+        {
+          const QualifiedName& name = static_cast<NamedType*>(range)->name;
+          static const std::set<std::string_view> others = {"set", "multiset", "unordered_set", "unordered_multiset", "list", "forward_list",
+                                                            "initializer_list"};
+          if (name.parts[0].symbol != UINT32_MAX && name.parts[1].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "std" &&
+              others.count(symbols.name(name.parts[1].symbol)))
+            element = stdTemplateArg(static_cast<NamedType*>(range), 0);
+        }
+        if (element)
+        {
+          kind = fmtKindOfType(element, underlying);
+          if (kind == FmtKind::Class)
+            member = fmtThroughMember(element, nullptr, kind, underlying);
+        }
+      }
+      FmtField each;
+      std::string piece, prefix, unsupported;
+      if (!fmtPiece(each, kind, underlying, member, true, fmtEnumerationsFormatter != nullptr, piece, prefix, unsupported) || !prefix.empty() ||
+          std::count(piece.begin(), piece.end(), '\x01') != 1 || piece.find_first_of("\x02\x03") != std::string::npos)
+        piece = "\x01";
+      fields.note(each, kind, member);
+      if (piece == "\x01")
+        return std::string();
+      piece.replace(piece.find('\x01'), 1, "x");
+      return "[](const auto& x) { return " + piece + "; }";
     }
     // Whether an argument's text may be read twice, by two fields: a name, a member of one, a literal, `this`, a cast
     // of one (`(TileIndex)tile`), a condition choosing between them (`suspendable ? "@" : ""`); no call, index,
@@ -1395,8 +1439,10 @@
           if (auto found = fmtMacroArguments.find(values[f.arg]); found != fmtMacroArguments.end())
             kind = fmtKindOrMember(found->second.first, found->second.second, underlying, fmtValueOptions(f) ? &member : nullptr);
         std::string piece, prefix;
+        // (a join's elements, whose type a macro's expansion does not say: fmtJoinElements)
+        std::string joinElements = kind == FmtKind::Join ? fmtJoinElements(nullptr, nullptr, fieldCounts) : std::string();
         if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(values[f.arg]), fmtEnumerationsFormatter != nullptr, piece,
-                      prefix, unsupported))
+                      prefix, unsupported, joinElements))
         {
           counts.add(left + unsupported + ")");
           return std::string();
@@ -1453,15 +1499,29 @@
       }
       FmtField field;
       std::string underlying, piece, prefix, unsupported;
-      FmtKind kind = fmtKindOrMember(call->args[0], owner, underlying, nullptr);
-      if (!fmtPiece(field, kind, underlying, std::string(), true, fmtEnumerationsFormatter != nullptr, piece, prefix, unsupported) ||
+      FmtFieldCounts fields;
+      // (`fmt::to_string(fmt::join(range, separator))`, `fmt::to_string(fmt::ptr(p))`: the piece takes the call's arguments)
+      uint32_t callOpen = 0, callClose = 0;
+      std::string fmtCall = fmtCallOfTokens(ranges[0].first, ranges[0].second, callOpen, callClose);
+      if (fmtCall == "gmtime")
+        fmtCall.clear();
+      FmtKind kind = !fmtCall.empty() ? fmtKindOfCall(fmtCall) : fmtKindOrMember(call->args[0], owner, underlying, nullptr);
+      std::string joinElements = kind == FmtKind::Join ? fmtJoinElements(call->args[0], owner, fields) : std::string();
+      if (!fmtPiece(field, kind, underlying, std::string(), true, fmtEnumerationsFormatter != nullptr, piece, prefix, unsupported, joinElements) ||
           !prefix.empty() || std::count(piece.begin(), piece.end(), '\x01') != 1 || piece.find_first_of("\x02\x03") != std::string::npos)
       {
         counts.add("fmt::to_string calls left as they are (" + (unsupported.empty() ? std::string("a value no piece writes") : unsupported) + ")");
         return false;
       }
       replace(toks[calleeFirst].offset, endOffset(open - 1) - toks[calleeFirst].offset, "std::toString");
-      if (piece != "\x01")
+      if (!fmtCall.empty())
+      {
+        // (the call's own tokens, `fmt::join(` and its `)`: its arguments keep their own rewrites)
+        size_t mark = piece.find('\x01');
+        replace(toks[ranges[0].first].offset, endOffset(callOpen) - toks[ranges[0].first].offset, piece.substr(0, mark));
+        replace(toks[callClose].offset, toks[callClose].length, piece.substr(mark + 1));
+      }
+      else if (piece != "\x01")
       {
         // (as castArgument writes its cast: the argument's last token ends with the piece's closing, a one-token
         // argument replaced whole)
@@ -1475,7 +1535,6 @@
           replace(toks[last].offset, toks[last].length, std::string(spelling(last)) + piece.substr(mark + 1));
         }
       }
-      FmtFieldCounts fields;
       fields.note(field, kind, std::string());
       counts.add("fmt::to_string calls written toString(x)");
       countFmtFields(fields);
@@ -1674,8 +1733,10 @@
         return true;
       auto kindOf = [&](size_t value, std::string& underlying, std::string* member)
       { return fmtKindOrMember(call->args[formatIndex + 1 + value], owner, underlying, member); };
+      auto joinElementsOf = [&](size_t value, FmtFieldCounts& fields) { return fmtJoinElements(call->args[formatIndex + 1 + value], owner, fields); };
       bool rewritten = literal && ranges.size() == call->args.size() &&
-                       fmtRewriteInPlace(word, calleeFirst, cFirstToken(format), literal->token, format != literal, ranges, formatIndex, kindOf);
+                       fmtRewriteInPlace(word, calleeFirst, cFirstToken(format), literal->token, format != literal, ranges, formatIndex, kindOf,
+                                         joinElementsOf);
       // (the fmt::runtime around a literal the pieces read is theirs, and around the format of a call left as it is that
       // call's, an error as written: rewriteFmtRuntimeName leaves both)
       if (rewritten && format != literal && format->kind == NodeKind::CallExpr)
@@ -1763,7 +1824,8 @@
     // call is written whole in run(), once the rewrites inside its arguments are known (fmtReordered).
     bool fmtRewriteInPlace(std::string_view word, uint32_t calleeFirst, uint32_t formatFirst, uint32_t literal, bool wrapped,
                            const std::vector<std::pair<uint32_t, uint32_t>>& allRanges, size_t formatIndex,
-                           const std::function<FmtKind(size_t, std::string&, std::string*)>& kindOf)
+                           const std::function<FmtKind(size_t, std::string&, std::string*)>& kindOf,
+                           const std::function<std::string(size_t, FmtFieldCounts&)>& joinElementsOf = nullptr)
     {
       std::string left = word == "own" ? "calls of the program's {fmt} format functions left as they are (" : "fmt calls left as they are (";
       // the raw text of the format's literals, and of the string macros among them (OpenTTD's `NBSP "{}B"`, `LRM "] {}"`)
@@ -1844,8 +1906,10 @@
         for (uint32_t t = ranges[f.arg].first; !member.empty() && t < ranges[f.arg].second; ++t)
           argument += std::string(spelling(t)) + " ";
         std::string piece, prefix;
+        std::string joinElements =
+          kind == FmtKind::Join ? (joinElementsOf ? joinElementsOf(f.arg, fieldCounts) : fmtJoinElements(nullptr, nullptr, fieldCounts)) : std::string();
         if (!fmtPiece(f, kind, underlying, member, member.empty() || fmtPostfix(argument), fmtEnumerationsFormatter != nullptr, piece, prefix,
-                      unsupported))
+                      unsupported, joinElements))
         {
           counts.add(left + unsupported + ")");
           return false;

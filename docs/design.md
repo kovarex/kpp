@@ -1879,9 +1879,11 @@ its argument as the piece that writes it:
   and a float's `{:.3}` are `scientific` and `significant`, `{:+}` `withSign`, a number's `{:<4}` and `{:>4}`
   `alignLeft` and `alignRight` with the fill, any other value's `alignLeftColumns` and `alignRightColumns`, which count
   display columns as {fmt} counts a field's width (a wide character two, a number's text as many as its bytes); with no
-  alignment a number goes right and text left, as in {fmt}. `fmt::join(range, separator)` is `std::join`, `fmt::ptr(p)`
-  and the field of a `void*` `std::pointer(p)`, a text's precision `std::columns(text, n)` where the program's {fmt} is
-  12 or later, which counts display columns, and `std::codePoints(text, n)` where it is older, which counts code points
+  alignment a number goes right and text left, as in {fmt}. `fmt::join(range, separator)` is `std::join`, each element
+  written as a `{}` field of it (`std::join(modes, ",", [](const auto& x) { return i32(x); })` of enumerations, as {fmt}
+  wrote their numbers, where std::join alone writes their names), `fmt::ptr(p)` and the field of a `void*`
+  `std::pointer(p)`, a text's precision `std::columns(text, n)` where the program's {fmt} is 12 or later, which counts
+  display columns, and `std::codePoints(text, n)` where it is older, which counts code points
   (`kpp --convert-fmt-version N`), and `fmt::gmtime(t)`'s time fields `std::utcTime(t, pattern)`.
 - An enumeration's field is its number, `u8(x)` by its underlying type, as a program's formatter of every
   enumeration writes it; a value whose type the converter does not know is `fmtText(x)` where the program has that
@@ -1909,10 +1911,10 @@ its argument as the piece that writes it:
   of a class whose formatter writes one, and a value of unknown type fmtText(x) where the program has the formatter of
   every enumeration.
 - Left as they are, counted in the conversion report: `{:x}` and `{:b}` of a signed value or one of unknown type (a
-  negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` (the library's shortest text, positional to
-  1e16, where {fmt} chose the shorter form), options on a fmt::join's field, another time field, fmt::localtime (kpp
-  has no time zones), a text's precision where the conversion is not given the program's {fmt} version, and a format
-  chosen at run time that fmt::print or a program's format function takes.
+  negative value prints its bits, where {fmt} wrote `-ff`), a floating `{}` and a fmt::join's floating element (the
+  library's shortest text, positional to 1e16, where {fmt} chose the shorter form), options on a fmt::join's field,
+  another time field, fmt::localtime (kpp has no time zones), a text's precision where the conversion is not given the
+  program's {fmt} version, and a format chosen at run time that fmt::print or a program's format function takes.
 
 **How a Text is built.**
 - **What a Text is:** stdlib/core/Text.kpp, which the compiler builds directly as it does InitializerList: a pointer to
