@@ -523,6 +523,153 @@
                         : "a function-like macro of `" + (body.size() > 60 ? body.substr(0, 60) + " ..." : body) + "`";
   }
 
+  // Whether the `{` at `brace` of a text (significantText's) opens a class's, a struct's, a union's or an enum's
+  // members: what is before it, from the end of the declaration before it (a `;`, a `{` or a `}`, a directive's line, an
+  // access specifier), is `[template<...>] [typedef] class|struct|union|enum [class|struct] [attributes] [NAME]
+  // [final] [: BASES]`, NAME one name, qualified or with template arguments. Anything else is code: a function's body,
+  // an initializer's braces (`struct X x{...}` too), a statement's block, and a class whose head names more, a macro
+  // before its name (`class EXPORT Name {`).
+  bool membersBrace(const std::string& text, size_t brace)
+  {
+    // (the logical line that ends at `end` (a newline's offset) is a directive's: its first line begins with `#`)
+    auto directiveEndingAt = [&](size_t end)
+    {
+      size_t begin = end;
+      for (;;)
+      {
+        while (begin > 0 && text[begin - 1] != '\n')
+          --begin;
+        // (a line after one that ends with `\` continues it)
+        size_t previous = begin >= 1 ? begin - 1 : 0;
+        while (previous > 0 && (text[previous - 1] == '\r' || text[previous - 1] == ' ' || text[previous - 1] == '\t'))
+          --previous;
+        if (begin == 0 || previous == 0 || text[previous - 1] != '\\')
+          break;
+        begin = previous - 1;
+      }
+      size_t first = text.find_first_not_of(" \t", begin);
+      return first < end && text[first] == '#';
+    };
+    size_t start = brace;
+    int parens = 0;
+    while (start > 0)
+    {
+      char ch = text[start - 1];
+      if (ch == '\n' && directiveEndingAt(start - 1))
+        break;
+      if (parens == 0 && (ch == ';' || ch == '{' || ch == '}'))
+        break;
+      parens += ch == ')' ? 1 : ch == '(' ? -1 : 0;
+      --start;
+    }
+    // (its tokens: names, `::`, and single characters but string literals', which only an attribute has here)
+    std::vector<std::string> tokens;
+    for (size_t i = start; i < brace;)
+      if (isspace((unsigned char)text[i]))
+        ++i;
+      else if (isIdentChar(text[i]))
+      {
+        size_t from = i;
+        while (i < brace && isIdentChar(text[i]))
+          ++i;
+        tokens.push_back(text.substr(from, i - from));
+      }
+      else if (text.compare(i, 2, "::") == 0)
+      {
+        tokens.push_back("::");
+        i += 2;
+      }
+      else if (text[i] == '"')
+      {
+        size_t from = i++;
+        while (i < brace && text[i] != '"' && text[i] != '\n')
+          i += text[i] == '\\' ? 2 : 1;
+        tokens.push_back(text.substr(from, ++i - from));
+      }
+      else
+        tokens.push_back(std::string(1, text[i++]));
+    size_t t = 0;
+    auto is = [&](const char* token) { return t < tokens.size() && tokens[t] == token; };
+    auto name = [&] { return t < tokens.size() && (isalpha((unsigned char)tokens[t][0]) || tokens[t][0] == '_'); };
+    // (past brackets from an opening one at t: `<` `>` nesting with `(` `)` and `[` `]`, a `>` inside parentheses
+    // closing nothing; false if they do not close)
+    auto skipBrackets = [&]
+    {
+      std::vector<char> open;
+      do
+      {
+        const std::string& token = tokens[t++];
+        if (token == "<" || token == "(" || token == "[")
+          open.push_back(token[0]);
+        else if ((token == ">" && open.back() == '<') || (token == ")" && open.back() == '(') || (token == "]" && open.back() == '['))
+          open.pop_back();
+        else if (token == ")" || token == "]")
+          return false;
+      } while (!open.empty() && t < tokens.size());
+      return open.empty();
+    };
+    auto attributes = [&]
+    {
+      for (;;)
+        if (is("[") && t + 1 < tokens.size() && tokens[t + 1] == "[")
+        {
+          if (!skipBrackets())
+            return false;
+        }
+        else if ((is("alignas") || is("__attribute__") || is("__declspec")) && t + 1 < tokens.size() && tokens[t + 1] == "(")
+        {
+          ++t;
+          if (!skipBrackets())
+            return false;
+        }
+        else
+          return true;
+    };
+    while ((is("public") || is("protected") || is("private")) && t + 1 < tokens.size() && tokens[t + 1] == ":")
+      t += 2;
+    if (is("template"))
+    {
+      ++t;
+      if (!is("<") || !skipBrackets())
+        return false;
+    }
+    if (is("typedef"))
+      ++t;
+    if (!attributes())
+      return false;
+    bool isEnum = is("enum");
+    if (!is("class") && !is("struct") && !is("union") && !isEnum)
+      return false;
+    ++t;
+    if (isEnum && (is("class") || is("struct")))
+      ++t;
+    if (!attributes())
+      return false;
+    // (its name: `::`-joined names, each perhaps with template arguments)
+    if (is("::"))
+      ++t;
+    while (name() && !is("final"))
+    {
+      ++t;
+      if (is("<") && !skipBrackets())
+        return false;
+      if (!is("::"))
+        break;
+      ++t;
+    }
+    if (!isEnum && is("final"))
+      ++t;
+    if (is(":"))
+    {
+      for (++t; t < tokens.size();)
+        if (name() || is("::") || is(",") || is("."))
+          ++t;
+        else if (!is("<") || !skipBrackets())
+          return false;
+    }
+    return t == tokens.size();
+  }
+
   // How C's preprocessing of a header at an #include (`here`: preprocessText's run of it with `converted`) differs
   // from the converter's (`header`, which it converts) in what the conversion makes of its lines, or empty: a line
   // C reads that the converter dropped or the other way round, comments and #error and #warning lines aside (a
@@ -530,8 +677,15 @@
   // lines have otherwise there (a #define or #undef either way, a group read before with other macros, what it leaves
   // defined after it), or a macro of its own made of one. `table`: the includer's macros at the #include.
   // `afterward`: the macros the includer has otherwise after the #include, either way: C's value, the converter's.
+  // `membersMayDiffer`: C reads it otherwise here only by predefines that some files' builds lack (file-undefines.txt):
+  // a class's, a struct's, a union's or an enum's members that the converter read and C skips here are no difference,
+  // the program having one class, of the predefine, as the build's implementation of the class has it (Blender's
+  // GHOST_IWindow, whose input method functions the GPU module's files, built without WITH_INPUT_IME, do not see;
+  // GHOST_Types.hh's NDOF events, after which the next events' values are others in those files' builds than in GHOST's).
+  // The lines of a function or an initializer still differ.
   std::string headerDifference(const Preprocessed& header, const Preprocessed& here, const MacroTable& table,
-                               std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>>* afterward = nullptr)
+                               std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>>* afterward = nullptr,
+                               bool membersMayDiffer = false)
   {
     const std::string& is = here.configured;
     auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
@@ -567,11 +721,15 @@
       }
     }
     std::string was = significantText(header.configured), now = header.configured == is ? was : significantText(is);
-    // (the braces open before a code line, true for each of a class's, a struct's, an enum's, a function's or an
-    // initializer's, false for extern "C"'s and a namespace's, which hold top-level declarations; a directive's line's
-    // are none)
-    using Braces = std::vector<bool>;
-    auto topLevel = [](const Braces& b) { return std::find(b.begin(), b.end(), true) == b.end(); };
+    // (the braces open before a code line: extern "C"'s and a namespace's, which hold top-level declarations, a class's,
+    // a struct's, a union's or an enum's, which hold its members (membersBrace), and a function's, an initializer's or a
+    // statement's, which hold code; a directive's line's are none)
+    enum class Brace : uint8_t { Declarations, Members, Code };
+    using Braces = std::vector<Brace>;
+    auto topLevel = [](const Braces& b) { return std::all_of(b.begin(), b.end(), [](Brace x) { return x == Brace::Declarations; }); };
+    // (and no code's: top-level declarations, or a class's or an enum's members, which differ only where !membersMayDiffer)
+    auto declarations = [&](const Braces& b)
+    { return membersMayDiffer ? std::none_of(b.begin(), b.end(), [](Brace x) { return x == Brace::Code; }) : topLevel(b); };
     auto scanBraces = [](const std::string& text, size_t from, size_t to, Braces& braces)
     {
       for (size_t i = from; i < to; ++i)
@@ -656,7 +814,7 @@
             }
             holdsDeclarations = word == "namespace";
           }
-          braces.push_back(!holdsDeclarations);
+          braces.push_back(holdsDeclarations ? Brace::Declarations : membersBrace(text, i) ? Brace::Members : Brace::Code);
         }
     };
     // (the braces before offset `to` of a text)
@@ -677,7 +835,7 @@
     // for every file, as kpp has every top-level name (vorbisfile.h's static callbacks, which vorbisfile.c leaves
     // out by OV_EXCLUDE_STATIC_CALLBACKS), or lines of a class, a function or an initializer, which differ)
     for (const Preprocessed::NotReread& group : here.notReread)
-      if (!topLevel(bracesAt(was, group.begin)) || !topLevel(bracesAt(was, group.end)))
+      if (!declarations(bracesAt(was, group.begin)) || !declarations(bracesAt(was, group.end)))
         return "line " + lineOf(group.begin) + " is dropped here, and read where the converter preprocessed it: " + group.why +
                ", and they are lines of a class, a function or an initializer";
     struct Otherwise
@@ -726,7 +884,7 @@
     {
       if (run.at == SIZE_MAX)
         return std::string();
-      bool ok = topLevel(run.before) && (run.read ? run.declarations : topLevel(bracesWas));
+      bool ok = run.read ? topLevel(run.before) && run.declarations : declarations(run.before) && declarations(bracesWas);
       size_t at = run.at;
       bool read = run.read;
       run = Run();
@@ -915,7 +1073,9 @@
   // taken as it took them (Preprocessed::reread). `basePerturbed`: such a run's names of `base` whose value there no
   // header gives where the converter preprocessed it. `varying`: the names whose value can differ by where a file is
   // included, which a #define or #undef of some file names, or a system header defines (SourceConfiguration's
-  // `varying`): the reads of only these are kept (Preprocessed::reads), every name's without it.
+  // `varying`): the reads of only these are kept (Preprocessed::reads), every name's without it. `fileUndefined`: C++'s
+  // predefines that some files' builds lack (SourceConfiguration's, file-undefines.txt): a header that reads otherwise
+  // here only names of these may differ here in a class's or an enum's members (headerDifference's membersMayDiffer).
   // (each with the #include's header as written and whether it is written <header>, which C looks for in the include
   // directories only, never beside the file that includes it)
   using IncludedHeader = std::function<const Preprocessed*(const std::string&, bool, const MacroTable&, const std::set<std::string>&)>;
@@ -925,7 +1085,8 @@
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
                               const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
                               const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
-                              const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr)
+                              const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr,
+                              const std::set<std::string>* fileUndefined = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -1553,13 +1714,21 @@
             std::string spelled = rest.substr(open, close - open + 1);
             // (a name it read where it was preprocessed that is otherwise here, but in headers it includes that C skips here)
             std::string otherwise;
+            // (and whether every such name is a predefine that some files' builds lack, fileUndefined)
+            bool membersMayDiffer = fileUndefined != nullptr;
             for (const auto& [readName, read] : header->reads)
               if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value) &&
                   (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skipsOrigin)))
               {
-                otherwise = "its #if lines read " + readName + ", which is " + shown(valueOf(readName)) + " here and " + shown(read.value) + " there";
-                break;
+                if (otherwise.empty())
+                  otherwise = "its #if lines read " + readName + ", which is " + shown(valueOf(readName)) + " here and " + shown(read.value) + " there";
+                if (!fileUndefined || !fileUndefined->count(readName))
+                {
+                  membersMayDiffer = false;
+                  break;
+                }
               }
+            membersMayDiffer = membersMayDiffer && !otherwise.empty();
             // (or it sets a macro this file may have as no header gives it, where the #include in it that sets it may
             // be one C skips here: perturbed)
             if (otherwise.empty())
@@ -1585,7 +1754,7 @@
             {
               const std::string& is = here->configured;
               auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
-              if (std::string why = headerDifference(*header, *here, table, &afterward); !why.empty())
+              if (std::string why = headerDifference(*header, *here, table, &afterward, membersMayDiffer); !why.empty())
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
                                                                    "which converts a header once: " + otherwise + ", and " + why +
                                                                    (c ? " (includer-headers.txt gives a header the macros of the header its includers include first)" : "")});

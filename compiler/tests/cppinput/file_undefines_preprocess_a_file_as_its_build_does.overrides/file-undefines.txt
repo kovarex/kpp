@@ -1,0 +1,3 @@
+# The predefines each file's build lacks (other.cpp's build, and so local.h, which only it includes, has no WITH_FEATURE).
+other.cpp: WITH_FEATURE
+local.h: WITH_FEATURE

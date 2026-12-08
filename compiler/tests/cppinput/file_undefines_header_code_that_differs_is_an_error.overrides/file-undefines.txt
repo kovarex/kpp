@@ -1,0 +1,1 @@
+lacking.cpp: WITH_FEATURE

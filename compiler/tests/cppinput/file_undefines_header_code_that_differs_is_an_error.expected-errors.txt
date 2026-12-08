@@ -1,0 +1,4 @@
+# The errors file_undefines_header_code_that_differs_is_an_error.cpp's conversion fails with (parts of the converter's
+# output): shared.h's lines of a function and bounds.h's LIMIT differ in lacking.cpp, whose build lacks WITH_FEATURE.
+lacking.cpp:2: error: an #include of "shared.h", which C++ preprocesses otherwise here than the converter, which converts a header once: its #if lines read WITH_FEATURE, which is undefined here and `1` there, and line 5 is dropped here, and read where the converter preprocessed it
+lacking.cpp:6: error: a line of its code that uses LIMIT, which C++ has `5` here, after the #include of "bounds.h" at line 1, and the converter `10`, which converts bounds.h once, preprocessed alone

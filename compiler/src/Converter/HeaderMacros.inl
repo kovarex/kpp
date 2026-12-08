@@ -681,6 +681,76 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     }
   for (const auto& [constant, value] : mathHeaderConstants)
     impl->varying.insert(constant);
+  // A C++ conversion's predefines are its program's (--convert-predefines: Blender's are the -D flags of all its C++
+  // sources, each one some target's). A file whose build lacks some of them is preprocessed without them (overridesDir's
+  // file-undefines.txt: `PATH: NAME NAME ...` a line, PATH the end of one input's path, # a comment): Blender's
+  // quadriflow, built without the WITH_TBB and WITH_CUDA of Cycles' and blenlib's targets, took their branches, and so
+  // did node_context_path.cc's WITH_FREESTYLE and creator.cc's BUILD_DATE, silently where both compile. A header too,
+  // where the build of every file that includes it lacks them (quadriflow's hierarchy.hpp, whose `#ifdef WITH_CUDA`
+  // includes <glm/glm.hpp> and declares CUDA's members). Their reads are varying: C++ reads a header that the converter
+  // preprocessed with such a predefine otherwise in a file without it, an error where the conversion would differ there,
+  // but in a class's or an enum's members (preprocessText's fileUndefined, headerDifference's membersMayDiffer).
+  if (!cSources && !overridesDir.empty())
+    if (std::string list; readFile(overridesDir / "file-undefines.txt", list))
+    {
+      size_t lineNumber = 0;
+      for (size_t pos = 0; pos < list.size();)
+      {
+        size_t end = list.find('\n', pos);
+        end = end == std::string::npos ? list.size() : end;
+        std::string line = list.substr(pos, end - pos);
+        pos = end + 1;
+        ++lineNumber;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+          line.pop_back();
+        size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#')
+          continue;
+        auto error = [&](const std::string& message)
+        { impl->cDefineErrors.push_back("file-undefines.txt, line " + std::to_string(lineNumber) + ": " + message + ": " + line); };
+        size_t colon = line.find(':', first);
+        std::string path = colon == std::string::npos ? std::string() : line.substr(first, colon - first);
+        std::vector<std::string> names;
+        for (size_t at = colon == std::string::npos ? line.size() : colon + 1; at < line.size();)
+        {
+          size_t from = line.find_first_not_of(" \t", at);
+          if (from == std::string::npos)
+            break;
+          size_t to = line.find_first_of(" \t", from);
+          to = to == std::string::npos ? line.size() : to;
+          names.push_back(line.substr(from, to - from));
+          at = to;
+        }
+        if (path.empty() || names.empty())
+        {
+          error("no `PATH: NAME ...`");
+          continue;
+        }
+        std::vector<size_t> inputs; // (those whose path ends with it)
+        for (size_t i = 0; i < paths.size(); ++i)
+        {
+          std::string p = paths[i].generic_string();
+          if (p.size() >= path.size() && p.compare(p.size() - path.size(), path.size(), path) == 0 &&
+              (p.size() == path.size() || p[p.size() - path.size() - 1] == '/'))
+            inputs.push_back(i);
+        }
+        if (inputs.size() != 1)
+        {
+          error(inputs.empty() ? "it names no input" : "it names " + std::to_string(inputs.size()) + " inputs");
+          continue;
+        }
+        MacroTable& base = impl->fileBases.try_emplace(inputs[0], buildDefines()).first->second;
+        for (const std::string& name : names)
+          if (!buildDefines().count(name))
+            error(name + " is no predefine of the conversion");
+          else
+          {
+            base.erase(name);
+            impl->fileUndefined.insert(name);
+            impl->varying.insert(name);
+          }
+      }
+    }
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
   if (cSources)

@@ -1,0 +1,39 @@
+enum Shape
+{
+  Square,
+  Circle,
+  Star,
+  Count
+};
+
+enum class Mode : u8
+{
+  Off,
+  Turbo,
+  On
+};
+
+struct Settings
+{
+  i32 size = 0;
+  i32 extra = 3;
+};
+
+class Base
+{
+ public:
+  i32 width() const { return 4; }
+};
+
+class Widget final : public Base
+{
+ public:
+  i32 depth() const { return 5; }
+  i32 height() const { return 6; }
+};
+
+template<typename T> struct Box
+{
+  T value = T();
+  T spare = T(7);
+};
