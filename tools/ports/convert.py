@@ -18,6 +18,12 @@ PORT is the port's directory:
                        (tools/ports/README.md, "The recipe"): defines.txt, undefined.txt,
                        interface.txt, includes.txt, inputs.txt, uses.txt, sources.txt, source-edits.txt...; a
                        defines-PLATFORM.txt adds that platform's defines (their names leave undefined.txt there)
+  convert/generated/   the files upstream's C build makes before it compiles (a configure step's headers, a script's
+                       tables), at their paths below upstream's directory: the conversion reads them beside upstream's
+                       files; convert/generated-PLATFORM/ holds one platform's (each file in one of the two, and
+                       never one of upstream's: a change to upstream's file is source-edits.txt's), which may differ
+                       from another platform's only in the macros #if lines test, as the merge makes the conversions
+                       one text where their #if branches differ
 The recipe's paths name the files where convert.cmd finds them: upstream's below libraries/NAME/, and each library
 uses.txt names below libraries/USED/, the C headers of its port's include/. That port is --use USED=DIR, else
 PORT/../kpp-USED: its src/ gives the names the conversion writes qualified (USED::name) and joins the passes' builds,
@@ -51,6 +57,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPOSITORY = os.path.dirname(os.path.dirname(HERE))
 PLATFORMS = ('windows', 'linux', 'freebsd')  # the converter's platforms, in convert.cmd's order
 NAMES = {'windows': 'Windows', 'linux': 'Linux', 'freebsd': 'FreeBSD'}
+# The recipe's generated files (generated()): every platform's, and one platform's.
+GENERATED = re.compile(r'generated(-(%s))?' % '|'.join(PLATFORMS))
 # The unused checks' errors, which the unused pass keeps (tools/unused/fix.py's): a build before it fails with them alone.
 UNUSED = re.compile(r': error: the (?:local \S+ is (?:never used|assigned but never read)|parameter \S+ of .* is never used|'
                     r'private field \S+ of .* is never used|lambda captures \S+ and never uses it)')
@@ -178,13 +186,15 @@ def used_ports(port, given):
 def recipe(port, work, platform):
     """The recipe as one platform's conversion reads it, in WORK/cfg-PLATFORM: defines-PLATFORM.txt's defines added
     and their names taken out of undefined.txt, the other platforms' left out, and on a host that is not Windows the
-    path lists' backslashes written /."""
+    path lists' backslashes written / (not the texts of source-edits.txt and of system-macros-PLATFORM.txt's macros,
+    nor the defines' values). The generated files are not the converter's recipe (generated())."""
     cfg = os.path.join(work, 'cfg-' + platform)
-    shutil.copytree(os.path.join(port.directory, 'convert'), cfg)
+    shutil.copytree(os.path.join(port.directory, 'convert'), cfg, ignore=lambda directory, names:
+                    [n for n in names if directory == os.path.join(port.directory, 'convert') and GENERATED.fullmatch(n)])
     if os.sep != '\\':
         for name in os.listdir(cfg):
             path = os.path.join(cfg, name)
-            if name.endswith('.txt') and name != 'source-edits.txt' and not name.startswith('defines'):
+            if name.endswith('.txt') and name != 'source-edits.txt' and not name.startswith(('defines', 'system-macros-')):
                 with open(path, 'rb') as f:
                     text = f.read()
                 with open(path, 'wb') as f:
@@ -213,6 +223,26 @@ def recipe(port, work, platform):
         if re.fullmatch(r'defines-.+\.txt', name):
             os.remove(os.path.join(cfg, name))
     return cfg
+
+
+def generated(port, platform=None):
+    """The files convert/generated/ holds, every platform's, or with platform convert/generated-PLATFORM/'s:
+    {path below upstream's directory, with /: full path}."""
+    directory = os.path.join(port.directory, 'convert', 'generated' + ('-' + platform if platform else ''))
+    return files_below(directory) if os.path.isdir(directory) else {}
+
+
+def place(files, library, what):
+    """Files (generated()'s) into library, the conversion's copy of upstream's directory, at their paths: none of them
+    a file that is there already, upstream's or, for one platform's, generated/'s."""
+    for name, full in sorted(files.items()):
+        target = os.path.join(library, *name.split('/'))
+        if os.path.exists(target):
+            fail('%s: the conversion has %s already (%s): a generated file is one that upstream\'s files do not hold '
+                 '(a change to one of them is convert/source-edits.txt\'s), in generated/ or in one platform\'s '
+                 'generated-PLATFORM/' % (full, name, what))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(full, target)
 
 
 def run(command, log, env=None):
@@ -297,23 +327,29 @@ def kpp_version(kpp, work):
 
 
 def convert(kpp, port, used, work, base):
-    """Each platform's conversion and their merges: WORK/final/libraries/NAME."""
-    libraries = os.path.join(base, 'libraries')
-    first = recipe(port, work, port.platforms[0])
-    sources = [os.path.join(libraries, port.name)]
-    if os.path.isfile(os.path.join(first, 'sources.txt')):
-        sources = [os.path.join(libraries, port.name, s) for s in listed(os.path.join(first, 'sources.txt'))]
-    inputs = [os.path.join(libraries, i) for i in listed(os.path.join(first, 'inputs.txt'))]
+    """Each platform's conversion and their merges: WORK/final/libraries/NAME. A platform with generated files of its
+    own (convert/generated-PLATFORM/) converts from a copy of base with them, WORK/base-PLATFORM."""
     uses = []
     for u in used:
         uses += ['--convert-library', u.name, u.src]
     errors = {}
     for platform in port.platforms:
-        cfg = first if platform == port.platforms[0] else recipe(port, work, platform)
+        cfg = recipe(port, work, platform)
+        own = generated(port, platform)
+        platform_base = base
+        if own:
+            platform_base = os.path.join(work, 'base-' + platform)
+            shutil.copytree(base, platform_base)
+            place(own, os.path.join(platform_base, 'libraries', port.name), 'upstream\'s, or generated/\'s')
+        libraries = os.path.join(platform_base, 'libraries')
+        sources = [os.path.join(libraries, port.name)]
+        if os.path.isfile(os.path.join(cfg, 'sources.txt')):
+            sources = [os.path.join(libraries, port.name, s) for s in listed(os.path.join(cfg, 'sources.txt'))]
+        inputs = [os.path.join(libraries, i) for i in listed(os.path.join(cfg, 'inputs.txt'))]
         command = [kpp, '--no-std', '--quiet', '--c-sources', '--convert-marks'] + uses + ['--overrides', cfg]
         if platform != 'windows':
             command += ['--convert-platform', platform, '--convert-predefines', os.path.join(HERE, platform + '-predefines.txt')]
-        command += ['--convert', os.path.join(work, platform), '--convert-base', base, '--ext', '.c,.h,.hpp'] + sources + inputs
+        command += ['--convert', os.path.join(work, platform), '--convert-base', platform_base, '--ext', '.c,.h,.hpp'] + sources + inputs
         log = os.path.join(work, platform + '.txt')
         code = run(command, log)
         errors[platform] = tail(log, 10, 'error:')
@@ -466,6 +502,7 @@ def main():
         version = kpp_version(kpp, work)
         base = os.path.join(work, 'base')
         shutil.copytree(root, os.path.join(base, 'libraries', port.name))
+        place(generated(port), os.path.join(base, 'libraries', port.name), 'upstream\'s')
         for u in used:
             if os.path.isdir(u.include):
                 shutil.copytree(u.include, os.path.join(base, 'libraries', u.name))
