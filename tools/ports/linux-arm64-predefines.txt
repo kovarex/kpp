@@ -1,7 +1,7 @@
 // clang's predefined macros for arm64 Linux (build.kpp's C libraries for --target linux-arm64: no -march, the
-// processor's base, armv8-a), read by kpp --convert-predefines: programs/factorio/convert.cmd's Linux arm64
-// conversions of the C libraries whose arm64 code differs (c-libraries\NAME\arm64.txt). Made by clang 19 (Ubuntu's
-// 19.1.1) on Linux:
+// processor's base, armv8-a), read by kpp --convert-predefines with --convert-game-defines (the game's own defines
+// beside them): programs/factorio/convert.cmd's Linux arm64 conversions of the C libraries whose arm64 code differs
+// (c-libraries\NAME\arm64.txt). Made by clang 19 (Ubuntu's 19.1.1) on Linux:
 //   clang -target aarch64-linux-gnu -std=c++20 -dM -E -x c++ /dev/null
 #define _GNU_SOURCE 1
 #define _LP64 1

@@ -327,12 +327,30 @@
   // (kpp --convert-merge-platform), before the configurations are by config::debug.
   std::string convertPlatform = "windows";
   std::map<std::string, std::string> convertPredefines;
+  // A program's own build, --convert-predefines FILE: the file's names are its predefines, all of them, the
+  // compiler's and the build's -D flags (Blender's and OpenTTD's conversions write them so), with C++17's
+  // __has_include, which each of its compilers defines and no -dM prints. None of the game's defines above, its
+  // configuration's (DEBUG, _DEBUG), its platform's (LINUX, `NULL=0L`, WIN32_LEAN_AND_MEAN) and its libraries'
+  // (NOMINMAX, LUA_USE_POSIX), which no other program's build has: Blender's Mantaflow and Bullet took their debug code,
+  // and Mantaflow its LINUX code, where their build defines neither. The game's own conversions give clang's
+  // predefines alone in the file and ask for the game's defines beside them (kpp --convert-game-defines:
+  // programs/factorio/convert.cmd, tools/ports/convert.py, the cppinput cases converted as the game's C libraries).
+  // Without --convert-predefines the build is the game's, for every platform.
+  bool convertGameDefines = false;
   const std::map<std::string, std::string> linuxDefines = {
     {"FT2_BUILD_LIBRARY", ""}, {"LINUX", ""}, {"LUA_COMPAT_ALL", ""}, {"LUA_USE_AFORMAT", ""}, {"LUA_USE_APICHECK", ""},
     {"LUA_USE_LONGLONG", ""}, {"LUA_USE_POSIX", ""}, {"LUA_USE_STRTODHEX", ""}, {"NULL", "0L"}, {"USE_MATH_DEFINES", ""},
     {"ARCH_X86_64", ""}};
   const std::map<std::string, std::string>& platformDefines()
   {
+    static const std::map<std::string, std::string> program = []
+    {
+      std::map<std::string, std::string> d = convertPredefines;
+      d.try_emplace("__has_include", "");
+      return d;
+    }();
+    if (!convertPredefines.empty() && !convertGameDefines)
+      return program;
     static const std::map<std::string, std::string> linux = []
     {
       std::map<std::string, std::string> d = fastDebugDefines;
@@ -351,10 +369,9 @@
         d[name] = body;
       return d;
     }();
-    // Windows with --convert-predefines FILE: a Windows build of another compiler (OpenTTD's, MinGW-w64's clang, which
-    // defines no _MSC_VER), the file's predefines and the build's -D flags in it for MSVC's, the game's Windows defines
-    // as with MSVC. (The file was read and not used: OpenTTD's Windows conversion was the game's MSVC build, its
-    // DEDICATED, UNICODE and WITH_ZLIB undefined, 2026-12-05.)
+    // Windows with --convert-predefines FILE and --convert-game-defines: the game's Windows build by another compiler
+    // (MinGW-w64's clang, which defines no _MSC_VER), the file's predefines for MSVC's, the game's Windows defines as
+    // with MSVC. (A program's Windows build of another compiler, OpenTTD's, is the file's alone: `program` above.)
     static const std::map<std::string, std::string> windows = []
     {
       std::map<std::string, std::string> d = fastDebugDefines;

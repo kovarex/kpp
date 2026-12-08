@@ -1,6 +1,7 @@
 // clang's predefined macros for x86-64 Linux, with the flags the game's Linux build compiles with (fbuild.bff:
-// -std=c++20, -march=x86-64 -msse2), read by kpp --convert-predefines: programs/factorio/convert.cmd's Linux
-// conversions and the ports' (tools/ports/convert.py). Made by Visual Studio's clang 19:
+// -std=c++20, -march=x86-64 -msse2), read by kpp --convert-predefines with --convert-game-defines (the game's own
+// defines beside them): programs/factorio/convert.cmd's Linux conversions and the ports' (tools/ports/convert.py).
+// Made by Visual Studio's clang 19:
 //   clang -target x86_64-linux-gnu -std=c++20 -march=x86-64 -msse2 -dM -E -x c++ NUL
 #define _GNU_SOURCE 1
 #define _LP64 1

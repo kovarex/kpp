@@ -14,7 +14,8 @@
 # .cpp file is C++ of several files (the .cpp file and its headers), converted and checked the same way and built as
 # a .cpp case is. A case's NAME.overrides\ is its conversion's --overrides (a scoped library's interface.txt, as
 # c-libraries\NAME's; the game's in-place-includes.txt, as programs\factorio\overrides\ has it). A C case with a
-# NAME.platforms file is converted for Windows and for Linux (tools\ports\linux-predefines.txt) with
+# NAME.platforms file is converted for Windows and for Linux (tools\ports\linux-predefines.txt and the game's defines,
+# --convert-game-defines, as the game's C libraries' build) with
 # marks, and the two made one as convert.cmd makes the C libraries' (--convert-merge-platform, --convert-merge):
 # NAME.expected\ has the merged files, which build and run on the platform the test runs on; with a NAME.arm64 file,
 # it is converted for Linux arm64 too (tools\ports\linux-arm64-predefines.txt), and that conversion made one with Linux's by
@@ -114,14 +115,14 @@ foreach ($case in $cases)
   if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
   {
     # (each platform's conversion, then the merges, each step only after the one before it succeeded)
-    $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-predefines.txt'))
+    $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-predefines.txt'), '--convert-game-defines')
     $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
     # (Linux arm64's too, made one with Linux x86-64's by config::arch: the Linux side of the platforms' merge)
     $linuxOut = "$out-linux"
     if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.arm64")))
     {
-      $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-arm64-predefines.txt'))
+      $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-arm64-predefines.txt'), '--convert-game-defines')
       $log += & $KppExe --no-std --quiet --c-sources --convert-marks @arm64 @overridesOption @usesOption --convert "$out-linux-arm64" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
       if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-linux-both"
@@ -130,7 +131,7 @@ foreach ($case in $cases)
     $posixNames = 'Linux'
     if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.freebsd")))
     {
-      $freebsd = @('--convert-platform', 'freebsd', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\freebsd-predefines.txt'))
+      $freebsd = @('--convert-platform', 'freebsd', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\freebsd-predefines.txt'), '--convert-game-defines')
       $log += & $KppExe --no-std --quiet --c-sources --convert-marks @freebsd @overridesOption @usesOption --convert "$out-freebsd" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
       if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform $linuxOut "$out-freebsd" "$out-posix" Linux FreeBSD 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-posix"

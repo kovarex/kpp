@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines predefines_of_a_program_are_its_whole_build.predefines

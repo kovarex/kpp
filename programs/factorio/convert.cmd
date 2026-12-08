@@ -73,9 +73,10 @@ rem config::platform, then that with Windows' (--convert-merge-platform, design.
 rem --convert-merge of that text with itself. A library whose Linux arm64 code differs from its x86-64 code,
 rem c-libraries\NAME\arm64.txt (vorbis's and opus's SSE conversions, their fallbacks on arm64), is converted for
 rem Linux arm64 too (tools\ports\linux-arm64-predefines.txt), and that made one with Linux x86-64's by config::arch first.
-set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
-set LINUXARM64CONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-arm64-predefines.txt
-set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt
+rem Each with the game's own defines beside clang's predefines (--convert-game-defines: the game's C libraries' build).
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt --convert-game-defines
+set LINUXARM64CONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-arm64-predefines.txt --convert-game-defines
+set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt --convert-game-defines
 for %%d in (clib clib-w clib-l clib-la clib-lx clib-f clib-p clib-b) do if exist kpp\%%d rd /s /q kpp\%%d
 for %%l in (%CLIBRARIES%) do (
   call :libraryUses %%l
@@ -128,7 +129,8 @@ rem PACKAGED_BUILD and ALL_IN_ONE, a group whose text it alone has written with 
 call :whole kpp\whole-final WHOLEWIN "--convert-final" || goto :failed
 rem The same three for Linux (docs/design.md 12, "One spelling on every platform"; CONVERT_LINUX=0
 rem leaves it out, the checkout then Windows' alone)
-rem (--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt; StackWalker is Windows' alone), each configuration's two made
+rem (--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt and the game's defines, --convert-game-defines;
+rem StackWalker is Windows' alone), each configuration's two made
 rem one by config::platform (--convert-merge-platform), and those three made one by the configurations.
 set WHOLEIN=kpp\whole
 if "%CONVERT_LINUX%"=="0" goto :wholemerge
@@ -137,8 +139,8 @@ for %%c in (debug release final) do if exist kpp\whole-linux-%%c rd /s /q kpp\wh
 for %%c in (debug release final) do if exist kpp\whole-both-%%c rd /s /q kpp\whole-both-%%c
 for %%c in (debug release final) do if exist kpp\whole-freebsd-%%c rd /s /q kpp\whole-freebsd-%%c
 for %%c in (debug release final) do if exist kpp\whole-posix-%%c rd /s /q kpp\whole-posix-%%c
-set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
-set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt --convert-game-defines
+set FREEBSDCONVERT=--convert-platform freebsd --convert-predefines ..\..\tools\ports\freebsd-predefines.txt --convert-game-defines
 call :whole kpp\whole-linux-debug WHOLEPOSIX "%LINUXCONVERT%" || goto :failed
 call :whole kpp\whole-freebsd-debug WHOLEPOSIX "%FREEBSDCONVERT%" || goto :failed
 call :whole kpp\whole-linux-release WHOLEPOSIX "%LINUXCONVERT% --convert-release" || goto :failed
@@ -536,7 +538,7 @@ fc /b kpp\convert_bitfield\convert_bitfield\use.kpp tests\convert_bitfield.expec
 set "STEP=platforms check"
 echo == platforms: tests\convert_platform\platform.cpp converted for Windows and for Linux ^(--convert-platform linux, clang's predefines in tools\ports\linux-predefines.txt^) in debug and release, each configuration's two made one by config::platform ^(--convert-merge-platform^), then the configurations by config::debug; built and run for Windows ^(tests\convert_platform.expected^) and for Linux under WSL ^(tests\convert_platform.linux.expected^)
 if exist kpp\cplat rd /s /q kpp\cplat
-set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt
+set LINUXCONVERT=--convert-platform linux --convert-predefines ..\..\tools\ports\linux-predefines.txt --convert-game-defines
 %KPP% --no-std --quiet --convert-marks --convert kpp\cplat\wd --ext .cpp tests\convert_platform || goto :failed
 %KPP% --no-std --quiet --convert-marks --convert-release --convert kpp\cplat\wr --ext .cpp tests\convert_platform || goto :failed
 %KPP% --no-std --quiet --convert-marks %LINUXCONVERT% --convert kpp\cplat\ld --ext .cpp tests\convert_platform || goto :failed

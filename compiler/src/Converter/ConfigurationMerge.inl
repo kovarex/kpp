@@ -22,6 +22,11 @@ void setConvertNativeTests()
   convertNativeTests = true;
 }
 
+void setConvertGameDefines()
+{
+  convertGameDefines = true;
+}
+
 bool setConvertPlatform(const std::string& platform)
 {
   // (mac: macOS, a POSIX platform as Linux and FreeBSD are, with its own C headers' macros: FileConverterTokens'

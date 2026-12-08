@@ -305,6 +305,8 @@ int compile(int argc, char** argv)
       setConvertMarks();
     else if (arg == "--convert-native-tests")
       setConvertNativeTests();
+    else if (arg == "--convert-game-defines")
+      setConvertGameDefines();
     else if (arg == "--convert-platform" && i + 1 < argc)
     {
       if (!setConvertPlatform(argv[++i]))
