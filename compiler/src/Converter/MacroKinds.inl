@@ -502,6 +502,84 @@
     return false;
   }
 
+  bool namesMacroOfNoConstant(const std::string& body, const std::string& self, const std::map<std::string, std::string>& objects,
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth);
+
+  // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts, by
+  // name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that may
+  // vary or starts an insertion into a stream, or names another of objects whose text is such a value, in turn. A
+  // string's text, a qualified name and spliced text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE
+  // sizeof(SIMD_T)`, a constant) are none.
+  bool textCanBeNoConstant(const std::string& text, const std::map<std::string, std::string>& objects,
+                           const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0)
+  {
+    if (isStringLiterals(text) || isQualifiedName(text))
+      return false;
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) ||
+        (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
+      return true;
+    return depth < 8 && namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1);
+  }
+
+  // Whether an object-like macro's body names another macro of objects (other than self) whose text can be no constant
+  // (textCanBeNoConstant): Blender's UI_view2d.hh, `#define UI_TIME_SCRUB_MARGIN_Y (23 * UI_SCALE_FAC)`, DNA_theme_types.h's
+  // UI_SCALE_FAC `((void)0, U.scale_factor)`, the preferences' scale, which the user changes while Blender runs. Such a
+  // macro is written out at its uses too, as the preprocessor rescans it there: a constant would read the value once, when
+  // the program starts (until 2026-12-08 `const auto UI_TIME_SCRUB_MARGIN_Y = (23 * ((void)0, U.scale_factor));`, read
+  // before Blender read its preferences). A name after `.` or `->` is a member's, a literal's text none.
+  bool namesMacroOfNoConstant(const std::string& body, const std::string& self, const std::map<std::string, std::string>& objects,
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0)
+  {
+    if (objects.empty())
+      return false;
+    std::string previous; // the last token before i outside literals and comments
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          if (body[i] == '\\')
+            ++i;
+        ++i;
+        previous = "\"";
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isdigit((unsigned char)c))
+      {
+        while (i < body.size() && (isIdentChar(body[i]) || body[i] == '.' || body[i] == '\''))
+          ++i; // (a number, `1.5f`, `0x1'0000`)
+        previous = "0";
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        if (previous != "." && previous != "->" && name != self)
+          if (auto o = objects.find(name); o != objects.end() && textCanBeNoConstant(o->second, objects, functionMacroNames, varyingNames, depth))
+            return true;
+        previous = std::move(name);
+        i = e;
+      }
+      else if (c == ' ' || c == '\t')
+        ++i;
+      else
+      {
+        previous = c == '-' && i + 1 < body.size() && body[i + 1] == '>' ? "->" : std::string(1, c);
+        i += previous.size();
+      }
+    }
+    return false;
+  }
+
   // Whether `#define name body` makes name another name for a function or variable, written out at
   // its uses as the preprocessor does: override_printf.h's `#define sprintf trio_sprintf`, which
   // Lua's C++ build is force-included with so that it formats as trio does (a constant of it would

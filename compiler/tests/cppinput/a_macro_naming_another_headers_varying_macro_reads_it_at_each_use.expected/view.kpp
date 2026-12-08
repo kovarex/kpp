@@ -1,0 +1,5 @@
+// Sizes of another header's in the preferences' scale (Blender's UI_view2d.hh), and one of those in turn.
+
+// macro written out at its uses: UI_TIME_SCRUB_MARGIN_Y
+// macro written out at its uses: UI_TIME_CACHE_MARGIN_Y
+const auto UI_MARKER_LINE = 2;

@@ -1949,6 +1949,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, std::set<std::string>> ownValues, definedValues;  // and its macros that are values, left defined and all
   std::map<size_t, std::vector<MacroDirective>> macroDirectives;     // and its #define and #undef lines, in order
   std::map<size_t, std::map<std::string, std::string>> nameMacros;    // and a C++ file's that are another macro's name
+  std::map<size_t, std::map<std::string, std::string>> definedNames;  // (all it defines, one it #undefs after its uses too)
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
@@ -1956,7 +1957,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
-                                                 &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k]))
+                                                 &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k],
+                                                 inputs[k].c ? nullptr : &definedNames[k]))
              .first;
       if (inputs[k].c)
         eraseMacrosOfNothing(it->second);
@@ -2002,18 +2004,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // (a C++ file's macro that is the name of one another header gives, whose text can be no constant: that text, written
     // out at its uses as the other's is; Blender's BKE_layer.hh `#define FOREACH_SELECTED_BASE_END ITER_END`, BLI_iterator.hh's
     // end of the blocks ITER_BEGIN opens, until 2026-12-07 `const auto FOREACH_SELECTED_BASE_END = } callback_end_func(...); }`
-    // in BKE_layer.hh and its name standing in each loop of its includers' code, 17 files whose parse it broke)
+    // in BKE_layer.hh and its name standing in each loop of its includers' code, 17 files whose parse it broke). And a C++
+    // file's macro whose text names such a macro, which the preprocessor rescans at each use (namesMacroOfNoConstant): its
+    // own text, written out at its uses with the other's in it (Blender's UI_view2d.hh, `#define UI_TIME_SCRUB_MARGIN_Y
+    // (23 * UI_SCALE_FAC)`, DNA_theme_types.h's UI_SCALE_FAC the preferences' scale; until 2026-12-08 a constant that read the
+    // scale once, when the program started). The file's own are all it defines (definedNames), also one it #undefs after
+    // its uses (Blender's interface.cc, `#define PREVIEW_TILE_PAD (0.225f * UI_UNIT_X)`).
     for (bool more = true; more;)
     {
       more = false;
       for (size_t h : seen)
-        for (const auto& [name, target] : nameMacros[h])
-          if (auto text = out.find(target); text != out.end() && !out.count(name) &&
-              (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second)))
+        for (const auto& [name, target] : h == k ? definedNames[h] : nameMacros[h])
+        {
+          if (out.count(name))
+            continue;
+          if (!isPlainName(target))
+          {
+            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, &varyingNames))
+            {
+              out.emplace(name, target);
+              more = true;
+            }
+          }
+          else if (auto text = out.find(target);
+                   text != out.end() && (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second) ||
+                                         textCanBeNoConstant(text->second, out, &functionMacroNames, &varyingNames)))
           {
             out.emplace(name, std::string(text->second));
             more = true;
           }
+        }
     }
     return out;
   };
