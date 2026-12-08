@@ -1199,7 +1199,8 @@ jobs:
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section licenses
 
       # A port's conversion (tests/project.ps1, section ports; tools/ports/README.md): tools/ports/convert.py making two
-      # ports' src/ from upstream's files and their recipes, --check, and what it refuses.
+      # ports' src/ from upstream's files and their recipes, and one's C test its tests/converted/, --check, and what it
+      # refuses.
       - name: a port's conversion
         run: pwsh -NoProfile -File compiler/tests/project.ps1 -KppExe "$GITHUB_WORKSPACE/compiler/build/kpp" -Section ports
 

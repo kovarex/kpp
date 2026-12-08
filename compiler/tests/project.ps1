@@ -2367,9 +2367,12 @@ if (Run 'licenses')
 # A port of a C library (tools/ports/README.md): tools/ports/convert.py makes its src/ from upstream's files and its
 # recipe, as convert.cmd converts the game's C libraries: tally, converted for the three platforms and made one text
 # (its _WIN32 group by config::platform), a literal 0 for a pointer written nullptr and two unused parameters kept by
-# the passes, build.kpp's converter set to this kpp's version and the library's test passing; --check finding src/
-# the recipe's output byte for byte, and not after an edit of src/; an upstream file changed refused; score, which uses
-# tally, written with tally's names qualified, its port found beside it or given with --use, and refused without it.
+# the passes, build.kpp's converter set to this kpp's version; tally's C test, upstream's test/tally_test.c, converted
+# with it into tests/converted/ (convert/tests/), a 0 written nullptr and a parameter kept there too, and the port's
+# tests passing, one of them calling the converted test; --check finding src/ and tests/converted/ the recipe's output
+# byte for byte, and not after an edit of either; a port whose tests are converted refused without the library's
+# sources.txt; an upstream file changed refused; score, which uses tally, written with tally's names qualified, its
+# port found beside it or given with --use, and refused without it.
 # The passes build for this host's own target. Written to run on Linux too (pwsh project.ps1 -KppExe
 # compiler/build/kpp -Section ports).
 if (Run 'ports')
@@ -2448,7 +2451,28 @@ int tally_platform(void)
 #endif
 }
 '@
-  $tally = WritePort 'tally' @{ 'tally.h' = $tallyH; 'tally.c' = $tallyC } @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n" } "  l.test(`"tests`");`n"
+  $tallyTestC = @'
+#include <stddef.h>
+#include "tally.h"
+
+static const char* tally_test_name(const tally* t, int verbose)
+{
+  return t != NULL ? "tally" : NULL;
+}
+
+int tally_test_mean(int a, int b)
+{
+  tally t;
+  if (tally_test_name(&t, 0) == 0)
+    return -1;
+  tally_reset(&t);
+  tally_add(&t, a, 1);
+  tally_add(&t, b, 1);
+  return tally_mean(&t);
+}
+'@
+  $tally = WritePort 'tally' @{ 'tally.h' = $tallyH; 'tally.c' = $tallyC; 'test/tally_test.c' = $tallyTestC } `
+    @{ 'interface.txt' = "tally.h`n"; 'includes.txt' = ".`n"; 'sources.txt' = "tally.c`ntally.h`n"; 'tests/sources.txt' = "test/tally_test.c`n" } "  l.test(`"tests`");`n"
   WriteText (Join-Path (Join-Path $tally 'include') 'tally.h') $tallyH
   WriteText (Join-Path (Join-Path $tally 'tests') 'TallyTests.kpp') @'
 test tallyCounts
@@ -2460,29 +2484,48 @@ test tallyCounts
   check(tally_mean(&t) == 5);
   check(tally_platform() == (config::platform == Platform::Windows ? 1 : 2));
 }
+
+test tallysCTest
+{
+  check(tally_test_mean(4, 6) == 5);
+}
 '@
   $version = ((Kpp @('--version')) -join "`n") -replace '(?s)^kpp (\S+?),.*$', '$1'
   $output = Convert @($tally)
   $src = Join-Path (Join-Path $tally 'src') 'tally.kpp'
   $text = if (Test-Path $src) { [IO.File]::ReadAllText($src) } else { '' }
+  $converted = Join-Path (Join-Path (Join-Path (Join-Path $tally 'tests') 'converted') 'test') 'tally_test.kpp'
+  $testText = if (Test-Path $converted) { [IO.File]::ReadAllText($converted) } else { '' }
   if ($code -ne 0 -or $output -notmatch "tally: 2 files, converted for Windows, Linux, FreeBSD by kpp $([regex]::Escape($version)); fix-null: 1 literal 0s written nullptr in 1 files; unused: 2 applied, 0 left, 0 mismatched; checked for $target, debug and release" -or
       $text -notmatch 'tally_valid\(t, nullptr\)' -or $text -notmatch '\[\[maybe_unused\]\] const char\* where' -or $text -notmatch '\[\[maybe_unused\]\] int weight' -or
       $text -notmatch 'if constexpr \(config::platform == Platform::Windows\)' -or
       [IO.File]::ReadAllText((Join-Path $tally 'build.kpp')) -notmatch "l\.converter = `"$([regex]::Escape($version))`";")
   { Fail "convert.py made no src/ as the recipe asks: exit $code`n$output`n$text" }
+  if ($output -notmatch "tally: its tests, 2 files, converted for Windows, Linux, FreeBSD with the library's sources; fix-null: 1 literal 0s written nullptr in 1 files; unused: 1 applied, 0 left, 0 mismatched; checked with src/ for $target, debug and release" -or
+      $testText -notmatch 'tally_test_name\(&t, 0\) == nullptr' -or $testText -notmatch '\[\[maybe_unused\]\] int verbose' -or $testText -notmatch 'tally_add\(&t, a, 1\);')
+  { Fail "convert.py made no tests/converted/ as the recipe asks: exit $code`n$output`n$testText" }
   Push-Location $tally
   try
   {
     $tested = (Kpp @('--test', '--no-server')) -join "`n"
-    if ($code -ne 0 -or $tested -notmatch '1 test, 0 failed') { Fail "the converted tally's test: exit $code`n$tested" }
+    if ($code -ne 0 -or $tested -notmatch '2 tests, 0 failed') { Fail "the converted tally's tests: exit $code`n$tested" }
   }
   finally { Pop-Location }
   $output = Convert @($tally, '--check')
-  if ($code -ne 0 -or $output -notmatch 'tally: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --check on the src/ it wrote: exit $code`n$output" }
+  if ($code -ne 0 -or $output -notmatch 'tally: src/ and tests/converted/ are the conversion of its recipe, byte for byte') { Fail "convert.py --check on the src/ it wrote: exit $code`n$output" }
   [IO.File]::WriteAllText($src, $text.Replace('return 2;', 'return 3;'))
   $output = Convert @($tally, '--check')
-  if ($code -ne 1 -or $output -notmatch 'tally: src/ is not the conversion of its recipe:\s+src/tally\.kpp differs from the conversion from its line \d+') { Fail "convert.py --check on an edited src/: exit $code`n$output" }
+  if ($code -ne 1 -or $output -notmatch 'tally: src/ and tests/converted/ are not the conversion of its recipe:\s+src/tally\.kpp differs from the conversion from its line \d+') { Fail "convert.py --check on an edited src/: exit $code`n$output" }
   [IO.File]::WriteAllText($src, $text)
+  [IO.File]::WriteAllText($converted, $testText.Replace('return -1;', 'return -2;'))
+  $output = Convert @($tally, '--check')
+  if ($code -ne 1 -or $output -notmatch 'tally: src/ and tests/converted/ are not the conversion of its recipe:\s+tests/converted/test/tally_test\.kpp differs from the conversion from its line \d+') { Fail "convert.py --check on an edited tests/converted/: exit $code`n$output" }
+  [IO.File]::WriteAllText($converted, $testText)
+  $sources = Join-Path (Join-Path $tally 'convert') 'sources.txt'
+  Remove-Item $sources
+  $output = Convert @($tally, '--check')
+  if ($code -ne 1 -or $output -notmatch "tally: its tests' conversion \(convert/tests/\) needs convert/sources\.txt, the library's sources") { Fail "convert.py on a port whose tests are converted, without the library's sources.txt: exit $code`n$output" }
+  WriteText $sources "tally.c`ntally.h`n"
   $upstreamC = Join-Path (Join-Path (Join-Path $tally 'upstream') 'tally-1.0') 'tally.c'
   WriteText $upstreamC ($tallyC + "int tally_more(void) { return 0; }`n")
   $output = Convert @($tally, '--check')

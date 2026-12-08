@@ -18,7 +18,7 @@ it is what the recipe gives.
 | `convert/` | the recipe (below) |
 | `src/` | the conversion |
 | `include/` | upstream's C headers, for C code that calls the library (`cInclude`) and for the ports whose recipes read them |
-| `tests/` | the library's tests in kpp (`kpp --test` in the port), and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
+| `tests/` | the library's tests in kpp (`kpp --test` in the port): the port's own, and `tests/converted/`, upstream's tests converted with the library (`convert/tests/`), the conversion's output as `src/` is; and `tests/harness/`, a differential harness: one C driver built with upstream's C and converted with the port, whose two outputs must be the same bytes |
 | `.gitattributes` | `* -text`, as kpp's own: every file checked out as committed, whatever `core.autocrlf` says (Git for Windows sets it true), so upstream's files keep their SHA-256s, `--check` compares the bytes the conversion writes, and a release's tree hash is the same from every machine |
 
 ## The recipe
@@ -46,6 +46,7 @@ below `libraries/NAME/`, and those of a library the recipe uses below `libraries
 | `c-headers.txt` | headers that stay C: parsed with the library, not written, and an include of one imports it |
 | `includer-headers.txt` | `HEADER PROVIDER` a line: a header whose `#if` lines test a macro of a header its includers include first |
 | `expand-macros.txt` | C headers whose function-like macros the converted code uses, written out at their uses; `written-out HEADER`: a header of the port's own (beside this file, `#define`s alone) whose macros are written out wherever the sources use them, before the converter reads them |
+| `tests/` | upstream's tests, which `convert.py` converts with the library into the port's `tests/converted/` (below): this folder's files are read after the recipe's files of their names, as their lines added at their ends (its `sources.txt`, the tests' files below `libraries/NAME/`, after the library's; its `source-edits.txt`, `private-names.txt`, `undefined.txt`..., the tests' own), and its `generated/` and `generated-PLATFORM/` hold the files upstream's build makes for its tests. The tests' files are in folders of their own, none of the library's: a folder's `c-imports.kpp` holds its C imports |
 | `written-out-macros.txt` | the library's own macros, a name a line, written out at each use before the converter reads the code, as C expands them there: those whose uses the converter cannot read as code, a type where a declaration's stands (OpenSSL's `STACK_OF(X509) *chain;`) or braces that one use opens and another closes (`ASN1_SEQUENCE(X509_ALGOR) = { ... } ASN1_SEQUENCE_END(X509_ALGOR)`); a C file's own definition before a use is the one written out there |
 
 ## Making src/
@@ -73,7 +74,13 @@ on. It writes `src/` and sets build.kpp's `converter` to this kpp's version; `--
   reads.
 - **The kpp version** matters too: a newer converter may write other text. Converting again with a newer kpp, and
   `--check` with the one `converter` names, is how a port moves to it.
-- `--work DIR` keeps each platform's conversion, its log and CONVERSION.md, and the passes' outputs.
+- **Upstream's tests**, with `convert/tests/`: after the library's passes, a second conversion of the library's
+  sources and the tests' (the recipe with `convert/tests/`'s lines), whose files that the library's conversion does
+  not write are `tests/converted/`; its passes and checks build `src/` and them as one program, as `kpp --test` builds
+  the port's library and tests. The library's conversion then needs `sources.txt`, which leaves the tests out. `--check`
+  compares `tests/converted/` too, and `--out DIR` writes `DIR/src/` and `DIR/tests/converted/`.
+- `--work DIR` keeps each platform's conversion, its log and CONVERSION.md, and the passes' outputs (the tests' with
+  `tests-` before their names).
 
 ## Checking and releasing a port
 

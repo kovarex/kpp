@@ -24,14 +24,21 @@ PORT is the port's directory:
                        never one of upstream's: a change to upstream's file is source-edits.txt's), which may differ
                        from another platform's only in the macros #if lines test, as the merge makes the conversions
                        one text where their #if branches differ
+  convert/tests/       upstream's tests, converted with the library's sources into PORT/tests/converted/: its files are
+                       read after convert/'s of their names, as their lines added (sources.txt the tests' files, the
+                       library's sources.txt needed then; source-edits.txt, private-names.txt... the tests' own), its
+                       generated/ and generated-PLATFORM/ beside convert/'s; tests/converted/ takes the files that the
+                       library's conversion does not write (each in a folder of the tests' own), and its passes and
+                       checks build src/ and them as one program, as kpp --test builds a port and its tests
 The recipe's paths name the files where convert.cmd finds them: upstream's below libraries/NAME/, and each library
 uses.txt names below libraries/USED/, the C headers of its port's include/. That port is --use USED=DIR, else
 PORT/../kpp-USED: its src/ gives the names the conversion writes qualified (USED::name) and joins the passes' builds,
 with the ports its build.kpp use()s.
 
-Writes PORT/src/ (its .kpp files replaced: src/ is the conversion's, never edited by hand) and this kpp's version into
-build.kpp's converter. --check writes nothing and ends with exit code 1 when src/ is not, byte for byte, what the recipe
-gives; --out DIR writes the result into DIR instead.
+Writes PORT/src/ (its .kpp files replaced: src/ is the conversion's, never edited by hand), with convert/tests/ also
+PORT/tests/converted/, and this kpp's version into build.kpp's converter. --check writes nothing and ends with exit code 1
+when src/ (or tests/converted/) is not, byte for byte, what the recipe gives; --out DIR writes the result into DIR
+instead (with converted tests, into DIR/src/ and DIR/tests/converted/).
 
 --target TARGET[=CLANG], again for each: the kpp targets the passes and the checks build for, KPP_CLANG=CLANG for that
 target's builds when given (windows-gnu on a host that is not Windows: llvm-mingw's clang). Without it, each platform of
@@ -126,6 +133,10 @@ class Port:
         self.converter = converter.group(1) if converter else None
         self.src = os.path.join(self.directory, 'src')
         self.include = os.path.join(self.directory, 'include')
+        # (the library's tests converted from upstream's C: convert/tests/'s recipe writes tests/converted/)
+        self.tests_recipe = os.path.join(self.directory, 'convert', 'tests')
+        self.has_tests = os.path.isdir(self.tests_recipe)
+        self.tests = os.path.join(self.directory, 'tests', 'converted')
 
 
 def upstream(port):
@@ -183,14 +194,32 @@ def used_ports(port, given):
     return found
 
 
-def recipe(port, work, platform):
+def recipe(port, work, platform, tests=False):
     """The recipe as one platform's conversion reads it, in WORK/cfg-PLATFORM: defines-PLATFORM.txt's defines added
     and their names taken out of undefined.txt, the other platforms' left out, and on a host that is not Windows the
     path lists' backslashes written / (not the texts of source-edits.txt and of system-macros-PLATFORM.txt's macros,
-    nor the defines' values). The generated files are not the converter's recipe (generated())."""
-    cfg = os.path.join(work, 'cfg-' + platform)
-    shutil.copytree(os.path.join(port.directory, 'convert'), cfg, ignore=lambda directory, names:
-                    [n for n in names if directory == os.path.join(port.directory, 'convert') and GENERATED.fullmatch(n)])
+    nor the defines' values). The generated files are not the converter's recipe (generated()). With tests, the tests'
+    conversion's, in WORK/cfg-tests-PLATFORM: each file of convert/tests/ added after convert/'s of its name."""
+    convert = os.path.join(port.directory, 'convert')
+    cfg = os.path.join(work, ('cfg-tests-' if tests else 'cfg-') + platform)
+    shutil.copytree(convert, cfg, ignore=lambda directory, names:
+                    [n for n in names if directory == convert and (GENERATED.fullmatch(n) or n == 'tests')])
+    if tests:
+        for name in sorted(os.listdir(port.tests_recipe)):
+            added = os.path.join(port.tests_recipe, name)
+            if GENERATED.fullmatch(name) or not os.path.isfile(added):
+                continue
+            path = os.path.join(cfg, name)
+            text = b''
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    text = f.read()
+            if text and not text.endswith(b'\n'):
+                text += b'\n'
+            with open(added, 'rb') as f:
+                text += f.read()
+            with open(path, 'wb') as f:
+                f.write(text)
     if os.sep != '\\':
         for name in os.listdir(cfg):
             path = os.path.join(cfg, name)
@@ -225,10 +254,12 @@ def recipe(port, work, platform):
     return cfg
 
 
-def generated(port, platform=None):
-    """The files convert/generated/ holds, every platform's, or with platform convert/generated-PLATFORM/'s:
-    {path below upstream's directory, with /: full path}."""
-    directory = os.path.join(port.directory, 'convert', 'generated' + ('-' + platform if platform else ''))
+def generated(port, platform=None, tests=False):
+    """The files convert/generated/ holds, every platform's, or with platform convert/generated-PLATFORM/'s (with tests,
+    convert/tests/generated/'s and generated-PLATFORM/'s, which the tests' conversion reads besides those): {path below
+    upstream's directory, with /: full path}."""
+    directory = os.path.join(port.tests_recipe if tests else os.path.join(port.directory, 'convert'),
+                             'generated' + ('-' + platform if platform else ''))
     return files_below(directory) if os.path.isdir(directory) else {}
 
 
@@ -326,21 +357,27 @@ def kpp_version(kpp, work):
     return m.group(1)
 
 
-def convert(kpp, port, used, work, base):
+def convert(kpp, port, used, work, base, tests=False):
     """Each platform's conversion and their merges: WORK/final/libraries/NAME. A platform with generated files of its
-    own (convert/generated-PLATFORM/) converts from a copy of base with them, WORK/base-PLATFORM."""
+    own (convert/generated-PLATFORM/) converts from a copy of base with them, WORK/base-PLATFORM. With tests, the
+    tests' conversion, the library's sources and the tests' (recipe(), generated()) converted together, in the same
+    places with tests- before their names: WORK/tests-final/libraries/NAME."""
     uses = []
     for u in used:
         uses += ['--convert-library', u.name, u.src]
+    prefix = 'tests-' if tests else ''
+    what = ' of its tests' if tests else ''
     errors = {}
     for platform in port.platforms:
-        cfg = recipe(port, work, platform)
+        cfg = recipe(port, work, platform, tests)
         own = generated(port, platform)
+        own_tests = generated(port, platform, True) if tests else {}
         platform_base = base
-        if own:
-            platform_base = os.path.join(work, 'base-' + platform)
+        if own or own_tests:
+            platform_base = os.path.join(work, prefix + 'base-' + platform)
             shutil.copytree(base, platform_base)
             place(own, os.path.join(platform_base, 'libraries', port.name), 'upstream\'s, or generated/\'s')
+            place(own_tests, os.path.join(platform_base, 'libraries', port.name), 'upstream\'s, or the library\'s generated files')
         libraries = os.path.join(platform_base, 'libraries')
         sources = [os.path.join(libraries, port.name)]
         if os.path.isfile(os.path.join(cfg, 'sources.txt')):
@@ -349,93 +386,137 @@ def convert(kpp, port, used, work, base):
         command = [kpp, '--no-std', '--quiet', '--c-sources', '--convert-marks'] + uses + ['--overrides', cfg]
         if platform != 'windows':
             command += ['--convert-platform', platform, '--convert-predefines', os.path.join(HERE, platform + '-predefines.txt')]
-        command += ['--convert', os.path.join(work, platform), '--convert-base', platform_base, '--ext', '.c,.h,.hpp'] + sources + inputs
-        log = os.path.join(work, platform + '.txt')
+        command += ['--convert', os.path.join(work, prefix + platform), '--convert-base', platform_base, '--ext', '.c,.h,.hpp'] + sources + inputs
+        log = os.path.join(work, prefix + platform + '.txt')
         code = run(command, log)
         errors[platform] = tail(log, 10, 'error:')
         if code != 0 or errors[platform]:
-            fail('%s: the %s conversion failed (exit code %d; %s):\n%s' % (port.name, NAMES[platform], code, log, errors[platform] or tail(log)))
-    merged = os.path.join(work, port.platforms[0])
+            fail('%s: the %s conversion%s failed (exit code %d; %s):\n%s' % (port.name, NAMES[platform], what, code, log, errors[platform] or tail(log)))
+    merged = os.path.join(work, prefix + port.platforms[0])
     posix = [p for p in ('linux', 'freebsd') if p in port.platforms]
     if len(posix) == 2:
-        merged = os.path.join(work, 'linux-freebsd')
-        log = os.path.join(work, 'linux-freebsd.log')
-        if run([kpp, '--convert-merge-platform', os.path.join(work, 'linux'), os.path.join(work, 'freebsd'), merged, 'Linux', 'FreeBSD'], log):
-            fail('%s: Linux\'s and FreeBSD\'s conversions not merged (%s):\n%s' % (port.name, log, tail(log)))
+        merged = os.path.join(work, prefix + 'linux-freebsd')
+        log = os.path.join(work, prefix + 'linux-freebsd.log')
+        if run([kpp, '--convert-merge-platform', os.path.join(work, prefix + 'linux'), os.path.join(work, prefix + 'freebsd'), merged, 'Linux', 'FreeBSD'], log):
+            fail('%s: Linux\'s and FreeBSD\'s conversions%s not merged (%s):\n%s' % (port.name, what, log, tail(log)))
     elif posix:
-        merged = os.path.join(work, posix[0])
+        merged = os.path.join(work, prefix + posix[0])
     if 'windows' in port.platforms and posix:
-        both = os.path.join(work, 'platforms')
-        log = os.path.join(work, 'platforms.log')
-        if run([kpp, '--convert-merge-platform', os.path.join(work, 'windows'), merged, both, 'Windows', ','.join(NAMES[p] for p in posix)], log):
-            fail('%s: Windows\' conversion not merged with the others (%s):\n%s' % (port.name, log, tail(log)))
+        both = os.path.join(work, prefix + 'platforms')
+        log = os.path.join(work, prefix + 'platforms.log')
+        if run([kpp, '--convert-merge-platform', os.path.join(work, prefix + 'windows'), merged, both, 'Windows', ','.join(NAMES[p] for p in posix)], log):
+            fail('%s: Windows\' conversion%s not merged with the others (%s):\n%s' % (port.name, what, log, tail(log)))
         merged = both
-    final = os.path.join(work, 'final')
-    log = os.path.join(work, 'final.log')
+    final = os.path.join(work, prefix + 'final')
+    log = os.path.join(work, prefix + 'final.log')
     if run([kpp, '--convert-merge', merged, merged, final], log):
-        fail('%s: the conversion\'s marks not taken out (--convert-merge, %s):\n%s' % (port.name, log, tail(log)))
+        fail('%s: the conversion\'s marks not taken out%s (--convert-merge, %s):\n%s' % (port.name, what, log, tail(log)))
     result = os.path.join(final, 'libraries', port.name)
     if not files_below(result, '.kpp'):
-        fail('%s: the conversion wrote no .kpp file (%s)' % (port.name, result))
+        fail('%s: the conversion%s wrote no .kpp file (%s)' % (port.name, what, result))
     return result
 
 
-def passes(kpp, port, used, work, src, targets):
-    """The nullptr and unused passes over src (WORK/src, the conversion's copy), then its checks. Their reports."""
-    roots = ['--library-root', port.name, src]
+def tests_of(port, library, both):
+    """The tests' files of the tests' conversion both: those the library's conversion (library) does not write, each
+    in a directory of the tests' own (a directory's c-imports.kpp is one file, its C imports)."""
+    made, own = files_below(both, '.kpp'), files_below(library, '.kpp')
+    directories = {os.path.dirname(name) for name in own}
+    tests = {}
+    for name, full in made.items():
+        if name in own:
+            continue
+        if os.path.dirname(name) in directories:
+            fail('%s: the tests\' file %s is in a directory of the library\'s (%s), which converted tests do not share: a '
+                 'directory\'s c-imports.kpp is its C imports' % (port.name, name, os.path.dirname(name) or '.'))
+        tests[name] = full
+    if not tests:
+        fail('%s: the conversion of its tests wrote no file the library\'s does not (convert/tests/sources.txt lists the '
+             'tests\' files)' % port.name)
+    return tests
+
+
+def passes(kpp, port, used, work, targets, roots, fixed, tests=False):
+    """The nullptr and unused passes over fixed (WORK/src, the conversion's copy, or with tests WORK/tests, its tests'),
+    from builds of roots (kpp's arguments: the library's root, or with tests its root and its tests' as one program, as
+    `kpp --test` builds them), then their checks; with tests, their logs have tests- before their names. Their
+    reports."""
+    prefix = 'tests-' if tests else ''
+    what = ' of its tests' if tests else ''
+    roots = list(roots)
     for u in used:
         roots += ['--library-root', u.name, u.src]
 
     def build(target, options, log):
         return run([kpp, '--target', target.name, '--ext', '.kpp'] + options + roots, log, target.env())
 
-    def before_unused(target, options, log, what):
+    def before_unused(target, options, log, purpose):
         # (a build before the unused pass fails with the names it keeps: any other error, or a failure with no error
         # line, ends the conversion)
         if build(target, options, log) and (other_errors(log) or not tail(log, 1, ': error: the ')):
-            fail('%s: the %s build for %s failed (%s):\n%s' % (port.name, target, what, log, '\n'.join(other_errors(log)[:20]) or tail(log)))
+            fail('%s: the %s build%s for %s failed (%s):\n%s' % (port.name, target, what, purpose, log, '\n'.join(other_errors(log)[:20]) or tail(log)))
 
-    null = os.path.join(work, 'null.txt')
+    null = os.path.join(work, prefix + 'null.txt')
     with open(null, 'wb') as out:
         for t in targets:
-            log = os.path.join(work, 'null-%s.txt' % t)
-            before_unused(t, ['--zero-null-warnings', '--diagnostic-columns', '--errors', '0', '--emit-llvm', os.path.join(work, 'null-%s.ll' % t)], log,
+            log = os.path.join(work, prefix + 'null-%s.txt' % t)
+            before_unused(t, ['--zero-null-warnings', '--diagnostic-columns', '--errors', '0', '--emit-llvm', os.path.join(work, prefix + 'null-%s.ll' % t)], log,
                           'the nullptr pass')
             with open(log, 'rb') as f:
                 out.write(f.read())
-    fixed = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'fix-null.py'), null, src], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    report = [fixed.stdout.decode('utf-8', 'replace').strip()]
-    if fixed.returncode:
-        fail('%s: the nullptr pass failed:\n%s' % (port.name, report[0]))
+    nulls = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'fix-null.py'), null, fixed], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    report = [nulls.stdout.decode('utf-8', 'replace').strip()]
+    if nulls.returncode:
+        fail('%s: the nullptr pass%s failed:\n%s' % (port.name, what, report[0]))
     logs = []
     for config in ('debug', 'release'):
         for t in targets:
-            logs.append(os.path.join(work, 'unused-%s-%s.txt' % (t, config)))
+            logs.append(os.path.join(work, prefix + 'unused-%s-%s.txt' % (t, config)))
             before_unused(t, ['--unused-checks', '--diagnostic-columns', '--errors', '0', '--check'] + (['--release'] if config == 'release' else []),
                           logs[-1], 'the unused pass (%s)' % config)
-    kept = subprocess.run([sys.executable, '-I', os.path.join(REPOSITORY, 'tools', 'unused', 'fix.py'), src] + logs, stdout=subprocess.PIPE,
+    kept = subprocess.run([sys.executable, '-I', os.path.join(REPOSITORY, 'tools', 'unused', 'fix.py'), fixed] + logs, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT)
     text = kept.stdout.decode('utf-8', 'replace').strip()
     report.append(text.splitlines()[-1] if text else '')
     if kept.returncode:
-        fail('%s: the unused pass failed:\n%s' % (port.name, text))
+        fail('%s: the unused pass%s failed:\n%s' % (port.name, what, text))
     for config in ('debug', 'release'):
         for t in targets:
-            log = os.path.join(work, 'check-%s-%s.txt' % (t, config))
+            log = os.path.join(work, prefix + 'check-%s-%s.txt' % (t, config))
             if build(t, ['--unused-checks', '--errors', '0', '--check'] + (['--release'] if config == 'release' else []), log):
-                fail('%s: the %s %s check fails (%s):\n%s' % (port.name, t, config, log, tail(log, 20, 'error') or tail(log)))
+                fail('%s: the %s %s check%s fails (%s):\n%s' % (port.name, t, config, what, log, tail(log, 20, 'error') or tail(log)))
     return report
 
 
-def compare(made, src):
-    """The differences between the conversion's .kpp files and src/'s, one line each."""
+def convert_tests(kpp, port, used, work, base, library, src, targets):
+    """The tests' conversion (convert/tests/'s recipe, convert()), with the library's sources: the files it writes
+    that the library's conversion (library) does not, into WORK/tests; then the passes over them, from builds of src
+    and them as one program. The passes' reports."""
+    tests_base = base
+    common = generated(port, None, True)
+    if common:
+        tests_base = os.path.join(work, 'tests-base')
+        shutil.copytree(base, tests_base)
+        place(common, os.path.join(tests_base, 'libraries', port.name), 'upstream\'s, or the library\'s generated files')
+    both = convert(kpp, port, used, work, tests_base, True)
+    tests = os.path.join(work, 'tests')
+    for name, full in tests_of(port, library, both).items():
+        target = os.path.join(tests, *name.split('/'))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(full, target)
+    return passes(kpp, port, used, work, targets, [src, tests], tests, True)
+
+
+def compare(made, src, label='src/'):
+    """The differences between the conversion's .kpp files and src/'s (or, with label, another directory's), one line
+    each."""
     a, b = files_below(made, '.kpp'), files_below(src, '.kpp') if os.path.isdir(src) else {}
     out = []
     for name in sorted(set(a) | set(b)):
         if name not in b:
-            out.append('the conversion writes %s, which src/ has not' % name)
+            out.append('the conversion writes %s, which %s has not' % (name, label))
         elif name not in a:
-            out.append('src/%s is not the conversion\'s' % name)
+            out.append('%s%s is not the conversion\'s' % (label, name))
         else:
             with open(a[name], 'rb') as f:
                 x = f.read().split(b'\n')
@@ -443,7 +524,7 @@ def compare(made, src):
                 y = f.read().split(b'\n')
             if x != y:
                 line = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
-                out.append('src/%s differs from the conversion from its line %d' % (name, line + 1))
+                out.append('%s%s differs from the conversion from its line %d' % (label, name, line + 1))
     return out
 
 
@@ -463,8 +544,8 @@ def main():
     parser.add_argument('--kpp', help='the kpp that converts (default: KPP, else this repository\'s compiler/build/kpp, else kpp on PATH)')
     parser.add_argument('--target', action='append', default=[], metavar='TARGET[=CLANG]', help='a target the passes and checks build for')
     parser.add_argument('--use', action='append', default=[], metavar='NAME=DIR', help='the port of a library the recipe uses')
-    parser.add_argument('--check', action='store_true', help='write nothing: exit code 1 when src/ is not the recipe\'s output')
-    parser.add_argument('--out', help='write the result into this directory instead of src/')
+    parser.add_argument('--check', action='store_true', help='write nothing: exit code 1 when src/ (or tests/converted/) is not the recipe\'s output')
+    parser.add_argument('--out', help='write the result into this directory instead of src/ (a port with converted tests: into its src/ and tests/converted/)')
     parser.add_argument('--work', help='keep the conversion\'s files in this directory')
     args = parser.parse_args()
     if args.check and args.out:
@@ -487,6 +568,9 @@ def main():
     try:
         port = Port(args.port)
         targets = [Target(*(t.split('=', 1))) for t in args.target] if args.target else default_targets(port)
+        if port.has_tests and not os.path.isfile(os.path.join(port.directory, 'convert', 'sources.txt')):
+            fail('%s: its tests\' conversion (convert/tests/) needs convert/sources.txt, the library\'s sources: without it the '
+                 'library\'s conversion converts every file of upstream\'s, the tests\' among them' % port.name)
         root = upstream(port)
         used = used_ports(port, given)
         project = project_around(work)
@@ -509,24 +593,37 @@ def main():
         result = convert(kpp, port, used, work, base)
         src = os.path.join(work, 'src')
         write(result, src)
-        report = passes(kpp, port, used, work, src, targets)
+        report = passes(kpp, port, used, work, targets, ['--library-root', port.name, src], src)
         count = len(files_below(src, '.kpp'))
+        platforms = ', '.join(NAMES[p] for p in port.platforms)
         print('%s: %s, converted for %s by kpp %s; %s; %s; checked for %s, debug and release' % (
-            port.name, counted(count, 'file'), ', '.join(NAMES[p] for p in port.platforms), version, report[0], report[1], ', '.join(map(str, targets))))
+            port.name, counted(count, 'file'), platforms, version, report[0], report[1], ', '.join(map(str, targets))))
+        tests = None
+        if port.has_tests:
+            report = convert_tests(kpp, port, used, work, base, result, src, targets)
+            tests = os.path.join(work, 'tests')
+            print('%s: its tests, %s, converted for %s with the library\'s sources; %s; %s; checked with src/ for %s, debug and release' % (
+                port.name, counted(len(files_below(tests, '.kpp')), 'file'), platforms, report[0], report[1], ', '.join(map(str, targets))))
+        made = 'src/ and tests/converted/ are' if tests else 'src/ is'
         if args.check:
-            differences = compare(src, port.src)
-            made = ' (build.kpp\'s converter: kpp %s)' % port.converter if port.converter and port.converter != version else ''
+            differences = compare(src, port.src) + (compare(tests, port.tests, 'tests/converted/') if tests else [])
+            converter = ' (build.kpp\'s converter: kpp %s)' % port.converter if port.converter and port.converter != version else ''
             if differences:
-                print('%s: src/ is not the conversion of its recipe%s:\n  %s' % (port.name, made, '\n  '.join(differences)))
+                print('%s: %s not the conversion of its recipe%s:\n  %s' % (port.name, made, converter, '\n  '.join(differences)))
                 return 1
-            print('%s: src/ is the conversion of its recipe, byte for byte' % port.name)
+            print('%s: %s the conversion of its recipe, byte for byte' % (port.name, made))
             return 0
         if args.out:
-            write(src, os.path.abspath(args.out))
-            print('%s: written into %s' % (port.name, os.path.abspath(args.out)))
+            out = os.path.abspath(args.out)
+            write(src, os.path.join(out, 'src') if tests else out)
+            if tests:
+                write(tests, os.path.join(out, 'tests', 'converted'))
+            print('%s: written into %s' % (port.name, out))
             return 0
-        differences = compare(src, port.src)
+        differences = compare(src, port.src) + (compare(tests, port.tests, 'tests/converted/') if tests else [])
         write(src, port.src)
+        if tests:
+            write(tests, port.tests)
         if port.converter is None:
             print('%s: build.kpp names no converter: add `%s.converter = "%s";`' % (port.name, port.name, version))
         elif port.converter != version:
@@ -535,7 +632,7 @@ def main():
             text = re.sub(r'(\.converter\s*=\s*")[^"]*(")', lambda m: m.group(1) + version + m.group(2), text, count=1)
             with open(port.build, 'w', encoding='utf-8', newline='') as f:
                 f.write(text)
-        print('%s: src/ written, %s' % (port.name, counted(len(differences), 'file') + ' changed' if differences else 'as it was'))
+        print('%s: %s written, %s' % (port.name, 'src/ and tests/converted/' if tests else 'src/', counted(len(differences), 'file') + ' changed' if differences else 'as it was'))
         return 0
     except Failure as e:
         print('error: %s' % e)
