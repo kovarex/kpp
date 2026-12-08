@@ -882,10 +882,14 @@
       std::vector<Word> words = split(text);
       if (!expand(words))
         return false;
-      // (a name left unwritten because it is the macro it was made by is 0, as any name C leaves after the expansion)
+      // (a name left unwritten because it is the macro it was made by is 0, as any name C leaves after the expansion; in
+      // code, a space where the words around it need none, after another or a `(` and before a `)`, is left out:
+      // json.hpp's `JSON_CATCH (std::out_of_range&)`, `catch(std::out_of_range&)`)
       out.clear();
-      for (const Word& w : words)
-        out += w.name && w.madeBy.count(w.text) && !code ? "0" : w.text;
+      for (size_t k = 0; k < words.size(); ++k)
+        if (!code || words[k].text != " " ||
+            (!out.empty() && out.back() != ' ' && out.back() != '(' && !(nonSpace(words, k) < words.size() && words[nonSpace(words, k)].text == ")")))
+          out += words[k].name && words[k].madeBy.count(words[k].text) && !code ? "0" : words[k].text;
       return true;
     }
 

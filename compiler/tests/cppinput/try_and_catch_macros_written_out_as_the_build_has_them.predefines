@@ -1,0 +1,2 @@
+#define __cpp_exceptions 199711L
+#define __EXCEPTIONS 1

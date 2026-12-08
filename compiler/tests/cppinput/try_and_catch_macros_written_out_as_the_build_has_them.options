@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines try_and_catch_macros_written_out_as_the_build_has_them.predefines

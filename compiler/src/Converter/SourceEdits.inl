@@ -2618,6 +2618,24 @@ namespace
     return any;
   }
 
+  // Whether a macro's text (collapsed, without comments) is the head of a catch clause, `catch(exception)`: json.hpp's
+  // JSON_CATCH and JSON_INTERNAL_CATCH where the build has exceptions, after a try block that its JSON_TRY, `try`, opens.
+  bool catchHead(const std::string& text)
+  {
+    size_t open = text.compare(0, 5, "catch") == 0 ? text.find_first_not_of(' ', 5) : std::string::npos;
+    if (open == std::string::npos || text[open] != '(')
+      return false;
+    int depth = 0;
+    for (size_t i = open; i < text.size(); ++i)
+      if (size_t end = cMacroLiteralEnd(text, i); end != i)
+        i = end;
+      else if (text[i] == '(')
+        ++depth;
+      else if (text[i] == ')' && --depth == 0)
+        return i + 1 == text.size();
+    return false;
+  }
+
   // Whether a macro's text (collapsed, without comments) is a template's head alone, `template<...>`: json.hpp's
   // NLOHMANN_BASIC_JSON_TPL_DECLARATION, basic_json's eleven parameters, before the functions of a basic_json.
   bool templateHead(const std::string& text)
@@ -2645,7 +2663,8 @@ namespace
   // written out where C++ reads them as declarations at namespace scope: a use that starts a declaration (the first word
   // on its line, or after a `;`, `{` or `}`) where each brace open is a namespace's, a linkage block's (`extern "C" {`)
   // or one that a use written out opened, and whose text closes only such braces; written on its line, so that the lines
-  // after it stay where they were. Wherever they are: diagnostic pragmas (nothing); an access specifier where its `:`
+  // after it stay where they were. Wherever they are: diagnostic pragmas (nothing), the heads of a try block, a catch
+  // clause (a function-like macro's, written out with its arguments) or statements; an access specifier where its `:`
   // follows. Empty where it writes none out.
   std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses)
   {
@@ -2713,6 +2732,22 @@ namespace
           from = token.end;
           continue;
         }
+        if (use.text == "try" || catchHead(use.text) || statementHeads(use.text, {}))
+        {
+          out.append(text, from, token.begin - from);
+          out += use.text;
+          from = use.end;
+          read(configured, token, false);
+          // (a function-like macro's arguments, read as the code they are)
+          while (i < use.end && cppNextTextToken(configured, i, lineStart, token))
+            read(configured, token, false);
+          continue;
+        }
+        if (use.end != token.end)
+        {
+          read(configured, token, false); // (a function-like macro of another text: as written)
+          continue;
+        }
         if (use.text == "public" || use.text == "protected" || use.text == "private")
         {
           size_t k = i;
@@ -2768,12 +2803,14 @@ namespace
 // namespaces opened or closed alone is one too: writeOutNamespaceMacros writes out those of one body. And those of
 // json.hpp that the parse cannot read as a name, in one definition at least: an access specifier (`#define
 // JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests), diagnostic pragmas (JSON_HEDLEY_DIAGNOSTIC_PUSH,
-// `_Pragma("clang diagnostic push")` with clang) and a template's head (NLOHMANN_BASIC_JSON_TPL_DECLARATION,
-// `template<template<typename, typename, typename...> class ObjectType, ...>`, before `std::string to_string(const
-// NLOHMANN_BASIC_JSON_TPL& j)`).
+// `_Pragma("clang diagnostic push")` with clang), a try block's head (`#define JSON_TRY try`, `if(true)` without
+// exceptions) and, function-like, a catch clause's (`#define JSON_CATCH(exception) catch(exception)`, `if(false)`), and
+// a template's head (NLOHMANN_BASIC_JSON_TPL_DECLARATION, `template<template<typename, typename, typename...> class
+// ObjectType, ...>`, before `std::string to_string(const NLOHMANN_BASIC_JSON_TPL& j)`).
 std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
 {
   std::map<std::string, std::set<std::string>> bodies;
+  std::set<std::string> catches; // (function-like macros of a catch clause's head, in a definition at least)
   for (const std::string* text : texts)
   {
     if (text->find("define") == std::string::npos)
@@ -2798,15 +2835,21 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
         continue;
       size_t k = line.find_first_not_of(' ', after);
       std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
-      if (!name.empty() && !(k + name.size() < line.size() && line[k + name.size()] == '('))
+      if (name.empty())
+        continue;
+      if (!(k + name.size() < line.size() && line[k + name.size()] == '('))
         bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
+      else if (size_t close = line.find(')', k + name.size());
+               close != std::string::npos && catchHead(cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1)))))
+        catches.insert(name);
     }
   }
-  std::set<std::string> names;
+  std::set<std::string> names = catches;
   for (const auto& [name, of] : bodies)
     for (const std::string& body : of)
       if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside || body == "public" || body == "protected" ||
-                                                             body == "private" || diagnosticPragmasOnly(body) || templateHead(body))
+                                                             body == "private" || body == "try" || diagnosticPragmasOnly(body) ||
+                                                             templateHead(body))
         names.insert(name);
   // (and those that name them, at any depth)
   for (bool more = !names.empty(); more;)

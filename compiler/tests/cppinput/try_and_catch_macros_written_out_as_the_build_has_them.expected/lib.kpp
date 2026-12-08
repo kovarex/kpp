@@ -1,0 +1,32 @@
+/* A library's exception macros, as json.hpp's: try and catch where the build has exceptions, if (true) and if (false)
+ * where it has none. */
+// macro written out at its uses: LIB_TRY
+
+namespace lib
+{
+class Numbers
+{
+  public:
+    i32 at(i32 index) const
+    {
+        try
+        {
+            return this->checked(index);
+        }
+        catch (std::OutOfRange&)
+        {
+            return -1;
+        }
+    }
+
+  private:
+    i32 checked(i32 index) const
+    {
+        if (index < 0 || index > 2)
+            throw std::OutOfRange("index");
+        return this->values[index];
+    }
+
+    i32 values[3] = {1, 2, 3};
+};
+}  // namespace lib

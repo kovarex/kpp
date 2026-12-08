@@ -283,10 +283,11 @@
     };
     std::vector<DeclarationUse> declarationUses;
     // C++: the uses in its code of the macros that open or close braces (SourceConfiguration's braceMacros), each with
-    // the text C has there (braceMacroText), in a file's own run (SourceConfiguration's `of`).
+    // the text C has there (braceMacroText), in a file's own run (SourceConfiguration's `of`): from its name to its end,
+    // a function-like one's `)`.
     struct BraceUse
     {
-      uint32_t at;
+      uint32_t at, end;
       std::string name, text;
     };
     std::vector<BraceUse> braceUses;
@@ -1617,10 +1618,35 @@
             if (!braceMacros->count(name))
               return;
             auto t = table.find(name);
-            if (t == table.end() || isFunctionMacroEntry(t->second) || t->second.find("##") != std::string::npos)
+            if (t == table.end())
               return;
             std::set<std::string> hidden = {name};
-            out.braceUses.push_back({uint32_t(at), name, braceMacroText(t->second, table, *braceMacros, hidden)});
+            if (isFunctionMacroEntry(t->second))
+            {
+              // (a function-like one, its arguments on its line: json.hpp's `JSON_CATCH (std::out_of_range&)`, written out
+              // with them, as C has it)
+              size_t open = at + name.size(), close = open;
+              while (open < end && (text[open] == ' ' || text[open] == '\t'))
+                ++open;
+              if (open >= end || text[open] != '(')
+                return;
+              int depth = 0;
+              for (close = open; close < end; ++close)
+                if (text[close] == '"' || (text[close] == '\'' && !isDigitSeparator(text, close)))
+                  for (char quote = text[close++]; close < end && text[close] != quote; ++close)
+                    close += text[close] == '\\';
+                else if (text[close] == '(')
+                  ++depth;
+                else if (text[close] == ')' && --depth == 0)
+                  break;
+              std::string written;
+              if (close >= end || !IfEval::writeOutMacros(std::string(text.substr(at, close + 1 - at)), table, written, nullptr, true))
+                return;
+              out.braceUses.push_back({uint32_t(at), uint32_t(close + 1), name, braceMacroText(written, table, *braceMacros, hidden)});
+              return;
+            }
+            if (t->second.find("##") == std::string::npos)
+              out.braceUses.push_back({uint32_t(at), uint32_t(at + name.size()), name, braceMacroText(t->second, table, *braceMacros, hidden)});
           });
         continue;
       }
