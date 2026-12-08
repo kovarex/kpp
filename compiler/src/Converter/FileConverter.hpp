@@ -2758,8 +2758,11 @@
       uint32_t from = 0, to = UINT32_MAX;
       std::string body;
       bool functionLike = false;
+      bool writtenOut = false; // its #define line is "written out at its uses" (macroToKppText), no constant
     };
     std::map<std::string, std::vector<OwnMacroDefinition>> ownMacroDefinitions;
+    // Set by macroToKppText where the #define line it converts is written out at its uses (OwnMacroDefinition::writtenOut).
+    bool definitionWrittenOut = false;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).
     const Preprocessed* preprocessed = nullptr;
     // `#pragma pack(push, 1)` to its `#pragma pack(pop)`: the classes defined there are [[packed]]

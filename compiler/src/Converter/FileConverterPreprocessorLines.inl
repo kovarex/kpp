@@ -489,6 +489,7 @@
         // that calls a function-like macro whose text can be no constant (callsMacroOfNoConstant: libmv's `#define LG
         // VLOG(1)`), wherever the file sees that one (functionMacrosSeen).
         counts.add("spliced macros");
+        definitionWrittenOut = true;
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
         // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
         // the lines a continued definition took stay, blank)
@@ -1117,6 +1118,7 @@
         }
         else if (word == "define")
         {
+          std::string defined;
           {
             size_t n = rest.find_first_not_of(" \t");
             size_t e = n == std::string::npos ? n : rest.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", n);
@@ -1133,9 +1135,13 @@
               if (!definition.functionLike)
                 definition.body = objectMacroBody(line);
               own.push_back(std::move(definition));
+              defined = name;
             }
           }
+          definitionWrittenOut = false;
           std::string replacement = macroToKpp(line, offset);
+          if (!defined.empty() && definitionWrittenOut)
+            ownMacroDefinitions[defined].back().writtenOut = true;
           if (!replacement.empty())
           {
             replace(offset, length, replacement);
