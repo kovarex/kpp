@@ -1,0 +1,10 @@
+// The preferences, which the user changes while the program runs (Blender's DNA_userdef_types.h and DNA_theme_types.h).
+
+struct UserDef
+{
+  f32 scale_factor;
+};
+
+extern UserDef U;
+
+// macro written out at its uses: UI_SCALE_FAC

@@ -18,7 +18,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   const std::set<std::string>* writtenOut = nullptr, std::set<std::string>* values = nullptr,
   std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
   const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr,
-  std::map<std::string, std::string>* names = nullptr)
+  std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`)
@@ -202,9 +202,19 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text.
           if (objects && objects->count(body))
             body = objects->at(body);
-          // (one of another header's, which this header's includers see too, as the file's names: visibleObjectMacros)
-          else if (names && isPlainName(body) && body != line.substr(p, nameEnd - p) && !macros.count(body))
-            (*names)[line.substr(p, nameEnd - p)] = body;
+          // (one of another header's, which this header's includers see too, as the file's names: visibleObjectMacros; and a
+          // value that names other names, one of which may be such a macro whose text can be no constant there; definedNames
+          // all of them, also one the file #undefs after its uses, as definedObjects)
+          else if ((names || definedNames) &&
+                   ((isPlainName(body) && body != line.substr(p, nameEnd - p) && !macros.count(body)) ||
+                    (!isStringLiterals(body) && !isPlainName(body) &&
+                     std::any_of(body.begin(), body.end(), [](char c) { return isalpha((unsigned char)c) || c == '_'; }))))
+          {
+            if (names)
+              (*names)[line.substr(p, nameEnd - p)] = body;
+            if (definedNames)
+              (*definedNames)[line.substr(p, nameEnd - p)] = body;
+          }
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects)
