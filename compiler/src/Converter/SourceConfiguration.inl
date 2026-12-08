@@ -1238,6 +1238,7 @@ struct SourceConfiguration::Impl
   MacroTable cDefines;        // then: cLibraryDefines and the library's defines.txt
   std::vector<std::string> cDefineErrors;          // defines.txt's lines that name no platform the converter knows
   std::map<std::string, std::string> cNameDefines; // the defines.txt ones that are a name (STBIW_ZLIB_COMPRESS=zlib_compress_stb_adapter)
+  std::map<std::string, std::string> cStringDefines; // and those that are string literals (OpenSSL's OPENSSLDIR="/etc/ssl")
   std::set<std::string> cEmptyDefines;             // the defines.txt ones that are empty (trio's TRIO_PUBLIC=)
   std::set<std::string> cPrivateNames;             // private-names.txt: names the library keeps to its files (stb_truetype's stbrp_*)
   std::map<std::string, std::string> cIncluderHeaders; // includer-headers.txt: a header, by file name -> the header its includers include first

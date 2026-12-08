@@ -1650,7 +1650,7 @@
               noteFmtMacroArguments(use.args, args);
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
               if (in.c)
-                expansion = cRenameTagsIn(expansion);
+                expansion = cStaticRenamesIn(cRenameTagsIn(expansion), use.begin);
               if (in.c && level == 0 && !inFunctionBody(use.begin))
                 expansion = cUnwrapDeclaratorNamesIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
@@ -1694,6 +1694,24 @@
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)
                   end = uint32_t(next + 1); // (`HANDLE_CASE(...);`: the use's `;` was its break's)
+                // (C: the functions a use at file scope declares through their type's alias and defines, or the file or
+                // another file does, without that declaration, cFunctionsDeclaredByTypeIn)
+                if (in.c && atFileScope(use.begin) && expansion.find(';') != std::string::npos)
+                {
+                  if (!cFileFunctionsRead)
+                  {
+                    cFileFunctionsRead = true;
+                    for (Decl* d : in.parsed->decls)
+                      if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && f->body &&
+                                                                   f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
+                        cFileFunctions.insert(std::string(symbols.name(f->name.last().symbol)));
+                  }
+                  int declaredByType = 0;
+                  expansion = cFunctionsDeclaredByTypeIn(expansion, cFileFunctions, definedFunctions, declaredByType);
+                  if (declaredByType)
+                    counts.add("C functions a macro's expansion at file scope declares through their type's alias: the "
+                               "declarations removed (the function's)", declaredByType);
+                }
                 // (C: the statics a use at file scope declares, `private` as the parse's are, cPrivateStatics)
                 int privateStatics = 0;
                 if (in.c && cPrivate && expansion.find("static") != std::string::npos && atFileScope(use.begin))
@@ -1724,10 +1742,28 @@
       {
         for (const Preprocessed::DeclarationUse& use : preprocessed->declarationUses)
         {
+          std::vector<std::string> args;
+          for (auto [b, e] : use.args)
+            args.push_back(applyEdits(edits, b, e, true));
+          // (the expansion's own text with this file's renamed statics renamed, cStaticRenamesIn, as the arguments' are:
+          // OpenSSL's decode_der2key.c's `#define dh_free (free_key_fn *)DH_free` in a use of its MAKE_DECODER; not the
+          // part of a word an argument's text is pasted to, `name##_desc`)
+          auto renamedPiece = [&](size_t k) -> std::string
+          {
+            const std::string& piece = use.pieces[k];
+            size_t from = 0, to = piece.size();
+            if (k > 0 && !args[k - 1].empty() && isIdentChar(args[k - 1].back()))
+              while (from < to && isIdentChar(piece[from]))
+                ++from;
+            if (k < args.size() && !args[k].empty() && isIdentChar(args[k].front()))
+              while (to > from && isIdentChar(piece[to - 1]))
+                --to;
+            return piece.substr(0, from) + cStaticRenamesIn(piece.substr(from, to - from), use.begin) + piece.substr(to);
+          };
           std::string written = applyEdits(edits, use.begin, use.begin, true);
           for (size_t k = 0; k < use.args.size(); ++k)
-            written += use.pieces[k] + applyEdits(edits, use.args[k].first, use.args[k].second, true);
-          edits.push_back({use.begin, use.end - use.begin, written + use.pieces.back()});
+            written += renamedPiece(k) + args[k];
+          edits.push_back({use.begin, use.end - use.begin, written + renamedPiece(use.pieces.size() - 1)});
           counts.add("C declarations through a macro written as its expansion");
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
@@ -2467,6 +2503,7 @@
     // C: a struct the library's core declares and each of its drivers completes in its own files (SDL3's SDL_WindowData,
     // ConvertToKpp's cDriverTags), as this file sees it (CDriverTag)
     const std::map<std::string, CDriverTag>* cDriverTags = nullptr;
+    const std::set<std::string>* cDriverTagAliases = nullptr; // (the core's typedefs of those structs, renamed as they are)
     // and of each such struct the definition each file of the conversion sees (its file; SIZE_MAX: none, the core's), and
     // the file of each declaration of the conversion at file scope or in a struct (where a pointer to it is the core's)
     const std::map<std::string, std::vector<size_t>>* cDriverTagDefiners = nullptr;
@@ -2589,6 +2626,10 @@
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;
+    // C: the functions this file defines at file scope, by name, read at the first use of a macro there
+    // (cFunctionsDeclaredByTypeIn)
+    std::set<std::string> cFileFunctions;
+    bool cFileFunctionsRead = false;
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (convertToKpp).
     const std::set<std::string>* namespaceFunctions = nullptr;
     // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s

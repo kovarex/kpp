@@ -4125,6 +4125,7 @@
             (!inClassBody(t.offset) ||
              (!cMemberNameAt(i) && ((cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
                                     (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
+                                    (cDriverTagAliases && cDriverTagAliases->count(std::string(spelling(i)))) ||
                                     (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))))
           if (auto renamed = cStaticRenames->find(std::string(spelling(i))); renamed != cStaticRenames->end())
           {
@@ -4431,7 +4432,7 @@
             // (without the marks around the arguments its function-like macros put in rewritten, as an expansion's are
             // written: OpenSSL's `#define DSA_COMMON_SETTABLE_CTX_PARAMS OSSL_PARAM_uint(..., NULL), ...`, whose NULL, a
             // system header's `((void*)0)`, was written `\x04(nullptr)\x05`, which no lexer reads)
-            std::string written = withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i))));
+            std::string written = cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)))), t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -4468,7 +4469,7 @@
             bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset, name);
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
-            std::string written = in.c                        ? withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name))
+            std::string written = in.c                        ? cStaticRenamesIn(withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)), t.offset)
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
                                                               : *body;
             written = withFileAndLine(written, t.offset);

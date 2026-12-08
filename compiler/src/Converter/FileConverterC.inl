@@ -3076,6 +3076,149 @@
       }
       return out;
     }
+    // C: a macro's expansion at file scope that declares a function through its type's alias before defining it, OpenSSL's
+    // providers' (MAKE_ENCODER's `static OSSL_FUNC_encoder_encode_fn rsa_to_PrivateKeyInfo_der_encode;`, then `static int
+    // rsa_to_PrivateKeyInfo_der_encode(void *ctx, ...) { ... }`): the declaration goes, as functionDeclaredByType removes
+    // one the parse reads; kpp read it as a variable of the function's name, "declared twice" (1,361 errors of kpp's check
+    // of OpenSSL's conversion). A declaration is one at the expansion's top level of words only and one name, `[static]
+    // T NAME;` (no pointer, bound, initializer, typedef or tag), and it goes when the expansion defines a function of its
+    // name (`NAME(...) {`), the file does (defined), or, without static, another file (definedFunctions): C refuses an
+    // object and a function of one name in one scope, and a program that links has no object of a function's name, so T
+    // is a function type. Its line breaks stay. removed counts the declarations.
+    static std::string cFunctionsDeclaredByTypeIn(const std::string& expansion, const std::set<std::string>& defined,
+                                                  const std::set<std::string>* definedFunctions, int& removed)
+    {
+      struct Piece
+      {
+        size_t begin = 0, end = 0; // (a top-level declaration's text, its `;` included)
+        std::string name;
+        bool isStatic = false;
+      };
+      std::vector<Piece> declarations;
+      std::set<std::string> definedHere;
+      auto skipQuoted = [&](size_t i)
+      {
+        char quote = expansion[i];
+        size_t end = i + 1;
+        while (end < expansion.size() && expansion[end] != quote)
+          end += expansion[end] == '\\' ? 2 : 1;
+        return std::min(end + 1, expansion.size());
+      };
+      int depth = 0;
+      size_t start = 0; // (where the top-level piece being read starts)
+      std::vector<std::string> words;
+      bool onlyWords = true;
+      std::string lastWord; // (the word just before a top-level `(`: a function's name if a `{` follows its `)`)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char c = expansion[i];
+        if (c == '"' || c == '\'')
+        {
+          i = skipQuoted(i);
+          onlyWords = onlyWords && depth > 0;
+          continue;
+        }
+        if (c == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          bool block = expansion[i + 1] == '*';
+          size_t close = block ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          i = close == std::string::npos ? expansion.size() : close + (block ? 2 : 0);
+          continue;
+        }
+        if (isalpha((unsigned char)c) || c == '_')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && (isalnum((unsigned char)expansion[end]) || expansion[end] == '_'))
+            ++end;
+          std::string word = expansion.substr(i, end - i);
+          if (depth == 0)
+          {
+            size_t open = expansion.find_first_not_of(" \t\r\n", end);
+            if ((word == "__attribute__" || word == "__declspec") && open != std::string::npos && expansion[open] == '(')
+            {
+              int inner = 0; // (an attribute's parentheses: no word of the declaration)
+              for (; open < expansion.size(); ++open)
+                if (expansion[open] == '(')
+                  ++inner;
+                else if (expansion[open] == ')' && --inner == 0)
+                  break;
+              i = std::min(open + 1, expansion.size());
+              continue;
+            }
+            words.push_back(word);
+            lastWord = word;
+          }
+          i = end;
+          continue;
+        }
+        if (c == '(' || c == '[' || c == '{')
+        {
+          if (depth == 0 && c == '(' && !lastWord.empty())
+          {
+            int inner = 0;
+            size_t close = i;
+            for (; close < expansion.size(); ++close)
+              if (expansion[close] == '"' || expansion[close] == '\'')
+                close = skipQuoted(close) - 1;
+              else if (expansion[close] == '(')
+                ++inner;
+              else if (expansion[close] == ')' && --inner == 0)
+                break;
+            size_t after = close < expansion.size() ? expansion.find_first_not_of(" \t\r\n", close + 1) : std::string::npos;
+            if (after != std::string::npos && expansion[after] == '{')
+              definedHere.insert(lastWord);
+          }
+          if (depth == 0)
+            onlyWords = false;
+          ++depth;
+          ++i;
+          continue;
+        }
+        if ((c == ')' || c == ']' || c == '}') && depth > 0)
+        {
+          if (--depth == 0 && c == '}')
+          {
+            start = i + 1; // (a definition's or a type's body ends a top-level piece)
+            words.clear();
+            onlyWords = true;
+            lastWord.clear();
+          }
+          ++i;
+          continue;
+        }
+        if (depth == 0 && c == ';')
+        {
+          bool tag = std::any_of(words.begin(), words.end(), [](const std::string& w)
+                                 { return w == "typedef" || w == "struct" || w == "union" || w == "enum"; });
+          if (onlyWords && words.size() >= 2 && !tag)
+          {
+            size_t begin = expansion.find_first_not_of(" \t\r\n", start);
+            declarations.push_back({begin, i + 1, words.back(), std::find(words.begin(), words.end(), "static") != words.end()});
+          }
+          start = i + 1;
+          words.clear();
+          onlyWords = true;
+          lastWord.clear();
+          ++i;
+          continue;
+        }
+        if (depth == 0 && !isspace((unsigned char)c))
+          onlyWords = false;
+        ++i;
+      }
+      std::string out = expansion;
+      for (auto it = declarations.rbegin(); it != declarations.rend(); ++it)
+      {
+        bool function = definedHere.count(it->name) || defined.count(it->name) ||
+                        (!it->isStatic && definedFunctions && definedFunctions->count(it->name));
+        if (!function)
+          continue;
+        std::string breaks(size_t(std::count(out.begin() + it->begin, out.begin() + it->end, '\n')), '\n');
+        out.replace(it->begin, it->end - it->begin, breaks);
+        ++removed;
+      }
+      return out;
+    }
     // The name a declaration in a macro's expansion declares, its words from `from` on: the last before its parameters,
     // initializer, bounds or end, past GCC's and MSVC's attributes, or the one after `(*` (a pointer to a function).
     static std::string cDeclaredNameIn(const std::string& text, size_t from)
@@ -3979,6 +4122,76 @@
           counts.add("C tags another name of the library has too written with their keyword");
         }
         keyword = word == "struct" || word == "union" || word == "enum" ? word : std::string();
+        i = end;
+      }
+      return out;
+    }
+    // C: this file's names that another file declares too (cStaticRenames and its aliases, fileAliasRenames, renamed with
+    // the file's name wherever its code names them) in a macro's expansion written out at offset, which no token of the
+    // file's is: OpenSSL's decode_der2key.c and decode_msblob2key.c each `typedef void free_key_fn(void *);`, and
+    // decode_der2key.c's `#define dh_free (free_key_fn *)DH_free`, which MAKE_DECODER's expansion names, kept
+    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). Not a member's name, after `.` or
+    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt).
+    std::string cStaticRenamesIn(const std::string& expansion, uint32_t offset)
+    {
+      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty())
+        return expansion;
+      std::string out;
+      out.reserve(expansion.size());
+      bool member = false; // (the last token was `.` or `->`)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          member = false;
+          continue;
+        }
+        if (isdigit((unsigned char)ch))
+        {
+          size_t end = i; // (a number's letters, `0x1fUL`, are no name)
+          while (end < expansion.size() && (isIdentChar(expansion[end]) || expansion[end] == '.'))
+            ++end;
+          out.append(expansion, i, end - i);
+          i = end;
+          member = false;
+          continue;
+        }
+        if (!(isalpha((unsigned char)ch) || ch == '_'))
+        {
+          out += ch;
+          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-'))
+            member = true;
+          else if (!isspace((unsigned char)ch))
+            member = false;
+          ++i;
+          continue;
+        }
+        size_t end = i;
+        while (end < expansion.size() && isIdentChar(expansion[end]))
+          ++end;
+        std::string word = expansion.substr(i, end - i);
+        const std::string* renamed = nullptr;
+        if (!member && cStaticRenames)
+          if (auto found = cStaticRenames->find(word); found != cStaticRenames->end())
+            renamed = &found->second;
+        if (!member && !renamed)
+          if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
+            renamed = &found->second;
+        if (renamed)
+        {
+          out += *renamed;
+          counts.add("C statics and aliases another file declares too renamed with their file's name in macros' expansions");
+        }
+        else
+          out += word;
+        member = false;
         i = end;
       }
       return out;
