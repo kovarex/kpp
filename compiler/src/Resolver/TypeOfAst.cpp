@@ -3537,7 +3537,11 @@ auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
     }
   }
   if (walk)
+  {
+    std::lock_guard l(walk->mutex);
+    walk->putBackRewrites(); // (a walk of the declaration again finds it as written: Walker::noteRewrite)
     units.insert(walk.get());
+  }
   if (Dependencies* type = d->typeDependencies.load(std::memory_order_acquire))
     units.insert(type);
   forgetErrorsOf(units);

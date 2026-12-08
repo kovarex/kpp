@@ -1,0 +1,126 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a call whose arguments its walk rewrote, packed into a Text for a Text parameter (`show(5)` of show(Text)) or arranged by type for a function's defaults (`build(1, PlaySound::False)` of build(i32, Direction = North, PlaySound = True)), in a function's body, a lambda, a data member's initializer and a default argument, after an edit adds in another file an overload that takes the arguments as they are written (show(i32), build(i32, PlaySound)), and after the edit that takes it out again: each walk finds the calls as written, not as the last walk left them
+// steps: incremental
+//--- step: a Text parameter and a function's defaults
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Holder
+{
+  i32 shown = show(6);
+};
+
+i32 twice(i32 value = show(8)) { return value * 2; }
+
+int main()
+{
+  auto later = [] { return show(7); };
+  Holder holder;
+  std::println(show(5), " ", holder.shown, " ", later(), " ", twice(), " ", build(1, PlaySound::False));
+  return 0;
+}
+// expect: 1 1 1 2 13
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  (void)direction;
+  (void)sound;
+  return at * 10 + 3;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }
+//--- step: an overload for the arguments as written added in another file
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Holder
+{
+  i32 shown = show(6);
+};
+
+i32 twice(i32 value = show(8)) { return value * 2; }
+
+int main()
+{
+  auto later = [] { return show(7); };
+  Holder holder;
+  std::println(show(5), " ", holder.shown, " ", later(), " ", twice(), " ", build(1, PlaySound::False));
+  return 0;
+}
+// expect: 2 2 2 4 12
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  (void)direction;
+  (void)sound;
+  return at * 10 + 3;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }
+i32 show(i32 value) { return value * 0 + 2; }
+
+i32 build(i32 at, PlaySound sound)
+{
+  (void)sound;
+  return at * 10 + 2;
+}
+//--- step: the overloads taken out again
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Holder
+{
+  i32 shown = show(6);
+};
+
+i32 twice(i32 value = show(8)) { return value * 2; }
+
+int main()
+{
+  auto later = [] { return show(7); };
+  Holder holder;
+  std::println(show(5), " ", holder.shown, " ", later(), " ", twice(), " ", build(1, PlaySound::False));
+  return 0;
+}
+// expect: 1 1 1 2 13
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  (void)direction;
+  (void)sound;
+  return at * 10 + 3;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }

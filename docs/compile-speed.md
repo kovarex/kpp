@@ -246,8 +246,11 @@ codegen made is dropped and made anew. A declaration's declared type and the com
 walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
 without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
 compared with what they found before, and one that finds another declaration where such a reader took its old
-answer makes the build one from scratch. Only a server's builds record, so a build in its own process pays
-nothing for it.
+answer makes the build one from scratch. A walk also rewrites some of the nodes it types (it packs a Text's pieces
+into one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value
+explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before
+the unit is walked or checked again, which so decides anew from the code as written. Only a server's builds
+record, so a build in its own process pays nothing for it.
 
 ### Codegen's kept session
 

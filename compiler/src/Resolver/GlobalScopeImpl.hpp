@@ -122,6 +122,14 @@ struct DependencyList
   std::vector<std::pair<uint8_t, const void*>> uses;
 };
 
+// A field of a parsed file's node as it was before a walk rewrote it (Walker::noteRewrite): its address and its bytes.
+struct Rewrite
+{
+  void* at;
+  uint32_t size;
+  alignas(8) unsigned char was[16];
+};
+
 // A unit's dependencies. Several threads may record into one (a declared type two threads compute
 // at once): each records into a list of its own, merged when its part of the work ends.
 struct Dependencies
@@ -134,6 +142,7 @@ struct Dependencies
 
     std::atomic<bool> held{false};
   } mutex;
+  bool tidied = true; // (beside the lock: the record stays 64 bytes)
   void add(DependencyList& part)
   {
     if (part.names.empty() && part.uses.empty())
@@ -150,9 +159,31 @@ struct Dependencies
     tidied = true;
     return list;
   }
+  void noteRewrite(void* at, size_t size)
+  {
+    std::lock_guard lock(mutex);
+    if (!rewrites)
+      rewrites = std::make_unique<std::vector<Rewrite>>();
+    Rewrite& r = rewrites->emplace_back();
+    r.at = at;
+    r.size = uint32_t(size);
+    std::memcpy(r.was, at, size);
+  }
+  // The fields its walks rewrote, as they were written, last rewrite first (under its mutex): where a compile server forgets
+  // the record, before the unit is walked again, which decides anew what the code is and must find it as written.
+  void putBackRewrites()
+  {
+    if (!rewrites)
+      return;
+    for (auto r = rewrites->rbegin(); r != rewrites->rend(); ++r)
+      std::memcpy(r->at, r->was, r->size);
+    rewrites.reset();
+  }
 
   DependencyList list;
-  bool tidied = true;
+  // What its walks rewrote of the nodes they own, in order (Walker::noteRewrite: a Text's pieces packed into one argument,
+  // a call's arguments arranged by type, ...), in a compile server's build; null: nothing.
+  std::unique_ptr<std::vector<Rewrite>> rewrites;
 };
 
 // Whether this build records dependencies: a compile server's builds do (the incremental builds

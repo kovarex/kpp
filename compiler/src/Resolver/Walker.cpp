@@ -10331,6 +10331,7 @@ auto GlobalScope::Impl::Walker::packTextAt(Span<Expr*>& args, size_t k, uint32_t
   record(packed, text);
   std::vector<Expr*> all(args.begin(), args.begin() + k);
   all.push_back(packed);
+  noteRewrite(args);
   args = Span<Expr*>{arena.array(all.data(), all.size()), uint32_t(all.size())};
 }
 
@@ -10602,6 +10603,7 @@ auto GlobalScope::Impl::Walker::arrangeByType(Span<Expr*>& args, uint32_t token)
     record(d, pt->kind == TyKind::LRef && !types.stripRef(pt)->isConst ? pt : types.unqualified(types.stripRef(pt)));
     arranged.push_back(d);
   }
+  noteRewrite(args);
   args = Span<Expr*>{arena.array(arranged.data(), arranged.size()), uint32_t(arranged.size())};
   return true;
 }
@@ -10655,11 +10657,16 @@ auto GlobalScope::Impl::Walker::arrangeConstructionByType(const Ty* t, Span<Expr
     Subst s = impl.substFor(t);
     const Ty* alternative = impl.declaredTypeOf(def->alternatives[size_t(*v)], s.pairs.empty() ? nullptr : &s, 0);
     Span<Expr*> rest{args.data + 1, uint32_t(args.size() - 1)};
-    arrangeConstructionByType(alternative, rest, token);
+    {
+      Restore local(localArguments);
+      localArguments = &rest;
+      arrangeConstructionByType(alternative, rest, token);
+    }
     if (rest.data != args.data + 1)
     {
       std::vector<Expr*> arranged{first};
       arranged.insert(arranged.end(), rest.begin(), rest.end());
+      noteRewrite(args);
       args = Span<Expr*>{impl.instanceArena().array(arranged.data(), arranged.size()), uint32_t(arranged.size())};
     }
     return;
@@ -10880,6 +10887,8 @@ auto GlobalScope::Impl::Walker::builtinMemberCall(CallExpr* c, MemberExpr* m, co
   name->name = m->member;
   std::vector<Expr*> args{m->base};
   args.insert(args.end(), c->args.begin(), c->args.end());
+  noteRewrite(c->callee);
+  noteRewrite(c->args);
   c->callee = name;
   c->args = Span<Expr*>{arena.array(args.data(), args.size()), uint32_t(args.size())};
   return typeOfCallUnpacked(c);
@@ -10912,13 +10921,18 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       Expr* cast = inner;
       operand = Span<Expr*>{arena.array(&cast, 1), 1};
     }
+    noteRewrite(c->callee);
+    noteRewrite(c->args);
     c->callee = first;
     c->args = operand;
   }
   if (c->callee && c->callee->kind == NodeKind::CallExpr)
     checkPostfixAfterParenthesisedType(c->callee, c->token);
   if (NameExpr* typeName = parenthesisedTypeCallee(c); typeName && !probesSharedNodes())
+  {
+    noteRewrite(c->callee);
     c->callee = typeName; // `(ImU32)(255)` as the functional cast `ImU32(255)`, which means the same
+  }
   std::vector<const Ty*> walked;
   walked.reserve(c->args.size());
   for (Expr* a : c->args)
@@ -13226,9 +13240,16 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
         // `out << point` through `operator<<(String&, Text)`: the right operand packed (packText).
         Expr* operands[2] = {b->lhs, b->rhs};
         Span<Expr*> args{operatorIsMember ? operands + 1 : operands, operatorIsMember ? 1u : 2u};
-        packText(args, f, b->token);
+        {
+          Restore local(localArguments);
+          localArguments = &args;
+          packText(args, f, b->token);
+        }
         if (args.size() > 0 && args[args.size() - 1] != b->rhs)
+        {
+          noteRewrite(b->rhs);
           b->rhs = args[args.size() - 1];
+        }
       }
       return t;
     }
@@ -17027,6 +17048,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         later.judged = true;
         if (ownsNodes())
         {
+          noteSwap(i);
           std::swap(i->base, i->args[0]);
           i->indexFirst = !i->indexFirst;
         }
@@ -17041,6 +17063,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           later.judged = true;
           if (ownsNodes())
           {
+            noteSwap(i);
             std::swap(i->base, i->args[0]);
             i->indexFirst = !i->indexFirst;
           }
@@ -17265,6 +17288,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           value->op = uint32_t(P::Star);
           value->isKeyword = false;
           value->postfix = false;
+          noteRewrite(c->then);
           c->then = value;
           then = walkExpr(value);
         }
@@ -17429,6 +17453,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       PatternScope pattern(*this, z->isPack); // (`sizeof...(args)` counts the pack)
       if (Expr* subscripts = z->isPack ? nullptr : subscriptsThroughOperator(z->type))
       {
+        noteRewrite(z->operand);
+        noteRewrite(z->type);
         z->operand = subscripts; // `sizeof(VersionText[0])` of an FAnsiStringView: the expression it is
         z->type = nullptr;
       }

@@ -1,0 +1,239 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a construction or a call whose arguments its walk rewrote, packed into a Text for a Text parameter (`Problem(value())` of Problem(Text), `show(value())` of show(Text)) or arranged by type for defaults (`Build(3, kind())` of Build(i32, Direction = North, PlaySound = True)), as a local's, a list's, new's, a functional cast's, a returned list's, a member's initializer's and a call's, after an edit changes the type its argument has (value() a Point, kind() a Direction), and after the edit that changes it back: each walk finds the arguments as written, not as the last walk left them
+// steps: incremental
+//--- step: the arguments a number and a PlaySound
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Point
+{
+  i32 x = 1;
+
+  void appendTo(std::String& out) const { out << "point " << this.x; }
+};
+
+struct Problem
+{
+  Problem(std::Text text) : length(1) { (void)text; }
+  implicit Problem(Point point) : length(point.x * 0 + 2) {}
+
+  i32 length = 0;
+};
+
+struct Build
+{
+  Build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+    : value(at * 10 + i32(u8(direction)) * 2 + i32(bool(sound)))
+  {}
+
+  i32 value = 0;
+};
+
+struct Site
+{
+  Site() : problem(value()), build(1, kind()) {}
+
+  Problem problem;
+  Build build;
+};
+
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 show(Point point) { return point.x * 0 + 2; }
+
+i32 place(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  return at * 10 + i32(u8(direction)) * 2 + i32(bool(sound));
+}
+
+Problem problemMade() { return {value()}; }
+Build buildMade() { return {2, kind()}; }
+
+int main()
+{
+  Problem a(value());
+  Problem b{value()};
+  Problem* c = new Problem(value());
+  Build d(3, kind());
+  Build e{4, kind()};
+  Build* f = new Build(5, kind());
+  Site site;
+  std::println(a.length, b.length, c->length, Problem(value()).length, problemMade().length, site.problem.length, show(value()));
+  std::println(d.value, " ", e.value, " ", f->value, " ", Build(6, kind()).value);
+  std::println(buildMade().value, " ", site.build.value, " ", place(7, kind()));
+  delete c;
+  delete f;
+  return 0;
+}
+// expect: 1111111
+// expect: 30 40 50 60
+// expect: 20 10 70
+//--- file: value.kpp
+i32 value() { return 5; }
+PlaySound kind() { return PlaySound::False; }
+//--- step: the arguments a Point and a Direction
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Point
+{
+  i32 x = 1;
+
+  void appendTo(std::String& out) const { out << "point " << this.x; }
+};
+
+struct Problem
+{
+  Problem(std::Text text) : length(1) { (void)text; }
+  implicit Problem(Point point) : length(point.x * 0 + 2) {}
+
+  i32 length = 0;
+};
+
+struct Build
+{
+  Build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+    : value(at * 10 + i32(u8(direction)) * 2 + i32(bool(sound)))
+  {}
+
+  i32 value = 0;
+};
+
+struct Site
+{
+  Site() : problem(value()), build(1, kind()) {}
+
+  Problem problem;
+  Build build;
+};
+
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 show(Point point) { return point.x * 0 + 2; }
+
+i32 place(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  return at * 10 + i32(u8(direction)) * 2 + i32(bool(sound));
+}
+
+Problem problemMade() { return {value()}; }
+Build buildMade() { return {2, kind()}; }
+
+int main()
+{
+  Problem a(value());
+  Problem b{value()};
+  Problem* c = new Problem(value());
+  Build d(3, kind());
+  Build e{4, kind()};
+  Build* f = new Build(5, kind());
+  Site site;
+  std::println(a.length, b.length, c->length, Problem(value()).length, problemMade().length, site.problem.length, show(value()));
+  std::println(d.value, " ", e.value, " ", f->value, " ", Build(6, kind()).value);
+  std::println(buildMade().value, " ", site.build.value, " ", place(7, kind()));
+  delete c;
+  delete f;
+  return 0;
+}
+// expect: 2222222
+// expect: 33 43 53 63
+// expect: 23 13 73
+//--- file: value.kpp
+Point value() { return Point{5}; }
+Direction kind() { return Direction::East; }
+//--- step: a number and a PlaySound again
+using PlaySound = explicit bool;
+
+enum class Direction : u8
+{
+  North,
+  East,
+};
+
+struct Point
+{
+  i32 x = 1;
+
+  void appendTo(std::String& out) const { out << "point " << this.x; }
+};
+
+struct Problem
+{
+  Problem(std::Text text) : length(1) { (void)text; }
+  implicit Problem(Point point) : length(point.x * 0 + 2) {}
+
+  i32 length = 0;
+};
+
+struct Build
+{
+  Build(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+    : value(at * 10 + i32(u8(direction)) * 2 + i32(bool(sound)))
+  {}
+
+  i32 value = 0;
+};
+
+struct Site
+{
+  Site() : problem(value()), build(1, kind()) {}
+
+  Problem problem;
+  Build build;
+};
+
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+
+i32 show(Point point) { return point.x * 0 + 2; }
+
+i32 place(i32 at, Direction direction = Direction::North, PlaySound sound = PlaySound::True)
+{
+  return at * 10 + i32(u8(direction)) * 2 + i32(bool(sound));
+}
+
+Problem problemMade() { return {value()}; }
+Build buildMade() { return {2, kind()}; }
+
+int main()
+{
+  Problem a(value());
+  Problem b{value()};
+  Problem* c = new Problem(value());
+  Build d(3, kind());
+  Build e{4, kind()};
+  Build* f = new Build(5, kind());
+  Site site;
+  std::println(a.length, b.length, c->length, Problem(value()).length, problemMade().length, site.problem.length, show(value()));
+  std::println(d.value, " ", e.value, " ", f->value, " ", Build(6, kind()).value);
+  std::println(buildMade().value, " ", site.build.value, " ", place(7, kind()));
+  delete c;
+  delete f;
+  return 0;
+}
+// expect: 1111111
+// expect: 30 40 50 60
+// expect: 20 10 70
+//--- file: value.kpp
+i32 value() { return 5; }
+PlaySound kind() { return PlaySound::False; }

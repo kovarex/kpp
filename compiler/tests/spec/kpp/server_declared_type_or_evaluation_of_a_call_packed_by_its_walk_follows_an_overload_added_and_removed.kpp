@@ -1,0 +1,74 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a call whose arguments its walk packed into a Text for a Text parameter (`show(5)` of show(Text)) in a declared type (`decltype(show(5))`), in the body of a function whose return its walk deduces and in one the compile-time evaluator runs (a constant's initializer, an array bound), after an edit adds in another file an overload that takes the argument as it is written (show(i32), of another return type), and after the edit that takes it out again: each walk finds the calls as written, not as the last walk left them (the server builds from scratch where what they give changed)
+//--- step: a Text parameter
+using Shown = decltype(show(5));
+
+auto deduced() { return show(6); }
+
+i32 described() { return i32(show(7)); }
+
+constexpr i32 early = described();
+using Row = u8[usize(described())];
+
+int main()
+{
+  std::println(sizeof(Shown), " ", sizeof(deduced()), " ", deduced(), " ", early, " ", described(), " ", sizeof(Row));
+  return 0;
+}
+// expect: 4 4 1 1 1 1
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }
+//--- step: an overload for the argument as written added in another file
+using Shown = decltype(show(5));
+
+auto deduced() { return show(6); }
+
+i32 described() { return i32(show(7)); }
+
+constexpr i32 early = described();
+using Row = u8[usize(described())];
+
+int main()
+{
+  std::println(sizeof(Shown), " ", sizeof(deduced()), " ", deduced(), " ", early, " ", described(), " ", sizeof(Row));
+  return 0;
+}
+// expect: 8 8 2 2 2 2
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }
+i64 show(i32 value) { return i64(value) * 0 + 2; }
+//--- step: the overload taken out again
+using Shown = decltype(show(5));
+
+auto deduced() { return show(6); }
+
+i32 described() { return i32(show(7)); }
+
+constexpr i32 early = described();
+using Row = u8[usize(described())];
+
+int main()
+{
+  std::println(sizeof(Shown), " ", sizeof(deduced()), " ", deduced(), " ", early, " ", described(), " ", sizeof(Row));
+  return 0;
+}
+// expect: 4 4 1 1 1 1
+//--- file: show.kpp
+i32 show(std::Text text)
+{
+  (void)text;
+  return 1;
+}
+//--- file: more.kpp
+i32 unrelated() { return 0; }

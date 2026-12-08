@@ -172,6 +172,9 @@
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
     bool probing = false;
+    // A list of arguments of the walk's own being packed or arranged (an operator's two operands, a typed union's creator's
+    // arguments after its tag), which no node holds: its rewrite is not noted (noteRewrite).
+    const Span<Expr*>* localArguments = nullptr;
     // Where a requirement's probe keeps the operator functions it chose, which it records on no node (recordOperatorCall)
     // under an instance's arguments: their access is checked as a named function's (Impl::namesOnlyAccessible).
     ProbedOperatorCalls* probedOperatorCalls = nullptr;
@@ -1272,6 +1275,27 @@
     // function that is no template, a global's initializer. A template's own nodes are shared
     // with the walks copying them for its instances (and with probes), which rewrite their own.
     bool ownsNodes() const;
+
+    // Before a field of a node is rewritten (a Text's pieces packed into one argument, a call's arguments arranged by type, a
+    // cast's operands, an Optional's held value): in a compile server's build, a node of a parsed file, which the server keeps
+    // for its next build (no instance's copy, which a later check copies anew), has the field as it was noted in the unit
+    // being walked, which puts it back before it is walked again (Dependencies::putBackRewrites). Its next walk decides
+    // anew: found as the last walk left it, `show(5)` packed for show(Text) kept calling it after show(i32) was added. A
+    // build in its own process records no unit and notes nothing; nor does a rewrite of a list of the walk's own.
+    template<typename T>
+    void noteRewrite(T& field)
+    {
+      static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(Rewrite::was));
+      if (reportingUnit && !activeSubst && static_cast<const void*>(&field) != localArguments)
+        static_cast<Dependencies*>(const_cast<void*>(reportingUnit))->noteRewrite(&field, sizeof(T));
+    }
+    // (`2[a]`'s operands swapped: the base, the first index and which of them is evaluated first)
+    void noteSwap(IndexExpr* i)
+    {
+      noteRewrite(i->base);
+      noteRewrite(i->args[0]);
+      noteRewrite(i->indexFirst);
+    }
 
     // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
     // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.

@@ -1592,6 +1592,7 @@ std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const
     {
       {
         std::lock_guard lock(deps->mutex);
+        deps->putBackRewrites();
         deps->list = DependencyList{};
         deps->tidied = true;
       }
@@ -2944,6 +2945,7 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
   impl.forgetErrorsOf({&impl.fieldCheckUnit}); // (the last report's: what is still unused is reported again)
   {
     std::lock_guard lock(impl.fieldCheckUnit.mutex);
+    impl.fieldCheckUnit.putBackRewrites();
     impl.fieldCheckUnit.list = DependencyList{};
   }
   impl.fieldNamesChanged = false; // (read below: unusedFieldsStand)
@@ -3129,6 +3131,7 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
       {
         std::unique_ptr<Dependencies>& deps = it->second;
         std::lock_guard l(deps->mutex);
+        deps->putBackRewrites(); // (the file's walks find it as written: Walker::noteRewrite)
         deps->list = DependencyList{};
         deps->tidied = true;
         units.insert(deps.get());
@@ -3604,6 +3607,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     }
     {
       std::lock_guard lock(r->deps.mutex);
+      r->deps.putBackRewrites();
       r->deps.list = DependencyList{};
       r->deps.tidied = true;
     }
@@ -4070,6 +4074,7 @@ void GlobalScope::unindexClass(ClassDecl* c)
     if (Dependencies* type = d->typeDependencies.load(std::memory_order_acquire))
     {
       std::lock_guard l(type->mutex);
+      type->putBackRewrites();
       type->list = DependencyList{};
       type->tidied = true;
     }
@@ -4329,6 +4334,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       const_cast<Decl*>(owner)->cachedType.store(nullptr, std::memory_order_release);
       {
         std::lock_guard l(deps->mutex);
+        deps->putBackRewrites();
         deps->list = DependencyList{};
       }
       impl->forgetErrorsOf({deps});
@@ -4719,6 +4725,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         for (auto& [kind, what] : deps->list.uses)
           if (isInstance(kind))
             staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
+        deps->putBackRewrites();
         deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
         deps->tidied = true;
       }
