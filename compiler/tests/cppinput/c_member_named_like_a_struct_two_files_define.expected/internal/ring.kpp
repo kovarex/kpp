@@ -1,0 +1,7 @@
+// macro written out at its uses: RING_H
+
+struct internal_ring
+{
+  int head;
+  int tail;
+};

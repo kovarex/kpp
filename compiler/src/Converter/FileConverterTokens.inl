@@ -1815,6 +1815,17 @@
       const Token& next = toks[i + 1];
       return !next.is(P::LBrace) && !next.is(P::Semi) && !next.is(P::Colon) && !next.is(P::Less) && spelling(i + 1) != "final";
     }
+    // C: whether toks[i], in a struct's or union's body, is the name of a member it declares, not a type or a value it
+    // names: `ring_buf` after the type in `struct ring_buf ring_buf;`, `*ring_buf, count;`, `(*ring_buf)(void)`, and
+    // after a nested struct's body, `struct { ... } ring_buf;`. A name after `struct`, `union` or `enum` is a tag.
+    bool cMemberNameAt(uint32_t i) const
+    {
+      if (i == 0 || toks[i - 1].is(Kw::struct_) || toks[i - 1].is(Kw::union_) || toks[i - 1].is(Kw::enum_))
+        return false;
+      return declaredNameAt(i) ||
+             (toks[i - 1].is(P::RBrace) && i + 1 < toks.size() &&
+              (toks[i + 1].is(P::Semi) || toks[i + 1].is(P::Comma) || toks[i + 1].is(P::LBracket) || toks[i + 1].is(P::Colon)));
+    }
     // Whether token i is in offsetof's member designator (`offsetof(struct Brush, id)`, `offsetof(S, a.b)`): a member's
     // name, which C++ never looks up where offsetof is written. Not an index in it (`offsetof(S, items[count])`).
     bool offsetofMemberAt(uint32_t i) const
@@ -4105,11 +4116,16 @@
         }
         // (A private name, private-names.txt's, is a type too: also in a class body, stb_truetype's
         // `struct stbrp_rect { stbrp_coord x,y; ... }`, and so is a struct each driver defines, cDriverTags, and an
-        // enumerator of two headers is a value there, `VkShaderModule vertexShaderModules[NUM_SHADERS];`.)
+        // enumerator of two headers is a value there, `VkShaderModule vertexShaderModules[NUM_SHADERS];`. Not a member's
+        // own name spelled so, which its uses reach through `.` and `->`: OpenSSL's quic_sstream.c `struct ring_buf
+        // ring_buf;`, whose struct is one of two the library defines, internal/ring_buf.h's and bss_dgram_pair.c's, was
+        // `struct internal_ring_buf internal_ring_buf;` and `qss->ring_buf` named no member, until 2026-12-08:
+        // cppinput/c_member_named_like_a_struct_two_files_define.)
         if (in.c && cStaticRenames && t.getKind() == TokenKind::Identifier && !memberAccessAt(i) &&
-            (!inClassBody(t.offset) || (cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
-             (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
-             (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))
+            (!inClassBody(t.offset) ||
+             (!cMemberNameAt(i) && ((cPrivateNames && cPrivateNames->count(std::string(spelling(i)))) ||
+                                    (cDriverTags && cDriverTags->count(std::string(spelling(i)))) ||
+                                    (cRenamedEnumerators && cRenamedEnumerators->count(std::string(spelling(i))))))))
           if (auto renamed = cStaticRenames->find(std::string(spelling(i))); renamed != cStaticRenames->end())
           {
             replace(t.offset, t.length, renamed->second);

@@ -1,0 +1,41 @@
+private struct stream
+{
+  int id;
+  struct internal_ring ring;
+  struct internal_ring *rings, *spare;
+};
+
+/* (members named so of an unnamed struct and of a function pointer) */
+private struct state
+{
+  struct
+  {
+    int used;
+  } ring;
+  int (*size)(const struct internal_ring *ring);
+};
+
+private struct ops
+{
+  int (*ring)(const struct internal_ring *r);
+};
+
+private int ring_size(const struct internal_ring *internal_ring) { return internal_ring->head - internal_ring->tail; }
+
+private void advanceOfstream(struct stream *s, struct state *st, int n)
+{
+  s->ring.head += n;
+  st->ring.used = 1;
+}
+
+extern "C" int stream_value(void)
+{
+  struct stream s = {7, {0, 0}};
+  struct state st = {{0}, ring_size};
+  struct ops o = {ring_size};
+  advanceOfstream(&s, &st, 5);
+  struct internal_ring *r = &s.ring;
+  r->tail = 2;
+  s.rings = r;
+  return st.ring.used && o.ring(&s.ring) == st.size(r) ? s.rings->head * 10 + s.ring.tail : -1;
+}
