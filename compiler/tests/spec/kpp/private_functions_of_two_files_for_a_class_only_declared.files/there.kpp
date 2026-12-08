@@ -1,0 +1,4 @@
+// The other file of private_functions_of_two_files_for_a_class_only_declared.kpp, with a private count of its own.
+private i32 count(const Stack* stack) { return stack ? 2 : -1; }
+
+i32 countThere(const Stack* stack) { return count(stack); }

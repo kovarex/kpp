@@ -1329,7 +1329,12 @@ auto GlobalScope::Impl::associatedNamespaces(const Ty* t, std::vector<Scope*>& o
     return;
   visited->push_back(t);
   Scope* scope = t->kind == TyKind::Class ? classScopeOf(t) : t->decl->ownScope;
-  Scope* s = scope ? scope->parent : lexicalScopeOf(t->decl);
+  // (A class only declared has no scope of its own: the scope around its declaration, where a file's private names stand
+  // for the namespace they hide unless the class is private to that file, operandScopeOf. Until 2026-12-08 that file's
+  // private scope, so that another file's call of a private function of its own, OpenSSL's sk_BIGNUM_num(const
+  // STACK_OF(BIGNUM)*) of rsa_gen.c, found the declaring file's too and was ambiguous:
+  // kpp/private_functions_of_two_files_for_a_class_only_declared.)
+  Scope* s = scope ? scope->parent : operandScopeOf(t->decl);
   while (s && s->kind != ScopeKind::Namespace)
     s = s->parent;
   // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
