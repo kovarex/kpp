@@ -612,11 +612,14 @@ namespace projects
     // The toolchain it took (build.kpp's `msvc,bundled` is the one of them this machine has): for Linux
     // and FreeBSD that toolchain's clang, which links with ld.lld and the target's sysroot, neither
     // Visual Studio's link.exe and libraries nor MinGW-w64's.
+    // On a POSIX host msvc is the host's own clang (clangPath: PATH's), not Visual Studio's.
     std::string platform = targetPlatform(p, request), name = toolchainName();
+    std::string owner = name == "msvc"      ? std::string(host::platformName()) == "windows" ? "Visual Studio's" : "the system's"
+                        : name == "bundled" ? "the bundled"
+                                            : name + "'s";
     std::string used = platform == "windows" ? name + " toolchain"
                        : name == "xcode"     ? platform + ": Xcode's clang and Apple's linker"
-                                             : platform + ": " + (name == "msvc" ? std::string("Visual Studio's") : name == "bundled" ? std::string("the bundled") : name + "'s") +
-                                                 " clang and ld.lld";
+                                             : platform + ": " + owner + " clang and ld.lld";
     if (code == 0)
       printf("kpp: built %s (%s, %s, total %.1f s: %s)\n", exe.string().c_str(), p.configuration.c_str(), used.c_str(), seconds, split);
     else

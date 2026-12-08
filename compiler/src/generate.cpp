@@ -342,7 +342,9 @@ namespace
     std::string matcher = "{ \"owner\": \"kpp\", \"fileLocation\": \"absolute\", \"pattern\": { \"regexp\": "
                           "\"^(.*)\\\\((\\\\d+)\\\\): (error|warning): (.*)$\", \"file\": 1, \"line\": 2, \"severity\": 3, \"message\": 4 } }";
     std::string tasks = header + "{\n  \"version\": \"2.0.0\",\n  \"tasks\": [\n";
-    // Visual Studio's debugger (the C/C++ extension's cppvsdbg) reads the PDB --debug-info writes.
+    // On Windows Visual Studio's debugger (the C/C++ extension's cppvsdbg) reads the PDB --debug-info writes; elsewhere
+    // CodeLLDB's lldb (the extension vadimcn.vscode-lldb, which brings its own) reads the DWARF.
+    const char* debugger = std::string(host::platformName()) == "windows" ? "cppvsdbg" : "lldb";
     std::string launch = header + "{\n  \"version\": \"0.2.0\",\n  \"configurations\": [\n";
     bool first = true;
     std::vector<std::pair<fs::path, std::string>> scripts; // (a build that needs cmd: its .cmd file)
@@ -372,8 +374,8 @@ namespace
         tasks += std::string(first ? "" : ",\n") + "    { \"label\": " + json(label) + ", \"type\": \"process\", " + program +
                  ", \"problemMatcher\": " + matcher + ", \"group\": " +
                  (first ? "{ \"kind\": \"build\", \"isDefault\": true }" : "\"build\"") + " }";
-        launch += std::string(first ? "" : ",\n") + "    { \"name\": " + json(label) +
-                  ", \"type\": \"cppvsdbg\", \"request\": \"launch\", \"program\": " + json(c.program.string()) + ", \"args\": [";
+        launch += std::string(first ? "" : ",\n") + "    { \"name\": " + json(label) + ", \"type\": \"" + debugger +
+                  "\", \"request\": \"launch\", \"program\": " + json(c.program.string()) + ", \"args\": [";
         std::string word;
         bool firstWord = true, inQuotes = false;
         auto flush = [&]

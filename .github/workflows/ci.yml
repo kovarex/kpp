@@ -916,6 +916,18 @@ jobs:
           echo "$out (exit $code)"
           [ "$out" = "hello from linux 3" ] && [ $code -eq 3 ]
 
+      # VS Code's files on a Linux host: launch.json starts CodeLLDB's lldb (cppvsdbg is Windows' alone), a build task kpp
+      # itself, no cmd.exe.
+      - name: VS Code's files
+        run: |
+          cd /tmp/hello
+          "$GITHUB_WORKSPACE/compiler/build/kpp" --generate-vs-code-files --exe build/hello hello.kpp
+          cat .vscode/launch.json
+          grep -q '"type": "lldb"' .vscode/launch.json
+          ! grep -q 'cppvsdbg' .vscode/launch.json
+          ! grep -q 'cmd.exe' .vscode/tasks.json
+          for f in tasks launch settings; do tail -n +2 ".vscode/$f.json" | python3 -m json.tool > /dev/null; done
+
       # kpp on a project with C libraries (tests/targets/clibrary: a C file, a C++ file, a define per
       # platform, Linux's own library with a sysroot include directory), built natively with clang 19
       # and llvm-ar beside it, in debug and in release (ThinLTO): `42 linux 10`.
