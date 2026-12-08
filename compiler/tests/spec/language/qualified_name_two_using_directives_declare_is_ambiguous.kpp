@@ -1,0 +1,31 @@
+// spec: a qualified name of a namespace that declares none of it, which two namespaces its using-directives nominate declare as other than functions, is ambiguous, an error, as in C++ ([namespace.qual] 2)
+// factorio: none; until 2026-12-08 kpp took the first nominated namespace's, silently
+// error: qualified_name_two_using_directives_declare_is_ambiguous.kpp:28: error: 'Both::Thing' is ambiguous
+namespace First
+{
+  struct Thing
+  {
+    i32 v = 1;
+  };
+}
+
+namespace Second
+{
+  struct Thing
+  {
+    i32 v = 2;
+  };
+}
+
+namespace Both
+{
+  using namespace First;
+  using namespace Second;
+}
+
+int main()
+{
+  Both::Thing thing;
+  std::println(thing.v);
+  return 0;
+}

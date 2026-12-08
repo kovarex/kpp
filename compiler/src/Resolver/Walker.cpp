@@ -3084,11 +3084,28 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
     reportBaseAmbiguity(l, name.last().symbol, token);
     return;
   }
-  if (!l.ambiguousWith || !l.decl || !file || name.parts.size() != 1)
+  if (!l.ambiguousWith || !l.decl || !file || name.parts.empty())
     return;
-  std::string spelled(impl.symbols.name(name.parts[0].symbol));
+  std::string spelled;
+  if (name.parts.size() == 1)
+    spelled = impl.symbols.name(name.parts[0].symbol);
+  else
+  {
+    // (a qualified name: one the namespace it names declares none of, which two namespaces its using-directives
+    // nominate declare, [namespace.qual] 2: `C::Thing` of `namespace C { using namespace A; using namespace B; }`; until
+    // 2026-12-08 the first one's was taken, silently)
+    if (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace)
+      return;
+    for (size_t i = 0; i < name.parts.size(); ++i)
+      if (name.parts[i].symbol != UINT32_MAX)
+        spelled += (i == 0 ? "" : "::") + std::string(impl.symbols.name(name.parts[i].symbol));
+      else if (i > 0)
+        return; // (an operator's or a destructor's name)
+  }
   impl.reportCheckerError(file, token, "'" + spelled + "' is ambiguous: the one declared at " + impl.locationOf(l.decl->file, l.decl->token) + " and the one at " +
-                                           impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) + " (a using-directive puts both at one level)");
+                                           impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
+                                           (name.parts.size() == 1 ? " (a using-directive puts both at one level)"
+                                                                   : " (the namespace's using-directives reach both)"));
 }
 
 auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void

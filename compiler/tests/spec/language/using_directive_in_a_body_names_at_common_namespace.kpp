@@ -1,0 +1,50 @@
+// spec: a `using namespace` inside a function body makes the nominated namespace's names visible as if declared in the nearest namespace enclosing both the function and the nominated namespace, not in the function's own namespace: a name a namespace between them declares hides them, a function or a type (`2 2 7`)
+// factorio: none; Blender's shader tool writes `using namespace lexit;` in the bodies of namespace blender::gpu::shader::parser's functions, beside blender's own names; until 2026-12-08 kpp found the nominated namespace's names in the function's namespace, ahead of the enclosing ones, and called its function silently
+namespace Lexer
+{
+  struct Token
+  {
+    i32 kind = 1;
+  };
+
+  i32 value() { return 1; }
+  i32 only() { return 7; }
+}
+
+namespace Game
+{
+  struct Token
+  {
+    i32 kind = 2;
+  };
+
+  i32 value() { return 2; }
+}
+
+namespace Game::Gpu
+{
+  i32 called()
+  {
+    using namespace Lexer;
+    return value();
+  }
+
+  i32 built()
+  {
+    using namespace Lexer;
+    Token token;
+    return token.kind;
+  }
+
+  i32 reached()
+  {
+    using namespace Lexer;
+    return only();
+  }
+}
+
+int main()
+{
+  std::println(Game::Gpu::called(), " ", Game::Gpu::built(), " ", Game::Gpu::reached());
+  return 0;
+}

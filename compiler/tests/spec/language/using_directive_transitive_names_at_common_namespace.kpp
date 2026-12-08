@@ -1,0 +1,51 @@
+// spec: a using-directive is transitive ([namespace.udir] 4): the names of a namespace that the nominated namespace's own directives nominate are visible too, each as if declared in the nearest namespace enclosing both the lookup's namespace and that one, so a name a namespace between them declares hides them, a function or a type (`2 2 7 5`)
+// factorio: none; Blender's shader tool: `using namespace shader::parser;` in namespace blender::gpu::shader and parser's `using namespace lexit;`; until 2026-12-08 kpp found lexit's names in blender::gpu::shader, ahead of blender's: its `Vector<T>` was lexit's own Vector, not blender's (about 2,000 errors of kpp's check of Blender's conversion), and where both declared a function, lexit's was called silently
+namespace Lexer
+{
+  struct Token
+  {
+    i32 kind = 1;
+  };
+
+  i32 value() { return 1; }
+  i32 only() { return 7; }
+}
+
+namespace Game
+{
+  struct Token
+  {
+    i32 kind = 2;
+  };
+
+  i32 value() { return 2; }
+}
+
+namespace Game::Gpu::Parser
+{
+  using namespace Lexer;
+
+  i32 depth() { return 5; }
+}
+
+namespace Game::Gpu
+{
+  using namespace Gpu::Parser;
+
+  i32 called() { return value(); }
+
+  i32 built()
+  {
+    Token token;
+    return token.kind;
+  }
+
+  i32 reached() { return only(); }
+  i32 nominated() { return depth(); }
+}
+
+int main()
+{
+  std::println(Game::Gpu::called(), " ", Game::Gpu::built(), " ", Game::Gpu::reached(), " ", Game::Gpu::nominated());
+  return 0;
+}

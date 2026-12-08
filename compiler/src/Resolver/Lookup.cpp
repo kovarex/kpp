@@ -679,15 +679,55 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
           if (usingEnumFinds(e, symbol, out, depth + 1))
             return true;
     }
+    // (what its using-directives' namespaces declare, all of it: `C::f(2.5)` of `namespace C { using namespace A; using
+    // namespace B; }`, A::f(i32) and B::f(f64), is B's; until 2026-12-08 A's alone was found, and called silently, and
+    // `D::f` of a namespace D nominating C was not declared)
     if (withUsing && !s->usingDirectives.empty())
     {
-      ensureUsing(s, depth);
-      for (Scope* u : s->usingScopes)
-        if (lookupInScope(u, symbol, out, depth + 1, false))
-          return true;
+      std::vector<Scope*> seen = {s};
+      return lookupThroughUsings(s, symbol, out, depth, seen);
     }
   }
   return false;
+}
+
+auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen) -> bool
+{
+  ensureUsing(s, depth);
+  if (s->usingState.load(std::memory_order_acquire) != 2 || depth > maxNestedLevels)
+    return false;
+  bool any = false;
+  Lookup absent; // (a namespace where the name is a false `when`'s: no using's there, and what the lookup says if none finds it)
+  for (Scope* u : s->usingScopes)
+  {
+    if (std::find(seen.begin(), seen.end(), u) != seen.end())
+      continue;
+    seen.push_back(u);
+    Lookup one;
+    if (!lookupInScope(u, symbol, one, depth + 1, false))
+    {
+      if (one.absent)
+      {
+        if (!absent.absent)
+          absent = one;
+        continue;
+      }
+      if (u->usingDirectives.empty() || !lookupThroughUsings(u, symbol, one, depth + 1, seen))
+      {
+        if (one.absent && !absent.absent)
+          absent = one;
+        continue;
+      }
+    }
+    out = any ? sameNameTogether(out, one, depth) : one;
+    any = true;
+  }
+  if (!any && absent.absent)
+  {
+    out.absent = absent.absent;
+    out.foundIn = absent.foundIn;
+  }
+  return any;
 }
 
 auto GlobalScope::Impl::usingEnumFinds(Scope* e, uint32_t symbol, Lookup& out, int depth) -> bool
@@ -1014,10 +1054,51 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
-  // A function's `using namespace Helpers;` makes Helpers' names visible as if declared in the
-  // nearest enclosing namespace: tried where the search first reaches a namespace.
+  // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
+  // both the directive and that namespace ([namespace.udir] 2), and those of the namespaces its own directives nominate,
+  // transitively, each in the nearest namespace enclosing both the directive and that one ([namespace.udir] 4): lexit's
+  // names, which blender::gpu::shader's `using namespace shader::parser;` reaches through parser's `using namespace
+  // lexit;`, are the global namespace's there, which blender's own hide (until 2026-12-08 they were found in
+  // blender::gpu::shader, its Vector lexit's, and of a function both declare, lexit's was called silently). A function's
+  // `using namespace Helpers;` is its namespace's, which the search reaches first: its names are visible from there on
+  // the same way (until 2026-12-08 they were the function's namespace's, whatever namespace encloses Helpers).
   bool usingsTried = !locals;
   std::vector<std::pair<Scope*, Scope*>> nominated; // (the namespace their names are visible in, the nominated namespace)
+  // (the namespaces scopes holds, nominated by directives of the namespace s, and those their directives nominate, each
+  // once: where the innermost directive that reaches it puts it)
+  auto nominate = [&](Scope* s, const std::vector<Scope*>& scopes)
+  {
+    std::vector<Scope*> queue(scopes.rbegin(), scopes.rend());
+    while (!queue.empty())
+    {
+      Scope* v = queue.back();
+      queue.pop_back();
+      if (std::any_of(nominated.begin(), nominated.end(), [&](const std::pair<Scope*, Scope*>& n) { return n.second == v; }))
+        continue;
+      nominated.push_back({enclosingBoth(s, v), v});
+      if (v->usingDirectives.empty())
+        continue;
+      ensureUsing(v, depth + 1);
+      if (v->usingState.load(std::memory_order_acquire) == 2)
+        queue.insert(queue.end(), v->usingScopes.rbegin(), v->usingScopes.rend());
+    }
+  };
+  // (the namespaces the directives of the blocks around the name nominate, the innermost first)
+  auto localUsingScopes = [&]()
+  {
+    std::vector<Scope*> scopes;
+    for (size_t i = locals->items.size(); i-- > 0 && depth <= 16;)
+    {
+      const LocalStack::Item& item = locals->items[i];
+      if (item.symbol != LocalStack::usingDirective || !item.decl || item.decl->kind != NodeKind::UsingDirectiveDecl)
+        continue;
+      auto* u = static_cast<UsingDirectiveDecl*>(item.decl);
+      Lookup ns = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
+      if (ns.scope && ns.scope->kind == ScopeKind::Namespace)
+        scopes.push_back(ns.scope);
+    }
+    return scopes;
+  };
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
     // Past a local class's scope: the locals of the function it is declared in (down to the
@@ -1041,15 +1122,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     if (!usingsTried && s->kind == ScopeKind::Namespace)
     {
       usingsTried = true;
-      Lookup viaUsing;
-      if (lookupInLocalUsings(symbol, *locals, viaUsing, depth) && found(viaUsing))
-      {
-        // Functions of the name in both places are one overload set (`twice(x)` with
-        // ::twice(double) and Helpers::twice(int)).
-        if (lookupInScope(s, symbol, out, depth) && found(out))
-          return sameNameTogether(out, viaUsing, depth);
-        return viaUsing;
-      }
+      nominate(s, localUsingScopes());
     }
     if (s->kind != ScopeKind::Namespace)
     {
@@ -1065,13 +1138,13 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     // A namespace's using-directive makes the nominated namespace's names visible as if declared
     // in the nearest namespace enclosing both ([namespace.udir]): found there, beside its own
-    // names (a name both declare is ambiguous, functions of it are one overload set), and hidden
-    // by what the namespaces in between declare.
+    // names (a name both declare is ambiguous, functions of it are one overload set: `twice(x)` with
+    // ::twice(double) and Helpers::twice(int)), and hidden by what the namespaces in between declare.
     if (!s->usingDirectives.empty())
     {
       ensureUsing(s, depth);
-      for (Scope* u : s->usingScopes)
-        nominated.push_back({enclosingBoth(s, u), u});
+      if (s->usingState.load(std::memory_order_acquire) == 2)
+        nominate(s, s->usingScopes);
     }
     Lookup own;
     bool ownFound = lookupInScope(s, symbol, own, depth, false) && found(own);
@@ -1080,7 +1153,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (auto& [at, u] : nominated)
     {
       Lookup one;
-      if (at != s || !lookupInScope(u, symbol, one, depth + 1) || !found(one))
+      if (at != s || !lookupInScope(u, symbol, one, depth + 1, false) || !found(one))
         continue;
       via = viaFound ? sameNameTogether(via, one, depth) : one;
       viaFound = true;

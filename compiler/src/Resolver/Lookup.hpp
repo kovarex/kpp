@@ -108,6 +108,11 @@
   // out found (found) and they find are one lookup, the functions of the name one overload set
   // ([namespace.qual] 2). Whether anything was found.
   bool withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& out, bool found, int depth);
+  // The name in the namespaces namespace s's using-directives nominate, for a namespace that declares none of it
+  // ([namespace.qual] 2): each one's own, or where it has none, the namespaces its directives nominate, transitively,
+  // all in one lookup (functions of the name one overload set, other names ambiguous). seen: the namespaces looked in,
+  // each once. Whether anything was found.
+  bool lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen);
   // A name `using enum E;` brings into a class or namespace: one of E's enumerators, never another member of E.
   bool usingEnumFinds(Scope* e, uint32_t symbol, Lookup& out, int depth);
 
