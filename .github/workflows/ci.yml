@@ -1109,7 +1109,16 @@ jobs:
           cat out.txt
           grep -qF '/tmp/settings/build.kpp.user:1: error: maxConfigurationsInMemory is a whole number from 1 to 1000, not `0`' out.txt
           if grep -q "kpp: built" out.txt; then echo "kpp debug built a program"; exit 1; fi
-          "$kpp" --stop-server
+          # --stop-server stops every server of the project, one started with options of its own too: app's --verbose
+          # build has a server beside its own, whose --exe is under build/ (the sweep looked for build\ off Windows too,
+          # and left it running).
+          echo "maxConfigurationsInMemory = 2" > build.kpp.user
+          "$kpp" app debug --verbose > /dev/null
+          waitFor "debug/app debug/app" "kpp app debug --verbose"
+          "$kpp" --stop-server > out.txt
+          cat out.txt
+          grep -qx "kpp: stopped the compile server of /tmp/settings/build/debug/app (started with --verbose)" out.txt
+          waitFor "" "kpp --stop-server"
 
       # A project's lowest kpp (docs/build.md, "The lowest kpp a project builds with"; tests/project.ps1's libraries on
       # Windows): project.minimumKpp one patch above this kpp stops it with that one error before anything is compiled,

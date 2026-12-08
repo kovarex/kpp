@@ -814,7 +814,10 @@ namespace projects
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(tolower(c)); });
         return s;
       };
-      std::string buildFile = lower((root / "build.kpp").string()), buildDirectory = lower((root / "build").string() + "\\");
+      // (the build directory and the host's separator, `\` on Windows and `/` elsewhere, where a `\` matched no --exe:
+      // the server of a cell built with options of its own, a --verbose build's, kept running)
+      std::string buildFile = lower((root / "build.kpp").string()),
+                  buildDirectory = lower((root / "build").string() + char(fs::path::preferred_separator));
       for (const std::vector<std::string>& args : stopServers([&](const std::vector<std::string>& args)
            {
              for (const std::string& argument : args)

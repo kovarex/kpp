@@ -1026,7 +1026,11 @@ void runCodegen(Build& build)
     }
   }
   report("toolchain: %s (%s, %s: links with %s)\n", clang.c_str(),
-         bundledToolchain() ? "bundled" : getenv("KPP_CLANG") ? "KPP_CLANG" : "Visual Studio's", options.target.name.c_str(),
+         bundledToolchain()        ? "bundled"
+         : getenv("KPP_CLANG")     ? "KPP_CLANG"
+         : hostTarget().windows()  ? "Visual Studio's"
+                                   : "the system's", // (the clang on PATH off Windows: selectToolchain's systemClang)
+         options.target.name.c_str(),
          xcodeToolchain() ? ("Apple's linker through " + platformClangPath()).c_str()
          : !options.target.msvc() ? "lld" : bundledToolchain() || options.optimize ? "lld-link" : "link.exe");
   // --keep-going: the errors stay reported (and the exit code), but what was emitted is compiled and
