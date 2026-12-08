@@ -1008,24 +1008,24 @@
       }
       return type;
     }
-    // Where an expression ends, from its first token: at the `;`, `,` or closing bracket that ends
-    // the initializer, assignment, argument or return value it is.
+    // Where an expression ends, from its first token: after its last token, before the `;`, `,` or closing bracket
+    // that ends the initializer, assignment, argument or return value it is, and before the blanks and comments ahead
+    // of it (a cast's `)` after the last value of braces, `(uint32_t)(-1) }`, not `(uint32_t)(-1 )}`).
     uint32_t cExpressionEnd(uint32_t first) const
     {
       int depth = 0;
       for (uint32_t i = first; i < toks.size(); ++i)
       {
         const Token& t = toks[i];
+        bool ends = false;
         if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
           ++depth;
         else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
-        {
-          if (depth == 0)
-            return toks[i].offset;
-          --depth;
-        }
+          ends = depth-- == 0;
         else if (depth == 0 && (t.is(P::Semi) || t.is(P::Comma)))
-          return toks[i].offset;
+          ends = true;
+        if (ends)
+          return i > first ? endOffset(i - 1) : t.offset;
       }
       return uint32_t(text.size());
     }
@@ -2428,12 +2428,18 @@
     // merge makes one text of them; on the others it converts nothing). An operator's value has the type C gives it
     // (cIntegerTypeOfValue): SDL_hidapi_gip.c's `Uint8 buffer[] = { ..., header->flags & GIP_FLAG_SYSTEM, ...,
     // fragment_offset >> 24, ..., bytes_remaining >> 8 }`, an unsigned int, a Uint32 and an int; one whose operand's type
-    // is not known is an int at least (C's integer promotions), which narrows to a smaller type. Not a literal or another
-    // constant (cConstantInteger), which kpp takes where it fits.
+    // is not known is an int at least (C's integer promotions), which narrows to a smaller type. A literal or another
+    // constant (cConstantInteger) narrows where the target does not hold its value, which kpp's brace initialization
+    // refuses as C++'s does: OpenSSL's asn1_encode_test.c's `{ 0xff, -1, 1 }` of a struct of uint32_t members, whose -1
+    // C converts to 4294967295. Its value is C's (cConstantValue); one this does not compute is left as it is.
     bool cIntegerNarrows(Expr* value, Type* target)
     {
       if (cIntegerLiteral(value) || cConstantInteger(value))
-        return false;
+      {
+        std::string to = cIntegerName(target);
+        std::optional<CConstant> constant = to.empty() ? std::nullopt : cConstantValue(value);
+        return constant && !cConstantHolds(to, *constant);
+      }
       std::string from = cIntegerTypeOfValue(value), to = cIntegerName(target);
       if (to.empty() || from == to)
         return false;
@@ -2632,6 +2638,218 @@
         default:
           return false;
       }
+    }
+    // A C integer constant's value as C computes it: its bits in its type's (a type cIntegerName names), a signed
+    // type's sign-extended to 64, as two's complement has them.
+    struct CConstant
+    {
+      uint64_t bits = 0;
+      std::string type;
+    };
+    // A value converted to an integer type as C converts it: the type's low bits of it, a signed type's sign-extended.
+    static CConstant cConstantAs(uint64_t bits, const std::string& type)
+    {
+      int width = cIntegerBits(type, false);
+      if (width > 0 && width < 64)
+      {
+        uint64_t mask = (uint64_t(1) << width) - 1;
+        bits &= mask;
+        if (cIntegerSigned(type) && (bits >> (width - 1)) & 1)
+          bits |= ~mask;
+      }
+      return {bits, type};
+    }
+    // Whether the integer type `to` holds a constant's value. C's long counts as 64 bits here, as in a value: a constant
+    // is cast where no platform's type holds it, so that the platforms' texts are one, and one that only Windows' 32-bit
+    // long does not hold stays as it is (BN_ULONG's tables of 64-bit words, an unsigned long on Linux, are no casts).
+    static bool cConstantHolds(const std::string& to, const CConstant& c)
+    {
+      int width = cIntegerBits(to, false);
+      if (width <= 0 || width > 64)
+        return true;
+      if (cIntegerSigned(c.type) && int64_t(c.bits) < 0)
+        return cIntegerSigned(to) && (width == 64 || int64_t(c.bits) >= -(int64_t(1) << (width - 1)));
+      uint64_t largest = cIntegerSigned(to) ? (uint64_t(1) << (width - 1)) - 1 : width == 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
+      return c.bits <= largest;
+    }
+    // C's unary minus, plus or complement of a constant, of its promoted type.
+    static std::optional<CConstant> cConstantUnary(P op, const CConstant& c)
+    {
+      std::string type = cPromotedInteger(c.type);
+      if (op == P::Minus)
+        return cConstantAs(uint64_t(0) - c.bits, type);
+      if (op == P::Tilde)
+        return cConstantAs(~c.bits, type);
+      if (op == P::Plus)
+        return cConstantAs(c.bits, type);
+      return std::nullopt;
+    }
+    // C's arithmetic, bitwise or shift operator of two constants: a shift of its promoted left operand's type, the others
+    // of their promoted types after the usual arithmetic conversions. Nothing for a division by 0 or a signed division's
+    // overflow, a shift by a negative count or by the bits of its type or more, or another operator.
+    static std::optional<CConstant> cConstantBinary(P op, const CConstant& l, const CConstant& r)
+    {
+      if (op == P::Shl || op == P::Shr)
+      {
+        std::string type = cPromotedInteger(l.type);
+        int width = cIntegerBits(type, false);
+        if (width <= 0 || (cIntegerSigned(r.type) && int64_t(r.bits) < 0) || r.bits >= uint64_t(width))
+          return std::nullopt;
+        uint64_t bits = cConstantAs(l.bits, type).bits;
+        bits = op == P::Shl ? bits << r.bits : cIntegerSigned(type) ? uint64_t(int64_t(bits) >> r.bits) : bits >> r.bits;
+        return cConstantAs(bits, type);
+      }
+      std::string type = cUsualIntegers(cPromotedInteger(l.type), cPromotedInteger(r.type));
+      if (type.empty())
+        return std::nullopt;
+      uint64_t a = cConstantAs(l.bits, type).bits, b = cConstantAs(r.bits, type).bits;
+      bool isSigned = cIntegerSigned(type);
+      switch (op)
+      {
+        case P::Plus: return cConstantAs(a + b, type);
+        case P::Minus: return cConstantAs(a - b, type);
+        case P::Star: return cConstantAs(a * b, type);
+        case P::Amp: return cConstantAs(a & b, type);
+        case P::Pipe: return cConstantAs(a | b, type);
+        case P::Caret: return cConstantAs(a ^ b, type);
+        case P::Slash:
+        case P::Percent:
+          if (b == 0 || (isSigned && int64_t(a) == INT64_MIN && int64_t(b) == -1))
+            return std::nullopt;
+          if (isSigned)
+            return cConstantAs(uint64_t(op == P::Slash ? int64_t(a) / int64_t(b) : int64_t(a) % int64_t(b)), type);
+          return cConstantAs(op == P::Slash ? a / b : a % b, type);
+        default: return std::nullopt;
+      }
+    }
+    // The value of a C integer literal's text, of its type (cIntegerTextType): `0xff`, `1u`, `0x7fffffffL`. Nothing for
+    // a floating literal or one that no type holds.
+    static std::optional<CConstant> cLiteralConstant(std::string_view text)
+    {
+      std::string number(text);
+      number.erase(std::remove(number.begin(), number.end(), '\''), number.end());
+      std::string type = cIntegerTextType(number);
+      while (!number.empty() && strchr("uUlL", number.back()))
+        number.pop_back();
+      if (type.empty() || number.empty() || !isdigit((unsigned char)number[0]))
+        return std::nullopt;
+      errno = 0;
+      char* end = nullptr;
+      unsigned long long value = strtoull(number.c_str(), &end, 0);
+      if (errno == ERANGE || !end || *end)
+        return std::nullopt;
+      return cConstantAs(value, type);
+    }
+    // The value of a C macro constant's text, its macros written out (cMacroTextAt): integer literals under parentheses
+    // and C's unary and binary arithmetic, bitwise and shift operators, `#define ALL_ONES (-1)`, `#define TOP_BIT (1u <<
+    // 31)`, as cConstantValue computes the parse's. Nothing for a text with anything else in it: a name, a character, a
+    // cast, a comparison.
+    static std::optional<CConstant> cTextConstant(std::string_view text)
+    {
+      size_t at = 0;
+      std::optional<CConstant> c = cTextConstantFrom(text, at, 0, 0);
+      while (at < text.size() && isspace((unsigned char)text[at]))
+        ++at;
+      return at == text.size() ? c : std::nullopt;
+    }
+    // (cTextConstant's operand at `at`, and the binary operators after it that bind tighter than `above`.)
+    static std::optional<CConstant> cTextConstantFrom(std::string_view text, size_t& at, int above, int depth)
+    {
+      auto blanks = [&] {
+        while (at < text.size() && isspace((unsigned char)text[at]))
+          ++at;
+      };
+      blanks();
+      if (at >= text.size() || depth > 64)
+        return std::nullopt;
+      std::optional<CConstant> left;
+      char c = text[at];
+      if (c == '(')
+      {
+        ++at;
+        left = cTextConstantFrom(text, at, 0, depth + 1);
+        blanks();
+        if (!left || at >= text.size() || text[at] != ')')
+          return std::nullopt;
+        ++at;
+      }
+      else if (c == '-' || c == '+' || c == '~')
+      {
+        ++at;
+        std::optional<CConstant> operand = cTextConstantFrom(text, at, 11, depth + 1); // (binds tighter than any binary)
+        left = operand ? cConstantUnary(c == '-' ? P::Minus : c == '+' ? P::Plus : P::Tilde, *operand) : std::nullopt;
+      }
+      else if (isdigit((unsigned char)c))
+      {
+        size_t end = at;
+        while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '\'' || text[end] == '.'))
+          ++end;
+        left = cLiteralConstant(text.substr(at, end - at));
+        at = end;
+      }
+      struct Binary
+      {
+        std::string_view spelling;
+        P op;
+        int precedence;
+      };
+      static const Binary binaries[] = {{"<<", P::Shl, 8},  {">>", P::Shr, 8},   {"*", P::Star, 10}, {"/", P::Slash, 10},
+                                        {"%", P::Percent, 10}, {"+", P::Plus, 9}, {"-", P::Minus, 9}, {"&", P::Amp, 5},
+                                        {"^", P::Caret, 4}, {"|", P::Pipe, 3}};
+      while (left)
+      {
+        blanks();
+        const Binary* found = nullptr;
+        for (const Binary& b : binaries)
+          if (text.substr(at, b.spelling.size()) == b.spelling)
+          {
+            found = &b;
+            break;
+          }
+        if (!found || found->precedence <= above)
+          break;
+        at += found->spelling.size();
+        std::optional<CConstant> right = cTextConstantFrom(text, at, found->precedence, depth + 1);
+        left = right ? cConstantBinary(found->op, *left, *right) : std::nullopt;
+      }
+      return left;
+    }
+    // A C integer constant's value as C computes it: a literal's, of its text's type (cLiteralConstant), a macro
+    // constant's of its text (cTextConstant), a unary or binary operator's (cConstantUnary, cConstantBinary) of
+    // constants. Nothing for the others: a character, sizeof, an enumerator, a conditional, a cast.
+    std::optional<CConstant> cConstantValue(Expr* value, int depth = 0)
+    {
+      while (value && value->kind == NodeKind::ParenExpr)
+        value = static_cast<ParenExpr*>(value)->inner;
+      if (!value || depth > 64)
+        return std::nullopt;
+      if (value->kind == NodeKind::LiteralExpr)
+        return static_cast<LiteralExpr*>(value)->literalKind == TokenKind::Number && value->token < toks.size()
+                 ? cLiteralConstant(spelling(value->token))
+                 : std::nullopt;
+      if (value->kind == NodeKind::NameExpr)
+      {
+        auto* name = static_cast<NameExpr*>(value);
+        uint32_t symbol = name->name.parts.size() == 1 ? name->name.parts[0].symbol : UINT32_MAX;
+        if (name->resolved || value->token >= toks.size() || symbol == UINT32_MAX)
+          return std::nullopt;
+        std::optional<std::string> text = cMacroTextAt(std::string(symbols.name(symbol)), toks[value->token].offset);
+        return text ? cTextConstant(*text) : std::nullopt;
+      }
+      if (value->kind == NodeKind::UnaryExpr)
+      {
+        auto* u = static_cast<UnaryExpr*>(value);
+        std::optional<CConstant> operand = u->isKeyword || u->postfix ? std::nullopt : cConstantValue(u->operand, depth + 1);
+        return operand ? cConstantUnary(P(u->op), *operand) : std::nullopt;
+      }
+      if (value->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(value)->isKeyword)
+      {
+        auto* b = static_cast<BinaryExpr*>(value);
+        std::optional<CConstant> l = cConstantValue(b->lhs, depth + 1);
+        std::optional<CConstant> r = l ? cConstantValue(b->rhs, depth + 1) : std::nullopt;
+        return r ? cConstantBinary(P(b->op), *l, *r) : std::nullopt;
+      }
+      return std::nullopt;
     }
     // The text of the C macro constant name in force at offset, its macros written out (a header's,
     // codec_internal.h's `#define PACKETBLOBS 15`, or the file's own), or nothing.
