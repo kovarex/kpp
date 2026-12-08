@@ -307,6 +307,16 @@ sources; the converter's C++ input keeps C++'s reading.
 - **Why:** the same, and it is what the line looks like.
 - **See:** [design 22][d22]; spec `language/functional_cast_statement_is_expression`.
 
+### `A::f(*p) = x;` is a declaration (built)
+
+- **C++:** a call of `A::f` assigned through the reference it returns, or a declaration of `p`, depending on
+  what `A::f` is.
+- **kpp:** after a qualified or a template name, a parenthesised declarator followed by `=`, `[` or `(` declares
+  `p`; with `A::f` a function it is an error. The call is written `(A::f(*p)) = x;`, as the converter writes
+  C++'s.
+- **Why:** parsing needs no name lookup, and a declarator such as `std::Array<i32, 3> (*rows)[2]` reads that way.
+- **See:** [design 22][d22]; spec `language/parenthesised_declarator_after_a_function_name_is_error`.
+
 ### The most vexing parse goes by scope (built)
 
 - **C++:** `T x();` declares a function, anywhere.

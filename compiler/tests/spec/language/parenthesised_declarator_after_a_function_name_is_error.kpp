@@ -1,0 +1,53 @@
+// spec: a statement's parenthesised declarator after a qualified or a template name declares (design.md 22), so where that name is a function's, `Access::next(*p) = nullptr;` (C++'s assignment through the reference the call returns) is an error, never a local p of no type that hides the variable p in the rest of its block; a subscript of the call's result, `Access::links(*p)[1] = nullptr;`, and a call of it, `Access::make(*p)(one);`, the same
+// found in oneTBB's task_dispatcher.h (2026-12-08): `task_accessor::isolation(*proxy) = ed.isolation;`; until then such a statement compiled, and a global's or an outer block's variable of that name read as null after it (the new local's initializer), silently
+// error: parenthesised_declarator_after_a_function_name_is_error.kpp:28: error: 'next' is a function, not a type: a statement `A::f(*p) = x;`, `A::f(*p)[i] = x;` or `f<T>(*p) = x;` declares p, as `f(*p)(x);` does; write `(A::f(*p)) = x;` for the call (design.md 22)
+// error: parenthesised_declarator_after_a_function_name_is_error.kpp:39: error: 'next' is a function, not a type
+// error: parenthesised_declarator_after_a_function_name_is_error.kpp:42: error: 'first' is a function, not a type
+// error: parenthesised_declarator_after_a_function_name_is_error.kpp:45: error: 'links' is a function, not a type
+// error: parenthesised_declarator_after_a_function_name_is_error.kpp:49: error: 'make' is a function, not a type
+struct Task
+{
+  Task* next = nullptr;
+  Task* links[2] = {};
+};
+
+struct Access
+{
+  static Task*& next(Task& t) { return t.next; }
+  static Task** links(Task& t) { return t.links; }
+  static auto make(Task&) { return [](i32 x) { return x; }; }
+};
+
+template<typename T>
+T*& first(T& t) { return t.next; }
+
+Task* global = nullptr;
+
+void clearGlobal()
+{
+  Access::next(*global) = nullptr;
+}
+
+i32 main()
+{
+  Task t;
+  Task other;
+  t.next = &other;
+  global = &t;
+  Task* p = &t;
+  {
+    Access::next(*p) = nullptr;
+  }
+  {
+    first<Task>(*p) = nullptr;
+  }
+  {
+    Access::links(*p)[1] = nullptr;
+  }
+  {
+    i32 one = 1;
+    Access::make(*p)(one);
+  }
+  clearGlobal();
+  return p->next == nullptr ? 0 : 1;
+}

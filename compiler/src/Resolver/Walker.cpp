@@ -14834,13 +14834,28 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
       base = static_cast<ConstType*>(base)->inner;
     else if (base && base->kind == NodeKind::PackType)
       base = static_cast<PackType*>(base)->pattern;
+    else if (base && base->kind == NodeKind::FunctionType)
+      base = static_cast<FunctionType*>(base)->result; // (`f(*p)(x);`'s p, a pointer to a function whose result f names)
+    else if (base && base->kind == NodeKind::ArrayType)
+      base = static_cast<ArrayType*>(base)->element; // (`A::f(*p)[1] = x;`'s p, a pointer to an array of what A::f names)
     else
       break;
   Decl* named = base && base->kind == NodeKind::NamedType ? static_cast<NamedType*>(base)->resolved : nullptr;
-  if (named && (named->kind == NodeKind::ParamDecl || (named->kind == NodeKind::VariableDecl && !(named->flags & DF_Typedef))) && file &&
-      !file->isImported)
-    impl.reportCheckerError(file, token, "'" + std::string(symbols.name(static_cast<NamedType*>(base)->name.last().symbol)) + "' is a variable, not a type: " +
+  if (!named || !file || file->isImported)
+    return;
+  std::string name = "'" + std::string(symbols.name(static_cast<NamedType*>(base)->name.last().symbol)) + "'";
+  if (named->kind == NodeKind::ParamDecl || (named->kind == NodeKind::VariableDecl && !(named->flags & DF_Typedef)))
+    impl.reportCheckerError(file, token, name + " is a variable, not a type: " +
                                              (why ? why : "`a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function") + " (design.md 22)");
+  // A function's name is no type either: a statement's parenthesised declarator after a qualified or a template name declares
+  // (`task_accessor::isolation(*proxy) = ed.isolation;`, oneTBB's, C++'s assignment through the reference the call returns),
+  // as one followed by parameters does after any name (`f(*p)(x);`). Until 2026-12-08 the declaration had a type of nothing,
+  // without an error, and its local hid the variable of its name in the rest of the block: a global or an outer block's
+  // variable read as the local's initializer there, silently (spec language/parenthesised_declarator_after_a_function_name_is_error).
+  else if (named->kind == NodeKind::FunctionDecl && !(named->flags & (DF_Constructor | DF_Destructor)))
+    impl.reportCheckerError(file, token, name + " is a function, not a type: " +
+                                             (why ? why : "a statement `A::f(*p) = x;`, `A::f(*p)[i] = x;` or `f<T>(*p) = x;` declares p, as `f(*p)(x);` "
+                                                          "does; write `(A::f(*p)) = x;` for the call") + " (design.md 22)");
 }
 
 auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) -> void

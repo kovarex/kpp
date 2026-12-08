@@ -1100,6 +1100,65 @@
       return true;
     }
 
+    // C++'s expression statement that kpp's grammar reads as a declaration (design.md 22, "Parenthesised declarators"): a
+    // call through a qualified or a template name whose argument is `*p` or `&p`, a parenthesised declarator to the
+    // grammar, assigned to, subscripted or called, oneTBB's `task_accessor::isolation(*proxy) = ed.isolation;`. Where the
+    // resolver of the C++ input found the declaration's type a function's name, C++ reads the call: it is written in
+    // parentheses, `(task_accessor::isolation(*proxy)) = ed.isolation;`, which kpp reads as C++ does (kpp refuses the
+    // declaration, "'isolation' is a function, not a type"; until 2026-12-08 it declared a local of no type that hid the
+    // variable of its name in the rest of the block, silently). True when written so.
+    bool parenthesizeCallReadAsDeclaration(DeclStmt* s)
+    {
+      if (in.c || s->decls.size() != 1 || !s->decls[0] || s->decls[0]->kind != NodeKind::VariableDecl)
+        return false;
+      Node* base = static_cast<VariableDecl*>(s->decls[0])->type;
+      while (base && (base->kind == NodeKind::PointerType || base->kind == NodeKind::LRefType || base->kind == NodeKind::RRefType ||
+                      base->kind == NodeKind::FunctionType || base->kind == NodeKind::ArrayType))
+        base = base->kind == NodeKind::PointerType    ? static_cast<PointerType*>(base)->pointee
+               : base->kind == NodeKind::LRefType     ? static_cast<LRefType*>(base)->referenced
+               : base->kind == NodeKind::RRefType     ? static_cast<RRefType*>(base)->referenced
+               : base->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(base)->result
+                                                      : static_cast<ArrayType*>(base)->element;
+      Decl* named = base && base->kind == NodeKind::NamedType ? static_cast<NamedType*>(base)->resolved : nullptr;
+      if (!named || named->kind != NodeKind::FunctionDecl || (named->flags & (DF_Constructor | DF_Destructor)))
+        return false;
+      // (the name's tokens, its template arguments, then the declarator's parentheses: the call's)
+      uint32_t i = s->token;
+      while (i < toks.size() && (toks[i].getKind() == TokenKind::Identifier || toks[i].is(P::ColonColon) || toks[i].is(Kw::template_)))
+      {
+        if (++i >= toks.size() || !toks[i].is(P::Less))
+          continue;
+        for (int depth = 0; i < toks.size(); ++i)
+        {
+          if (toks[i].is(P::Less) || toks[i].is(P::LParen))
+            ++depth;
+          else if (toks[i].is(P::Greater) || toks[i].is(P::RParen))
+            --depth;
+          else if (toks[i].is(P::Shr))
+            depth -= 2;
+          if (depth <= 0)
+          {
+            ++i;
+            break;
+          }
+        }
+      }
+      if (i >= toks.size() || !toks[i].is(P::LParen))
+        return false;
+      uint32_t close = i;
+      for (int depth = 0; close < toks.size(); ++close)
+        if (toks[close].is(P::LParen))
+          ++depth;
+        else if (toks[close].is(P::RParen) && --depth == 0)
+          break;
+      if (close >= toks.size())
+        return false;
+      insertBefore(toks[s->token].offset, "(");
+      insert(endOffset(close), ")");
+      counts.add("calls through a qualified or a template name that kpp's grammar reads as a declaration written in parentheses");
+      return true;
+    }
+
     void walkStmt(Stmt* s, Decl* owner)
     {
       if (!s)
@@ -1114,6 +1173,11 @@
         case NodeKind::DeclStmt:
           if (hoistLocalFunctionDeclarations(static_cast<DeclStmt*>(s)))
             break;
+          if (parenthesizeCallReadAsDeclaration(static_cast<DeclStmt*>(s)))
+          {
+            walkExpr(static_cast<VariableDecl*>(static_cast<DeclStmt*>(s)->decls[0])->init, owner);
+            break;
+          }
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
               recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`

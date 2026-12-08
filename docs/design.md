@@ -2296,22 +2296,22 @@ core language", "Grammar parseable without name lookup").
 - **`a * b;` is a declaration.** A statement of a name, `*` (or `&`, `&&`, `^`) and a name, then `;`, `=`, `{`, `(`,
   `,` or `[`, declares the second name, a pointer to (reference to, owner of) the first. With `a` a variable it is an
   error ("'a' is a variable, not a type"), never a product whose value is dropped; `a b;` the same.
-- **A variable's name is no type anywhere.** Where a type is written, a name that finds a variable or a parameter is
-  an error naming the place: a class's base ("a class's base is a class"), an alias or a typedef, a function's result,
-  a cast's target, a new-expression's type, as a declaration's above. Only sizeof's and alignof's operand reads it as
-  the variable (`sizeof(prefixes)`, `sizeof(nums[1])`): the parser marks that operand, and nothing else turns a
-  variable into its type. A subscript there is an element of the variable, an array's or a pointer's, or what a class
-  object's operator[] returns for that index (`sizeof(channels[0])`); where that has no type (an operator[] that is a
-  template, deduces its result or is not const for a const object) it is an error that names the expression to write,
-  `sizeof channels[...]`. The converter writes a macro whose body is a type's name (a name the program declares or
-  names as a type and never as a value) as an alias, `using CHAINABLE_OBJ = SQCollectable;`. The declaration's own
+- **A variable's name is no type anywhere.** Where a type is written, a name that finds a variable, a parameter or a
+  function is an error naming the place: a class's base ("a class's base is a class"), an alias or a typedef, a
+  function's result, a cast's target, a new-expression's type, as a declaration's above. Only sizeof's and alignof's
+  operand reads it as the variable (`sizeof(prefixes)`, `sizeof(nums[1])`): the parser marks that operand, and nothing
+  else turns a variable into its type. A subscript there is an element of the variable, an array's or a pointer's, or
+  what a class object's operator[] returns for that index (`sizeof(channels[0])`); where that has no type (an operator[]
+  that is a template, deduces its result or is not const for a const object) it is an error that names the expression to
+  write, `sizeof channels[...]`. The converter writes a macro whose body is a type's name (a name the program declares
+  or names as a type and never as a value) as an alias, `using CHAINABLE_OBJ = SQCollectable;`. The declaration's own
   initializer, which the parser makes of `T x(args)` and which shares its type, keeps the declaration's type (`Lock
   Lock(&x);`: the name there finds the local, declared before its initializer, [basic.scope.pdecl] 1). A data member's
-  own type names what is around its class in the same way (`OnUpdateFunc* OnUpdateFunc = nullptr;`, `Box<Value>
-  Value;`, as clang and MSVC read it; gcc refuses it, -Wchanges-meaning, as [basic.scope.class] makes it ill-formed, no
+  own type names what is around its class in the same way (`OnUpdateFunc* OnUpdateFunc = nullptr;`, `Box<Value> Value;`,
+  as clang and MSVC read it; gcc refuses it, -Wchanges-meaning, as [basic.scope.class] makes it ill-formed, no
   diagnostic required); anywhere else in the class the name is the member, in a declaration before it too. Whether a
-  base makes a class polymorphic (the struct rule) is read from the bases' scopes, so a struct walked before its
-  base's base clause is checked the same.
+  base makes a class polymorphic (the struct rule) is read from the bases' scopes, so a struct walked before its base's
+  base clause is checked the same.
 - **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a declarator only
   group: `i32 (*twice)(i32)`, `i32 (&row)[4]`; `i32 (x);` is the expression `i32(x)`.
 - **No chained comparisons without parentheses.** A relational operator with a relational operand, or an equality
@@ -2345,8 +2345,10 @@ core language", "Grammar parseable without name lookup").
 - **Parenthesised declarators.** A statement's `T (*name)(...)`, with any run of `*`, `&`, `&&`, `C::*` and
   cv-qualifiers before the name, declares after any type; so a call of a call, `f(*p)(x);` and `f(**p)(x);`, reads as
   a declaration and is a compile error when f is no type (a grammar without lookup cannot tell them). Nested
-  parentheses (`(*(*name))(...)`) and a following `[` or `=` declare only after a type no expression starts with, a
-  keyword's, a qualified or a template name's: `f(*(p))(x);`, `row(*p)[0] = v;` are calls.
+  parentheses (`(*(*name))(...)`) and a following `[` or `=` declare only after a keyword's, a qualified or a template
+  name's type: `f(*(p))(x);`, `row(*p)[0] = v;` are calls, and `A::f(*p) = x;`, `f<T>(*p)[i] = x;` declare p, an
+  error where A::f or f is a function, whose name is no type. The call is written `(A::f(*p)) = x;`, as the converter
+  writes C++'s.
 - **`(T)(x)` before a postfix operator.** A parenthesised name before a parenthesised operand is a call to the parser,
   which the resolver makes the cast `T(x)` when the name is a type's. Followed by `.`, `->`, `[`, `(`, `++` or `--` it
   is an error that asks for `T(x)` or `(T)((x)...)`: C++ casts the whole postfix expression there, `(T)((x).m)`, where
