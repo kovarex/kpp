@@ -1685,11 +1685,12 @@
               {
                 // (a switch of the expansion's with a label nested in another statement: SDL's DUFFS_LOOP4, before its
                 // breaks are read, which are a loop's there)
-                expansion = rewriteNestedCaseLabels(expansion, use.begin);
+                std::vector<uint32_t> jumpsAt;
+                expansion = rewriteNestedCaseLabels(expansion, use.begin, &jumpsAt);
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';
-                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon);
+                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon, &jumpsAt);
                 if (endsCase)
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)

@@ -388,14 +388,20 @@
     // closing brace (`labelAfterUse`). Anything else keeps it: an error under the flag, never a break dropped from
     // a loop. A `case` label right after another is one label with it, `case A: case B:` `case A, B:`, the text
     // from the first's `:` to the second's `case` (comments too) a `,`; beside a `default`, the first gets
-    // `fallthrough;` (as walkSwitchBody's shareLabels).
+    // `fallthrough;` (as walkSwitchBody's shareLabels). And a group of statements that runs on into the label after it,
+    // as C's and C++'s cases do, its last statement no jump, no break that ends it and no `fallthrough;` (C++'s
+    // `[[fallthrough]];`, which kpp reads as one; GCC's `__attribute__((fallthrough));` is an empty statement), gets
+    // `fallthrough;` before the label: OpenSSL's bf_local.h writes `n2ln(c,l1,l2,n)` as `switch (n) { case 8: l2 =
+    // ...; case 7: l2 |= ...; ... }`, whose cases kpp's switch ran one each. Not into the jumps rewriteNestedCaseLabels
+    // wrote after a switch's last group (`jumpsAt`, where each switch's begin): C's last group ran on into the end of the
+    // switch's body.
     // A case's block right after its label ends with the case's break too (InputAction's `case X: { ...; break; }`),
     // and the expansion's last `break` may take its `;` from the use (Agui's `HANDLE_CASE(...);`, whose body ends
     // `break`): `semicolonAfterUse` says the use is followed by one, `takesSemicolon` that the use's `;` goes too.
     // `endsCase`: set when the expansion's last statement was such a break, or is a jump (return, throw, continue,
     // goto, a break kept): the use ends its case, and no `fallthrough;` follows it.
     std::string dropTrailingBreaksInExpansion(const std::string& e, bool labelAfterUse, bool semicolonAfterUse = false, bool* endsCase = nullptr,
-                                              bool* takesSemicolon = nullptr)
+                                              bool* takesSemicolon = nullptr, const std::vector<uint32_t>* jumpsAt = nullptr)
     {
       std::vector<TextToken> ts = textTokens(e);
       struct Frame
@@ -409,6 +415,7 @@
         // the last statement at this level is a return, throw, continue, goto or break (or a block standing as a
         // statement whose last one is: `case X: { ...; return nullptr; }`), and whether this level is such a block
         bool jumps = false, statementBlock = false;
+        bool saysRunsOn = false; // the last statement at this level is `fallthrough;` or `[[fallthrough]];`
         uint32_t labelEnd = UINT32_MAX, labelColon = 0; // the last label's `:` at this level, its end and its start
         bool labelIsCase = false; // and whether the label is a `case`'s
       };
@@ -417,6 +424,7 @@
       // a label's `:` and the next label's `case` it is joined to ([from, to) is `,`), or after a `:` that a `default`
       // follows or that follows a `default` (`fallthrough;` at from, to UINT32_MAX)
       std::vector<std::pair<uint32_t, uint32_t>> joins;
+      std::vector<uint32_t> runsOn; // the ends of the groups that run on into the label after them (`fallthrough;` there)
       int parens = 0;
       bool switchHead = false;
       bool droppedBare = false;
@@ -435,8 +443,13 @@
       {
         const TextToken& t = ts[k];
         Frame& f = frames.back();
-        if (parens == 0 && statementStart(f.prev) && t.punct != '{' && t.punct != '}') // (a statement's first token)
+        // (a statement's first token; a label's is none: the group before it ends with the statement before it)
+        if (parens == 0 && statementStart(f.prev) && t.punct != '{' && t.punct != '}' && t.word != "case" && t.word != "default")
+        {
           f.jumps = t.word == "return" || t.word == "throw" || t.word == "continue" || t.word == "goto" || t.word == "break";
+          f.saysRunsOn = t.word == "fallthrough" ||
+                         (t.punct == '[' && k + 2 < ts.size() && ts[k + 1].punct == '[' && ts[k + 2].word == "fallthrough");
+        }
         if (t.punct == '(' || t.punct == '[')
           ++parens;
         else if (t.punct == ')' || t.punct == ']')
@@ -447,6 +460,7 @@
           bool afterLabel = f.prev == ':' && parens == 0;
           bool standsAlone = statementStart(f.prev) && parens == 0;
           f.jumps = false;
+          f.saysRunsOn = false;
           f.prev = '{';
           frames.push_back({});
           frames.back().switchBody = switchHead && parens == 0;
@@ -501,6 +515,10 @@
           if (f.prev == ':' && k > 0 && ts[k - 1].end == f.labelEnd)
             joins.push_back(f.labelIsCase && t.word == "case" ? std::pair<uint32_t, uint32_t>{f.labelColon, t.end}
                                                                : std::pair<uint32_t, uint32_t>{f.labelEnd, UINT32_MAX});
+          else if (f.label && k > 0 && f.candidateBegin == UINT32_MAX && !f.jumps && !f.saysRunsOn && f.prev != ':' && f.prev != '{' &&
+                   !(jumpsAt && std::any_of(jumpsAt->begin(), jumpsAt->end(),
+                                            [&](uint32_t a) { return e.find_first_not_of(" \t\r\n", a) == t.begin; })))
+            runsOn.push_back(ts[k - 1].end); // (the group before it runs on into it)
           decide(f, true);
           f.label = true;
           f.labelEnd = ts[j].end;
@@ -508,6 +526,7 @@
           f.labelIsCase = t.word == "case";
           f.prev = ':';
           f.jumps = false;
+          f.saysRunsOn = false;
           k = j;
           continue;
         }
@@ -535,26 +554,29 @@
         *endsCase = drop.size() > dropped || (frames.size() == 1 && frames.back().jumps);
       if (takesSemicolon)
         *takesSemicolon = droppedBare;
-      if (drop.empty() && joins.empty())
+      if (drop.empty() && joins.empty() && runsOn.empty())
         return e;
       // (all in the text's order: a break's removal [from, to), a join's `,` or a `fallthrough;`)
-      struct Change { uint32_t from, to; int kind; }; // 0 a break removed, 1 labels joined, 2 a fallthrough
+      struct Change { uint32_t from, to; int kind; }; // 0 a break removed, 1 labels joined, 2 a fallthrough, 3 one of a group that runs on
       std::vector<Change> changes;
       for (auto [from, to] : drop)
         changes.push_back({from, to, 0});
       for (auto [from, to] : joins)
         changes.push_back({from, to, to == UINT32_MAX ? 2 : 1});
+      for (uint32_t end : runsOn)
+        changes.push_back({end, UINT32_MAX, 3});
       std::sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.from < b.from; });
       std::string out;
       uint32_t at = 0;
       for (auto [from, to, kind] : changes)
       {
-        if (kind == 2)
+        if (kind == 2 || kind == 3)
         {
           out.append(e, at, from - at);
           out += " fallthrough;";
           at = from;
-          counts.add("fallthrough added after a label sharing the next one's statements in a macro's expansion");
+          counts.add(kind == 2 ? "fallthrough added after a label sharing the next one's statements in a macro's expansion"
+                               : "fallthrough added where a case of a macro's expansion runs on into the next");
           continue;
         }
         if (kind == 1)
@@ -601,7 +623,8 @@
     // found such a label in (noteNestedCaseLabels), `at` its offset, for its function. A switch it cannot read whole
     // (no braces around a switch's body, a brace closing what the text did not open) stays as it is, an error of kpp's.
     // The jumps go on lines of their own, indented as the switch's labels, where its closing brace begins its line.
-    std::string rewriteNestedCaseLabels(const std::string& e, uint32_t at)
+    // `jumpsAt` gets the offsets in the text returned where each switch's jumps begin.
+    std::string rewriteNestedCaseLabels(const std::string& e, uint32_t at, std::vector<uint32_t>* jumpsAt = nullptr)
     {
       if (e.find("case") == std::string::npos && e.find("default") == std::string::npos)
         return e;
@@ -683,7 +706,7 @@
           k = j;
         }
       }
-      struct Change { uint32_t from, to; std::string text; };
+      struct Change { uint32_t from, to; std::string text; bool jumps = false; };
       std::vector<Change> changes;
       const FunctionRange* function = functionRangeAt(at);
       int& count = nestedLabelSwitchCount[function ? function->begin : UINT32_MAX];
@@ -750,9 +773,9 @@
           counts.add("labels nested in a statement of their switch made the function's, with a case jumping to each");
         }
         if (lines)
-          changes.push_back({closeLine, closeLine, jumps});
+          changes.push_back({closeLine, closeLine, jumps, true});
         else
-          changes.push_back({sw.close, sw.close, sw.close > 0 && e[sw.close - 1] != ' ' ? " " + jumps : jumps});
+          changes.push_back({sw.close, sw.close, sw.close > 0 && e[sw.close - 1] != ' ' ? " " + jumps : jumps, true});
       }
       if (changes.empty())
         return e;
@@ -762,6 +785,8 @@
       for (const Change& c : changes)
       {
         out.append(e, pos, c.from - pos);
+        if (c.jumps && jumpsAt)
+          jumpsAt->push_back(uint32_t(out.size()));
         out += c.text;
         pos = c.to;
       }

@@ -1,0 +1,6 @@
+// macro written out at its uses: BF_LOCAL_H
+
+/* (the block cipher's header of macros, as OpenSSL's crypto/bf/bf_local.h) */
+
+/* (cases that end: a break, a block's break, a return; one that runs on into a case with a break, and one that says it
+   does with GCC's attribute, which kpp reads as an empty statement) */
