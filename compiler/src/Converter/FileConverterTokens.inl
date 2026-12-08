@@ -1545,12 +1545,16 @@
     // convertTokens qualifies them in code: the directive goes, and its names would be found nowhere, or as another
     // declaration of the name. Blender's gpu_shader_dependency.cc says `using namespace blender::gpu;` in namespace
     // blender, and its SHADER_SOURCE's `new GPUSource(...)` was left bare in each of the 765 uses its source lists make.
-    // Not in the arguments put in (between \x04 and \x05: code, qualified in their context), literals, members (after
-    // `.`, `->` or `::`), a destructor's name, nor a name the text declares (`T name =`, `struct Name {`: one of its
-    // own, wherever the text names it).
+    // And a name of the library the place of the use finds bare (stdFoundAt: through a `using namespace std;` or a
+    // header's `using std::NAME;` around it), written `std::NAME`, which the file's last step renames as the token pass
+    // renames it (stdNamesByText): Cycles' graph/node.h NODE_DECLARE, `static unique_ptr<Node> create(...)`, and
+    // NODE_DEFINE, `return make_unique<structname>();`, with util/unique_ptr.h's `using std::unique_ptr;` in namespace
+    // ccl, were left bare until 2026-12-08 ("'unique_ptr' is not declared"). Not in the arguments put in (between \x04
+    // and \x05: code, qualified in their context), literals, members (after `.`, `->` or `::`), a destructor's name, nor
+    // a name the text declares (`T name =`, `struct Name {`: one of its own, wherever the text names it).
     std::string qualifyDirectiveNames(const std::string& s, uint32_t offset)
     {
-      if (directiveRanges.empty() || offset == UINT32_MAX)
+      if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames) || offset == UINT32_MAX)
         return s;
       // (the words outside the arguments and literals: their starts and ends)
       std::vector<std::pair<size_t, size_t>> words;
@@ -1655,6 +1659,16 @@
           qualified = true;
           counts.add(via->removed ? "names of a removed using-directive qualified in a macro's text"
                                   : "names clashing with a global one qualified by their namespace in a macro's text");
+        }
+        else if (stdFoundAt(name, offset, false))
+        {
+          // (never as a namespace of the library before `::`, `chrono::seconds`: the last step renames std's names, not
+          // its namespaces')
+          out.append(s, written, start - written);
+          out += "std::";
+          written = start;
+          qualified = true;
+          counts.add("bare std names a using-directive or a header's using-declaration finds qualified in a macro's text");
         }
       }
       if (!qualified)
@@ -1776,13 +1790,19 @@
       if (toks[i].getKind() != TokenKind::Identifier ||
           (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
         return false;
-      std::string name(spelling(i));
+      return stdFoundAt(std::string(spelling(i)), toks[i].offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), i);
+    }
+    // stdFoundBare's rules for a bare name at offset, before `::` or not: those of its place, and with token, the name's
+    // token, those of the token too (a name declared there, a member reached through `.` or `->`, offsetof's member). A
+    // name in a macro's text written out at offset has no token (qualifyDirectiveNames, which looks at the text itself).
+    bool stdFoundAt(const std::string& name, uint32_t offset, bool beforeColons, uint32_t token = UINT32_MAX) const
+    {
+      if (stdDirectiveRanges.empty() && !headerStdNames)
+        return false;
       auto mapped = stdNames.find(name);
-      bool namespaceOfStd = (name == "chrono" || name == "views" || name == "ranges" || name == "regex_constants") && i + 1 < toks.size() &&
-                            toks[i + 1].is(P::ColonColon);
+      bool namespaceOfStd = (name == "chrono" || name == "views" || name == "ranges" || name == "regex_constants") && beforeColons;
       if (!namespaceOfStd && (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0))
         return false;
-      uint32_t offset = toks[i].offset;
       bool directive = false, declaration = false;
       for (auto [begin, end] : stdDirectiveRanges)
         if (begin <= offset && offset < end)
@@ -1804,8 +1824,9 @@
       // (nor a member's name in offsetof's designator, which C++ looks up in the class alone: Mantaflow's pvec3.cpp
       // `offsetof(PbVec3, data)` after its headers' `using namespace std;` was written `offsetof(PbVec3, std::data)`
       // until 2026-12-08, where no global of the program was named data)
-      if (declaredNameAt(i) || memberAccessAt(i) || offsetofMemberAt(i) || shadowedAt(name, offset) ||
-          programFunctionFoundAt(name, offset))
+      if (token != UINT32_MAX && (declaredNameAt(token) || memberAccessAt(token) || offsetofMemberAt(token)))
+        return false;
+      if (shadowedAt(name, offset) || programFunctionFoundAt(name, offset))
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }

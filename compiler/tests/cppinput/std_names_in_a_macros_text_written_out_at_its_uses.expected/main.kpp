@@ -1,0 +1,26 @@
+// cppinput: a macro's text written out at its uses has the library's names converted as code has them: `std::Vector`,
+// and a name written bare that the place of the use finds as the library's, through a header's using-declaration
+// (Cycles' util/unique_ptr.h says `using std::UniquePtr;` and `using std::makeUnique;` in namespace ccl). Its graph/
+// node.h's NODE_DECLARE, `static unique_ptr<Node> create(const NodeType *type);`, and NODE_DEFINE, `return
+// make_unique<structname>();`: until 2026-12-08 written bare, "'unique_ptr' is not declared" (577 errors of kpp's check
+// of Blender's conversion, with make_unique, string and Freestyle's endl).
+
+namespace ccl {
+class ImageNode : public Node {
+public:
+  static const NodeType *get_node_type();
+  static std::UniquePtr<Node> create(const NodeType *type);
+  std::Vector<std::String> names;
+};
+
+const NodeType *ImageNode::get_node_type() { static NodeType type = {"ImageNode"}; return &type; }
+std::UniquePtr<Node> ImageNode::create(const NodeType *) { return std::makeUnique<ImageNode>(); }
+}  // namespace ccl
+
+i32 main()
+{
+  auto node = ccl::ImageNode::create(ccl::ImageNode::get_node_type());
+  ccl::ImageNode image;
+  image.names.push_back(ccl::ImageNode::get_node_type()->name);
+  return node->value == 0 && image.names[0] == "ImageNode" ? 0 : 1;
+}
