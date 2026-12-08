@@ -477,6 +477,7 @@ crypto/initthread.c
 crypto/kdf/kdf_err.c
 crypto/lhash/lh_stats.c
 crypto/lhash/lhash.c
+crypto/LPdir_unix.c
 crypto/md4/md4_dgst.c
 crypto/md4/md4_one.c
 crypto/md5/md5_dgst.c
@@ -1138,8 +1139,8 @@ crypto/des/spr.h
 crypto/dh/dh_local.h
 crypto/dsa/dsa_local.h
 crypto/dso/dso_local.h
-crypto/ec/curve448/arch_64/arch_intrinsics.h
-crypto/ec/curve448/arch_64/f_impl.h
+crypto/ec/curve448/arch_32/arch_intrinsics.h
+crypto/ec/curve448/arch_32/f_impl.h
 crypto/ec/curve448/curve448_local.h
 crypto/ec/curve448/curve448utils.h
 crypto/ec/curve448/ed448.h

@@ -139,3 +139,213 @@ RSA_KEY_MP_TYPES
 # baseprov.c's and defltprov.c's table entries of stores.inc, which end with their comma
 STORE
 PROV_CIPHER_FUNC
+# list.h's lists, whose struct each use defines: a .c file's are its own (quic_ackm.c's and quic_fifd.c's
+# DEFINE_LIST_OF(tx_history, OSSL_ACKM_TX_PKT) each define struct ossl_list_st_tx_history)
+DEFINE_LIST_OF
+DECLARE_LIST_OF
+# blake2_prov.c's definitions of blake2.h's functions, which blake2.h declares through their function types' aliases
+IMPLEMENT_BLAKE_functions
+# The allocation macros, whose functions return the void* that C converts to the pointer it is assigned to and kpp
+# with the cast the conversion writes, which it writes where it sees the call (OPENSSL_zalloc's 495 uses and
+# OPENSSL_malloc's 387 were errors of the Linux build: a pointer (void*) does not convert to uint8* without a cast)
+OPENSSL_malloc
+OPENSSL_zalloc
+OPENSSL_aligned_alloc
+OPENSSL_realloc
+OPENSSL_clear_realloc
+OPENSSL_memdup
+OPENSSL_strdup
+OPENSSL_strndup
+OPENSSL_secure_malloc
+OPENSSL_secure_zalloc
+# (as above) the void* contexts and pointers the providers and the internal headers give their functions
+PROV_LIBCTX_OF
+OSSL_LIB_CTX_GET_THREADS
+offset2ptr
+HANDLE_RLAYER_READ_RETURN
+HANDLE_RLAYER_WRITE_RETURN
+CHECKED_PTR_OF
+CHECKED_PPTR_OF
+CHECKED_D2I_OF
+CHECKED_I2D_OF
+CHECKED_NEW_OF
+M_ASN1_free_of
+M_ASN1_new_of
+ASN1_dup_of
+ASN1_dup_of_const
+ASN1_d2i_fp_of
+ASN1_i2d_fp_of
+ASN1_i2d_fp_of_const
+ASN1_d2i_bio_of
+ASN1_i2d_bio_of
+ASN1_i2d_bio_of_const
+# core_dispatch.h's function types, which the providers' function pointers have: a call through one converts its
+# arguments to their parameters (bss_core.c's `bcgbl->c_bio_read_ex(BIO_get_data(bio), ...)`)
+OSSL_CORE_MAKE_FUNC
+# the functions the providers, the legacy digests, the PEM and the object search make with macros, whose bodies take
+# their void* arguments as their types
+MAKE_ENCODER
+DO_PRIVATE_KEY
+DO_PUBLIC_KEY
+DO_PARAMETERS
+DO_PrivateKeyInfo
+DO_EncryptedPrivateKeyInfo
+DO_SubjectPublicKeyInfo
+DO_type_specific_params
+DO_type_specific_keypair
+DO_type_specific
+DO_type_specific_no_pub
+DO_RSA
+DO_DH
+DO_DHX
+DO_DSA
+DO_EC
+DO_SM2
+DO_PKCS1
+DO_PKCS3
+DO_X9_42
+DO_X9_62
+MAKE_KEYMGMT_FUNCTIONS
+IMPLEMENT_digest_functions
+IMPLEMENT_digest_functions_with_settable_ctx
+PROV_FUNC_DIGEST_GET_PARAM
+PROV_FUNC_DIGEST_FINAL
+PROV_DISPATCH_FUNC_DIGEST_CONSTRUCT_START
+PROV_DISPATCH_FUNC_DIGEST_GET_PARAMS
+IMPLEMENT_LEGACY_EVP_MD_METH
+IMPLEMENT_LEGACY_EVP_MD_METH_LC
+IMPLEMENT_LEGACY_EVP_MD_METH_SHA3
+IMPLEMENT_LEGACY_EVP_MD_METH_SHAKE
+_DECLARE_OBJ_BSEARCH_CMP_FN
+DECLARE_OBJ_BSEARCH_CMP_FN
+DECLARE_OBJ_BSEARCH_GLOBAL_CMP_FN
+IMPLEMENT_OBJ_BSEARCH_CMP_FN
+IMPLEMENT_OBJ_BSEARCH_GLOBAL_CMP_FN
+OSSL_RBT_PROTOTYPE
+OSSL_RBT_GENERATE_INTERNAL
+OSSL_RBT_GENERATE
+IMPLEMENT_PEM_read_fp
+IMPLEMENT_PEM_write_fp
+IMPLEMENT_PEM_write_fp_const
+IMPLEMENT_PEM_write_cb_fp
+IMPLEMENT_PEM_write_cb_fp_const
+IMPLEMENT_PEM_read_bio
+IMPLEMENT_PEM_write_bio
+IMPLEMENT_PEM_write_bio_const
+IMPLEMENT_PEM_write_cb_bio
+IMPLEMENT_PEM_write_cb_bio_const
+IMPLEMENT_PEM_write
+IMPLEMENT_PEM_write_const
+IMPLEMENT_PEM_write_cb
+IMPLEMENT_PEM_write_cb_const
+IMPLEMENT_PEM_read
+IMPLEMENT_PEM_rw
+IMPLEMENT_PEM_rw_const
+IMPLEMENT_PEM_rw_cb
+# pem.h's declarations of the PEM functions, which their callers convert their arguments to
+DECLARE_PEM_read_fp_attr
+DECLARE_PEM_read_fp_ex_attr
+DECLARE_PEM_write_fp_attr
+DECLARE_PEM_write_fp_ex_attr
+DECLARE_PEM_write_fp_const_attr
+DECLARE_PEM_write_cb_fp_attr
+DECLARE_PEM_write_cb_fp_ex_attr
+DECLARE_PEM_read_fp
+DECLARE_PEM_write_fp
+DECLARE_PEM_write_fp_const
+DECLARE_PEM_write_cb_fp
+DECLARE_PEM_read_bio_attr
+DECLARE_PEM_read_bio_ex_attr
+DECLARE_PEM_read_bio
+DECLARE_PEM_read_bio_ex
+DECLARE_PEM_write_bio_attr
+DECLARE_PEM_write_bio_ex_attr
+DECLARE_PEM_write_bio
+DECLARE_PEM_write_bio_ex
+DECLARE_PEM_write_bio_const_attr
+DECLARE_PEM_write_bio_const
+DECLARE_PEM_write_cb_bio_attr
+DECLARE_PEM_write_cb_bio_ex_attr
+DECLARE_PEM_write_cb_bio
+DECLARE_PEM_write_cb_ex_bio
+DECLARE_PEM_write_attr
+DECLARE_PEM_write_ex_attr
+DECLARE_PEM_write
+DECLARE_PEM_write_ex
+DECLARE_PEM_write_const_attr
+DECLARE_PEM_write_const
+DECLARE_PEM_write_cb_attr
+DECLARE_PEM_write_cb_ex_attr
+DECLARE_PEM_write_cb
+DECLARE_PEM_write_cb_ex
+DECLARE_PEM_read_attr
+DECLARE_PEM_read_ex_attr
+DECLARE_PEM_read
+DECLARE_PEM_read_ex
+DECLARE_PEM_rw_attr
+DECLARE_PEM_rw_ex_attr
+DECLARE_PEM_rw
+DECLARE_PEM_rw_ex
+DECLARE_PEM_rw_const_attr
+DECLARE_PEM_rw_const
+DECLARE_PEM_rw_cb_attr
+DECLARE_PEM_rw_cb_ex_attr
+DECLARE_PEM_rw_cb
+DECLARE_PEM_rw_cb_ex
+# (as above) the digests' and the ciphers' functions and dispatch tables, digestcommon.h's and ciphercommon.h's, with
+# the object-like macros that end a table (PROV_DISPATCH_FUNC_DIGEST_CONSTRUCT_END closes the braces its use opens)
+PROV_DISPATCH_FUNC_DIGEST_GET_CTX_PARAMS
+PROV_DISPATCH_FUNC_DIGEST_GET_CTX_PARAMS_APPEND
+PROV_DISPATCH_FUNC_DIGEST_CONSTRUCT_END
+IMPLEMENT_generic_cipher_func
+IMPLEMENT_var_keylen_cipher_func
+IMPLEMENT_generic_cipher_genfn
+IMPLEMENT_generic_cipher
+IMPLEMENT_var_keylen_cipher
+# (as above) sha3_prov.c's digests, whose newctx functions give OPENSSL_zalloc's void* to a KECCAK1600_CTX *
+IMPLEMENT_SHA3_functions
+IMPLEMENT_KECCAK_functions
+IMPLEMENT_SHAKE_functions
+IMPLEMENT_KMAC_functions
+SHA3_newctx
+SHAKE_newctx
+KMAC_newctx
+PROV_FUNC_SHA3_DIGEST_COMMON
+PROV_FUNC_SHA3_DIGEST
+PROV_FUNC_SHAKE_DIGEST
+PROV_SHA3_FIPS_GET_CTX_PARAMS
+# (as above) record.h's calls of ossl_tls_handle_rlayer_return, which give OPENSSL_FILE's string to its `char *file`
+HANDLE_RLAYER_READ_RETURN
+HANDLE_RLAYER_WRITE_RETURN
+# (as above) mlx_kmgmt.c's key managements, whose functions give their void* provctx to PROV_LIBCTX_OF
+DECLARE_DISPATCH
+# thread_once.h's functions run once, whose heads the macros write: the conversion's parse reads the body after a use as
+# no function's (initthread.c's create_global_tevent_register gives OPENSSL_zalloc's void* to its register)
+DEFINE_RUN_ONCE
+DECLARE_RUN_ONCE
+DEFINE_RUN_ONCE_STATIC
+DEFINE_RUN_ONCE_STATIC_ALT
+# (as above) bn.h's byte count, which der_writer.c and ctrl_params_translate.c give a void* BIGNUM
+BN_num_bytes
+# (as above) pem_local.h's bodies of the providers' PEM writers, which give the callback's void* u to the passphrase's
+# const unsigned char *kstr, as pem_pkey.c's PEM_write_bio_PrivateKey_ex uses them (the writers themselves paste
+# arguments that C expands first, which the writing out does not follow)
+IMPLEMENT_PEM_provided_write_body_vars
+IMPLEMENT_PEM_provided_write_body_pass
+IMPLEMENT_PEM_provided_write_body_main
+IMPLEMENT_PEM_provided_write_body_fallback
+IMPLEMENT_PEM_provided_write_body_fallback_cb
+# (as above) cipher_rc4_hmac_md5.c's hardware of its context, whose tls_init takes the parameter's void* data as its
+# unsigned char *aad: the call through the macro's cast is typed once the cast is written out
+GET_HW
+# quic_strm_reas.c's names of its chunks' union members, which the conversion's parse reads as members of no struct
+# (new_schunk gives OPENSSL_malloc's void* to sc_buf, an unsigned char *)
+sc_data
+sc_data_w
+sc_pkt
+sc_buf
+sc_dstorage
+# capabilities.c's rows of its group and signature algorithm tables, whose names are both an OSSL_PARAM's string
+# (its void* data, a cast in kpp) and sizeof's operand: the cast goes on params.h's OSSL_PARAM_utf8_string use inside
+TLS_GROUP_ENTRY
+TLS_SIGALG_ENTRY

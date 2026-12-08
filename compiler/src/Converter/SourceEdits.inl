@@ -1383,13 +1383,18 @@ namespace
 // put in as written (cMacroExpansion), then the uses of listed macros in it written out the same way, but those of the
 // macros being written out, which C leaves as they are there. A use in a directive stays: a #define's body is
 // expanded where its macro is used, as the conversion expands it. The expansion is one line, and the use's line breaks
-// follow it. An error: a name no #define of the inputs defines as a function-like macro, or the headers or a C file in
-// several ways (which one C reads at a use is not known here), a use where no definition is known, a use whose `(`
-// does not close, one where C leaves the name as it is in the expansion (CMacroUseChecks::namesItself), one where C
-// expands an argument before a macro in the body stringizes or pastes it (expandedThenQuoted), one in an argument that a
-// macro around it may stringize or paste (C puts in the use as written there), one of a name its file defines as an
-// object-like macro too, and an expansion that ends with a listed macro's name, whose arguments C would take from the
-// text after the use. Returns the errors, empty if none; written counts the uses written out.
+// follow it. An object-like macro listed is written out so too, each use its name (its body, one line, the uses of
+// listed macros in it written out): digestcommon.h's IMPLEMENT_digest_functions ends with the empty
+// PROV_DISPATCH_FUNC_DIGEST_GET_CTX_PARAMS_APPEND and PROV_DISPATCH_FUNC_DIGEST_CONSTRUCT_END, the `{ 0, NULL } };` that
+// closes the table its use opens, two names in an initializer to the parse ("expected '}' to close initializer") where
+// they stayed. An error: a name no #define of the inputs defines, or the headers or a C file in several ways (which
+// one C reads at a use is not known here), or the headers both as a function-like macro and as an object-like one, a
+// use where no definition is known, a use whose `(` does not close, one where C leaves the name as it is in the
+// expansion (CMacroUseChecks::namesItself), one where C expands an argument before a macro in the body stringizes or
+// pastes it (expandedThenQuoted), one in an argument that a macro around it may stringize or paste (C puts in the use
+// as written there), one of a name its file defines as an object-like macro too, and an expansion that ends with a
+// listed function-like macro's name, whose arguments C would take from the text after the use. Returns the errors,
+// empty if none; written counts the uses written out.
 std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                   const std::vector<std::string*>& texts, int& written)
 {
@@ -1448,19 +1453,27 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
   for (const auto& [name, definitions] : headerTable.functionLike)
     if (listed.count(name))
       definedSomewhere.insert(name);
+  for (const auto& [name, bodies] : headerTable.objectLike)
+    if (listed.count(name))
+      definedSomewhere.insert(name);
   for (size_t k = 0; k < texts.size(); ++k)
   {
     if (isC(k))
     {
       own[k] = cMacroTableOf({texts[k]}, &decided);
+      auto ways = [&](const std::string& name, size_t count)
+      {
+        if (!listed.count(name))
+          return;
+        definedSomewhere.insert(name);
+        if (count != 1)
+          errors += paths[k].generic_string() + ": error: it defines " + name + " " + std::to_string(count) +
+                    " ways, so which one C reads at a use is not known here (written-out-macros.txt)\n";
+      };
       for (const auto& [name, definitions] : own[k].functionLike)
-        if (listed.count(name))
-        {
-          definedSomewhere.insert(name);
-          if (definitions.size() != 1)
-            errors += paths[k].generic_string() + ": error: it defines " + name + " " + std::to_string(definitions.size()) +
-                      " ways, so which one C reads at a use is not known here (written-out-macros.txt)\n";
-        }
+        ways(name, definitions.size());
+      for (const auto& [name, bodies] : own[k].objectLike)
+        ways(name, bodies.size());
     }
     bool lineStart = true;
     CToken token;
@@ -1483,12 +1496,13 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
   for (const auto& [name, line] : listed)
   {
     auto h = headerTable.functionLike.find(name);
+    auto o = headerTable.objectLike.find(name);
+    size_t ways = (h != headerTable.functionLike.end() ? h->second.size() : 0) + (o != headerTable.objectLike.end() ? o->second.size() : 0);
     if (!definedSomewhere.count(name))
-      errors += listPath.generic_string() + ":" + std::to_string(line) + ": " + name +
-                " is defined as a function-like macro by no #define of the inputs\n";
-    else if (h != headerTable.functionLike.end() && h->second.size() != 1)
+      errors += listPath.generic_string() + ":" + std::to_string(line) + ": " + name + " is defined by no #define of the inputs\n";
+    else if (ways > 1)
       errors += listPath.generic_string() + ":" + std::to_string(line) + ": the headers define " + name + " " +
-                std::to_string(h->second.size()) + " ways, so which one C reads at a use is not known here\n";
+                std::to_string(ways) + " ways, so which one C reads at a use is not known here\n";
   }
   if (!errors.empty() || listed.empty())
     return errors;
@@ -1506,6 +1520,20 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
       return &own[file].functionLike.at(name)[0];
     auto h = headerTable.functionLike.find(name);
     return h == headerTable.functionLike.end() ? nullptr : &h->second[0];
+  };
+  // And the body of an object-like one there, null where the name is a function-like macro's there or no macro's.
+  auto objectBodyOf = [&](const std::string& name) -> const std::string*
+  {
+    auto object = ownObjectAt[file].find(name);
+    auto function = ownFunctionAt[file].find(name);
+    bool ownObject = isC(file) && object != ownObjectAt[file].end() && object->second < useAt;
+    bool ownFunction = isC(file) && function != ownFunctionAt[file].end() && function->second < useAt;
+    if (ownObject && (!ownFunction || function->second < object->second))
+      return &own[file].objectLike.at(name)[0];
+    if (ownFunction)
+      return nullptr;
+    auto o = headerTable.objectLike.find(name);
+    return o == headerTable.objectLike.end() ? nullptr : &o->second[0];
   };
   struct Use
   {
@@ -1569,6 +1597,32 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
       previousWord = word;
       if (word.empty() || !listed.count(word) || painted.count(word))
         continue;
+      if (whole)
+        useAt = t.begin;
+      // (an object-like macro's use is its name: its body, with the uses of listed macros in it written out)
+      if (const std::string* body = objectBodyOf(word))
+      {
+        errorAt = t.begin;
+        for (const Open& o : opens)
+          if (!o.macro.empty() && checksHere->quotesArgument(o.macro, o.argument))
+          {
+            why = "a use of " + word + " in an argument that " + o.macro + " may stringize or paste, which C puts in as written";
+            return false;
+          }
+        std::string expansion = cMacroCollapsed(cMacroWithoutComments(*body));
+        std::vector<Use> inner;
+        painted.insert(word);
+        size_t innerAt = 0;
+        bool ok = usesIn(expansion, false, painted, inner, innerAt, why);
+        painted.erase(word);
+        if (!ok)
+          return false;
+        for (auto it = inner.rbegin(); it != inner.rend(); ++it)
+          expansion.replace(it->begin, it->end - it->begin, it->expansion);
+        uses.push_back({t.begin, t.end, std::move(expansion)});
+        previousWord.clear();
+        continue;
+      }
       size_t next = i;
       bool nextLineStart = lineStart;
       CToken open;
@@ -1584,8 +1638,6 @@ std::string writeOutCListedMacros(const std::filesystem::path& overridesDir, con
         }
         continue;
       }
-      if (whole)
-        useAt = t.begin;
       errorAt = t.begin;
       if (auto object = ownObjectAt[file].find(word); object != ownObjectAt[file].end())
       {

@@ -7,3 +7,6 @@ ktls.h e_os2.h
 # bio_tfo.h's `#if defined(TCP_FASTOPEN) && !defined(OPENSSL_NO_TFO)`, which its three includers (bss_conn.c,
 # bio_sock2.c, bss_sock.c) answer by internal/sockets.h, with <netinet/tcp.h> and the configuration, before it.
 bio_tfo.h sockets.h
+# internal/ring_buf.h's functions free and allocate with openssl/crypto.h's OPENSSL_free, OPENSSL_clear_free and
+# OPENSSL_malloc, which its two includers (quic_sstream.c, bss_dgram_pair.c) include before it.
+ring_buf.h crypto.h

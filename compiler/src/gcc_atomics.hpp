@@ -12,7 +12,7 @@ enum class GccAtomic
   None,    // no GCC atomic builtin of these
   Operand, // the value of the type the first argument points to (__sync_fetch_and_add, __atomic_load_n)
   Bool,    // whether it did (__sync_bool_compare_and_swap, __atomic_compare_exchange_n, __atomic_test_and_set)
-  Void     // nothing (__sync_lock_release, __atomic_store_n, the fences)
+  Void     // nothing (__sync_lock_release, __atomic_store_n, the generic __atomic_load, the fences)
 };
 
 // What a call to the GCC atomic builtin named name gives.
@@ -33,11 +33,14 @@ inline GccAtomic gccAtomic(std::string_view name)
   if (name == "__sync_val_compare_and_swap" || name == "__sync_lock_test_and_set" || name == "__atomic_load_n" ||
       name == "__atomic_exchange_n")
     return GccAtomic::Operand;
-  if (name == "__sync_bool_compare_and_swap" || name == "__atomic_compare_exchange_n" || name == "__atomic_test_and_set" ||
-      name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
+  if (name == "__sync_bool_compare_and_swap" || name == "__atomic_compare_exchange_n" || name == "__atomic_compare_exchange" ||
+      name == "__atomic_test_and_set" || name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
     return GccAtomic::Bool;
+  // (and the generic forms of load, store and exchange, which take the values' addresses: OpenSSL's threads_pthread.c's
+  // `__atomic_load(val, ret, __ATOMIC_ACQUIRE)`)
   if (name == "__sync_lock_release" || name == "__sync_synchronize" || name == "__atomic_store_n" || name == "__atomic_clear" ||
-      name == "__atomic_thread_fence" || name == "__atomic_signal_fence")
+      name == "__atomic_thread_fence" || name == "__atomic_signal_fence" || name == "__atomic_load" || name == "__atomic_store" ||
+      name == "__atomic_exchange")
     return GccAtomic::Void;
   return GccAtomic::None;
 }

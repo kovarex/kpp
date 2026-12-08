@@ -67,3 +67,103 @@
 @ libraries/openssl/crypto/rand/rand_deprecated.c: (as above)
 - NON_EMPTY_TRANSLATION_UNIT
 +
+
+# Debug-only members, asserts and casts in macros (kpp check of the Linux conversion, 2026-12-08)
+
+@ libraries/openssl/include/internal/list.h: the list's debug member `list` (OSSL_LIST_DBG) is declared only without NDEBUG, which the C build defines, and the asserts that read it are no code there (C's assert under NDEBUG); kpp's assert is compiled in every configuration (and checked in debug), so the asserts that read the member are written in OSSL_LIST_DBG, as the stores to it are: the same code in either build of C (ossl_list_NAME_head)
+-         assert(list->alpha == NULL                                                            \
+-             || list->alpha->ossl_list_##name.list == list);                                   \
++         OSSL_LIST_DBG(assert(list->alpha == NULL                                              \
++             || list->alpha->ossl_list_##name.list == list))                                   \
+
+@ libraries/openssl/include/internal/list.h: (as above, ossl_list_NAME_tail)
+-         assert(list->omega == NULL                                                            \
+-             || list->omega->ossl_list_##name.list == list);                                   \
++         OSSL_LIST_DBG(assert(list->omega == NULL                                              \
++             || list->omega->ossl_list_##name.list == list))                                   \
+
+@ libraries/openssl/include/internal/list.h: (as above, ossl_list_NAME_remove)
+-         assert(elem->ossl_list_##name.list == list);                                          \
++         OSSL_LIST_DBG(assert(elem->ossl_list_##name.list == list))                            \
+
+@ libraries/openssl/include/internal/list.h: (as above, the four ossl_list_NAME_insert functions)
+-         assert(elem->ossl_list_##name.list == NULL);                                          \
++         OSSL_LIST_DBG(assert(elem->ossl_list_##name.list == NULL))                            \
+
+@ libraries/openssl/crypto/seed/seed_local.h: C casts `(c)[0]`, the postfix expression after the cast, which kpp asks to have written so ("`(T)(x)` followed by `[` is a cast of the whole postfix expression in C++"); the converter parenthesizes such a cast in the file's code, not in a macro it writes out at its uses, as char2word is: the same casts
+-     (i) = ((((seed_word)(c)[0]) << 24) | (((seed_word)(c)[1]) << 16) | (((seed_word)(c)[2]) << 8) | ((seed_word)(c)[3]))
++     (i) = ((((seed_word)((c)[0])) << 24) | (((seed_word)((c)[1])) << 16) | (((seed_word)((c)[2])) << 8) | ((seed_word)((c)[3])))
+
+@ libraries/openssl/providers/implementations/rands/seed_src_jitter.c: (as crypto/ebcdic.c's NON_EMPTY_TRANSLATION_UNIT above)
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+@ libraries/openssl/providers/implementations/rands/seeding/rand_cpu_x86.c: (as crypto/ebcdic.c's NON_EMPTY_TRANSLATION_UNIT above)
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+@ libraries/openssl/providers/implementations/rands/seeding/rand_tsc.c: (as crypto/ebcdic.c's NON_EMPTY_TRANSLATION_UNIT above)
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+@ libraries/openssl/crypto/bio/bss_dgram.c: glibc's IN6_IS_ADDR_V4MAPPED, where __GNUC__ is defined, is a GNU statement expression (`__extension__ ({ const struct in6_addr *__a = ...; ...; })`), which kpp has no expression for; glibc's strict C definition, its own for other compilers, tests the same three words, as OpenSSL's FreeBSD one after it does
+- #if defined(__FreeBSD__) && defined(IN6_IS_ADDR_V4MAPPED)
++ #if defined(__GLIBC__) && defined(IN6_IS_ADDR_V4MAPPED)
++ #undef IN6_IS_ADDR_V4MAPPED
++ #define IN6_IS_ADDR_V4MAPPED(a) \
++     ((((const uint32_t *)(a))[0] == 0) && (((const uint32_t *)(a))[1] == 0) && (((const uint32_t *)(a))[2] == htonl(0xffff)))
++ #endif
++ #if defined(__FreeBSD__) && defined(IN6_IS_ADDR_V4MAPPED)
+
+# kpp builds no 128-bit integers yet (design.md, "Not built yet: u128 and i128"): OpenSSL's code for a compiler without
+# __int128 on every platform, as its Windows build takes it (the 2026-12-08 conversion, 2 errors of kpp's check)
+@ libraries/openssl/include/internal/numbers.h: int128_t, uint128_t and INT128_MAX, which poly1305.c and curve25519.c test
+- #if defined(__SIZEOF_INT128__) && __SIZEOF_INT128__ == 16
++ #if 0 /* kpp: no 128-bit integers yet */
+
+@ libraries/openssl/crypto/bn/bn_div.c: (as above) BN_ULLONG
+- #if BN_BITS2 == 64 && defined(__SIZEOF_INT128__) && __SIZEOF_INT128__ == 16
++ #if 0 /* kpp: no 128-bit integers yet */
+
+@ libraries/openssl/crypto/bn/bn_local.h: (as above) BN_UMULT_HIGH and BN_UMULT_LOHI
+- #if defined(__SIZEOF_INT128__) && __SIZEOF_INT128__ == 16 && (defined(SIXTY_FOUR_BIT) || defined(SIXTY_FOUR_BIT_LONG))
++ #if 0 /* kpp: no 128-bit integers yet */
+
+@ libraries/openssl/crypto/ec/curve448/curve448utils.h: (as above) the 32-bit words of arch_32/
+- #if (defined(__SIZEOF_INT128__) && (__SIZEOF_INT128__ == 16)) \
++ #if 0 /* kpp: no 128-bit integers yet */ \
+
+@ libraries/openssl/crypto/ec/curve448/arch_64/f_impl64.c: (as crypto/ebcdic.c's NON_EMPTY_TRANSLATION_UNIT above: the file is empty without 128-bit integers)
+- NON_EMPTY_TRANSLATION_UNIT
++
+
+# o_dir.c names LPdir_unix.c's struct OPENSSL_dir_context_st through its macro `#define LP_dir_context_st
+# OPENSSL_dir_context_st`, so the converter took the struct for the file's own (a name no header spells) where
+# internal/o_dir.h declares it: o_dir.c's code reached the header's, declared and never defined (7 errors). (sources.txt
+# lists LPdir_unix.c, which o_dir.c includes in place (in-place-includes.txt), for this edit: a file in place that is
+# no input is read from the base as it is.)
+@ libraries/openssl/crypto/LPdir_unix.c: the struct by the name the program declares it by
+- struct LP_dir_context_st {
++ struct OPENSSL_dir_context_st {
+
+# cipher_sm4_xts.h and cipher_aes_xts.h each make a function type OSSL_xts_stream_fn (PROV_CIPHER_FUNC), of different
+# parameters, which C compiles apart; kpp's top-level names are the program's (3 errors). SM4's is renamed.
+@ libraries/openssl/providers/implementations/ciphers/cipher_sm4_xts.h: SM4's stream function type by a name of its own
+- PROV_CIPHER_FUNC(void, xts_stream,
++ PROV_CIPHER_FUNC(void, sm4_xts_stream,
+
+@ libraries/openssl/providers/implementations/ciphers/cipher_sm4_xts.h: (as above, its uses)
+- OSSL_xts_stream_fn
++ OSSL_sm4_xts_stream_fn
+
+@ libraries/openssl/providers/implementations/ciphers/cipher_sm4_xts_hw.c: (as above)
+- OSSL_xts_stream_fn
++ OSSL_sm4_xts_stream_fn
+
+@ libraries/openssl/ssl/quic/quic_strm_reas.c: an assertion that fails, by C's NULL, which is a pointer of value 0 there; kpp's assert takes a bool, which nullptr is not, and 0 says the same
+-             assert(NULL); /* unreachable */
++             assert(0); /* unreachable */
+
+@ libraries/openssl/ssl/quic/quic_strm_reas.c: (as above)
+-                 assert(NULL); /* never happens */
++                 assert(0); /* never happens */

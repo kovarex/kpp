@@ -1,0 +1,13 @@
+// A trial build of OpenSSL's Linux conversion (work/conv/NAME-final), before kovarex/kpp-openssl has one: src is a
+// link to the conversion. `kpp --test` here builds it and runs tests/.
+void build(Project& project)
+{
+  Library& openssl = project.library("openssl");
+  openssl.version = "3.5.10";
+  openssl.revision = 1;
+  openssl.license = "Apache-2.0 AND Apache-2.0 WITH LLVM-exception";
+  openssl.summary = "OpenSSL 3.5.10, converted to kpp (trial)";
+  openssl.targets({Platform::Linux});
+  openssl.root("src");
+  openssl.test("tests");
+}
