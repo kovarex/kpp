@@ -1,0 +1,8 @@
+relaxed: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+consume: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+acquire: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+release: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+acq_rel: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+seq_cst: f0f0 f0ff f00f f0f0 5 15 12 false 41 true false 50 50 0.5 0.75
+builtins 3 7 9
+handed over 42

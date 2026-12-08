@@ -1,6 +1,9 @@
 // struct Emitter's members: instantiation requests, the functions a call uses, inlining and calls;
 // their declarations in Calls.hpp, part of the struct's body in Codegen/Emitter.hpp. A translation
 // unit of its own since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
+#include <array>
+#include <functional>
+#include <map>
 #include <set>
 #include "Emitter.hpp"
 
@@ -604,45 +607,165 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
   std::string name = sym(f->name.last().symbol);
   if (name.rfind("kpp_atomic_", 0) != 0)
     return std::nullopt;
-  // The operation, then the width in bits: kpp_atomic_load8, kpp_atomic_cas64.
+  // The operation, then the width in bits: kpp_atomic_load8, kpp_atomic_cas64; an _explicit one takes its memory
+  // orders last (kpp_atomic_load_explicit32(p, order)), the fences only theirs (kpp_atomic_fence(order)).
   std::string op = name.substr(11);
   size_t digits = op.find_first_of("0123456789");
   std::string width = digits == std::string::npos ? "" : op.substr(digits);
   op = op.substr(0, digits);
-  if (width != "8" && width != "16" && width != "32" && width != "64")
+  bool fence = op == "fence" || op == "signal_fence";
+  bool explicitOrder = fence || op.ends_with("_explicit");
+  if (op.ends_with("_explicit"))
+    op.resize(op.size() - 9);
+  static const std::map<std::string, std::string> rmw = {{"add", "add"}, {"exchange", "xchg"}, {"and", "and"}, {"or", "or"}, {"xor", "xor"}};
+  size_t values = op == "load" ? 0 : op == "cas" ? 2 : 1, orders = op == "cas" ? 2 : 1;
+  if (fence)
+    values = 0;
+  else if (op != "load" && op != "store" && op != "cas" && !rmw.contains(op))
+    unsupported(at, "the atomic builtin " + name);
+  else if (width != "8" && width != "16" && width != "32" && width != "64")
     unsupported(at, "the atomic builtin " + name + " (widths are 8, 16, 32 and 64)");
-  int bits = std::stoi(width);
+  size_t places = fence ? 0 : 1;
+  if (callArgs.size() != places + values + (explicitOrder ? orders : 0))
+    unsupported(at, "the atomic builtin " + name + " with " + std::to_string(callArgs.size()) + " arguments");
+  int bits = fence ? 0 : std::stoi(width);
   std::string ty = "i" + width;
-  std::string align = std::to_string(bits / 8);
-  if (callArgs.empty())
-    unsupported(at, "an atomic builtin without its pointer");
-  std::string p = convert(rvalue(callArgs[0]), types.pointer(types.voidType()), at, true).text; // (the place, whatever its type)
-  const Ty* valueTy = types.intType(bits, false);
-  auto arg = [&](size_t i) { return convert(rvalue(callArgs[i]), valueTy, at).text; };
-  std::string r = newTemp();
-  if (op == "load")
+  std::string align = ", align " + std::to_string(bits / 8);
+  std::string p = fence ? "" : convert(rvalue(callArgs[0]), types.pointer(types.voidType()), at, true).text; // (the place, whatever its type)
+  const Ty* valueTy = fence ? types.voidType() : types.intType(bits, false);
+  std::vector<std::string> operands;
+  for (size_t i = 0; i < values; ++i)
+    operands.push_back(convert(rvalue(callArgs[places + i]), valueTy, at).text);
+
+  // Each order as LLVM names it in this operation (MemoryOrder's relaxed 0 to seq_cst 5; consume is acquire, a relaxed
+  // fence is none); nullptr where C++ gives the operation no such order: a load's release or acq_rel, a store's acquire,
+  // consume or acq_rel, a failed compare-exchange's release or acq_rel.
+  using Names = std::array<const char*, 6>;
+  static const Names loadNames = {"monotonic", "acquire", "acquire", nullptr, nullptr, "seq_cst"};
+  static const Names storeNames = {"monotonic", nullptr, nullptr, "release", nullptr, "seq_cst"};
+  static const Names rmwNames = {"monotonic", "acquire", "acquire", "release", "acq_rel", "seq_cst"};
+  static const Names fenceNames = {"", "acquire", "acquire", "release", "acq_rel", "seq_cst"};
+  std::vector<const Names*> tables;
+  if (fence)
+    tables = {&fenceNames};
+  else if (op == "cas")
+    tables = {&rmwNames, &loadNames};
+  else
+    tables = {op == "load" ? &loadNames : op == "store" ? &storeNames : &rmwNames};
+  static const char* const spelled[] = {"relaxed", "consume", "acquire", "release", "acq_rel", "seq_cst"};
+  // An order that is a constant chooses its instruction; one that is not chooses among them at run time, as clang
+  // does, and one no constant names that the operation has none of is seq_cst, which is at least what it asks.
+  std::vector<std::optional<int64_t>> known(tables.size());
+  std::vector<std::string> runtime(tables.size());
+  for (size_t k = 0; k < tables.size(); ++k)
   {
-    fn += "  " + r + " = load atomic " + ty + ", ptr " + p + " seq_cst, align " + align + "\n";
-    return Value{r, valueTy};
+    if (!explicitOrder)
+    {
+      known[k] = 5;
+      continue;
+    }
+    Expr* e = callArgs[places + values + k];
+    known[k] = evalConst(e, 0);
+    if (!known[k])
+    {
+      runtime[k] = convert(rvalue(e), types.intType(32, false), at).text;
+      continue;
+    }
+    if (*known[k] < 0 || *known[k] > 5)
+      fail(e, name + " with the memory order " + std::to_string(*known[k]) + ", none of relaxed (0) to seq_cst (5)");
+    if (!(*tables[k])[*known[k]])
+      fail(e, name + std::string(op == "cas" ? (k == 0 ? " succeeding" : " failing") : "") + " in the memory order " + spelled[*known[k]] +
+                ", which C++ does not give it");
   }
-  if (op == "store")
+
+  auto emit = [&](const std::vector<std::string>& o) -> std::string
   {
-    fn += "  store atomic " + ty + " " + arg(1) + ", ptr " + p + " seq_cst, align " + align + "\n";
+    if (fence)
+    {
+      if (!o[0].empty())
+        fn += std::string("  fence ") + (op == "signal_fence" ? "syncscope(\"singlethread\") " : "") + o[0] + "\n";
+      return "";
+    }
+    std::string r = newTemp();
+    if (op == "load")
+      fn += "  " + r + " = load atomic " + ty + ", ptr " + p + " " + o[0] + align + "\n";
+    else if (op == "store")
+    {
+      fn += "  store atomic " + ty + " " + operands[0] + ", ptr " + p + " " + o[0] + align + "\n";
+      return "";
+    }
+    else if (op == "cas")
+    {
+      std::string pair = newTemp();
+      fn += "  " + pair + " = cmpxchg ptr " + p + ", " + ty + " " + operands[1] + ", " + ty + " " + operands[0] + " " + o[0] + " " + o[1] + align + "\n";
+      fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+    }
+    else
+      fn += "  " + r + " = atomicrmw " + rmw.at(op) + " ptr " + p + ", " + ty + " " + operands[0] + " " + o[0] + align + "\n";
+    return r;
+  };
+
+  bool anyRuntime = std::any_of(known.begin(), known.end(), [](const std::optional<int64_t>& k) { return !k; });
+  std::string endL = anyRuntime ? newLabel("atomic.end") : "";
+  std::vector<std::pair<std::string, std::string>> results; // (the value, its block)
+  std::vector<std::string> chosen;
+  std::function<void(size_t)> walk = [&](size_t k)
+  {
+    if (k == tables.size())
+    {
+      std::string v = emit(chosen);
+      results.push_back({v, currentBlock});
+      if (anyRuntime)
+        fn += "  br label %" + endL + "\n";
+      return;
+    }
+    const Names& names = *tables[k];
+    if (known[k])
+    {
+      chosen.push_back(names[*known[k]]);
+      walk(k + 1);
+      chosen.pop_back();
+      return;
+    }
+    // One block per instruction the orders give, in the orders' sequence; seq_cst's takes the rest.
+    std::vector<std::pair<std::string, std::string>> blocks; // (LLVM's order, its label)
+    std::string cases;
+    for (int v = 0; v < 6; ++v)
+    {
+      std::string llvm = names[v] ? names[v] : "seq_cst";
+      auto found = std::find_if(blocks.begin(), blocks.end(), [&](const auto& b) { return b.first == llvm; });
+      if (found == blocks.end())
+      {
+        blocks.push_back({llvm, newLabel("atomic.order")});
+        found = blocks.end() - 1;
+      }
+      cases += " i32 " + std::to_string(v) + ", label %" + found->second;
+    }
+    auto seqCst = std::find_if(blocks.begin(), blocks.end(), [](const auto& b) { return b.first == "seq_cst"; });
+    fn += "  switch i32 " + runtime[k] + ", label %" + seqCst->second + " [" + cases + " ]\n";
+    for (const auto& [llvm, label] : blocks)
+    {
+      startBlock(label);
+      chosen.push_back(llvm);
+      walk(k + 1);
+      chosen.pop_back();
+    }
+  };
+  walk(0);
+  if (results[0].first.empty())
+  {
+    if (anyRuntime)
+      startBlock(endL);
     return Value{"", types.voidType()};
   }
-  if (op == "add" || op == "exchange")
-  {
-    fn += "  " + r + " = atomicrmw " + (op == "add" ? "add" : "xchg") + " ptr " + p + ", " + ty + " " + arg(1) + " seq_cst, align " + align + "\n";
-    return Value{r, valueTy};
-  }
-  if (op == "cas")
-  {
-    std::string exchange = arg(1), comparand = arg(2), pair = newTemp();
-    fn += "  " + pair + " = cmpxchg ptr " + p + ", " + ty + " " + comparand + ", " + ty + " " + exchange + " seq_cst seq_cst, align " + align + "\n";
-    fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
-    return Value{r, valueTy};
-  }
-  unsupported(at, "the atomic builtin " + name);
+  if (!anyRuntime)
+    return Value{results[0].first, valueTy};
+  startBlock(endL);
+  std::string r = newTemp(), incoming;
+  for (const auto& [v, block] : results)
+    incoming += std::string(incoming.empty() ? "" : ", ") + "[ " + v + ", %" + block + " ]";
+  fn += "  " + r + " = phi " + ty + " " + incoming + "\n";
+  return Value{r, valueTy};
 }
 
 auto codegen::Emitter::inlinedIdentity(FunctionDecl* f, const TemplateArgs& args, Span<Expr*> callArgs, Node* at) -> std::optional<Value>

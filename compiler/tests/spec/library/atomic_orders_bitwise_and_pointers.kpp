@@ -1,4 +1,4 @@
-// spec: Atomic's memory-order arguments (each operation stays sequentially consistent, which is at least what any order asks), fetch_and, fetch_or and fetch_xor and &=, |=, ^= of an integer, a pointer's fetch_add, fetch_sub, ++, --, += and -= by elements, atomic_thread_fence; E's concurrency battery found them missing (fetch_add of an Atomic<T*> took a T). As MSVC's std::atomic gives them (thread I's battery at1)
+// spec: Atomic's memory-order arguments (each operation in its order: atomic_memory_orders), fetch_and, fetch_or and fetch_xor and &=, |=, ^= of an integer, a pointer's fetch_add, fetch_sub, ++, --, += and -= by elements, atomic_thread_fence; E's concurrency battery found them missing (fetch_add of an Atomic<T*> took a T). As MSVC's std::atomic gives them (thread I's battery at1)
 extern "C" int printf(const char* format, ...);
 void atomicFence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
 int main()

@@ -31,6 +31,43 @@ extern "C" long long kpp_atomic_cas64(long long* target, long long exchange, lon
 extern "C" long long kpp_atomic_load64(const long long* target);
 extern "C" void kpp_atomic_store64(long long* target, long long value);
 
+// The same in a memory order (MemoryOrder's value, relaxed 0 to seq_cst 5); a compare-exchange takes the order it
+// succeeds in and the one it fails in. An order that is no constant is chosen among at run time.
+extern "C" uint8_t kpp_atomic_load_explicit8(const uint8_t* target, int order);
+extern "C" void kpp_atomic_store_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_exchange_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_add_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_and_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_or_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_xor_explicit8(uint8_t* target, uint8_t value, int order);
+extern "C" uint8_t kpp_atomic_cas_explicit8(uint8_t* target, uint8_t exchange, uint8_t comparand, int success, int failure);
+extern "C" uint16_t kpp_atomic_load_explicit16(const uint16_t* target, int order);
+extern "C" void kpp_atomic_store_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_exchange_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_add_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_and_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_or_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_xor_explicit16(uint16_t* target, uint16_t value, int order);
+extern "C" uint16_t kpp_atomic_cas_explicit16(uint16_t* target, uint16_t exchange, uint16_t comparand, int success, int failure);
+extern "C" uint32_t kpp_atomic_load_explicit32(const uint32_t* target, int order);
+extern "C" void kpp_atomic_store_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_exchange_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_add_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_and_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_or_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_xor_explicit32(uint32_t* target, uint32_t value, int order);
+extern "C" uint32_t kpp_atomic_cas_explicit32(uint32_t* target, uint32_t exchange, uint32_t comparand, int success, int failure);
+extern "C" uint64_t kpp_atomic_load_explicit64(const uint64_t* target, int order);
+extern "C" void kpp_atomic_store_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_exchange_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_add_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_and_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_or_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_xor_explicit64(uint64_t* target, uint64_t value, int order);
+extern "C" uint64_t kpp_atomic_cas_explicit64(uint64_t* target, uint64_t exchange, uint64_t comparand, int success, int failure);
+extern "C" void kpp_atomic_fence(int order);
+extern "C" void kpp_atomic_signal_fence(int order);
+
 // The arguments a Thread's function gets: the constructor's copies, given to the function as
 // rvalues by invoke, in order.
 template<typename... Ts>
@@ -738,9 +775,8 @@ private:
   platform::Condition condition;
 };
 
-// How an atomic operation orders the memory accesses around it (std::memory_order). Every Atomic
-// operation is sequentially consistent, the strongest order, whichever is asked: each order is
-// accepted where C++ takes one and gives at least what it promises.
+// How an atomic operation orders the memory accesses around it (std::memory_order), with C++'s values. An order
+// C++ gives an operation none of (a load's release) is sequentially consistent, which C++ leaves undefined.
 enum class MemoryOrder
 {
   relaxed,
@@ -759,14 +795,22 @@ const MemoryOrder memory_order_release = MemoryOrder::release;
 const MemoryOrder memory_order_acq_rel = MemoryOrder::acq_rel;
 const MemoryOrder memory_order_seq_cst = MemoryOrder::seq_cst;
 
-// A fence (std::atomic_thread_fence, atomic_signal_fence): an atomic read-modify-write of a word of
-// its own, which orders every access before it against every access after it, as a sequentially
-// consistent fence; the call keeps the compiler from moving accesses across it too.
-i32 atomicFenceWord = 0;
-void atomicThreadFence([[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) { kpp_atomic_exchange32((long*)&atomicFenceWord, 0); }
-void atomic_thread_fence(MemoryOrder order) { atomicThreadFence(order); }
-void atomicSignalFence([[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) { kpp_atomic_exchange32((long*)&atomicFenceWord, 0); }
-void atomic_signal_fence(MemoryOrder order) { atomicSignalFence(order); }
+// A fence (std::atomic_thread_fence, atomic_signal_fence) in its order; a relaxed one orders nothing. A signal fence
+// orders only against this thread: what the compiler may move, not the processor.
+void atomicThreadFence(MemoryOrder order = MemoryOrder::seq_cst) { kpp_atomic_fence(i32(order)); }
+void atomic_thread_fence(MemoryOrder order) { kpp_atomic_fence(i32(order)); }
+void atomicSignalFence(MemoryOrder order = MemoryOrder::seq_cst) { kpp_atomic_signal_fence(i32(order)); }
+void atomic_signal_fence(MemoryOrder order) { kpp_atomic_signal_fence(i32(order)); }
+
+// The order a compare-exchange that is given one order fails in: C++'s, acq_rel's acquire and release's relaxed.
+i32 atomicFailureOrder(MemoryOrder order)
+{
+  if (order == MemoryOrder::acq_rel)
+    return i32(MemoryOrder::acquire);
+  if (order == MemoryOrder::release)
+    return i32(MemoryOrder::relaxed);
+  return i32(order);
+}
 
 // The unsigned integer of each size the atomic instructions work on.
 template<i32 size>
@@ -872,70 +916,84 @@ struct Atomic
   bool compare_exchange_strong(T& expected, T desired) noexcept { return this.compareExchange(expected, desired); }
   bool compare_exchange_weak(T& expected, T desired) noexcept { return this.compareExchange(expected, desired); }
 
-  // The same with memory orders (each sequentially consistent: MemoryOrder).
-  T load([[maybe_unused]] MemoryOrder order) const noexcept { return this.load(); }
-  void store(T v, [[maybe_unused]] MemoryOrder order) noexcept { this.store(v); }
-  T exchange(T v, [[maybe_unused]] MemoryOrder order) noexcept { return this.exchange(v); }
-  bool compareExchange(T& expected, T desired, [[maybe_unused]] MemoryOrder order) noexcept { return this.compareExchange(expected, desired); }
-  bool compareExchange(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) noexcept { return this.compareExchange(expected, desired); }
-  bool compare_exchange_strong(T& expected, T desired, [[maybe_unused]] MemoryOrder order) noexcept { return this.compareExchange(expected, desired); }
-  bool compare_exchange_strong(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) noexcept { return this.compareExchange(expected, desired); }
-  bool compare_exchange_weak(T& expected, T desired, [[maybe_unused]] MemoryOrder order) noexcept { return this.compareExchange(expected, desired); }
-  bool compare_exchange_weak(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) noexcept { return this.compareExchange(expected, desired); }
+  // The same in a memory order; a compare-exchange given one order fails in atomicFailureOrder's.
+  T load(MemoryOrder order) const noexcept { return Atomic::valueOf(this.loadWord(i32(order))); }
+  void store(T v, MemoryOrder order) noexcept { this.storeWord(Atomic::wordOf(v), i32(order)); }
+  T exchange(T v, MemoryOrder order) noexcept { return Atomic::valueOf(this.rmw<'x'>(Atomic::wordOf(v), i32(order))); }
+
+  bool compareExchange(T& expected, T desired, MemoryOrder order) noexcept
+  {
+    return this.compareExchangeIn(expected, desired, i32(order), atomicFailureOrder(order));
+  }
+
+  bool compareExchange(T& expected, T desired, MemoryOrder success, MemoryOrder failure) noexcept
+  {
+    return this.compareExchangeIn(expected, desired, i32(success), i32(failure));
+  }
+
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder order) noexcept { return this.compareExchange(expected, desired, order); }
+
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder success, MemoryOrder failure) noexcept
+  {
+    return this.compareExchange(expected, desired, success, failure);
+  }
+
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder order) noexcept { return this.compareExchange(expected, desired, order); }
+
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder success, MemoryOrder failure) noexcept
+  {
+    return this.compareExchange(expected, desired, success, failure);
+  }
+
   void wait(T old, [[maybe_unused]] MemoryOrder order) const { this.wait(old); }
 
-  // An integer's bits and-ed, or-ed or xor-ed with mask (std::atomic::fetch_and, fetch_or,
-  // fetch_xor): the value before, one indivisible step (a compare-exchange loop).
-  T fetchAnd(T mask) noexcept
+  // An integer's bits and-ed, or-ed or xor-ed with mask (std::atomic::fetch_and, fetch_or, fetch_xor): the value
+  // before, one instruction (x86 has none that also gives the value before, so there it is a compare-exchange loop,
+  // unless the value before is not used).
+  T fetchAnd(T mask) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchAnd(mask, MemoryOrder::seq_cst); }
+  T fetchOr(T mask) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchOr(mask, MemoryOrder::seq_cst); }
+  T fetchXor(T mask) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchXor(mask, MemoryOrder::seq_cst); }
+
+  T fetchAnd(T mask, MemoryOrder order) noexcept
     requires isIntegral<T> && !isSame<T, bool>
   {
-    T seen = this.load();
-    while (!this.compareExchange(seen, (T)(seen & mask)))
-    {
-    }
-    return seen;
+    return Atomic::valueOf(this.rmw<'&'>(Atomic::wordOf(mask), i32(order)));
   }
 
-  T fetchOr(T mask) noexcept
+  T fetchOr(T mask, MemoryOrder order) noexcept
     requires isIntegral<T> && !isSame<T, bool>
   {
-    T seen = this.load();
-    while (!this.compareExchange(seen, (T)(seen | mask)))
-    {
-    }
-    return seen;
+    return Atomic::valueOf(this.rmw<'|'>(Atomic::wordOf(mask), i32(order)));
   }
 
-  T fetchXor(T mask) noexcept
+  T fetchXor(T mask, MemoryOrder order) noexcept
     requires isIntegral<T> && !isSame<T, bool>
   {
-    T seen = this.load();
-    while (!this.compareExchange(seen, (T)(seen ^ mask)))
-    {
-    }
-    return seen;
+    return Atomic::valueOf(this.rmw<'^'>(Atomic::wordOf(mask), i32(order)));
   }
 
-  T fetch_and(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchAnd(mask); }
-  T fetch_or(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchOr(mask); }
-  T fetch_xor(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchXor(mask); }
+  T fetch_and(T mask, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchAnd(mask, order); }
+  T fetch_or(T mask, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchOr(mask, order); }
+  T fetch_xor(T mask, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isIntegral<T> && !isSame<T, bool> { return this.fetchXor(mask, order); }
   T operator&=(T mask) requires isIntegral<T> && !isSame<T, bool> { return (T)(this.fetchAnd(mask) & mask); }
   T operator|=(T mask) requires isIntegral<T> && !isSame<T, bool> { return (T)(this.fetchOr(mask) | mask); }
 
   T operator^=(T mask) requires isIntegral<T> && !isSame<T, bool> { return (T)(this.fetchXor(mask) ^ mask); }
 
   // A pointer moved by delta elements (std::atomic<T*>::fetch_add): the pointer before.
-  T fetchAdd(i64 delta) noexcept
+  T fetchAdd(i64 delta) noexcept requires isPointer<T> { return this.fetchAdd(delta, MemoryOrder::seq_cst); }
+
+  T fetchAdd(i64 delta, MemoryOrder order) noexcept
     requires isPointer<T>
   {
     i64 bytes = delta * (i64)sizeof(RemovePointer<T>);
-    Word before = (Word)kpp_atomic_add64((i64*)this.word(), bytes);
-    return Atomic::valueOf(before);
+    return Atomic::valueOf(this.rmw<'+'>((Word)bytes, i32(order)));
   }
 
   T fetchSub(i64 delta) noexcept requires isPointer<T> { return this.fetchAdd(-delta); }
-  T fetch_add(i64 delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isPointer<T> { return this.fetchAdd(delta); }
-  T fetch_sub(i64 delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isPointer<T> { return this.fetchAdd(-delta); }
+  T fetchSub(i64 delta, MemoryOrder order) noexcept requires isPointer<T> { return this.fetchAdd(-delta, order); }
+  T fetch_add(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isPointer<T> { return this.fetchAdd(delta, order); }
+  T fetch_sub(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires isPointer<T> { return this.fetchAdd(-delta, order); }
   T operator++() requires isPointer<T> { return this.fetchAdd((i64)1) + 1; }
   T operator++(i32) requires isPointer<T> { return this.fetchAdd((i64)1); }
   T operator--() requires isPointer<T> { return this.fetchAdd((i64)-1) - 1; }
@@ -970,7 +1028,20 @@ struct Atomic
     }
   }
 
-  T fetch_add(T delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires (!isPointer<T>) { return this.fetchAdd(delta); }
+  T fetchAdd(T delta, MemoryOrder order) noexcept
+    requires (!isPointer<T>)
+  {
+    if constexpr (isFloatingPoint<T>)
+    {
+      T seen = this.load(MemoryOrder::relaxed);
+      while (!this.compareExchangeIn(seen, seen + delta, i32(order), i32(MemoryOrder::relaxed)))
+      {
+      }
+      return seen;
+    }
+    else
+      return Atomic::valueOf(this.rmw<'+'>(Atomic::wordOf(delta), i32(order)));
+  }
 
   T fetchSub(T delta) noexcept
     requires (!isPointer<T>)
@@ -981,7 +1052,113 @@ struct Atomic
       return this.fetchAdd((T)(0 - delta));
   }
 
-  T fetch_sub(T delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) noexcept requires (!isPointer<T>) { return this.fetchSub(delta); }
+  T fetchSub(T delta, MemoryOrder order) noexcept
+    requires (!isPointer<T>)
+  {
+    if constexpr (isFloatingPoint<T>)
+      return this.fetchAdd(-delta, order);
+    else
+      return this.fetchAdd((T)(0 - delta), order);
+  }
+
+  T fetch_add(T delta, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires (!isPointer<T>) { return this.fetchAdd(delta, order); }
+  T fetch_sub(T delta, MemoryOrder order = MemoryOrder::seq_cst) noexcept requires (!isPointer<T>) { return this.fetchSub(delta, order); }
+
+  // The instructions in an order given at run time (MemoryOrder's value); a constant one is still one instruction
+  // once these are inlined.
+  Word loadWord(i32 order) const noexcept
+  {
+    if constexpr (sizeof(T) == 8)
+      return kpp_atomic_load_explicit64(this.word(), order);
+    else if constexpr (sizeof(T) == 4)
+      return kpp_atomic_load_explicit32(this.word(), order);
+    else if constexpr (sizeof(T) == 2)
+      return kpp_atomic_load_explicit16(this.word(), order);
+    else
+      return kpp_atomic_load_explicit8(this.word(), order);
+  }
+
+  void storeWord(Word w, i32 order) noexcept
+  {
+    if constexpr (sizeof(T) == 8)
+      kpp_atomic_store_explicit64(this.word(), w, order);
+    else if constexpr (sizeof(T) == 4)
+      kpp_atomic_store_explicit32(this.word(), w, order);
+    else if constexpr (sizeof(T) == 2)
+      kpp_atomic_store_explicit16(this.word(), w, order);
+    else
+      kpp_atomic_store_explicit8(this.word(), w, order);
+  }
+
+  // A read-modify-write: '+' adds, 'x' exchanges, '&', '|' and '^' combine the bits. The value before.
+  template<char operation>
+  Word rmw(Word w, i32 order) noexcept
+  {
+    Word* p = this.word();
+    if constexpr (operation == '+' && sizeof(T) == 8)
+      return kpp_atomic_add_explicit64(p, w, order);
+    else if constexpr (operation == '+' && sizeof(T) == 4)
+      return kpp_atomic_add_explicit32(p, w, order);
+    else if constexpr (operation == '+' && sizeof(T) == 2)
+      return kpp_atomic_add_explicit16(p, w, order);
+    else if constexpr (operation == '+' && sizeof(T) == 1)
+      return kpp_atomic_add_explicit8(p, w, order);
+    else if constexpr (operation == 'x' && sizeof(T) == 8)
+      return kpp_atomic_exchange_explicit64(p, w, order);
+    else if constexpr (operation == 'x' && sizeof(T) == 4)
+      return kpp_atomic_exchange_explicit32(p, w, order);
+    else if constexpr (operation == 'x' && sizeof(T) == 2)
+      return kpp_atomic_exchange_explicit16(p, w, order);
+    else if constexpr (operation == 'x' && sizeof(T) == 1)
+      return kpp_atomic_exchange_explicit8(p, w, order);
+    else if constexpr (operation == '&' && sizeof(T) == 8)
+      return kpp_atomic_and_explicit64(p, w, order);
+    else if constexpr (operation == '&' && sizeof(T) == 4)
+      return kpp_atomic_and_explicit32(p, w, order);
+    else if constexpr (operation == '&' && sizeof(T) == 2)
+      return kpp_atomic_and_explicit16(p, w, order);
+    else if constexpr (operation == '&' && sizeof(T) == 1)
+      return kpp_atomic_and_explicit8(p, w, order);
+    else if constexpr (operation == '|' && sizeof(T) == 8)
+      return kpp_atomic_or_explicit64(p, w, order);
+    else if constexpr (operation == '|' && sizeof(T) == 4)
+      return kpp_atomic_or_explicit32(p, w, order);
+    else if constexpr (operation == '|' && sizeof(T) == 2)
+      return kpp_atomic_or_explicit16(p, w, order);
+    else if constexpr (operation == '|' && sizeof(T) == 1)
+      return kpp_atomic_or_explicit8(p, w, order);
+    else if constexpr (operation == '^' && sizeof(T) == 8)
+      return kpp_atomic_xor_explicit64(p, w, order);
+    else if constexpr (operation == '^' && sizeof(T) == 4)
+      return kpp_atomic_xor_explicit32(p, w, order);
+    else if constexpr (operation == '^' && sizeof(T) == 2)
+      return kpp_atomic_xor_explicit16(p, w, order);
+    else
+      return kpp_atomic_xor_explicit8(p, w, order);
+  }
+
+  Word casWord(Word desired, Word expected, i32 success, i32 failure) noexcept
+  {
+    if constexpr (sizeof(T) == 8)
+      return kpp_atomic_cas_explicit64(this.word(), desired, expected, success, failure);
+    else if constexpr (sizeof(T) == 4)
+      return kpp_atomic_cas_explicit32(this.word(), desired, expected, success, failure);
+    else if constexpr (sizeof(T) == 2)
+      return kpp_atomic_cas_explicit16(this.word(), desired, expected, success, failure);
+    else
+      return kpp_atomic_cas_explicit8(this.word(), desired, expected, success, failure);
+  }
+
+  bool compareExchangeIn(T& expected, T desired, i32 success, i32 failure) noexcept
+  {
+    Word want = Atomic::wordOf(expected);
+    Word seen = this.casWord(Atomic::wordOf(desired), want, success, failure);
+    if (seen == want)
+      return true;
+    expected = Atomic::valueOf(seen);
+    return false;
+  }
+
   bool is_lock_free() const { return true; }
 
   implicit operator T() const { return this.load(); }
@@ -1026,54 +1203,54 @@ struct Atomic
   Atomic<T>& self() const volatile { return *const_cast<Atomic<T>*>(&this); }
   bool is_lock_free() const volatile { return true; }
   T load() const volatile noexcept { return this.self().load(); }
-  T load([[maybe_unused]] MemoryOrder order) const volatile noexcept { return this.self().load(); }
+  T load(MemoryOrder order) const volatile noexcept { return this.self().load(order); }
   void store(T v) volatile noexcept { this.self().store(v); }
-  void store(T v, [[maybe_unused]] MemoryOrder order) volatile noexcept { this.self().store(v); }
+  void store(T v, MemoryOrder order) volatile noexcept { this.self().store(v, order); }
   T exchange(T v) volatile noexcept { return this.self().exchange(v); }
-  T exchange(T v, [[maybe_unused]] MemoryOrder order) volatile noexcept { return this.self().exchange(v); }
+  T exchange(T v, MemoryOrder order) volatile noexcept { return this.self().exchange(v, order); }
   bool compareExchange(T& expected, T desired) volatile noexcept { return this.self().compareExchange(expected, desired); }
-  bool compareExchange(T& expected, T desired, [[maybe_unused]] MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired); }
+  bool compareExchange(T& expected, T desired, MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired, order); }
 
-  bool compareExchange(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) volatile noexcept
+  bool compareExchange(T& expected, T desired, MemoryOrder success, MemoryOrder failure) volatile noexcept
   {
-    return this.self().compareExchange(expected, desired);
+    return this.self().compareExchange(expected, desired, success, failure);
   }
 
   bool compare_exchange_strong(T& expected, T desired) volatile noexcept { return this.self().compareExchange(expected, desired); }
-  bool compare_exchange_strong(T& expected, T desired, [[maybe_unused]] MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired); }
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired, order); }
 
-  bool compare_exchange_strong(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) volatile noexcept
+  bool compare_exchange_strong(T& expected, T desired, MemoryOrder success, MemoryOrder failure) volatile noexcept
   {
-    return this.self().compareExchange(expected, desired);
+    return this.self().compareExchange(expected, desired, success, failure);
   }
 
   bool compare_exchange_weak(T& expected, T desired) volatile noexcept { return this.self().compareExchange(expected, desired); }
-  bool compare_exchange_weak(T& expected, T desired, [[maybe_unused]] MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired); }
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder order) volatile noexcept { return this.self().compareExchange(expected, desired, order); }
 
-  bool compare_exchange_weak(T& expected, T desired, [[maybe_unused]] MemoryOrder success, [[maybe_unused]] MemoryOrder failure) volatile noexcept
+  bool compare_exchange_weak(T& expected, T desired, MemoryOrder success, MemoryOrder failure) volatile noexcept
   {
-    return this.self().compareExchange(expected, desired);
+    return this.self().compareExchange(expected, desired, success, failure);
   }
 
   T fetchAnd(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchAnd(mask); }
   T fetchOr(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchOr(mask); }
   T fetchXor(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchXor(mask); }
-  T fetch_and(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchAnd(mask); }
-  T fetch_or(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchOr(mask); }
-  T fetch_xor(T mask, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchXor(mask); }
+  T fetch_and(T mask, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchAnd(mask, order); }
+  T fetch_or(T mask, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchOr(mask, order); }
+  T fetch_xor(T mask, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self().fetchXor(mask, order); }
   T operator&=(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self() &= mask; }
   T operator|=(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self() |= mask; }
   T operator^=(T mask) volatile noexcept requires isIntegral<T> && !isSame<T, bool> { return this.self() ^= mask; }
   T fetchAdd(i64 delta) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(delta); }
   T fetchSub(i64 delta) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(-delta); }
-  T fetch_add(i64 delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(delta); }
-  T fetch_sub(i64 delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(-delta); }
+  T fetch_add(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(delta, order); }
+  T fetch_sub(i64 delta, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires isPointer<T> { return this.self().fetchAdd(-delta, order); }
   T operator+=(i64 delta) volatile noexcept requires isPointer<T> { return this.self() += delta; }
   T operator-=(i64 delta) volatile noexcept requires isPointer<T> { return this.self() -= delta; }
   T fetchAdd(T delta) volatile noexcept requires (!isPointer<T>) { return this.self().fetchAdd(delta); }
   T fetchSub(T delta) volatile noexcept requires (!isPointer<T>) { return this.self().fetchSub(delta); }
-  T fetch_add(T delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires (!isPointer<T>) { return this.self().fetchAdd(delta); }
-  T fetch_sub(T delta, [[maybe_unused]] MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires (!isPointer<T>) { return this.self().fetchSub(delta); }
+  T fetch_add(T delta, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires (!isPointer<T>) { return this.self().fetchAdd(delta, order); }
+  T fetch_sub(T delta, MemoryOrder order = MemoryOrder::seq_cst) volatile noexcept requires (!isPointer<T>) { return this.self().fetchSub(delta, order); }
   T operator+=(T delta) volatile noexcept requires (!isPointer<T>) { return this.self() += delta; }
   T operator-=(T delta) volatile noexcept requires (!isPointer<T>) { return this.self() -= delta; }
   T operator++() volatile noexcept { return ++this.self(); }
