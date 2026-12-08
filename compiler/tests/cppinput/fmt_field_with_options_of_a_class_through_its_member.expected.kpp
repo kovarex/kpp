@@ -62,6 +62,6 @@ i32 main()
 	if (std::toString(std::alignRight(tile.base(), 5), "|") != "   42|") ++failures;
 	if (std::toString("0x", std::hex(pointer->tile.base()), " ", std::hex(MakeTile(8).base())) != "0xff 10") ++failures;
 	if (std::toString(std::hex(destination.base()), " ", std::hexUpper(flags.base()), " ", std::withSign(date.base())) != "7 A +7") ++failures;
-	if (std::toString(tile, " ", std::alignRight(tile, 4), "|") != "42   42|") ++failures;
+	if (std::toString(tile, " ", std::alignRightColumns(tile, 4), "|") != "42   42|") ++failures;
 	return failures;
 }

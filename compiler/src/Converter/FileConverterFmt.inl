@@ -630,7 +630,8 @@
     // The fields a rewrite writes otherwise than {fmt} did, each kind counted in the conversion report.
     struct FmtFieldCounts
     {
-      int unknown = 0, bits = 0, binaryBits = 0, enumerations = 0, floating = 0, members = 0, joins = 0, pointers = 0, times = 0, codePoints = 0;
+      int unknown = 0, bits = 0, binaryBits = 0, enumerations = 0, floating = 0, members = 0, joins = 0, pointers = 0, times = 0, codePoints = 0,
+          columns = 0;
 
       void note(const FmtField& f, FmtKind kind, const std::string& member)
       {
@@ -644,6 +645,8 @@
         pointers += kind == FmtKind::Pointer;
         times += kind == FmtKind::Time;
         codePoints += (kind == FmtKind::Text || f.type == 's') && (f.precision >= 0 || f.precisionArg != SIZE_MAX);
+        columns += (f.width >= 0 || f.widthArg != SIZE_MAX) && !(f.zero && !f.align) &&
+                   (kind == FmtKind::Text || kind == FmtKind::Unknown || kind == FmtKind::Class);
       }
     };
     void countFmtFields(const FmtFieldCounts& fields)
@@ -675,7 +678,13 @@
       if (fields.times)
         counts.add("fmt fields of a time's fields of fmt::gmtime(t) written std::utcTime(t, pattern)", fields.times);
       if (fields.codePoints)
-        counts.add("fmt fields of a text's precision written std::codePoints(text, n): that many code points, as fmt counts them", fields.codePoints);
+        counts.add(convertFmtVersion >= 12
+                     ? "fmt fields of a text's precision written std::columns(text, n): that many display columns, as fmt 12 counts them"
+                     : "fmt fields of a text's precision written std::codePoints(text, n): that many code points, as fmt 11 counts them",
+                   fields.codePoints);
+      if (fields.columns)
+        counts.add("fmt fields of a text's width written std::alignLeftColumns or alignRightColumns: display columns, as fmt counts them",
+                   fields.columns);
     }
     // Whether a field's options are more than a class's text writes: a presentation type, the 0 option, a sign, #, a
     // precision, or a width without an alignment (a number's is to the right, a class's text's unknown). Such a field of
@@ -736,6 +745,19 @@
           return false;
       }
       return operand;
+    }
+    // A text field's precision as the program's {fmt} cuts the text (--convert-fmt-version): {fmt} 11 and before to that
+    // many code points (std::codePoints), 12 and after to that many display columns (std::columns: a wide character
+    // two). Unknown, it is not written: the two differ where the text has a wide character.
+    static bool fmtTextPrecision(std::string& value, const std::string& precision, std::string& unsupported)
+    {
+      if (convertFmtVersion == 0)
+      {
+        unsupported = "a text's precision, which {fmt} 11 counts in code points and 12 in display columns (--convert-fmt-version)";
+        return false;
+      }
+      value = std::string(convertFmtVersion >= 12 ? "std::columns(" : "std::codePoints(") + value + ", " + precision + ")";
+      return true;
     }
     // The piece that writes a field's argument as {fmt} did: its text, with \x01 where the value goes, \x02 the width
     // argument's and \x03 the precision argument's; prefix a literal piece before it (`{:#x}`'s 0x). False where no
@@ -816,10 +838,11 @@
         case 0:
           if (!precision.empty())
           {
-            // (a floating value's precision is %g's; a text's cuts it to that many code points, as fmt counts them)
+            // (a floating value's precision is %g's; a text's cuts it as the program's fmt does: fmtTextPrecision)
             if (kind == FmtKind::Text)
             {
-              value = "std::codePoints(" + value + ", " + precision + ")";
+              if (!fmtTextPrecision(value, precision, unsupported))
+                return false;
               break;
             }
             if (kind != FmtKind::Floating)
@@ -884,7 +907,7 @@
             unsupported = "{:s} of a value that is no text";
             return false;
           }
-          // (a text's precision: that many code points of it, as fmt counts them; `s` says the value is a text)
+          // (a text's precision cuts it as the program's fmt does, fmtTextPrecision; `s` says the value is a text)
           if (!precision.empty())
           {
             if (kind == FmtKind::Bool)
@@ -892,7 +915,8 @@
               unsupported = "a precision on a bool";
               return false;
             }
-            value = "std::codePoints(" + value + ", " + precision + ")";
+            if (!fmtTextPrecision(value, precision, unsupported))
+              return false;
           }
           number = false, known = true;
           break;
@@ -949,12 +973,18 @@
         std::string fill;
         if (f.fill != ' ')
           fill = std::string(", '") + (f.fill == '\'' ? "\\'" : std::string(1, f.fill)) + "'";
+        // (fmt counts a field's width in display columns, a wide character two: alignRightColumns, where printf's
+        // alignRight counts bytes; a number's, a bool's, a char's, an enumeration's number's, a pointer's and a time's
+        // text are as many columns as bytes)
+        bool ascii = kind == FmtKind::Signed || kind == FmtKind::Unsigned || kind == FmtKind::Floating || kind == FmtKind::Bool ||
+                     kind == FmtKind::Char || kind == FmtKind::Enumeration || kind == FmtKind::Pointer || kind == FmtKind::Time;
+        std::string columns = ascii ? "" : "Columns";
         if (zeros)
           value = "std::zeroPadded(" + value + ", " + width + ")";
         else if (f.align == '<' || (!f.align && !number))
-          value = "std::alignLeft(" + value + ", " + width + fill + ")";
+          value = "std::alignLeft" + columns + "(" + value + ", " + width + fill + ")";
         else
-          value = "std::alignRight(" + value + ", " + width + fill + ")";
+          value = "std::alignRight" + columns + "(" + value + ", " + width + fill + ")";
       }
       piece = value;
       return true;

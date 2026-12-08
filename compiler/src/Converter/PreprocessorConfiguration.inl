@@ -340,6 +340,10 @@
   // programs/factorio/convert.cmd, tools/ports/convert.py, the cppinput cases converted as the game's C libraries).
   // Without --convert-predefines the build is the game's, for every platform.
   bool convertGameDefines = false;
+  // The major version of the program's {fmt} (kpp --convert-fmt-version), which says how a converted field's precision
+  // cuts a text: {fmt} 11 counts code points, 12 display columns (FileConverterFmt's fmtPiece); 0, unknown, writes no
+  // text's precision.
+  int convertFmtVersion = 0;
   const std::map<std::string, std::string> linuxDefines = {
     {"FT2_BUILD_LIBRARY", ""}, {"LINUX", ""}, {"LUA_COMPAT_ALL", ""}, {"LUA_USE_AFORMAT", ""}, {"LUA_USE_APICHECK", ""},
     {"LUA_USE_LONGLONG", ""}, {"LUA_USE_POSIX", ""}, {"LUA_USE_STRTODHEX", ""}, {"NULL", "0L"}, {"USE_MATH_DEFINES", ""},

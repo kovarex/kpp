@@ -24,9 +24,9 @@ i32 main()
   if (std::toString(std::zeroPadded(minute, 2), ":", std::zeroPadded(30, 2)) != "07:30") ++failures;
   if (std::toString(std::alignRight(std::fixed(ratio, 1), 4), "%") != "12.3%") ++failures;
   if (std::toString("kind ", u8(kind)) != "kind 2") ++failures;
-  if (std::toString("+", std::alignRight("", minute, '-'), "+") != "+-------+") ++failures;
+  if (std::toString("+", std::alignRightColumns("", minute, '-'), "+") != "+-------+") ++failures;
   if (std::toString("{", version, "}") != "{3}") ++failures;
-  if (std::toString(std::alignLeft(name, 4), "|", std::alignRight(version, 4)) != "ai  |   3") ++failures;
+  if (std::toString(std::alignLeftColumns(name, 4), "|", std::alignRight(version, 4)) != "ai  |   3") ++failures;
   Record(std::toString("Building sign list"));
   if (last != "Building sign list") ++failures;
   Record(std::toString("tile ", version, " (0x", std::hex(version), ") of ", u8(kind)));

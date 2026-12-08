@@ -1,0 +1,17 @@
+// cppinput: {fmt} counts a field's width in display columns, a wide character two and an accented letter one, where
+// printf counts bytes: a text's `{:>6}`, `{:<6}` and `{:6}` are std::alignRightColumns and std::alignLeftColumns, and a
+// text's precision, which {fmt} 12 counts in columns, std::columns(text, n) (--convert-fmt-version 12, Blender's {fmt});
+// a number's width stays std::alignRight, its text as many columns as bytes. Before, a text's width counted bytes, so
+// "café" in `{:>6}` had one space where {fmt} wrote two, silently, and its precision code points.
+
+i32 main()
+{
+  i32 failures = 0;
+  std::String cafe = "café", japan = "日本";
+  const char *name = "Suzanne";
+  if (std::toString("[", std::alignRightColumns(cafe, 6), "]") != "[  café]") ++failures;
+  if (std::toString("[", std::alignLeftColumns(japan, 6), "|", std::alignLeftColumns(japan, 6), "|", std::alignRightColumns(japan, 6), "]") != "[日本  |日本  |  日本]") ++failures;
+  if (std::toString("[", std::columns("日本語", 3), "|", std::alignRightColumns(std::columns("日本語", 3), 5), "|", std::columns(japan, 4), "]") != "[日|   日|日本]") ++failures;
+  if (std::toString(std::alignRight(42, 4), "|", std::alignRightColumns("é", 4), "|", std::alignRightColumns(std::columns(name, 4), 10)) != "  42|   é|      Suza") ++failures;
+  return failures;
+}

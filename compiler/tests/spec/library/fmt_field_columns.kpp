@@ -1,0 +1,29 @@
+// spec: a converted {fmt} field counts display columns as {fmt} does, where printf counts bytes: std::alignRightColumns(x, width) and std::alignLeftColumns(x, width, fill) align a piece's text as a field's width does (`{:>6}`, `{:<6}`, `{:6}` of a text, `{:*>6}`), a wide character (East Asian wide or fullwidth, some emoji) two columns, any other code point one, a byte that begins no valid sequence one, a text wider than the field not cut; std::columns(text, n) cuts a text to its longest start within n columns, as {fmt} 12's precision cuts a string (`{:.3}` of 日本語 is 日), where std::codePoints counts code points as {fmt} 11's did; a negative n throws InvalidArgument (a C++ program with Blender's fmt 12.1.0 prints these lines, clang++ 19, but for the last: {fmt} refuses a negative precision with its own message)
+// found by the Blender thread (2026-12-08): a converted field's width counted bytes, so a text with an accented letter or a wide character came out narrower than {fmt} wrote it, silently (the spreadsheet's column texts, an ID's name in lib_override's report); its precision counted code points, where {fmt} 12 counts columns
+// factorio: none
+i32 main()
+{
+  std::String japan = "日本";
+  std::String cafe = "café";
+  std::String smile = "\xf0\x9f\x98\x80!";
+  std::String bad = "\xff" "a";
+  std::println("[", std::alignRightColumns(japan, 6), "] [", std::alignLeftColumns(japan, 6), "] [", std::alignLeftColumns(japan, 6), "]");
+  std::println("[", std::alignRightColumns(cafe, 6), "] [", std::alignLeftColumns(cafe, 6), "] [", std::alignRightColumns(cafe, 6, '*'), "] [",
+               std::alignLeftColumns(cafe, 6, '-'), "]");
+  auto bytes = [](const auto& piece) { return std::toString(piece).size(); };
+  std::println("[", std::alignRightColumns(smile, 4), "] [", std::alignLeftColumns(smile, 4), "] ", bytes(std::alignRightColumns(bad, 3)));
+  std::println("[", std::alignRightColumns(japan, 2), "] [", std::alignRightColumns(japan, 3), "]");
+  std::println("[", std::columns("日本語", 3), "] [", std::columns("日本語", 4), "] [", std::columns(japan, 1), "] [", std::columns(japan, 0), "] [",
+               std::columns(cafe, 2), "] [", std::columns(cafe, 9), "]");
+  std::println("[", std::columns(smile, 2), "] ", bytes(std::columns(bad, 1)), " ", bytes(std::columns("\xe2\x82" "z", 2)));
+  std::println("[", std::alignRightColumns(std::columns("日本語", 3), 5), "]");
+  try
+  {
+    std::println(std::columns(japan, -1));
+  }
+  catch (const std::InvalidArgument& e)
+  {
+    std::println(e.what());
+  }
+  return 0;
+}

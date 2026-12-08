@@ -175,6 +175,10 @@ bool setConvertPlatform(const std::string& platform);
 // them: the game's own conversions, whose file is clang's alone. False for an unreadable file.
 bool setConvertPredefines(const std::filesystem::path& file);
 void setConvertGameDefines();
+// kpp --convert-fmt-version MAJOR: the major version of the program's {fmt}, 11 or later, which a converted text field's
+// precision follows: {fmt} 11 cuts a text to that many code points, 12 to that many display columns. Without it such a
+// field is not written (its call stays as it is, an error). False for another value.
+bool setConvertFmtVersion(const std::string& version);
 // kpp --convert-define NAME / --convert-undefine NAME: the build preprocessed with NAME defined (empty) or
 // not, a variant of the game's build (STEAM, DEMO, HEADLESS, DISABLE_UPDATER; SPACE_AGE undefined for the
 // vanilla build), for --convert-merge-flag. UNICODE makes the build a wide one, as Unreal Engine's: Windows' functions
