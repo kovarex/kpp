@@ -1,0 +1,9 @@
+i32 main()
+{
+  i32 a = lib::widen(3);
+  i32 b = lib::detail::twice(4);
+  std::UniquePtr<i32> c = lib::boxed(5);
+  std::UniquePtr<i32> d = std::makeUnique<i32>(6);
+  i32 e = lib::own(7);
+  return a == 6 && b == 8 && *c == 5 && *d == 6 && e == 107 ? 0 : 1;
+}

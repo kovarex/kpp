@@ -99,12 +99,15 @@
   using NamespaceDirectives = std::map<std::string, std::set<std::string>>;
   // What a header's `using namespace std;` (all) or `using std::NAME;`s (names) outside functions and classes bring into
   // the namespace they are written in (key, a ScopeNames key; "" the global one), where C++ finds the library's names
-  // bare in every file that includes the header (FileConverter::stdFoundBare).
+  // bare in every file that includes the header (FileConverter::stdFoundBare), and qualified with that namespace's name
+  // (FileConverter::stdFoundQualified); visible is the key without its inline namespaces, as a qualified name outside
+  // them names the namespace (toml11's `toml::cxx::` for "toml::toml11_4_4_0::cxx::").
   struct StdNamesFound
   {
     std::string key;
     bool all = false;
     std::set<std::string> names;
+    std::string visible;
   };
 
   // The index of the `,` or `)` that ends the parameter (or default argument) starting at token,

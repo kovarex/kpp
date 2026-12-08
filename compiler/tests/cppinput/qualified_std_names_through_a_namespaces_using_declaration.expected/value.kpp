@@ -1,0 +1,18 @@
+namespace lib
+{
+inline namespace v1
+{
+template<typename T, std::EnableIf<std::Negation<std::IsSame<T, bool>>::value, i32> = 0>
+i32 widen(T x) { return i32(x) * 2; }
+
+namespace detail
+{
+template<typename T, std::EnableIf<std::isIntegral<T>, i32> = 0>
+i32 twice(T x) { return i32(x) + i32(x); }
+} // namespace detail
+
+template<typename T>
+std::UniquePtr<T> boxed(T x) { return std::makeUnique<T>(x); }
+inline i32 own(i32 x) { return detail::make_unique(x); }
+} // namespace v1
+} // namespace lib
