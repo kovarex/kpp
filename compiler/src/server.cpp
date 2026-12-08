@@ -1318,14 +1318,14 @@ namespace
   // What a build printed, without what differs from run to run by design (timings and rates, wait
   // counts, the interned types' count, whether the C import came from its cache, how many objects the
   // back end made while codegen ran, how many objects came from KPP_OBJECT_CACHE or the build's earlier
-  // objects (EXE.versions), the AST's memory: a kept file reports the bytes of its parse, a few more or
-  // less than a fresh one's, and the sum then rounds the other way).
+  // objects (EXE.versions), and so how many functions TPDE and LLVM compiled, the AST's memory: a kept file
+  // reports the bytes of its parse, a few more or less than a fresh one's, and the sum then rounds the other way).
   std::string normalized(const std::string& text)
   {
     static const std::regex seconds("[0-9]+\\.[0-9]+ s\\b"), rates("\\([0-9.]+ [MG]?B/s[^)]*\\)"), lines("\\([0-9.]+ M lines/s\\)"),
       waits("\\([0-9]+ requests, [0-9]+ waits\\)"), unchanged("[0-9]+ unchanged"), during(", [0-9]+ during codegen"), types("^check: +[0-9]+ distinct types"),
       cached(" \\(cached\\)$"), astMemory("AST memory: [0-9.]+ MB"),
-      taken(", [0-9]+ of them (from KPP_OBJECT_CACHE|an earlier build's \\([^)]*\\))");
+      taken(", [0-9]+ of them (from KPP_OBJECT_CACHE|an earlier build's \\([^)]*\\))"), compiled("TPDE [0-9]+ functions, LLVM [0-9]+");
     std::string out;
     size_t start = 0;
     while (start < text.size())
@@ -1341,6 +1341,7 @@ namespace
       line = std::regex_replace(line, waits, "(_)");
       line = std::regex_replace(line, unchanged, "_ unchanged"); // the object cache's state, not the build's
       line = std::regex_replace(line, taken, ""); // (and where they came from: the caches' state too)
+      line = std::regex_replace(line, compiled, "TPDE _ functions, LLVM _"); // (those of the modules compiled)
       line = std::regex_replace(line, during, ""); // (step 4's P2; a server's incremental build streams none)
       line = std::regex_replace(line, types, "check:");
       line = std::regex_replace(line, cached, "");

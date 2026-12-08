@@ -1,4 +1,4 @@
-// spec: under KPP_BACKEND=tpde (CI's linux_tpde) a debug build's function TPDE does not take (one with vector values: SSE's __m128i) is LLVM's, in its module beside TPDE's functions: TPDE's code calls it and it calls TPDE's, across the module's two objects, and a template's instance folded into another (an alias of it) is defined by the object that defines the one kept, LLVM's or TPDE's (`9 10 12 14 8`)
+// spec: in a debug build by TPDE (linux x86-64, a kpp built with LLVM: CI's linux_spec) a function TPDE does not take (one with vector values: SSE's __m128i) is LLVM's, in its module beside TPDE's functions: TPDE's code calls it and it calls TPDE's, across the module's two objects, and a template's instance folded into another (an alias of it) is defined by the object that defines the one kept, LLVM's or TPDE's (`9 10 12 14 8`)
 // arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
 extern "C" import "intrin.h";
 

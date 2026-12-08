@@ -1369,7 +1369,9 @@ project files for an editor ("Project files for an IDE" above).
   (`tools/release/package-linux.sh`, which packages for the processor it runs on): `kpp`, `LICENSE.txt`, `stdlib/`,
   `projectlib/`, `libraries/`, `README.txt` and Linux's ThreadSanitizer and AddressSanitizer runtimes for that
   processor ("Sanitizers" above). They bring no toolchain: the system's clang 19 and lld build and link (KPP_CLANG,
-  else the clang on PATH). They need glibc 2.39 or later. The smoke test unpacks the tarball outside the repository
+  else the clang on PATH), but for the x86-64 release's debug builds, which kpp compiles itself: its kpp has LLVM's
+  back end and TPDE in it (compile-speed.md, "The back end"), and the package `LICENSE-fadec.txt`, the licence of
+  TPDE's x86-64 encoder. They need glibc 2.39 or later. The smoke test unpacks the tarball outside the repository
   and runs there `kpp new` and `kpp --run`, a project using json, a `--sanitize thread` program reporting its data
   race, and `kpp --version`, which must name the package's stdlib and libraries.
 - **The macOS release** is `kpp-<version>-macos-arm64.tar.xz`, for Apple Silicon: `kpp`, `LICENSE.txt`, `stdlib/`,
@@ -1656,15 +1658,17 @@ game's source.
   goes to the run's summary. The same scripts run the Linux build in WSL by hand (`-Target linux`, then `sh run.sh
   CHECKOUT` there).
 - **linux_build, linux_spec, linux_host:** kpp on a Linux host (ubuntu-24.04, 4 CPUs). linux_build builds kpp with
-  clang 19 and hands it on as the artifact `kpp-linux-compiler`; after it, at once, linux_spec runs the spec in debug
-  (2 shards) and in `--release` (4 shards), and linux_host its smoke tests (hello world, the compile server, an
+  clang 19 and Ubuntu's LLVM 19 (llvm-19-dev's static libraries), so with LLVM's back end and TPDE in it, builds hello
+  world with TPDE (its report counts no function LLVM compiled) and with `KPP_BACKEND=llvm`, and hands kpp on as the
+  artifact `kpp-linux-compiler`; after it, at once, linux_spec runs the spec in debug (2 shards, TPDE's) and in
+  `--release` (4 shards), and linux_host its smoke tests (hello world, the compile server, an
   interrupted build, build.kpp.user's limit, a project's lowest kpp, the registry's commands, a port's conversion,
   the language server, code queries, a project with C libraries, windows-gnu, FreeBSD, macOS and Linux arm64 from
   Linux, and a hello world for glibc 2.31, linked against Debian 11's sysroot, run and checked to need no newer glibc)
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
-- **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in it, which no
-  release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function LLVM compiled), then the spec
-  with `KPP_BACKEND=tpde`, without and with `--debug-info`, each in 2 shards: four jobs at once, each building kpp.
+- **linux_backends:** after linux_build, with its kpp, the spec with `--debug-info` (the DWARF kpp writes for TPDE's
+  functions) and with `KPP_BACKEND=clang` (clang on each module's text, as a kpp built without LLVM compiles), each in
+  2 shards: four jobs at once.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
   (clang 19, lld, Ninja) and hands it on as the artifact `kpp-linux-arm64-compiler`; it builds and runs hello world
   and the C library project, and a hello world for glibc 2.31, linked against Debian 11's arm64 sysroot
@@ -1683,10 +1687,10 @@ game's source.
   `package` (zip, installer, kpp-vscode.vsix, kpp-visualstudio.vsix), and the setup installed twice over a kpp in use
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
-  differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec): the release
-  and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release, no tag, no upload, and
-  Latest stays where it was. It does not wait for the FreeBSD jobs, macos_build or linux_tpde, so a red one of those
-  alone does not stop a release.
+  differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host,
+  macos_spec): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
+  no tag, no upload, and Latest stays where it was. It does not wait for the FreeBSD jobs or macos_build, so a red one
+  of those alone does not stop a release.
   It checks the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
   downloads them once more if they differ, and publishes nothing if they differ again.
 

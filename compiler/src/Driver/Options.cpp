@@ -249,7 +249,13 @@ int printVersion()
     else
       printf("toolchain msvc: %s (Visual Studio's: --toolchain msvc)\n", msvc.c_str());
   }
-  printf("back end: %s\n", inProcessBackend() ? "LLVM's, in kpp, for a debug build of windows, windows-gnu or linux (clang otherwise)" : "clang's");
+  const char* backEnd = "clang's";
+  if (tpdeBackend())
+    backEnd = "LLVM's, in kpp, for a debug build of windows, windows-gnu or linux, and TPDE for the functions it takes of "
+              "linux x86-64's (clang otherwise)";
+  else if (inProcessBackend())
+    backEnd = "LLVM's, in kpp, for a debug build of windows, windows-gnu or linux (clang otherwise)";
+  printf("back end: %s\n", backEnd);
   // The sysroots --target freebsd, linux and linux-arm64 take without --sysroot (FreeBSD's always shown: a
   // release brings it; Linux's when there is one).
   for (const char* name : {"freebsd-x86_64", "linux-x86_64", "linux-arm64"})

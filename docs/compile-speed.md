@@ -104,18 +104,20 @@ options clang's cc1 uses, so that its objects are clang's (on Windows all but wh
 IR file is written and no clang started. LLVM's verifier checks every module, and a module LLVM rejects fails the
 build with LLVM's message and the module's name. kpp has LLVM in it when it is built with `KPP_LLVM_DIR`: on Windows
 the official clang+llvm release that compiler/llvm.ps1 unpacks, as kpp's Windows release is; on Linux the
-distribution's LLVM 19 (Ubuntu's `llvm-19-dev`, /usr/lib/llvm-19), which kpp's Linux release is built without. Every
-other build (another target, a release build, `--clang-flags`, a kpp built without LLVM) runs clang on each module's
-`.N.ll` file; `KPP_BACKEND=clang` asks for that path, to compare.
+distribution's LLVM 19 (Ubuntu's `llvm-19-dev`, /usr/lib/llvm-19), as kpp's Linux x86-64 release is (the arm64 one has
+none). Every other build (another target, a release build, `--clang-flags`, a kpp built without LLVM) runs clang on
+each module's `.N.ll` file; `KPP_BACKEND=clang` asks for that path, to compare. Another value of `KPP_BACKEND` than
+`clang`, `llvm` and `tpde` is an error.
 
-In a Linux x86-64 kpp built with LLVM, `KPP_BACKEND=tpde` has TPDE (compiler/third_party/tpde) compile a debug build's
-functions, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
+In a Linux x86-64 kpp built with LLVM, TPDE (compiler/third_party/tpde) compiles a debug build's functions for Linux
+x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
 intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`), each function and global variable in a
 section of its own, as clang's. kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
 TPDE's functions itself (src/tpdedwarf.cpp: lines, lexical blocks, parameters and locals, types, global variables),
 which gdb reads as it reads LLVM's. The build's report counts the functions each compiled
-(`TPDE N functions, LLVM M`). CI's linux_tpde builds such a kpp and runs the specification with it
-([build.md](build.md), "Continuous integration").
+(`TPDE N functions, LLVM M`). `KPP_BACKEND=llvm` leaves every function to LLVM, to compare; `KPP_BACKEND=tpde` asks
+for TPDE, an error in a kpp without it. CI's linux_build builds such a kpp, and linux_spec and linux_backends run the
+specification with it ([build.md](build.md), "Continuous integration").
 
 A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged.
 `KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the

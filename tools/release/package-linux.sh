@@ -2,9 +2,11 @@
 # Packages a kpp built on Linux as kpp's Linux release for the machine's processor (docs/build.md,
 # "Installing"): build/release/kpp-<version>-linux-<arch>/ (x86_64 or arm64) with kpp (compiler/build/kpp
 # under the name users type), LICENSE.txt, stdlib/, projectlib/, libraries/ (the official libraries: each
-# one's tracked files) and README.txt; then build/release/kpp-<version>-linux-<arch>.tar.gz. The version and
-# commit are kpp's own (kpp --version), never given by hand. No toolchain inside: a Linux system's clang 19 and lld
-# build and link (KPP_CLANG, else the clang on PATH; docs/design.md, "Stage 5, kpp on a Linux host").
+# one's tracked files), README.txt and, for a kpp with TPDE in it, LICENSE-fadec.txt; then
+# build/release/kpp-<version>-linux-<arch>.tar.gz. The version and commit are kpp's own (kpp --version), never
+# given by hand. No toolchain inside: a Linux system's clang 19 and lld build a release and link, kpp's own back end
+# a debug build where it has one (docs/compile-speed.md, "The back end"), clang otherwise
+# (KPP_CLANG, else the clang on PATH; docs/design.md, "Stage 5, kpp on a Linux host").
 # Its smoke test unpacks the tarball outside the repository and runs, there, kpp new and kpp --run
 # (`Hello from kpp`), a project that uses kpp's own json library, and kpp --version (the package's
 # stdlib and libraries named).
@@ -32,6 +34,19 @@ cp "$compiler" "$kpp/kpp"
 strip "$kpp/kpp" 2>/dev/null || true
 # Apache 2.0's section 4(a): every copy carries the license.
 cp "$repository/LICENSE" "$kpp/LICENSE.txt"
+# A kpp built with LLVM (CI's linux_build, the x86-64 release) has LLVM 19's back end and TPDE in it, and with TPDE
+# its x86-64 encoder, fadec, whose BSD 3-Clause License asks that a binary carry its notice.
+inside=""
+case $("$compiler" --version | sed -n 's/^back end: //p') in
+  *TPDE*)
+    cp "$repository/compiler/third_party/tpde/deps/fadec/LICENSE" "$kpp/LICENSE-fadec.txt"
+    inside="kpp compiles a debug build's modules itself, with LLVM 19's back end (Ubuntu's llvm-19-dev, https://llvm.org)
+and TPDE (https://github.com/tpde2/tpde) built into it, both under Apache-2.0 WITH LLVM-exception, as kpp;
+TPDE's x86-64 encoder fadec (https://github.com/aengelke/fadec) is under the BSD 3-Clause License:
+LICENSE-fadec.txt.
+
+" ;;
+esac
 cp -r "$repository/stdlib" "$kpp/stdlib"
 cp -r "$repository/projectlib" "$kpp/projectlib"
 # ThreadSanitizer's and AddressSanitizer's runtimes for Linux on this processor (--sanitize thread|address;
@@ -70,7 +85,7 @@ lib/clang/19/lib/$triple/ holds ThreadSanitizer's and AddressSanitizer's runtime
 this processor (https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7), unchanged:
 Apache-2.0 WITH LLVM-exception, as kpp.
 
-Builds and code queries (\`kpp query\`, \`kpp --mcp\`) go through a compile server that keeps the program in memory,
+${inside}Builds and code queries (\`kpp query\`, \`kpp --mcp\`) go through a compile server that keeps the program in memory,
 and \`kpp --lsp\` is the language server, on Linux as on Windows.
 
 kpp and its libraries are licensed under the Apache License 2.0 with LLVM Exceptions: LICENSE.txt.

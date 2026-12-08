@@ -4341,11 +4341,12 @@ Every target but Windows (section 2: two phases, the types matched in phase 1).
   as on Windows, over a Unix domain socket. A Linux release is a tarball of kpp, its standard library, projectlib,
   libraries and the sanitizers' runtimes, one for x86-64 and one for arm64, each made on a host of its processor
   (tools/release/package-linux.sh; docs/build.md, "Installing").
-- **Tested** on ubuntu-24.04 by CI's linux_build (kpp built with CMake), linux_spec (the spec built and run
-  natively) and linux_host (hello world with `kpp --run`, the compile server, projects, the registry, the language
-  server, code queries, C libraries, windows-gnu from Linux, a program for glibc 2.31 and one for Linux arm64 linked
-  against Debian 11's sysroots, the x86-64 package), and on ubuntu-24.04-arm by linux_arm64 (kpp built natively, a
-  program for glibc 2.31, the arm64 package) and linux_arm64_spec (the spec run natively, debug and release).
+- **Tested** on ubuntu-24.04 by CI's linux_build (kpp built with CMake and Ubuntu's LLVM 19), linux_spec (the spec
+  built and run natively) and linux_host (hello world with `kpp --run`, the compile server, projects, the registry,
+  the language server, code queries, C libraries, windows-gnu from Linux, a program for glibc 2.31 and one for Linux
+  arm64 linked against Debian 11's sysroots, the x86-64 package), and on ubuntu-24.04-arm by linux_arm64 (kpp built
+  natively, a program for glibc 2.31, the arm64 package) and linux_arm64_spec (the spec run natively, debug and
+  release).
 - **Windows programs from a Linux host:** `--target windows-gnu` with llvm-mingw's Linux build of the bundled
   toolchain's release (`tools/sysroot/llvm-mingw.sh`, pinned and SHA-256 checked, through KPP_CLANG or as an
   installation's bin/). The UCRT import library's llvm-dlltool and the C libraries' llvm-ar are named with the host's

@@ -1,6 +1,6 @@
 # TPDE
 
-The back end `KPP_BACKEND=tpde` selects for a debug build for Linux x86-64 (docs/build.md): TPDE compiles an LLVM
+The back end of a debug build for Linux x86-64 in a kpp built with LLVM (docs/compile-speed.md): TPDE compiles an LLVM
 module's functions in one pass over the IR, LLVM the functions TPDE does not take, and kpp merges the two objects
 (src/backend.cpp, src/elfmerge.cpp) and writes the DWARF of TPDE's functions (src/tpdedwarf.cpp). tpde.cmake builds it
 into a Linux x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR).
@@ -36,5 +36,5 @@ into a Linux x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR).
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's
-CMakeLists.txt files, change the commits here, then run the spec with `KPP_BACKEND=tpde` and the game's tests on a TPDE
-build (CI's linux_tpde runs the spec).
+CMakeLists.txt files, change the commits here, then run the spec and the game's tests with a kpp built with LLVM (CI's
+linux_spec and linux_backends run the spec).

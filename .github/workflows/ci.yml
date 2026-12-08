@@ -781,11 +781,37 @@ jobs:
           path: ~/debs
           key: linux-host-debs-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # Ubuntu's LLVM 19 (llvm-19-dev's static libraries), built into kpp: LLVM's back end and TPDE, which compile a
+      # debug build's modules in kpp (docs/compile-speed.md, "The back end"), as kpp's Linux x86-64 release has them.
+      # (apt with time limits, tried 3 times, as linux-tools' packages)
+      - name: LLVM 19's libraries
+        run: |
+          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for attempt in 1 2 3; do
+            if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt llvm-19-dev libzstd-dev zlib1g-dev; then break; fi
+            [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
+            echo "apt-get attempt $attempt failed; again in 30 s"
+            sleep 30
+          done
+
       - name: Build kpp
         run: |
-          cmake -S compiler -B compiler/build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+          cmake -S compiler -B compiler/build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc" -DKPP_LLVM_DIR=/usr/lib/llvm-19
           cmake --build compiler/build
           compiler/build/kpp --version
+
+      # A debug build's functions are TPDE's (its report counts no function LLVM compiled), and LLVM's alone with
+      # KPP_BACKEND=llvm.
+      - name: hello world with TPDE
+        run: |
+          mkdir -p /tmp/tpde && cd /tmp/tpde
+          printf 'int main()\n{\n  std::println("hello from tpde");\n  return 0;\n}\n' > hello.kpp
+          "$GITHUB_WORKSPACE/compiler/build/kpp" --exe hello hello.kpp | tee build.txt
+          grep -q "; TPDE [0-9]* functions, LLVM 0)" build.txt
+          [ "$(./hello)" = "hello from tpde" ]
+          KPP_BACKEND=llvm "$GITHUB_WORKSPACE/compiler/build/kpp" --exe hello-llvm hello.kpp | tee build-llvm.txt
+          if grep -q "TPDE" build-llvm.txt; then echo "KPP_BACKEND=llvm: TPDE compiled some of the functions"; exit 1; fi
+          [ "$(./hello-llvm)" = "hello from tpde" ]
 
       # (upload-artifact drops the executable bit: the jobs taking it set it again)
       - uses: actions/upload-artifact@v4
@@ -828,57 +854,34 @@ jobs:
           chmod +x compiler/build/kpp
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
-  # kpp with LLVM's back end and TPDE in it (compiler/third_party/tpde), built with Ubuntu's LLVM 19 (llvm-19-dev's
-  # static libraries; no release has it), and the back end KPP_BACKEND=tpde selects: TPDE compiles a debug build's
-  # functions, LLVM those it does not take. Hello world (its report counts no function LLVM compiled), then the spec
-  # with it, without --debug-info and with it (the DWARF kpp writes for TPDE's functions), each in 2 parts
-  # (run_spec.py --shard): four jobs at once, each building kpp. In one job the two took 6 and 8 minutes after a
-  # 4-minute build (2026-12-07, run 2304); in a job each, on slower runners, up to 18.6 minutes (build 7.1, spec
-  # 10.8; run 2316), the run's longest job.
-  linux_tpde:
+  # The back ends of linux_build's kpp that linux_spec's debug build does not take (TPDE without --debug-info): the spec
+  # with --debug-info (the DWARF kpp writes for TPDE's functions) and with KPP_BACKEND=clang (clang on each module's
+  # text, as a kpp built without LLVM compiles), each in 2 parts (run_spec.py --shard): four jobs at once.
+  linux_backends:
+    needs: linux_build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    name: linux_tpde ${{ matrix.config }} ${{ matrix.shard }}/2
+    name: linux_backends ${{ matrix.config }} ${{ matrix.shard }}/2
     strategy:
       fail-fast: false
       matrix:
-        config: [debug, debug-info]
+        config: [debug-info, clang]
         shard: [1, 2]
     steps:
-      # The whole history, as linux_build's.
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - uses: ./.github/actions/linux-tools
 
-      # (apt with time limits, tried 3 times, as linux-tools' packages)
-      - name: LLVM 19's libraries
-        run: |
-          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          for attempt in 1 2 3; do
-            if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt llvm-19-dev libzstd-dev zlib1g-dev; then break; fi
-            [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
-            echo "apt-get attempt $attempt failed; again in 30 s"
-            sleep 30
-          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: kpp-linux-compiler
+          path: compiler/build
 
-      - name: Build kpp with LLVM and TPDE
+      - name: spec, ${{ matrix.config }}, part ${{ matrix.shard }}/2
         run: |
-          cmake -S compiler -B compiler/build -G Ninja -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc" -DKPP_LLVM_DIR=/usr/lib/llvm-19
-          cmake --build compiler/build
-          compiler/build/kpp --version
-
-      - name: hello world with TPDE
-        run: |
-          mkdir -p /tmp/tpde && cd /tmp/tpde
-          printf 'int main()\n{\n  std::println("hello from tpde");\n  return 0;\n}\n' > hello.kpp
-          KPP_BACKEND=tpde "$GITHUB_WORKSPACE/compiler/build/kpp" --exe hello hello.kpp | tee build.txt
-          grep -q "; TPDE [0-9]* functions, LLVM 0)" build.txt
-          [ "$(./hello)" = "hello from tpde" ]
-
-      - name: spec with TPDE, ${{ matrix.config }}, part ${{ matrix.shard }}/2
-        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --shard ${{ matrix.shard }}/2 ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
+          chmod +x compiler/build/kpp
+          ${{ matrix.config == 'clang' && 'export KPP_BACKEND=clang' || 'true' }}
+          python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --shard ${{ matrix.shard }}/2 ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
 
   linux_host:
     needs: linux_build
@@ -1880,12 +1883,12 @@ jobs:
         run: python3 compiler/tests/spec/run_spec.py --jobs "$(sysctl -n hw.ncpu)"
 
   # Publishes the package, only when the jobs it needs are green: run_tests' halves, every spec shard,
-  # differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host and macos_spec. If one
-  # of them is red or cancelled it publishes nothing: no release, no tag, no kpp.net upload, and Latest stays where
-  # it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run, libraries_freebsd_build,
-  # libraries_freebsd_run), macos_build or linux_tpde: a red one of those alone does not stop a release.
+  # differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host and
+  # macos_spec. If one of them is red or cancelled it publishes nothing: no release, no tag, no kpp.net upload, and
+  # Latest stays where it was. It does not wait for the FreeBSD jobs (freebsd_build, freebsd_run,
+  # libraries_freebsd_build, libraries_freebsd_run) or macos_build: a red one of those alone does not stop a release.
   publish:
-    needs: [run_tests, spec, differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
+    needs: [run_tests, spec, differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 30

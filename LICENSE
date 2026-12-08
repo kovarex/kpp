@@ -238,7 +238,7 @@ The license above does not cover these; each keeps its own terms:
 - compiler/third_party/rpmalloc/: rpmalloc 1.4.5, kpp's allocator, by Mattias
   Jansson, released into the public domain, or under the MIT License where
   public domain is not recognised (compiler/third_party/rpmalloc/LICENSE).
-- compiler/third_party/tpde/: TPDE, the back end of KPP_BACKEND=tpde, by the
+- compiler/third_party/tpde/: TPDE, the back end of a Linux x86-64 debug build, by the
   Contributors to TPDE (its CREDITS), under the Apache License 2.0 with LLVM
   Exceptions, as kpp (compiler/third_party/tpde/LICENSES/), with kpp's changes
   (compiler/third_party/tpde/README.md); its deps/fadec/: fadec's x86-64

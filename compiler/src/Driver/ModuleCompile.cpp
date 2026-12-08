@@ -649,14 +649,23 @@ void runCodegen(Build& build)
   // empty). A release build (ThinLTO, lld), the other targets and --clang-flags (their objects not compared with
   // clang's) stay clang's; so does any build with KPP_BACKEND=clang (the comparison).
   const char* backendChoice = getenv("KPP_BACKEND");
+  if (backendChoice && *backendChoice && std::string(backendChoice) != "clang" && std::string(backendChoice) != "llvm" &&
+      std::string(backendChoice) != "tpde")
+  {
+    fprintf(stderr, "error: KPP_BACKEND=%s: the back ends are tpde, llvm and clang (docs/compile-speed.md, \"The back end\")\n",
+            backendChoice);
+    codegenExit = 1;
+    return;
+  }
   bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
                    options.clangFlags.empty() && !options.viaCpp && !(backendChoice && std::string(backendChoice) == "clang");
   // A module's text as its target takes it (forTarget), before its hash: what clang compiles, and what the back end
   // in this process compiles for Linux. (Windows' functions have their unwind tables without the attribute.)
   const bool textForTarget = !inProcess || !options.target.windows();
-  // KPP_BACKEND=tpde: TPDE compiles the modules LLVM's back end in this process would for Linux x86-64 (a debug build:
-  // backend.cpp, third_party/tpde), LLVM the functions TPDE does not take; any other build is as without it, which the
-  // report says. Its objects are not LLVM's, so their hash says which made them.
+  // TPDE compiles the modules LLVM's back end in this process would for Linux x86-64 (a debug build: backend.cpp,
+  // third_party/tpde) in a kpp that has it, LLVM the functions TPDE does not take; KPP_BACKEND=llvm leaves them all to
+  // LLVM (the comparison). KPP_BACKEND=tpde asks for TPDE: an error in a kpp without it, and a note in a build TPDE does
+  // not compile. Its objects are not LLVM's, so their hash says which made them.
   const bool tpdeAsked = backendChoice && std::string(backendChoice) == "tpde";
   if (tpdeAsked && !tpdeBackend())
   {
@@ -664,7 +673,8 @@ void runCodegen(Build& build)
     codegenExit = 1;
     return;
   }
-  const bool tpde = tpdeAsked && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
+  const bool llvmAsked = backendChoice && std::string(backendChoice) == "llvm";
+  const bool tpde = tpdeBackend() && !llvmAsked && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
   if (tpdeAsked && !tpde)
     report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux x86-64 without --clang-flags; this one is %s\n",
            inProcess ? "LLVM's" : "clang's");
