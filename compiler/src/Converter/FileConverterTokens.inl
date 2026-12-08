@@ -1688,8 +1688,13 @@
     }
     // A name this file defines more than once has the body of the definition that holds at offset: objectMacros' text
     // where it is that one's, else the definition's own where it is a string or a qualified name, the text that needs
-    // nothing more (OpenTTD's engines.h: `#define S LandscapeType::Tropic`, later `#define S EngineClass::Steam`). One
-    // made a constant (`#define S 5`: `const auto S = 5;`) is no macro there: the use names the constant.
+    // nothing more (OpenTTD's engines.h: `#define S LandscapeType::Tropic`, later `#define S EngineClass::Steam`), or
+    // where its #define line is written out at its uses (OwnMacroDefinition::writtenOut): Blender's GHOST_SystemWayland.cc
+    // defines LOG 24 times, `#define LOG (&LOG_WL_POINTER)` and the like, each #undef'd after its section's uses, and until
+    // 2026-12-08 only the last one's uses were written out; the others' stayed `LOG`, which named the file's `static
+    // CLG_LogRef LOG` of its D-Bus code (133 errors of kpp's check: a CLG_LogRef is no CLG_LogRef*), and would have named
+    // a pointer of that name silently. One made a constant (`#define S 5`: `const auto S = 5;`) is no macro there: the
+    // use names the constant.
     const std::string* objectMacroAt(const std::string& name, uint32_t offset) const
     {
       auto macro = objectMacros.find(name);
@@ -1703,7 +1708,7 @@
             return nullptr;
           if (macro != objectMacros.end() && collapsedSpaces(macro->second) == definition.body)
             return &macro->second;
-          return isStringLiterals(definition.body) || isQualifiedName(definition.body) ? &definition.body : nullptr;
+          return isStringLiterals(definition.body) || isQualifiedName(definition.body) || definition.writtenOut ? &definition.body : nullptr;
         }
       return nullptr; // (before its first definition, or between an #undef and the next, as macroHoldsAt has it)
     }
