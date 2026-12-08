@@ -1,0 +1,45 @@
+// spec: GCC's generic atomic builtins, which take the addresses of their values, of the type the place points to: __atomic_load puts the value where its second argument points, __atomic_store stores the value its second argument points to, __atomic_exchange does both, and __atomic_compare_exchange takes the desired value's address (strong and weak, in a constant memory order and in one that is no constant), on integers and on a pointer; each prints what the snippet's code built by clang prints, at -O0 and -O2
+// found: OpenSSL 3.5.10 (2026-12-08): threads_pthread.c's `__atomic_load(val, ret, __ATOMIC_ACQUIRE)` of a uint64_t and `__atomic_store(p, v, __ATOMIC_RELEASE)` of a void* were "codegen does not support GCC's atomic builtin __atomic_load yet" (4 errors in a build of its conversion)
+extern "C" import "stdio.h";
+
+int main()
+{
+  u64 v = 5;
+  u64 got = 0;
+  __atomic_load(&v, &got, __ATOMIC_ACQUIRE);
+  printf("%llu ", got);
+  u64 put = u64(1) << 40;
+  __atomic_store(&v, &put, __ATOMIC_RELEASE);
+  printf("%llu ", v);
+  u64 fresh = 7;
+  u64 old = 0;
+  __atomic_exchange(&v, &fresh, &old, __ATOMIC_ACQ_REL);
+  printf("%llu %llu\n", old, v);
+
+  i32 x = 1;
+  i32 y = 2;
+  void* p = &x;
+  void* q = &y;
+  void* seen = nullptr;
+  __atomic_load(&p, &seen, __ATOMIC_SEQ_CST);
+  printf("%d ", *(i32*)seen);
+  __atomic_store(&p, &q, __ATOMIC_SEQ_CST);
+  printf("%d ", *(i32*)p);
+  void* other = &x;
+  void* before = nullptr;
+  __atomic_exchange(&p, &other, &before, __ATOMIC_SEQ_CST);
+  printf("%d %d\n", *(i32*)before, *(i32*)p);
+
+  i16 s = 7;
+  i16 expected = 7;
+  i16 desired = 9;
+  bool ok = __atomic_compare_exchange(&s, &expected, &desired, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+  printf("%d %d %d ", i32(ok), i32(s), i32(expected));
+  desired = 11;
+  ok = __atomic_compare_exchange(&s, &expected, &desired, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+  printf("%d %d %d ", i32(ok), i32(s), i32(expected));
+  i32 order = __ATOMIC_SEQ_CST;
+  ok = __atomic_compare_exchange(&s, &expected, &desired, false, order, order);
+  printf("%d %d %d\n", i32(ok), i32(s), i32(expected));
+  return 0;
+}

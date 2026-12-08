@@ -2683,13 +2683,52 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
     return Value{"", types.voidType(), false};
   }
-  if (name == "__atomic_compare_exchange_n")
+  // The generic forms take the addresses of their values, of the type the place points to: __atomic_load(place, ret,
+  // order) puts the value in *ret, __atomic_store(place, val, order) stores *val, __atomic_exchange(place, val, ret,
+  // order) both (OpenSSL's threads_pthread.c's `__atomic_load(val, ret, __ATOMIC_ACQUIRE)` of a uint64_t, and
+  // `__atomic_store(p, v, __ATOMIC_RELEASE)` of a void*).
+  auto address = [&](size_t i) { return convert(rvalue(c->args[i]), types.pointer(types.voidType()), c, true).text; };
+  if (name == "__atomic_load")
+  {
+    arguments(3);
+    std::string ret = address(1), r = newTemp();
+    fn += "  " + r + " = load atomic " + ty + ", ptr " + at + " " + order(2, {3, 4}) + align + "\n";
+    fn += "  store " + ty + " " + r + ", ptr " + ret + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_store")
+  {
+    arguments(3);
+    std::string val = address(1), v = newTemp();
+    fn += "  " + v + " = load " + ty + ", ptr " + val + align + "\n";
+    fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_exchange")
+  {
+    arguments(4);
+    std::string val = address(1), ret = address(2), v = newTemp(), old = newTemp();
+    fn += "  " + v + " = load " + ty + ", ptr " + val + align + "\n";
+    fn += "  " + old + " = atomicrmw xchg ptr " + at + ", " + ty + " " + v + " " + order(3, {}) + align + "\n";
+    fn += "  store " + ty + " " + old + ", ptr " + ret + align + "\n";
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "__atomic_compare_exchange_n" || name == "__atomic_compare_exchange")
   {
     // (place, expected's address, desired, weak, success's order, failure's order): whether *place held *expected
-    // and now holds desired; where it did not, *expected is what it held, as clang branches to store it
+    // and now holds desired; where it did not, *expected is what it held, as clang branches to store it. The generic
+    // form takes desired's address.
     arguments(6);
-    std::string expectedAt = convert(rvalue(c->args[1]), types.pointer(types.voidType()), c, true).text;
-    std::string desired = value(2);
+    std::string expectedAt = address(1);
+    std::string desired;
+    if (name == "__atomic_compare_exchange")
+    {
+      std::string desiredAt = address(2);
+      desired = newTemp();
+      fn += "  " + desired + " = load " + ty + ", ptr " + desiredAt + align + "\n";
+    }
+    else
+      desired = value(2);
     std::optional<int64_t> weak = evalConst(c->args[3], 0);
     if (!weak)
       rvalue(c->args[3]); // (a strong one where it is no constant: it does what a weak one may)
