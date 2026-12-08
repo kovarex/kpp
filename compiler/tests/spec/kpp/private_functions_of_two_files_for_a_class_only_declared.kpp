@@ -1,0 +1,13 @@
+// spec: two files' `private` functions of one name and parameters (design.md 15) are each its own file's calls' alone, also with a parameter that points to a global class only declared, in a file with private names: argument-dependent lookup searches the global namespace for an argument of that class, not the private names of the file that declares it
+// factorio: none yet (OpenSSL's DEFINE_STACK_OF(BIGNUM) in rsa_backend.c, rsa_gen.c and rsa_lib.c, each file's static sk_BIGNUM_num(const STACK_OF(BIGNUM)*) of the struct stack_st_BIGNUM the macro only declares, and so for its other stacks: 132 calls); until 2026-12-08 there.kpp's call was ambiguous between the two, the class's namespace this file's private names
+struct Stack;
+
+private i32 count(const Stack* stack) { return stack ? 1 : 0; }
+
+i32 countHere(const Stack* stack) { return count(stack); }
+
+i32 main()
+{
+  std::println(countHere(nullptr), " ", countThere(nullptr));
+  return 0;
+}
