@@ -39,8 +39,9 @@
 # A debug build's are those with /Od or -O0 after them (libraryFlags), which the script runs too. --arm64 for
 # Linux arm64 (system-macros-linux-arm64.txt, from a build for Linux arm64). The library's files are those its
 # config names, c-libraries\NAME beside this script (--config another): directory.txt, sources.txt, exclude.txt,
-# inputs.txt and includes.txt as convert.cmd's conversion reads them; a header the library's own directories or
-# its include directories have is the library's, not the system's, as the converter finds it.
+# inputs.txt and includes.txt as convert.cmd's conversion reads them, and the files in-place-includes.txt writes into
+# their includers (read for their names, never preprocessed alone); a header the library's own directories or its
+# include directories have is the library's, not the system's, as the converter finds it.
 import argparse
 import os
 import re
@@ -99,6 +100,16 @@ for source in lines("sources.txt") or ["."]:
         files.append(path)
 files = [f for f in files if os.path.normcase(f) not in excluded]
 files += [os.path.join(libraries, native(i)) for i in lines("inputs.txt")]
+# (and the files in-place-includes.txt writes into the files that include them, `FILE: HEADER` below the converter's
+# --convert-base, FACTORIO here: their #if lines and code are their includers', OpenSSL's crypto/LPdir_unix.c in o_dir.c,
+# whose preprocessing reads them, as they do not compile alone)
+in_place = set()
+for line in lines("in-place-includes.txt"):
+    if ": " in line:
+        path = os.path.normpath(os.path.join(args.factorio, native(line.split(": ", 1)[1])))
+        if path not in files and os.path.exists(path):
+            files.append(path)
+            in_place.add(path)
 
 # The headers the files include or ask about, the names their #if lines test and their #define lines use, and
 # their own macros: each #define's text after `#define ` by name, None for an #undef.
@@ -723,7 +734,7 @@ def check(spelled, context, table, source):
 contexts, plain = {}, set()  # (plain: the headers some #include of the library's reads where it has made no `depends` macro otherwise)
 built_calls = set()
 for source in files:
-    if not source.endswith(".c"):
+    if not source.endswith(".c") or source in in_place:
         continue
     result = subprocess.run(clang + flags + preprocess + (["-Xclang", "-dI", "-Xclang", "-dD"] if cl else ["-dI", "-dD"]) + [source],
                             capture_output=True, text=True, errors="replace")
