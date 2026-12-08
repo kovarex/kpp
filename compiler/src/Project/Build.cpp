@@ -661,6 +661,40 @@ namespace projects
     return host::shell(command, l.directory); // (cd /d DIR && ..., as it was; cd DIR && ... on POSIX)
   }
 
+  // The C libraries a program links, checked and their changed files compiled, as buildProgram does beside
+  // kpp's build: kpp --test builds its program itself, and its link takes them from the directory of this
+  // configuration's flags (clibDirectory), which a build of another configuration does not fill. false when
+  // one failed (its errors printed).
+  bool buildCLibraries(const fs::path& root, const Description& d, const Program& p, const Request& request)
+  {
+    std::vector<const CLibrary*> cLibraries;
+    for (const std::string& name : p.links)
+    {
+      const CLibrary* c = findLibrary(d, name);
+      if (!c)
+      {
+        fprintf(stderr, "error: %s links %s, which build.kpp declares no C library of\n", p.name.c_str(), name.c_str());
+        return false;
+      }
+      cLibraries.push_back(c);
+    }
+    if (cLibraries.empty())
+      return true;
+    LibraryTarget target = libraryTarget(p, request);
+    std::string prefixMap = libraryPrefixMap(root, p, bundledToolchain() || target.gnu || target.posix());
+    std::vector<std::string> cFlags = libraryFlags(p, request);
+    std::vector<LibraryJob> jobs(cLibraries.size());
+    for (size_t i = 0; i < cLibraries.size(); ++i)
+    {
+      std::unordered_map<std::string, fs::file_time_type> times;
+      if (!prepareLibrary(root, *cLibraries[i], cFlags, prefixMap, jobs[i], times, target))
+        return false;
+    }
+    if (std::none_of(jobs.begin(), jobs.end(), [](const LibraryJob& j) { return j.archive || !j.commands.empty(); }))
+      return true;
+    return runLibraries(jobs, nullptr);
+  }
+
   // kpp --test: the tests of the executables and libraries asked for (all when none is named) in
   // one configuration, each built and run by kpp --test (run.hpp) with its cell's options and roots,
   // a library's test roots too, and the runner's arguments (after `--`). Every one runs; 1 when one
@@ -687,6 +721,11 @@ namespace projects
       {
         fprintf(stderr, "error: %s\n", error.c_str());
         return 1;
+      }
+      if (!buildCLibraries(root, d, p, request))
+      {
+        result = 1;
+        continue;
       }
       std::vector<std::string> args = buildArguments(root, d, p, request);
       size_t exe = std::find(args.begin(), args.end(), "--exe") - args.begin();

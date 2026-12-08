@@ -581,10 +581,11 @@ void build(Project& project)
   is in *Solution Items* itself.
 - **`kpp --test [names] [-- runner arguments]`** builds and runs the tests (design.md, "kpp --test and
   the runner") of the executables and libraries named, all when none is: each one's roots, a
-  library's test roots too, through `kpp --test` with its build's options. `kpp --test -- --filter
-  "json.kpp > parse"` runs some. The exit code is 1 when a test failed. The `test` blocks in the
-  source roots of the libraries a program uses are in its test build too, so a library keeps its
-  tests in its test roots when they should not run in its users' tests.
+  library's test roots too, through `kpp --test` with its build's options, once the C libraries it
+  links are built for its configuration. `kpp --test -- --filter "json.kpp > parse"` runs some.
+  The exit code is 1 when a test failed. The `test` blocks in the source roots of the libraries a
+  program uses are in its test build too, so a library keeps its tests in its test roots when they
+  should not run in its users' tests.
 - **In an editor** (`kpp --lsp`), a library project is checked as its sources and test sources,
   with its `test` blocks.
 - **A library's own build** (`kpp` in its directory) builds nothing: it has no executable.
