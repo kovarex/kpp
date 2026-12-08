@@ -544,30 +544,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // ItemStackChangeWatcher.hpp assigns an ItemWithQualityID to an ItemID. The includes are read
   // from the text, those in dropped #if branches too, so no header that may be included goes. A header written in place
   // that no input includes any more is not reached where given alone either (convertInPlaceOnly).
-  // C: an #if name that nothing defines is undefined only where the library's undefined.txt says
-  // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
-  if (configuration && configuration->impl->cBuild)
-  {
-    std::map<std::string, std::string> unknown; // name -> where first
-    for (size_t k = 0; k < inputs.size(); ++k)
-      if (inputs[k].c && configuration->impl->results[k])
-      {
-        const Preprocessed& p = *configuration->impl->results[k];
-        for (size_t n = 0; n < p.noteNames.size() && n < p.notes.size(); ++n)
-          for (const std::string& name : p.noteNames[n])
-            if (!configuration->impl->cKnownUndefined.count(name) && !unknown.count(name))
-            {
-              size_t at = std::min<size_t>(p.notes[n].first, inputs[k].text.size());
-              unknown[name] = inputs[k].path.string() + ":" + std::to_string(1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + at, '\n'));
-            }
-      }
-    for (const auto& [name, where] : unknown)
-    {
-      fprintf(stderr, "%s: error: an #if tests %s, which nothing the conversion reads defines and the library's undefined.txt does not list\n",
-              where.c_str(), name.c_str());
-      ++convertErrors;
-    }
-  }
   std::vector<bool> reached(inputs.size(), false);
   {
     std::vector<size_t> work;
@@ -599,7 +575,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         reach(included);
     }
   }
-  convertErrors = 0;
   for (const std::string& error : cInterfaceErrors)
   {
     fprintf(stderr, "error: %s\n", error.c_str());
@@ -615,6 +590,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // the C build leaves it so; any other is an error, an #if the conversion may answer otherwise than C.
   // (Not in a file this platform's build leaves out, minizip's iowin32.c off Windows, nor in a header it does not
   // reach, curl's config-win32.h off Windows: none of their #if lines reach the conversion.)
+  // (Until 2026-12-08 a copy of this check, left from before it skipped those files, ran before `reached` too: its
+  // reports of their names were errors that did not fail the conversion, and tools/ports/convert.py stopped at them,
+  // kpp-minizip's Linux conversion at iowin32.c's INVALID_HANDLE_VALUE. cppinput/c_if_name_of_a_header_nothing_includes)
   if (configuration && configuration->impl->cBuild)
   {
     for (const std::string& error : configuration->impl->cDefineErrors)
