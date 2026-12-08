@@ -2664,16 +2664,13 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     key.push_back(p.type);
   }
   if (keep)
-  {
-    std::lock_guard lock(variableTemplateValuesMutex);
-    if (auto it = variableTemplateValues.find(key); it != variableTemplateValues.end())
+    if (const MemberConstant* hit = variableTemplateValues.find(key))
     {
-      replayUses(it->second.uses);
-      if (!cachedNestingFits(it->second.needed))
+      replayUses(hit->uses);
+      if (!cachedNestingFits(hit->needed))
         return std::nullopt;
-      return it->second.value;
+      return hit->value;
     }
-  }
   for (const ValueInProgress& p : valuesInProgress)
     if (*p.key == key)
     {
@@ -2725,10 +2722,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   else if (source->init)
     value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
-  {
-    std::lock_guard lock(variableTemplateValuesMutex);
-    variableTemplateValues.emplace(std::move(key), MemberConstant{*value, collected.uses, evaluation.needed()});
-  }
+    variableTemplateValues.keep(std::move(key), *value, collected.uses, evaluation.needed());
   return value;
 }
 

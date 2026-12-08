@@ -100,17 +100,16 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
         return true;
     return false;
   };
+  for (ConstantCache* cache : {&memberConstants, &variableTemplateValues})
+    for (ConstantCache::Shard& shard : cache->shards)
+    {
+      std::unique_lock lock(shard.mutex);
+      std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
+    }
+  for (SpecializationShard& shard : specializationShards)
   {
-    std::lock_guard lock(memberConstantsMutex);
-    std::erase_if(memberConstants, [&](const auto& e) { return meets(e.second.uses); });
-  }
-  {
-    std::lock_guard lock(variableTemplateValuesMutex);
-    std::erase_if(variableTemplateValues, [&](const auto& e) { return meets(e.second.uses); });
-  }
-  {
-    std::lock_guard lock(specializationCacheMutex);
-    std::erase_if(specializationCache, [&](const auto& e) { return meets(e.second.uses); });
+    std::unique_lock lock(shard.mutex);
+    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
   }
   {
     std::lock_guard lock(constLayoutsMutex);
@@ -4414,13 +4413,17 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
   if (ClassDecl* def = classDefinition(t); def && def->isTypedUnion && def->inlineLimit)
     if (boxesAnyAlternative(t, def) != std::optional<bool>(false))
       return nullptr;
+  // (its reads replayed after the lock is let go, as memberConstants' are)
+  const ConstClassLayout* kept = nullptr;
   {
     std::lock_guard lock(constLayoutsMutex);
     if (auto it = constLayouts.find(t); it != constLayouts.end())
-    {
-      replayUses(it->second->uses);
-      return it->second->ok && cachedNestingFits(it->second->needed) ? it->second.get() : nullptr;
-    }
+      kept = it->second.get();
+  }
+  if (kept)
+  {
+    replayUses(kept->uses);
+    return kept->ok && cachedNestingFits(kept->needed) ? kept : nullptr;
   }
   auto layout = std::make_shared<ConstClassLayout>();
   CollectUses collected;

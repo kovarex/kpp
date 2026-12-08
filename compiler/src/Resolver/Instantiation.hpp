@@ -547,14 +547,27 @@
   // Applies a substitution to a canonical type.
   // An instantiation of a primary class template whose arguments pick a specialisation: that
   // specialisation's type; otherwise the type as given.
-  std::mutex specializationCacheMutex;
+  // resolveSpecialization's and typeOfTypeDecl's answers for known arguments, in shards by the instance asked about, each
+  // read under a shared lock and replayed to its asker after the lock is let go, as memberConstants' are (AccessChecker.hpp).
   struct Specialization
   {
     const Ty* type;
     std::vector<CollectedUse> uses; // what matching it read (a constant argument's bodies run, ...)
     Nesting needed;                 // how much deeper matching it nested (CachedEvaluation)
   };
-  std::unordered_map<const Ty*, Specialization> specializationCache; // resolveSpecialization's answers for known arguments
+  struct SpecializationShard
+  {
+    std::shared_mutex mutex;
+    std::unordered_map<const Ty*, Specialization> answers;
+  };
+  SpecializationShard specializationShards[64];
+  SpecializationShard& specializationShardOf(const Ty* t)
+  {
+    return specializationShards[(std::hash<const void*>()(t) >> 4) % std::size(specializationShards)];
+  }
+  // The answer cached for t (none: not cached), and one kept.
+  const Specialization* cachedSpecialization(const Ty* t);
+  void cacheSpecialization(const Ty* t, const Ty* type, const std::vector<CollectedUse>& uses, Nesting needed);
 
   const Ty* resolveSpecialization(const Ty* classTy, int depth);
 

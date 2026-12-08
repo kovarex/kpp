@@ -1858,15 +1858,12 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
     key.push_back(p.param);
     key.push_back(p.type);
   }
+  if (const MemberConstant* hit = memberConstants.find(key))
   {
-    std::lock_guard lock(memberConstantsMutex);
-    if (auto it = memberConstants.find(key); it != memberConstants.end())
-    {
-      replayUses(it->second.uses);
-      if (!cachedNestingFits(it->second.needed))
-        return std::nullopt;
-      return it->second.value;
-    }
+    replayUses(hit->uses);
+    if (!cachedNestingFits(hit->needed))
+      return std::nullopt;
+    return hit->value;
   }
   CollectUses collected;
   CachedEvaluation evaluation;
@@ -1876,9 +1873,6 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
   if (evaluation.tripped())
     return std::nullopt;
   if (v && !evaluation.cutFromOutside())
-  {
-    std::lock_guard lock(memberConstantsMutex);
-    memberConstants.emplace(std::move(key), MemberConstant{*v, collected.uses, evaluation.needed()});
-  }
+    memberConstants.keep(std::move(key), *v, collected.uses, evaluation.needed());
   return v;
 }

@@ -2318,14 +2318,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       }
       const Ty* cached = nullptr;
       if (cacheable)
-      {
-        std::lock_guard lock(specializationCacheMutex);
-        if (auto it = specializationCache.find(whole); it != specializationCache.end() && cachedNestingFits(it->second.needed))
+        if (const Specialization* hit = cachedSpecialization(whole); hit && cachedNestingFits(hit->needed))
         {
-          replayUses(it->second.uses);
-          cached = it->second.type;
+          replayUses(hit->uses);
+          cached = hit->type;
         }
-      }
       if (cached && cached != whole)
         return cached;
       if (!cached && (!params.empty() || noPrimary) && (!enclosing || (def->attributes & ATTR_Specialized)))
@@ -2351,10 +2348,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // 2026-11-30 the primary, silently: Unreal's TCallTraits passed a TUniquePtr by value, TAndValue's primary being true).
         const Ty* result = spec ? spec : (def->attributes & ATTR_Specialized) && argsUndecided(args) ? types.unknown() : whole;
         if (cacheable && !level.tripped() && !level.cutFromOutside())
-        {
-          std::lock_guard lock(specializationCacheMutex);
-          specializationCache.emplace(whole, Specialization{result, collected.uses, level.needed()});
-        }
+          cacheSpecialization(whole, result, collected.uses, level.needed());
         if (result != whole && result)
           return result; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
       }
@@ -5344,15 +5338,12 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
     return classTy;
   bool known = classTy->isKnown() && !types.isDependent(classTy) && !mentionsUnknown(classTy);
   if (known)
-  {
-    std::lock_guard lock(specializationCacheMutex);
-    if (auto it = specializationCache.find(classTy); it != specializationCache.end())
+    if (const Specialization* hit = cachedSpecialization(classTy))
     {
-      replayUses(it->second.uses);
+      replayUses(hit->uses);
       // (past a bound, no specialization was matched: as computing it here would have tripped)
-      return cachedNestingFits(it->second.needed) ? it->second.type : classTy;
+      return cachedNestingFits(hit->needed) ? hit->type : classTy;
     }
-  }
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -5378,11 +5369,24 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
     return types.unknown(); // (an argument the checker could not work out: no class, never the primary's, as typeOfTypeDecl)
   const Ty* result = spec ? spec : classTy;
   if (known && !evaluation.tripped() && !evaluation.cutFromOutside())
-  {
-    std::lock_guard lock(specializationCacheMutex);
-    specializationCache.emplace(classTy, Specialization{result, collected.uses, evaluation.needed()});
-  }
+    cacheSpecialization(classTy, result, collected.uses, evaluation.needed());
   return result;
+}
+
+auto GlobalScope::Impl::cachedSpecialization(const Ty* t) -> const Specialization*
+{
+  SpecializationShard& shard = specializationShardOf(t);
+  std::shared_lock lock(shard.mutex);
+  auto it = shard.answers.find(t);
+  return it == shard.answers.end() ? nullptr : &it->second;
+}
+
+auto GlobalScope::Impl::cacheSpecialization(const Ty* t, const Ty* type, const std::vector<CollectedUse>& uses, Nesting needed) -> void
+{
+  Specialization answer{type, uses, needed};
+  SpecializationShard& shard = specializationShardOf(t);
+  std::unique_lock lock(shard.mutex);
+  shard.answers.emplace(t, std::move(answer));
 }
 
 auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth) -> std::vector<const Ty*>

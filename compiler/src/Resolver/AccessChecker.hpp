@@ -496,20 +496,55 @@
   // A static member's value for a class instance's arguments, kept: a template recursion asks for
   // the same ones over and over. Not while a static_assert is checked (its class layouts are the
   // code generator's, see exactLayoutOnly), and only values that were found.
-  std::mutex memberConstantsMutex;
   struct MemberConstant
   {
     ConstValue value;
     std::vector<CollectedUse> uses; // what computing it read: an asker it answers read it too
     Nesting needed;
   };
-  std::map<std::vector<const void*>, MemberConstant> memberConstants;
+  // Such answers by their key (the declaration, then each parameter and its argument), in shards by the key's hash, each
+  // read under a shared lock. An answer stays where it is until forgetCachedAnswers drops it, which no resolve runs beside,
+  // so its reads are replayed to an asker after the lock is let go; until 2026-12-08 one mutex per cache was held while
+  // they were: with a compile server's dependency record, the 4 threads resolving Unreal's BlankProgram (31 s; 14 s
+  // without the record) spent 39 s waiting for variableTemplateValues' mutex.
+  struct ConstantCache
+  {
+    struct Shard
+    {
+      std::shared_mutex mutex;
+      std::map<std::vector<const void*>, MemberConstant> answers;
+    };
+    Shard shards[64];
+
+    Shard& shardOf(const std::vector<const void*>& key)
+    {
+      uint64_t h = 0;
+      for (const void* p : key)
+        h = (h ^ (reinterpret_cast<uintptr_t>(p) >> 4)) * 0x9E3779B97F4A7C15ull;
+      return shards[(h >> 58) % std::size(shards)];
+    }
+    // The answer kept for key (none: not kept).
+    const MemberConstant* find(const std::vector<const void*>& key)
+    {
+      Shard& shard = shardOf(key);
+      std::shared_lock lock(shard.mutex);
+      auto it = shard.answers.find(key);
+      return it == shard.answers.end() ? nullptr : &it->second;
+    }
+    void keep(std::vector<const void*> key, const ConstValue& value, const std::vector<CollectedUse>& uses, Nesting needed)
+    {
+      MemberConstant answer{value, uses, needed};
+      Shard& shard = shardOf(key);
+      std::unique_lock lock(shard.mutex);
+      shard.answers.emplace(std::move(key), std::move(answer));
+    }
+  };
+  ConstantCache memberConstants;
   std::optional<ConstValue> memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst);
   // A variable template's value for the arguments it is given, kept as a static member's is (memberConstant), by the
   // specialization they pick and its arguments: Unreal's TModels_V<CInsertable<FArchive&>, T> is asked by the constraint
   // of an operator<< candidate of every insertion of a T, and its own insertion has that candidate.
-  std::mutex variableTemplateValuesMutex;
-  std::map<std::vector<const void*>, MemberConstant> variableTemplateValues;
+  ConstantCache variableTemplateValues;
   // The variable template values this thread is computing, each with its computation's level. One asked again while it is
   // computed has no value there, as clang and g++ have it (a variable read in its own initializer is no constant; Unreal's
   // operator<<(FArchive&, T&), constrained by !TModels_V<CInsertable<FArchive&>, T>, is a candidate of the insertion that
