@@ -1,0 +1,13 @@
+// The case's build: clang 19's feature tests for C++ (all but __has_c_attribute), and its answers to the queries
+// the case asks, as kpp/tools/system-macros.py writes them.
+feature __has_attribute
+feature __has_builtin
+feature __has_cpp_attribute
+feature __has_declspec_attribute
+feature __has_extension
+feature __has_feature
+feature __has_warning
+feature __has_attribute(noescape) 1
+feature __has_builtin(__builtin_add_overflow) 1
+feature __has_cpp_attribute(likely) 201803L
+feature __has_feature(address_sanitizer) 0

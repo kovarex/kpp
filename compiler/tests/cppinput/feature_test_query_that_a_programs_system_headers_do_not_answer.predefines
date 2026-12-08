@@ -1,0 +1,4 @@
+#define __clang__ 1
+#define __linux__ 1
+#define __x86_64__ 1
+#define __cplusplus 202002L

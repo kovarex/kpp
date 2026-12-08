@@ -1,0 +1,3 @@
+# The error feature_test_query_that_a_programs_system_headers_do_not_answer.cpp's conversion fails with (a part of the
+# converter's output): its #if's query, which its system-macros-linux.txt does not answer.
+feature_test_query_that_a_programs_system_headers_do_not_answer.cpp:4: error: an #if asks __has_cpp_attribute(nodiscard), a feature test of the build's compiler whose answer its system headers (system-macros-linux.txt) do not list: the converter does not know which branch the build takes

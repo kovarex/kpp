@@ -295,14 +295,13 @@
       // __has_warning("-Wreserved-id-macro")`), where no function-like macro of the name is in the table, read
       // with their argument: clangFeatures' answer where the table has the name (the C mode's __has_attribute and
       // __has_builtin, cLibraryDefines), and otherwise 0, the query noted as a name nothing defines (the C mode's
-      // error unless the library's undefined.txt lists it as written, the game's TODO). (A file's own macro of the
-      // name, a fallback where the compiler has none, is expanded as any other.)
-      static const std::set<std::string> featureTests = {"__has_attribute", "__has_builtin", "__has_warning", "__has_feature",
-                                                         "__has_extension", "__has_cpp_attribute", "__has_c_attribute",
-                                                         "__has_declspec_attribute"};
-      if (featureTests.count(name) && looked && !skipping)
+      // error unless the library's undefined.txt lists it as written, the game's TODO). A program's (C++ with its
+      // system headers, where they list the tests its build's compiler defines): the compiler's answer as they list
+      // it, and where they do not, 0, the query noted where it is evaluated, an error (convertToKpp). (A file's own
+      // macro of the name, a fallback where the compiler has none, is expanded as any other.)
+      if (featureTestNames.count(name) && looked && !skipping)
         looked->insert(name);
-      if (featureTests.count(name) && !(table.count(name) && isFunctionMacroEntry(table.at(name))))
+      if (featureTestNames.count(name) && !(table.count(name) && isFunctionMacroEntry(table.at(name))))
       {
         skipSpace();
         if (p < s.size() && s[p] == '(')
@@ -314,6 +313,15 @@
             unread = true;
           size_t a = argument.find_first_not_of(" \t"), b = argument.find_last_not_of(" \t");
           std::string query = name + "(" + (a == std::string::npos ? std::string() : argument.substr(a, b - a + 1)) + ")";
+          if (!c && system && system->featureTests.count(name) && table.count(name))
+          {
+            std::string asked = featureQuery(name, argument);
+            if (auto answer = system->features.find(asked); answer != system->features.end())
+              return IfEval{answer->second, table}.expression();
+            if (undefined && !skipping)
+              undefined->insert(asked);
+            return Value{};
+          }
           if (table.count(name) && clangFeatures.count(query))
             return truth(true);
           if (noted() && unexpected(query))

@@ -645,6 +645,36 @@
                                                "__has_attribute(__warn_unused_result__)", "__has_attribute(__noreturn__)",
                                                "__has_attribute(__malloc__)", "__has_attribute(__deprecated__)",
                                                "__has_extension(attribute_unavailable_with_message)"};
+  // The compilers' feature tests that IfEval reads with their argument, `__has_cpp_attribute(likely)`: clang's, which
+  // GCC and MSVC have some of. A program's system headers file lists those its build's compiler defines, and its
+  // answers (SystemHeaders::featureTests).
+  const std::set<std::string> featureTestNames = {"__has_attribute",     "__has_builtin",   "__has_warning",       "__has_feature",
+                                                  "__has_extension",     "__has_c_attribute", "__has_cpp_attribute", "__has_declspec_attribute"};
+  // A query of one as a program's system headers file and IfEval compare it: the test's name and its argument in
+  // parentheses, the argument without the spaces outside its string literals (`__has_cpp_attribute(clang::fallthrough)`
+  // for a macro's `clang :: fallthrough`).
+  std::string featureQuery(const std::string& name, const std::string& argument)
+  {
+    std::string out = name + "(";
+    char quote = 0;
+    for (size_t i = 0; i < argument.size(); ++i)
+    {
+      char ch = argument[i];
+      if (quote)
+      {
+        out += ch;
+        if (ch == '\\' && i + 1 < argument.size())
+          out += argument[++i];
+        else if (ch == quote)
+          quote = 0;
+      }
+      else if (ch == '"' || ch == '\'')
+        out += quote = ch;
+      else if (!isspace((unsigned char)ch))
+        out += ch;
+    }
+    return out + ")";
+  }
 
   // Macros by name: an object-like one's body (empty for `#define NAME`), a function-like one's
   // functionMacroEntry (the configurations' own function-like names, `__has_attribute` and the math
@@ -686,7 +716,11 @@
   // code and those declarations name, which it types the code's names of them and their members by (cSystemTypes,
   // cSystemEnumerators: glibc's `getrlimit(resource, ...)` of an int resource gets the cast to its enumeration
   // __rlimit_resource_t, PulseAudio's `spec.format = format` to pa_sample_format_t). The converter reads no system
-  // header itself.
+  // header itself. A program's (a C++ conversion's) file lists its build's compiler's feature tests too, which no -dM
+  // prints: the ones it defines, `__has_cpp_attribute`, and its answer to each query the program's #if lines ask,
+  // `__has_cpp_attribute(likely)`, 201803L; its conversion defines those tests, and an #if takes the branch of the
+  // compiler's answer, where a query the file does not list is an error (Blender's fast_float.h took its `#ifdef
+  // __has_cpp_attribute` fallback where clang has the test).
   struct SystemHeaders
   {
     struct Context
@@ -712,6 +746,8 @@
     // Their string macros, which the conversion writes at every use as their literals, whatever a file includes
     // (systemStringMacros): each one's body, as the headers define it
     std::map<std::string, std::string> strings;
+    std::set<std::string> featureTests;          // the feature tests the build's compiler defines (`feature` lines)
+    std::map<std::string, std::string> features; // and its answers, by query (featureQuery), each an #if's number
     std::string file;                     // system-macros-PLATFORM.txt, as the errors name it
     const MacroTable* context = nullptr;  // the build's macros before its files' (SourceConfiguration's cDefines)
   };
@@ -727,8 +763,9 @@
   // `#include <H>` begins H's macros where the library has made some of its `depends` macros otherwise than the
   // build's flags: `with #define NAME BODY` and `with #undef NAME` lines, the library's values there, first, then its
   // `optimization`, `functions` and #define lines. `declare DECLARATION;` lines, after the headers' sections, declare a
-  // function or a type (a typedef, an enumeration, a struct, a union) as kpp's C import does. Empty on an error, which
-  // `error` says.
+  // function or a type (a typedef, an enumeration, a struct, a union) as kpp's C import does. `feature NAME` names a
+  // feature test the build's compiler defines (featureTestNames) and `feature NAME(ARGUMENT) VALUE` its answer to a
+  // query, a number, outside the headers' sections. Empty on an error, which `error` says.
   SystemHeaders readSystemHeaders(const std::string& text, std::string& error)
   {
     SystemHeaders out;
@@ -858,6 +895,40 @@
         context = nullptr;
         continue;
       }
+      if (line.rfind("feature ", 0) == 0)
+      {
+        std::string rest = line.substr(8);
+        size_t open = rest.find('('), close = rest.rfind(')');
+        std::string name = rest.substr(0, open);
+        if (!featureTestNames.count(name))
+        {
+          error = "line " + std::to_string(number) + ": a feature line of no feature test the converter reads (__has_attribute, " +
+                  "__has_cpp_attribute and the like): " + line;
+          return {};
+        }
+        if (open == std::string::npos)
+          out.featureTests.insert(name);
+        else
+        {
+          size_t a = close == std::string::npos ? std::string::npos : rest.find_first_not_of(' ', close + 1);
+          std::string value = a == std::string::npos ? std::string() : rest.substr(a);
+          bool numeric = !value.empty() && isdigit((unsigned char)value[0]) &&
+                         std::all_of(value.begin(), value.end(), [](char ch) { return isalnum((unsigned char)ch) != 0; });
+          if (close == std::string::npos || close < open || !numeric)
+          {
+            error = "line " + std::to_string(number) + ": neither `feature NAME` nor `feature NAME(ARGUMENT) VALUE`, a number: " + line;
+            return {};
+          }
+          if (!out.features.emplace(featureQuery(name, rest.substr(open + 1, close - open - 1)), value).second)
+          {
+            error = "line " + std::to_string(number) + ": a second answer to its query: " + line;
+            return {};
+          }
+        }
+        section = nullptr; // (a #define after it is no header's)
+        context = nullptr;
+        continue;
+      }
       bool depends = line.rfind("depends ", 0) == 0, optimization = line.rfind("optimization ", 0) == 0,
            functions = line.rfind("functions ", 0) == 0;
       if ((depends || optimization || functions) && section && (context ? !depends && context->macros.empty() : section->macros.empty()))
@@ -895,6 +966,12 @@
     }
     if (!contextDone())
       return {};
+    for (const auto& [query, value] : out.features)
+      if (!out.featureTests.count(query.substr(0, query.find('('))))
+      {
+        error = "an answer to " + query + ", a feature test no `feature " + query.substr(0, query.find('(')) + "` line says the compiler defines";
+        return {};
+      }
     return out;
   }
 

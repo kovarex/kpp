@@ -673,6 +673,32 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                   inputs[k].path.string().c_str(), lineNumber, shown.c_str());
           ++convertErrors;
         }
+  // A program's #if that asks its build's compiler a feature test's query (`__has_cpp_attribute(likely)`, of a test its
+  // system headers say the compiler defines) whose answer they do not list: the converter does not know the branch the
+  // build takes, so it is an error, once a query, at its first #if (IfEval notes it where it is evaluated).
+  if (configuration && !configuration->impl->cBuild && configuration->impl->cSystem && !configuration->impl->cSystem->featureTests.empty())
+  {
+    const SystemHeaders& system = *configuration->impl->cSystem;
+    std::map<std::string, std::string> unanswered; // query -> where first
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = configuration->impl->find(inputs[k].path);
+          p && !inputs[k].c && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
+        for (size_t n = 0; n < p->noteNames.size() && n < p->notes.size(); ++n)
+          for (const std::string& name : p->noteNames[n])
+            if (size_t open = name.find('('); open != std::string::npos && system.featureTests.count(name.substr(0, open)) && !unanswered.count(name))
+            {
+              size_t at = std::min<size_t>(p->notes[n].first, inputs[k].text.size());
+              unanswered[name] = inputs[k].path.string() + ":" + std::to_string(1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + at, '\n'));
+            }
+    for (const auto& [query, where] : unanswered)
+    {
+      fprintf(stderr,
+              "%s: error: an #if asks %s, a feature test of the build's compiler whose answer its system headers (%s) do not "
+              "list: the converter does not know which branch the build takes\n",
+              where.c_str(), query.c_str(), system.file.c_str());
+      ++convertErrors;
+    }
+  }
   // A C library's #include of a system header its C build does not find on the platform, or of one whose macros
   // depend on a macro the library defines otherwise before it than where they were made (Preprocessed::systemErrors:
   // its system-macros-PLATFORM.txt, SystemHeaders): the converter does not know what the build's header defines there.

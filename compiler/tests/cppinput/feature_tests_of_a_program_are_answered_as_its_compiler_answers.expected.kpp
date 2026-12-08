@@ -1,0 +1,22 @@
+// cppinput: a program's feature tests, clang's __has_cpp_attribute, __has_builtin, __has_feature and the like, which
+// no -dM prints, are its build's compiler's: its conversion's system-macros-PLATFORM.txt lists the tests the compiler
+// defines (`feature __has_cpp_attribute`) and its answer to each query the program's #if lines ask (`feature
+// __has_cpp_attribute(likely) 201803L`; Blender's kpp/tools/system-macros.py asks clang), and each #if takes the
+// branch the build takes. A C++ conversion had none of them defined: Blender's fast_float.h took its `#ifdef
+// __has_cpp_attribute` fallback, and toml.hpp and Cycles' math_base.h their own `#define __has_builtin(x) 0`, where
+// clang has each; here main returned 1.
+
+i32 sanitized() { return 0; }
+
+private const auto LIKELY_SPELLING = 2;
+
+i32 noescapeAttribute() { return 3; }
+i32 overflowBuiltin() { return 4; }
+
+// (a test the compiler does not define in C++: clang's __has_c_attribute is C's)
+i32 cAttribute() { return 0; }
+
+i32 main()
+{
+  return sanitized() == 0 && LIKELY_SPELLING == 2 && noescapeAttribute() == 3 && overflowBuiltin() == 4 && cAttribute() == 0 ? 0 : 1;
+}

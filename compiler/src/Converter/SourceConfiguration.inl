@@ -1188,7 +1188,7 @@ struct SourceConfiguration::Impl
     state[i] = 1;
     MacroTable withProvider;
     std::set<std::string> providerSystem;
-    const MacroTable* base = cBuild ? &cDefines : nullptr;
+    const MacroTable* base = cBuild ? &cDefines : &programBase();
     if (auto fileBase = fileBases.find(i); fileBase != fileBases.end())
       base = &fileBase->second;
     const std::set<std::string>* baseSystem = nullptr;
@@ -1523,6 +1523,11 @@ struct SourceConfiguration::Impl
   // without them, where the file's preprocessing begins (of); and the predefines some file lacks.
   std::map<size_t, MacroTable> fileBases;
   std::set<std::string> fileUndefined;
+  // C++: the build's predefines and its compiler's feature tests, where its system headers list them
+  // (SystemHeaders::featureTests: no -dM prints them), where a file's preprocessing begins (of, fileBases); without them
+  // buildDefines() alone
+  std::optional<MacroTable> programDefines;
+  const MacroTable& programBase() const { return programDefines ? *programDefines : buildDefines(); }
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };
 
