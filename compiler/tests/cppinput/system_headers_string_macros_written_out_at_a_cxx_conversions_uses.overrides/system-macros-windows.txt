@@ -1,0 +1,8 @@
+// The case's system headers as its build would find them (kpp's SystemHeaders, the format of a C library's
+// system-macros-PLATFORM.txt): what an #include of each defines. inttypes.h's are made of a prefix macro, as glibc's are.
+#include <fakelib/fakeint.h>
+#define FAKE_PRI64_PREFIX "ll"
+#define FAKE_PRId64 FAKE_PRI64_PREFIX "d"
+#define FAKE_PRIx32 "x"
+#include <fakelib/fake_surface.h>
+#define FAKE_SURFACE_EXTENSION_NAME "fake_surface"

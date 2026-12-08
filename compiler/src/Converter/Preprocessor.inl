@@ -1711,13 +1711,21 @@
         out.undefined.insert(name);
     out.differing = std::move(differing);
     // (its code that uses a macro C has otherwise than the converter, which would convert it with the macro's value
-    // where it preprocessed the header that has it, once)
+    // where it preprocessed the header that has it, once; but not a system header's string macro that C has as the
+    // system header defines it, which the conversion writes at every use as its literals, SystemHeaders::strings:
+    // Vulkan's VK_KHR_XLIB_SURFACE_EXTENSION_NAME, which vulkan_xlib.h defines where volk.h includes it, for an includer
+    // that defines VK_USE_PLATFORM_XLIB_KHR before it, GHOST_ContextVK.cc)
     for (const auto& [name, use] : differingUses)
+    {
+      if (auto string = system ? system->strings.find(name) : std::map<std::string, std::string>::const_iterator();
+          system && string != system->strings.end() && use.how.c == string->second)
+        continue;
       out.includerErrors.push_back({use.at, use.how.header, "a line of its code that uses " + name +
-                                                              (use.through.empty() ? std::string() : " (its macro " + use.through + " does)") + ", which " + (c ? "C" : "C++") + " has " +
-                                                              shown(use.how.c) + " here, after the " + use.how.chain + ", and the converter " +
-                                                              shown(use.how.converted) + ", which converts " + use.how.header +
-                                                              " once, preprocessed alone"});
+                                                            (use.through.empty() ? std::string() : " (its macro " + use.through + " does)") + ", which " + (c ? "C" : "C++") + " has " +
+                                                            shown(use.how.c) + " here, after the " + use.how.chain + ", and the converter " +
+                                                            shown(use.how.converted) + ", which converts " + use.how.header +
+                                                            " once, preprocessed alone"});
+    }
     return out;
   }
 
