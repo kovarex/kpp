@@ -85,6 +85,7 @@ namespace projects
       {"use-minimum", InProgram | InLibrary, [](Reading& r, const std::string& v) { if (Use* u = lastOf(usesOf(r), r, "use")) u->minimum = v; }},
       {"use-path", InProgram | InLibrary, [](Reading& r, const std::string& v) { if (Use* u = lastOf(usesOf(r), r, "use")) u->path = v; }},
       {"use-config", InProgram | InLibrary, [](Reading& r, const std::string& v) { if (Use* u = lastOf(usesOf(r), r, "use")) u->configs.push_back(v); }},
+      {"use-platform", InProgram | InLibrary, [](Reading& r, const std::string& v) { if (Use* u = lastOf(usesOf(r), r, "use")) u->platforms.push_back(v); }},
       // A cell's.
       {"root", InProgram | InLibrary,
        [](Reading& r, const std::string& v) { (r.section == InProgram ? r.d.programs.back().roots : r.d.libraries.back().roots).push_back(v); }},

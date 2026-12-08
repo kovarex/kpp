@@ -1611,6 +1611,28 @@ if (Run 'publish')
     $platform = if ($onWindows) { 'windows' } elseif ($IsMacOS) { 'mac' } else { 'linux' }
     if ($platform -ne 'mac' -and ($code -ne 1 -or $output -notmatch "app \(debug\) is built for $platform, and the library maconly it uses supports mac \(targets\(\) in its build.kpp\)"))
     { Fail "a library for a Mac in a program for $platform`: exit $code`n$output" }
+    # use(NAME, Platform): maconly in a Mac's builds alone, with macdep, which it uses (a Mac's alone too), and here in
+    # this platform's. A build for this platform leaves maconly and macdep out, their sources (which do not compile)
+    # and maconly's system library (which no platform has), and has here.
+    if ($platform -ne 'mac')
+    {
+      $name = if ($onWindows) { 'Windows' } else { 'Linux' }
+      foreach ($library in 'macdep', 'here') { New-Item -ItemType Directory -Force (Join-Path 'libraries' (Join-Path $library 'src')) | Out-Null }
+      Set-Content 'build.kpp' ("void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n  project.use(`"maconly`", Platform::Mac);`n" +
+                               "  project.use(`"here`", Platform::$name);`n}")
+      Set-Content (Join-Path 'src' 'main.kpp') "i32 main()`n{`n  return here::value();`n}"
+      Set-Content (Join-Path 'libraries' (Join-Path 'maconly' 'build.kpp')) ("void build(Project& project)`n{`n  Library& l = project.library(`"maconly`");`n" +
+                                                                            "  l.version = `"1.0.0`";`n  l.targets({Platform::Mac});`n  l.use(`"macdep`");`n" +
+                                                                            "  l.systemLibrary(`"nosuchlibrary`");`n}")
+      Set-Content (Join-Path 'libraries' (Join-Path 'maconly' (Join-Path 'src' 'value.kpp'))) 'i32 value() { return macdep::value() + notDeclared; }'
+      Set-Content (Join-Path 'libraries' (Join-Path 'macdep' 'build.kpp')) ("void build(Project& project)`n{`n  Library& l = project.library(`"macdep`");`n" +
+                                                                           "  l.version = `"1.0.0`";`n  l.targets({Platform::Mac});`n}")
+      Set-Content (Join-Path 'libraries' (Join-Path 'macdep' (Join-Path 'src' 'value.kpp'))) 'i32 value() { return notDeclaredEither; }'
+      Set-Content (Join-Path 'libraries' (Join-Path 'here' 'build.kpp')) "void build(Project& project)`n{`n  Library& l = project.library(`"here`");`n  l.version = `"1.0.0`";`n}"
+      Set-Content (Join-Path 'libraries' (Join-Path 'here' (Join-Path 'src' 'value.kpp'))) 'i32 value() { return 0; }'
+      $output = (Kpp @('--no-server', 'app', '--run')) -join "`n"
+      if ($code -ne 0) { Fail "use(NAME, Platform): maconly for a Mac and here for $platform, in a build for $platform`: exit $code`n$output" }
+    }
   }
   finally { Pop-Location }
 }
@@ -1761,6 +1783,13 @@ for name in ('greet', 'shout'):
     $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
     if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added greet 1\.2\.0#0' -or $output -notmatch 'kpp: build\.lock: removed shout 1\.0\.0#0 \(no longer taken from the registry\)' -or
         $output -notmatch 'hello kpp \(1\.2\.0\)' -or (LockOf $app) -match '(?m)^shout ') { Fail "a line no build uses: exit $code`n$output" }
+    # A use for another platform's builds alone (use(NAME, Platform)): this platform's build leaves the library out, and
+    # build.lock pins its release all the same.
+    $other = if ($IsMacOS) { 'FreeBSD' } else { 'Mac' }
+    SetApp $app "  project.use(`"greet`", `"1.2`");`n  project.use(`"shout`", Platform::$other);`n" 'greet::greeting("kpp")'
+    $output = (Kpp @('--no-server', '--registry', $store, 'app', '--run')) -join "`n"
+    if ($code -ne 0 -or $output -notmatch 'kpp: build\.lock: added shout 1\.0\.0#0' -or $output -notmatch 'hello kpp \(1\.2\.0\)' -or
+        (LockOf $app) -notmatch '(?m)^shout  1\.0\.0#0 ') { Fail "use(`"shout`", Platform::$other): exit $code`n$output" }
   }
   finally { Pop-Location }
 

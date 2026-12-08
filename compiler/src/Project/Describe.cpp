@@ -723,7 +723,7 @@ namespace projects
         same->configs.insert(same->configs.end(), configs.begin(), configs.end());
         continue;
       }
-      found.push_back({use.name, directory, user, library->options, configs});
+      found.push_back({use.name, directory, user, library->options, configs, library->uses});
       ProjectLibrary& used = libraries.emplace_back(ProjectLibrary{use.name, {}, library->unscoped});
       used.systemLibraries = library->systemLibraries;
       used.thisReference = library->thisReference;
@@ -871,9 +871,41 @@ namespace projects
     return true;
   }
 
+  // The libraries of found (resolveUses') that a build for platform has: those that uses reach by uses of every
+  // platform or of that one (use(NAME, Platform)), and by the libraries' own uses so. Every use is resolved whatever
+  // the platform, so that build.lock is the same whichever platform a build is for.
+  static std::set<std::string> usedFor(const std::string& platform, const std::vector<Use>& uses,
+                                       const std::vector<Found>& found)
+  {
+    std::set<std::string> reached;
+    std::vector<const std::vector<Use>*> pending = {&uses};
+    while (!pending.empty())
+    {
+      const std::vector<Use>* next = pending.back();
+      pending.pop_back();
+      for (const Use& u : *next)
+        if ((u.platforms.empty() || std::find(u.platforms.begin(), u.platforms.end(), platform) != u.platforms.end()) &&
+            reached.insert(u.name).second)
+          for (const Found& f : found)
+            if (f.name == u.name)
+              pending.push_back(&f.uses);
+    }
+    return reached;
+  }
+
+  // A build's libraries and their options for its platform (usedFor): the others are left out. self, a library
+  // whose tests are built, stays.
+  static void keepUsedFor(const std::string& platform, const std::vector<Use>& uses, std::vector<Found>& found,
+                          std::vector<ProjectLibrary>& libraries, const std::string& self = "")
+  {
+    std::set<std::string> kept = usedFor(platform, uses, found);
+    std::erase_if(libraries, [&](const ProjectLibrary& l) { return !kept.count(l.name); });
+    std::erase_if(found, [&](const Found& f) { return f.name != self && !kept.count(f.name); });
+  }
+
   // Every executable's and library's uses (resolveUses), the libraries kept with it, and every
   // cell's library options (applyOptions); a library's are applied when its tests are built
-  // (libraryProgram).
+  // (libraryProgram). A cell has the libraries its platform's builds use (keepUsedFor).
   bool resolveUses(const fs::path& root, const Request& request, Description& d)
   {
     // The registry's libraries (Registry.cpp): a use() that needs a later release of a library chosen earlier
@@ -898,6 +930,7 @@ namespace projects
         for (const Found& f : found)
           if (std::find(allUsed.begin(), allUsed.end(), f.name) == allUsed.end())
             allUsed.push_back(f.name);
+        keepUsedFor(p.platform.empty() ? targetPlatform(p, request) : p.platform, p.uses, found, p.kppLibraries);
         founds.push_back(found);
       }
       for (KppLibrary& l : d.libraries)
@@ -944,8 +977,8 @@ namespace projects
 
   // A library's program in a configuration: the configuration's options, the library's roots and
   // test roots as the program's own (inside the library its names are bare, its tests' too), the
-  // libraries it uses, and its own options and its libraries' (applyOptions). False, the error
-  // printed, when an option is wrong.
+  // libraries it uses for the platform it is built for (keepUsedFor), and its own options and its
+  // libraries' (applyOptions). False, the error printed, when an option is wrong.
   bool libraryProgram(const fs::path& root, const Configuration& c, const KppLibrary& l, const Request& request, Program& p)
   {
     static_cast<Configuration&>(p) = c;
@@ -960,8 +993,10 @@ namespace projects
     std::vector<std::string> allUsed;
     for (const Found& f : l.used)
       allUsed.push_back(f.name);
+    std::vector<Found> used = l.used;
+    keepUsedFor(targetPlatform(p, request), l.uses, used, p.kppLibraries, l.name);
     std::string error;
-    if (applyOptions(p, l.used, allUsed, request, error))
+    if (applyOptions(p, used, allUsed, request, error))
       return true;
     fprintf(stderr, "%s: error: %s\n", (root / "build.kpp").string().c_str(), error.c_str());
     return false;
