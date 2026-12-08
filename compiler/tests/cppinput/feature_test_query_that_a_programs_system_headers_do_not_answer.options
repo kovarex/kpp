@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines feature_test_query_that_a_programs_system_headers_do_not_answer.predefines

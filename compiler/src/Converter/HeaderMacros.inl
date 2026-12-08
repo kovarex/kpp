@@ -469,6 +469,13 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       impl->cSystem->context = &buildDefines();
       // (their string macros, written out at the conversion's uses as a C library's are: glibc's `"%" PRId64`)
       impl->cSystemStrings = systemStringMacros(*impl->cSystem);
+      // (and its compiler's feature tests, defined in every file, as the build's predefines are)
+      if (!impl->cSystem->featureTests.empty())
+      {
+        impl->programDefines = buildDefines();
+        for (const std::string& test : impl->cSystem->featureTests)
+          impl->programDefines->try_emplace(test, "");
+      }
     }
   }
   // The #if names nothing defines that the library's C build leaves undefined too, one a line,
@@ -739,7 +746,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
           error(inputs.empty() ? "it names no input" : "it names " + std::to_string(inputs.size()) + " inputs");
           continue;
         }
-        MacroTable& base = impl->fileBases.try_emplace(inputs[0], buildDefines()).first->second;
+        MacroTable& base = impl->fileBases.try_emplace(inputs[0], impl->programBase()).first->second;
         for (const std::string& name : names)
           if (!buildDefines().count(name))
             error(name + " is no predefine of the conversion");

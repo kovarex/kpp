@@ -1,0 +1,3 @@
+// The case's build: a compiler that defines __has_cpp_attribute, and no answer to the query the case asks.
+feature __has_cpp_attribute
+feature __has_cpp_attribute(likely) 201803L
