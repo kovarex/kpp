@@ -11,7 +11,8 @@ are those beside CC's clang (KPP_CLANG's, else clang on PATH).
 A bug changes one operator (< and <=, > and >=, == and !=, && and ||, + 1 into + 2, - 1 into - 2, ++ into --) on a line
 of src/ that is the only line of its file with that text and whose text is that of a line of upstream's C that the
 harness runs: run.sh is run once with CC building with clang's coverage, and llvm-cov counts each line of upstream's
-.c files (each file's src/NAME.kpp is upstream's NAME.c converted). SEED picks COUNT of those changes; the same SEED
+.c files (upstream's DIR/NAME.c converted is src/DIR/NAME.kpp where src/ keeps upstream's directories, OpenSSL's
+crypto/aes/aes_core.c, else src/NAME.kpp: zlib's, minizip's). SEED picks COUNT of those changes; the same SEED
 picks the same ones while src/ and what the harness runs stay the same. The port is copied, and each bug planted in the
 copy's src/ before its run.sh is run (the copy sits beside links to the port's neighbours, so that a path such as
 PORT/../kpp-zlib resolves): a bug is caught when run.sh fails (outputs or exit codes differ) or runs past TIMEOUT
@@ -60,6 +61,20 @@ def run_harness(script, out, cwd, env, timeout):
         return None, ''
 
 
+def converted(port, upstream, path):
+    """The file of src/ that upstream's C file (a real path) is converted into, relative to src/: src/DIR/NAME.kpp for
+    upstream's TOP/DIR/NAME.c (TOP the release's directory, openssl-3.5.10) where src/ keeps upstream's directories,
+    else src/NAME.kpp; None where src/ has neither, or the file is not upstream's."""
+    if not path.startswith(upstream):
+        return None
+    below = path[len(upstream):].split(os.sep)[1:]
+    for relative in ([os.path.join(*below)] if below else []) + [os.path.basename(path)]:
+        kpp = os.path.splitext(relative)[0] + '.kpp'
+        if os.path.isfile(os.path.join(port, 'src', kpp)):
+            return kpp
+    return None
+
+
 def executed_lines(port, work, env, timeout):
     """For each src/ file named after one of upstream's .c files, the text of that C file's lines: how many of the
     lines with that text ran in the harness."""
@@ -98,9 +113,8 @@ def executed_lines(port, work, env, timeout):
     for line in shown.splitlines():
         header = re.match(r'^(/.*\.c):$', line)
         if header:
-            path = os.path.realpath(header.group(1))
-            kpp = os.path.splitext(os.path.basename(path))[0] + '.kpp'
-            counts = files.setdefault(kpp, {}) if path.startswith(upstream) and os.path.isfile(os.path.join(port, 'src', kpp)) else None
+            kpp = converted(port, upstream, os.path.realpath(header.group(1)))
+            counts = files.setdefault(kpp, {}) if kpp else None
             continue
         m = re.match(r'\s*\d+\|\s*([0-9.kKMG]*)\|(.*)$', line)
         if m and counts is not None:
