@@ -305,15 +305,16 @@
   }
 
   // A header's `using namespace std;` and `using std::NAME;` outside functions and classes, one StdNamesFound per
-  // namespace they are written in.
-  void collectStdNamesFound(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::vector<StdNamesFound>& out)
+  // namespace they are written in; visible is prefix without its inline namespaces.
+  void collectStdNamesFound(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::vector<StdNamesFound>& out,
+                            const std::string& visible = "")
   {
     auto in = [&]() -> StdNamesFound&
     {
       for (StdNamesFound& found : out)
         if (found.key == prefix)
           return found;
-      out.push_back({prefix});
+      out.push_back({prefix, false, {}, visible});
       return out.back();
     };
     for (Decl* d : decls)
@@ -321,7 +322,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectStdNamesFound(n->decls, prefix + name + "::", symbols, out);
+        collectStdNamesFound(n->decls, prefix + name + "::", symbols, out, n->isInline ? visible : visible + name + "::");
       }
       else if (d->kind == NodeKind::UsingDirectiveDecl)
       {

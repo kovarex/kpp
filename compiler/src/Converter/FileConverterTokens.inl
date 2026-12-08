@@ -1802,6 +1802,53 @@
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }
+    // The token of NAME in a qualified name `ns::NAME` (`a::ns::NAME`) starting at token i, where the namespace it names
+    // has a header's `using std::NAME;` or `using namespace std;` (headerStdNames) and declares no NAME of its own, so that
+    // C++ finds the library's NAME there ([namespace.qual] 2); UINT32_MAX otherwise. toml11's `namespace cxx { using
+    // std::enable_if_t; using std::negation; }` and its `cxx::enable_if_t<cxx::negation<...>::value, std::nullptr_t> =
+    // nullptr`, nlohmann json's `detail::enable_if_t`: until 2026-12-08 left as written while the using-declaration went
+    // (230 "not declared" of kpp's check of Blender). The qualifier is looked up as C++ does, from the namespace it is
+    // written in outwards, the first namespace around that declares its first name ending the search; a namespace is named
+    // through the inline namespaces it is in too (toml's `toml::cxx::` of `toml::toml11_4_4_0::cxx::`: StdNamesFound's
+    // visible). Only a name std has under a kpp name of the library, as stdFoundAt's; not one after `::`, `.` or `->`.
+    uint32_t stdFoundQualified(uint32_t i) const
+    {
+      if (!headerStdNames || headerStdNames->empty() || toks[i].getKind() != TokenKind::Identifier ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+        return UINT32_MAX;
+      std::string qualifier;
+      uint32_t n = i;
+      while (n + 2 < toks.size() && toks[n].getKind() == TokenKind::Identifier && toks[n + 1].is(P::ColonColon) &&
+             toks[n + 2].getKind() == TokenKind::Identifier)
+      {
+        qualifier += std::string(spelling(n)) + "::";
+        n += 2;
+      }
+      if (n == i || (n + 1 < toks.size() && toks[n + 1].is(P::ColonColon)) || spelling(i) == "std")
+        return UINT32_MAX;
+      std::string name(spelling(n));
+      auto mapped = stdNames.find(name);
+      if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0)
+        return UINT32_MAX;
+      std::string first(spelling(i));
+      for (std::string around = namespaceAround(toks[i].offset);;)
+      {
+        std::string candidate = around + qualifier;
+        for (const StdNamesFound& found : *headerStdNames)
+          if ((found.key == candidate || found.visible == candidate) && (found.all || found.names.count(name)))
+          {
+            auto own = scopeNames ? scopeNames->find(found.key) : ScopeNames::const_iterator();
+            return scopeNames && own != scopeNames->end() && own->second.count(name) ? UINT32_MAX : n;
+          }
+        if (scopeNames)
+          if (auto declared = scopeNames->find(around.empty() ? "(global)" : around); declared != scopeNames->end() && declared->second.count(first))
+            return UINT32_MAX; // (the first name is a namespace or class here: C++'s lookup ends at it)
+        if (around.empty())
+          return UINT32_MAX;
+        size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
+        around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+      }
+    }
     // Whether the name at token i after its class-key is a use of the class (`struct Brush *brush`, `sizeof(struct
     // Brush)`), not a declaration of one (`struct Brush {`, `struct Brush;`, `struct Brush : Base`, `struct Brush<T>`).
     bool elaboratedTypeUseAt(uint32_t i) const
@@ -4923,15 +4970,19 @@
           }
         }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
-        // header's `using std::string;`), which is converted as if `std::` were written: n is the name's token, i the
-        // first one written (the `std`, or the name).
+        // header's `using std::string;`), or one qualified with a namespace whose header's using-declaration or directive
+        // makes it the library's (stdFoundQualified: toml11's `cxx::enable_if_t`), which is converted as if `std::` were
+        // written: n is the name's token, i the first one written (the `std`, the qualifier's first name, or the name).
         bool qualifiedStd = t.getKind() == TokenKind::Identifier && spelling(i) == "std" && toks[i + 1].is(P::ColonColon) &&
                             toks[i + 2].getKind() == TokenKind::Identifier;
-        if (qualifiedStd || stdFoundBare(i))
+        uint32_t qualifiedOther = qualifiedStd ? UINT32_MAX : stdFoundQualified(i);
+        if (qualifiedStd || qualifiedOther != UINT32_MAX || stdFoundBare(i))
         {
-          const uint32_t n = qualifiedStd ? i + 2 : i;
+          const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
-          if (!qualifiedStd)
+          if (qualifiedOther != UINT32_MAX)
+            counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them converted as the library's");
+          else if (!qualifiedStd)
             counts.add("bare std names a using-directive or a header's using-declaration finds converted as the library's");
           if (qualifiedStd && variants && !variants->all.empty() && (name == "get" || name == "holds_alternative" || name == "get_if" || name == "visit"))
             recordVariantUse(name, i);
