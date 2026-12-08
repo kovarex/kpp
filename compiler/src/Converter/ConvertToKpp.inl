@@ -598,13 +598,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // (Until 2026-12-08 a copy of this check, left from before it skipped those files, ran before `reached` too: its
   // reports of their names were errors that did not fail the conversion, and tools/ports/convert.py stopped at them,
   // kpp-minizip's Linux conversion at iowin32.c's INVALID_HANDLE_VALUE. cppinput/c_if_name_of_a_header_nothing_includes)
-  if (configuration && configuration->impl->cBuild)
-  {
+  // (The errors of the configuration's files: a C library's defines.txt and system-macros-PLATFORM.txt, and a C++
+  // conversion's system-macros-PLATFORM.txt, without which the conversion would read no system header.)
+  if (configuration)
     for (const std::string& error : configuration->impl->cDefineErrors)
     {
       fprintf(stderr, "error: %s\n", error.c_str());
       ++convertErrors;
     }
+  if (configuration && configuration->impl->cBuild)
+  {
     std::map<std::string, std::string> unknown; // name -> where first
     for (size_t k = 0; k < inputs.size(); ++k)
       if (inputs[k].c && configuration->impl->results[k] && reached[k] &&

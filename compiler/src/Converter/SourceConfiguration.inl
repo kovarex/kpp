@@ -1236,7 +1236,7 @@ struct SourceConfiguration::Impl
   std::vector<std::filesystem::path> includeDirectories; // with cSources: cIncludeDirectories
   bool cBuild = false;        // with cSources: preprocessed as factorio-in-kpp builds a C library
   MacroTable cDefines;        // then: cLibraryDefines and the library's defines.txt
-  std::vector<std::string> cDefineErrors;          // defines.txt's lines that name no platform the converter knows
+  std::vector<std::string> cDefineErrors;          // defines.txt's lines that name no platform the converter knows, a system-macros-PLATFORM.txt's error
   std::map<std::string, std::string> cNameDefines; // the defines.txt ones that are a name (STBIW_ZLIB_COMPRESS=zlib_compress_stb_adapter)
   std::map<std::string, std::string> cStringDefines; // and those that are string literals (OpenSSL's OPENSSLDIR="/etc/ssl")
   std::set<std::string> cEmptyDefines;             // the defines.txt ones that are empty (trio's TRIO_PUBLIC=)
