@@ -1,0 +1,99 @@
+// spec: a compile server builds from the program it kept, its code too, a data member added to a base, or taken out of it, whose derived class declares member functions without a body (their walks read the base's member list, the overrides' checks) whose default argument is a literal of a parameter whose type a typedef names (`Count tries = 32`) or an enumerator (`Flush options = Flush::Async`, of an enumeration whose underlying type is kpp's `u8`), or one that is never defined (a copy assignment declared private to forbid it): after the walks, such a default that decides what it decided before (the same enumerator, of a parameter of an arithmetic or enumeration type) is the constant it was, which the callers that leave it out hold, and a function without a definition has no code; each step what a build from scratch gives (docs/compile-speed.md, "Codegen's kept session"; 0.2.2375: codegen in full, "the walk of Redirector::attempts read a changed name", as a data member added to a base class of Unreal Engine's made three such declarations each a reason; kpp/server_constant_default_argument_follows_edits_of_its_type_and_enumerator, the edits that change such a default)
+// steps: incremental
+//--- step: the program
+using Count = u32;
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait,
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  Redirector redirector;
+  std::println(redirector.attempts(), " ", redirector.flush(), " ", redirector.level);
+  return 0;
+}
+// expect: 32 1 1
+//--- file: redirector.kpp
+class Redirector : public Device
+{
+public:
+  Count attempts(Count tries = 32) const;
+  u8 flush(Flush options = Flush::Async) const;
+
+private:
+  Redirector& operator=(const Redirector&);
+};
+Count Redirector::attempts(Count tries) const { return tries; }
+u8 Redirector::flush(Flush options) const { return u8(options); }
+//--- step: a data member added to the base
+using Count = u32;
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait,
+};
+class Device
+{
+public:
+  i32 level = 1;
+  i32 armor = 4;
+};
+int main()
+{
+  Redirector redirector;
+  std::println(redirector.attempts(), " ", redirector.flush(), " ", redirector.level, " ", redirector.armor);
+  return 0;
+}
+// expect: 32 1 1 4
+//--- file: redirector.kpp
+class Redirector : public Device
+{
+public:
+  Count attempts(Count tries = 32) const;
+  u8 flush(Flush options = Flush::Async) const;
+
+private:
+  Redirector& operator=(const Redirector&);
+};
+Count Redirector::attempts(Count tries) const { return tries; }
+u8 Redirector::flush(Flush options) const { return u8(options); }
+//--- step: the data member taken out again
+using Count = u32;
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait,
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  Redirector redirector;
+  std::println(redirector.attempts(), " ", redirector.flush(), " ", redirector.level);
+  return 0;
+}
+// expect: 32 1 1
+//--- file: redirector.kpp
+class Redirector : public Device
+{
+public:
+  Count attempts(Count tries = 32) const;
+  u8 flush(Flush options = Flush::Async) const;
+
+private:
+  Redirector& operator=(const Redirector&);
+};
+Count Redirector::attempts(Count tries) const { return tries; }
+u8 Redirector::flush(Flush options) const { return u8(options); }

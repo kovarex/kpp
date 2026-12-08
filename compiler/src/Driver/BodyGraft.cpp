@@ -1597,6 +1597,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     else if (f->flags & DF_Default)
       kept.changedBodies.push_back(f);
+    else if (def == f && !f->body && !(f->flags & DF_Friend) && f->parent && f->parent->kind == NodeKind::ClassDecl)
+      ; // A member function declared and never defined (`Redirector& operator=(const Redirector&);`, declared to forbid it): no code.
     else if (!(f->flags & (DF_Delete | DF_Pure)))
       return false;
     return true;
@@ -1616,17 +1618,97 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       t = static_cast<const ConstType*>(t)->inner;
     return e && e->kind == NodeKind::LiteralExpr && t && (t->kind == NodeKind::BuiltinType || t->kind == NodeKind::PointerType);
   };
+  // A default argument whose value no edit reaches unless the walk of its declaration, done again, decides another name in it
+  // or its parameter gets a type that converts it otherwise: a literal of a parameter whose type is a name (`Count tries = 32`
+  // of `using Count = u32;`), or an enumerator (`Flush options = Flush::Async`). Compared once the walks are done
+  // (defaultsStand).
+  auto checkedDefault = [](const ParamDecl* p)
+  {
+    const Expr* e = p->defaultValue;
+    if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && !static_cast<const UnaryExpr*>(e)->postfix &&
+        (static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Minus) || static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Plus)))
+      e = static_cast<const UnaryExpr*>(e)->operand;
+    return e && (e->kind == NodeKind::LiteralExpr || e->kind == NodeKind::NameExpr);
+  };
   auto resolvedForCallers = [&](FunctionDecl* f)
   {
     if (f->requiresClause || f->condition || f->explicitCondition || f->noexceptCondition || !f->objectArgs.empty() || !f->templateParams.empty() ||
         global.isTemplateContext(f))
       return true;
     for (const Decl* p : f->params)
-      if (p->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(p)->defaultValue && !literalDefault(static_cast<const ParamDecl*>(p)))
+      if (p->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(p)->defaultValue && !literalDefault(static_cast<const ParamDecl*>(p)) &&
+          !checkedDefault(static_cast<const ParamDecl*>(p)))
         return true;
     return false;
   };
+  // What the walk of f decided in each of its default arguments that are checked after the walks (checkedDefault), in its
+  // parameters' order: none when it has no such default.
+  auto checkedDecisions = [&](const FunctionDecl* f)
+  {
+    std::vector<std::vector<const void*>> decided;
+    for (Decl* p : f->params)
+      if (p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->defaultValue && !literalDefault(static_cast<ParamDecl*>(p)) &&
+          checkedDefault(static_cast<ParamDecl*>(p)))
+        decided.push_back(global.decisionsIn(static_cast<ParamDecl*>(p)->defaultValue));
+    return decided;
+  };
+  // Whether f's checked default arguments are the constants they were, once its walk is done again: it decided the same in
+  // each, the literal's parameter is of an arithmetic or pointer type, the enumerator's of an arithmetic or enumeration type,
+  // and the enumerator's enumeration has values written as literals, or following on, up to it (a value computed by code
+  // changes with an edit of that code's body; an edit of the enumeration is no incremental build). Its callers that leave it
+  // out hold the value, converted to the parameter's type: a new type of the parameter is a new name of f (namesStand).
+  auto defaultsStand = [&](FunctionDecl* f, const std::vector<std::vector<const void*>>& before)
+  {
+    auto strip = [](const Expr* e) -> const Expr*
+    {
+      if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && !static_cast<const UnaryExpr*>(e)->postfix &&
+          (static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Minus) || static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Plus)))
+        return static_cast<const UnaryExpr*>(e)->operand;
+      return e;
+    };
+    const Ty* ft = global.typeOfDecl(f);
+    size_t count = std::count_if(f->params.begin(), f->params.end(), [](const Decl* p) { return p->kind == NodeKind::ParamDecl; });
+    if (!ft || ft->kind != TyKind::Function || ft->args.size() != count)
+      return false;
+    size_t arg = 0, checked = 0;
+    for (Decl* d : f->params)
+    {
+      if (d->kind != NodeKind::ParamDecl)
+        continue;
+      auto* p = static_cast<ParamDecl*>(d);
+      const Ty* t = ft->args[arg++];
+      if (!p->defaultValue || literalDefault(p) || !checkedDefault(p))
+        continue;
+      if (checked >= before.size() || global.decisionsIn(p->defaultValue) != before[checked++])
+        return false;
+      bool arithmetic = t && (t->kind == TyKind::Bool || t->kind == TyKind::Char || t->kind == TyKind::Int || t->kind == TyKind::Float);
+      const Expr* e = strip(p->defaultValue);
+      if (e->kind == NodeKind::LiteralExpr)
+      {
+        if (!arithmetic && !(t && (t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr)))
+          return false;
+        continue;
+      }
+      const Decl* named = static_cast<const NameExpr*>(e)->resolved;
+      if (!named || named->kind != NodeKind::EnumeratorDecl || !named->parent || named->parent->kind != NodeKind::EnumDecl ||
+          (!arithmetic && !(t && t->kind == TyKind::Enum)))
+        return false;
+      auto* enumeration = static_cast<const EnumDecl*>(named->parent);
+      for (const Decl* x : enumeration->enumerators)
+      {
+        const Expr* value = x->kind == NodeKind::EnumeratorDecl ? strip(static_cast<const EnumeratorDecl*>(x)->value) : nullptr;
+        if (value && value->kind != NodeKind::LiteralExpr)
+          return false;
+        if (x == named)
+          break;
+      }
+    }
+    return checked == before.size();
+  };
   GlobalScope::Decisions decisions; // what the reading walks and instances decided before they are walked and checked again
+  // The declarations without a body whose walks read a change and whose default arguments are compared after the walks
+  // (checkedDefault), with what each walk decided in them before.
+  std::vector<std::pair<FunctionDecl*, std::vector<std::vector<const void*>>>> checkedAfterWalks;
   if (!names.empty() || !constantBodies.empty())
   {
     std::vector<const ParsedFile*> readers;
@@ -1667,7 +1749,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
       // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
       // declarations of the classes deriving from it each a reason, Train::ConsistChanged the first.)
-      else if (!f || resolvedForCallers(f) || !emittedAgain(f))
+      else if (!f || resolvedForCallers(f))
+        inFull(initializerOf(d) + " read a changed name");
+      else if (std::vector<std::vector<const void*>> decided = checkedDecisions(f); !decided.empty())
+        checkedAfterWalks.push_back({f, std::move(decided)}); // (its default arguments compared once the walks are done)
+      else if (!emittedAgain(f))
         inFull(initializerOf(d) + " read a changed name");
     }
     // The index line counts the entries and scopes as the index has them now: what the functions and classes added and took
@@ -1723,6 +1809,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, s);
     kept.stats[index] = std::move(s);
   }
+  auto inFileOrder = [](const Decl* a, const Decl* b)
+  {
+    uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;
+    return fa != fb ? fa < fb : a->token < b->token;
+  };
   // The instances that read a change (invalidateReaders), checked again once the walks are done.
   rechecked = rechecked && (readingInstances.empty() || global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders));
   {
@@ -1732,11 +1823,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       for (const Decl* d : *list)
         if (seen.insert(d).second)
           kept.instancesOf.push_back(d);
-    std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), [](const Decl* a, const Decl* b)
-    {
-      uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;
-      return fa != fb ? fa < fb : a->token < b->token;
-    });
+    std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
   }
   // Codegen emits again the functions given, those that inlined one of them, the instances of a
   // changed template body, and every instance of a template one of whose instances read a change
@@ -1805,6 +1892,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::string renamed;
     if (codegenCanFollow && kept.codegen && !retypedNow.empty() && !namesStand(*kept.codegen, retypedNow, renamed))
       inFull("codegen's name " + renamed + " is another function's now: its declared type changed");
+  }
+  // The declarations whose default arguments are compared now that their walks are done (checkedDefault): unless each is the
+  // constant it was, codegen runs in full, as for any other default (its callers that leave it out hold it).
+  if (!checkedAfterWalks.empty())
+  {
+    size_t instancesBefore = kept.instancesOf.size();
+    for (const auto& [f, before] : checkedAfterWalks)
+      if (!defaultsStand(f, before) || !emittedAgain(f))
+        inFull(initializerOf(f) + " read a changed name");
+    if (kept.instancesOf.size() != instancesBefore)
+      std::stable_sort(kept.instancesOf.begin(), kept.instancesOf.end(), inFileOrder);
   }
   // The class instances' static_asserts and overrides checked by the builds before (GlobalScope::checkInstanceStaticAsserts) keep
   // their answers unless the edit could change them: a declaration changed, added or removed, a name read anew, a body the

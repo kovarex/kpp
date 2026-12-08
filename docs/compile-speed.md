@@ -256,16 +256,20 @@ record, so a build in its own process pays nothing for it.
 
 ### Codegen's kept session
 
-Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies
-it holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants),
-the source positions its code holds and the class layouts it used. An incremental build hands it what changed
-(`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies changed or whose record
-holds a changed body, the functions added and the walks that read a changed name, the constructors of the
-globals whose initializers read a change, what holds a position an edit moved, the layouts that changed and what
-used them. A function made on demand (an instance, a defaulted function) that no text reaches any more, its last
-call edited out, is dropped with what only it named, since a build from scratch would not make it. Then it
-assembles again only the modules whose definitions changed, and the back end compiles only those whose text is
-new.
+Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it
+holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants), the
+source positions its code holds and the class layouts it used. An incremental build hands it what changed
+(`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies changed or whose record holds
+a changed body, the functions added and the walks that read a changed name, the constructors of the globals whose
+initializers read a change, what holds a position an edit moved, the layouts that changed and what used them. A
+declaration without a body whose walk read a changed name (a member function's reads its bases' members) has its
+definition emitted again, and none when it is never defined. Its default arguments are held by the callers that leave
+them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared once the walks
+are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or enumeration
+type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no text reaches
+any more, its last call edited out, is dropped with what only it named, since a build from scratch would not make it.
+Then it assembles again only the modules whose definitions changed, and the back end compiles only those whose text
+is new.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned
@@ -298,11 +302,13 @@ Codegen runs again in full on the kept program when it cannot follow a change by
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
 file), a constant global (no constructor to emit again) read an edited function, an enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
-values are all written as numbers has its own functions emitted again), a function's declared type read a name the
-edit changed and a name codegen gave it or an instance of it is another now (a class added nearer than the typedef its
-parameter's type names: its callers' calls name it by that name), a module's object is missing or was written
-by another build, the last build generated no code and changed what codegen does not follow, or the rebuild declines
-a change it cannot follow alone (a polymorphic class instance that no text uses any more, a `--coverage` build).
+values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
+has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),
+a function's declared type read a name the edit changed and a name codegen gave it or an instance of it is another now
+(a class added nearer than the typedef its parameter's type names: its callers' calls name it by that name), a
+module's object is missing or was written by another build, the last build generated no code and changed what
+codegen does not follow, or the rebuild declines a change it cannot follow alone (a polymorphic class instance that
+no text uses any more, a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

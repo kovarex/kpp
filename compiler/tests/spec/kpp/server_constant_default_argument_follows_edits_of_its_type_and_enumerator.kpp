@@ -1,0 +1,482 @@
+// spec: a compile server's build gives a default argument that is a constant what a build from scratch gives after each edit that changes it, which reaches the callers that leave it out through no name of theirs: a class added nearer than the typedef its parameter's type names (`Count tries = 7`, then a constructor's), a class added nearer than the alias its qualifier names (`Choice::Async`, then a static member of the class), the function an enumerator's value is computed from edited (Flush::Wait from 5 to 9), an enumerator written before the default's (Flush::Async from 1 to 2), an enumerator's value edited where it is written (PresetHigh from 2 to 3, Flush::Async given 3), the typedef made another type (Count from u32 to i64), the enumeration's underlying type (u8 to u16), each taken out again: codegen in full, or a build from scratch (kpp/server_data_member_added_to_a_base_of_declarations_with_enumerator_or_typedef_literal_defaults: an edit that changes no such default keeps the callers' code)
+//--- step: the program
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: a class added nearer than the typedef a parameter's type names
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 70 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  struct Count
+  {
+    implicit Count(i32 value) : value(value * 10) {}
+
+    void appendTo(std::String& out) const { out << this.value; }
+
+    i32 value = 0;
+  };
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: that class taken out
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: a class added nearer than the alias a default's qualifier names
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 5 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  struct Choice
+  {
+    static constexpr Flush Async = Flush::Wait;
+  };
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: that class taken out
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: the function an enumerator's value is computed from edited
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 9; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 9 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: that function as it was, an enumerator written before the default's
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Started,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 2 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: an enumerator's value edited where it is written
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 3 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 3 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: the default's enumerator given a value of its own
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async = 3,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 3 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: the typedef a parameter's type names made another type
+using Count = i64;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: the enumeration's underlying type changed
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u16
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }
+//--- step: the program again
+using Count = u32;
+using Choice = Flush;
+constexpr u8 firstWait() { return 5; }
+[[c]] enum Preset { PresetLow = 1, PresetHigh = 2 };
+enum class Flush : u8
+{
+  None,
+  Async,
+  Wait = firstWait(),
+};
+class Device
+{
+public:
+  i32 level = 1;
+};
+int main()
+{
+  logs::Redirector redirector;
+  std::println(redirector.describe(), " ", redirector.flush(), " ", redirector.wait(), " ", redirector.preset(), " ", redirector.level);
+  return 0;
+}
+// expect: 7 1 5 2 1
+//--- file: redirector.kpp
+namespace logs
+{
+  class Redirector : public Device
+  {
+  public:
+    std::String describe(Count tries = 7) const;
+    u8 flush(Flush options = Choice::Async) const;
+    u8 wait(Flush options = Flush::Wait) const;
+    i32 preset(i32 value = PresetHigh) const;
+  };
+}
+std::String logs::Redirector::describe(Count tries) const { return std::toString(tries); }
+u8 logs::Redirector::flush(Flush options) const { return u8(options); }
+u8 logs::Redirector::wait(Flush options) const { return u8(options); }
+i32 logs::Redirector::preset(i32 value) const { return value; }

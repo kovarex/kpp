@@ -4577,6 +4577,8 @@ GlobalScope::Decisions GlobalScope::decisionsOf(const std::vector<const Decl*>& 
   return out;
 }
 
+std::vector<const void*> GlobalScope::decisionsIn(Node* root) { return decisionsUnder({root}); }
+
 bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
 {
   auto named = [&](const Decl* d)

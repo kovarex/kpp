@@ -573,6 +573,8 @@ public:
   };
   Decisions decisionsOf(const std::vector<const Decl*>& walks, const std::vector<const void*>& instances);
   bool decisionsStand(const Decisions& before, std::string& why);
+  // The decisions a walk made in the nodes under root, as decisionsOf records them (a default argument's).
+  std::vector<const void*> decisionsIn(Node* root);
   uint32_t functionSymbolOf(const FunctionDecl* f);
   ChangedName changedNameOf(const FunctionDecl* f);
   ChangedName changedNameOf(const VariableDecl* v);
