@@ -8188,6 +8188,84 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   return true;
 }
 
+auto GlobalScope::Impl::Walker::checkEnumeratorFits(EnumDecl* e, EnumeratorDecl* en, EnumCount& count) -> void
+{
+  // (until 2026-12-08 the value was wrapped to the type: `enum Quad : char { INIT = 1 << 7 }` built INIT as -128, kpp's
+  // char being signed, where Blender's C++ has 128 with -funsigned-char; `enum class Small : u8 { {Big = 300} }` as 44)
+  bool first = count.first;
+  count.first = false;
+  if (probing || probesSharedNodes() || !file || (!e->underlying && !e->isClass))
+  {
+    count.known = false;
+    return;
+  }
+  // (a class template's own enumeration, of a dependent type `Table<V>::Index`, is checked in each instance,
+  // checkInstanceEnumerators: this walk reports nothing of a generic template, reportCheck)
+  const Ty* enumType = impl.enumTypeIn(e, activeSubst);
+  const Ty* u = !enumType ? nullptr : e->underlying ? impl.declaredUnderlying(enumType) : types.intType(32);
+  u = u && u->isKnown() && !types.isDependent(u) ? types.unqualified(u) : nullptr;
+  std::string enumName = enumType ? types.toString(enumType, &impl.symbols) : std::string();
+  if (enumType && types.isDependent(enumType))
+    enumType = u;
+  if (!u || !(u->kind == TyKind::Int || u->kind == TyKind::Char || u->kind == TyKind::Bool))
+  {
+    count.known = false;
+    return;
+  }
+  std::string name = impl.debugName(en->name);
+  // An enumeration template's own walk (`template<class Tag> enum class Named : u8`) says what depends on no argument
+  // itself: the generic walk reports nothing (reportCheck), and no instance's walk comes to its enumerators.
+  auto report = [&](uint32_t token, const std::string& message)
+  {
+    if (!e->templateParams.empty() && !activeSubst && !file->isImported)
+      impl.reportCheckerError(file, token, message);
+    else
+      reportCheck(token, message);
+  };
+  if (Expr* v = en->value)
+  {
+    count.known = false;
+    if (!v->ty || !v->ty->isKnown() || types.isDependent(v->ty) || Impl::mentionsUnknown(v->ty))
+      return;
+    std::string why;
+    if (narrows(v, v->ty, enumType, why))
+    {
+      // (to a dependent enumeration's underlying type u: named as an enumeration's, `Named<Tag> (uint8)`)
+      std::string to = " to " + types.toString(u, &impl.symbols);
+      if (size_t at = why.find(to); enumType == u && !enumName.empty() && at != std::string::npos)
+        why.replace(at, to.size(), " to " + enumName + " (" + types.toString(u, &impl.symbols) + ")");
+      report(v->token, "the enumerator " + name + "'s value narrows " + why + " ([dcl.enum] 5): C++ refuses it, a cast says it is meant");
+      return;
+    }
+    std::string savedWhy = Impl::constWhy();
+    std::optional<ConstValue> c = impl.constValue(v, ctx());
+    Impl::constWhy() = savedWhy;
+    if (!c || c->kind != ConstValue::Kind::Int)
+      return;
+    count.known = true;
+    count.before = c->i;
+    return;
+  }
+  if (first)
+  {
+    count.known = true;
+    count.before = 0;
+    return;
+  }
+  if (!count.known)
+    return;
+  // One more than the one before, which the type held: past it only where that was the type's greatest value.
+  std::string shown;
+  if (Impl::enumeratorPastType(u, count.before, shown))
+  {
+    count.known = false;
+    report(en->token, "the enumerator " + name + ", one more than the one before, is " + shown + ", which " + enumName + "'s underlying type " +
+                          types.toString(u, &impl.symbols) + " cannot hold ([dcl.enum] 5): C++ refuses it");
+    return;
+  }
+  ++count.before;
+}
+
 auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth) -> void
 {
   if (probing || !file || depth > 8 || !to || !to->isKnown() || types.isDependent(to) || Impl::mentionsUnknown(to))
@@ -15202,9 +15280,13 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       }
       const Scope* savedValuesOf = locals.enumeratorValuesOf;
       locals.enumeratorValuesOf = e->ownScope; // (`This` in a value: the class around, design.md 23c)
+      EnumCount count;
       for (Decl* en : e->enumerators)
         if (en->kind == NodeKind::EnumeratorDecl)
+        {
           walkExpr(static_cast<EnumeratorDecl*>(en)->value);
+          checkEnumeratorFits(e, static_cast<EnumeratorDecl*>(en), count);
+        }
       locals.enumeratorValuesOf = savedValuesOf;
       walkDecls(e->members);
       scope = saved;

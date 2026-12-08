@@ -162,6 +162,15 @@
   // for the code generator's layout (layoutAsserts). inFunction: the template instance's function
   // body it is in, whose use decides whether it counts (instanceAssertErrors).
   void checkStaticAssert(StaticAssertDecl* s, const TypeContext& ctx, const std::string& instance, const FunctionDecl* inFunction = nullptr);
+  // The enumerators of e, an unscoped enumeration with a fixed underlying type in the class template instance cls, their
+  // values the instance's (`enum Index : u8 { At = V }` of Table<300>): an error where one is no value of that type
+  // ([dcl.enum] 5), as Walker::checkEnumeratorFits has it of an enumeration outside a class template.
+  void checkInstanceEnumerators(EnumDecl* e, const Ty* cls, const std::string& instance);
+  // Whether the enumerator after one of value before (as type u holds it) with no value written, before plus one, is
+  // past u's greatest value; shown: that value.
+  static bool enumeratorPastType(const Ty* u, int64_t before, std::string& shown);
+  // Whether the integer constant v is a value of type u (an unsigned 64-bit v's bits are its value); shown: v.
+  bool constantFitsType(const ConstValue& v, const Ty* u, std::string& shown);
 
   // A constexpr variable's initializer is evaluated as C++ requires ([dcl.constexpr] 10): one that is
   // no constant, or that the interpreter cannot evaluate yet, is an error, never a variable

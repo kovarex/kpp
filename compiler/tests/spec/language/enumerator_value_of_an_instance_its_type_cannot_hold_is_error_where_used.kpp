@@ -1,0 +1,42 @@
+// spec: a scoped enumeration of a class template's instance, and an enumeration template's instance, whose enumerator's value its fixed underlying type cannot hold is an error where the enumeration is used, as C++ makes it there ([temp.inst] 3, [dcl.enum] 5): `S<u8>::Dir::South` of `enum class Dir : T { North = 5, South = 300, West }` and West after it, `Level<Wide>::Low` of `Low = Tag::steps * 100` (300 of a u8), each no constant; `S<i16>::Dir`, `Level<Narrow>` and an S<u8> whose Dir is not used are no error
+// found by the Blender thread (2026-12-08), with the enumeration checks of language/enumerator_value_its_fixed_type_cannot_hold_is_error: the value was wrapped to the type (South 44)
+// error: enumerator_value_of_an_instance_its_type_cannot_hold_is_error_where_used.kpp:31: error: the constexpr variable south is no constant: the enumerator South of S<uint8>::Dir is 300, which its underlying type uint8 cannot hold ([dcl.enum] 5)
+// error: enumerator_value_of_an_instance_its_type_cannot_hold_is_error_where_used.kpp:32: error: the constexpr variable west is no constant: the enumerator South of S<uint8>::Dir is 300, which its underlying type uint8 cannot hold ([dcl.enum] 5)
+// error: enumerator_value_of_an_instance_its_type_cannot_hold_is_error_where_used.kpp:33: error: the constexpr variable low is no constant: the enumerator Low of Level<Wide> is 300, which its underlying type uint8 cannot hold ([dcl.enum] 5)
+template<class T>
+struct S
+{
+  enum class Dir : T
+  {
+    North = 5,
+    South = 300,
+    West,
+  };
+};
+
+template<class Tag>
+enum class Level : u8 { Low = Tag::steps * 100, High };
+
+struct Wide
+{
+  static constexpr i32 steps = 3;
+};
+
+struct Narrow
+{
+  static constexpr i32 steps = 1;
+};
+
+constexpr i32 fine = i32(S<i16>::Dir::West);
+constexpr i32 south = i32(S<u8>::Dir::South);
+constexpr i32 west = i32(S<u8>::Dir::West);
+constexpr i32 low = i32(Level<Wide>::Low);
+constexpr i32 high = i32(Level<Narrow>::High);
+
+i32 main()
+{
+  // Its Dir is not used: no error, as C++ makes a scoped enumeration of a class template's instance where it is used.
+  S<u8> unused;
+  (void)unused;
+  return fine + high == 402 ? 0 : 1;
+}
