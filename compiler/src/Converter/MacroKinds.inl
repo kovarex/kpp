@@ -515,23 +515,236 @@
     return false;
   }
 
+  // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
+  // finds by the macro's name (both null where it finds none).
+  struct FunctionMacroText
+  {
+    const std::vector<std::string>* params = nullptr;
+    const std::string* body = nullptr;
+  };
+  using FunctionMacroLookup = std::function<FunctionMacroText(const std::string&)>;
+
+  // The arguments between a macro use's parentheses (without them), split at the commas no parenthesis holds, each
+  // without the white space around it. None for an empty text.
+  std::vector<std::string> macroArgumentsOf(const std::string& text)
+  {
+    std::vector<std::string> arguments;
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+      return arguments;
+    size_t from = 0;
+    int depth = 0;
+    for (size_t k = 0; k <= text.size(); ++k)
+    {
+      if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
+      {
+        char quote = text[k];
+        for (++k; k < text.size() && text[k] != quote; ++k)
+          if (text[k] == '\\')
+            ++k;
+        continue;
+      }
+      if (k < text.size() && text[k] == '(')
+        ++depth;
+      else if (k < text.size() && text[k] == ')')
+        --depth;
+      else if (k == text.size() || (text[k] == ',' && depth == 0))
+      {
+        std::string argument = text.substr(from, k - from);
+        size_t a = argument.find_first_not_of(" \t\r\n"), b = argument.find_last_not_of(" \t\r\n");
+        arguments.push_back(a == std::string::npos ? std::string() : argument.substr(a, b - a + 1));
+        from = k + 1;
+      }
+    }
+    return arguments;
+  }
+
+  // A function-like macro's text with a use's arguments put in as they are written, unexpanded, which is enough to tell
+  // what the text is (callsMacroOfNoConstant): a parameter's name is its argument, `__VA_ARGS__` (or a named variadic
+  // parameter, `args...`) the arguments from the variadic parameter on, `#param` the argument as a string literal, and
+  // `##` joins its neighbours.
+  std::string functionMacroWithArguments(const std::vector<std::string>& params, const std::string& body, const std::vector<std::string>& args)
+  {
+    auto argumentOf = [&](const std::string& name) -> std::optional<std::string>
+    {
+      for (size_t p = 0; p < params.size(); ++p)
+      {
+        const std::string& param = params[p];
+        bool variadic = param.size() >= 3 && param.compare(param.size() - 3, 3, "...") == 0;
+        std::string own = !variadic ? param : param == "..." ? std::string("__VA_ARGS__") : param.substr(0, param.find_last_not_of(" .") + 1);
+        if (own != name)
+          continue;
+        if (!variadic)
+          return p < args.size() ? args[p] : std::string();
+        std::string joined;
+        for (size_t a = p; a < args.size(); ++a)
+          joined += (a > p ? ", " : "") + args[a];
+        return joined;
+      }
+      return std::nullopt;
+    };
+    std::string out;
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        size_t e = i + 1;
+        for (; e < body.size() && body[e] != c; ++e)
+          if (body[e] == '\\')
+            ++e;
+        e = std::min(e + 1, body.size());
+        out.append(body, i, e - i);
+        i = e;
+      }
+      else if (c == '#' && i + 1 < body.size() && body[i + 1] == '#')
+      {
+        while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+          out.pop_back();
+        for (i += 2; i < body.size() && (body[i] == ' ' || body[i] == '\t');)
+          ++i;
+      }
+      else if (c == '#')
+      {
+        size_t n = i + 1;
+        while (n < body.size() && (body[n] == ' ' || body[n] == '\t'))
+          ++n;
+        size_t e = n;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::optional<std::string> argument = argumentOf(body.substr(n, e - n));
+        if (!argument)
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        out += '"';
+        for (char a : *argument)
+        {
+          if (a == '"' || a == '\\')
+            out += '\\';
+          out += a;
+        }
+        out += '"';
+        i = e;
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        std::optional<std::string> argument = isdigit((unsigned char)c) ? std::nullopt : argumentOf(name);
+        out += argument ? *argument : name;
+        i = e;
+      }
+      else
+        out += body[i++];
+    }
+    return out;
+  }
+
   bool namesMacroOfNoConstant(const std::string& body, const std::string& self, const std::map<std::string, std::string>& objects,
-                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth);
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth,
+                              const FunctionMacroLookup* functions);
+  bool callsMacroOfNoConstant(const std::string& body, const FunctionMacroLookup& functions, const std::map<std::string, std::string>& objects,
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0);
 
   // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts, by
   // name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that may
-  // vary or starts an insertion into a stream, or names another of objects whose text is such a value, in turn. A
-  // string's text, a qualified name and spliced text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE
-  // sizeof(SIMD_T)`, a constant) are none.
+  // vary or starts an insertion into a stream, or names another of objects whose text is such a value, or calls a
+  // function-like macro (functions, where given) whose text is, in turn. A string's text, a qualified name and spliced
+  // text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE sizeof(SIMD_T)`, a constant) are none.
   bool textCanBeNoConstant(const std::string& text, const std::map<std::string, std::string>& objects,
-                           const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0)
+                           const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0,
+                           const FunctionMacroLookup* functions = nullptr)
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
     if (readsMemberOrElement(text) || isStreamInsertionBody(text) ||
         (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
       return true;
-    return depth < 8 && namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1);
+    return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||
+                         (functions && callsMacroOfNoConstant(text, *functions, objects, functionMacroNames, varyingNames, depth + 1)));
+  }
+
+  // Whether a macro's text calls a function-like macro (functions: those the place that reads the text sees, by name) whose
+  // text, the use's arguments put in, can be no constant (textCanBeNoConstant), as a function's call in it can be: such an
+  // object-like macro is written out at its uses, where the preprocessor expands the call. A constant would evaluate the
+  // call once, when the program starts: the object-like macro `#define NEXT_ID NEXT_ID_FROM(0)` with `#define
+  // NEXT_ID_FROM(base) (next_id() + (base))` was until 2026-12-08 `const auto NEXT_ID = (next_id() + (0));`, one id for every
+  // use (callsFunction takes a function-like macro's name for no function's), and libmv's logging.h `#define LG VLOG(1)`, a
+  // glog message the stream of each use writes into, was a constant of one message. A name after `.` or `->` is a member's.
+  bool callsMacroOfNoConstant(const std::string& body, const FunctionMacroLookup& functions, const std::map<std::string, std::string>& objects,
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth)
+  {
+    std::string previous; // the last token before i outside literals and comments
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          if (body[i] == '\\')
+            ++i;
+        ++i;
+        previous = "\"";
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isdigit((unsigned char)c))
+      {
+        while (i < body.size() && (isIdentChar(body[i]) || body[i] == '.' || body[i] == '\''))
+          ++i; // (a number, `1.5f`, `0x1'0000`)
+        previous = "0";
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        size_t open = e;
+        while (open < body.size() && (body[open] == ' ' || body[open] == '\t'))
+          ++open;
+        if (open < body.size() && body[open] == '(' && previous != "." && previous != "->")
+          if (FunctionMacroText macro = functions(name); macro.params && macro.body)
+          {
+            size_t close = open + 1;
+            for (int nesting = 1; close < body.size(); ++close)
+              if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
+              {
+                char quote = body[close];
+                for (++close; close < body.size() && body[close] != quote; ++close)
+                  if (body[close] == '\\')
+                    ++close;
+              }
+              else if (body[close] == '(')
+                ++nesting;
+              else if (body[close] == ')' && --nesting == 0)
+                break;
+            if (close < body.size() &&
+                textCanBeNoConstant(functionMacroWithArguments(*macro.params, *macro.body, macroArgumentsOf(body.substr(open + 1, close - open - 1))),
+                                    objects, functionMacroNames, varyingNames, depth, &functions))
+              return true;
+          }
+        previous = std::move(name);
+        i = e;
+      }
+      else if (c == ' ' || c == '\t')
+        ++i;
+      else
+      {
+        previous = c == '-' && i + 1 < body.size() && body[i + 1] == '>' ? "->" : std::string(1, c);
+        i += previous.size();
+      }
+    }
+    return false;
   }
 
   // Whether an object-like macro's body names another macro of objects (other than self) whose text can be no constant
@@ -541,7 +754,8 @@
   // the program starts (until 2026-12-08 `const auto UI_TIME_SCRUB_MARGIN_Y = (23 * ((void)0, U.scale_factor));`, read
   // before Blender read its preferences). A name after `.` or `->` is a member's, a literal's text none.
   bool namesMacroOfNoConstant(const std::string& body, const std::string& self, const std::map<std::string, std::string>& objects,
-                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0)
+                              const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0,
+                              const FunctionMacroLookup* functions = nullptr)
   {
     if (objects.empty())
       return false;
@@ -577,7 +791,8 @@
           ++e;
         std::string name = body.substr(i, e - i);
         if (previous != "." && previous != "->" && name != self)
-          if (auto o = objects.find(name); o != objects.end() && textCanBeNoConstant(o->second, objects, functionMacroNames, varyingNames, depth))
+          if (auto o = objects.find(name);
+              o != objects.end() && textCanBeNoConstant(o->second, objects, functionMacroNames, varyingNames, depth, functions))
             return true;
         previous = std::move(name);
         i = e;
