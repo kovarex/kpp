@@ -211,6 +211,13 @@
     bool pragmaOnce = false;
     uint32_t onceFile = UINT32_MAX;
     FileSet once; // the `#pragma once` files it includes (theirs too)
+    // A run of a header where an #include of an include cycle includes it, as the converter preprocesses the header
+    // (SourceConfiguration's `of`): C's preprocessing of it there, which the includer takes as it is.
+    bool atInclude = false;
+    // The headers such runs preprocessed in it, or in the headers it includes: their guard or `once` file each. C skips
+    // such a header where it is included already, so that an includer where it is (its own preprocessing, which the
+    // cycle reached) has none of the header's macros from it: there it reads otherwise (preprocessText).
+    std::vector<Origin> cycled;
     // Each #if, #ifdef, #ifndef, #elif and #else line whose group C may take there (its parent group taken, no
     // earlier group of its chain), by offset: whether C takes it, and the names its condition read, with their values.
     struct Condition
@@ -1104,8 +1111,10 @@
   // predefines that some files' builds lack (SourceConfiguration's, file-undefines.txt): a header that reads otherwise
   // here only names of these may differ here in a class's or an enum's members (headerDifference's membersMayDiffer).
   // (each with the #include's header as written and whether it is written <header>, which C looks for in the include
-  // directories only, never beside the file that includes it)
-  using IncludedHeader = std::function<const Preprocessed*(const std::string&, bool, const MacroTable&, const std::set<std::string>&)>;
+  // directories only, never beside the file that includes it; `included` with the `once` files included before
+  // there too, and the #include line's offset)
+  using IncludedHeader = std::function<const Preprocessed*(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
+                                                           const FileSet&, uint32_t)>;
   using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
                                                                       const FileSet&, const std::set<std::string>&)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
@@ -1622,8 +1631,9 @@
             }
           }
           // (the file's guard: G of an `#ifndef G` or `#if !defined(G)` that holds the rest of the file, if the next
-          // directive defines it)
-          if (value && holdRestOfFile.count(start) && out.guard.empty() && stack.empty())
+          // directive defines it; where G is defined already, a run of the file where an include cycle includes it
+          // again (SourceConfiguration's atInclude), the guard by which C skips it there)
+          if (holdRestOfFile.count(start) && out.guard.empty() && stack.empty())
             fileGuard = word == "ifndef" ? firstWord(rest) : word == "if" ? negatedDefinedAlone(rest) : std::string();
           condition.taken = value;
           out.conditions[uint32_t(start)] = condition;
@@ -1663,7 +1673,11 @@
         blank(start, end);
       }
       else if (!active)
+      {
+        if (word == "define" && !pendingFileGuard.empty() && firstWord(rest) == pendingFileGuard)
+          out.guard = pendingFileGuard; // (its guard, the file skipped: above)
         blank(start, end);
+      }
       else if (word == "define")
       {
         size_t n = rest.find_first_not_of(" \t");
@@ -1733,7 +1747,7 @@
         {
           std::string name = rest.substr(open + 1, close - open - 1);
           bool angled = rest[open] == '<';
-          const Preprocessed* header = included(name, angled, table, systemDefined);
+          const Preprocessed* header = included(name, angled, table, systemDefined, out.once, uint32_t(start));
           if (header && skips(*header))
             ; // (C skips it here: nothing it defines changes)
           else if (header)
@@ -1743,27 +1757,43 @@
             std::string otherwise;
             // (and whether every such name is a predefine that some files' builds lack, fileUndefined)
             bool membersMayDiffer = fileUndefined != nullptr;
-            for (const auto& [readName, read] : header->reads)
-              if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value) &&
-                  (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skipsOrigin)))
-              {
-                if (otherwise.empty())
-                  otherwise = "its #if lines read " + readName + ", which is " + shown(valueOf(readName)) + " here and " + shown(read.value) + " there";
-                if (!fileUndefined || !fileUndefined->count(readName))
+            // (none in a run of it here, an include cycle's, which is C's preprocessing of it here: Preprocessed::atInclude)
+            if (!header->atInclude)
+              for (const auto& [readName, read] : header->reads)
+                if (!(read.system && systemDefined.count(readName)) && !sameMacro(valueOf(readName), read.value) &&
+                    (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skipsOrigin)))
                 {
-                  membersMayDiffer = false;
-                  break;
+                  if (otherwise.empty())
+                    otherwise = "its #if lines read " + readName + ", which is " + shown(valueOf(readName)) + " here and " + shown(read.value) + " there";
+                  if (!fileUndefined || !fileUndefined->count(readName))
+                  {
+                    membersMayDiffer = false;
+                    break;
+                  }
                 }
-              }
             membersMayDiffer = membersMayDiffer && !otherwise.empty();
             // (or it sets a macro this file may have as no header gives it, where the #include in it that sets it may
             // be one C skips here: perturbed)
-            if (otherwise.empty())
+            if (otherwise.empty() && !header->atInclude)
               for (const std::string& macro : perturbed)
                 if (auto d = header->defined.find(macro); d != header->defined.end() || header->undefined.count(macro))
                 {
                   otherwise = "it leaves " + macro + " " + shown(d != header->defined.end() ? std::optional<std::string>(d->second) : std::nullopt) +
                               " where the converter preprocessed it, and " + macro + " is " + shown(valueOf(macro)) + " here";
+                  break;
+                }
+            // (or it includes a header of an include cycle that C skips here, the header being included already, which the
+            // converter preprocessed in it, its macros all defined after it: Preprocessed::cycled. Bullet's
+            // btVoronoiSimplexSolver.h includes btSimplexSolverInterface.h, which includes it again: where the former
+            // is included first, the latter's #include of it is nothing, and the macros it defines after that #include
+            // are not yet defined.)
+            if (otherwise.empty() && !header->atInclude)
+              for (const Preprocessed::Origin& origin : header->cycled)
+                if (skipsOrigin(origin))
+                {
+                  otherwise = "it includes a header that includes it again (an include cycle), which " + std::string(c ? "C" : "C++") +
+                              " skips here, " + (origin.guard.empty() ? std::string("its `#pragma once` file included already") : origin.guard + " being defined") +
+                              ", and whose macros the converter has after it";
                   break;
                 }
             // C preprocesses it otherwise here: preprocessed so (inContext), taking the groups C skips as read before
@@ -1778,19 +1808,21 @@
                                                                  "which converts a header once: " + otherwise + ", and the converter does not preprocess it "
                                                                  "here as C does (an #include of itself, or one 200 such headers deep)"});
             if (here)
-            {
-              const std::string& is = here->configured;
-              auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
               if (std::string why = headerDifference(*header, *here, table, &afterward, membersMayDiffer); !why.empty())
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
                                                                    "which converts a header once: " + otherwise + ", and " + why +
                                                                    (c ? " (includer-headers.txt gives a header the macros of the header its includers include first)" : "")});
-              // (what C's preprocessing of it here finds wrong, as one of this file's #include lines)
-              for (const auto& [offset, message] : here->systemErrors)
+            // (what C's preprocessing of it here finds wrong, as one of this file's #include lines: such a run's, or one
+            // of an include cycle's)
+            if (const Preprocessed* run = here ? here.get() : header->atInclude ? header : nullptr)
+            {
+              const std::string& is = run->configured;
+              auto lineOf = [&](size_t offset) { return std::to_string(1 + std::count(is.begin(), is.begin() + std::min(offset, is.size()), '\n')); };
+              for (const auto& [offset, message] : run->systemErrors)
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", at its line " + lineOf(offset) + " where included here: " + message});
-              for (const Preprocessed::IncluderError& error : here->includerErrors)
+              for (const Preprocessed::IncluderError& error : run->includerErrors)
                 out.includerErrors.push_back({uint32_t(start), error.header, "an #include of " + spelled + ", at its line " + lineOf(error.at) + " where included here: " + error.message});
-              for (const auto& [offset, line] : here->unread)
+              for (const auto& [offset, line] : run->unread)
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", whose line " + lineOf(offset) + " here, `" + line +
                                                                    "`, the converter does not read to its end"});
             }
@@ -1804,6 +1836,9 @@
             out.once.insert(applied.once);
             if (header->onceFile != UINT32_MAX)
               out.once.insert(header->onceFile);
+            for (const Preprocessed::Origin& origin : applied.cycled)
+              if (std::find(out.cycled.begin(), out.cycled.end(), origin) == out.cycled.end())
+                out.cycled.push_back(origin);
             for (const auto& [name, body] : applied.defined)
             {
               setting(name);

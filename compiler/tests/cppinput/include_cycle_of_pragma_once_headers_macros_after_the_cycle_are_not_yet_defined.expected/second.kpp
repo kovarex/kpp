@@ -1,0 +1,2 @@
+inline i32 secondMode() { return 3; }
+const auto SECOND_DONE = 1;

@@ -1,0 +1,1 @@
+i32 main() { return pathCost() == 1 ? 0 : 1; }
