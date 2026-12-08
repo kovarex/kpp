@@ -1,0 +1,14 @@
+// spec: an enumerator of a scoped enumeration of a class template's instance whose value its fixed underlying type cannot hold, used where no constant is needed (`i32(S<u8>::Dir::South)` in main, `South = 300` of an `enum class Dir : T`), is an error of the code generator with its reason, never the value wrapped to the type
+// found by the Blender thread (2026-12-08), with language/enumerator_value_of_an_instance_its_type_cannot_hold_is_error_where_used: South was 44
+// error: enumerator_value_of_an_instance_its_type_cannot_hold_used_at_run_time_is_error.kpp:10: error: the enumerator South of Dir<uint8> is no constant the compiler could evaluate: the enumerator South of S<uint8>::Dir is 300, which its underlying type uint8 cannot hold ([dcl.enum] 5) (in main())
+template<class T>
+struct S
+{
+  enum class Dir : T
+  {
+    North = 5,
+    South = 300,
+  };
+};
+
+i32 main() { return i32(S<u8>::Dir::South) == i32(S<i16>::Dir::South) ? 0 : 1; }

@@ -1,0 +1,80 @@
+// spec: an enumeration with a fixed underlying type (written, or an enum class's int) holds each enumerator's value in that type, as C++ has it ([dcl.enum] 5): a written value that narrows to it (`INIT = 1 << 7` of an `enum : char`, kpp's char being signed; 300 of a u8, -129 of an i8, -1 of a u32, 0xFFFFFFFF of an i32, 2 of a bool, 1.5 of an i32) and one with no value written past the type's greatest value (`Top = 127, Over` of an i8, after an enum class's 0x7FFFFFFF, after a u64's greatest) are compile errors, also in an unscoped enumeration of a class template's instance, which C++ makes with its class (`At = V` of Table<300>, once per instance), and in an enumeration template; what the type holds (255 of a u8, -128 of an i8, ~0u, i32(0xFFFFFFFF), 1 of a bool, '\xff' of a char, another enumeration's 255, one counted up to the greatest) and an enumeration without a fixed type (0x80000000) are no error
+// found by the Blender thread (2026-12-08): each was built with its value wrapped to the type, Blender's `enum eRegionView3D_ViewLockQuad : char { RV3D_VIEWLOCK_INIT = 1 << 7 }` as -128 (its C++ is built with -funsigned-char: 128), `Big = 300` of a u8 as 44
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:21: error: the enumerator INIT's value narrows 128 (int32) to Quad (char), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:26: error: the enumerator Big's value narrows 300 (int32) to Small (uint8), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:32: error: the enumerator Over, one more than the one before, is 128, which Next's underlying type int8 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:35: error: the enumerator Lowest's value narrows -129 (int32) to Below (int8), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:36: error: the enumerator MinusOne's value narrows -1 (int32) to Unsigned (uint32), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:37: error: the enumerator AllBits's value narrows 4294967295 (uint32) to Signed (int32), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:38: error: the enumerator PastIt, one more than the one before, is 2147483648, which Counted's underlying type int32 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:39: error: the enumerator AllBits64's value narrows 18446744073709551615 (uint64) to Long (int64), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:40: error: the enumerator PastIt64, one more than the one before, is 18446744073709551616, which Unsigned64's underlying type uint64 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:41: error: the enumerator Two's value narrows 2 (int32) to Truth (bool), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:42: error: the enumerator Half's value narrows double to Whole (int32) ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:43: error: the enumerator Sized's value narrows 40000 (uint64) to Short (int16), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:48: error: the enumerator At of Table<300>'s Index is 300, which its underlying type uint8 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:48: error: the enumerator At of Table<427>'s Index is 427, which its underlying type uint8 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:49: error: the enumerator Higher of Table<427>'s Kind, one more than the one before, is 128, which its underlying type int8 cannot hold ([dcl.enum] 5): C++ refuses it
+// error: enumerator_value_its_fixed_type_cannot_hold_is_error.kpp:53: error: the enumerator Off's value narrows 256 (int32) to Named<Tag> (uint8), which cannot hold it ([dcl.enum] 5): C++ refuses it, a cast says it is meant
+enum Quad : char
+{
+  INIT = 1 << 7,
+};
+
+enum class Small : u8
+{
+  Big = 300,
+};
+
+enum Next : i8
+{
+  Top = 127,
+  Over,
+};
+
+enum Below : i8 { Lowest = -129 };
+enum Unsigned : u32 { MinusOne = -1 };
+enum Signed : i32 { AllBits = 0xFFFFFFFF };
+enum class Counted { Greatest = 0x7FFFFFFF, PastIt };
+enum Long : i64 { AllBits64 = 0xFFFFFFFFFFFFFFFFull };
+enum Unsigned64 : u64 { Greatest64 = 0xFFFFFFFFFFFFFFFFull, PastIt64 };
+enum Truth : bool { Two = 2 };
+enum Whole : i32 { Half = 1.5 };
+enum Short : i16 { Sized = sizeof(i32) * 10000 };
+
+template<i32 V>
+struct Table
+{
+  enum Index : u8 { At = V };
+  enum Kind : i8 { Low = V - 300, Higher };
+};
+
+template<class Tag>
+enum class Named : u8 { Off = 256, On };
+
+struct Lights {};
+
+// What each type holds: no error.
+enum Byte : u8 { Full = 255 };
+enum Least : i8 { Least8 = -128 };
+enum AllOnes : u32 { Ones = ~0u };
+enum Cast : i32 { CastBits = i32(0xFFFFFFFF) };
+enum One : bool { Yes = 1 };
+enum Letter : u8 { A = 'a' };
+enum CharOnes : char { Ff = '\xff' };
+enum Copy : u8 { CopyFull = Full };
+enum Free { Big32 = 0x80000000 };
+enum class Last : u8 { Low = 254, High };
+
+i32 main()
+{
+  Table<300> outside;
+  Table<427> pastKind;
+  Table<200> inside;
+  Named<Lights> lights = Named<Lights>::On;
+  (void)lights;
+  (void)outside;
+  (void)pastKind;
+  (void)inside;
+  return 0;
+}

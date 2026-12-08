@@ -1165,6 +1165,17 @@
     // value the evaluator cannot tell is taken to fit unless e is surely no constant.
     // notConstant: e's value is surely none (a conversion function's result that is not constexpr).
     bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false);
+    // An enumerator of an enumeration with a fixed underlying type (written, or an enum class's int), its value just
+    // walked: its value must be one of that type ([dcl.enum] 5, as clang has it). A written value is a converted
+    // constant expression of the type, so one that narrows to it is an error; one with no value written is the one
+    // before plus one, an error past the type's greatest value. count: what the enumerators before left (EnumCount).
+    struct EnumCount
+    {
+      bool first = true;  // no enumerator before: one with no value written is 0
+      bool known = true;  // before is the value of the one before (not: it was no constant this walk could tell, or refused)
+      int64_t before = 0; // that value as the type holds it (an unsigned 64-bit one's bits)
+    };
+    void checkEnumeratorFits(EnumDecl* e, EnumeratorDecl* en, EnumCount& count);
     // Whether e's value is surely no constant: it reads a parameter, a variable that is neither
     // const nor constexpr, a data member, or calls a function that is not constexpr.
     bool surelyNotConstant(const Expr* e, int depth = 0);

@@ -925,6 +925,106 @@ std::string GlobalScope::staticAssertFailure(const StaticAssertDecl* s, const st
   return out;
 }
 
+auto GlobalScope::Impl::enumeratorPastType(const Ty* u, int64_t before, std::string& shown) -> bool
+{
+  if (u->kind == TyKind::Bool)
+  {
+    shown = "2";
+    return before != 0;
+  }
+  if (u->isUnsigned)
+  {
+    uint64_t greatest = u->bits >= 64 ? ~uint64_t(0) : (uint64_t(1) << u->bits) - 1;
+    shown = u->bits >= 64 ? "18446744073709551616" : std::to_string(greatest + 1);
+    return uint64_t(before) == greatest;
+  }
+  int64_t greatest = u->bits >= 64 ? std::numeric_limits<int64_t>::max() : (int64_t(1) << (u->bits - 1)) - 1;
+  shown = u->bits >= 64 ? "9223372036854775808" : std::to_string(greatest + 1);
+  return before == greatest;
+}
+
+auto GlobalScope::Impl::constantFitsType(const ConstValue& v, const Ty* u, std::string& shown) -> bool
+{
+  const Ty* vt = v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  bool big = vt && vt->kind == TyKind::Int && vt->isUnsigned && vt->bits == 64 && v.i < 0;
+  shown = big ? std::to_string(uint64_t(v.i)) : std::to_string(v.i);
+  if (u->kind == TyKind::Bool)
+    return !big && (v.i == 0 || v.i == 1);
+  if (u->isUnsigned)
+    return big ? u->bits == 64 : v.i >= 0 && (u->bits >= 64 || uint64_t(v.i) < (uint64_t(1) << u->bits));
+  return !big && (u->bits >= 64 || (v.i >= -(int64_t(1) << (u->bits - 1)) && v.i < (int64_t(1) << (u->bits - 1))));
+}
+
+auto GlobalScope::Impl::checkInstanceEnumerators(EnumDecl* e, const Ty* cls, const std::string& instance) -> void
+{
+  // (each instance's: the walk of a class template's own body reports none of its errors, Walker::reportCheck, and no
+  // instance's walk comes to its enumerations, whose values the evaluator finds when they are asked for)
+  Subst subst = substFor(cls);
+  if (subst.empty())
+    return;
+  for (const Subst::Pair& p : subst.pairs)
+    if (!p.type || mentionsUnknown(p.type))
+      return; // (an instance whose arguments the checker does not know decides nothing)
+  const Ty* enumType = enumTypeIn(e, &subst);
+  if (!enumType || types.isDependent(enumType) || mentionsUnknown(enumType))
+    return;
+  const Ty* u = e->underlying ? declaredUnderlying(enumType) : types.intType(32);
+  u = u && u->isKnown() && !types.isDependent(u) ? types.unqualified(u) : nullptr;
+  if (!u || !(u->kind == TyKind::Int || u->kind == TyKind::Char || u->kind == TyKind::Bool))
+    return;
+  TokenScope tokenScope(e->file ? e->file->tokens : nullptr, e->file ? e->file->text : std::string_view());
+  LocalStack params;
+  for (Decl* p : effectiveParams(e))
+    if (p->kind == NodeKind::TemplateParamDecl)
+      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (effectiveParams(e).empty())
+    for (const Subst::Pair& p : subst.pairs)
+      if (p.param->kind == NodeKind::TemplateParamDecl)
+        params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  params.enumeratorValuesOf = e->ownScope;
+  Scope* scope = e->ownScope ? e->ownScope : lexicalScopeOf(e);
+  TypeContext in{scope, &params, &subst, e->file ? e->file->tokens : nullptr, e->file ? e->file->text : std::string_view()};
+  std::string of = instance + "'s " + (e->name.empty() ? std::string("unnamed enumeration") : debugName(e->name.last().symbol));
+  bool known = true;
+  int64_t before = -1; // (the first enumerator with no value written is 0)
+  bool first = true;
+  for (Decl* m : e->enumerators)
+  {
+    if (m->kind != NodeKind::EnumeratorDecl)
+      continue;
+    auto* en = static_cast<EnumeratorDecl*>(m);
+    std::string shown;
+    if (en->value)
+    {
+      std::string savedWhy = constWhy();
+      std::optional<ConstValue> v = constValue(constWalkedCopy(en, en->value, e->file, scope, e, &subst), in, 0);
+      constWhy() = savedWhy;
+      known = v && v->kind == ConstValue::Kind::Int;
+      if (known && !constantFitsType(*v, u, shown))
+      {
+        known = false;
+        reportCheckerError(e->file, en->value->token, "the enumerator " + debugName(en->name) + " of " + of + " is " + shown + ", which its underlying type " +
+                                                         types.toString(u, &symbols) + " cannot hold ([dcl.enum] 5): C++ refuses it");
+      }
+      before = known ? v->i : 0;
+    }
+    else if (first)
+    {
+      known = true;
+      before = 0;
+    }
+    else if (known && enumeratorPastType(u, before, shown))
+    {
+      known = false;
+      reportCheckerError(e->file, en->token, "the enumerator " + debugName(en->name) + " of " + of + ", one more than the one before, is " + shown +
+                                                 ", which its underlying type " + types.toString(u, &symbols) + " cannot hold ([dcl.enum] 5): C++ refuses it");
+    }
+    else
+      ++before;
+    first = false;
+  }
+}
+
 auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext& ctx, const std::string& instance, const FunctionDecl* inFunction) -> void
 {
   if (!s->cond)
@@ -1232,10 +1332,35 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // A written value, converted as the enumeration has it. (Off Windows an enumeration without a fixed type is as wide
     // as its enumerators, which are what is being found out: declaredUnderlying. `big = 0x100000000` stays, on Windows it
     // is int.)
+    // An instance's enumerator whose value its fixed underlying type cannot hold is no constant ([dcl.enum] 5), said where
+    // it is used, as C++ makes a scoped enumeration of a class template's instance, and an enumeration template's
+    // instance, where it is used (the walk checks an enumeration outside a class template, checkInstanceEnumerators an
+    // unscoped one of an instance, which C++ makes with its class). Until 2026-12-08 the value was wrapped to the type.
+    const Ty* fixed = nullptr;
+    if (!plain && (e->underlying || e->isClass))
+    {
+      fixed = e->underlying ? declaredUnderlying(enumType) : types.intType(32);
+      fixed = fixed && fixed->isKnown() && !types.isDependent(fixed) ? types.unqualified(fixed) : nullptr;
+      if (fixed && !(fixed->kind == TyKind::Int || fixed->kind == TyKind::Char || fixed->kind == TyKind::Bool))
+        fixed = nullptr;
+    }
+    auto notHeld = [&](EnumeratorDecl* cur, const std::string& shown)
+    {
+      // (an enumeration of a class template's instance named through its class, `S<uint8>::Dir`, not as its type prints)
+      std::string of = types.toString(enumType, &symbols);
+      if (e->parent && e->parent->kind == NodeKind::ClassDecl && e->templateParams.empty() && !e->name.empty() && !enumType->args.empty())
+        of = types.toString(types.classType(e->parent, enumType->args), &symbols) + "::" + debugName(e->name.last().symbol);
+      constWhy() = "the enumerator " + debugName(cur->name) + " of " + of + " is " + shown + ", which its underlying type " + types.toString(fixed, &symbols) +
+                   " cannot hold ([dcl.enum] 5)";
+      return std::optional<ConstValue>();
+    };
     auto writtenValue = [&](EnumeratorDecl* cur) -> std::optional<ConstValue>
     {
       // (its value as a walk of it typed it: constWalkedCopy)
       std::optional<ConstValue> written = constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1);
+      std::string shown;
+      if (fixed && written && written->kind == ConstValue::Kind::Int && !constantFitsType(*written, fixed, shown))
+        return notHeld(cur, shown);
       bool holdsItsValue = written && written->kind == ConstValue::Kind::Int && !e->underlying && !e->isClass && types.longBits() == 64;
       return holdsItsValue ? ConstValue::integer(written->i, enumType) : constConverted(written, enumType);
     };
@@ -1294,6 +1419,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // d that does not evaluate leaves d's value as before, its reason as it was at d, nothing kept)
     std::optional<ConstValue> asked;
     std::string whyAtAsked;
+    bool firstEnumerator = true;
     for (Decl* m : e->enumerators)
     {
       if (m->kind != NodeKind::EnumeratorDecl)
@@ -1310,6 +1436,14 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         }
         next = *v;
       }
+      else if (fixed && !firstEnumerator)
+      {
+        // (the one before plus one: past the type's greatest value, or after a value past it)
+        std::string shown;
+        if (enumeratorPastType(fixed, next.i - 1, shown) || !constantFitsType(ConstValue::integer(next.i, fixed), fixed, shown))
+          return notHeld(cur, shown);
+      }
+      firstEnumerator = false;
       if (cur == d)
       {
         if (!plain)

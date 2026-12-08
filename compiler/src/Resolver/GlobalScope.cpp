@@ -677,6 +677,12 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
             impl->reportCheckerError(c->file, m->token, name + " overrides a virtual function in " + instance + ": write `" + old + " override`, not `" + old + "`");
         }
     }
+    // An unscoped enumeration of the instance with a fixed underlying type, which C++ makes with its class: the values
+    // its arguments give are values of that type (a scoped one is made where it is used: the evaluator's).
+    if (c->file && !c->file->isImported)
+      for (Decl* m : membersRead(c))
+        if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->underlying && !static_cast<EnumDecl*>(m)->isClass)
+          impl->checkInstanceEnumerators(static_cast<EnumDecl*>(m), cls, impl->types.toString(cls, &impl->symbols));
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);
