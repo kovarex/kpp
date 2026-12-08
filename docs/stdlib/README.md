@@ -32,7 +32,7 @@ Files:
   piecewise constructor (std::tuple and its helpers).
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables
   (std::thread, std::mutex, std::unique_lock, std::condition_variable).
-- [Atomic](atomic.md): values that threads share without locks; Atomic<SharedPtr<T>>.
+- [Atomic](atomic.md): values that threads share without locks; AtomicRef<T>; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), and Endian (std::endian).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
 - [The system's version](osversion.md): osAtLeast(MacOS(10, 15)), for `__builtin_available`.

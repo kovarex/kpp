@@ -50,6 +50,24 @@ Members:
   changed and then waits on; notifyOne may wake more than one). Waiting blocks in a lock and
   condition variable chosen by the Atomic's address, not lock-free.
 
+## AtomicRef<T>
+
+The operations of `Atomic<T>` on a T that lives elsewhere (C++'s `atomic_ref`): a field of a struct, an element
+of an array, a local that threads share for a while. T is what `Atomic<T>` takes, and every operation is
+lock-free. While an AtomicRef to an object is in use, every access to the object that may race with it goes
+through an AtomicRef (or an Atomic) too.
+
+- `AtomicRef(T& object)`: the object must be aligned to `required_alignment`, which is `sizeof(T)`; a debug
+  build asserts it. A struct of two `i32` is aligned to 4 where it is declared, so it needs `alignas(8)`.
+- A copy refers to the same object; an AtomicRef is not assignable from another (`= value` stores).
+- The members of `Atomic<T>` for small T, each `const` (they change the object, not the AtomicRef), with the
+  same memory orders: `load`, `store`, `= value`, the conversion to T, `exchange`, `compareExchange` and
+  `compare_exchange_strong`/`_weak`, the arithmetic and bitwise operations of its kind of T, `==`, `wait`,
+  `notifyOne`/`notify_one`, `notifyAll`/`notify_all`, `is_lock_free()`.
+- `address()`: the object. `required_alignment`, `is_always_lock_free` (true), `value_type`, `difference_type`.
+- An AtomicRef works on the object as an `Atomic<T>` at its address does: AtomicRefs to one object, and an
+  Atomic there, wait for and notify each other.
+
 ## Atomic<SharedPtr<T>>
 
 A SharedPtr that threads load and store as a whole (the reference counts of SharedPtr are atomic
@@ -74,4 +92,5 @@ against the same thread (what the compiler may move, not the processor).
 
 *Differences from C++*: an order C++ leaves undefined for an operation is sequentially consistent,
 `compare_exchange_weak` never fails spuriously, `Atomic<SharedPtr<T>>` takes its lock whatever the
-order, and there is no Atomic of a type larger than 8 bytes other than SharedPtr.
+order, and there is no Atomic of a type larger than 8 bytes other than SharedPtr, nor an AtomicRef of one.
+An AtomicRef of an object not aligned to `required_alignment` is an assertion failure in a debug build.

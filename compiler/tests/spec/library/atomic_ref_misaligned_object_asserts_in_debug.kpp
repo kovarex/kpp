@@ -1,0 +1,50 @@
+// spec: in a debug build an AtomicRef of an object that is not aligned to its size (required_alignment) is an assertion failure where it is made, where C++ leaves it undefined: a struct of two i32 after an i32 in another struct (aligned to 4, not 8), an i32 at an odd address; a release build checks none of it
+// run:
+extern "C" void kpp_assert_failed([[maybe_unused]] const char* file, [[maybe_unused]] i32 line, [[maybe_unused]] i32 column,
+                                  const char* text)
+{
+  std::println("assertion failed: ", std::StringView(text));
+  throw 1;
+}
+
+struct Pair32
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i32 head = 0;
+  Pair32 pair;
+};
+
+template<typename F>
+void expectFailure(const char* what, F f)
+{
+  try
+  {
+    f();
+    std::println(std::StringView(what), ": no failure");
+  }
+  catch (i32)
+  {
+  }
+}
+
+int main()
+{
+  if constexpr (!config::debug)
+  {
+    std::println("release: unchecked");
+    return 0;
+  }
+  alignas(8) Holder holder;
+  expectFailure("Pair32 at 4", [&] { std::AtomicRef<Pair32> ref(holder.pair); (void)ref; });
+  alignas(8) u8 bytes[16] = {};
+  expectFailure("i32 at 1", [&] { std::AtomicRef<i32> ref(*(i32*)(bytes + 1)); (void)ref; });
+  std::AtomicRef<i32> aligned(holder.head);
+  aligned.store(3);
+  std::println(holder.head);
+  return 0;
+}

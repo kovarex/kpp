@@ -1,0 +1,89 @@
+// spec: AtomicRef<T> (std::atomic_ref) does Atomic's operations on a T that lives elsewhere, of each size and kind Atomic takes (an integer, a double, a 16-bit field beside others, an enum, a bool, a small struct aligned to its size, a pointer moved by elements), each with and without a memory order; a copy refers to the same object; threads adding through their own AtomicRefs to one plain counter lose no addition; wait through one AtomicRef returns once a store and notify through another changes the value
+enum class Mode : u8 { Off, On, Heavy };
+
+struct Pair32
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+struct Stats
+{
+  i64 count = 0;
+  f64 progress = 0.5;
+  u32 flags = 0;
+  u16 small = 7;
+  Mode mode = Mode::Off;
+  bool done = false;
+};
+
+int main()
+{
+  Stats stats;
+  std::AtomicRef<i64> count(stats.count);
+  count.store(5);
+  count += 3;
+  count.fetchAdd(2, std::MemoryOrder::relaxed);
+  i64 before = count.fetch_sub(4, std::memory_order_acq_rel);
+  ++count;
+  std::AtomicRef<i64> same = count;
+  same.exchange(40, std::MemoryOrder::release);
+  i64 expected = 41;
+  bool swapped = same.compareExchange(expected, 50);
+  bool swappedAgain = same.compare_exchange_strong(expected, 50, std::MemoryOrder::acq_rel, std::MemoryOrder::acquire);
+  std::AtomicRef<f64> progress(stats.progress);
+  progress.fetchAdd(0.25, std::MemoryOrder::relaxed);
+  progress += 0.125;
+  std::AtomicRef<u32> flags(stats.flags);
+  flags.fetchOr(0b1010u);
+  flags.fetchAnd(0b0011u, std::MemoryOrder::acquire);
+  u32 beforeXor = flags.fetch_xor(0b0110u, std::memory_order_release);
+  std::AtomicRef<u16> small(stats.small);
+  small -= 2;
+  std::AtomicRef<Mode> mode(stats.mode);
+  mode = Mode::Heavy;
+  std::AtomicRef<bool> done(stats.done);
+  done.store(true, std::MemoryOrder::seq_cst);
+  alignas(8) Pair32 pair{1, 2};
+  std::AtomicRef<Pair32> pairRef(pair);
+  pairRef.store(Pair32{3, 4});
+  i32 numbers[3] = {10, 20, 30};
+  i32* cursor = &numbers[0];
+  std::AtomicRef<i32*> cursorRef(cursor);
+  cursorRef.fetch_add(2, std::memory_order_relaxed);
+  cursorRef--;
+  std::println(stats.count, " ", before, " ", swapped, " ", expected, " ", swappedAgain);
+  std::println(stats.progress, " ", stats.flags, " ", beforeXor, " ", stats.small, " ", stats.mode, " ", stats.done);
+  i64 acquired = count.load(std::MemoryOrder::acquire);
+  std::println(pair.a, " ", pair.b, " ", *cursor, " ", cursorRef.address() == &cursor, " ", acquired);
+  std::println(sizeof(std::AtomicRef<i64>), " ", std::AtomicRef<Pair32>::required_alignment, " ",
+               std::AtomicRef<u16>::is_always_lock_free, " ", small.is_lock_free());
+
+  i32 hits = 0;
+  std::Vector<std::Thread> threads;
+  for (i32 i = 0; i < 4; ++i)
+    threads.emplace_back(
+      [&]()
+      {
+        std::AtomicRef<i32> ref(hits);
+        for (i32 n = 0; n < 1000; ++n)
+          ref.fetchAdd(1, std::MemoryOrder::relaxed);
+      });
+  for (std::Thread& t : threads)
+    t.join();
+
+  bool ready = false;
+  i32 seen = 0;
+  std::Thread waiter(
+    [&]()
+    {
+      std::AtomicRef<bool>(ready).wait(false, std::MemoryOrder::acquire);
+      seen = 1;
+    });
+  std::AtomicRef<bool> readyRef(ready);
+  readyRef.store(true, std::MemoryOrder::release);
+  readyRef.notifyAll();
+  waiter.join();
+  std::println(hits, " ", ready, " ", seen);
+  return 0;
+}
