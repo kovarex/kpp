@@ -1,0 +1,35 @@
+// spec: a qualified name of a namespace that declares none of it is what the namespaces its using-directives nominate declare, all of them, and where one declares none, what its own directives' namespaces declare ([namespace.qual] 2): functions of the name in two of them are one overload set (`2 1 2 5 5`)
+// factorio: none; found beside Blender's transitive using-directives; until 2026-12-08 kpp took the first nominated namespace's functions alone, so `Both::pick(2.5)` called First::pick(i32) silently, and a name two directives away was not declared
+namespace First
+{
+  i32 pick(i32) { return 1; }
+
+  struct Only
+  {
+    i32 v = 5;
+  };
+}
+
+namespace Second
+{
+  i32 pick(f64) { return 2; }
+}
+
+namespace Both
+{
+  using namespace First;
+  using namespace Second;
+}
+
+namespace Deeper
+{
+  using namespace Both;
+}
+
+int main()
+{
+  Both::Only only;
+  Deeper::Only deep;
+  std::println(Both::pick(2.5), " ", Both::pick(1), " ", Deeper::pick(2.5), " ", only.v, " ", deep.v);
+  return 0;
+}
