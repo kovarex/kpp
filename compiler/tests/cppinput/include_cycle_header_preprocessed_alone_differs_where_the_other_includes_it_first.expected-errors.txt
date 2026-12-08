@@ -1,0 +1,3 @@
+# b.h includes a.h after defining FROM_B, which a.h tests before its #include of b.h: the converter converts a.h
+# as a file that includes it first has it, without FROM_B, and refuses b.h's #include of it, where C++ reads it with FROM_B.
+b.h:4: error: an #include of "a.h", which reaches this file again by its own #include lines (an include cycle): C++ preprocesses it otherwise here, where a file includes this one first, than the converter, which converts a header once, as a file that includes it first has it: line 9 is read here, and dropped where the converter preprocessed it

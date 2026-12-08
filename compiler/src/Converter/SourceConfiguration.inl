@@ -1064,7 +1064,8 @@ struct SourceConfiguration::Impl
   // switches): the configured text, the branches it leaves out blank.
   std::string interfaceConfigured(size_t i)
   {
-    return preprocessText(texts[i], [&](const std::string& name, bool angled, const MacroTable&, const std::set<std::string>&) -> const Preprocessed*
+    return preprocessText(texts[i], [&](const std::string& name, bool angled, const MacroTable&, const std::set<std::string>&, const FileSet&,
+                                        uint32_t) -> const Preprocessed*
     {
       size_t j = resolve(i, name, angled);
       return j == SIZE_MAX ? nullptr : of(j);
@@ -1127,15 +1128,46 @@ struct SourceConfiguration::Impl
     return provider;
   }
 
-  // File i preprocessed, once; includerTable, when its includer `includer` is preprocessing an #include of it: the
-  // macros there, and which of them a system header gave.
-  const Preprocessed* of(size_t i, size_t includer = SIZE_MAX, const MacroTable* includerTable = nullptr,
-                         const std::set<std::string>* includerSystem = nullptr)
+  // An #include line that a file's preprocessing reads: the file, the macros there, which of them a system header gave,
+  // the `#pragma once` files included before there, the line's offset, and its header as written and whether it is
+  // written <header>.
+  struct IncludeSite
+  {
+    size_t includer;
+    const MacroTable& table;
+    const std::set<std::string>& system;
+    const FileSet& once;
+    uint32_t at;
+    const std::string& name;
+    bool angled;
+  };
+
+  // The headers file i's #include lines include, as `of` has them (with the files that include each, includers, but
+  // in a run of the file where it is included, headerInContext).
+  IncludedHeader includedBy(size_t i, bool recordIncluders = true)
+  {
+    return [this, i, recordIncluders](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem,
+                                      const FileSet& hereOnce, uint32_t at) -> const Preprocessed*
+    {
+      size_t j = resolve(i, name, angled);
+      if (j == SIZE_MAX)
+        return nullptr;
+      if (recordIncluders)
+        includers[j].insert(i);
+      IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
+      return of(j, &site);
+    };
+  }
+
+  // File i preprocessed, once; `site`, where an #include line includes it. One being preprocessed, which an #include
+  // of an include cycle includes again, is preprocessed there (atInclude).
+  const Preprocessed* of(size_t i, const IncludeSite* site = nullptr)
   {
     if (state[i] == 2)
       return results[i].get();
     if (state[i] == 1)
-      return nullptr;
+      return site ? atInclude(i, *site) : nullptr;
+    size_t includer = site ? site->includer : SIZE_MAX;
     // (C: a header its includers give a provider's macros first, includer-headers.txt: configured with them. A
     // provider that includes the header itself gives the macros it has where it includes it (curl's curl_setup.h,
     // which includes the configuration, defines its own macros and then includes curl_setup_once.h, which tests
@@ -1163,11 +1195,11 @@ struct SourceConfiguration::Impl
     if (!providerName.empty())
     {
       bool reached = provider != SIZE_MAX && (provider == includer || (includer != SIZE_MAX && runOf[includer] == provider));
-      if (reached && provider != i && includerTable)
+      if (reached && provider != i && site)
       {
-        withProvider = *includerTable;
+        withProvider = site->table;
         base = &withProvider;
-        baseSystem = includerSystem;
+        baseSystem = &site->system;
         runOf[i] = provider;
       }
       else if (const Preprocessed* p = provider == SIZE_MAX || state[provider] != 2 ? nullptr : results[provider].get())
@@ -1189,19 +1221,175 @@ struct SourceConfiguration::Impl
                 paths[i].string().c_str(), providerName.c_str(),
                 includer == SIZE_MAX ? "no file" : paths[includer].string().c_str(), providerName.c_str());
     }
-    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], [&](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem) -> const Preprocessed*
-    {
-      size_t j = resolve(i, name, angled);
-      if (j != SIZE_MAX)
-        includers[j].insert(i);
-      return j == SIZE_MAX ? nullptr : of(j, i, &here, &hereSystem);
-    }, &defines, base, cBuild, includedSystemHeaders(), baseSystem, headerInContext(i), nullptr, nullptr, nullptr, &varying, &fileUndefined));
+    // (a `#pragma once` file is one C skips where it includes itself again: atInclude)
+    FileSet self;
+    if (pragmaOnceOutsideGroups(i))
+      self.insert(uint32_t(i));
+    auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
+                                                                headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
     state[i] = 2;
+    checkCycles(i);
     return results[i].get();
   }
+
+  // File i, being preprocessed (of), where an #include line of an include cycle includes it again (site): preprocessed
+  // there, as C preprocesses it there, which the includer takes as it is (Preprocessed::atInclude). Bullet's
+  // btSimplexSolverInterface.h defines NO_VIRTUAL_INTERFACE and includes btVoronoiSimplexSolver.h, which includes it
+  // and tests the name: until 2026-12-08 the #include of a file being preprocessed was nothing, so that the latter,
+  // preprocessed inside the former, had no NO_VIRTUAL_INTERFACE, and its class derived from btSimplexSolverInterface,
+  // which the former defines as the class itself. C skips it where its `#pragma once` file was included; null past
+  // 200 such runs deep. The converter converts file i as `of` preprocesses it, from its first line, which is how a file
+  // that includes file i first has it: one that includes the includer first has file i as this run, and where the
+  // two differ the conversion would differ from C there (checkCycles).
+  const Preprocessed* atInclude(size_t i, const IncludeSite& site)
+  {
+    CycleRun cycle;
+    cycle.file = i;
+    cycle.includer = site.includer;
+    cycle.at = site.at;
+    cycle.name = site.name;
+    cycle.angled = site.angled;
+    if (site.once.count(uint32_t(i)))
+    {
+      // (C skips it there, `once` holding it: so does the includer)
+      cycle.run = std::make_unique<Preprocessed>();
+      cycle.run->atInclude = true;
+      cycle.run->pragmaOnce = true;
+      cycle.run->onceFile = uint32_t(i);
+    }
+    else
+    {
+      if (cycleDepth >= 200)
+        return nullptr;
+      FileSet once = site.once;
+      if (pragmaOnceOutsideGroups(i))
+        once.insert(uint32_t(i));
+      ++cycleDepth;
+      cycle.run = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, &site.table, cBuild, includedSystemHeaders(),
+                                                                &site.system, headerInContext(i), &once, nullptr, nullptr, &varying, &fileUndefined));
+      --cycleDepth;
+      Preprocessed& run = *cycle.run;
+      run.atInclude = true;
+      if (run.pragmaOnce && run.guard.empty())
+        run.onceFile = uint32_t(i);
+      Preprocessed::Origin origin{run.guard, run.onceFile};
+      if (std::find(run.cycled.begin(), run.cycled.end(), origin) == run.cycled.end())
+        run.cycled.push_back(origin);
+      // (compared with file i as `of` has it, unless C skips it there, its guard defined)
+      if (run.guard.empty() || !site.table.count(run.guard))
+      {
+        cycle.table = site.table;
+        cycle.system = site.system;
+        cycle.once = site.once;
+        cycle.compared = true;
+      }
+    }
+    cycles.push_back(std::move(cycle));
+    return cycles.back().run.get();
+  }
+
+  // File i's runs where an #include of an include cycle included it while it was preprocessed (atInclude), now that
+  // `of` has preprocessed it: where C reads a run's lines otherwise than the converter, which converts the file as
+  // `of` has it, an error at the #include line (cycleErrors), as at any #include where C reads a header otherwise
+  // than the converter (preprocessText): its lines, or a macro its lines use.
+  void checkCycles(size_t i)
+  {
+    const Preprocessed& converted = *results[i];
+    for (CycleRun& cycle : cycles)
+      if (cycle.file == i && cycle.compared)
+      {
+        // (as preprocessText's #include of a header: whether only predefines that some files' builds lack read otherwise)
+        auto skips = [&](const Preprocessed::Origin& origin)
+        {
+          return origin.onceFile != UINT32_MAX ? cycle.once.count(origin.onceFile) : !origin.guard.empty() && cycle.table.count(origin.guard) != 0;
+        };
+        bool otherwise = false, membersMayDiffer = !fileUndefined.empty();
+        for (const auto& [name, read] : converted.reads)
+        {
+          auto t = cycle.table.find(name);
+          std::optional<std::string> value = t == cycle.table.end() ? std::nullopt : std::optional<std::string>(t->second);
+          if (!(read.system && cycle.system.count(name)) && !sameMacro(value, read.value) &&
+              (read.origins.empty() || !std::all_of(read.origins.begin(), read.origins.end(), skips)))
+          {
+            otherwise = true;
+            if (!fileUndefined.count(name))
+            {
+              membersMayDiffer = false;
+              break;
+            }
+          }
+        }
+        if (std::string why = headerDifference(converted, *cycle.run, cycle.table, nullptr, membersMayDiffer && otherwise); !why.empty())
+          cycleErrors.push_back({cycle.includer, Preprocessed::IncluderError{cycle.at, cycle.name,
+                                                                             "an #include of " + (cycle.angled ? "<" + cycle.name + ">" : "\"" + cycle.name + "\"") +
+                                                                             ", which reaches this file again by its own #include "
+                                                                             "lines (an include cycle): " + (cBuild ? "C" : "C++") + " preprocesses it otherwise here, "
+                                                                             "where a file includes this one first, than the converter, which converts a header once, "
+                                                                             "as a file that includes it first has it: " + why}});
+      }
+    std::erase_if(cycles, [&](const CycleRun& cycle) { return cycle.file == i; });
+  }
+
+  // Whether file i has a `#pragma once` line outside its #if groups, which C reads wherever it includes the file.
+  bool pragmaOnceOutsideGroups(size_t i)
+  {
+    if (pragmaOnceFiles.empty())
+      pragmaOnceFiles.assign(texts.size(), -1);
+    if (pragmaOnceFiles[i] >= 0)
+      return pragmaOnceFiles[i] != 0;
+    std::string_view text = texts[i];
+    int depth = 0;
+    bool once = false;
+    for (size_t pos = 0; pos < text.size() && !once;)
+    {
+      size_t end = logicalLineEnd(text, pos, false);
+      size_t p = text.find_first_not_of(" \t", pos);
+      if (p < end && text[p] == '#')
+      {
+        size_t w = text.find_first_not_of(" \t", p + 1);
+        size_t e = w;
+        while (e < end && isalpha((unsigned char)text[e]))
+          ++e;
+        std::string_view word = w < end ? text.substr(w, e - w) : std::string_view();
+        if (word == "if" || word == "ifdef" || word == "ifndef")
+          ++depth;
+        else if (word == "endif")
+          --depth;
+        else if (word == "pragma" && depth == 0)
+        {
+          size_t o = text.find_first_not_of(" \t", e);
+          once = o < end && text.compare(o, 4, "once") == 0 && (o + 4 >= end || !isIdentChar(text[o + 4]));
+        }
+      }
+      pos = end + 1;
+    }
+    pragmaOnceFiles[i] = once ? 1 : 0;
+    return once;
+  }
+
+  // An include cycle's run (atInclude) of a file, kept until `of` has preprocessed the file: compared with it there,
+  // with the macros, the system header names and the `once` files where it was included, unless C skips it there.
+  struct CycleRun
+  {
+    size_t file = 0, includer = 0;
+    uint32_t at = 0;
+    std::string name;
+    bool angled = false;
+    std::unique_ptr<Preprocessed> run;
+    bool compared = false;
+    MacroTable table;
+    std::set<std::string> system;
+    FileSet once;
+  };
+  std::vector<CycleRun> cycles;
+  int cycleDepth = 0;
+  // The errors checkCycles found, with the file whose #include line each is at, which SourceConfiguration's constructor
+  // gives that file (Preprocessed::includerErrors) once every file is preprocessed.
+  std::vector<std::pair<size_t, Preprocessed::IncluderError>> cycleErrors;
+  std::vector<signed char> pragmaOnceFiles; // (pragmaOnceOutsideGroups: -1 not yet known)
 
   // File i's #include of a header that reads otherwise there than where it was preprocessed, of: the header
   // preprocessed as C does there (preprocessText's inContext), beside its preprocessing by of (`converted`), its own
@@ -1215,12 +1403,8 @@ struct SourceConfiguration::Impl
       if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
         return nullptr;
       ++contextDepth;
-      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], [&](const std::string& inner, bool innerAngled, const MacroTable& there, const std::set<std::string>& thereSystem) -> const Preprocessed*
-      {
-        size_t k = resolve(j, inner, innerAngled);
-        return k == SIZE_MAX ? nullptr : of(k, j, &there, &thereSystem);
-      }, &defines, &here, cBuild, includedSystemHeaders(), &hereSystem, headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying,
-         &fileUndefined));
+      auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], includedBy(j, false), &defines, &here, cBuild, includedSystemHeaders(), &hereSystem,
+                                                                  headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying, &fileUndefined));
       --contextDepth;
       if (result->pragmaOnce && result->guard.empty())
         result->onceFile = uint32_t(j);

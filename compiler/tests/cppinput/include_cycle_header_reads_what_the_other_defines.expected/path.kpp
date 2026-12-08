@@ -1,0 +1,3 @@
+// macro written out at its uses: PATH_H
+
+inline i32 pathCost() { return 1; }

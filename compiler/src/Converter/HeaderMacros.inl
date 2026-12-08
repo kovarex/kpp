@@ -753,6 +753,11 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     }
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
+  // (the #include lines of an include cycle's that C reads otherwise than the converter: checkCycles; one at a line)
+  std::set<std::pair<size_t, uint32_t>> cycleErrorAt;
+  for (auto& [file, error] : impl->cycleErrors)
+    if (cycleErrorAt.insert({file, error.at}).second)
+      impl->results[file]->includerErrors.push_back(std::move(error));
   if (cSources)
   {
     std::vector<const std::string*> configured;
