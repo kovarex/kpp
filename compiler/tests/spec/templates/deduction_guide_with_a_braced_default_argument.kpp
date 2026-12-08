@@ -1,0 +1,23 @@
+// spec: a deduction guide's parameter whose default argument is a braced list (`template<typename It> Pool(It, It, usize = {}) -> Pool<i64>;`) is a guide's parameter, as one whose default is not braced
+// found converting oneTBB, whose concurrent_unordered_map guides have `std::size_t = {}`: the braces ended the parser's look for the `->` after the guide's parameters, and it read the guide as a declaration that declares nothing
+template<typename T>
+struct Pool
+{
+  template<typename It>
+  Pool(It first, It last, usize reserve = {}) : count(usize(last - first) + reserve) {}
+
+  usize count = 0;
+  T total = 0;
+};
+
+template<typename It>
+Pool(It, It, usize = {}) -> Pool<i64>;
+
+int main()
+{
+  i32 values[3] = {1, 2, 3};
+  Pool pool(values, values + 3, 2);
+  Pool other(values, values + 1);
+  std::println(pool.count, " ", other.count, " ", sizeof(pool.total));
+  return 0;
+}

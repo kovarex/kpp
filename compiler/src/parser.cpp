@@ -1812,18 +1812,27 @@ namespace
       }
     }
 
-    // At `(`: is the balanced parameter list followed by `->` (a deduction guide)?
+    // At `(`: is the balanced parameter list followed by `->` (a deduction guide)? A parameter's braced default
+    // argument, `std::size_t = {}` (oneTBB's concurrent_unordered_map guides), is in the list.
     bool deductionGuideAhead() const
     {
-      int depth = 0;
+      int depth = 0, braces = 0;
       for (uint32_t i = pos; i < toks.size(); ++i)
       {
-        if (toks[i].is(P::LParen))
+        if (toks[i].getKind() == TokenKind::End || (braces == 0 && toks[i].is(P::Semi)))
+          return false;
+        if (toks[i].is(P::LBrace))
+        {
+          if (depth == 0)
+            return false;
+          ++braces;
+        }
+        else if (toks[i].is(P::RBrace) && --braces < 0)
+          return false;
+        else if (toks[i].is(P::LParen))
           ++depth;
         else if (toks[i].is(P::RParen) && --depth == 0)
-          return i + 1 < toks.size() && toks[i + 1].is(P::Arrow);
-        else if (toks[i].is(P::Semi) || toks[i].is(P::LBrace) || toks[i].getKind() == TokenKind::End)
-          return false;
+          return braces == 0 && i + 1 < toks.size() && toks[i + 1].is(P::Arrow);
       }
       return false;
     }
