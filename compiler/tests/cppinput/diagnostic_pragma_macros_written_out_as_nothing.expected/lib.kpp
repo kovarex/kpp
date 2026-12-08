@@ -1,0 +1,17 @@
+/* A library's diagnostic pragmas in macros, as json.hpp's hedley macros: clang's on clang, nothing elsewhere. */
+// macro written out at its uses: LIB_DIAGNOSTIC_PUSH
+// macro written out at its uses: LIB_DIAGNOSTIC_POP
+// macro written out at its uses: LIB_DIAGNOSTIC_DISABLE_UNUSED
+
+namespace lib
+{
+class Twice
+{
+  public:
+
+    i32 of(i32 value) const
+    {
+        return value * 2;
+    }
+};
+}  // namespace lib

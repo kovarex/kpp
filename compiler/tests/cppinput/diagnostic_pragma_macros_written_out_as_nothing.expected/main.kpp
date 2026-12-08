@@ -1,0 +1,5 @@
+i32 main()
+{
+    lib::Twice twice;
+    return twice.of(21) == 42 ? 0 : 1;
+}

@@ -1,0 +1,17 @@
+/* A macro of a template's head and one of the type it is the head of, as json.hpp's NLOHMANN_BASIC_JSON_TPL_DECLARATION
+ * and NLOHMANN_BASIC_JSON_TPL before the functions of a basic_json. */
+// macro written out at its uses: LIB_ARRAY_TEMPLATE
+// macro written out at its uses: LIB_ARRAY
+
+namespace lib
+{
+template<typename ValueType, i32 Size>
+class Array
+{
+  public:
+    ValueType values[Size] = {};
+};
+
+template<typename ValueType, i32 Size>
+usize size(const Array<ValueType, Size>&) { return Size; }
+}  // namespace lib

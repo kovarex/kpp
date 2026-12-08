@@ -279,11 +279,13 @@
       else if (body[i] == ')')
         --depth;
     // (and C++'s constexpr and the like: fast_float's `#define FASTFLOAT_CONSTEXPR14 constexpr`, until 2026-12-07 left with
-    // a TODO, its name standing before the function)
+    // a TODO, its name standing before the function; and an access specifier: json.hpp's `#define
+    // JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests' build, used as a label in its class, until 2026-12-08 a
+    // constant `= private;` that kpp refuses)
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
                                                 "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
-                                                "constexpr", "consteval", "constinit", "thread_local"};
+                                                "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private"};
     bool keyword = false;
     size_t identifiers = 0;
     std::string last;

@@ -2598,12 +2598,55 @@ namespace
     return {depth, closesOutside};
   }
 
+  // Whether a macro's text (collapsed, without comments) is clang's or GCC's diagnostic pragma operators alone, one or
+  // more: `_Pragma("clang diagnostic push")`, json.hpp's JSON_HEDLEY_DIAGNOSTIC_PUSH on Linux, which say nothing of the
+  // code but which warnings the compiler gives.
+  bool diagnosticPragmasOnly(const std::string& text)
+  {
+    bool lineStart = false, any = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Word || text.compare(token.begin, token.end - token.begin, "_Pragma") != 0 ||
+          !cppNextTextToken(text, i, lineStart, token) || text[token.begin] != '(' || !cppNextTextToken(text, i, lineStart, token) ||
+          token.kind != CToken::Kind::Literal || !(text.compare(token.begin, 18, "\"clang diagnostic ") == 0 ||
+                                                   text.compare(token.begin, 16, "\"GCC diagnostic ") == 0) ||
+          !cppNextTextToken(text, i, lineStart, token) || text[token.begin] != ')')
+        return false;
+      any = true;
+    }
+    return any;
+  }
+
+  // Whether a macro's text (collapsed, without comments) is a template's head alone, `template<...>`: json.hpp's
+  // NLOHMANN_BASIC_JSON_TPL_DECLARATION, basic_json's eleven parameters, before the functions of a basic_json.
+  bool templateHead(const std::string& text)
+  {
+    size_t open = text.compare(0, 8, "template") == 0 ? text.find_first_not_of(' ', 8) : std::string::npos;
+    if (open == std::string::npos || text[open] != '<')
+      return false;
+    int angles = 0, parentheses = 0;
+    for (size_t i = open; i < text.size(); ++i)
+      if (size_t end = cMacroLiteralEnd(text, i); end != i)
+        i = end;
+      else if (text[i] == '(')
+        ++parentheses;
+      else if (text[i] == ')')
+        --parentheses;
+      else if (text[i] == '<' && parentheses == 0)
+        ++angles;
+      else if (text[i] == '>' && parentheses == 0 && --angles == 0)
+        return i + 1 == text.size();
+    return false;
+  }
+
   // File text with the uses of the macros that open or close braces that the configuration's run of it (configured, the
   // text as that run configured it, the branches it drops blank) found, as C has them there (Preprocessed::braceUses),
   // written out where C++ reads them as declarations at namespace scope: a use that starts a declaration (the first word
   // on its line, or after a `;`, `{` or `}`) where each brace open is a namespace's, a linkage block's (`extern "C" {`)
   // or one that a use written out opened, and whose text closes only such braces; written on its line, so that the lines
-  // after it stay where they were. Empty where it writes none out.
+  // after it stay where they were. Wherever they are: diagnostic pragmas (nothing); an access specifier where its `:`
+  // follows. Empty where it writes none out.
   std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses)
   {
     enum class Brace
@@ -2664,6 +2707,28 @@ namespace
           configured.compare(token.begin, token.end - token.begin, uses[next].name) == 0)
       {
         const Preprocessed::BraceUse& use = uses[next++];
+        if (diagnosticPragmasOnly(use.text))
+        {
+          out.append(text, from, token.begin - from);
+          from = token.end;
+          continue;
+        }
+        if (use.text == "public" || use.text == "protected" || use.text == "private")
+        {
+          size_t k = i;
+          bool afterLineStart = lineStart, found = false;
+          CToken after;
+          while ((found = cppNextTextToken(configured, k, afterLineStart, after)) && after.kind == CToken::Kind::Directive)
+            ;
+          if (found && configured[after.begin] == ':' && configured.compare(after.begin, 2, "::") != 0)
+          {
+            out.append(text, from, token.begin - from);
+            out += use.text;
+            from = token.end;
+          }
+          read(configured, token, false);
+          continue;
+        }
         size_t before = token.begin == 0 ? std::string::npos : configured.find_last_not_of(" \t", token.begin - 1);
         bool startsDeclaration = state.previous == ';' || state.previous == '{' || state.previous == '}' || before == std::string::npos ||
                                  configured[before] == '\n';
@@ -2700,7 +2765,12 @@ namespace
 // materialx::NodeItem;` and its NODE_SHADER_MATERIALX_END, `} static void node_shader_materialx(...) { ... }`), and
 // those whose text names such a macro, in any branch, but a definition for C alone (cplusplusBranch): the macros whose
 // uses the configuration writes out as C has them there (SourceConfiguration's braceMacros). A macro whose body is
-// namespaces opened or closed alone is one too: writeOutNamespaceMacros writes out those of one body.
+// namespaces opened or closed alone is one too: writeOutNamespaceMacros writes out those of one body. And those of
+// json.hpp that the parse cannot read as a name, in one definition at least: an access specifier (`#define
+// JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests), diagnostic pragmas (JSON_HEDLEY_DIAGNOSTIC_PUSH,
+// `_Pragma("clang diagnostic push")` with clang) and a template's head (NLOHMANN_BASIC_JSON_TPL_DECLARATION,
+// `template<template<typename, typename, typename...> class ObjectType, ...>`, before `std::string to_string(const
+// NLOHMANN_BASIC_JSON_TPL& j)`).
 std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
 {
   std::map<std::string, std::set<std::string>> bodies;
@@ -2735,7 +2805,8 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
   std::set<std::string> names;
   for (const auto& [name, of] : bodies)
     for (const std::string& body : of)
-      if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside)
+      if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside || body == "public" || body == "protected" ||
+                                                             body == "private" || diagnosticPragmasOnly(body) || templateHead(body))
         names.insert(name);
   // (and those that name them, at any depth)
   for (bool more = !names.empty(); more;)

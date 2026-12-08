@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines diagnostic_pragma_macros_written_out_as_nothing.predefines

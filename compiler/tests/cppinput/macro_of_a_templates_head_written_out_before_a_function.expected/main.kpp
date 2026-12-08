@@ -1,0 +1,5 @@
+i32 main()
+{
+    lib::Array<i32, 3> array;
+    return lib::size(array) == 3 ? 0 : 1;
+}
