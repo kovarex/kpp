@@ -1,0 +1,3 @@
+# The error system_headers_file_with_an_error_fails_a_cxx_conversion.cpp's conversion fails with (a part of the
+# converter's output): the line of its system-macros-windows.txt the format does not have.
+error: system-macros-windows.txt, line 2: no header <NAME> or "NAME": #include fakelib/version.h

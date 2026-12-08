@@ -1,0 +1,3 @@
+// The case's system headers, with a line the format does not have: an #include without its header's brackets.
+#include fakelib/version.h
+#define FAKELIB_VERSION 1
