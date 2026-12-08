@@ -141,8 +141,18 @@
       }
       if (here)
         return true;
-      // (or the one name of a function another file defines at a named namespace's scope with external linkage)
-      if (names.size() != 1 || !functionType || (d->flags & DF_Static) || !definedFunctions)
+      // (C: through an alias of a function type that the converter sees, a function's declaration wherever the function is
+      // defined, as C has no object of a function type: OpenSSL's provider_predefined.c `OSSL_provider_init_fn
+      // ossl_legacy_provider_init;`, which legacyprov.c defines as `int OSSL_provider_init(...)` under its `#define
+      // OSSL_provider_init ossl_legacy_provider_init`, a name the parse does not see, was a variable, "declared twice". A
+      // function the program defines nowhere has no use either, or C's link fails: kpp's says "not declared".)
+      if (in.c && functionType && names.size() == 1)
+        return true;
+      // (or the one name of a function another file defines at a named namespace's scope with external linkage; in C also
+      // through a type the converter does not see, a macro's typedef: OpenSSL's core_dispatch.h makes its function types
+      // with OSSL_CORE_MAKE_FUNC, and provider_core.c declares `OSSL_FUNC_BIO_new_file_fn ossl_core_bio_new_file;`, which
+      // ossl_core_bio.c defines. A C program that links has no object of a function's name, so the type is a function's.)
+      if (names.size() != 1 || !(functionType || in.c) || (d->flags & DF_Static) || !definedFunctions)
         return false;
       for (Decl* p = d->parent; p; p = p->parent)
         if (p->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(p)->name == UINT32_MAX)

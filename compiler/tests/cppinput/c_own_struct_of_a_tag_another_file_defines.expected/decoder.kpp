@@ -1,0 +1,21 @@
+/* (a struct of the tag encoder.c defines too, whose user_fn takes a DECODER*) */
+private struct do_one_data_st
+{
+  void (*user_fn)(DECODER *decoder, void *arg);
+  void *user_arg;
+};
+
+private void do_one(void *method, void *arg)
+{
+  struct do_one_data_st *data = (do_one_data_st*)arg;
+
+  data->user_fn((DECODER*)method, data->user_arg);
+}
+
+extern "C" int decoder_run(void (*fn)(DECODER *, void *), DECODER *d)
+{
+  int count = 0;
+  struct do_one_data_st data = {fn, &count};
+  do_one(d, &data);
+  return count;
+}

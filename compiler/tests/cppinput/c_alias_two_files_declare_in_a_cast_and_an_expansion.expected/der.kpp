@@ -1,0 +1,13 @@
+/* (an alias of a function type that msblob.c declares too, named in macros' expansions: decode_der2key.c's `#define
+   dh_free (free_key_fn *)DH_free`, which its MAKE_DECODER's expansion names, `name##_free`, and a use of dh_free) */
+using free_key_fnOfder = int (void *);
+
+private int dh_release(void *key) { return *(int *)key + 1; }
+private free_key_fnOfder *dh_freer(void) { return (free_key_fnOfder *)dh_release; }
+
+extern "C" int der_free(void)
+{
+  int key = 4;
+  free_key_fnOfder *f = (free_key_fnOfder *)dh_release;
+  return dh_freer()(&key) + f(&key);
+}

@@ -1,0 +1,20 @@
+/* (an alias that mlx.c declares too, of a struct of other members, as ml_kem_kmgmt.c's and mlx_kmgmt.c's `typedef
+   struct ml_kem_gen_ctx_st { ... } PROV_ML_KEM_GEN_CTX;`, and a void* given to a pointer to it, which kpp takes with a
+   cast) */
+private typedef struct gen_ctx_st
+{
+  int bits;
+} GEN_CTXOfkem;
+
+private GEN_CTXOfkem kem_ctx = {768};
+
+private int gen(void *vgctx)
+{
+  GEN_CTXOfkem *gctx = (GEN_CTXOfkem*)vgctx;
+  return gctx->bits;
+}
+
+extern "C" int kem_bits(void)
+{
+  return gen(&kem_ctx);
+}

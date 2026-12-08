@@ -1,0 +1,11 @@
+// macro written out at its uses: provider_init
+
+extern "C" int core_bio_new(int x)
+{
+  return x * 2;
+}
+
+extern "C" int legacy_provider_init(void *ctx, int x)
+{
+  return *(int *)ctx * x;
+}

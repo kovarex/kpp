@@ -1,0 +1,10 @@
+using free_key_fnOfmsblob = int (void *);
+
+private int rsa_release(void *key) { return *(int *)key + 2; }
+
+extern "C" int msblob_free(void)
+{
+  int key = 5;
+  free_key_fnOfmsblob *f = rsa_release;
+  return f(&key);
+}

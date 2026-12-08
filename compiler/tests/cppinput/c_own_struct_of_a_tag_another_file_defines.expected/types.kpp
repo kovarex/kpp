@@ -1,0 +1,12 @@
+// macro written out at its uses: TYPES_H
+
+typedef struct decoder_st DECODER;
+typedef struct encoder_st ENCODER;
+struct decoder_st
+{
+  int d;
+};
+struct encoder_st
+{
+  int e;
+};

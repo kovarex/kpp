@@ -1,0 +1,8 @@
+/* (a function declared through its type's alias before its definition, both in the expansion, as encode_key2any.c's
+   MAKE_ENCODER: `static OSSL_FUNC_encoder_encode_fn rsa_to_PrivateKeyInfo_der_encode;`, then its definition; and again
+   in a later use after the function is defined, as cipher_aes.c's IMPLEMENT_cts_cipher after IMPLEMENT_generic_cipher) */
+
+private int rsa_encode(void *ctx, int x) { return *(int *)ctx + x + 10; }
+int rsa_run(int x) { int c = 1; return rsa_encode(&c, x); }
+private int dsa_encode(void *ctx, int x) { return *(int *)ctx + x + 20; }
+int dsa_run(int x) { int c = 1; return dsa_encode(&c, x); }

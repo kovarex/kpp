@@ -1,0 +1,20 @@
+private struct do_one_data_st
+{
+  void (*user_fn)(ENCODER *encoder, void *arg);
+  void *user_arg;
+};
+
+private void do_one(void *method, void *arg)
+{
+  struct do_one_data_st *data = (do_one_data_st*)arg;
+
+  data->user_fn((ENCODER*)method, data->user_arg);
+}
+
+extern "C" int encoder_run(void (*fn)(ENCODER *, void *), ENCODER *e)
+{
+  int count = 0;
+  struct do_one_data_st data = {fn, &count};
+  do_one(e, &data);
+  return count;
+}

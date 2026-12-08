@@ -1,0 +1,10 @@
+// macro written out at its uses: OWN_H
+
+/* (a static function own.c defines, which this header declares for it: own.c reads it, so it is that file's function) */
+
+extern "C" int own_twice(int x)
+{
+  return own_helper(x);
+}
+
+int own_helper(int x) { return x * 2; }

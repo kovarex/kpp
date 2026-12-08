@@ -1,0 +1,14 @@
+private typedef struct gen_ctx_st
+{
+  int selection;
+  int bits;
+} GEN_CTXOfmlx;
+
+private GEN_CTXOfmlx mlx_ctx = {1, 1024};
+
+extern "C" int mlx_bits(void)
+{
+  void *vgctx = &mlx_ctx;
+  GEN_CTXOfmlx *gctx = (GEN_CTXOfmlx*)vgctx;
+  return gctx->bits + gctx->selection;
+}

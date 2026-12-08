@@ -1,0 +1,20 @@
+// macro written out at its uses: TYPES_H
+
+typedef struct param_st
+{
+  void *data;
+} PARAM;
+typedef struct a_st
+{
+  const char *q;
+} A;
+typedef struct b_st
+{
+  const char *q;
+  int n;
+} B;
+typedef struct null_ctx_st
+{
+  unsigned char nothing;
+} NULL_CTX;
+using final_fn = int (void *ctx, unsigned char *out, unsigned long *outl, unsigned long outsize);

@@ -4432,7 +4432,7 @@
             // takes its arguments' rewrites as they are, kept `opus_int32` bare. With the use's file, line and function, as
             // a function-like macro's expansion has them (SDL3's CHECK_COMMAND_BUFFER calls SDL_assert_release, which
             // reports `SDL_FUNCTION, SDL_FILE, SDL_LINE`).
-            std::string written = rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i)));
+            std::string written = cStaticRenamesIn(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i))), t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -4469,7 +4469,7 @@
             bool callsMacro = !in.c && !readsMember && callsLocalMacro(*body, t.offset, name);
             // (with the use's file and line, as a function-like macro's expansion has them; re2's LOG_FATAL is
             // `LogMessageFatal(__FILE__, __LINE__)`; in C also those of a function-like macro its body calls)
-            std::string written = in.c                        ? rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)
+            std::string written = in.c                        ? cStaticRenamesIn(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name), t.offset)
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
                                                               : *body;
             written = withFileAndLine(written, t.offset);

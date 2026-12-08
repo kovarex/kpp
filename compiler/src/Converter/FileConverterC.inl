@@ -139,6 +139,12 @@
             std::string part(symbols.name(name.parts[i].symbol));
             s += (i ? "::" : "") + part + (lookupKeyword(part) != UINT32_MAX ? "_" : ""); // (renamed as the C names are)
           }
+          // (C: one of this file's aliases that another file declares too, by its name here, fileAliasRenames': ml_kem_kmgmt.c's
+          // and mlx_kmgmt.c's `typedef struct { ... } PROV_ML_KEM_GEN_CTX;`, each PROV_ML_KEM_GEN_CTXOf its file, which the
+          // cast of `PROV_ML_KEM_GEN_CTX *gctx = vgctx;` spelled with C's name, "not declared")
+          if (in.c && name.parts.size() == 1 && !name.global)
+            if (auto renamed = fileAliasRenames.find(s); renamed != fileAliasRenames.end())
+              return renamed->second;
           // (a scoped library's type, qualified as the code's uses are: minizip's `(const zlib::Bytef*)buf`)
           if (name.parts.size() == 1 && !name.global && scopedLibraryNames)
             if (auto library = scopedLibraryNames->find(s); library != scopedLibraryNames->end())
@@ -203,9 +209,84 @@
         return static_cast<ParamDecl*>(d)->type;
       return nullptr;
     }
+    // C: the struct or union this file defines at file scope of d's tag, where d is another file's definition of it (the
+    // parse has one scope for the program, and takes one of them, C's translation unit its own): OpenSSL's
+    // decoder_meth.c, encoder_meth.c and store_meth.c each define a struct do_one_data_st, whose user_fn takes an
+    // OSSL_DECODER*, an OSSL_ENCODER* and an OSSL_STORE_LOADER*; encoder_meth.c's `data->user_fn(method, ...)` of a void*
+    // method cast it to decoder_meth.c's OSSL_DECODER*. Null where this file defines none of the tag, or d is its own.
+    mutable std::map<uint32_t, ClassDecl*> cOwnStructs; // (by the tag's symbol, read at the first use)
+    mutable bool cOwnStructsRead = false;
+    ClassDecl* cOwnStructFor(Decl* d) const
+    {
+      if (!d || d->kind != NodeKind::ClassDecl || !in.c || !in.parsed)
+        return nullptr;
+      auto* c = static_cast<ClassDecl*>(d);
+      if (c->name.parts.size() != 1 || c->name.global || c->name.last().symbol == UINT32_MAX)
+        return nullptr;
+      if (!cOwnStructsRead)
+      {
+        cOwnStructsRead = true;
+        for (Decl* top : in.parsed->decls)
+          if (top->kind == NodeKind::ClassDecl)
+            if (auto* own = static_cast<ClassDecl*>(top); own->isDefinition && own->name.parts.size() == 1 && !own->name.global &&
+                                                          own->name.last().symbol != UINT32_MAX)
+              cOwnStructs.emplace(own->name.last().symbol, own);
+      }
+      auto found = cOwnStructs.find(c->name.last().symbol);
+      return found == cOwnStructs.end() || found->second == c ? nullptr : found->second;
+    }
+    // C: the function of a name this file declares at file scope (as cOwnStructFor, the parse takes one of the program's,
+    // C's translation unit its own): OpenSSL's null_prov.c and cipher_null.c each define a static null_final, of
+    // (unsigned char *, NULLMD_CTX *) and of (void *, unsigned char *, size_t *, size_t), and null_prov.c's
+    // `null_final(out, ctx)` of a void* ctx was cast to cipher_null.c's unsigned char*; argon2.c's, scrypt.c's and
+    // ecx_kmgmt.c's set_property_query take a KDF_ARGON2*, a KDF_SCRYPT* and an ECX_KEY*, and the parse resolved
+    // `set_property_query(ctx, p->data)` to none of them, its void* data given to their const char* unconverted. Null
+    // where this file declares none of the name.
+    mutable std::map<std::string, FunctionDecl*, std::less<>> cOwnFunctions; // (by name, read at the first use)
+    mutable bool cOwnFunctionsRead = false;
+    FunctionDecl* cOwnFunction(std::string_view name) const
+    {
+      if (!in.c || !in.parsed)
+        return nullptr;
+      if (!cOwnFunctionsRead)
+      {
+        cOwnFunctionsRead = true;
+        for (Decl* top : in.parsed->decls)
+          if (top->kind == NodeKind::FunctionDecl)
+            if (auto* f = static_cast<FunctionDecl*>(top); f->name.parts.size() == 1 && !f->name.global && f->name.last().symbol != UINT32_MAX)
+              cOwnFunctions.emplace(std::string(symbols.name(f->name.last().symbol)), f);
+      }
+      auto found = cOwnFunctions.find(name);
+      return found == cOwnFunctions.end() ? nullptr : found->second;
+    }
+    // f, or the function of its name this file declares where f is another file's (cOwnFunction).
+    FunctionDecl* cOwnFunctionFor(FunctionDecl* f) const
+    {
+      if (!f || f->name.parts.size() != 1 || f->name.global || f->name.last().symbol == UINT32_MAX)
+        return f;
+      FunctionDecl* own = cOwnFunction(symbols.name(f->name.last().symbol));
+      return own ? own : f;
+    }
+    // The function of its name this file declares, where a call's callee is a function that the parse took for one
+    // declared through its type's alias, another file's (cOwnFunction): cipher_null.c's `static OSSL_FUNC_cipher_final_fn
+    // null_final;`, a variable of a function type to the parse, for null_prov.c's own null_final, whose `null_final(out,
+    // ctx)` gave its void* ctx to cipher_null.c's unsigned char *out. Null otherwise.
+    FunctionDecl* cOwnFunctionDeclaredByType(Expr* callee) const
+    {
+      if (callee->kind != NodeKind::NameExpr)
+        return nullptr;
+      auto* name = static_cast<NameExpr*>(callee);
+      if (!name->resolved || name->resolved->kind != NodeKind::VariableDecl || name->name.parts.size() != 1 || name->name.global ||
+          name->name.parts[0].symbol == UINT32_MAX)
+        return nullptr;
+      Type* type = cBare(static_cast<VariableDecl*>(name->resolved)->type);
+      if (!type || type->kind != NodeKind::FunctionType)
+        return nullptr;
+      return cOwnFunction(symbols.name(name->name.parts[0].symbol));
+    }
     // The member named `member` of the struct or union t (a pointer to it with ->), or null: of the library's, or of a
     // system header's (cNamedTypeDecl: PulseAudio's pa_sample_spec, whose format is a pa_sample_format_t).
-    Decl* cMemberOf(Type* t, uint32_t member, bool arrow) const
+    Decl* cMemberOf(Type* t, uint32_t member, bool arrow, bool* ofOwnStruct = nullptr) const
     {
       t = cBare(t);
       if (arrow)
@@ -219,7 +300,17 @@
       Decl* d = cNamedTypeDecl(static_cast<NamedType*>(t));
       // (a struct each driver completes: the completion this file sees, as C's file does, whichever one the parse found)
       if (const CDriverTag* tag = cDriverTagNamed(static_cast<NamedType*>(t)))
+      {
         d = tag->completion;
+        if (ofOwnStruct)
+          *ofOwnStruct = true;
+      }
+      else if (ClassDecl* own = cOwnStructFor(d))
+      {
+        d = own;
+        if (ofOwnStruct)
+          *ofOwnStruct = true;
+      }
       if (!d || d->kind != NodeKind::ClassDecl)
         return nullptr;
       std::function<Decl*(ClassDecl*)> find = [&](ClassDecl* c) -> Decl*
@@ -603,17 +694,29 @@
         case NodeKind::MemberExpr:
         {
           auto* m = static_cast<MemberExpr*>(e);
+          // (a member of this file's own struct, where the parse took another file's of the tag: cOwnStructFor)
+          Type* base = nullptr;
+          bool baseRead = false, ofOwnStruct = false;
+          if (m->resolved && m->member.parts.size() == 1 && in.c)
+          {
+            base = cTypeOf(m->base);
+            baseRead = true;
+            if (Decl* own = cMemberOf(base, m->member.parts[0].symbol, m->op == P::Arrow, &ofOwnStruct); own && ofOwnStruct)
+              return cDeclType(own);
+          }
           if (Type* t = cDeclType(m->resolved))
             return t;
           if (m->member.parts.size() != 1)
             return nullptr;
-          return cDeclType(cMemberOf(cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow));
+          return cDeclType(cMemberOf(baseRead ? base : cTypeOf(m->base), m->member.parts[0].symbol, m->op == P::Arrow));
         }
         case NodeKind::CallExpr:
         {
           Expr* callee = static_cast<CallExpr*>(e)->callee;
           while (callee->kind == NodeKind::ParenExpr)
             callee = static_cast<ParenExpr*>(callee)->inner;
+          if (FunctionDecl* own = cOwnFunctionDeclaredByType(callee))
+            return own->returnType;
           if (callee->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(callee)->resolved ||
               static_cast<NameExpr*>(callee)->resolved->kind != NodeKind::FunctionDecl)
           {
@@ -628,7 +731,7 @@
             return nullptr;
           auto* name = static_cast<NameExpr*>(callee);
           if (name->resolved && name->resolved->kind == NodeKind::FunctionDecl)
-            return static_cast<FunctionDecl*>(name->resolved)->returnType;
+            return cOwnFunctionFor(static_cast<FunctionDecl*>(name->resolved))->returnType;
           if (!name->resolved && name->name.parts.size() == 1 && name->name.parts[0].symbol != UINT32_MAX && callee->token < toks.size())
           {
             // (a header's macro that names the function: ogg's `#define _ogg_malloc malloc`, or the file's own)
@@ -648,6 +751,8 @@
             if (called != written)
               if (Type* result = cCalleeResult(called, offset))
                 return result;
+            if (FunctionDecl* own = called == written ? cOwnFunction(written) : nullptr)
+              return own->returnType;
             if (cReturnsVoidPointer(called))
               return &voidPointer;
           }
@@ -2904,6 +3009,8 @@
               else
                 cConvertThroughPointer(call, callee, d);
             }
+            else if (FunctionDecl* own = !macro ? cOwnFunction(name) : nullptr)
+              cConvertArguments(call, own); // (this file's, which the parse resolved to none of the program's: cOwnFunction)
             else if (const std::map<int, std::string>* parameters = cLibraryPointerParameters(name))
               for (const auto& [index, spelled] : *parameters)
                 if (size_t(index) < call->args.size() && cIsVoidPointer(cTypeOf(call->args[index])))
@@ -2913,7 +3020,9 @@
           }
           if (callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(callee)->resolved &&
               static_cast<NameExpr*>(callee)->resolved->kind == NodeKind::FunctionDecl)
-            cConvertArguments(call, static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved));
+            cConvertArguments(call, cOwnFunctionFor(static_cast<FunctionDecl*>(static_cast<NameExpr*>(callee)->resolved)));
+          else if (FunctionDecl* own = cOwnFunctionDeclaredByType(callee))
+            cConvertArguments(call, own);
           else if (callee->kind != NodeKind::NameExpr || static_cast<NameExpr*>(callee)->resolved)
             cConvertThroughPointer(call, callee);
           break;
@@ -3088,6 +3197,155 @@
           declarationStart = depth == 0 && (c == ';' || c == '}');
         i = end;
       }
+      return out;
+    }
+    // C: a macro's expansion at file scope that declares a function through its type's alias before defining it, OpenSSL's
+    // providers' (MAKE_ENCODER's `static OSSL_FUNC_encoder_encode_fn rsa_to_PrivateKeyInfo_der_encode;`, then `static int
+    // rsa_to_PrivateKeyInfo_der_encode(void *ctx, ...) { ... }`): the declaration goes, as functionDeclaredByType removes
+    // one the parse reads; kpp read it as a variable of the function's name, "declared twice" (1,361 errors of kpp's check
+    // of OpenSSL's conversion). A declaration is one at the expansion's top level of words only and one name, `[static]
+    // T NAME;` (no pointer, bound, initializer, typedef or tag), and it goes when the expansion defines a function of its
+    // name (`NAME(...) {`), the file does (defined), or, without static, another file (definedFunctions): C refuses an
+    // object and a function of one name in one scope, and a program that links has no object of a function's name, so T
+    // is a function type. Its line breaks stay. removed counts the declarations. The functions the expansion defines join
+    // defined, the file's, for the expansions after it: cipher_aes.c's IMPLEMENT_cts_cipher declares `static
+    // OSSL_FUNC_cipher_get_params_fn aes_256_cbc_get_params;` again after IMPLEMENT_generic_cipher defined it.
+    static std::string cFunctionsDeclaredByTypeIn(const std::string& expansion, std::set<std::string>& defined,
+                                                  const std::set<std::string>* definedFunctions, int& removed)
+    {
+      struct Piece
+      {
+        size_t begin = 0, end = 0; // (a top-level declaration's text, its `;` included)
+        std::string name;
+        bool isStatic = false;
+      };
+      std::vector<Piece> declarations;
+      std::set<std::string> definedHere;
+      auto skipQuoted = [&](size_t i)
+      {
+        char quote = expansion[i];
+        size_t end = i + 1;
+        while (end < expansion.size() && expansion[end] != quote)
+          end += expansion[end] == '\\' ? 2 : 1;
+        return std::min(end + 1, expansion.size());
+      };
+      int depth = 0;
+      size_t start = 0; // (where the top-level piece being read starts)
+      std::vector<std::string> words;
+      bool onlyWords = true;
+      std::string lastWord; // (the word just before a top-level `(`: a function's name if a `{` follows its `)`)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char c = expansion[i];
+        if (c == '"' || c == '\'')
+        {
+          i = skipQuoted(i);
+          onlyWords = onlyWords && depth > 0;
+          continue;
+        }
+        if (c == '/' && i + 1 < expansion.size() && (expansion[i + 1] == '*' || expansion[i + 1] == '/'))
+        {
+          bool block = expansion[i + 1] == '*';
+          size_t close = block ? expansion.find("*/", i + 2) : expansion.find('\n', i + 2);
+          i = close == std::string::npos ? expansion.size() : close + (block ? 2 : 0);
+          continue;
+        }
+        if (isalpha((unsigned char)c) || c == '_')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && (isalnum((unsigned char)expansion[end]) || expansion[end] == '_'))
+            ++end;
+          std::string word = expansion.substr(i, end - i);
+          if (depth == 0)
+          {
+            size_t open = expansion.find_first_not_of(" \t\r\n", end);
+            if ((word == "__attribute__" || word == "__declspec") && open != std::string::npos && expansion[open] == '(')
+            {
+              int inner = 0; // (an attribute's parentheses: no word of the declaration)
+              for (; open < expansion.size(); ++open)
+                if (expansion[open] == '(')
+                  ++inner;
+                else if (expansion[open] == ')' && --inner == 0)
+                  break;
+              i = std::min(open + 1, expansion.size());
+              continue;
+            }
+            words.push_back(word);
+            lastWord = word;
+          }
+          i = end;
+          continue;
+        }
+        if (c == '(' || c == '[' || c == '{')
+        {
+          if (depth == 0 && c == '(' && !lastWord.empty())
+          {
+            int inner = 0;
+            size_t close = i;
+            for (; close < expansion.size(); ++close)
+              if (expansion[close] == '"' || expansion[close] == '\'')
+                close = skipQuoted(close) - 1;
+              else if (expansion[close] == '(')
+                ++inner;
+              else if (expansion[close] == ')' && --inner == 0)
+                break;
+            size_t after = close < expansion.size() ? expansion.find_first_not_of(" \t\r\n", close + 1) : std::string::npos;
+            if (after != std::string::npos && expansion[after] == '{')
+              definedHere.insert(lastWord);
+          }
+          if (depth == 0)
+            onlyWords = false;
+          ++depth;
+          ++i;
+          continue;
+        }
+        if ((c == ')' || c == ']' || c == '}') && depth > 0)
+        {
+          if (--depth == 0 && c == '}')
+          {
+            start = i + 1; // (a definition's or a type's body ends a top-level piece)
+            words.clear();
+            onlyWords = true;
+            lastWord.clear();
+          }
+          ++i;
+          continue;
+        }
+        if (depth == 0 && c == ';')
+        {
+          bool tag = std::any_of(words.begin(), words.end(), [](const std::string& w)
+                                 { return w == "typedef" || w == "struct" || w == "union" || w == "enum"; });
+          if (onlyWords && words.size() >= 2 && !tag)
+          {
+            size_t begin = expansion.find_first_not_of(" \t\r\n", start);
+            declarations.push_back({begin, i + 1, words.back(), std::find(words.begin(), words.end(), "static") != words.end()});
+          }
+          start = i + 1;
+          words.clear();
+          onlyWords = true;
+          lastWord.clear();
+          ++i;
+          continue;
+        }
+        if (depth == 0 && !isspace((unsigned char)c))
+          onlyWords = false;
+        ++i;
+      }
+      std::string out = expansion;
+      for (auto it = declarations.rbegin(); it != declarations.rend(); ++it)
+      {
+        bool function = definedHere.count(it->name) || defined.count(it->name) ||
+                        (!it->isStatic && definedFunctions && definedFunctions->count(it->name));
+        if (!function)
+          continue;
+        size_t end = it->end;
+        while (end < out.size() && (out[end] == ' ' || out[end] == '\t'))
+          ++end; // (and the spaces after it, which would indent what follows)
+        std::string breaks(size_t(std::count(out.begin() + it->begin, out.begin() + end, '\n')), '\n');
+        out.replace(it->begin, end - it->begin, breaks);
+        ++removed;
+      }
+      defined.insert(definedHere.begin(), definedHere.end());
       return out;
     }
     // The name a declaration in a macro's expansion declares, its words from `from` on: the last before its parameters,
@@ -3997,6 +4255,131 @@
       }
       return out;
     }
+    // C: this file's names that another file declares too (cStaticRenames and its aliases, fileAliasRenames, renamed with
+    // the file's name wherever its code names them) in a macro's expansion written out at offset, which no token of the
+    // file's is: OpenSSL's decode_der2key.c and decode_msblob2key.c each `typedef void free_key_fn(void *);`, and
+    // decode_der2key.c's `#define dh_free (free_key_fn *)DH_free`, which MAKE_DECODER's expansion names, kept
+    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). Not a member's name, after `.` or
+    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt). And an enumerator
+    // of an enumeration in a struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators):
+    // ec_local.h's SETPRECOMP pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec }
+    // pre_comp_type;`, and ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
+    std::string cStaticRenamesIn(const std::string& expansion, uint32_t offset)
+    {
+      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
+          (!cStructEnumerators || cStructEnumerators->empty()))
+        return expansion;
+      std::string out;
+      out.reserve(expansion.size());
+      bool member = false; // (the last token was `.`, `->` or `::`)
+      for (size_t i = 0; i < expansion.size();)
+      {
+        char ch = expansion[i];
+        if (ch == '"' || ch == '\'')
+        {
+          size_t end = i + 1;
+          while (end < expansion.size() && expansion[end] != ch)
+            end += expansion[end] == '\\' ? 2 : 1;
+          end = std::min(end + 1, expansion.size());
+          out.append(expansion, i, end - i);
+          i = end;
+          member = false;
+          continue;
+        }
+        if (isdigit((unsigned char)ch))
+        {
+          size_t end = i; // (a number's letters, `0x1fUL`, are no name)
+          while (end < expansion.size() && (isIdentChar(expansion[end]) || expansion[end] == '.'))
+            ++end;
+          out.append(expansion, i, end - i);
+          i = end;
+          member = false;
+          continue;
+        }
+        if (!(isalpha((unsigned char)ch) || ch == '_'))
+        {
+          out += ch;
+          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || (ch == ':' && i > 0 && expansion[i - 1] == ':'))
+            member = true;
+          else if (!isspace((unsigned char)ch))
+            member = false;
+          ++i;
+          continue;
+        }
+        size_t end = i;
+        while (end < expansion.size() && isIdentChar(expansion[end]))
+          ++end;
+        std::string word = expansion.substr(i, end - i);
+        const std::string* renamed = nullptr;
+        if (!member && cStaticRenames)
+          if (auto found = cStaticRenames->find(word); found != cStaticRenames->end())
+            renamed = &found->second;
+        if (!member && !renamed)
+          if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
+            renamed = &found->second;
+        std::string qualifier = member || renamed ? std::string() : cStructEnumeratorQualifier(word, offset);
+        if (renamed)
+        {
+          out += *renamed;
+          counts.add("C statics and aliases another file declares too renamed with their file's name in macros' expansions");
+        }
+        else if (!qualifier.empty())
+        {
+          out += qualifier + word;
+          counts.add("C enumerators of a struct's enumeration written qualified by it in macros' expansions");
+        }
+        else
+          out += word;
+        member = false;
+        i = end;
+      }
+      return out;
+    }
+    // C: a static's tentative definition, one without an initializer, that the file defines again after it with one:
+    // provider_core.c's `static const OSSL_DISPATCH *core_dispatch; /* Define further down */`, and its `static const
+    // OSSL_DISPATCH *core_dispatch = core_dispatch_;` after the table. One declaration in kpp, whose top-level names need
+    // none before their uses, where two were "declared twice": the first goes, to its `;`. Not one declarator of several.
+    bool cRemoveTentativeStatic(Decl* d, Span<Decl*> decls)
+    {
+      auto* v = d->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(d) : nullptr;
+      if (!v || !(d->flags & DF_Static) || (d->flags & (DF_Typedef | DF_Extern | DF_ExternC)) || v->init ||
+          v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || d->token >= toks.size())
+        return false;
+      bool after = false, definedLater = false;
+      uint32_t start = declStart(d);
+      for (Decl* other : decls)
+      {
+        if (other == d)
+        {
+          after = true;
+          continue;
+        }
+        if (other->kind == NodeKind::VariableDecl && declStart(other) == start)
+          return false; // (`static int a, b;`)
+        auto* w = other->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(other) : nullptr;
+        if (after && w && w->init && (other->flags & DF_Static) && w->name.parts.size() == 1 &&
+            w->name.last().symbol == v->name.last().symbol)
+          definedLater = true;
+      }
+      if (!definedLater)
+        return false;
+      uint32_t semi = d->token;
+      for (int depth = 0; semi < toks.size(); ++semi)
+        if (toks[semi].is(P::LParen) || toks[semi].is(P::LBrace) || toks[semi].is(P::LBracket))
+          ++depth;
+        else if (toks[semi].is(P::RParen) || toks[semi].is(P::RBrace) || toks[semi].is(P::RBracket))
+          --depth;
+        else if (depth == 0 && toks[semi].is(P::Semi))
+          break;
+      if (semi >= toks.size())
+        return false;
+      uint32_t end = endOffset(semi);
+      while (end < text.size() && (text[end] == ' ' || text[end] == '\t'))
+        ++end; // (and the spaces after it, before a comment that stays)
+      remove(start, end - start);
+      counts.add("C statics' tentative definitions that the file defines later with an initializer: removed");
+      return true;
+    }
     void convertC(Span<Decl*> decls)
     {
       for (size_t i = 1; i < decls.size(); ++i)
@@ -4014,6 +4397,8 @@
         // `private` and no C linkage is written on it (`static k_handler_fn k_self;` was `private ;`, and `counted_fn
         // fifth;` without static `extern "C"  = {};`)
         if (functionDeclaredByType(d, decls))
+          continue;
+        if (cRemoveTentativeStatic(d, decls))
           continue;
         if (cInterfaceText && !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body) && d->token < toks.size())
         {
