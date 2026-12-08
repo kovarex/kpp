@@ -461,6 +461,15 @@ namespace projects
   int measureProject(const fs::path& root, int argc, char** argv);
   // Release.cpp: kpp publish, from the directory kpp was started in (from), which relative paths are relative to.
   int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv);
+  // OpenSSH's ssh-keygen, which signs a release and makes a key: on PATH, else Windows' own; "": none.
+  fs::path sshKeygen();
+  // The maintainer's SSH key (its private file): the given one, else KPP_PUBLISH_KEY, else ~/.ssh/id_ed25519.
+  fs::path signingKey(const std::string& given);
+  // The publish URL that the registry at the https:// URL registry names in its index/config.json, downloaded into
+  // work/registry/; false with error set when it is no registry or takes no releases.
+  bool registryPublishUrl(const std::string& registry, const fs::path& work, std::string& publishUrl, std::string& error);
+  // Login.cpp: kpp login, from the directory kpp was started in (from), in a project or not.
+  int loginRegistry(const fs::path& from, int argc, char** argv);
   // Copies.cpp: kpp vendor [NAMES], kpp diff NAME and kpp update [NAMES], from the directory kpp was started in (from).
   int vendorLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
   int diffLibraries(const fs::path& root, const fs::path& from, int argc, char** argv);
@@ -471,9 +480,16 @@ namespace projects
   // (0 when none came) and error saying why, the URL first.
   bool download(const std::string& url, const fs::path& file, int& status, std::string& error);
   // A multipart/form-data POST to url of parts (a field's name, the file in directory that is its value): the answer's
-  // status and body; false with error set, the URL first, when none came.
+  // status and body, and its headers when asked for (as the server wrote them, a line each); false with error set, the
+  // URL first, when none came.
   bool postForm(const std::string& url, const fs::path& directory, const std::vector<std::pair<std::string, std::string>>& parts, int& status,
-                std::string& body, std::string& error);
+                std::string& body, std::string& error, std::string* headers = nullptr);
+  // An application/x-www-form-urlencoded POST to url of fields (a name and its value; each value goes to curl in a file
+  // in directory, never on its command line): as postForm.
+  bool postFields(const std::string& url, const fs::path& directory, const std::vector<std::pair<std::string, std::string>>& fields, int& status,
+                  std::string& body, std::string& error);
+  // The value of the header name (in any letter case) in headers as postForm gives them, the last one's; "": none.
+  std::string headerValue(const std::string& headers, const std::string& name);
   // A registry as --registry gives it: an https:// URL (ending in /), else a store's directory relative to from; false,
   // the error printed, for an http:// one.
   bool registryArgument(const fs::path& from, const std::string& value, std::string& registry);

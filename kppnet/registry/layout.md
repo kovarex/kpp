@@ -107,7 +107,14 @@ Options -Indexes
   `repository`, `authors`, `upstream`, `converter`, `breaking`); `archive`, the zip; `signature`, the
   `.sig`. The answer is text: 200 and what was done (`published zlib 1.3.2#1 (sha256-tree:...) by
   kovarex`), or another status and `error: ` with the reason (400 a malformed release, 403 a signature or
-  a maintainer refused, 409 a release that is not after the last, 413 too large). The program checks the signature against the name's maintainers
+  a maintainer refused, 409 a release that is not after the last, 413 too large). A release kept back until
+  its publisher confirms it is a 200 with the header `kpp-publish: pending` and what it waits for; the
+  code the registry mailed the publisher confirms it, in an `application/x-www-form-urlencoded` POST to
+  `publish` + `/confirm` of `name` (the library's) and `code`, answered as a publish is (403 a wrong code).
+  kpp login's requests go beside `publish` (its last `/publish` left out): `.../login/code` with `email`
+  mails a code to the address, and `.../login/key` with `email`, `code`, `key` (an OpenSSH public key line),
+  `computer` and, for an address no account has, `name` adds the key to the address's account (404 when
+  no account has the address and no `name` came). The program checks the signature against the name's maintainers
   (the first publisher of a new name owns it), a version and revision above the last, the archive's
   tree hash, a licence file and an SPDX `license`, no prebuilt binary unless the library is marked
   binary, a size limit, and that no exported name or option of the previous revision is gone. Then it

@@ -365,34 +365,6 @@ namespace projects
       return buffer;
     }
 
-    // OpenSSH's ssh-keygen, which signs a release: on PATH, else Windows' own (System32\OpenSSH).
-    fs::path sshKeygen()
-    {
-      fs::path found = host::findOnPath("ssh-keygen");
-#ifdef _WIN32
-      std::error_code ec;
-      if (const char* windows = getenv("SystemRoot"); found.empty() && windows &&
-                                                       fs::is_regular_file(fs::path(windows) / "System32" / "OpenSSH" / "ssh-keygen.exe", ec))
-        found = fs::path(windows) / "System32" / "OpenSSH" / "ssh-keygen.exe";
-#endif
-      return found;
-    }
-
-    // The maintainer's key: --key, else KPP_PUBLISH_KEY, else ~/.ssh/id_ed25519.
-    fs::path signingKey(const std::string& given)
-    {
-      if (!given.empty())
-        return fs::absolute(given);
-      if (const char* key = getenv("KPP_PUBLISH_KEY"); key && *key)
-        return fs::absolute(key);
-#ifdef _WIN32
-      const char* home = getenv("USERPROFILE");
-#else
-      const char* home = getenv("HOME");
-#endif
-      return home ? fs::path(home) / ".ssh" / "id_ed25519" : fs::path();
-    }
-
     // The text a release's signature is over (kppnet/registry/layout.md, ".sig"): its name, version, revision
     // and tree hash, a line each after the format's.
     std::string signedText(const KppLibrary& l, long revision, const std::string& tree)
@@ -415,16 +387,112 @@ namespace projects
       fprintf(stderr, "error: kpp publish: %s\n", message.c_str());
       return 1;
     }
+
+    // The code the registry mailed the publisher of the release of the library name that it keeps back, sent to the
+    // publish URL's /confirm until the registry takes it: asked for on a terminal, again after a wrong one (the registry
+    // allows five), and Enter alone leaves the release waiting (the code works on the page the mail links to for as long
+    // as the registry keeps it); else one line of stdin.
+    int confirmRelease(const std::string& publishUrl, const std::string& where, const std::string& name, const fs::path& work)
+    {
+      bool asking = interactiveInput();
+      std::error_code ec;
+      fs::create_directories(work, ec);
+      for (;;)
+      {
+        std::string code = asking ? ask(("kpp: the code from the mail for " + name + " (Enter: none now): ").c_str()) : ask("");
+        if (code.empty())
+        {
+          if (!asking)
+            return fail("kpp publish --confirm reads the code from the mail on stdin, and there is none");
+          printf("kpp: %s waits for its code: type it on the page the mail links to, or kpp publish --confirm %s --registry %s\n", name.c_str(),
+                 name.c_str(), where.c_str());
+          return 0;
+        }
+        int status = 0;
+        std::string answer, error;
+        if (!postFields(publishUrl + "/confirm", work, {{"name", name}, {"code", code}}, status, answer, error))
+          return fail(error);
+        while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r'))
+          answer.pop_back();
+        if (answer.rfind("error: ", 0) == 0)
+          answer = answer.substr(7);
+        if (status == 200)
+        {
+          printf("kpp: %s: %s\n", where.c_str(), answer.c_str());
+          return 0;
+        }
+        if (status != 403 || !asking)
+          return fail(publishUrl + "/confirm refused the code for " + name + " (HTTP " + std::to_string(status) + "): " + answer);
+        printf("kpp: %s\n", answer.c_str());
+      }
+    }
+  }
+
+  // OpenSSH's ssh-keygen, which signs a release: on PATH, else Windows' own (System32\OpenSSH).
+  fs::path sshKeygen()
+  {
+    fs::path found = host::findOnPath("ssh-keygen");
+#ifdef _WIN32
+    std::error_code ec;
+    if (const char* windows = getenv("SystemRoot"); found.empty() && windows &&
+                                                     fs::is_regular_file(fs::path(windows) / "System32" / "OpenSSH" / "ssh-keygen.exe", ec))
+      found = fs::path(windows) / "System32" / "OpenSSH" / "ssh-keygen.exe";
+#endif
+    return found;
+  }
+
+  // The maintainer's key: --key, else KPP_PUBLISH_KEY, else ~/.ssh/id_ed25519.
+  fs::path signingKey(const std::string& given)
+  {
+    if (!given.empty())
+      return fs::absolute(given);
+    if (const char* key = getenv("KPP_PUBLISH_KEY"); key && *key)
+      return fs::absolute(key);
+#ifdef _WIN32
+    const char* home = getenv("USERPROFILE");
+#else
+    const char* home = getenv("HOME");
+#endif
+    return home ? fs::path(home) / ".ssh" / "id_ed25519" : fs::path();
+  }
+
+  bool registryPublishUrl(const std::string& registry, const fs::path& work, std::string& publishUrl, std::string& error)
+  {
+    fs::path config = work / "registry" / "config.json";
+    int status = 0;
+    std::string text;
+    if (!download(registry + "index/config.json", config, status, error))
+    {
+      error += status == 404 ? " (it is no registry: it has no index/config.json)" : "";
+      return false;
+    }
+    readBytes(config, text);
+    JsonParser parser{text};
+    Json c = parser.value();
+    if (!parser.ok || c["format"].kind != Json::Number || c["format"].integer() != 1)
+    {
+      error = registry + "index/config.json: the registry's format is not 1, the one this kpp writes (kppnet/registry/layout.md)";
+      return false;
+    }
+    publishUrl = c["publish"].text;
+    if (!httpsUrl(publishUrl))
+    {
+      error = registry + " takes no releases: its index/config.json names no publish URL (kppnet/registry/layout.md)";
+      return false;
+    }
+    return true;
   }
 
   // kpp publish [NAME] (--registry URL | --store DIR [--registry URL|DIR]) [--key FILE] [--breaking] [--locked]
   // [--no-server]: the library this project is (NAME when it declares several) built, its tests run, then its release
   // packed, signed and sent to the registry at URL (to the publish URL its index/config.json names), or written into
-  // the store at DIR. --registry and --locked are also a build's, for the libraries the library uses.
+  // the store at DIR. --registry and --locked are also a build's, for the libraries the library uses. A registry that
+  // keeps the release back until its publisher's emailed code confirms it says so (kpp-publish: pending), and kpp asks
+  // for the code; kpp publish [NAME] --confirm --registry URL sends the code for a release that waits.
   int publishLibrary(const fs::path& root, const fs::path& from, int argc, char** argv)
   {
     std::string storeArgument, keyArgument, named;
-    bool breaking = false;
+    bool breaking = false, confirming = false;
     Request request;
     request.writeLock = true;
     for (int i = 2; i < argc; ++i)
@@ -439,6 +507,8 @@ namespace projects
         (arg == "--store" ? storeArgument : keyArgument) = (from / argv[++i]).lexically_normal().string();
       else if (arg == "--breaking")
         breaking = true;
+      else if (arg == "--confirm")
+        confirming = true;
       else if (arg == "--locked")
         request.locked = true;
       else if (arg == "--no-server")
@@ -446,12 +516,35 @@ namespace projects
       else if (arg.empty() || arg[0] == '-' || !named.empty())
       {
         fprintf(stderr, "error: kpp publish [NAME] (--registry URL | --store DIR [--registry URL|DIR]) [--key FILE] [--breaking] [--locked] "
-                        "[--no-server]: %s is not one of its arguments%s\n", arg.c_str(),
+                        "[--no-server], or kpp publish [NAME] --confirm --registry URL: %s is not one of its arguments%s\n", arg.c_str(),
                 arg == "--store" || arg == "--key" || arg == "--registry" ? " (it needs a value)" : "");
         return 2;
       }
       else
         named = arg;
+    }
+    fs::path work = root / "build" / "kpp" / "publish";
+    // The code for a release the registry keeps back: the library's name, the registry's publish URL, the code.
+    if (confirming)
+    {
+      if (!storeArgument.empty() || !keyArgument.empty() || breaking || !httpsUrl(request.registry))
+        return fail("kpp publish [NAME] --confirm --registry https://... sends the code from the registry's mail for the release of the library "
+                    "that waits: it takes no --store, --key or --breaking");
+      std::string name = named, publishUrl, error;
+      if (name.empty())
+      {
+        if (!UserSettings().load(root))
+          return 1;
+        Description d;
+        if (!describe(root, request, d))
+          return 1;
+        if (d.libraries.size() != 1)
+          return fail((root / "build.kpp").string() + (d.libraries.empty() ? " declares no library" : " declares several libraries: name the one"));
+        name = d.libraries[0].name;
+      }
+      if (!registryPublishUrl(request.registry, work, publishUrl, error))
+        return fail(error);
+      return confirmRelease(publishUrl, request.registry, name, work);
     }
     // Sent to a registry over HTTPS (--registry URL), or written into a store in a directory (--store DIR).
     bool service = storeArgument.empty() && httpsUrl(request.registry);
@@ -519,27 +612,17 @@ namespace projects
     // The store's index of the library: its last release comes before this one. A registry over HTTPS: its
     // config.json, which names where releases go, and the library's index, downloaded (a 404: no release yet).
     fs::path indexPath = store / "index" / (l.name + ".json");
-    fs::path work = root / "build" / "kpp" / "publish";
     std::string publishUrl;
     Json index = Json::object();
     std::error_code ec;
     if (service)
     {
-      fs::path config = work / "registry" / "config.json";
       indexPath = work / "registry" / (l.name + ".json");
       fs::remove(indexPath, ec);
       int status = 0;
-      std::string error, text;
-      if (!download(where + "index/config.json", config, status, error))
-        return fail(error + (status == 404 ? " (it is no registry: it has no index/config.json)" : ""));
-      readBytes(config, text);
-      JsonParser parser{text};
-      Json c = parser.value();
-      if (!parser.ok || c["format"].kind != Json::Number || c["format"].integer() != 1)
-        return fail(where + "index/config.json: the registry's format is not 1, the one this kpp writes (kppnet/registry/layout.md)");
-      publishUrl = c["publish"].text;
-      if (!httpsUrl(publishUrl))
-        return fail(where + " takes no releases: its index/config.json names no publish URL (kppnet/registry/layout.md)");
+      std::string error;
+      if (!registryPublishUrl(where, work, publishUrl, error))
+        return fail(error);
       if (!download(where + "index/" + l.name + ".json", indexPath, status, error) && status != 404)
         return fail(error);
     }
@@ -758,9 +841,9 @@ namespace projects
       printf("kpp: sending %s %s#%ld (%s) to %s\n", l.name.c_str(), l.version.c_str(), revision, tree.c_str(), publishUrl.c_str());
       fflush(stdout);
       int status = 0;
-      std::string answer;
+      std::string answer, headers;
       bool answered = postForm(publishUrl, work, {{"release", "release.json"}, {"archive", archiveName}, {"signature", utf8Path(signature.filename())}},
-                               status, answer, error);
+                               status, answer, error, &headers);
       while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r'))
         answer.pop_back();
       if (!answered)
@@ -769,7 +852,11 @@ namespace projects
         return fail(publishUrl + " refused " + l.name + " " + l.version + "#" + std::to_string(revision) + " (HTTP " + std::to_string(status) +
                     "): " + (answer.rfind("error: ", 0) == 0 ? answer.substr(7) : answer));
       printf("kpp: %s: %s\n", where.c_str(), answer.c_str());
-      return 0;
+      fflush(stdout);
+      // Kept back until the code the registry mailed its publisher confirms it: asked for here when someone answers.
+      if (headerValue(headers, "kpp-publish") != "pending" || !interactiveInput())
+        return 0;
+      return confirmRelease(publishUrl, where, l.name, work);
     }
 
     // Into the store: the archive, its manifest and the signature (write once: an archive already there is

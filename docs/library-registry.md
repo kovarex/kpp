@@ -56,8 +56,10 @@ it may change and that update easily (design.md 35). The game's libraries are th
 9. **Maintainers prove who they are with their own SSH keys:** a maintainer is a name, an email kpp.net keeps private,
    and Ed25519 public keys (hardware keys too). `kpp publish` signs each release in OpenSSH's signature format, and
    kpp.net checks the signature against the library's maintainers and keeps it beside the release, so anyone can check
-   who published it. kpp.net keeps no passwords and has no sign-in with GitHub, which would make it depend on GitHub
-   ([Hosting on kpp.net](#hosting-on-kppnet)).
+   who published it. A maintainer's account signs in with a code kpp.net mails to its address: on kpp.net's account
+   page, and in `kpp login`, which adds the computer's key to the account. A release waits until the code kpp.net mails
+   its publisher confirms it, and a new library's name until an admin approves it. kpp.net keeps no passwords and has
+   no sign-in with GitHub, which would make it depend on GitHub ([Hosting on kpp.net](#hosting-on-kppnet)).
 
 **How it fits together:**
 - **A port's repository** (`kovarex/kpp-zlib`) holds build.kpp, README.md, upstream's licence files, `src/` (the
@@ -77,9 +79,10 @@ it may change and that update easily (design.md 35). The game's libraries are th
   needs no compiler: the signature, a version and revision above the last, the archive's tree hash, a licence file and
   an SPDX `license`, no prebuilt binary unless the library is marked binary, a size limit, and that no exported name
   or option of the previous revision is gone. Every publish, yank, owner change and removal is a line of a public,
-  append-only log. Built: `registry.cgi`'s publish, with every check but the exported names, and the admin's commands
-  that set the store up and add maintainers (kpp-net's registry/README.md); kpp.net does not run it yet. Not built
-  yet: yanks, owner changes and removals through it. `kpp publish --store DIR` writes the same store into a directory,
+  append-only log. Built: `registry.cgi`'s publish, with every check but the exported names, its accounts, a release's
+  wait for its publisher's code and a new name's for the admin, and the admin's commands that set the store up and add
+  maintainers (kpp-net's registry/README.md); kpp.net runs it. Not built yet: yanks, owner changes and removals through
+  it. `kpp publish --store DIR` writes the same store into a directory,
   after the same checks of the release but for the exported names (build.md, "Publishing a library").
 - **kpp's CI** builds each new release on kpp.net with kpp's Latest on Windows, Linux and FreeBSD (a scheduled job
   reading the index), runs its tests and lists its exported names and options again, and the release's page shows the
@@ -387,9 +390,9 @@ stores its files; kpp reads deflated ones).
   where a maintainer wants one, and CI gets a key of its own, a maintainer of that one library. Built: `registry.cgi`'s
   check of a signature by an Ed25519 key (kpp-net's registry/README.md). Not built yet: hardware keys' signatures
   there; short-lived keys per CI job, as crates.io's trusted publishing; a list of security advisories and
-  `kpp audit`. Open: how a maintainer first registers and replaces a lost key (proposed: the first signed publication
-  of a new name registers its maintainer, a new key is signed with one of the maintainer's keys, and an owner or the
-  admin adds back one who lost them all).
+  `kpp audit`. A maintainer registers, and adds each computer's key, with `kpp login` (build.md, "Publishing a
+  library"), the address proven by the code kpp.net mails there; a lost key is removed on the account page, signed in
+  with such a code.
 - **Moderation:** reports from users and automated checks; the admin removes malware and bans maintainers, each
   recorded in the public log, and reviews a new name close to an existing one and a library's first binary.
 

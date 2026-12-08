@@ -30,6 +30,15 @@ function Kpp([string[]]$arguments)
   $ErrorActionPreference = 'Stop'
   return $output
 }
+# kpp with lines piped to its stdin, which no one answers on a terminal then: what it asks for is read from them.
+function KppInput([string[]]$lines, [string[]]$arguments)
+{
+  $ErrorActionPreference = 'Continue'
+  $output = $lines | & $KppExe @arguments 2>&1 | ForEach-Object { "$_" }
+  $script:code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  return $output
+}
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
@@ -1926,6 +1935,56 @@ if (Run 'https')
       $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
       if ($code -ne 1 -or $output -notmatch "https://localhost:$port/registry\.cgi/publish refused greet 1\.2\.0#0 \(HTTP 403\): the key SHA256:x is no maintainer's on kpp\.net")
       { Fail "a release the registry refuses: exit $code`n$output" }
+      # A registry that keeps the release back until the code it mailed its publisher confirms it (kpp-publish:
+      # pending): kpp prints its answer, and with input from a pipe it asks for no code. kpp publish --confirm sends the
+      # code, a line of stdin, to the publish URL's /confirm with the library's name; a refusal ends it, as no code does.
+      function LastPosted() { return Join-Path $site (Join-Path 'posted' "$((Get-ChildItem (Join-Path $site 'posted') | ForEach-Object { [int]$_.Name } | Measure-Object -Maximum).Maximum)") }
+      function PostedField([string]$name) { $f = Join-Path (LastPosted) $name; if (Test-Path $f) { return [IO.File]::ReadAllText($f) } return $null }
+      [IO.File]::WriteAllText($answer, "200 kpp-publish: pending`nkpp.net keeps greet 1.2.0#0 back until tester confirms it with the code kpp.net mailed`n")
+      $before = (Requests).Count
+      $output = (KppInput @('') @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch "kpp: $quoted`: kpp\.net keeps greet 1\.2\.0#0 back until tester confirms it" -or
+          (RequestsSince $before) -notmatch 'POST /registry\.cgi/publish 200' -or (RequestsSince $before) -match 'confirm')
+      { Fail "a release the registry keeps back: exit $code`n$output`nrequests:`n$(RequestsSince $before)" }
+      [IO.File]::WriteAllText("$answer-confirm", "200`npublished greet 1.2.0#0 by tester`n")
+      $before = (Requests).Count
+      $output = (KppInput @('123456') @('publish', '--confirm', '--registry', $url, '--no-server')) -join "`n"
+      if ($code -ne 0 -or $output -notmatch "kpp: $quoted`: published greet 1\.2\.0#0 by tester" -or
+          (RequestsSince $before) -notmatch 'POST /registry\.cgi/publish/confirm 200' -or (PostedField 'name') -ne 'greet' -or (PostedField 'code') -ne '123456')
+      { Fail "kpp publish --confirm: exit $code`n$output`nrequests:`n$(RequestsSince $before)`nname $(PostedField 'name'), code $(PostedField 'code')" }
+      [IO.File]::WriteAllText("$answer-confirm", "403`nerror: that is not the code kpp.net mailed for greet 1.2.0#0 (4 tries left)`n")
+      $output = (KppInput @('111111') @('publish', 'greet', '--confirm', '--registry', $url)) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "registry\.cgi/publish/confirm refused the code for greet \(HTTP 403\): that is not the code kpp\.net mailed for greet 1\.2\.0#0 \(4 tries left\)")
+      { Fail "kpp publish --confirm with a wrong code: exit $code`n$output" }
+      $output = (KppInput @('') @('publish', 'greet', '--confirm', '--registry', $url)) -join "`n"
+      if ($code -ne 1 -or $output -notmatch 'kpp publish --confirm reads the code from the mail on stdin, and there is none') { Fail "kpp publish --confirm with no code: exit $code`n$output" }
+      $output = (KppInput @('123456') @('publish', 'greet', '--confirm', '--store', $store)) -join "`n"
+      if ($code -ne 1 -or $output -notmatch 'it takes no --store, --key or --breaking') { Fail "kpp publish --confirm --store: exit $code`n$output" }
+
+      # kpp login: the code the registry mails to the address, then this computer's key with it, beside the publish URL;
+      # an address no account has asks for the new account's name. With input from a pipe, each answer is a line of it.
+      [IO.File]::WriteAllText("$answer-code", "200`nkpp.net sent a code to tester@example.com: it works once, for 15 minutes`n")
+      [IO.File]::WriteAllText("$answer-key", "404`nerror: no account has tester@example.com yet: kpp login asks for a name and makes one`n===`n" +
+                                             "200`nthe key SHA256:x signs as tester, a new account`n")
+      $before = (Requests).Count
+      $output = (KppInput @('tester@example.com', '654321', 'tester') @('login', '--registry', $url, '--key', $key)) -join "`n"
+      $asked = RequestsSince $before
+      $publicKey = ((Get-Content "$key.pub" -Raw).Trim() -split ' ')[0..1] -join ' '
+      if ($code -ne 0 -or $output -notmatch 'kpp: kpp\.net sent a code to tester@example\.com: it works once' -or
+          $output -notmatch 'kpp: no account has tester@example\.com yet' -or $output -notmatch "kpp: $quoted`: the key SHA256:x signs as tester, a new account" -or
+          $asked -notmatch 'POST /registry\.cgi/login/code 200\nPOST /registry\.cgi/login/key 404\nPOST /registry\.cgi/login/key 200' -or
+          (PostedField 'email') -ne 'tester@example.com' -or (PostedField 'code') -ne '654321' -or (PostedField 'key') -ne $publicKey -or
+          (PostedField 'name') -ne 'tester' -or -not (PostedField 'computer'))
+      { Fail "kpp login: exit $code`n$output`nrequests:`n$asked`nsent: $(PostedField 'email') $(PostedField 'code') $(PostedField 'key') $(PostedField 'name') $(PostedField 'computer')" }
+      [IO.File]::WriteAllText("$answer-key", "403`nerror: that is not the code kpp.net sent to tester@example.com (4 tries left)`n")
+      $output = (KppInput @('654320') @('login', '--registry', $url, '--key', $key, '--email', 'tester@example.com')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "registry\.cgi/login/key refused .*\.pub \(HTTP 403\): that is not the code kpp\.net sent to tester@example\.com")
+      { Fail "kpp login with a wrong code: exit $code`n$output" }
+      $output = (KppInput @('') @('login', '--registry', $url, '--key', (Join-Path $root 'no-key'))) -join "`n"
+      if ($code -ne 1 -or $output -notmatch 'no-key is not there: make it with ssh-keygen -t ed25519 -f ') { Fail "kpp login without a key: exit $code`n$output" }
+      $output = (KppInput @('') @('login')) -join "`n"
+      if ($code -ne 1 -or $output -notmatch "it adds this computer's key to your account on a registry over HTTPS: --registry https://") { Fail "kpp login without a registry: exit $code`n$output" }
+
       Set-Content 'build.kpp' ((Get-Content 'build.kpp' -Raw) -replace '1\.2\.0', '1.1.0').TrimEnd()
       $before = (Requests).Count
       $output = (Kpp @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"

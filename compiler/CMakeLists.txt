@@ -103,6 +103,7 @@ add_executable(kpp
   src/Project/Release.cpp
   src/Project/Registry.cpp
   src/Project/Https.cpp
+  src/Project/Login.cpp
   src/Project/Store.cpp
   src/Project/Copies.cpp
   src/Project/Licenses.cpp

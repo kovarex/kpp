@@ -595,7 +595,8 @@ void build(Project& project)
 the https:// URL ("A registry over HTTPS" below); `kpp publish --store DIR` writes it into the store at DIR
 instead, laid out as kpp.net's ([kppnet/registry/layout.md](../kppnet/registry/layout.md)). `kpp publish NAME`
 names the library when build.kpp declares several; `--registry` and `--locked` are also a build's, for the
-registry libraries it uses (its tests are built with them). Tested by tests/project.ps1, sections publish and
+registry libraries it uses (its tests are built with them). `kpp login` adds the computer's key to the
+publisher's account on a registry over HTTPS first (below). Tested by tests/project.ps1, sections publish and
 https.
 
 ```
@@ -603,6 +604,8 @@ kpp publish --registry https://kpp.net/registry/
 kpp: testing zlib (debug)
 kpp: signing zlib 1.3.2#1 with C:\Users\me\.ssh\id_ed25519 (SHA256:gQ2u3T...)
 kpp: sending zlib 1.3.2#1 (sha256-tree:84a9...) to https://kpp.net/registry.cgi/publish
+kpp: https://kpp.net/registry/: kpp.net keeps zlib 1.3.2#1 (sha256-tree:84a9...) back until kovarex confirms it with the code kpp.net mailed to kovarex's address: ...
+kpp: the code from the mail for zlib (Enter: none now): 4829 1374
 kpp: https://kpp.net/registry/: published zlib 1.3.2#1 (sha256-tree:84a9...) by kovarex, who owns the name now
 ```
 
@@ -646,6 +649,22 @@ kpp: https://kpp.net/registry/: published zlib 1.3.2#1 (sha256-tree:84a9...) by 
   `archive` and `signature` (layout.md, "Publishing"). The registry checks them and writes them into
   its store as below; kpp prints its answer, or its refusal (`... refused zlib 1.3.2#1 (HTTP 403): ...`)
   and ends with exit code 1.
+- **The publisher's code:** a registry that keeps a release back until the code it mails the publisher
+  confirms it (kpp.net's, which also keeps a new library's name until an admin approves it) answers so
+  (`kpp-publish: pending`). kpp then asks for the code on a terminal and sends it with the library's name
+  to the publish URL's `/confirm`, asking again after a wrong one; Enter alone leaves the release waiting,
+  for the page the mail links to or for `kpp publish [NAME] --confirm --registry URL`, which sends the
+  code for a release that waits (from stdin when no one answers on a terminal: one line). With input from
+  a file or a pipe, kpp publish asks for no code.
+- **`kpp login --registry URL [--key FILE] [--email ADDRESS] [--name NAME]`**, in a project's directory or
+  not, adds the key kpp publish signs with (`--key`, `KPP_PUBLISH_KEY` or `~/.ssh/id_ed25519`, its
+  `.pub` beside it) to the account of the address on the registry, after the code the registry mails
+  there: the key joins the account's keys, with the computer's name, and an address no account has gets a
+  new account, named NAME (kpp asks for it). A key that is not there is made with `ssh-keygen -t ed25519`
+  when someone answers on a terminal (ssh-keygen asks for its passphrase). Its two requests go beside the
+  publish URL that the registry's config.json names (`.../publish`): `.../login/code` with the address,
+  then `.../login/key` (layout.md, "Publishing"). What kpp asks for (the address, the code, a new
+  account's name) is read from stdin, a line each, when no one answers on a terminal.
 - **Into a store in a directory,** in this order: the archive, its manifest and the signature under
   `archives/HH/HEX` (write once: an archive already there is kept), the library's `index/NAME.json`
   with the release added, `index/config.json` when the store is new, and a line of `log/YYYY-MM.jsonl`.

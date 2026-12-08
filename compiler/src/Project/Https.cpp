@@ -114,8 +114,37 @@ namespace projects
     return true;
   }
 
+  namespace
+  {
+    // A POST of arguments (curl's, saying what is sent) to url, from directory: the answer's status, body and headers.
+    bool post(const std::string& url, const fs::path& directory, std::vector<std::string> arguments, int& status, std::string& body,
+              std::string& error, std::string* headers)
+    {
+      fs::path response = directory / "response.txt", head = directory / "response-headers.txt";
+      std::error_code ec;
+      fs::remove(response, ec);
+      fs::remove(head, ec);
+      arguments.push_back("--dump-header");
+      arguments.push_back(head.string());
+      arguments.push_back(url);
+      bool got = curl(arguments, directory, response, status, error);
+      body.clear();
+      readBytes(response, body);
+      if (headers)
+      {
+        headers->clear();
+        readBytes(head, *headers);
+      }
+      fs::remove(response, ec);
+      fs::remove(head, ec);
+      if (!got)
+        error = url + ": " + error;
+      return got;
+    }
+  }
+
   bool postForm(const std::string& url, const fs::path& directory, const std::vector<std::pair<std::string, std::string>>& parts, int& status,
-                std::string& body, std::string& error)
+                std::string& body, std::string& error, std::string* headers)
   {
     std::vector<std::string> arguments;
     for (const auto& [name, file] : parts)
@@ -123,16 +152,53 @@ namespace projects
       arguments.push_back("--form");
       arguments.push_back(name + "=@" + file);
     }
-    arguments.push_back(url);
-    fs::path response = directory / "response.txt";
+    return post(url, directory, arguments, status, body, error, headers);
+  }
+
+  bool postFields(const std::string& url, const fs::path& directory, const std::vector<std::pair<std::string, std::string>>& fields, int& status,
+                  std::string& body, std::string& error)
+  {
+    std::vector<std::string> arguments;
+    std::vector<fs::path> written;
+    bool ok = true;
+    for (const auto& [name, value] : fields)
+    {
+      // Each value from a file of its own, so that no code or address is on a command line that other users may see.
+      fs::path file = directory / ("field-" + name + ".txt");
+      written.push_back(file);
+      ok = ok && writeBytes(file, value, error);
+      arguments.push_back("--data-urlencode");
+      arguments.push_back(name + "@" + file.filename().string());
+    }
+    bool got = ok && post(url, directory, arguments, status, body, error, nullptr);
     std::error_code ec;
-    fs::remove(response, ec);
-    bool got = curl(arguments, directory, response, status, error);
-    body.clear();
-    readBytes(response, body);
-    fs::remove(response, ec);
-    if (!got)
-      error = url + ": " + error;
+    for (const fs::path& file : written)
+      fs::remove(file, ec);
     return got;
+  }
+
+  std::string headerValue(const std::string& headers, const std::string& name)
+  {
+    std::string value;
+    size_t start = 0;
+    while (start < headers.size())
+    {
+      size_t end = headers.find('\n', start);
+      std::string line = headers.substr(start, end == std::string::npos ? std::string::npos : end - start);
+      start = end == std::string::npos ? headers.size() : end + 1;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+        line.pop_back();
+      size_t colon = line.find(':');
+      if (colon == std::string::npos || colon != name.size())
+        continue;
+      bool same = true;
+      for (size_t i = 0; i < colon && same; ++i)
+        same = tolower((unsigned char)line[i]) == tolower((unsigned char)name[i]);
+      if (!same)
+        continue;
+      value = line.substr(colon + 1);
+      value.erase(0, value.find_first_not_of(' '));
+    }
+    return value;
   }
 }

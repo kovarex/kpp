@@ -32,6 +32,9 @@ int runProject(int argc, char** argv, CompileFunction compile)
     fs::current_path(root, currentPathError);
     return measureProject(root, argc, argv);
   }
+  // kpp login: this computer's key added to the account on a registry over HTTPS, in a project or not.
+  if (argc >= 2 && strcmp(argv[1], "login") == 0 && !options)
+    return loginRegistry(from, argc, argv);
   if (argc >= 2 && strcmp(argv[1], "publish") == 0 && !options)
   {
     if (root.empty())
