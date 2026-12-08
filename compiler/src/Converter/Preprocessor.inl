@@ -121,6 +121,31 @@
     }
   }
 
+  // Whether the line that the line end `end` (a '\n' of text) ends goes on onto the next: a backslash ends it, spaces, tabs
+  // and a CR after it allowed, as the readers of the lines take them.
+  bool continuedAt(std::string_view text, size_t end)
+  {
+    while (end > 0 && (text[end - 1] == '\r' || text[end - 1] == ' ' || text[end - 1] == '\t'))
+      --end;
+    return end > 0 && text[end - 1] == '\\';
+  }
+
+  // Where the logical line that the offset `at` of text is on starts: the start of its line, back over the lines before
+  // it that a backslash continues (continuedAt). A block comment that opens on a #define's later line is the directive's
+  // as much as one its first line opens: OpenSSL's list.h, whose DEFINE_LIST_OF_IMPL has a `/*` on a line of its own and
+  // the comment's lines ending with the body's backslashes; its body read as a line of its own there was cut before it.
+  size_t logicalLineStart(std::string_view text, size_t at)
+  {
+    size_t start = at == 0 ? std::string_view::npos : text.rfind('\n', at - 1);
+    start = start == std::string_view::npos ? 0 : start + 1;
+    while (start > 0 && continuedAt(text, start - 1))
+    {
+      size_t previous = start < 2 ? std::string_view::npos : text.rfind('\n', start - 2);
+      start = previous == std::string_view::npos ? 0 : previous + 1;
+    }
+    return start;
+  }
+
   // Converted files by their index (SourceConfiguration's), a bit each: Preprocessed::once.
   struct FileSet
   {
