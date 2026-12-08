@@ -1992,6 +1992,146 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
 
 namespace
 {
+  // Whether a macro's body (collapsed, without comments) is the heads of statements one after another, each `for (...)`,
+  // `if (...)`, `while (...)`, `switch (...)` or the name of a macro of such heads (heads), and nothing else: what the
+  // statement after a use of the macro is the body of (writeOutStatementHeadMacros).
+  bool statementHeads(const std::string& body, const std::map<std::string, std::string>& heads)
+  {
+    size_t count = 0;
+    for (size_t i = 0;;)
+    {
+      i = body.find_first_not_of(' ', i);
+      if (i == std::string::npos)
+        return count > 0;
+      std::string word = cMacroIdentifierAt(body, i);
+      if (word.empty())
+        return false;
+      i += word.size();
+      ++count;
+      if (heads.count(word))
+        continue;
+      if (word != "for" && word != "if" && word != "while" && word != "switch")
+        return false;
+      i = body.find_first_not_of(' ', i);
+      if (i == std::string::npos || body[i] != '(')
+        return false;
+      int depth = 0;
+      for (; i < body.size(); ++i)
+        if (size_t end = cMacroLiteralEnd(body, i); end != i)
+          i = end;
+        else if (body[i] == '(')
+          ++depth;
+        else if (body[i] == ')' && --depth == 0)
+          break;
+      if (i++ >= body.size())
+        return false;
+    }
+  }
+}
+
+// C++: the uses of the object-like macros that are the heads of a statement (Blender's particle_edit_utildefines.h:
+// `#define LOOP_POINTS for (p = 0, point = edit->points; p < edit->totpoint; p++, point++)`, used as `LOOP_POINTS {
+// ... }`, and `#define LOOP_VISIBLE_POINTS for (...) if (!(point->flag & PEP_HIDE))`; BKE_particle.h's LOOP_PARTICLES)
+// written out in the texts before anything reads them, so that the conversion's parse reads the loops as C++ does: until
+// 2026-12-08 such a name was a name to it, the parse lost at the `{` after it and at the statements of the block, and
+// the declarations after them were no longer read in their namespace (a source file's static functions written private
+// there, "private is for a file's top-level declarations"): 326 of the parse errors of Blender's conversion, in its
+// particle files. A macro whose definitions all give it one body of such heads (statementHeads), the heads of such a
+// macro among them; not one a text #undefs or defines function-like, nor a definition for C alone (cplusplusBranch). Each
+// use in code is written out, its text one line, the heads of the macros it names written out too, as the preprocessor
+// rescans it. Returns how many uses it wrote out.
+int writeOutStatementHeadMacros(const std::vector<std::string*>& texts)
+{
+  std::map<std::string, std::set<std::string>> bodies;
+  std::set<std::string> excluded;
+  for (const std::string* text : texts)
+  {
+    if (text->find("define") == std::string::npos)
+      continue;
+    bool lineStart = true;
+    CToken token;
+    std::vector<int> branches; // (the conditional directives open at the line, cplusplusBranch)
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Directive)
+        continue;
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(*text, token.begin, end);
+      std::string word = cDirectiveWord(line, after);
+      if (word == "if" || word == "ifdef" || word == "ifndef")
+        branches.push_back(cplusplusBranch(word, line.substr(after)));
+      else if ((word == "else" || word == "elif") && !branches.empty())
+        branches.back() = branches.back() == 1 ? -1 : word == "else" ? -branches.back() : 0;
+      else if (word == "endif" && !branches.empty())
+        branches.pop_back();
+      if ((word != "define" && word != "undef") || std::find(branches.begin(), branches.end(), -1) != branches.end())
+        continue;
+      size_t k = line.find_first_not_of(' ', after);
+      std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+      if (name.empty())
+        continue;
+      if (word == "undef" || (k + name.size() < line.size() && line[k + name.size()] == '('))
+        excluded.insert(name);
+      else
+        bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
+    }
+  }
+  std::map<std::string, std::string> heads; // (each macro of heads and its body)
+  for (bool added = true; added;)
+  {
+    added = false;
+    for (const auto& [name, of] : bodies)
+      if (!heads.count(name) && of.size() == 1 && !excluded.count(name) && statementHeads(*of.begin(), heads))
+      {
+        heads[name] = *of.begin();
+        added = true;
+      }
+  }
+  if (heads.empty())
+    return 0;
+  // (a body with the names of the macros of heads in it written out: each was added before the macros that name it, so
+  // the text ends)
+  std::function<std::string(const std::string&)> writtenOut = [&](const std::string& body)
+  {
+    std::string out;
+    size_t from = 0;
+    bool lineStart = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(body, i, lineStart, token);)
+      if (auto head = token.kind == CToken::Kind::Word ? heads.find(body.substr(token.begin, token.end - token.begin))
+                                                       : heads.end();
+          head != heads.end())
+      {
+        out += body.substr(from, token.begin - from) + writtenOut(head->second);
+        from = token.end;
+      }
+    return out + body.substr(from);
+  };
+  int written = 0;
+  for (std::string* text : texts)
+  {
+    bool any = false;
+    for (const auto& [name, body] : heads)
+      if ((any = text->find(name) != std::string::npos))
+        break;
+    if (!any)
+      continue;
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
+      if (token.kind == CToken::Kind::Word)
+        if (auto head = heads.find(text->substr(token.begin, token.end - token.begin)); head != heads.end())
+          uses.push_back({{token.begin, token.end}, writtenOut(head->second)});
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+      text->replace(it->first.first, it->first.second - it->first.first, it->second);
+    written += int(uses.size());
+  }
+  return written;
+}
+
+namespace
+{
   // A macro of a header whose macros are written out in the texts (writeOutHeaderMacros): a function-like one's
   // parameters and body, an object-like one's body.
   struct WrittenOutMacro

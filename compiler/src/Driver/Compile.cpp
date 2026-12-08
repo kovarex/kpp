@@ -1012,11 +1012,13 @@ int compile(int argc, char** argv)
         writeOutCStatementMacros(editTexts);
       }
       // (C++: the macros that open and close namespaces written out, so that the parse reads the namespaces: Blender's
-      // AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; and the macros of specifier words, which the parse
-      // takes for macros whatever their case: Cycles' ccl_device)
+      // AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; those that are a statement's heads, Blender's
+      // LOOP_POINTS; and the macros of specifier words, which the parse takes for macros whatever their case: Cycles'
+      // ccl_device)
       else
       {
         writeOutNamespaceMacros(editTexts);
+        writeOutStatementHeadMacros(editTexts);
         options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros);
       }
     }

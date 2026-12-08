@@ -1,0 +1,16 @@
+struct Point {
+  i32 flag;
+  i32 value;
+};
+
+struct Edit {
+  Point *points;
+  i32 totpoint;
+};
+
+const auto POINT_HIDE = 1;
+
+// macro written out at its uses: POINT_P
+
+// macro written out at its uses: LOOP_POINTS
+// macro written out at its uses: LOOP_VISIBLE_POINTS

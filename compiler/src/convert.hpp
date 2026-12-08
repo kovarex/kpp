@@ -120,6 +120,9 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts);
 // namespace aud {`, Cycles' -D flag CCL_NAMESPACE_BEGIN) written out in the texts before anything reads them, so that the
 // conversion's parse reads the namespace (Converter/SourceEdits.inl). Returns how many uses it wrote out.
 int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
+// And the uses of the object-like macros that are a statement's heads (Blender's `#define LOOP_POINTS for (p = 0, ...)`,
+// used as `LOOP_POINTS { ... }`), written out in the texts before anything reads them. Returns how many it wrote out.
+int writeOutStatementHeadMacros(const std::vector<std::string*>& texts);
 // The macros of the headers overridesDir's expand-macros.txt names `written-out HEADER` (the conversion's own: Blender's
 // fork's Python macros, `PyObject_HEAD`, `Py_RETURN_NONE`), written out in the texts (paths[i]'s text is *texts[i])
 // wherever they use them, as the preprocessor writes them, before anything reads them, so that the conversion's parse
