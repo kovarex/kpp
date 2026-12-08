@@ -370,13 +370,40 @@
     return true;
   }
 
+  // Whether a macro's entry is one decimal floating literal (a `.` or an exponent in its digits), and then its type, by
+  // its suffix (`f` float, `l` long double, `d` double: none), and its value as that type has it.
+  bool floatingLiteral(const std::string& entry, char& type, long double& value)
+  {
+    std::string text = macroTokens(entry);
+    while (!text.empty() && text.back() == ' ')
+      text.pop_back();
+    if (text.empty() || text.front() == ' ')
+      return false;
+    char last = char(tolower((unsigned char)text.back()));
+    type = last == 'f' || last == 'l' ? last : 'd';
+    std::string digits = type == 'd' ? text : text.substr(0, text.size() - 1);
+    if (digits.empty() || (!isdigit((unsigned char)digits[0]) && digits[0] != '.') || digits.find_first_of(".eE") == std::string::npos ||
+        digits.find_first_not_of("0123456789.eE+-") != std::string::npos)
+      return false;
+    char* end = nullptr;
+    value = type == 'f' ? std::strtof(digits.c_str(), &end) : type == 'd' ? std::strtod(digits.c_str(), &end) : std::strtold(digits.c_str(), &end);
+    return end == digits.c_str() + digits.size();
+  }
+
   // (two macros of attributes that lay nothing out, or of none, are the same to the conversion: SDL's SDL_DECLSPEC,
   // `__attribute__ ((visibility("default")))` in SDL_begin_code.h and nothing in SDL_internal.h, which defines it
-  // first, wherever a header that uses it is included)
+  // first, wherever a header that uses it is included; so are two floating literals of one type and value, written with
+  // other digits: glibc's math.h's M_1_PI, `0.31830988618379067154`, and that of Blender's BLI_math_constants.hh where
+  // it is undefined, `0.318309886183790671538`, one double)
   bool sameMacro(const std::optional<std::string>& a, const std::optional<std::string>& b)
   {
-    return a.has_value() == b.has_value() &&
-           (!a || *a == *b || macroTokens(*a) == macroTokens(*b) || (attributesOnly(*a) && attributesOnly(*b)));
+    if (a.has_value() != b.has_value())
+      return false;
+    if (!a || *a == *b || macroTokens(*a) == macroTokens(*b) || (attributesOnly(*a) && attributesOnly(*b)))
+      return true;
+    char typeA = 0, typeB = 0;
+    long double valueA = 0, valueB = 0;
+    return floatingLiteral(*a, typeA, valueA) && floatingLiteral(*b, typeB, valueB) && typeA == typeB && valueA == valueB;
   }
 
   // A file's configured text (Preprocessed::configured) with its comments and #error and #warning lines spaces, the

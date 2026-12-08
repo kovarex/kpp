@@ -1,0 +1,3 @@
+// The case's system header, which defines the macro with other digits than angles.h's.
+#include <fakemath.h>
+#define INVERSE_PI 0.31830988618379067154
