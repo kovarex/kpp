@@ -42,7 +42,7 @@ function KppInput([string[]]$lines, [string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'https', 'copies', 'update', 'cinclude', 'licenses', 'ports'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'https', 'copies', 'update', 'cinclude', 'licenses', 'ports', 'longline'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -2582,5 +2582,60 @@ test tallysCTest
   if ($code -ne 1 -or $output -notmatch 'uses tally, whose port is not at .*: give it with --use tally=DIR') { Fail "convert.py without the port a recipe uses: exit $code`n$output" }
   $output = Convert @($score, '--check', '--use', "tally=$elsewhere")
   if ($code -ne 0 -or $output -notmatch 'score: src/ is the conversion of its recipe, byte for byte') { Fail "convert.py --use: exit $code`n$output" }
+}
+
+# A --no-server build's own compile reads its arguments from a file: as a command line they were refused by cmd over
+# 8191 characters (a Release build passes the project's root some 70 times). A config string of 9000 bytes, each piece
+# with a space, quotes and a non-ASCII letter, reaches the program unchanged, and the build leaves no arguments file.
+if (Run 'longline')
+{
+  $dir = Join-Path $work 'longline'
+  New-Item -ItemType Directory -Force "$dir\src" | Out-Null
+  Push-Location $dir
+  try
+  {
+    $piece = 'a \"b\" ' + [char]0x17E + ' '
+    $utf8 = New-Object Text.UTF8Encoding $false
+    [IO.File]::WriteAllText("$dir\build.kpp", @"
+void build(Project& project)
+{
+  std::String text;
+  for (i32 i = 0; i < 1000; ++i)
+    text << "$piece";
+  project.config("text", std::StringView(text));
+  project.executable("longline", {"src"});
+}
+"@, $utf8)
+    [IO.File]::WriteAllText("$dir\src\main.kpp", @"
+config StringView text = "";
+
+int main()
+{
+  std::String expected;
+  for (i32 i = 0; i < 1000; ++i)
+    expected << "$piece";
+  std::println(std::StringView(expected) == config::text ? "same " : "different ", config::text.size());
+  return 0;
+}
+"@, $utf8)
+    # (a temp folder of its own: the other sections' builds write theirs at the same time)
+    $temp = Join-Path $dir 'temp'
+    New-Item -ItemType Directory -Force $temp | Out-Null
+    $savedTemp = $env:TEMP, $env:TMP
+    $env:TEMP = $temp
+    $env:TMP = $temp
+    $output = Kpp @('--release', '--no-server')
+    $env:TEMP, $env:TMP = $savedTemp
+    if ($code -ne 0) { Fail "a --no-server build of a 9000-byte config string: exit $code`n$($output -join "`n")" }
+    else
+    {
+      $printed = & '.\build\release\longline.exe'
+      if ("$printed" -ne 'same 9000') { Fail "a 9000-byte config string through the arguments file printed '$printed'" }
+    }
+    $left = @(Get-ChildItem (Join-Path $temp 'kpp-arguments') -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    if (-not (Test-Path (Join-Path $temp 'kpp-arguments'))) { Fail "a --no-server build made no arguments file in its temp folder" }
+    elseif ($left.Count -gt 0) { Fail "a --no-server build left its arguments files: $($left -join ', ')" }
+  }
+  finally { Pop-Location }
 }
 exit $failed

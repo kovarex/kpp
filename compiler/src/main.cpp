@@ -107,6 +107,31 @@ static int compilerMain(int argc, char** argv)
     catch (...) { fprintf(stderr, "fatal: unknown exception\n"); }
     abort();
   });
+  // `kpp --arguments-file PATH`: the arguments of a --no-server build's own compile, each followed by a NUL, since a
+  // command line of them can be over cmd's limit. Static: argv points into them for the rest of the process.
+  static std::string argumentsText;
+  static std::vector<char*> argumentsFromFile;
+  if (argc == 3 && std::string(argv[1]) == "--arguments-file")
+  {
+    FILE* file = host::openFile(argv[2], "rb");
+    if (!file)
+    {
+      fprintf(stderr, "error: kpp cannot read its arguments from %s\n", argv[2]);
+      return 2;
+    }
+    char buffer[65536];
+    for (size_t n; (n = fread(buffer, 1, sizeof buffer, file)) > 0;)
+      argumentsText.append(buffer, n);
+    fclose(file);
+    if (!argumentsText.empty() && argumentsText.back() != '\0')
+      argumentsText.push_back('\0');
+    argumentsFromFile.push_back(argv[0]);
+    for (size_t at = 0; at < argumentsText.size(); at = argumentsText.find('\0', at) + 1)
+      argumentsFromFile.push_back(argumentsText.data() + at);
+    argumentsFromFile.push_back(nullptr);
+    argc = int(argumentsFromFile.size()) - 1;
+    argv = argumentsFromFile.data();
+  }
   // argv[0] as the executable's full path, also when found on PATH: a compile server, which runs
   // from a copy of kpp, finds the standard library next to the client's (source.hpp).
   static std::string self = compilerPath().string();
