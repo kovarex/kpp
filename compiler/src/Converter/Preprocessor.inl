@@ -867,8 +867,10 @@
   // header gives where the converter preprocessed it. `varying`: the names whose value can differ by where a file is
   // included, which a #define or #undef of some file names, or a system header defines (SourceConfiguration's
   // `varying`): the reads of only these are kept (Preprocessed::reads), every name's without it.
-  using IncludedHeader = std::function<const Preprocessed*(const std::string&, const MacroTable&, const std::set<std::string>&)>;
-  using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, const MacroTable&, const std::set<std::string>&,
+  // (each with the #include's header as written and whether it is written <header>, which C looks for in the include
+  // directories only, never beside the file that includes it)
+  using IncludedHeader = std::function<const Preprocessed*(const std::string&, bool, const MacroTable&, const std::set<std::string>&)>;
+  using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
                                                                       const FileSet&, const std::set<std::string>&)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
@@ -1493,7 +1495,8 @@
         if (close != std::string::npos)
         {
           std::string name = rest.substr(open + 1, close - open - 1);
-          const Preprocessed* header = included(name, table, systemDefined);
+          bool angled = rest[open] == '<';
+          const Preprocessed* header = included(name, angled, table, systemDefined);
           if (header && skips(*header))
             ; // (C skips it here: nothing it defines changes)
           else if (header)
@@ -1523,7 +1526,7 @@
             // are then the converter's, which it converts, it reads a value otherwise and makes the same of it, and
             // this file goes on with what C has here. Otherwise the converter would convert the header otherwise than
             // C reads it here: an error.
-            std::unique_ptr<Preprocessed> here = !otherwise.empty() && inContext ? inContext(name, table, systemDefined, out.once, perturbed) : nullptr;
+            std::unique_ptr<Preprocessed> here = !otherwise.empty() && inContext ? inContext(name, angled, table, systemDefined, out.once, perturbed) : nullptr;
             std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>> afterward;
             if (!otherwise.empty() && !here)
               out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "

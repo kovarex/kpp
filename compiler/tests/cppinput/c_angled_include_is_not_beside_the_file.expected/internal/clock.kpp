@@ -1,0 +1,9 @@
+/* The C library's time.h, whose time_t and time() this header uses: `#include <time.h>` is not the time.h beside it,
+   which defines LIB_TICKS_PER_SECOND. */
+// macro written out at its uses: INTERNAL_CLOCK_H
+
+int clock_units(void)
+{
+    time_t now = time(nullptr);
+    return now > 0 ? 1 : 0;
+}
