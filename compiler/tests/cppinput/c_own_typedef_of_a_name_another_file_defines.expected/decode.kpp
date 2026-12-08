@@ -1,0 +1,12 @@
+/* (a typedef of the name encode.c defines too, of one member) */
+private typedef struct
+{
+  uint32_t test_uint32;
+} UINT32_DATA;
+
+private UINT32_DATA decode_data[] = { { (uint32_t)(-1) }, { 7 } };
+
+extern "C" uint32_t decode_first(void)
+{
+  return decode_data[0].test_uint32;
+}

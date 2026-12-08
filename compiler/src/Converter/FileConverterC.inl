@@ -2973,11 +2973,17 @@
       }
       return true;
     }
-    static ClassDecl* cClassOf(Type* t)
+    // The struct or union t names: this file's own of the name, where the parse took another file's (cOwnStructFor), as
+    // OpenSSL's asn1_encode_test.c and asn1_decode_test.c each define `typedef struct { ... } ASN1_UINT32_DATA;` (a
+    // struct that takes the typedef's name), the first's of three members and the second's of one, and the parse took the
+    // second's for the first's braces, `{ 0xff, -1, 1 }`, whose -1 for a uint32_t member got no cast.
+    ClassDecl* cClassOf(Type* t) const
     {
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved || static_cast<NamedType*>(t)->resolved->kind != NodeKind::ClassDecl)
         return nullptr;
-      return static_cast<ClassDecl*>(static_cast<NamedType*>(t)->resolved);
+      auto* c = static_cast<ClassDecl*>(static_cast<NamedType*>(t)->resolved);
+      ClassDecl* own = cOwnStructFor(c);
+      return own ? own : c;
     }
     // A value of braces of an arithmetic type, which kpp's brace initialization refuses where it narrows: a floating
     // value for an integer, an integer that the type does not hold, cast as C converts them. Whether it wrote the cast.
