@@ -1,0 +1,14 @@
+// spec: an imported C header's inline function that asserts is the program's, as are the declarations after it: glibc's assert in C with GCC's extensions, `((void) sizeof ((e) ? 1 : 0), __extension__ ({ if (e) ; else __assert_fail (#e, __FILE__, __LINE__, __extension__ __PRETTY_FUNCTION__); }))`, a statement expression, is read as the conditional of its strict C branch (`20 30 7`); until 2026-12-07 the import lost such a function, and with it, as its parse recovered, the declaration after it
+// factorio: none; Blender's Python (3.13) headers in its debug build: Py_SIZE, PyTuple_SET_ITEM and 60 more inline functions lost, and _Py_IsImmortal after Py_SIZE, which Py_DECREF calls ("codegen does not support a call that did not resolve yet (in Py_DECREF(_object*))")
+extern "C" import "c_glibc_assert_in_an_inline_function.h";
+
+int main()
+{
+  kpp_spec_box box;
+  box.count = 3;
+  kpp_spec_box_set(&box, 1, 20);
+  kpp_spec_box_set(&box, 2, 30);
+  box.items[0] = 7;
+  std::println(kpp_spec_box_item(&box, 1), " ", kpp_spec_box_last(&box), " ", kpp_spec_box_item(&box, 0));
+  return 0;
+}
