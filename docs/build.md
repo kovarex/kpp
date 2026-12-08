@@ -158,7 +158,7 @@ not by an LLVM pass), so kpp has its own.
   with has, so kpp brings it at its place in clang's resource directory beside itself, `lib\clang\19\lib\darwin\` (a
   release's own; in a build of kpp `tools\sysroot\llvm-macos.ps1` puts it there: the one file taken from LLVM's macOS
   release, pinned by the SHA-256 LLVM attests). Without one beside it kpp takes its clang's own, from that clang's
-  resource directory (on a Mac, Homebrew's llvm@19 has it: CI's macos_host runs the ASan snippets natively with it).
+  resource directory (on a Mac, Homebrew's llvm@19 has it: CI's macos_spec runs the ASan snippets natively with it).
   The link takes it by that path (`-fno-sanitize-link-runtime`: clang would look in its own resource directory), the
   executable names it `@rpath/libclang_rt.asan_osx_dynamic.dylib` and looks beside itself (an `@executable_path`
   rpath), and kpp copies it there, so the program runs on a Mac wherever it is copied with it. Without the file a
@@ -1617,11 +1617,13 @@ game's source.
   pending one that matches (compiler/tests/differential/README.md). The gate leaves them out.
 - **freebsd_build, freebsd_run:** the spec built and linked for FreeBSD 14.3 on Windows (run_spec.py `--target
   freebsd`, against tools\sysroot\freebsd.ps1's sysroot), then run in a FreeBSD 14.3 VM (vmactions/freebsd-vm) on a
-  Linux runner. compiler\tests\spec\freebsd-known-failures.txt lists the known failures: either job fails on a new
-  one, and on a known one that works (its line must go). Both write their counts in the run's summary.
-- **macos_build:** every snippet built for macos and macos-x64 on Windows against the stand-in SDK beside the spec:
-  its modules compiled to Mach-O objects, and linked by ld64.lld where a snippet brings a stub SDK of its own. A
-  snippet that imports C headers is skipped (the stand-in has none); compiler\tests\spec\macos-known-failures.txt
+  Linux runner, in 2 parts at once (`--shard 1/2` and `2/2`), each part's bundle run by a freebsd_run of its own.
+  compiler\tests\spec\freebsd-known-failures.txt lists the known failures: either job fails on a new one, and on a
+  known one that works (its line must go). A part holds the list's lines of its own snippets against them, and the
+  first part also fails on a line that names no snippet. Both write their counts in the run's summary.
+- **macos_build:** every snippet built for macos and macos-x64 on Windows, a job each, against the stand-in SDK beside
+  the spec: its modules compiled to Mach-O objects, and linked by ld64.lld where a snippet brings a stub SDK of its
+  own. A snippet that imports C headers is skipped (the stand-in has none); compiler\tests\spec\macos-known-failures.txt
   lists those known not to build. It fails on a new failure and on a known one that builds.
 - **libraries_freebsd_build, libraries_freebsd_run:** `libraries\target-tests.ps1 -Target freebsd` builds every
   library's tests for FreeBSD 14.3 (`kpp --target freebsd --no-run --test` in each project; a project that does not
@@ -1641,7 +1643,8 @@ game's source.
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in it, which no
   release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function LLVM compiled), then the spec
-  with `KPP_BACKEND=tpde`, without and with `--debug-info`.
+  with `KPP_BACKEND=tpde`: two jobs at once, each building kpp, the spec without `--debug-info` in one and with it in
+  the other.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
   (clang 19, lld, Ninja) and hands it on as the artifact `kpp-linux-arm64-compiler`; it builds and runs hello world
   and the C library project, and a hello world for glibc 2.31, linked against Debian 11's arm64 sysroot
@@ -1649,20 +1652,21 @@ game's source.
   ("Installing" above). After it, linux_arm64_spec runs the spec natively in debug (1 shard) and in `--release` (2
   shards): run_spec.py takes an AArch64 host as linux-arm64. Their tools are .github/actions/linux-tools, with
   arm64's packages under a key of their own.
-- **macos_host:** kpp on a Mac (macos-15, Apple Silicon), built with Apple's clang, its programs with Homebrew's
-  llvm@19 and lld@19 (KPP_CLANG) against the Mac's own SDK: hello world, the C library project, `--toolchain xcode`,
-  Objective-C and frameworks, Apple's framework headers through the C import, a universal executable and a bundle's
-  resources, iOS on a device and in the simulator, the compile server, the language server and the spec built and run
-  natively (design.md, "Targets and hosts"). Its last step packages kpp's macOS release and checks it ("Installing"
-  above), handed on as the artifact `kpp-macos` (kept 3 days).
+- **macos_host, macos_spec:** kpp on a Mac (macos-15, Apple Silicon), built with Apple's clang, its programs with
+  Homebrew's llvm@19 and lld@19 (KPP_CLANG) against the Mac's own SDK. macos_host: hello world, the C library
+  project, `--toolchain xcode`, Objective-C and frameworks, Apple's framework headers through the C import, a
+  universal executable and a bundle's resources, iOS on a device and in the simulator, the compile server and the
+  language server (design.md, "Targets and hosts"); its last step packages kpp's macOS release and checks it
+  ("Installing" above), handed on as the artifact `kpp-macos` (kept 3 days). macos_spec, at the same time on a Mac of
+  its own, builds kpp the same way and runs the spec natively.
 - **package:** on master only, after build and beside the tests: the package (below), handed on as the artifact
   `package` (zip, installer, kpp-vscode.vsix, kpp-visualstudio.vsix), and the setup installed twice over a kpp in use
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
-  differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host): the release and kpp.net
-  (below). If one of them is red or cancelled it publishes nothing: no release, no tag, no upload, and Latest stays
-  where it was. It does not wait for the FreeBSD jobs, macos_build or linux_tpde, so a red one of those alone does
-  not stop a release.
+  differential, package, linux_spec, linux_host, linux_arm64, linux_arm64_spec, macos_host, macos_spec): the release
+  and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release, no tag, no upload, and
+  Latest stays where it was. It does not wait for the FreeBSD jobs, macos_build or linux_tpde, so a red one of those
+  alone does not stop a release.
   It checks the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
   downloads them once more if they differ, and publishes nothing if they differ again.
 

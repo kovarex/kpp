@@ -1,4 +1,4 @@
-# A Mac's known failures: the spec built and run on a Mac (run_spec.py there; CI's macos_host job, ci.yml,
+# A Mac's known failures: the spec built and run on a Mac (run_spec.py there; CI's macos_spec job, ci.yml,
 # on GitHub's macOS arm64 runner, thread O 2026-11-13). One line each:
 #   fails area/name  why   the snippet does not pass on a Mac yet
 # A known failure is reported as "known"; one that starts passing fails the run until its line goes, and

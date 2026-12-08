@@ -2,9 +2,9 @@
 # master's push run tests the commits it lands, and a closed one lands nothing. This workflow's run, made when a
 # pull request closes, joins that pull request's concurrency group in ci.yml (ci-pull_request-<number>), and
 # cancel-in-progress there cancels the ci run still queued or running. Its one job never runs (if: false), so it
-# takes no runner: the account's GitHub-hosted jobs share 20 slots at a time, which one ci run (over 40 jobs)
-# fills alone, and on 2026-12-07 the runs of 12 pull requests went on after their merge for 2,373 of the day's
-# 18,993 job-minutes while every other run's jobs waited for a slot.
+# takes no runner: the account's GitHub-hosted jobs share a fixed number of slots (20 on GitHub's Free plan, 40 on
+# Pro), one ci run has over 40 jobs, and on 2026-12-07 the runs of 12 pull requests went on after their merge for
+# 2,373 of the day's 18,993 job-minutes while every other run's jobs waited for a slot.
 name: ci closed
 
 on:
