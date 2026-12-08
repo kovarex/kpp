@@ -45,7 +45,9 @@ namespace projects
     char line[256] = {};
     if (!fgets(line, sizeof(line), stdin))
       return {};
-    std::string answer = line;
+    // Windows PowerShell 5.1 begins what it pipes into a program with UTF-8's byte order mark when the console's code
+    // page is UTF-8's (65001): no part of the answer.
+    std::string answer = strncmp(line, "\xEF\xBB\xBF", 3) == 0 ? line + 3 : line;
     while (!answer.empty() && (answer.back() == '\n' || answer.back() == '\r' || answer.back() == ' '))
       answer.pop_back();
     return answer;

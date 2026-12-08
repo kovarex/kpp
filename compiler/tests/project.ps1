@@ -1939,7 +1939,10 @@ if (Run 'https')
       # pending): kpp prints its answer, and with input from a pipe it asks for no code. kpp publish --confirm sends the
       # code, a line of stdin, to the publish URL's /confirm with the library's name; a refusal ends it, as no code does.
       function LastPosted() { return Join-Path $site (Join-Path 'posted' "$((Get-ChildItem (Join-Path $site 'posted') | ForEach-Object { [int]$_.Name } | Measure-Object -Maximum).Maximum)") }
-      function PostedField([string]$name) { $f = Join-Path (LastPosted) $name; if (Test-Path $f) { return [IO.File]::ReadAllText($f) } return $null }
+      # A field as it was sent: its bytes as UTF-8, a byte order mark kept (ReadAllText would drop one). NotSent compares
+      # it ordinally, as -ne, culture-aware, takes "\uFEFF123456" for "123456".
+      function PostedField([string]$name) { $f = Join-Path (LastPosted) $name; if (Test-Path $f) { return [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($f)) } return $null }
+      function NotSent([string]$name, [string]$value) { return -not [string]::Equals((PostedField $name), $value, [StringComparison]::Ordinal) }
       [IO.File]::WriteAllText($answer, "200 kpp-publish: pending`nkpp.net keeps greet 1.2.0#0 back until tester confirms it with the code kpp.net mailed`n")
       $before = (Requests).Count
       $output = (KppInput @('') @('publish', '--registry', $url, '--key', $key, '--no-server')) -join "`n"
@@ -1950,8 +1953,18 @@ if (Run 'https')
       $before = (Requests).Count
       $output = (KppInput @('123456') @('publish', '--confirm', '--registry', $url, '--no-server')) -join "`n"
       if ($code -ne 0 -or $output -notmatch "kpp: $quoted`: published greet 1\.2\.0#0 by tester" -or
-          (RequestsSince $before) -notmatch 'POST /registry\.cgi/publish/confirm 200' -or (PostedField 'name') -ne 'greet' -or (PostedField 'code') -ne '123456')
+          (RequestsSince $before) -notmatch 'POST /registry\.cgi/publish/confirm 200' -or (NotSent 'name' 'greet') -or (NotSent 'code' '123456'))
       { Fail "kpp publish --confirm: exit $code`n$output`nrequests:`n$(RequestsSince $before)`nname $(PostedField 'name'), code $(PostedField 'code')" }
+      # A byte order mark before the code is no part of it: Windows PowerShell 5.1 pipes one when the console's code page
+      # is 65001 (the tests here meet it on such a console); elsewhere it comes from a file, byte for byte, through sh.
+      if (-not $onWindows)
+      {
+        $marked = Join-Path $root 'marked-code.txt'
+        [IO.File]::WriteAllBytes($marked, [byte[]](@(0xEF, 0xBB, 0xBF) + [Text.Encoding]::ASCII.GetBytes("123457`n")))
+        $output = sh -c "'$KppExe' publish greet --confirm --registry '$url' < '$marked' 2>&1"
+        if ($LASTEXITCODE -ne 0 -or (NotSent 'code' '123457'))
+        { Fail "kpp publish --confirm, a byte order mark before the code: exit $LASTEXITCODE`n$($output -join "`n")`ncode $(PostedField 'code')" }
+      }
       [IO.File]::WriteAllText("$answer-confirm", "403`nerror: that is not the code kpp.net mailed for greet 1.2.0#0 (4 tries left)`n")
       $output = (KppInput @('111111') @('publish', 'greet', '--confirm', '--registry', $url)) -join "`n"
       if ($code -ne 1 -or $output -notmatch "registry\.cgi/publish/confirm refused the code for greet \(HTTP 403\): that is not the code kpp\.net mailed for greet 1\.2\.0#0 \(4 tries left\)")
@@ -1973,8 +1986,8 @@ if (Run 'https')
       if ($code -ne 0 -or $output -notmatch 'kpp: kpp\.net sent a code to tester@example\.com: it works once' -or
           $output -notmatch 'kpp: no account has tester@example\.com yet' -or $output -notmatch "kpp: $quoted`: the key SHA256:x signs as tester, a new account" -or
           $asked -notmatch 'POST /registry\.cgi/login/code 200\nPOST /registry\.cgi/login/key 404\nPOST /registry\.cgi/login/key 200' -or
-          (PostedField 'email') -ne 'tester@example.com' -or (PostedField 'code') -ne '654321' -or (PostedField 'key') -ne $publicKey -or
-          (PostedField 'name') -ne 'tester' -or -not (PostedField 'computer'))
+          (NotSent 'email' 'tester@example.com') -or (NotSent 'code' '654321') -or (NotSent 'key' $publicKey) -or
+          (NotSent 'name' 'tester') -or -not (PostedField 'computer'))
       { Fail "kpp login: exit $code`n$output`nrequests:`n$asked`nsent: $(PostedField 'email') $(PostedField 'code') $(PostedField 'key') $(PostedField 'name') $(PostedField 'computer')" }
       [IO.File]::WriteAllText("$answer-key", "403`nerror: that is not the code kpp.net sent to tester@example.com (4 tries left)`n")
       $output = (KppInput @('654320') @('login', '--registry', $url, '--key', $key, '--email', 'tester@example.com')) -join "`n"
