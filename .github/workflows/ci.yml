@@ -831,16 +831,19 @@ jobs:
   # kpp with LLVM's back end and TPDE in it (compiler/third_party/tpde), built with Ubuntu's LLVM 19 (llvm-19-dev's
   # static libraries; no release has it), and the back end KPP_BACKEND=tpde selects: TPDE compiles a debug build's
   # functions, LLVM those it does not take. Hello world (its report counts no function LLVM compiled), then the spec
-  # with it, in two jobs at once that each build kpp: without --debug-info and with it (the DWARF kpp writes for
-  # TPDE's functions). In one job the two took 6 and 8 minutes after a 4-minute build (2026-12-07, run 2304).
+  # with it, without --debug-info and with it (the DWARF kpp writes for TPDE's functions), each in 2 parts
+  # (run_spec.py --shard): four jobs at once, each building kpp. In one job the two took 6 and 8 minutes after a
+  # 4-minute build (2026-12-07, run 2304); in a job each, on slower runners, up to 18.6 minutes (build 7.1, spec
+  # 10.8; run 2316), the run's longest job.
   linux_tpde:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    name: linux_tpde ${{ matrix.config }}
+    name: linux_tpde ${{ matrix.config }} ${{ matrix.shard }}/2
     strategy:
       fail-fast: false
       matrix:
         config: [debug, debug-info]
+        shard: [1, 2]
     steps:
       # The whole history, as linux_build's.
       - uses: actions/checkout@v4
@@ -874,8 +877,8 @@ jobs:
           grep -q "; TPDE [0-9]* functions, LLVM 0)" build.txt
           [ "$(./hello)" = "hello from tpde" ]
 
-      - name: spec with TPDE, ${{ matrix.config }}
-        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
+      - name: spec with TPDE, ${{ matrix.config }}, part ${{ matrix.shard }}/2
+        run: KPP_BACKEND=tpde python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --shard ${{ matrix.shard }}/2 ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
 
   linux_host:
     needs: linux_build

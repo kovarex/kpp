@@ -1643,8 +1643,7 @@ game's source.
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_tpde:** kpp built with Ubuntu's LLVM 19 (llvm-19-dev's static libraries) and so with TPDE in it, which no
   release has; hello world built with `KPP_BACKEND=tpde` (its report counts no function LLVM compiled), then the spec
-  with `KPP_BACKEND=tpde`: two jobs at once, each building kpp, the spec without `--debug-info` in one and with it in
-  the other.
+  with `KPP_BACKEND=tpde`, without and with `--debug-info`, each in 2 shards: four jobs at once, each building kpp.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
   (clang 19, lld, Ninja) and hands it on as the artifact `kpp-linux-arm64-compiler`; it builds and runs hello world
   and the C library project, and a hello world for glibc 2.31, linked against Debian 11's arm64 sysroot
