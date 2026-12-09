@@ -23,6 +23,11 @@ int runLanguageServer(int argc, char** argv, CompileFunction compile);
 // declaration, a class's members, a function's uses, callers and body ...), answered as compact text by the compile
 // server of the project's cell (server.hpp, queryThroughServer), which keeps the program checked for the next.
 int runQuery(int argc, char** argv, CompileFunction compile);
+// The fixes the diagnostics state (docs/build.md, "kpp fix"): `kpp fix [CELL] [--no-server]` in a project's folder
+// checks the program as `kpp query check` does, makes every exact fix ("write `NEW`, not `OLD`", "remove `OLD`":
+// fix.hpp) in the project's own files and checks again until none is left. The exit code: 0 no error left, 1 some, 2
+// a command line it does not take.
+int runFix(int argc, char** argv, CompileFunction compile);
 
 // The code queries as the tools of a Model Context Protocol server (docs/code-queries.md): `kpp --mcp [--target T]
 // [--configuration C] [--set NAME=VALUE] [--no-server]`, started by an agent (Claude Code's .mcp.json) in a project's

@@ -1060,8 +1060,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `file > test`. Compile errors: two suites of one name (a suite is one block in one file), two tests of one name in
   one suite, a `depends` naming no suite, a dependency cycle (the error lists it).
 - **Suites.** `suite Name [depends A, B] [tags t1, t2] { ... }` at namespace scope. Its other declarations (helper
-  functions and classes) are in a scope of the suite's own, seen by its tests only. Dependencies are between suites
-  only. Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
+  functions and classes) are in a scope of the suite's own, seen by its tests only: one named outside the suite, bare
+  or through the suite's name, is "runGrid is a helper of suite TransportBelt, seen only by its tests: write the test
+  inside the suite". Dependencies are between suites only. Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
 - **Order.** Suites run in dependency order (Kahn's algorithm; of the suites that are ready, the first by name); the
   **tests of a suite run in the order they are declared in it**, then the tests outside suites. The runner computes
   the order when it starts, the same every run, and `--list` shows it. `--shuffle [SEED]` alone changes it: it
@@ -2168,7 +2169,10 @@ with a program's C import), the allocation functions (`operator new`, global as 
 `std::isSame<A, B>`, `std::Conditional<c, A, B>`; and what the language means by a library name is that name, not
 whatever the program calls so (`T^` is `::std::UniquePtr<T>`).
 
-A bare `String` is "'String' is not declared; did you mean std::String?". Code written without `std::` is brought
+A bare `String` is "'String' is not declared; did you mean std::String?". C++'s spelling of a library name, in
+snake_case or all lower case, is answered with kpp's where the namespace declares it in lowerCamelCase or
+UpperCamelCase: "'std::to_string' is not declared; did you mean std::toString?", `std::string_view` std::StringView,
+`std::string` std::String, a bare `to_string` too. Code written without `std::` is brought
 over by compiling it and running `tools/std/rewrite.py ERRORS` on the errors, which writes std:: before each name a
 "did you mean std::X?" names; again until none is left.
 
@@ -2275,7 +2279,10 @@ the library's `Box<T>` because a type built into the compiler (its own deref, mo
 no methods or impls of its own) made library pointers second-class. That lesson is about where the type lives, not
 the spelling; Swift's `[T]` and `T?` are sugar printed back as sugar.
 - **Grammar.** `^` is a declarator beside `*`, `&` and `&&`, with the same rules for `const`: `const Item^` owns a
-  const Item, `Item^ const` is a const owner (`Item^ const&` for a parameter), `Item^*` a pointer to an owner. The
+  const Item, `Item^ const` is a const owner (`Item^ const&` for a parameter), `Item^*` a pointer to an owner.
+- **A range for's `const Item^&`.** A loop variable `const Item^&` over elements that are `Item^`, const or not
+  (`for (const Item^& item : this.items)` in a const function), refers to the element itself: the two owners have one
+  layout, so no owner is made or converted, as a `const Item*` reads an `Item*`'s object. The
   parser writes it as `::std::UniquePtr<T>`. It is the declarator only where what follows cannot start an operand: not
   before `(`, a literal, a unary operator, `sizeof`, `new`, `this`, `true`, `false` or `nullptr`, so `a ^ (b)` and `x ^
   3` stay exclusive or. A name may follow (`Item^ item;`); where a type is only tried (a template argument, a cast's

@@ -6,6 +6,7 @@
 #include "project.hpp"
 #include "source.hpp"
 #include "LineStarts.hpp"
+#include "fix.hpp"
 #include <chrono>
 #include <algorithm>
 #include <set>
@@ -4306,7 +4307,8 @@ namespace
     // The quick fixes a diagnostic's message names (docs/editors.md, "Quick fixes"): "write `NEW`, not
     // `OLD`" replaces OLD with NEW, "remove `OLD`" removes it, with the spaces after it (before it, at
     // the end of a line) or its whole line when nothing else is on it. OLD is the source's text where
-    // the diagnostic starts, or its only occurrence on that line; nothing is offered when it is not there.
+    // the diagnostic starts, or its only occurrence on that line; nothing is offered when it is not there
+    // (quickFixOf, `kpp fix`'s rule too).
     Json codeActions(const Json& params)
     {
       Json actions = Json::array();
@@ -4318,60 +4320,15 @@ namespace
       else if (!readFile(path, text))
         return actions;
       LineStarts starts(text);
-      // The clause ends the message, before any parenthesized notes: (design.md 8.4), (at '...').
-      static const std::regex replaceClause("write `([^`]+)`, not `([^`]+)`(?: \\([^`]*\\))?$");
-      static const std::regex removeClause("remove `([^`]+)`(?: \\([^`]*\\))?$");
       for (const Json& d : params["context"]["diagnostics"].items)
       {
-        std::smatch m;
-        std::string newText, oldText;
-        bool removing = false;
-        if (std::regex_search(d["message"].text, m, replaceClause))
-        {
-          newText = m[1].str();
-          oldText = m[2].str();
-        }
-        else if (std::regex_search(d["message"].text, m, removeClause))
-        {
-          oldText = m[1].str();
-          removing = true;
-        }
-        else
+        QuickFix fix;
+        if (!quickFixOf(text, starts, d["message"].text, offsetOf(text, starts, d["range"]["start"]), fix))
           continue;
-        size_t from = offsetOf(text, starts, d["range"]["start"]);
-        size_t line = starts.index(from);
-        size_t lineStart = starts[line];
-        size_t lineEnd = line + 1 < starts.size() ? starts[line + 1] - 1 : text.size();
-        if (text.compare(from, oldText.size(), oldText) != 0)
-        {
-          std::string_view lineText = std::string_view(text).substr(lineStart, lineEnd - lineStart);
-          size_t at = lineText.find(oldText);
-          if (at == std::string_view::npos || lineText.find(oldText, at + 1) != std::string_view::npos)
-            continue;
-          from = lineStart + at;
-        }
-        size_t to = from + oldText.size();
-        if (removing)
-        {
-          auto blank = [&](size_t a, size_t b)
-          {
-            for (; a < b; ++a)
-              if (text[a] != ' ' && text[a] != '\t' && text[a] != '\r')
-                return false;
-            return true;
-          };
-          if (to <= lineEnd && blank(lineStart, from) && blank(to, lineEnd))
-          {
-            from = lineStart;
-            to = lineEnd < text.size() ? lineEnd + 1 : lineEnd;
-          }
-          else if (to < lineEnd && (text[to] == ' ' || text[to] == '\t') && !blank(to, lineEnd))
-            while (to < lineEnd && (text[to] == ' ' || text[to] == '\t'))
-              ++to;
-          else
-            while (from > lineStart && (text[from - 1] == ' ' || text[from - 1] == '\t'))
-              --from;
-        }
+        const std::string& newText = fix.newText;
+        const std::string& oldText = fix.oldText;
+        bool removing = fix.removing;
+        size_t from = fix.from, to = fix.to;
         Json edits = Json::array().push(Json::object().set("range", range(text, starts, from, to)).set("newText", newText));
         actions.push(Json::object()
                        .set("title", removing ? "remove `" + oldText + "`" : "write `" + newText + "`")
@@ -5773,7 +5730,10 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
 {
   transportOff = true; // (no editor here: what the server would tell one goes nowhere)
   answer.clear();
-  const QueryTool* known = queryToolNamed(tool);
+  // `kpp fix`'s check: every diagnostic, where check's answer has the first 200 (an agent's tool is check: this is none
+  // of the list).
+  bool everyDiagnostic = tool == "diagnostics";
+  const QueryTool* known = queryToolNamed(everyDiagnostic ? "check" : tool);
   if (!known)
   {
     answer = "no query tool is named " + tool + " (the tools: " + queryToolNames() + ")";
@@ -5821,10 +5781,10 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   server.check();
   auto text = [&](const char* key) { return args[key].kind == Json::String ? args[key].text : std::string(); };
   auto number = [&](const char* key, int64_t otherwise) { return args[key].kind == Json::Number ? args[key].integer() : otherwise; };
-  if (tool == "check")
+  if (tool == "check" || everyDiagnostic)
   {
     KeptProgram none;
-    answer = Queries{server, none, folder}.check();
+    answer = Queries{server, none, folder}.check(everyDiagnostic ? SIZE_MAX : 200);
     return 0;
   }
   std::string error;
@@ -6049,6 +6009,127 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     answer += '\n';
   host::writeStream(code == 0 ? out : err, answer.data(), answer.size());
   std::_Exit(code); // (the program checked here is not freed: seconds on a large one)
+}
+
+// ---------------- kpp fix ----------------
+
+int runFix(int argc, char** argv, CompileFunction compile)
+{
+  std::vector<std::string> cell;
+  std::string configuration = "debug";
+  bool server = true;
+  auto usage = [&](const std::string& problem)
+  {
+    if (!problem.empty())
+      fprintf(stderr, "kpp fix: %s\n", problem.c_str());
+    fprintf(stderr, "usage: kpp fix [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]\n"
+                    "  in a project's folder (build.kpp) or below it: checks the program as kpp query check does, makes in the\n"
+                    "  project's files every fix an error or a warning states exactly (\"write `NEW`, not `OLD`\", \"remove `OLD`\"),\n"
+                    "  and checks again until none is left; then what it fixed and what is left to fix by hand\n");
+    return 2;
+  };
+  for (int i = 2; i < argc; ++i)
+  {
+    std::string a = argv[i];
+    if (a == "--target" || a == "--configuration" || a == "--set")
+    {
+      if (i + 1 >= argc)
+        return usage(a + " needs a value");
+      if (a == "--configuration")
+        configuration = argv[++i];
+      else
+      {
+        cell.push_back(a);
+        cell.push_back(argv[++i]);
+      }
+    }
+    else if (a == "--no-server")
+      server = false;
+    else if (a == "--help")
+      return usage(""), 0;
+    else
+      return usage("it takes no " + a);
+  }
+  cell = cellOptions(configuration, cell);
+  std::error_code ec;
+  fs::path folder = projectFolderOf(fs::current_path(ec));
+  // (in this process the check's prints are captured, and the standard streams point at the null device after it: what
+  // is said goes to the streams this process was given)
+  host::Stream in = host::noStream, out = host::noStream, err = host::noStream;
+  auto say = [&](host::Stream stream, FILE* file, const std::string& text)
+  {
+    if (stream != host::noStream)
+      host::writeStream(stream, text.data(), text.size());
+    else
+      fwrite(text.data(), 1, text.size(), file);
+  };
+  auto check = [&](std::string& answer)
+  {
+    int code = 0;
+    std::string why;
+    if (server && queryThroughServer(folder.string(), cell, "diagnostics", "{}", answer, code, why))
+      return code;
+    if (server)
+    {
+      fprintf(stderr, "kpp fix: no compile server answered (%s); checking in this process\n", why.c_str());
+      server = false;
+    }
+    if (out == host::noStream)
+    {
+      fflush(stdout);
+      fflush(stderr);
+      host::takeStandardStreams(in, out, err);
+      fs::current_path(folder, ec);
+    }
+    return answerQuery(compile, compilerPath().string(), cell, "diagnostics", "{}", answer);
+  };
+  // A fix can uncover the next one (an argument's braces inside a call that was no call before), so the check runs
+  // again after each round of fixes; a program whose fixes never end (none known) stops here.
+  const size_t maxRounds = 50;
+  std::vector<CheckRow> fixed, left;
+  std::set<std::string> filesWritten;
+  std::string head, problem;
+  size_t rounds = 0;
+  int code = 0;
+  for (;;)
+  {
+    std::string answer;
+    code = check(answer);
+    std::vector<CheckRow> rows;
+    readCheckAnswer(answer, head, rows);
+    left.clear();
+    if (code != 0)
+    {
+      head = answer;
+      break;
+    }
+    size_t before = fixed.size();
+    if (rounds < maxRounds)
+      applyQuickFixes(folder, rows, fixed, left, problem);
+    else
+      left = rows;
+    for (size_t i = before; i < fixed.size(); ++i)
+      filesWritten.insert(fixed[i].path);
+    if (fixed.size() == before)
+      break;
+    ++rounds;
+  }
+  std::string report;
+  if (!fixed.empty())
+    report += "fixed " + std::to_string(fixed.size()) + (fixed.size() == 1 ? " place in " : " places in ") + std::to_string(filesWritten.size()) +
+              (filesWritten.size() == 1 ? " file:\n" : " files:\n") + groupedRows(fixed, false);
+  report += head + "\n" + groupedRows(left, true);
+  if (rounds == maxRounds)
+    report += "kpp fix stopped after " + std::to_string(maxRounds) + " rounds of fixes: fixes may be left\n";
+  bool errors = code != 0 || head.find("the check failed") != std::string::npos || !problem.empty();
+  for (const CheckRow& row : left)
+    errors = errors || row.severity == "error";
+  say(out, stdout, report);
+  if (!problem.empty())
+    say(err, stderr, "kpp fix: " + problem + "\n");
+  if (out != host::noStream)
+    std::_Exit(errors ? 1 : 0); // (the program checked here is not freed: seconds on a large one)
+  return errors ? 1 : 0;
 }
 
 // ---------------- kpp --mcp ----------------

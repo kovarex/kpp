@@ -1255,6 +1255,32 @@ libraries' check alongside, 0.085 s), link 0.000 s, ...`.
   `build\kpp\uses\LIBRARY\config-LIBRARY.txt` with each file's time and size, so an edit build reads only the files
   that changed.
 
+### kpp fix
+
+`kpp fix [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` in a project's folder, or below it, makes
+the fixes the program's diagnostics state. It checks the program as `kpp query check` does (through the cell's
+compile server, or in its own process with `--no-server`), and for every error and warning whose message ends with
+``write `NEW`, not `OLD` `` or ``remove `OLD` `` ([editors.md](editors.md), "Quick fixes") it replaces or removes OLD in
+the file: a bare static member becomes `This::count`, a function argument's braces get their type, `this->` becomes
+`this.`. A fix is made only when it is exact: OLD is the source's text where the diagnostic points, or occurs once on
+that line as a whole word. Each file is written once per check, its fixes from the last to the first; then the program
+is checked again, since a fix can uncover the next one, until a check has no fix left. Only the project's own files
+are written, never a library's outside its folder or the standard library's.
+
+It prints what it fixed and then the last check: what is left to fix by hand. A message that one file has on several
+lines is printed once, with the count and the lines:
+
+```
+fixed 13 places in 2 files:
+src/Lamp.kpp: lamps is a static member: write `This::lamps`, not `lamps` (design.md 23c): 4 places, lines 6, 7, 7, 8
+src/main.kpp:17:41: the braces of a function argument name their type: write `Color{1, 2, 3}`, not `{1, 2, 3}` (design.md "Explicit by default")
+src/main.kpp:25:28: glow is a member function: write `this.glow`, not `glow` (design.md 23c)
+checked every target, debug: 1 error, 0 warnings
+src/main.kpp:38:102: error: 'missing' is not declared
+```
+
+The exit code is 0 when no error is left, 1 when some are, 2 for a command line it does not take.
+
 ### kpp measure
 
 `kpp measure [--rounds N] [--compare DIR] [--check]` in a project times its builds on this machine, as a user

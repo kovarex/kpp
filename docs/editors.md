@@ -215,8 +215,9 @@ editor alike. A mechanical error ends, before any parenthesized note such as `(d
 clauses, OLD copied from the source where the error points: ``write `NEW`, not `OLD` `` replaces OLD with NEW
 (``write `this.width`, not `width` ``); ``remove `OLD` `` removes it (``remove `explicit` ``, ``remove `break;` ``)
 with the spaces after it, before it at the end of a line, or its whole line when nothing else is on it. The server
-offers the fix only when OLD starts at the diagnostic's position or occurs once on its line; a message without either
-clause has none. The fixes are `quickfix` code actions with the edit in them (`isPreferred`).
+offers the fix only when OLD starts at the diagnostic's position or occurs once on its line, as a whole word; a message
+without either clause has none. `kpp fix` makes the same fixes in a project's files from the command line
+([build.md](build.md), "kpp fix"). The fixes are `quickfix` code actions with the edit in them (`isPreferred`).
 
 ### Inactive code
 
