@@ -18,7 +18,9 @@ A line of queries.txt is the arguments after `kpp query`, or:
   # ...                   a comment
 A rename query writes the copy's files: with --no-server each later query's copy has the renames before it made again
 (after the session's edits, so a rename comes after the last edit), in the copy's folder.
-The standard library's folder is written <std> in the answers.
+The standard library's folder is written <std> in the answers, the copy's folder <project>; the copy is a git checkout
+on the branch query-tests as far as an answer tells (a .git/HEAD of its own). kpp --mcp is started beside the copy, with
+--project naming it.
     python compiler/tests/query/run_query.py [--kpp path/to/kpp] [--update]
 --update writes queries.expected and mcp.expected from this run (read the difference before committing).
 """
@@ -52,15 +54,24 @@ def copy_project(project, edits):
     if os.path.exists(project):
         shutil.rmtree(project)
     shutil.copytree(os.path.join(HERE, "project"), project)
+    # (the branch an answer names: the copy's own, not that of the checkout the tests run in)
+    os.makedirs(os.path.join(project, ".git"))
+    with open(os.path.join(project, ".git", "HEAD"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("ref: refs/heads/query-tests\n")
     make_edits(project, edits)
 
 
-def ask(kpp, line, cwd, env, no_server, std_pattern):
+def project_pattern(project):
+    """What matches the copy's folder as an answer writes it."""
+    return re.compile(re.escape(os.path.normpath(project).replace("\\", "/")), re.IGNORECASE if os.name == "nt" else 0)
+
+
+def ask(kpp, line, cwd, env, no_server, std_pattern, project):
     """A query's lines in the transcript: `> QUERY`, its answer (and what it wrote to stderr), its exit code unless 0."""
     command = [kpp, "query"] + (["--no-server"] if no_server else []) + shlex.split(line)
     done = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     answer = done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
-    answer = std_pattern.sub("<std>/", answer.replace("\r\n", "\n"))
+    answer = project_pattern(project).sub("<project>", std_pattern.sub("<std>/", answer.replace("\r\n", "\n")))
     return ["> " + line] + answer.rstrip("\n").split("\n") + ([f"[exit {done.returncode}]"] if done.returncode != 0 else [])
 
 
@@ -105,7 +116,7 @@ def run_session(kpp, lines, work, env, no_server, std):
             # (the session's edits made in the copy the servers check, as they come)
             make_edits(project, done_edits[made:])
             made = len(done_edits)
-            answers[i] = ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, False, std_pattern)
+            answers[i] = ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, False, std_pattern, project)
     else:
         def one(i):
             line, done_edits, directory, environment = steps[i]
@@ -114,7 +125,7 @@ def run_session(kpp, lines, work, env, no_server, std):
             for rename in renamed[i]:
                 subprocess.run([kpp, "query", "--no-server"] + shlex.split(rename), cwd=project, env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=600)
-            return i, ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, True, std_pattern)
+            return i, ask(kpp, line, os.path.normpath(os.path.join(project, directory)), environment, True, std_pattern, project)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, os.cpu_count() or 1))) as pool:
             for i, answer in pool.map(one, [i for i, step in enumerate(steps) if step[1] is not None]):
                 answers[i] = answer
@@ -145,7 +156,7 @@ def run_mcp(kpp, work, env, no_server, std):
     copy_project(project, [])
     with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
         requests = [l.rstrip("\r\n") for l in f if l.strip()]
-    process = subprocess.Popen([kpp, "--mcp"] + (["--no-server"] if no_server else []), cwd=project, env=env,
+    process = subprocess.Popen([kpp, "--mcp", "--project", project] + (["--no-server"] if no_server else []), cwd=work, env=env,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     watchdog = threading.Timer(600, process.kill)
     watchdog.start()
@@ -164,7 +175,7 @@ def run_mcp(kpp, work, env, no_server, std):
         if "content" in result:
             lines = [f"{head}isError {json.dumps(result.get('isError'))}"]
             for item in result["content"]:
-                lines += ["  " + l for l in std_pattern.sub("<std>/", item.get("text", "")).split("\n")]
+                lines += ["  " + l for l in project_pattern(project).sub("<project>", std_pattern.sub("<std>/", item.get("text", ""))).split("\n")]
             return lines
         if "tools" in result:
             return [head + "tool " + json.dumps(tool) for tool in result["tools"]]

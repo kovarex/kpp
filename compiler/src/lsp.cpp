@@ -419,7 +419,8 @@ namespace
         if (part.special == 1)
           out += "~" + std::string(symbols.name(part.symbol));
         else if (part.special == 2 && part.opToken < uint32_t(P::Count))
-          out += "operator" + std::string(punctuatorSpelling(P(part.opToken)));
+          out += part.opToken == uint32_t(P::LParen) ? "operator()" : part.opToken == uint32_t(P::LBracket) ? "operator[]"
+                 : "operator" + std::string(punctuatorSpelling(P(part.opToken)));
         else if (part.special == 2 || part.special == 3)
           out += "operator";
         else if (part.symbol != UINT32_MAX)
@@ -5549,14 +5550,18 @@ namespace
   fs::path projectFolderOf(const fs::path& directory)
   {
     std::error_code ec;
-    for (fs::path at = fs::absolute(directory, ec); !at.empty(); at = at.parent_path())
+    // (as one path whatever was written, `..` and an ending separator: a compile server's key holds it)
+    fs::path given = fs::absolute(directory, ec).lexically_normal();
+    if (!given.has_filename() && given.has_parent_path() && given != given.root_path())
+      given = given.parent_path();
+    for (fs::path at = given; !at.empty(); at = at.parent_path())
     {
       if (fs::is_regular_file(at / "build.kpp", ec))
         return at;
       if (at == at.parent_path())
         break;
     }
-    return fs::absolute(directory, ec);
+    return given;
   }
 
   // A file's size and time of writing, "" when it is missing: build.kpp's, whose change describes the project again.
@@ -5574,6 +5579,7 @@ namespace
   {
     Server server;
     std::vector<std::string> cell;
+    fs::path folder;        // the project's: another project's query takes this one's place (one program a process)
     std::string buildStamp; // build.kpp's when the cell was chosen (chooseArguments)
     bool chosen = false;
   };
@@ -5752,11 +5758,12 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   }
   std::error_code ec;
   fs::path folder = fs::current_path(ec);
-  if (!queryState || queryState->cell != cell)
+  if (!queryState || queryState->cell != cell || queryState->folder != folder)
   {
     delete queryState;
     queryState = new QueryState;
     queryState->cell = cell;
+    queryState->folder = folder;
     queryState->server.compile = compile;
     queryState->server.initialized = true;
     queryState->server.workspace = folder;
@@ -5818,7 +5825,7 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       else if (tool == "declaration")
         one = q.declaration(value, line, wrong);
       else if (tool == "members")
-        one = q.members(value, args.has("what") ? text("what") : std::string("all"), args["inherited"].boolean, text("filter"), wrong);
+        one = q.members(value, text("what"), args["inherited"].boolean, text("filter"), wrong);
       else if (tool == "references")
         one = q.references(value, line, limit, text("access"), wrong);
       else if (tool == "callers")
@@ -5830,7 +5837,7 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       else if (tool == "tests")
         one = q.tests(value, line, limit, wrong);
       else if (tool == "outline")
-        one = q.outline(value, wrong);
+        one = q.outline(value, number("depth", -1), wrong);
       if (!wrong.empty())
         one = wrong, ++failed;
       if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
@@ -5857,9 +5864,9 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
 
 int runQuery(int argc, char** argv, CompileFunction compile)
 {
-  // kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORD] [--PARAMETER [VALUE]]...
+  // kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORD] [--PARAMETER [VALUE]]...
   std::vector<std::string> cell;
-  std::string configuration = "debug";
+  std::string configuration = "debug", project;
   const QueryTool* tool = nullptr;
   Json arguments = Json::object();
   // (a parameter given again, or a positional word after another: its value replaced)
@@ -5878,10 +5885,13 @@ int runQuery(int argc, char** argv, CompileFunction compile)
   {
     if (!problem.empty())
       fprintf(stderr, "kpp query: %s\n", problem.c_str());
-    fprintf(stderr, "usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...\n"
-                    "  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this\n"
-                    "  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so\n"
-                    "  named, the one on that line); the tools (docs/code-queries.md):\n");
+    fprintf(stderr, "usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]\n"
+                    "                 [--PARAMETER VALUE]...\n"
+                    "  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another\n"
+                    "  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is\n"
+                    "  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that\n"
+                    "  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,\n"
+                    "  Box::operator bool); the tools (docs/code-queries.md):\n");
     for (const QueryTool& t : queryTools())
     {
       std::string line = std::string("  ") + t.name;
@@ -5901,12 +5911,14 @@ int runQuery(int argc, char** argv, CompileFunction compile)
   for (int i = 2; i < argc; ++i)
   {
     std::string a = argv[i];
-    if (a == "--target" || a == "--configuration" || a == "--set")
+    if (a == "--target" || a == "--configuration" || a == "--set" || a == "--project")
     {
       if (i + 1 >= argc)
         return usage(a + " needs a value");
       if (a == "--configuration")
         configuration = argv[++i];
+      else if (a == "--project")
+        project = argv[++i];
       else
       {
         cell.push_back(a);
@@ -5985,7 +5997,12 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     return usage(argc > 2 ? "" : "which tool?");
   cell = cellOptions(configuration, cell);
   std::error_code ec;
-  fs::path folder = projectFolderOf(fs::current_path(ec));
+  if (!project.empty() && !fs::is_directory(fs::path(project), ec))
+  {
+    fprintf(stderr, "kpp query: --project %s: there is no such folder\n", project.c_str());
+    return 2;
+  }
+  fs::path folder = projectFolderOf(project.empty() ? fs::current_path(ec) : fs::path(project));
   std::string request;
   write(arguments, request);
   std::string answer, why;
@@ -6156,6 +6173,12 @@ namespace
     sendMcp(Json::object().set("jsonrpc", "2.0").set("id", id).set("error", Json::object().set("code", code).set("message", message)));
   }
 
+  // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for.
+  const char* mcpProjectParameter =
+    "Another project's folder (a worktree's, another checkout's; absolute, or from this server's folder), or one below it: "
+    "the query is of that project's program, answered by its own compile server. Default: the project this server was "
+    "started for, which a check's answer names.";
+
   // A tool as tools/list gives it: its parameters as a JSON Schema object.
   Json mcpToolOf(const QueryTool& tool)
   {
@@ -6183,6 +6206,7 @@ namespace
       if (p.required)
         required.push(p.name);
     }
+    properties.set("project", Json::object().set("type", "string").set("description", mcpProjectParameter));
     Json schema = Json::object().set("type", "object").set("properties", std::move(properties));
     if (!required.items.empty())
       schema.set("required", std::move(required));
@@ -6204,21 +6228,25 @@ namespace
     "the files. Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
     "a test as `test Name`), and a tool takes several in one call (names: a list), each answered in turn: ask for all the "
     "names you need at once. Places are path:line, from the project's folder. Every answer is of the files as they are "
-    "now: the first query checks the program (as long as a check of it takes), the next ones only what changed.";
+    "now: the first query checks the program (as long as a check of it takes), the next ones only what changed. The "
+    "program is the one of the folder this server was started in (or its --project): check's answer names that folder "
+    "and its branch. When you edit another checkout (a git worktree), give each call that checkout's folder as project.";
 }
 
 int runMcpServer(int argc, char** argv, CompileFunction compile)
 {
   std::vector<std::string> cell;
-  std::string configuration = "debug";
+  std::string configuration = "debug", project;
   bool server = true;
   for (int i = 2; i < argc; ++i)
   {
     std::string a = argv[i];
-    if ((a == "--target" || a == "--configuration" || a == "--set") && i + 1 < argc)
+    if ((a == "--target" || a == "--configuration" || a == "--set" || a == "--project") && i + 1 < argc)
     {
       if (a == "--configuration")
         configuration = argv[++i];
+      else if (a == "--project")
+        project = argv[++i];
       else
       {
         cell.push_back(a);
@@ -6229,14 +6257,19 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
       server = false;
     else
     {
-      fprintf(stderr, "kpp --mcp: %s is not an option of it\nusage: kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server], in a "
-                      "project's folder (docs/code-queries.md)\n", a.c_str());
+      fprintf(stderr, "kpp --mcp: %s is not an option of it\nusage: kpp --mcp [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] "
+                      "[--no-server], in a project's folder or for the project at or above DIR (docs/code-queries.md)\n", a.c_str());
       return 2;
     }
   }
   cell = cellOptions(configuration, cell);
   std::error_code ec;
-  fs::path folder = projectFolderOf(fs::current_path(ec));
+  if (!project.empty() && !fs::is_directory(fs::path(project), ec))
+  {
+    fprintf(stderr, "kpp --mcp: --project %s: there is no such folder\n", project.c_str());
+    return 2;
+  }
+  const fs::path folder = projectFolderOf(project.empty() ? fs::current_path(ec) : fs::path(project));
   fs::current_path(folder, ec);
   // The protocol has stdin and stdout to itself: what a check prints in this process goes to NUL (buildInThisProcess
   // captures it), this server's log to the stderr it was started with.
@@ -6316,15 +6349,38 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
         refuseMcp(id, -32602, "no tool is named " + tool + " (the tools: " + queryToolNames() + ")");
         continue;
       }
-      std::string request;
-      write(params["arguments"].kind == Json::Null ? Json::object() : params["arguments"], request);
+      // The call's project, when it names one: its own folder's compile server answers, as kpp query's there would.
+      Json arguments = params["arguments"].kind == Json::Null ? Json::object() : params["arguments"];
+      fs::path asked = folder;
       std::string answer, why;
       int code = 0;
-      if (!server || !queryThroughServer(folder.string(), cell, tool, request, answer, code, why))
+      if (arguments.kind == Json::Object && arguments.has("project"))
+      {
+        const Json given = arguments["project"];
+        std::erase_if(arguments.members, [](const auto& member) { return member.first == "project"; });
+        fs::path named = given.kind == Json::String ? fs::path(given.text) : fs::path();
+        if (named.is_relative())
+          named = folder / named;
+        if (given.kind != Json::String || given.text.empty() || !fs::is_directory(named, ec))
+        {
+          std::string written;
+          write(given, written);
+          answer = tool + ": project is a folder, and there is none at " + (given.kind == Json::String ? named.lexically_normal().generic_string() : written);
+          code = 2;
+        }
+        else
+          asked = projectFolderOf(named.lexically_normal());
+      }
+      std::string request;
+      write(arguments, request);
+      if (code == 0 && (!server || !queryThroughServer(asked.string(), cell, tool, request, answer, code, why)))
       {
         if (server)
           log("no compile server answered (%s); answering in this process", why.c_str());
+        // (in this process one program is kept: another project's takes its place)
+        fs::current_path(asked, ec);
         code = answerQuery(compile, compilerPath().string(), cell, tool, request, answer);
+        fs::current_path(folder, ec);
       }
       while (!answer.empty() && answer.back() == '\n')
         answer.pop_back();

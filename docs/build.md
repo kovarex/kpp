@@ -1333,7 +1333,7 @@ fixed 13 places in 2 files:
 src/Lamp.kpp: lamps is a static member: write `This::lamps`, not `lamps` (design.md 23c): 4 places, lines 6, 7, 7, 8
 src/main.kpp:17:41: the braces of a function argument name their type: write `Color{1, 2, 3}`, not `{1, 2, 3}` (design.md "Explicit by default")
 src/main.kpp:25:28: glow is a member function: write `this.glow`, not `glow` (design.md 23c)
-checked every target, debug: 1 error, 0 warnings
+checked every target, debug, in C:/work/shop (branch master): 1 error, 0 warnings
 src/main.kpp:38:102: error: 'missing' is not declared
 ```
 

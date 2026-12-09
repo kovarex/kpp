@@ -11,42 +11,64 @@ section 9 ([primer.md](primer.md)) shows them in use.
 ## The command
 
 ```
-kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
+kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
 ```
 
-It runs in a project's folder or below it (build.kpp found upward; without one, the folder is the program) and
-checks the program in one cell, as the language server does ([editors.md](editors.md), "Cells"): debug and every
+It runs in a project's folder or below it (build.kpp found upward; without one, the folder is the program), or with
+`--project DIR` for the project at or above DIR ("Which project"), and checks the program in one cell, as the language server does ([editors.md](editors.md), "Cells"): debug and every
 target by default, with `--tests` when the program has test code. The words after the tool are its names, texts or
 files. `kpp query --help` lists the tools:
 
 | Tool | Answers |
 |---|---|
-| `find TEXT... [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
+| `find TEXT... [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
 | `declaration NAME... [--line N]` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
-| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once |
-| `references NAME... [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses |
+| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's) |
+| `references NAME... [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write |
 | `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
 | `body NAME... [--line N] [--limit N] [--full]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it") |
 | `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, or refuses and says why ("Rename") |
-| `outline FILE...` | a file's declarations nested as they are, each with its line, kind and declaration |
-| `check` | what was checked (target, configuration, with its tests) and its errors and warnings, `path:line:column: severity: message` |
+| `outline FILE... [--depth N]` | a file's declarations nested as they are, each with its line, kind and declaration; `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it |
+| `check` | what was checked (target, configuration, with its tests), the project's folder and its git branch, and its errors and warnings, `path:line:column: severity: message` |
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
 `geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. `--line N`, or
 `NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
 on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
-line from `references` names the function it is in. Tests, fixtures' tests, generators and suites are named as
+line from `references` names the function it is in. An operator function is named as it is written, with or without
+spaces: `Box::operator==`, `operator[]`, `operator()`, `Box::operator new`, `Box::operator bool` (a conversion's type
+as its declaration writes it); `members` lists them among the methods. Tests, fixtures' tests, generators and suites are named as
 written (`test BoxGrows`, `test Stacking::StartsWithBoxes`, `suite Stacking`), never by the functions the parser
 writes for them, which no answer shows; a `--tests` build's renamed main is `main`. A friend class's declaration
 (`friend class Train;`) names the class declared elsewhere: `members` lists it under `friends`, and it is no
 declaration of that name.
 
 Places are `path:line`, the path from the project's folder (the standard library's absolute). The exit code is 0 for
-an answer, 1 for none (no such name, file or line: the message lists the names most like it, or the declarations to
-pick from) and 2 for a request the tool does not take. While the program has errors, an answer ends with a note: a
+an answer, 1 for none (no such name, file or line: the message names the project's folder and branch and lists the
+names most like it, or the declarations to pick from; for `A::f`, the `f` other scopes have, "did you mean
+`TransportLinePages::applyChanges`") and 2 for a request the tool does not take. While the program has errors, an answer ends with a note: a
 use in code an error leaves unresolved is not in it (`check` lists the errors).
+
+### Which project
+
+The program asked is the one of the project's folder: the current directory's, or `--project DIR`'s (build.kpp found
+upward from it). A checkout's worktree is another folder with a program of its own, so a session that edits a worktree
+asks with that worktree's folder: `check`'s answer names the folder and its git branch (`checked every target, debug,
+with its tests, in C:/work/game-fix (branch fix)`), and so does the answer for a name the program has none of.
+`outline` of a file that is not under the folder answers "outside this project (FOLDER)". Each project's queries are
+answered by its own compile server.
+
+### Templates and aliases
+
+`members` of a class template gives its primary template's members and, under the class's line, its specializations
+with their places; a name with a specialization's arguments as its head writes them (`members Pair<bool>`,
+`members std::Atomic<SharedPtr<T>>`) gives that one's, and any other arguments (`Pair<i32>`, an instance) the primary
+template's. `members` of an alias starts with what it is an alias of (`Flags is an alias of Pair<bool>
+(src/Pair.kpp:28)`) and gives that type's, the specialization its arguments name when there is one. When the name
+means several types (the program's `Pair` and `std::Pair`), the program's own is answered and the others are listed
+under "also named".
 
 ### Several in one call
 
@@ -147,13 +169,18 @@ its own process.
 
 ## For an agent: kpp --mcp
 
-`kpp --mcp [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` (lsp.cpp, runMcpServer) serves the
-tools of one cell as a Model Context Protocol server, which an agent starts in a project's folder and asks on stdin
+`kpp --mcp [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server]` (lsp.cpp, runMcpServer)
+serves the tools of one cell as a Model Context Protocol server, which an agent starts in a project's folder (or with
+`--project DIR` for the project at or above DIR, as a worktree's `.mcp.json` names the worktree) and asks on stdin
 and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone,
 answering text). `initialize` tells the agent what the tools are for and when to prefer them to grep (its
 instructions). `tools/list` gives each tool with its parameters as a JSON Schema, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
-`line`, `limit`, `what`, `inherited`, `filter`, `full` and `access`. Each `tools/call` is a query of the cell,
+`line`, `limit`, `what`, `inherited`, `filter`, `full`, `access` and `depth`; and on every tool `project`, another
+project's folder (absolute, or from the server's), whose program that call asks: its own compile server answers,
+started when it has none, and this server's project stays as it is (with `--no-server`, or when no server answers,
+the one program this process keeps becomes that project's, and the next call's project is checked whole again).
+Each `tools/call` is a query of the cell,
 answered as `kpp query` answers it: through the compile server, which keeps the program for the next call and for
 the next session's, or with `--no-server` in this process, which keeps it between calls. The answer is the text
 `kpp query` prints, with `isError` where it exits with 1 or 2 (no such name; an argument the tool does not take, of
@@ -173,11 +200,14 @@ Claude Code starts it from a project's `.mcp.json`, which `claude mcp add --scop
 compiler/tests/query: `queries.txt` is a session of `kpp query` command lines on `project/` (every tool, names of
 each kind, a test, a fixture's test, overloads, code the debug configuration does not compile, a template no
 instance uses, an edit that adds an error and one that fixes it, another directory, another client's environment
-and an edit made then, the release configuration, several names in one query, a class's overview, a friend class,
+and an edit made then, the release configuration, several names in one query, a class's overview, a friend class, another project by
+`--project` and from its folder, a file outside the project, an outline to a depth, a class of 92 members counted, a
+filter that matches none, letters at words' starts, a template with two specializations and aliases of it, a member
+another class has, a variable's writes beside a place that resolved nothing, operator functions of each kind,
 the requests the command line refuses), each answer as `queries.expected` has it. `run_query.py` runs it through the
 compile servers and again with `--no-server` (each query in a copy of its own), and both must answer alike
 (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of messages to `kpp --mcp`
-(initialize, tools/list, calls of the tools, of several names too, a cancelled request's notification, arguments the
+(initialize, tools/list, calls of the tools, of several names too, of another project and of a folder that is none, a cancelled request's notification, arguments the
 tools refuse, an unknown tool and method, a newer protocol version, a line that is no JSON, a message with no method,
 an answer to no request, a batch), sent one at a time, each followed by a ping whose answer ends what the server
 wrote back to it; `mcp.expected` has each line and those messages, and the session runs through the compile servers

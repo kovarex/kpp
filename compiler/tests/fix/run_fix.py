@@ -6,7 +6,7 @@ nothing. The servers run in a temporary folder of their own (TMP, TEMP, TMPDIR),
     python compiler/tests/fix/run_fix.py [--kpp path/to/kpp] [--update]
 --update writes expected/ from the --no-server run (read the difference before committing).
 """
-import argparse, difflib, os, shutil, subprocess, sys, tempfile
+import argparse, difflib, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -19,7 +19,7 @@ def files_of(folder):
         for name in sorted(names):
             full = os.path.join(directory, name)
             relative = os.path.relpath(full, folder).replace("\\", "/")
-            if relative.startswith("build/") or relative == "build.lock":
+            if relative.startswith("build/") or relative.startswith(".git/") or relative == "build.lock":
                 continue
             with open(full, encoding="utf-8", newline="") as f:
                 found[relative] = f.read().replace("\r\n", "\n")
@@ -33,9 +33,14 @@ def run(kpp, work, env, no_server):
     if os.path.exists(project):
         shutil.rmtree(project)
     shutil.copytree(os.path.join(HERE, "project"), project)
+    # (the check's line names the folder and branch asked: the copy's own branch, and its folder written <project>)
+    os.makedirs(os.path.join(project, ".git"))
+    with open(os.path.join(project, ".git", "HEAD"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("ref: refs/heads/fix-tests\n")
     command = [kpp, "fix"] + (["--no-server"] if no_server else [])
     done = subprocess.run(command, cwd=project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     output = (done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")).replace("\r\n", "\n")
+    output = re.sub(re.escape(os.path.normpath(project).replace("\\", "/")), "<project>", output, flags=re.IGNORECASE if os.name == "nt" else 0)
     output += f"[exit {done.returncode}]\n"
     files = files_of(project)
     subprocess.run(command, cwd=project, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)

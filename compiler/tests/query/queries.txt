@@ -97,6 +97,51 @@ cd src/geometry
 outline Square.kpp
 members Square
 cd .
+# The project asked: check's answer names its folder and its branch, and so does a name the program has none of; a
+# file outside it; another project's program (other/, a build.kpp of its own) by --project and from its folder.
+--project other check
+--project other find Crate
+--project other/src members Crate
+--project nowhere check
+cd other
+find Box
+outline ../src/Box.kpp ../nowhere.kpp src/Crate.kpp
+cd .
+# An outline to a depth; a class of many members counted (listed by kind, by a filter, or all); a filter that matches none.
+outline src/Wide.kpp --depth 0
+outline src/Wide.kpp --depth 1
+outline src/geometry/Square.kpp src/BoxTests.kpp --depth 0
+members Wide
+members Wide --what types
+members Wide --filter through2
+members Wide --what all
+members Wide --filter nothing
+members Box --what types --filter w
+members Circle --inherited --filter zzz
+# find: letters in order at words' starts alone (StartsWithBoxes; not b, x, r, w of BoxGrows).
+find stwibo
+find bxrw
+# A template's members: its primary template's, with its specializations; one's by its arguments as written; an
+# instance's; an alias's, which the answer names first; a name two types have.
+members Pair
+members Pair<bool> Pair<T*> Pair<i32>
+members Flags Sides ShapeList
+members std::Pair --what fields
+# A member another class has: the hint names it.
+declaration Ledger::grow
+references Circle::volume
+# A variable's writes alone: the places that resolved nothing counted, not listed (without access: listed).
+references Stock::boxes
+callers Stock::boxes --access write
+# Operator functions by name: each kind, an overload by its line, their uses.
+declaration Amount::operator== Amount::operator[] Amount::operator() Amount::operator new Amount::operator bool
+declaration Amount::operator+:9
+references Amount::operator+ --line 7
+references Amount::operator [] Amount::operator bool
+callers Amount::operator()
+body Amount::operator delete
+find Amount::operator
+members Amount --what methods
 # An edit: the next query checks again (incrementally, in a compile server).
 edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
 check

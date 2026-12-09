@@ -1,0 +1,11 @@
+// What the depot keeps.
+struct Crate
+{
+  i32 boxes = 4;
+};
+
+i32 main()
+{
+  Crate crate;
+  return crate.boxes - 4;
+}
