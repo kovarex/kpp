@@ -1,0 +1,33 @@
+// Money in cents: what its operators answer.
+class Amount
+{
+public:
+  Amount(i64 cents) : cents(cents) {}
+
+  Amount operator+(const Amount& other) const { return Amount(this.cents + other.cents); }
+  // Adds whole cents.
+  Amount operator+(i64 more) const { return Amount(this.cents + more); }
+  bool operator==(const Amount& other) const { return this.cents == other.cents; }
+  i64 operator[](i32 digit) const { return digit == 0 ? this.cents % 10 : this.cents / 10 % 10; }
+  i64 operator()() const { return this.cents; }
+  implicit operator bool() const { return this.cents != 0; }
+  void* operator new(usize size) { return std::malloc(size); }
+  void operator delete(void* memory) { std::free(memory); }
+
+  i64 cents = 0;
+};
+
+i64 centsOfSum(const Amount& a, const Amount& b)
+{
+  Amount sum = a + b + 1;
+  if (sum == a || !sum)
+    return sum[0];
+  Amount* kept = new Amount(sum());
+  i64 cents = kept->cents;
+  delete kept;
+  return cents;
+}
+
+// What no code calls: no instance of it is made.
+template<class T>
+void emptyStock(T& stock) { stock.boxes = 0; }

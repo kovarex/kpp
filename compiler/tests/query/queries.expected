@@ -1,5 +1,5 @@
 > check
-checked every target, debug, with its tests: no errors
+checked every target, debug, with its tests, in <project> (branch query-tests): no errors
 
 > find Box::
 member function Box::grow  src/Box.kpp:11
@@ -26,7 +26,7 @@ test BoxGrows  src/BoxTests.kpp:1
 test Stacking::StartsWithBoxes  src/BoxTests.kpp:19
 
 > find nothingNamedSo
-no name matches nothingNamedSo
+no name matches nothingNamedSo in the program of <project> (branch query-tests)
 [exit 1]
 
 > declaration Box::grow
@@ -50,11 +50,11 @@ function main  src/main.kpp:19
   i32 main()
 
 > declaration Nothing
-nothing is named Nothing
+nothing is named Nothing in the program of <project> (branch query-tests)
 [exit 1]
 
 > declaration Box::volum
-nothing is named Box::volum; names like it:
+nothing is named Box::volum in the program of <project> (branch query-tests); names like it:
   member function Box::volume  src/Box.kpp:10
 [exit 1]
 
@@ -241,6 +241,7 @@ src/Stock.kpp
   17 Stock::copyTo: void copyTo(Stock* other) const { other->boxes = this.boxes; }
   40 Stock::reset: i32& sum = this.boxes;
   43 Stock::reset: zero(&this.boxes);
+note: boxes appears in 1 place where the compiler resolved nothing, so neither a read nor a write (references without access lists it)
 
 > references Stock::history --access read
 3 reads of Stock::history in 1 file
@@ -282,6 +283,7 @@ note: grow appears in 2 places where the compiler resolved nothing (references l
 Stock::add  src/Stock.kpp:10  (2 uses, writes)
 Stock::copyTo  src/Stock.kpp:17  (2 uses, writes)
 Stock::reset  src/Stock.kpp:40  (3 uses, writes)
+note: boxes appears in 1 place where the compiler resolved nothing (references lists it)
 
 > callers Stock::history --access write
 4 functions write Stock::history
@@ -347,7 +349,7 @@ test BoxGrows  src/BoxTests.kpp:1-6
 5   check(box.width == 3);
 6 }
 
-nothing is named Box::nothing
+nothing is named Box::nothing in the program of <project> (branch query-tests)
 
 > references Ledger::add:80 Stock::boxes --access write
 references: access is for a variable, a data member or a parameter, not member function Ledger::add  src/Ledger.kpp:80
@@ -358,6 +360,7 @@ src/Stock.kpp
   17 Stock::copyTo: void copyTo(Stock* other) const { other->boxes = this.boxes; }
   40 Stock::reset: i32& sum = this.boxes;
   43 Stock::reset: zero(&this.boxes);
+note: boxes appears in 1 place where the compiler resolved nothing, so neither a read nor a write (references without access lists it)
 
 > declaration Ledger::add:78 Ledger::add:9
 member function Ledger::add  src/Ledger.kpp:78
@@ -376,9 +379,9 @@ member function Ledger::add  src/Ledger.kpp:80-84
 84   }
 
 > callers Box::nothing Shelf::nothing
-nothing is named Box::nothing
+nothing is named Box::nothing in the program of <project> (branch query-tests)
 
-nothing is named Shelf::nothing
+nothing is named Shelf::nothing in the program of <project> (branch query-tests)
 [exit 1]
 
 > find Ledger:: Archive::
@@ -566,7 +569,7 @@ note: grow appears in 2 places where the compiler resolved nothing (references l
 no test reaches Box::stacked; 1 function uses it, at any depth
 
 > tests Nothing
-nothing is named Nothing
+nothing is named Nothing in the program of <project> (branch query-tests)
 [exit 1]
 
 > tests geometry::Circle::grow
@@ -620,10 +623,472 @@ bases (inherited shows their members): geometry::Shape
 
 cd .
 
+> --project other check
+checked every target, debug, in <project>/other (branch query-tests): no errors
+
+> --project other find Crate
+struct Crate  src/Crate.kpp:2
+
+> --project other/src members Crate
+struct Crate  src/Crate.kpp:2
+fields:
+  4 i32 boxes = 4
+
+> --project nowhere check
+kpp query: --project nowhere: there is no such folder
+[exit 2]
+
+cd other
+
+> find Box
+data member Crate::boxes  src/Crate.kpp:4
+
+> outline ../src/Box.kpp ../nowhere.kpp src/Crate.kpp
+<project>/src/Box.kpp is outside this project (<project>/other (branch query-tests))
+
+<project>/nowhere.kpp is outside this project (<project>/other (branch query-tests)), and there is no such file
+
+src/Crate.kpp: 3 declarations
+2 struct Crate
+  4 data member i32 boxes = 4
+7 function i32 main()
+
+cd .
+
+> outline src/Wide.kpp --depth 0
+src/Wide.kpp: 100 declarations, 1 no deeper than 0
+2 struct Wide  (99 in it)
+
+> outline src/Wide.kpp --depth 1
+src/Wide.kpp: 100 declarations, 95 no deeper than 1
+2 struct Wide
+  4 enum class Kind : u8  (3 in it)
+  6 struct Corner  (2 in it)
+  12 member function i32 sumThrough01() const
+  13 member function i32 sumThrough02() const
+  14 member function i32 sumThrough03() const
+  15 member function i32 sumThrough04() const
+  16 member function i32 sumThrough05() const
+  17 member function i32 sumThrough06() const
+  18 member function i32 sumThrough07() const
+  19 member function i32 sumThrough08() const
+  20 member function i32 sumThrough09() const
+  21 member function i32 sumThrough10() const
+  22 member function i32 sumThrough11() const
+  23 member function i32 sumThrough12() const
+  24 member function i32 sumThrough13() const
+  25 member function i32 sumThrough14() const
+  26 member function i32 sumThrough15() const
+  27 member function i32 sumThrough16() const
+  28 member function i32 sumThrough17() const
+  29 member function i32 sumThrough18() const
+  30 member function i32 sumThrough19() const
+  31 member function i32 sumThrough20() const
+  32 member function i32 sumThrough21() const
+  33 member function i32 sumThrough22() const
+  34 member function i32 sumThrough23() const
+  35 member function i32 sumThrough24() const
+  36 member function i32 sumThrough25() const
+  37 member function i32 sumThrough26() const
+  38 member function i32 sumThrough27() const
+  39 member function i32 sumThrough28() const
+  40 member function i32 sumThrough29() const
+  41 member function i32 sumThrough30() const
+  43 data member Kind kind = Kind::Narrow
+  44 data member Corner corner
+  45 data member i32 column01 = 1
+  46 data member i32 column02 = 2
+  47 data member i32 column03 = 3
+  48 data member i32 column04 = 4
+  49 data member i32 column05 = 5
+  50 data member i32 column06 = 6
+  51 data member i32 column07 = 7
+  52 data member i32 column08 = 8
+  53 data member i32 column09 = 9
+  54 data member i32 column10 = 10
+  55 data member i32 column11 = 11
+  56 data member i32 column12 = 12
+  57 data member i32 column13 = 13
+  58 data member i32 column14 = 14
+  59 data member i32 column15 = 15
+  60 data member i32 column16 = 16
+  61 data member i32 column17 = 17
+  62 data member i32 column18 = 18
+  63 data member i32 column19 = 19
+  64 data member i32 column20 = 20
+  65 data member i32 column21 = 21
+  66 data member i32 column22 = 22
+  67 data member i32 column23 = 23
+  68 data member i32 column24 = 24
+  69 data member i32 column25 = 25
+  70 data member i32 column26 = 26
+  71 data member i32 column27 = 27
+  72 data member i32 column28 = 28
+  73 data member i32 column29 = 29
+  74 data member i32 column30 = 30
+  75 data member i32 column31 = 31
+  76 data member i32 column32 = 32
+  77 data member i32 column33 = 33
+  78 data member i32 column34 = 34
+  79 data member i32 column35 = 35
+  80 data member i32 column36 = 36
+  81 data member i32 column37 = 37
+  82 data member i32 column38 = 38
+  83 data member i32 column39 = 39
+  84 data member i32 column40 = 40
+  85 data member i32 column41 = 41
+  86 data member i32 column42 = 42
+  87 data member i32 column43 = 43
+  88 data member i32 column44 = 44
+  89 data member i32 column45 = 45
+  90 data member i32 column46 = 46
+  91 data member i32 column47 = 47
+  92 data member i32 column48 = 48
+  93 data member i32 column49 = 49
+  94 data member i32 column50 = 50
+  95 data member i32 column51 = 51
+  96 data member i32 column52 = 52
+  97 data member i32 column53 = 53
+  98 data member i32 column54 = 54
+  99 data member i32 column55 = 55
+  100 data member i32 column56 = 56
+  101 data member i32 column57 = 57
+  102 data member i32 column58 = 58
+  103 data member i32 column59 = 59
+  104 data member i32 column60 = 60
+
+> outline src/geometry/Square.kpp src/BoxTests.kpp --depth 0
+src/geometry/Square.kpp: 8 declarations, 3 no deeper than 0
+1 namespace geometry
+  4 class Square : public Shape  (5 in it)
+  17 member function void Square::grow(i32 by)
+
+src/BoxTests.kpp: 6 declarations, 4 no deeper than 0
+1 test BoxGrows
+9 class Shelf  (2 in it)
+17 suite Stacking
+  19 test Stacking::StartsWithBoxes
+
+> members Wide
+struct Wide  src/Wide.kpp:2
+94 members, 6244 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
+  types: 2
+  fields: 62
+  methods: 30
+
+> members Wide --what types
+struct Wide  src/Wide.kpp:2
+types:
+  4 enum class Kind : u8
+  6 struct Corner
+
+> members Wide --filter through2
+struct Wide  src/Wide.kpp:2
+methods:
+  31 i32 sumThrough20() const  // the columns' sum, were each as column 20
+  32 i32 sumThrough21() const  // the columns' sum, were each as column 21
+  33 i32 sumThrough22() const  // the columns' sum, were each as column 22
+  34 i32 sumThrough23() const  // the columns' sum, were each as column 23
+  35 i32 sumThrough24() const  // the columns' sum, were each as column 24
+  36 i32 sumThrough25() const  // the columns' sum, were each as column 25
+  37 i32 sumThrough26() const  // the columns' sum, were each as column 26
+  38 i32 sumThrough27() const  // the columns' sum, were each as column 27
+  39 i32 sumThrough28() const  // the columns' sum, were each as column 28
+  40 i32 sumThrough29() const  // the columns' sum, were each as column 29
+
+> members Wide --what all
+struct Wide  src/Wide.kpp:2
+types:
+  4 enum class Kind : u8
+  6 struct Corner
+fields:
+  43 Kind kind = Kind::Narrow
+  44 Corner corner
+  45 i32 column01 = 1  // the width of column 1, in characters
+  46 i32 column02 = 2  // the width of column 2, in characters
+  47 i32 column03 = 3  // the width of column 3, in characters
+  48 i32 column04 = 4  // the width of column 4, in characters
+  49 i32 column05 = 5  // the width of column 5, in characters
+  50 i32 column06 = 6  // the width of column 6, in characters
+  51 i32 column07 = 7  // the width of column 7, in characters
+  52 i32 column08 = 8  // the width of column 8, in characters
+  53 i32 column09 = 9  // the width of column 9, in characters
+  54 i32 column10 = 10  // the width of column 10, in characters
+  55 i32 column11 = 11  // the width of column 11, in characters
+  56 i32 column12 = 12  // the width of column 12, in characters
+  57 i32 column13 = 13  // the width of column 13, in characters
+  58 i32 column14 = 14  // the width of column 14, in characters
+  59 i32 column15 = 15  // the width of column 15, in characters
+  60 i32 column16 = 16  // the width of column 16, in characters
+  61 i32 column17 = 17  // the width of column 17, in characters
+  62 i32 column18 = 18  // the width of column 18, in characters
+  63 i32 column19 = 19  // the width of column 19, in characters
+  64 i32 column20 = 20  // the width of column 20, in characters
+  65 i32 column21 = 21  // the width of column 21, in characters
+  66 i32 column22 = 22  // the width of column 22, in characters
+  67 i32 column23 = 23  // the width of column 23, in characters
+  68 i32 column24 = 24  // the width of column 24, in characters
+  69 i32 column25 = 25  // the width of column 25, in characters
+  70 i32 column26 = 26  // the width of column 26, in characters
+  71 i32 column27 = 27  // the width of column 27, in characters
+  72 i32 column28 = 28  // the width of column 28, in characters
+  73 i32 column29 = 29  // the width of column 29, in characters
+  74 i32 column30 = 30  // the width of column 30, in characters
+  75 i32 column31 = 31  // the width of column 31, in characters
+  76 i32 column32 = 32  // the width of column 32, in characters
+  77 i32 column33 = 33  // the width of column 33, in characters
+  78 i32 column34 = 34  // the width of column 34, in characters
+  79 i32 column35 = 35  // the width of column 35, in characters
+  80 i32 column36 = 36  // the width of column 36, in characters
+  81 i32 column37 = 37  // the width of column 37, in characters
+  82 i32 column38 = 38  // the width of column 38, in characters
+  83 i32 column39 = 39  // the width of column 39, in characters
+  84 i32 column40 = 40  // the width of column 40, in characters
+  85 i32 column41 = 41  // the width of column 41, in characters
+  86 i32 column42 = 42  // the width of column 42, in characters
+  87 i32 column43 = 43  // the width of column 43, in characters
+  88 i32 column44 = 44  // the width of column 44, in characters
+  89 i32 column45 = 45  // the width of column 45, in characters
+  90 i32 column46 = 46  // the width of column 46, in characters
+  91 i32 column47 = 47  // the width of column 47, in characters
+  92 i32 column48 = 48  // the width of column 48, in characters
+  93 i32 column49 = 49  // the width of column 49, in characters
+  94 i32 column50 = 50  // the width of column 50, in characters
+  95 i32 column51 = 51  // the width of column 51, in characters
+  96 i32 column52 = 52  // the width of column 52, in characters
+  97 i32 column53 = 53  // the width of column 53, in characters
+  98 i32 column54 = 54  // the width of column 54, in characters
+  99 i32 column55 = 55  // the width of column 55, in characters
+  100 i32 column56 = 56  // the width of column 56, in characters
+  101 i32 column57 = 57  // the width of column 57, in characters
+  102 i32 column58 = 58  // the width of column 58, in characters
+  103 i32 column59 = 59  // the width of column 59, in characters
+  104 i32 column60 = 60  // the width of column 60, in characters
+methods:
+  12 i32 sumThrough01() const  // the columns' sum, were each as column 1
+  13 i32 sumThrough02() const  // the columns' sum, were each as column 2
+  14 i32 sumThrough03() const  // the columns' sum, were each as column 3
+  15 i32 sumThrough04() const  // the columns' sum, were each as column 4
+  16 i32 sumThrough05() const  // the columns' sum, were each as column 5
+  17 i32 sumThrough06() const  // the columns' sum, were each as column 6
+  18 i32 sumThrough07() const  // the columns' sum, were each as column 7
+  19 i32 sumThrough08() const  // the columns' sum, were each as column 8
+  20 i32 sumThrough09() const  // the columns' sum, were each as column 9
+  21 i32 sumThrough10() const  // the columns' sum, were each as column 10
+  22 i32 sumThrough11() const  // the columns' sum, were each as column 11
+  23 i32 sumThrough12() const  // the columns' sum, were each as column 12
+  24 i32 sumThrough13() const  // the columns' sum, were each as column 13
+  25 i32 sumThrough14() const  // the columns' sum, were each as column 14
+  26 i32 sumThrough15() const  // the columns' sum, were each as column 15
+  27 i32 sumThrough16() const  // the columns' sum, were each as column 16
+  28 i32 sumThrough17() const  // the columns' sum, were each as column 17
+  29 i32 sumThrough18() const  // the columns' sum, were each as column 18
+  30 i32 sumThrough19() const  // the columns' sum, were each as column 19
+  31 i32 sumThrough20() const  // the columns' sum, were each as column 20
+  32 i32 sumThrough21() const  // the columns' sum, were each as column 21
+  33 i32 sumThrough22() const  // the columns' sum, were each as column 22
+  34 i32 sumThrough23() const  // the columns' sum, were each as column 23
+  35 i32 sumThrough24() const  // the columns' sum, were each as column 24
+  36 i32 sumThrough25() const  // the columns' sum, were each as column 25
+  37 i32 sumThrough26() const  // the columns' sum, were each as column 26
+  38 i32 sumThrough27() const  // the columns' sum, were each as column 27
+  39 i32 sumThrough28() const  // the columns' sum, were each as column 28
+  40 i32 sumThrough29() const  // the columns' sum, were each as column 29
+  41 i32 sumThrough30() const  // the columns' sum, were each as column 30
+
+> members Wide --filter nothing
+struct Wide  src/Wide.kpp:2
+no member of Wide has nothing in its name
+
+> members Box --what types --filter w
+struct Box  src/Box.kpp:3
+no type of Box has w in its name
+
+> members Circle --inherited --filter zzz
+class geometry::Circle final : public Shape, public Labelled  src/geometry/Circle.kpp:3
+no member of geometry::Circle or its bases has zzz in its name
+
+> find stwibo
+test Stacking::StartsWithBoxes  src/BoxTests.kpp:19
+
+> find bxrw
+no name matches bxrw in the program of <project> (branch query-tests)
+[exit 1]
+
+> members Pair
+struct Pair  src/Pair.kpp:3
+the primary template; its specializations (members Pair<bool> gives one's):
+  Pair<bool>  src/Pair.kpp:13
+  Pair<T*>  src/Pair.kpp:22
+also named Pair (a qualified name gives its members):
+  struct std::Pair  <std>/core/Utility.kpp:269
+fields:
+  7 T first
+  8 T second
+methods:
+  5 T larger() const
+
+> members Pair<bool> Pair<T*> Pair<i32>
+struct Pair<bool>  src/Pair.kpp:13
+the specialization Pair<bool> of the template at src/Pair.kpp:3
+also named Pair (a qualified name gives its members):
+  struct std::Pair  <std>/core/Utility.kpp:269
+fields:
+  17 u8 bits = 0
+methods:
+  15 bool larger() const
+
+struct Pair<T*>  src/Pair.kpp:22
+the specialization Pair<T*> of the template at src/Pair.kpp:3
+also named Pair (a qualified name gives its members):
+  struct std::Pair  <std>/core/Utility.kpp:269
+fields:
+  24 T* first = nullptr
+  25 T* second = nullptr
+
+struct Pair  src/Pair.kpp:3
+the primary template; its specializations (members Pair<bool> gives one's):
+  Pair<bool>  src/Pair.kpp:13
+  Pair<T*>  src/Pair.kpp:22
+also named Pair (a qualified name gives its members):
+  struct std::Pair  <std>/core/Utility.kpp:269
+fields:
+  7 T first
+  8 T second
+methods:
+  5 T larger() const
+
+> members Flags Sides ShapeList
+Flags is an alias of Pair<bool> (src/Pair.kpp:28)
+struct Pair<bool>  src/Pair.kpp:13
+the specialization Pair<bool> of the template at src/Pair.kpp:3
+fields:
+  17 u8 bits = 0
+methods:
+  15 bool larger() const
+
+Sides is an alias of Pair<i32> (src/Pair.kpp:29)
+struct Pair  src/Pair.kpp:3
+the primary template; its specializations (members Pair<bool> gives one's):
+  Pair<bool>  src/Pair.kpp:13
+  Pair<T*>  src/Pair.kpp:22
+fields:
+  7 T first
+  8 T second
+methods:
+  5 T larger() const
+
+ShapeList is an alias of std::Vector<geometry::Shape*> (src/main.kpp:1)
+class std::Vector  <std>/core/Vector.kpp:13
+95 members, 7962 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
+  types: 13
+  fields: 3
+  methods: 79
+
+> members std::Pair --what fields
+struct std::Pair  <std>/core/Utility.kpp:269
+fields:
+  271 A first
+  272 B second
+
+> declaration Ledger::grow
+nothing is named Ledger::grow in the program of <project> (branch query-tests); did you mean:
+  member function Box::grow  src/Box.kpp:11
+  member function geometry::Shape::grow  src/geometry/Shape.kpp:9
+  member function geometry::Square::grow  src/geometry/Square.kpp:10
+  member function std::HashTable::grow  <std>/core/HashMap.kpp:404
+[exit 1]
+
+> references Circle::volume
+nothing is named Circle::volume in the program of <project> (branch query-tests); did you mean:
+  member function Box::volume  src/Box.kpp:10
+[exit 1]
+
+> references Stock::boxes
+5 uses of Stock::boxes in 1 file (4 writes)
+src/Stock.kpp
+  10 write Stock::add: this.boxes = this.boxes + count;
+  17 write Stock::copyTo: void copyTo(Stock* other) const { other->boxes = this.boxes; }
+  40 write Stock::reset: i32& sum = this.boxes;
+  43 write Stock::reset: zero(&this.boxes);
+  44 read Stock::reset: show(&this.boxes);
+where boxes appears and the compiler resolved nothing (1):
+  src/Amount.kpp:33: void emptyStock(T& stock) { stock.boxes = 0; }
+
+> callers Stock::boxes --access write
+3 functions write Stock::boxes
+Stock::add  src/Stock.kpp:10
+Stock::copyTo  src/Stock.kpp:17
+Stock::reset  src/Stock.kpp:40  (2 uses)
+note: boxes appears in 1 place where the compiler resolved nothing (references lists it)
+
+> declaration Amount::operator== Amount::operator[] Amount::operator() Amount::operator new Amount::operator bool
+member function Amount::operator==  src/Amount.kpp:10
+  bool operator==(const Amount& other) const
+
+member function Amount::operator[]  src/Amount.kpp:11
+  i64 operator[](i32 digit) const
+
+member function Amount::operator()  src/Amount.kpp:12
+  i64 operator()() const
+
+member function Amount::operator new  src/Amount.kpp:14
+  void* operator new(usize size)
+
+member function Amount::operator bool  src/Amount.kpp:13
+  implicit operator bool() const
+
+> declaration Amount::operator+:9
+member function Amount::operator+  src/Amount.kpp:9
+  Amount operator+(i64 more) const
+  // Adds whole cents.
+
+> references Amount::operator+ --line 7
+1 use of Amount::operator+ in 1 file
+src/Amount.kpp
+  22 centsOfSum: Amount sum = a + b + 1;
+
+> references Amount::operator [] Amount::operator bool
+0 uses of Amount::operator[] in 0 files
+
+1 use of Amount::operator bool in 1 file
+src/Amount.kpp
+  23 centsOfSum: if (sum == a || !sum)
+
+> callers Amount::operator()
+0 functions use Amount::operator()
+
+> body Amount::operator delete
+member function Amount::operator delete  src/Amount.kpp:15
+15   void operator delete(void* memory) { std::free(memory); }
+
+> find Amount::operator
+member function Amount::operator bool  src/Amount.kpp:13
+member function Amount::operator+  src/Amount.kpp:7
+member function Amount::operator+  src/Amount.kpp:9
+member function Amount::operator()  src/Amount.kpp:12
+member function Amount::operator==  src/Amount.kpp:10
+member function Amount::operator[]  src/Amount.kpp:11
+member function Amount::operator new  src/Amount.kpp:14
+member function Amount::operator delete  src/Amount.kpp:15
+
+> members Amount --what methods
+class Amount  src/Amount.kpp:2
+methods:
+  5 public Amount(i64 cents)
+  7 public Amount operator+(const Amount& other) const
+  9 public Amount operator+(i64 more) const  // Adds whole cents.
+  10 public bool operator==(const Amount& other) const
+  11 public i64 operator[](i32 digit) const
+  12 public i64 operator()() const
+  13 public implicit operator bool() const
+  14 public void* operator new(usize size)
+  15 public void operator delete(void* memory)
+
 edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
 
 > check
-checked every target, debug, with its tests: 1 error, 0 warnings
+checked every target, debug, with its tests, in <project> (branch query-tests): 1 error, 0 warnings
 src/Box.kpp:7:16: error: 'nope' is not declared
 
 > members Box --what fields
@@ -639,7 +1104,7 @@ note: the program has 1 error now (check lists them): a use in code an error lea
 edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
 
 > check
-checked every target, debug, with its tests: no errors
+checked every target, debug, with its tests, in <project> (branch query-tests): no errors
 
 > references Box::weight
 0 uses of Box::weight in 0 files
@@ -668,7 +1133,7 @@ edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => thi
 0 uses of Box::weight in 0 files
 
 > --configuration release check
-checked every target, release, with its tests: no errors
+checked every target, release, with its tests, in <project> (branch query-tests): no errors
 
 > --configuration release references Box::grow --line 15
 3 uses of Box::grow in 3 files
@@ -683,10 +1148,13 @@ where grow appears and the compiler resolved nothing (1):
 
 > frob x
 kpp query: no tool is named frob
-usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
-  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
-  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
-  named, the one on that line); the tools (docs/code-queries.md):
+usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
+                 [--PARAMETER VALUE]...
+  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
+  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
+  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
+  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
+  Box::operator bool); the tools (docs/code-queries.md):
   find TEXT... [--limit N]
   declaration NAME... [--line N]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
@@ -696,7 +1164,7 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   implementations NAME... [--line N]
   tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE...
+  outline FILE... [--depth N]
   check
 [exit 2]
 
@@ -706,10 +1174,13 @@ body needs its names
 
 > members Box --frob
 kpp query: members has no parameter frob
-usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS] [--PARAMETER VALUE]...
-  in a project's folder (build.kpp) or below it, answered by the cell's compile server (--no-server: by this
-  process); NAME... is one name or several, each answered in turn (NAME:LINE: of several declarations so
-  named, the one on that line); the tools (docs/code-queries.md):
+usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
+                 [--PARAMETER VALUE]...
+  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
+  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
+  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
+  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
+  Box::operator bool); the tools (docs/code-queries.md):
   find TEXT... [--limit N]
   declaration NAME... [--line N]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
@@ -719,7 +1190,7 @@ usage: kpp query [--target T] [--configuration C] [--set NAME=VALUE] [--no-serve
   implementations NAME... [--line N]
   tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE...
+  outline FILE... [--depth N]
   check
 [exit 2]
 
@@ -774,7 +1245,7 @@ src/Stock.kpp: 12, 16, 21, 23, 24, 42, 48, 52
 note: 2 lines are now longer than 130 characters, the style's limit: src/Stock.kpp:21, 48
 
 > check
-checked every target, debug, with its tests: no errors
+checked every target, debug, with its tests, in <project> (branch query-tests): no errors
 
 > body Rack
 class Rack  src/BoxTests.kpp:9-15

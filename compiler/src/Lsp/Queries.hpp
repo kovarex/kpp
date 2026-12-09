@@ -31,14 +31,16 @@ const std::vector<QueryTool>& queryTools()
   static const char* name = "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name "
                             "is enough); NAME:LINE, of several declarations so named, the one whose name is on that line, else whose text holds it";
   static const char* names = "Declarations' names as code writes them, one or several, each answered in turn: Inserter, Inserter::update, "
-                             "shapes::Box::area (the tail of a qualified name is enough); NAME:LINE, of several declarations so named, the "
+                             "shapes::Box::area (the tail of a qualified name is enough), an operator function's too (Box::operator==, "
+                             "operator[], Box::operator new, Box::operator bool); NAME:LINE, of several declarations so named, the "
                              "one whose name is on that line, else whose text holds it (a use's line: the function it is in)";
   static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it), for each "
                             "name without a :LINE of its own";
   static const std::vector<QueryTool> tools = {
     {"find",
      "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
-     "letters in order only when none holds it). One line each: kind, qualified name, path:line. A text with :: looks in the scopes "
+     "letters in order, each at a word's start or later in the word of the one before, only when none holds it: boxgr is BoxGrows), the program's "
+     "and its libraries' before imported C's. One line each: kind, qualified name, path:line. A text with :: looks in the scopes "
      "so named (Box::ar), and Box:: lists Box's names.",
      {{"texts", "strings", "The texts names match, one or several, each answered in turn", true, true, nullptr, "query"},
       {"limit", "integer", "At most this many lines of each (default 50)"}}},
@@ -49,9 +51,13 @@ const std::vector<QueryTool>& queryTools()
     {"members",
      "A class's, struct's or enum's members: its types, its data members with their initializers and its member functions, each with its "
      "line, its access (in a class), its declaration and the first line of its comment, then its friend classes. inherited: its bases' "
-     "public and protected members too, base by base, an overridden one listed once.",
+     "public and protected members too, base by base, an overridden one listed once. A class of more members than a few thousand "
+     "characters list is answered by their number of each kind, unless what or filter says which. A template's are its primary "
+     "template's, with its specializations' places (Atomic<SharedPtr<T>>, as written, gives one's); an alias's are its target's, "
+     "which the answer names first.",
      {{"names", "strings", names, true, true, nullptr, "name"},
-      {"what", "string", "fields, methods or types alone (default all)", false, false, "all,fields,methods,types"},
+      {"what", "string", "fields, methods or types alone, or all however many (default: all, counted when they are many)", false, false,
+       "all,fields,methods,types"},
       {"inherited", "boolean", "The bases' members too"},
       {"filter", "string", "Only the members whose names hold this text (any case)"}}},
     {"references",
@@ -60,7 +66,7 @@ const std::vector<QueryTool>& queryTools()
      "change the value: assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's "
      "include the calls through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name "
      "appears and the compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no "
-     "instance uses) are listed after them, apart.",
+     "instance uses) are listed after them, apart (with access: counted).",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many uses of each (default 200)"},
@@ -104,10 +110,12 @@ const std::vector<QueryTool>& queryTools()
     {"outline",
      "A file's declarations, nested as they are: each with its line, kind and declaration.",
      {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
-       "path"}}},
+       "path"},
+      {"depth", "integer", "Only the declarations nested this deep or less, a namespace's as its own: 0 a file's classes and functions, 1 "
+                           "their members too, not their nested types' (default: all); a declaration cut so says how many are in it"}}},
     {"check",
      "The program's errors and warnings as its files are now (path:line:column: severity: message), and what was checked: the target, "
-     "the configuration, whether with its tests.",
+     "the configuration, whether with its tests, the project's folder and its git branch.",
      {}},
   };
   return tools;
@@ -131,6 +139,54 @@ struct Queries
     if (!relative.empty() && relative.begin()->string() != "..")
       return relative.generic_string();
     return path.generic_string();
+  }
+
+  static std::string firstLineOfFile(const fs::path& path)
+  {
+    std::string line;
+    if (FILE* f = fopen(path.string().c_str(), "rb"))
+    {
+      char buffer[1024];
+      line.assign(buffer, fread(buffer, 1, sizeof buffer, f));
+      fclose(f);
+    }
+    return line.substr(0, line.find_first_of("\r\n"));
+  }
+
+  // The branch of the git checkout the folder is in (a worktree's own), empty when it is in none or on no branch.
+  static std::string branchOf(const fs::path& folder)
+  {
+    std::error_code ec;
+    for (fs::path at = folder; !at.empty(); at = at.parent_path())
+    {
+      fs::path git = at / ".git";
+      if (fs::exists(git, ec))
+      {
+        if (!fs::is_directory(git, ec))
+        {
+          // (a worktree's: a file that names its folder in the repository)
+          std::string line = firstLineOfFile(git);
+          if (line.compare(0, 8, "gitdir: ") != 0)
+            return std::string();
+          fs::path named(line.substr(8));
+          git = named.is_relative() ? at / named : named;
+        }
+        std::string head = firstLineOfFile(git / "HEAD");
+        static const std::string prefix = "ref: refs/heads/";
+        return head.compare(0, prefix.size(), prefix) == 0 ? head.substr(prefix.size()) : std::string();
+      }
+      if (at == at.parent_path())
+        break;
+    }
+    return std::string();
+  }
+
+  // The project an answer is of, as it names it where a session may be asking about another checkout's: its folder
+  // and its branch.
+  std::string project() const
+  {
+    std::string branch = branchOf(this->folder);
+    return this->folder.generic_string() + (branch.empty() ? "" : " (branch " + branch + ")");
   }
 
   size_t lineOf(const ParsedFile* f, uint32_t token) { return this->server.startsOf(f).line((*f->tokens)[token].offset); }
@@ -466,9 +522,15 @@ struct Queries
       if (std::find(found.begin(), found.end(), one) == found.end())
         found.push_back(one);
     };
+    // (an operator function's name as written, whatever its spaces: `operator new`, `operator bool`)
+    bool isOperator = last.compare(0, 8, "operator") == 0;
+    auto isNamed = [&](const Server::Cache::Symbol& s, const std::string& own)
+    {
+      return own == last || (isOperator && own.compare(0, 8, "operator") == 0 && this->operatorName(s.decl) == last);
+    };
     this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string&, const std::string& container)
     {
-      if (own == last && scopeMatches(container, scope))
+      if (isNamed(s, own) && scopeMatches(container, scope))
         add(s.decl);
     });
     if (found.empty() && !scope.empty())
@@ -498,7 +560,7 @@ struct Queries
         std::vector<std::pair<size_t, Decl*>> inherited;
         this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string&, const std::string& container)
         {
-          if (own == last)
+          if (isNamed(s, own))
             for (size_t i = 0; i < bases.size(); ++i)
               if (container == bases[i])
               {
@@ -513,7 +575,7 @@ struct Queries
     }
     if (found.empty())
     {
-      error = "nothing is named " + name + this->namesLike(last, scope);
+      error = "nothing is named " + name + " in the program of " + this->project() + this->namedElsewhere(last, scope) + this->namesLike(last, scope);
       return {};
     }
     if (parts.size() == 1 && std::any_of(found.begin(), found.end(), isType))
@@ -521,6 +583,44 @@ struct Queries
     std::sort(found.begin(), found.end(), [](const Decl* a, const Decl* b)
               { return std::make_pair(a->file ? a->file->index : 0, a->token) < std::make_pair(b->file ? b->file->index : 0, b->token); });
     return found;
+  }
+
+  // An operator function's own name as written, without its spaces (`operator==`, `operatornew`, `operatorbool`).
+  std::string operatorName(Decl* d)
+  {
+    std::string name = this->qualified(d);
+    size_t at = name.rfind("::operator");
+    std::string out;
+    for (char c : at == std::string::npos ? name : name.substr(at + 2))
+      if (c != ' ' && c != '\t')
+        out += c;
+    return out;
+  }
+
+  // What a scoped name that is not there may have meant: the declarations of its last part in other scopes (A::f, when
+  // it is B that has an f); at most five.
+  std::string namedElsewhere(const std::string& last, const std::string& scope)
+  {
+    if (scope.empty())
+      return std::string();
+    // (overloads once: by their one qualified name)
+    std::vector<std::pair<std::string, Decl*>> others;
+    this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string&, const std::string& container)
+    {
+      if (own != last || container.empty())
+        return;
+      std::string title = this->title(s.decl);
+      if (std::none_of(others.begin(), others.end(), [&](const auto& other) { return other.first == title; }))
+        others.push_back({title, s.decl});
+    });
+    // (the program's own before a library's)
+    std::stable_partition(others.begin(), others.end(), [](const auto& other) { return !(other.second->file && other.second->file->isLibrary); });
+    std::string out;
+    for (size_t k = 0; k < others.size() && k < 5; ++k)
+      out += (k ? "\n  " : "; did you mean:\n  ") + others[k].first + "  " + this->place(others[k].second);
+    if (others.size() > 5)
+      out += "\n  ... " + std::to_string(others.size() - 5) + " more (find " + last + " lists them)";
+    return out;
   }
 
   // The names most like a name that is not there: of any case, else starting with it, else holding it; at most five.
@@ -707,6 +807,51 @@ struct Queries
            " now (check lists them): a use in code an error leaves unresolved is not above";
   }
 
+  // Whether a name holds a text's letters in order (lowered and want: of one case), each at a word's start (the name's
+  // first letter, a capital after a small letter or a digit, a digit after a letter, the letter after `_`) or later in
+  // the word of the one before it: `boxgr` is in BoxGrows, `roleof` is not in ErrorFileOffset.
+  static bool holdsAtWordStarts(const std::string& own, const std::string& lowered, const std::string& want)
+  {
+    size_t q = 0;
+    for (char c : lowered)
+      if (q < want.size() && c == want[q])
+        ++q;
+    if (q < want.size() || want.empty() || own.size() != lowered.size())
+      return false;
+    auto starts = [&](size_t i)
+    {
+      if (i == 0)
+        return true;
+      unsigned char c = own[i], before = own[i - 1];
+      if (before == '_' || before == ':' || before == ' ')
+        return c != '_';
+      if (isupper(c))
+        return !isupper(before) || (i + 1 < own.size() && islower((unsigned char)own[i + 1]));
+      return isdigit(c) ? !isdigit(before) : false;
+    };
+    // at[i]: the letters so far end at the name's letter i; any: they end before it; word: before it in its word.
+    size_t n = lowered.size();
+    std::vector<char> at(n, 0), next(n, 0);
+    for (size_t k = 0; k < want.size(); ++k)
+    {
+      bool any = false, word = false, found = false;
+      for (size_t i = 0; i < n; ++i)
+      {
+        bool start = starts(i);
+        if (start)
+          word = false;
+        next[i] = lowered[i] == want[k] && (k == 0 ? start : start ? any : word);
+        any = any || at[i];
+        word = word || at[i];
+        found = found || next[i];
+      }
+      if (!found)
+        return false;
+      at.swap(next);
+    }
+    return true;
+  }
+
   // ---- the tools ----
 
   // headed: its first line is the number of names that match the text (when several are answered in turn).
@@ -724,20 +869,26 @@ struct Queries
     std::string want = lower(parts.back()), scope;
     for (size_t i = 0; i + 1 < parts.size(); ++i)
       scope += (i ? "::" : "") + lower(parts[i]);
-    // Exact names first, then prefixes and substrings, shorter first (workspaceSymbols'); the text's letters in order
-    // only when no name holds the text.
+    // Exact names first, then prefixes and substrings, shorter first (workspaceSymbols'), the program's and its
+    // libraries' before imported C's and the built-in ones; the text's letters in order only when no name holds the text.
     struct Ranked
     {
-      int rank;
+      int group, rank;
       std::string own, container;
       const Server::Cache::Symbol* symbol;
     };
     std::vector<Ranked> ranked;
-    bool holding = false;
-    this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string& lowered, const std::string& container)
+    bool holding = false, isOperator = want.compare(0, 8, "operator") == 0;
+    std::string written;
+    this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string& own, const std::string& symbolLowered, const std::string& container)
     {
       if (!scope.empty() && !scopeMatches(lower(container), scope))
         return;
+      // (an operator function's name as the text has it, without spaces: `operator new`)
+      bool spaced = isOperator && symbolLowered.compare(0, 8, "operator") == 0;
+      if (spaced)
+        written = lower(this->operatorName(s.decl));
+      const std::string& lowered = spaced ? written : symbolLowered;
       int rank;
       if (lowered == want)
         rank = 0;
@@ -747,30 +898,25 @@ struct Queries
         rank = 2;
       else
       {
-        if (holding)
-          return;
-        size_t q = 0;
-        for (char c : lowered)
-          if (q < want.size() && c == want[q])
-            ++q;
-        if (q < want.size())
+        if (holding || !holdsAtWordStarts(own, lowered, want))
           return;
         rank = 3;
       }
       holding = holding || rank < 3;
-      ranked.push_back({rank, own, container, &s});
+      bool imported = !hasTokens(s.decl) || s.decl->file->isImported;
+      ranked.push_back({rank == 0 ? 0 : imported ? 2 : 1, rank, own, container, &s});
     });
     if (holding)
       ranked.erase(std::remove_if(ranked.begin(), ranked.end(), [](const Ranked& r) { return r.rank == 3; }), ranked.end());
     std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b)
     {
       uint32_t af = a.symbol->decl->file ? a.symbol->decl->file->index : 0, bf = b.symbol->decl->file ? b.symbol->decl->file->index : 0;
-      return std::make_tuple(a.rank, a.own.size(), std::cref(a.own), std::cref(a.container), af, a.symbol->decl->token) <
-             std::make_tuple(b.rank, b.own.size(), std::cref(b.own), std::cref(b.container), bf, b.symbol->decl->token);
+      return std::make_tuple(a.group, a.rank, a.own.size(), std::cref(a.own), std::cref(a.container), af, a.symbol->decl->token) <
+             std::make_tuple(b.group, b.rank, b.own.size(), std::cref(b.own), std::cref(b.container), bf, b.symbol->decl->token);
     });
     if (ranked.empty())
     {
-      error = "no name matches " + query;
+      error = "no name matches " + query + " in the program of " + this->project();
       return std::string();
     }
     std::string out = headed ? std::to_string(ranked.size()) + (ranked.size() == 1 ? " name matches " : " names match ") + query + "\n"
@@ -808,25 +954,131 @@ struct Queries
     return out + this->errorsNote();
   }
 
-  // The class or enum a name means (an alias's: the class it names), else null with error.
-  Decl* typeNamed(const std::string& name, std::string& error)
+  // The template arguments a name's last part is written with, without spaces (`std::Atomic<SharedPtr<T>>`:
+  // `<SharedPtr<T>>`), empty when it has none.
+  static std::string argumentsWritten(const std::string& name)
+  {
+    std::string text;
+    for (char c : name)
+      if (c != ' ' && c != '\t')
+        text += c;
+    if (text.empty() || text.back() != '>')
+      return std::string();
+    int depth = 0;
+    for (size_t i = text.size(); i-- > 0;)
+      if (text[i] == '>')
+        ++depth;
+      else if (text[i] == '<' && --depth == 0)
+        return text.substr(i);
+    return std::string();
+  }
+
+  // The template arguments a class's own head names it with (a specialization's: `<bool>`, `<T*>`), without spaces;
+  // empty for a class that is none.
+  std::string specializationArguments(const Decl* d)
+  {
+    if (d->kind != NodeKind::ClassDecl || !hasTokens(d))
+      return std::string();
+    const ClassDecl* c = static_cast<const ClassDecl*>(d);
+    if (c->name.empty() || !c->name.last().hasTemplateArgs)
+      return std::string();
+    uint32_t name = declarationNameToken(d);
+    if (name == UINT32_MAX)
+      return std::string();
+    const Token& token = (*d->file->tokens)[name];
+    std::string_view text = d->file->text;
+    std::string out;
+    int depth = 0;
+    for (size_t i = size_t(token.offset) + token.length; i < text.size() && out.size() < 200; ++i)
+    {
+      char c = text[i];
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+        continue;
+      if (c == '{' || c == ';' || (depth == 0 && c != '<'))
+        break;
+      out += c;
+      depth += c == '<' ? 1 : c == '>' ? -1 : 0;
+      if (depth == 0)
+        return out;
+    }
+    return std::string();
+  }
+
+  // The class or enum a name means, else null with error. A template's: its primary template, or the specialization
+  // the name's arguments are written as its head writes them. An alias's: the class it names (the specialization its
+  // type is written as, when there is one). note: what the answer says first (the alias and what it is of) and after
+  // the type's line (the template's specializations, the other types the name means), each line ending in a line break.
+  struct TypeNote
+  {
+    std::string before, after;
+  };
+  Decl* typeNamed(const std::string& name, std::string& error, TypeNote& note)
   {
     std::vector<Decl*> found = this->lookup(name, error);
+    // (the program's own before a library's of its name)
+    std::stable_sort(found.begin(), found.end(), [](const Decl* a, const Decl* b) { return (a->file && a->file->isLibrary) < (b->file && b->file->isLibrary); });
+    std::string arguments = argumentsWritten(withoutWord(name));
+    Decl* type = nullptr;
     for (Decl* d : found)
     {
-      if (d->kind == NodeKind::UsingAliasDecl)
-        if (Type* t = static_cast<UsingAliasDecl*>(d)->type; t && t->kind == NodeKind::NamedType)
-          if (Decl* target = static_cast<NamedType*>(t)->resolved)
-            d = target;
+      for (int hops = 0; d->kind == NodeKind::UsingAliasDecl && hops < 8; ++hops)
+      {
+        Type* t = static_cast<UsingAliasDecl*>(d)->type;
+        Decl* target = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t)->resolved : nullptr;
+        if (!target)
+          break;
+        std::string written = this->text(d, false);
+        size_t equals = written.find(" = ");
+        std::string of = equals == std::string::npos ? this->qualified(target) : written.substr(equals + 3);
+        note.before += this->qualified(d) + " is an alias of " + of + " (" + this->place(d) + ")\n";
+        arguments = argumentsWritten(of);
+        d = target;
+      }
       if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
       {
-        Decl* defined = this->global().definitionOf(d);
-        return defined ? defined : d;
+        type = d;
+        break;
       }
+      note.before.clear();
     }
-    if (!found.empty())
-      error = name + " is a " + this->server.kindWord(found[0]) + " (" + this->place(found[0]) + "), not a class, struct or enum";
-    return nullptr;
+    if (!type)
+    {
+      if (!found.empty())
+        error = name + " is a " + this->server.kindWord(found[0]) + " (" + this->place(found[0]) + "), not a class, struct or enum";
+      return nullptr;
+    }
+    // The classes of its name: its primary template and its specializations, each once.
+    std::string own = this->qualified(type), inner;
+    std::vector<Decl*> family, others;
+    for (Decl* d : note.before.empty() ? found : this->lookup(own, inner))
+      if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+        (this->qualified(d) == own ? family : others).push_back(d);
+    std::vector<std::pair<Decl*, std::string>> specializations;
+    Decl* primary = nullptr;
+    for (Decl* d : family)
+      if (std::string written = this->specializationArguments(d); !written.empty())
+        specializations.push_back({d, written});
+      else if (!primary)
+        primary = d;
+    Decl* chosen = primary ? primary : type;
+    bool picked = false;
+    for (const auto& [d, written] : specializations)
+      if (!arguments.empty() && written == arguments)
+        chosen = d, picked = true;
+    // (arguments no specialization is written with are an instance's of the primary template)
+    if (!picked && !specializations.empty())
+    {
+      note.after += "the primary template; its specializations (members " + own + specializations[0].second + " gives one's):\n";
+      for (const auto& [d, written] : specializations)
+        note.after += "  " + own + written + "  " + this->place(d) + "\n";
+    }
+    if (picked)
+      note.after += "the specialization " + own + arguments + (primary ? " of the template at " + this->place(primary) : std::string()) + "\n";
+    for (size_t k = 0; note.before.empty() && k < others.size() && k < 5; ++k)
+      note.after += (k ? "  " : "also named " + withoutArguments(withoutWord(name)) + " (a qualified name gives its members):\n  ") + this->title(others[k]) +
+                    "  " + this->place(others[k]) + "\n";
+    Decl* defined = this->global().definitionOf(chosen);
+    return defined ? defined : chosen;
   }
 
   static const char* accessWord(const Decl* member, const Decl* owner)
@@ -847,23 +1099,34 @@ struct Queries
     return key;
   }
 
-  std::string members(const std::string& name, const std::string& what, bool inherited, const std::string& filter, std::string& error)
+  // A members answer of more characters than this, of a class asked without what or filter, is its members' numbers.
+  static constexpr size_t MEMBERS_LISTED = 4000;
+
+  // what: empty for all of them, counted when they are many.
+  std::string members(const std::string& name, const std::string& asked, bool inherited, const std::string& filter, std::string& error)
   {
-    Decl* type = this->typeNamed(name, error);
+    TypeNote note;
+    Decl* type = this->typeNamed(name, error, note);
     if (!type)
       return std::string();
-    std::string out = this->title(type) + this->basesOf(type) + "  " + this->place(type);
+    std::string what = asked.empty() ? "all" : asked;
+    std::string head = note.before + this->title(type) + this->specializationArguments(type) + this->basesOf(type) + "  " + this->place(type);
+    if (!note.after.empty())
+      head += "\n" + note.after.substr(0, note.after.size() - 1);
+    std::string out;
+    size_t counts[6] = {}; // (the groups', then the built-in ones)
     std::vector<ClassDecl*> chain;
     if (type->kind == NodeKind::ClassDecl)
       this->server.classesOf(this->global(), type, chain);
     std::set<std::string> seen;
     std::string wantFilter = lower(filter);
+    static const char* names[5] = {"enumerators", "types", "fields", "methods", "friends"};
     // One class's (or enum's) members, in groups; from: a base's, which shows neither its private members nor what the
     // classes before it override.
     auto list = [&](Decl* owner, bool base)
     {
       bool isClass = owner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(owner)->keyword == Kw::class_;
-      std::vector<std::string> groups[5]; // enumerators, types, fields, methods, friends
+      std::vector<std::string> groups[5];
       std::vector<std::string> builtins;
       std::vector<Decl*> all;
       if (owner->kind == NodeKind::EnumDecl)
@@ -912,11 +1175,12 @@ struct Queries
           row += "  // " + firstLine(c);
         groups[group].push_back(row);
       }
-      static const char* names[5] = {"enumerators", "types", "fields", "methods", "friends"};
       std::string part;
+      counts[5] += builtins.size();
       for (int g = 0; g < 5; ++g)
         if (!groups[g].empty())
         {
+          counts[g] += groups[g].size();
           part += "\n" + std::string(names[g]) + ":";
           for (const std::string& row : groups[g])
             part += "\n" + row;
@@ -937,13 +1201,32 @@ struct Queries
         if (!part.empty())
           out += "\nfrom " + this->qualified(chain[i]) + " (" + this->place(chain[i]) + "):" + part;
       }
-    else if (chain.size() > 1)
+    std::string bases;
+    if (!inherited && chain.size() > 1)
     {
-      out += "\nbases (inherited shows their members):";
+      bases = "\nbases (inherited shows their members):";
       for (size_t i = 1; i < chain.size(); ++i)
-        out += (i == 1 ? " " : ", ") + this->qualified(chain[i]);
+        bases += (i == 1 ? " " : ", ") + this->qualified(chain[i]);
     }
-    return out + this->errorsNote();
+    size_t listed = 0;
+    for (size_t count : counts)
+      listed += count;
+    if (!listed && !filter.empty())
+      out = "\nno " + std::string(what == "fields" ? "field" : what == "methods" ? "method" : what == "types" ? "type" : "member") + " of " +
+            this->qualified(type) + (inherited && chain.size() > 1 ? " or its bases" : "") + " has " + filter + " in its name";
+    else if (asked.empty() && filter.empty() && out.size() > MEMBERS_LISTED)
+    {
+      // (too many for one answer: their numbers, and how to ask for some)
+      out = "\n" + std::to_string(listed) + " members" + (inherited && chain.size() > 1 ? ", its bases' among them" : "") + ", " +
+            std::to_string(out.size()) + " characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those "
+            "whose names hold a text";
+      for (int g = 0; g < 5; ++g)
+        if (counts[g])
+          out += "\n  " + std::string(names[g]) + ": " + std::to_string(counts[g]);
+      if (counts[5])
+        out += "\n  built in: " + std::to_string(counts[5]);
+    }
+    return head + out + bases + this->errorsNote();
   }
 
   // The places that write a declaration's name where the compiler resolved nothing: in code the cell does not compile
@@ -1103,9 +1386,13 @@ struct Queries
       if (left)
         out += "\n... " + std::to_string(left) + " more (limit shows more)";
     }
-    // (the name's: one list for its declarations)
+    // (the name's: one list for its declarations; counted alone beside reads or writes, which none of them is known to be)
     std::vector<Unresolved> unresolved = this->unresolvedNames(found);
-    if (!unresolved.empty())
+    if (!unresolved.empty() && !access.empty())
+      out += "\nnote: " + nameParts(withoutWord(name)).back() + " appears in " + std::to_string(unresolved.size()) +
+             (unresolved.size() == 1 ? " place" : " places") + " where the compiler resolved nothing, so neither a read nor a write (references "
+             "without access lists " + (unresolved.size() == 1 ? "it)" : "them)");
+    else if (!unresolved.empty())
     {
       out += "\nwhere " + nameParts(withoutWord(name)).back() + " appears and the compiler resolved nothing (" + std::to_string(unresolved.size()) + "):";
       size_t k = 0;
@@ -2173,7 +2460,8 @@ struct Queries
     return out + this->errorsNote();
   }
 
-  std::string outline(const std::string& path, std::string& error)
+  // depth: the declarations nested that deep or less (a namespace's as deep as itself), -1 all.
+  std::string outline(const std::string& path, int64_t depth, std::string& error)
   {
     std::error_code ec;
     fs::path wanted = fs::path(path).is_absolute() ? fs::path(path) : this->folder / path;
@@ -2184,15 +2472,21 @@ struct Queries
         file = f;
     if (!file)
     {
-      fs::path relative = fs::absolute(wanted, ec).lexically_normal().lexically_relative(this->folder);
-      std::string shown = !relative.empty() && relative.begin()->string() != ".." ? relative.generic_string() : wanted.generic_string();
-      error = shown + " is not a file of the program" + (fs::exists(wanted, ec) ? " (the cell checked does not compile it)" : " (there is no such file)");
+      fs::path normal = fs::absolute(wanted, ec).lexically_normal(), relative = normal.lexically_relative(this->folder);
+      bool inside = !relative.empty() && relative.begin()->string() != "..";
+      if (inside)
+        error = relative.generic_string() + " is not a file of the program" + (fs::exists(wanted, ec) ? " (the cell checked does not compile it)" : " (there is no such file)");
+      else
+        error = normal.generic_string() + " is outside this project (" + this->project() + ")" + (fs::exists(wanted, ec) ? "" : ", and there is no such file");
       return std::string();
     }
     std::string out;
-    size_t count = 0;
-    std::function<void(Span<Decl*>, const std::string&, const Decl*)> walk = [&](Span<Decl*> decls, const std::string& indent, const Decl* owner)
+    size_t count = 0, shownCount = 0;
+    // level: how deep decls are nested. It gives the number of declarations in them, which are written when no deeper than depth.
+    std::function<size_t(Span<Decl*>, const std::string&, const Decl*, int64_t)> walk = [&](Span<Decl*> decls, const std::string& indent, const Decl* owner, int64_t level) -> size_t
     {
+      size_t inside = 0;
+      bool written = depth < 0 || level <= depth;
       for (Decl* d : decls)
       {
         if (d->file != file || !this->server.symbolKind(d) || d->builtin || writtenByParser(d, owner))
@@ -2204,10 +2498,20 @@ struct Queries
         {
           // (a fixture's or a generator's class: the test is its body)
           if (d->kind == NodeKind::ClassDecl)
-            walk(childrenOf(d), indent, d);
+            inside += walk(childrenOf(d), indent, d, level);
           continue;
         }
         ++count;
+        ++inside;
+        int64_t below = d->kind == NodeKind::NamespaceDecl ? level : level + 1;
+        if (!written)
+        {
+          inside += walk(childrenOf(d), indent, d, below);
+          if (d->kind == NodeKind::EnumDecl)
+            inside += walk(static_cast<EnumDecl*>(d)->members, indent, d, below);
+          continue;
+        }
+        ++shownCount;
         // (what the parser named, as written: `test Name`, `suite Name`; a kind its text starts with once: `class Box`)
         std::string shown = this->text(d, false), kind = this->server.kindWord(d);
         if (own.find("__kpp_") != std::string::npos && own != "__kpp_program_main")
@@ -2215,13 +2519,19 @@ struct Queries
         else if (shown.compare(0, kind.size() + 1, kind + " ") != 0)
           shown = kind + " " + shown;
         out += "\n" + indent + std::to_string(this->lineOf(file, placeToken(d))) + " " + shown;
-        walk(childrenOf(d), indent + "  ", d);
+        size_t mark = out.size();
+        size_t within = walk(childrenOf(d), indent + "  ", d, below);
         if (d->kind == NodeKind::EnumDecl)
-          walk(static_cast<EnumDecl*>(d)->members, indent + "  ", d);
+          within += walk(static_cast<EnumDecl*>(d)->members, indent + "  ", d, below);
+        inside += within;
+        if (within && depth >= 0 && below > depth)
+          out.insert(mark, "  (" + std::to_string(within) + " in it)");
       }
+      return inside;
     };
-    walk(file->decls, "", nullptr);
-    return this->pathOf(file) + ": " + std::to_string(count) + (count == 1 ? " declaration" : " declarations") + out;
+    walk(file->decls, "", nullptr, 0);
+    return this->pathOf(file) + ": " + std::to_string(count) + (count == 1 ? " declaration" : " declarations") +
+           (shownCount < count ? ", " + std::to_string(shownCount) + " no deeper than " + std::to_string(depth) : std::string()) + out;
   }
 
   std::string check()
@@ -2255,7 +2565,7 @@ struct Queries
                        (d.severity == 1 ? "error" : d.severity == 2 ? "warning" : "note") + ": " + d.message);
       }
     }
-    std::string out = "checked " + cell + (tests ? ", with its tests" : "") + ": ";
+    std::string out = "checked " + cell + (tests ? ", with its tests" : "") + ", in " + this->project() + ": ";
     if (rows.empty() && !s.shownFailure.empty())
       return out + "the check failed with no diagnostic: " + s.shownFailure;
     out += rows.empty() ? "no errors" : std::to_string(errors) + (errors == 1 ? " error, " : " errors, ") + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");

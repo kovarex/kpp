@@ -1,0 +1,36 @@
+// Two values of one type.
+template<class T>
+struct Pair
+{
+  T larger() const { return this.first < this.second ? this.second : this.first; }
+
+  T first;
+  T second;
+};
+
+// Two flags in one byte.
+template<>
+struct Pair<bool>
+{
+  bool larger() const { return this.bits != 0; }
+
+  u8 bits = 0;
+};
+
+// Two places.
+template<class T>
+struct Pair<T*>
+{
+  T* first = nullptr;
+  T* second = nullptr;
+};
+
+using Flags = Pair<bool>;
+using Sides = Pair<i32>;
+
+i32 largerSide()
+{
+  Sides sides(1, 2);
+  Flags flags;
+  return flags.larger() ? 0 : sides.larger();
+}

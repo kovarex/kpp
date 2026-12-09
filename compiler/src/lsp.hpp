@@ -24,7 +24,7 @@ int runLanguageServer(int argc, char** argv, CompileFunction compile);
 // server of the project's cell (server.hpp, queryThroughServer), which keeps the program checked for the next.
 int runQuery(int argc, char** argv, CompileFunction compile);
 
-// The code queries as the tools of a Model Context Protocol server (docs/code-queries.md): `kpp --mcp [--target T]
+// The code queries as the tools of a Model Context Protocol server (docs/code-queries.md): `kpp --mcp [--project DIR] [--target T]
 // [--configuration C] [--set NAME=VALUE] [--no-server]`, started by an agent (Claude Code's .mcp.json) in a project's
 // folder, speaks JSON-RPC on stdin and stdout, one message per line; each tool call is a query of that cell, answered as
 // kpp query answers it.
