@@ -300,8 +300,10 @@ its own process.
 serves the tools of one cell as a Model Context Protocol server, which an agent starts in a project's folder (or with
 `--project DIR` for the project at or above DIR, as a worktree's `.mcp.json` names the worktree) and asks on stdin
 and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 to 2025-11-25 alike: tools alone,
-answering text). `initialize` tells the agent what the tools are for and when to prefer them to grep (its
-instructions). `tools/list` gives each tool with its parameters as a JSON Schema, with kpp query's option names:
+answering text). `initialize` tells the agent when to ask the tools (before a text search and before reading a file),
+the order of a change (outline, body, edit, check with sinceLast, tests with changed) and what each tool stands in
+for (its instructions, at most 2000 characters, naming every tool). `tools/list` gives each tool, its description
+starting with a sentence of when to ask it, with its parameters as a JSON Schema, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
 `access`, `as`, `rev`, `diff`, `reads`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
