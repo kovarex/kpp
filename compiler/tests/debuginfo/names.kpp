@@ -1,0 +1,66 @@
+// debuginfo.ps1: the names a profiler reads out of the PDB (S_GPROC32): a member function, an overload pair, a
+// template's instances and a generated destructor, each with its qualified name and its parameter list.
+namespace game
+{
+  class Label
+  {
+  public:
+    ~Label() { ++This::destroyed; }
+
+    static i32 destroyed = 0;
+    i32 id = 0;
+  };
+
+  class Crate
+  {
+  public:
+    i32 weight() const { return this.items * 2 + this.label.id; }
+    void add(i32 count) { this.items += count; }
+    void add(i32 count, i32 times) { this.items += count * times; }
+
+    Label label;
+    i32 items = 0;
+  };
+
+  class Shape
+  {
+  public:
+    virtual i32 area() const { return this.label.id; }
+
+    Label label;
+  };
+
+  template<typename T>
+  class Stack
+  {
+  public:
+    void push(T value) { this.top = value; ++this.count; }
+
+    T top;
+    i32 count = 0;
+  };
+
+  i32 scale(i32 value) { return value * 2; }
+  f64 scale(f64 value) { return value * 2.0; }
+  template<typename T>
+  T twice(T value) { return value + value; }
+}
+
+int main()
+{
+  i32 total = 0;
+  {
+    game::Crate crate;
+    crate.add(1);
+    crate.add(2, 3);
+    total += crate.weight();
+    game::Shape* shape = new game::Shape();
+    total += shape->area();
+    delete shape;
+    game::Stack<i32> stack;
+    stack.push(4);
+    total += stack.count + game::scale(3) + i32(game::scale(1.5)) + game::twice<i32>(5) + i32(game::twice<f64>(0.5));
+  }
+  std::println(total + game::Label::destroyed);
+  return 0;
+}

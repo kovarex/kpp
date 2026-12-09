@@ -278,8 +278,13 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
     noexceptDestructorHelper = isClass(t) && !destructionMayThrow(t, at);
     destroy("%o", t, at);
     fn += "  ret void\n";
+    std::string code = allocas + fn + ehBlocks;
+    // (--debug-info: a profiler and a stack name it as its class's destructor, not `kpp.dtor.<hash>`)
+    std::string metadata = sh.debugInfo && isClass(t) ? generatedDestructorDebug(t, code) : std::string();
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %o) comdat " + (usesEH ? "personality ptr " + personality() + " " : std::string()) +
-              "{\nentry:\n" + allocas + fn + ehBlocks + "}\n";
+              (metadata.empty() ? "" : "!dbg " + debugId(0) + " ") + "{\nentry:\n" + code + "}\n" + metadata;
+    if (!metadata.empty())
+      sh.describedDestructors[name] = t;
   }
   catch (Unsupported&)
   {

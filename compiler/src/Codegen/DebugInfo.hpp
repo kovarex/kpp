@@ -188,3 +188,11 @@
     // (DILexicalBlock), then the variables (DILocalVariable, their types by placeholder); then the locations.
     std::string debugLines(std::string header, size_t declLine);
 
+    // A class's generated destructor (destructorThunk's helper) in the debug information: named as the destructor the
+    // class does not declare (`game::Crate::~Crate()`), a function of no class at the class's line, where every
+    // instruction of code is then located. Returns its metadata (ids: 0 the DISubprogram, 1 the location, 2 the file),
+    // or nothing for a type that is no class written in the program, whose code is left as it is.
+    std::string generatedDestructorDebug(const Ty* t, std::string& code);
+    // That class's line now, or 0.
+    size_t generatedDestructorLine(const Ty* t, ClassDecl** written = nullptr);
+

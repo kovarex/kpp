@@ -1122,6 +1122,86 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
   return out;
 }
 
+auto codegen::Emitter::generatedDestructorLine(const Ty* t, ClassDecl** written) -> size_t
+{
+  Decl* def = t && isClass(t) && t->decl ? global.definitionOf(t->decl) : nullptr;
+  if (!def || def->kind != NodeKind::ClassDecl || !def->file || def->file->isImported)
+    return 0;
+  if (written)
+    *written = static_cast<ClassDecl*>(def);
+  return lineOf(def, def->file);
+}
+
+auto codegen::Emitter::generatedDestructorDebug(const Ty* t, std::string& code) -> std::string
+{
+  const Ty* cls = types.unqualified(types.stripRef(t));
+  ClassDecl* c = nullptr;
+  size_t line = generatedDestructorLine(cls, &c);
+  if (!line || c->name.empty() || c->name.last().symbol == UINT32_MAX)
+    return {};
+  std::string name;
+  {
+    Restore spelling(debuggerNamesNow);
+    debuggerNamesNow = true;
+    name = irString(cls);
+  }
+  name = readableGeneratedName(name + "::~" + sym(c->name.last().symbol) + "()");
+  const std::string_view location = ", !dbg !0000000001";
+  std::string located;
+  located.reserve(code.size() + code.size() / 2);
+  for (size_t from = 0; from < code.size();)
+  {
+    size_t end = std::min(code.find('\n', from), code.size());
+    std::string_view l = std::string_view(code).substr(from, end - from);
+    located.append(l);
+    if (l.starts_with("  ") && !l.starts_with("    ") && !l.starts_with("  ;") && !l.ends_with("["))
+      located += location;
+    located += '\n';
+    from = end + 1;
+  }
+  code = std::move(located);
+  return generatedDestructorMetadata(metadataString(name), line, debugFileOf(c->file));
+}
+
+// (the subprogram's line, the last thing before its type: a line moved is found from the end of the text)
+#define KPP_DESTRUCTOR_HEAD "!0000000000 = distinct !DISubprogram(name: "
+#define KPP_DESTRUCTOR_SCOPE ", scope: !0000000002, file: !0000000002, line: "
+#define KPP_DESTRUCTOR_TYPE ", type: !2, scopeLine: "
+#define KPP_DESTRUCTOR_FLAGS ", flags: DIFlagArtificial, spFlags: DISPFlagDefinition, unit: !0)\n!0000000001 = !DILocation(line: "
+#define KPP_DESTRUCTOR_FILE ", scope: !0000000000)\n!0000000002 = "
+
+auto codegen::generatedDestructorMetadata(std::string_view name, size_t line, std::string_view file) -> std::string
+{
+  const std::string lineText = std::to_string(line);
+  std::string out;
+  out.reserve(name.size() + file.size() + 320);
+  out.append(KPP_DESTRUCTOR_HEAD).append(name).append(KPP_DESTRUCTOR_SCOPE).append(lineText).append(KPP_DESTRUCTOR_TYPE).append(lineText);
+  out.append(KPP_DESTRUCTOR_FLAGS).append(lineText).append(KPP_DESTRUCTOR_FILE).append(file).append("\n");
+  return out;
+}
+
+auto codegen::generatedDestructorAtLine(std::string_view text, size_t line) -> std::string
+{
+  size_t head = text.rfind("\n" KPP_DESTRUCTOR_HEAD);
+  size_t file = text.rfind(KPP_DESTRUCTOR_FILE);
+  size_t flags = file == std::string_view::npos ? file : text.rfind(KPP_DESTRUCTOR_FLAGS, file);
+  size_t type = flags == std::string_view::npos ? flags : text.rfind(KPP_DESTRUCTOR_TYPE, flags);
+  size_t scope = type == std::string_view::npos ? type : text.rfind(KPP_DESTRUCTOR_SCOPE, type);
+  if (head == std::string_view::npos || scope == std::string_view::npos || scope < head)
+    return std::string(text);
+  size_t nameAt = head + 1 + std::string_view(KPP_DESTRUCTOR_HEAD).size(), fileAt = file + std::string_view(KPP_DESTRUCTOR_FILE).size();
+  std::string_view fileNode = text.substr(fileAt);
+  if (fileNode.ends_with('\n'))
+    fileNode.remove_suffix(1);
+  return std::string(text.substr(0, head + 1)) + generatedDestructorMetadata(text.substr(nameAt, scope - nameAt), line, fileNode);
+}
+
+#undef KPP_DESTRUCTOR_HEAD
+#undef KPP_DESTRUCTOR_SCOPE
+#undef KPP_DESTRUCTOR_TYPE
+#undef KPP_DESTRUCTOR_FLAGS
+#undef KPP_DESTRUCTOR_FILE
+
 auto codegen::foldedDebugName(std::string_view irName) -> std::string
 {
   std::string_view name = irName;
