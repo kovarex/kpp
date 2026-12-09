@@ -1408,7 +1408,9 @@ Such a build goes through the compile server (`--server`); with `--no-server` am
 - **VS Code:** `.vscode\tasks.json`, `launch.json` and `settings.json`. A `.vscode` file kpp did not write is never
   overwritten. Its debugger is the C/C++ extension's `cppvsdbg` on Windows (the PDB) and CodeLLDB's `lldb`
   (`vadimcn.vscode-lldb`, with an lldb of its own) on Linux, FreeBSD and macOS (the DWARF). A build task starts kpp itself (`"command"`: kpp's path, `"args"`, `"options": { "cwd" }`), no cmd
-  between, so a kpp under a path with blanks (an installed one, in Program Files) works.
+  between, so a kpp under a path with blanks (an installed one, in Program Files) works. Each target in each
+  configuration is a launch configuration whose build task builds that one; F5 builds and starts the one the status bar
+  shows, and a click there picks another.
 
 Both have debug (`--debug-info`, incremental link) and release (`--release`), each with its executable in
 `build\<configuration>\`. They build through the compile server with `--msvc-diagnostics`. Sources are passed as
