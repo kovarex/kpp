@@ -1216,25 +1216,14 @@ geometry::Shape
 geometry::Square
   side  written in geometry::Square::grow  src/geometry/Square.kpp:20
 
-> effects main --limit 5
-main writes 15 data members and globals, itself and the 49 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
-Box
-  height  written in Box::grow  src/Box.kpp:18
-  stacked  written in main  src/main.kpp:33
-  width  written in Box::grow  src/Box.kpp:17
-geometry::Circle
-  radius  written in geometry::Circle::Circle  src/geometry/Circle.kpp:8
-geometry::Shape
-  grown  written in geometry::Shape::grow  src/geometry/Shape.kpp:9
-... 10 more (limit shows more)
-functions it can call that have no body here (7): imported C, built in or declared alone
-  std::_aligned_free
-  std::_aligned_malloc
-  std::free
-  std::malloc
-  std::memcpy
-  std::memmove
-  std::strlen
+> effects Depot::receive --depth 1 --limit 2
+Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+globals
+  depotVisits  written in Depot::note  src/Depot.kpp:17
+Depot
+  boxes  written in Depot::receive  src/Depot.kpp:10
+... 5 more (limit shows more)
+calls deeper than depth 1, not followed (8)
 
 > effects Depot
 effects: of a function, not class Depot  src/Depot.kpp:4

@@ -166,13 +166,14 @@ references Box::weight
 # What a function can write (effects, Depot.kpp): its own writes and those of what it calls, the standard library's
 # among them, by class, globals first; its own code alone (depth 0, the calls beyond counted); what it only reads
 # too; a call through a std::Function, which cannot be followed, listed, the lambdas written in it followed; a virtual
-# call, every override's writes; a limit; a class, refused.
+# call, every override's writes; a limit (not of main: what the standard library's allocator calls differs by
+# platform); a class, refused.
 effects Depot::receive --depth 1
 effects Depot::receive --depth 0
 effects Depot::total Depot::note --reads
 effects Depot::growAll --depth 2
 effects Depot::paint
-effects main --limit 5
+effects Depot::receive --depth 1 --limit 2
 effects Depot
 # What holds a type (references --as field, Depot.kpp): a pointer, a container of pointers, an owning pointer and the
 # type itself as data members; a lambda that captures a pointer to it, one that captures `this` of it; an alias of a
