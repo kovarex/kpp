@@ -394,7 +394,10 @@ namespace
       }
     tasks += "\n  ]\n}\n";
     launch += "\n  ]\n}\n";
+    // VS Code asks "Waiting for preLaunchTask" (Debug Anyway, Configure Task, Abort) once a preLaunchTask runs 10 s; a
+    // build of the whole program often does, and the debugger starts by itself when the build ends.
     std::string settings = header + "{\n  \"debug.allowBreakpointsEverywhere\": true,\n"
+                                    "  \"debug.hideSlowPreLaunchWarning\": true,\n"
                                     "  \"files.associations\": { \"*.kpp\": \"kpp\" }\n}\n";
     if (!writeFile(tasksPath, tasks, false) || !writeFile(launchPath, launch, false) || !writeFile(settingsPath, settings, false))
       return false;
