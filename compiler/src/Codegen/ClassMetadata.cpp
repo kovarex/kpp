@@ -2759,12 +2759,43 @@ auto codegen::Emitter::elementOfOtherClass(const Ty* elementTy, const Ty* vt, No
   return et && isClass(target) && isClass(et) && !types.isDependent(et) && canonicalClass(et, at) != canonicalClass(target, at);
 }
 
+auto codegen::Emitter::elementIsOwnerRead(const Ty* elementTy, const Ty* vt) -> bool
+{
+  if (!elementTy || vt->kind != TyKind::LRef)
+    return false;
+  const Ty* target = types.unqualified(types.stripRef(vt));
+  const Ty* et = types.unqualified(types.stripRef(elementTy));
+  auto named = [&](const Ty* t, std::string_view want)
+  {
+    if (t->kind != TyKind::Class || !t->decl || t->decl->kind != NodeKind::ClassDecl || !t->decl->file || !t->decl->file->isLibrary)
+      return false;
+    const QualifiedName& n = static_cast<const ClassDecl*>(t->decl)->name;
+    return !n.empty() && n.last().symbol != UINT32_MAX && symbols.name(n.last().symbol) == want;
+  };
+  // (the default deleter alone: another deleter's object is the program's, of a layout of its own)
+  auto owned = [&](const Ty* t) -> const Ty*
+  {
+    if (!named(t, "UniquePtr") || t->args.empty() || t->args.size() > 2)
+      return nullptr;
+    if (t->args.size() == 2)
+      if (const Ty* deleter = t->args[1]; !named(deleter, "DefaultDelete") || deleter->args.size() != 1 || deleter->args[0] != t->args[0])
+        return nullptr;
+    return t->args[0];
+  };
+  const Ty* read = owned(target);
+  const Ty* held = owned(et);
+  return read && held && target != et && target->decl == et->decl && read->isConst && !held->isConst && !read->isVolatile && !held->isVolatile &&
+         types.unqualified(read) == held;
+}
+
 auto codegen::Emitter::elementAs(const std::string& addr, const Ty* elementTy, const Ty* vt, Node* at) -> std::string
 {
   // A reference loop variable of another scalar type than the elements (`for (const double& d :
   // ints)`): a temporary holding the converted element, which a const reference (or an rvalue one)
   // binds as in C++; a non-const lvalue reference binds none ([dcl.init.ref] 5). Until 2026-11-05 it
   // bound the element's own bytes: an int read as a double.
+  if (elementIsOwnerRead(elementTy, vt))
+    return addr;
   const Ty* target = types.unqualified(types.stripRef(vt));
   const Ty* et = elementTy ? types.unqualified(types.stripRef(elementTy)) : nullptr;
   if (vt->isReference() && et && target->isKnown() && et->isKnown() && !types.isDependent(target) && !types.isDependent(et) &&
@@ -2798,6 +2829,8 @@ auto codegen::Emitter::elementConstructsInto(const Ty* elementTy, const Ty* vt, 
   // conversion operator only: Unreal's `for (TArrayView<FNameDisplayLoad> LoadShard : LoadShards)` over TArrays was "a
   // conversion from TArray<FNameDisplayLoad, FDefaultAllocator> to TArrayView<FNameDisplayLoad, int32>".)
   if (!elementOfOtherClass(elementTy, vt, at))
+    return false;
+  if (elementIsOwnerRead(elementTy, vt))
     return false;
   const Ty* target = types.unqualified(types.stripRef(vt));
   const Ty* et = types.unqualified(types.stripRef(elementTy));

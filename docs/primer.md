@@ -49,6 +49,10 @@ std::println("x = {}", x);          // WRONG habit: prints `x = {}5`. Text is pi
 | a function that can reach its end without returning its value | an error: return or throw on every path |
 | `a < b < c`, `return std::move(local);`, `if (x);` | errors too |
 
+An error that ends with ``write `NEW`, not `OLD` `` or ``remove `OLD` `` states its fix exactly: `kpp fix` in the
+project's folder makes every such fix in the files and checks again until none is left, then lists what is left to fix
+by hand.
+
 Also: kpp's number types are `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `usize`, `f32` `f64`. C's names
 (`int`, `unsigned`, `size_t`, `uint8_t`, `float`, `double`) compile, but belong at a C boundary
 (`--c-type-warnings` warns at the integer ones). A local without an initializer is zero (`i32 n;`), but

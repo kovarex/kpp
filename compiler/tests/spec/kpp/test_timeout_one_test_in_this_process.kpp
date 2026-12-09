@@ -1,0 +1,13 @@
+// spec: a selection of one test runs in this process, and --test-timeout holds there too: the test that never ends is failed by name and the run ends with it
+// test: --filter Hangs.Forever --test-timeout 1
+// exit: 1
+suite Hangs
+{
+  test Forever
+  {
+    for (;;)
+      std::thisThread::sleepFor(std::Milliseconds(10));
+  }
+
+  test Other { }
+}

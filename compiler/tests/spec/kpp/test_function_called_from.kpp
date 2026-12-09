@@ -1,5 +1,5 @@
 // spec: a function or class declared test may use check and require; a failure names the check, then each test function's call up to the test
-// test:
+// test: --jobs 0
 // exit: 1
 test void requireNonNegative(int value)
 {

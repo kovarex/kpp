@@ -91,12 +91,29 @@ kpp --test                                  # in a project: its tests (build.kpp
 
 The runner's options: `--filter TEXT` (the full name, `*` matching anything), `--suite NAME`,
 `--skip-suite NAME`, `--with-dependencies`, `--from NAME`, `--after NAME`, `--tag TAG`,
-`--exit-on-failure`, `--shuffle [SEED]`, `--slow SECONDS`, `--jobs N`, `--durations FILE`, `--list`,
-`--report FILE` (`-` for stdout: one JSON line per test, then a summary line) and `--help`. The exit
-code is 0 when every test passed, 1 when one failed, 2 for a bad argument.
+`--exit-on-failure`, `--shuffle [SEED]`, `--slow SECONDS`, `--test-timeout SECONDS`, `--jobs N`,
+`--durations FILE`, `--list`, `--report FILE` (`-` for stdout: one JSON line per test, then a summary line)
+and `--help`. The exit code is 0 when every test passed, 1 when one failed, 2 for a bad argument.
+
+`--filter` and `--suite` together run the tests that match one of the filters and are in one of the suites.
+Options that select no test are a bad argument, not a run of nothing that passes: `no test matches --suite
+Parsing and --filter Printing.*`.
 
 The tests run in parallel by default: worker processes, one per hardware thread (below). Pass no
 `--jobs` to get that; `--jobs 0` runs them one after another in this process, for a debugger.
+
+A test that runs longer than `--test-timeout SECONDS` (600 by default; 0 for no limit) fails by name, `failed:
+Suite.Test (timed out after 600 s)`: its worker process is ended, another takes the rest and the run goes on. The
+runner says it when it happens, with what the other workers are in:
+
+```
+timed out: Saves.LoadBig ran longer than 600 s (worker 3)
+still running: Trains.Pathfinding for 12 s (worker 1)
+```
+
+Ctrl-C prints `interrupted` and the same `still running` lines for every worker, and the run ends with exit code
+130. A selection of one test runs in this process: a timeout there ends the run with the test failed, and Ctrl-C
+says `interrupted in Suite.Test`. `--jobs 0` and `-i` have no timeout.
 
 ## Interactive mode: `-i`
 
@@ -105,7 +122,7 @@ what runs, so that a run's selection is not typed on the command line each time:
 
 - **space**: the last choice again (kept between runs);
 - **a**: all the tests, in parallel: worker processes as `--jobs` starts them, one per hardware thread (1 to 64, then
-  the program's `testsWorkers(count)`), no more than the suites; a test the workers did not run (a worker that ended in
+  the program's `testsWorkers(count)`), no more than the tests; a test the workers did not run (a worker that ended in
   its `testsSetup` runs none) failed, and **f** runs it again;
 - **A**: all the tests, in this process;
 - **t** / **s**: a test or a suite, found by typing part of its name: each key shows how many match
@@ -139,24 +156,25 @@ in this mode.
 
 The tests run in worker processes (processes, not threads: tests may use globals). By default there are as many as
 `-i`'s **a** starts, one per hardware thread (1 to 64, then the program's `testsWorkers(count)`), and no more than the
-selection's suites; a selection of one suite runs in this process. `--jobs N` starts N, no more than the suites either
-(with `--durations`, the tests); `--jobs 0` runs every test one after another in this process (a debugger's breakpoints
-hold there, as in `-i`).
+selection's tests; a selection of one test runs in this process. `--jobs N` starts N, no more than the tests either;
+`--jobs 0` runs every test one after another in this process (a debugger's breakpoints hold there, as in `-i`).
 
 - The workers start once, after the first process's `testsSetup`, with the program's
   `testsWorkerArguments()` added to their command line (the game's: a write directory of their
   own), and each runs the program's `testsSetup` itself.
-- The first process runs no test: it hands out whole suites, the most tests first, or with
-  `--durations FILE` (an earlier run's `--report`) single tests, the longest first, so that a long
-  suite spreads over the workers.
+- The first process runs no test: it hands out single tests, so that a long suite spreads over the workers, the
+  longest first by the seconds of the last run. Each run writes them to `<executable>.durations` beside the test
+  executable, a cache: without it, or for tests it does not name, the tests go in the selection's order.
+  `--durations FILE` (an earlier run's `--report`) takes its place. One worker (`--jobs 1`) runs the tests in the
+  selection's order unless `--durations` is given.
 - What the runner says of each test (its failures, `failed:` lines, the report) is collected and
   printed in the suites' dependency order, so the output, the `after failures in` marks and the root
   failures are the same as a run in one process. What a test prints itself goes straight to the
   shared stdout, in the order the workers run it: `--jobs 0` keeps it in the run's order.
-- A worker that crashes fails the test it was in, and another takes the rest of its suite; one starts in its place
-  while a suite is left.
-- A worker ends as soon as no suite is left for it: its `testsTeardown` runs, and its memory goes back, while the
-  others finish theirs. A suite that a dead worker leaves when no other worker is running and its place is not
+- A worker that crashes, or whose test timed out, fails the test it was in, and another takes the rest; one starts
+  in its place while a test is left.
+- A worker ends as soon as no test is left for it: its `testsTeardown` runs, and its memory goes back, while the
+  others finish theirs. A test that a dead worker leaves when no other worker is running and its place is not
   started again (workers ended outside a test too often) goes to a worker started again where one ended.
 - A suite does not wait for its dependencies (the processes share nothing), except under
   `--exit-on-failure`, where suites stay whole and wait, so that a failure in a dependency stops the
@@ -174,7 +192,7 @@ customises its tests by defining these functions; each one it does not define do
 | `void testBeforeEach()` | before each test; a failure in it leaves the test's body out |
 | `void testRun(Function<void()> run)` | around each test's body; it may call `run` again |
 | `void testAfterEach()` | after each test; a failure in it fails that test |
-| `void testsTeardown()` | after the last test (a worker's: once no suite is left for it) |
+| `void testsTeardown()` | after the last test (a worker's: once no test is left for it) |
 | `void testAssertFailed(const char* file, int line, int column, const char* text)` | instead of what a failing `assert` does in a test |
 
 A test build also gives the program `currentTestName()` (the running test's full name),

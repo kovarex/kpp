@@ -1,5 +1,5 @@
 // spec: requireThrows<T>(expr) evaluates expr inside a try, is the caught T and ends the test unless one is thrown; checkThrows<T>(expr) is an Optional<T> and goes on
-// test:
+// test: --jobs 0
 // exit: 1
 int parse(int x)
 {

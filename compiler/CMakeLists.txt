@@ -37,6 +37,7 @@ add_executable(kpp
   src/convert.cpp
   src/cppwriter.cpp
   src/format.cpp
+  src/fix.cpp
   src/lexer.cpp
   src/SymbolTable.cpp
   src/parser.cpp

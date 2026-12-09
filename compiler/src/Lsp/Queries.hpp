@@ -2534,7 +2534,8 @@ struct Queries
            (shownCount < count ? ", " + std::to_string(shownCount) + " no deeper than " + std::to_string(depth) : std::string()) + out;
   }
 
-  std::string check()
+  // (limit: the diagnostics listed; `kpp fix` reads them all)
+  std::string check(size_t limit = 200)
   {
     const Server& s = this->server;
     std::string cell;
@@ -2569,10 +2570,10 @@ struct Queries
     if (rows.empty() && !s.shownFailure.empty())
       return out + "the check failed with no diagnostic: " + s.shownFailure;
     out += rows.empty() ? "no errors" : std::to_string(errors) + (errors == 1 ? " error, " : " errors, ") + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
-    for (size_t k = 0; k < rows.size() && k < 200; ++k)
+    for (size_t k = 0; k < rows.size() && k < limit; ++k)
       out += "\n" + rows[k];
-    if (rows.size() > 200)
-      out += "\n... " + std::to_string(rows.size() - 200) + " more";
+    if (rows.size() > limit)
+      out += "\n... " + std::to_string(rows.size() - limit) + " more";
     return out;
   }
 };

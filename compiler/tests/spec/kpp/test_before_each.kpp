@@ -1,5 +1,5 @@
 // spec: the runner calls testBeforeEach() before each test; a failure that ends it fails the test and leaves its body out, and testAfterEach still runs
-// test:
+// test: --jobs 0
 // exit: 1
 int runs = 0;
 

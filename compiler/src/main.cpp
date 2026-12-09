@@ -182,6 +182,9 @@ static int compilerMain(int argc, char** argv)
   // project's program by name, answered by its cell's compile server.
   if (argc >= 2 && std::string(argv[1]) == "query")
     return runQuery(argc, argv, compile);
+  // The diagnostics' exact fixes made in the project's files (lsp.hpp): `kpp fix [CELL]`.
+  if (argc >= 2 && std::string(argv[1]) == "fix")
+    return runFix(argc, argv, compile);
   // The same tools for an agent that speaks the Model Context Protocol (lsp.hpp): `kpp --mcp [CELL]`, on stdin and stdout.
   if (argc >= 2 && std::string(argv[1]) == "--mcp")
     return runMcpServer(argc, argv, compile);

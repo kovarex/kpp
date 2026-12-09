@@ -1060,8 +1060,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `file > test`. Compile errors: two suites of one name (a suite is one block in one file), two tests of one name in
   one suite, a `depends` naming no suite, a dependency cycle (the error lists it).
 - **Suites.** `suite Name [depends A, B] [tags t1, t2] { ... }` at namespace scope. Its other declarations (helper
-  functions and classes) are in a scope of the suite's own, seen by its tests only. Dependencies are between suites
-  only. Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
+  functions and classes) are in a scope of the suite's own, seen by its tests only: one named outside the suite, bare
+  or through the suite's name, is "runGrid is a helper of suite TransportBelt, seen only by its tests: write the test
+  inside the suite". Dependencies are between suites only. Without `--tag`, the runner runs the untagged suites; `--tag t` runs those tagged t.
 - **Order.** Suites run in dependency order (Kahn's algorithm; of the suites that are ready, the first by name); the
   **tests of a suite run in the order they are declared in it**, then the tests outside suites. The runner computes
   the order when it starts, the same every run, and `--list` shows it. `--shuffle [SEED]` alone changes it: it
@@ -1142,11 +1143,18 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   without it, one per hardware thread, `--jobs 0` one after another in the runner's process). Names on the command
   line match case-insensitively; `--filter` matches the full name. A `--filter` no test matches, a `--suite` or
   `--skip-suite` no suite has, and a `--tag` no suite has are errors, exit code 2: each would run nothing, or skip
-  nothing, and pass. `--report` lines have `"suite"`, `"seconds"` and `"status": "not run"`, and the summary line is
+  nothing, and pass. `--filter` and `--suite` together select the tests that match one of the filters and are in one
+  of the suites; options that together select no test are the same error, `no test matches --suite X and --filter
+  Y`. `--report` lines have `"suite"`, `"seconds"` and `"status": "not run"`, and the summary line is
   `{"summary":{"tests":N,"failed":N,"notRun":N,"seconds":S}}` (notRun: the tests `--exit-on-failure` left). `--help`
   prints the runner's options, then calls the program's `void testsHelp()` (its own options), and runs no test. A
   test that ran longer than 5 minutes gets a line when it ends, `slow test: Suite.Test ran longer than 300 s`
-  (`--slow SECONDS` sets the limit).
+  (`--slow SECONDS` sets the limit). A test that runs longer than 10 minutes is failed by name, `failed: Suite.Test
+  (timed out after 600 s)`, its worker process ended, and the run goes on (`--test-timeout SECONDS` sets the limit, 0
+  none; there is none under `--jobs 0` and `-i`). When it happens the runner says so at once, with what the other
+  workers are in (`timed out: Suite.Test ran longer than 600 s (worker 3)`, `still running: Other.Test for 12 s
+  (worker 1)`), and on Ctrl-C it says what every worker is in (`interrupted`, then the `still running` lines; a run in
+  one process says `interrupted in Suite.Test`) and ends with exit code 130.
 - **Hooks.** If the program defines them, the runner calls `void testsSetup(const Vector<String>& arguments)` before
   the first test, with the arguments it does not know itself (without it an unknown argument is an error, exit code
   2), `void testBeforeEach()` before each test (a failure that ends it leaves the test's body out), `void
@@ -2168,7 +2176,10 @@ with a program's C import), the allocation functions (`operator new`, global as 
 `std::isSame<A, B>`, `std::Conditional<c, A, B>`; and what the language means by a library name is that name, not
 whatever the program calls so (`T^` is `::std::UniquePtr<T>`).
 
-A bare `String` is "'String' is not declared; did you mean std::String?". Code written without `std::` is brought
+A bare `String` is "'String' is not declared; did you mean std::String?". C++'s spelling of a library name, in
+snake_case or all lower case, is answered with kpp's where the namespace declares it in lowerCamelCase or
+UpperCamelCase: "'std::to_string' is not declared; did you mean std::toString?", `std::string_view` std::StringView,
+`std::string` std::String, a bare `to_string` too. Code written without `std::` is brought
 over by compiling it and running `tools/std/rewrite.py ERRORS` on the errors, which writes std:: before each name a
 "did you mean std::X?" names; again until none is left.
 
@@ -2275,7 +2286,10 @@ the library's `Box<T>` because a type built into the compiler (its own deref, mo
 no methods or impls of its own) made library pointers second-class. That lesson is about where the type lives, not
 the spelling; Swift's `[T]` and `T?` are sugar printed back as sugar.
 - **Grammar.** `^` is a declarator beside `*`, `&` and `&&`, with the same rules for `const`: `const Item^` owns a
-  const Item, `Item^ const` is a const owner (`Item^ const&` for a parameter), `Item^*` a pointer to an owner. The
+  const Item, `Item^ const` is a const owner (`Item^ const&` for a parameter), `Item^*` a pointer to an owner.
+- **A range for's `const Item^&`.** A loop variable `const Item^&` over elements that are `Item^`, const or not
+  (`for (const Item^& item : this.items)` in a const function), refers to the element itself: the two owners have one
+  layout, so no owner is made or converted, as a `const Item*` reads an `Item*`'s object. The
   parser writes it as `::std::UniquePtr<T>`. It is the declarator only where what follows cannot start an operand: not
   before `(`, a literal, a unary operator, `sizeof`, `new`, `this`, `true`, `false` or `nullptr`, so `a ^ (b)` and `x ^
   3` stay exclusive or. A name may follow (`Item^ item;`); where a type is only tried (a template argument, a cast's
@@ -3882,33 +3896,39 @@ directory (docs/build.md, "The commands").
   declarations: they cost nothing.
 - **The runner** (its arguments after `--`, or on the test executable): `--filter TEXT` (a substring of the full
   name, `*` matching anything; repeatable), `--list` (the tests, no run), `--report FILE` (below), `--jobs N` and
-  `--durations FILE` (below), and 8.7's suite options. One line per failure and `failed: <full name>` after a failed
+  `--durations FILE` (below), `--test-timeout SECONDS` and 8.7's suite options. One line per failure and `failed: <full name>` after a failed
   test, then a summary: `12 tests, 1 failed`. The exit code is 0 when all pass, 1 when one failed, 2 for a bad
   argument, the compiler's when the build failed.
 - **Isolation and parallelism.** By default the tests run in worker processes, as many as the hardware threads (then
-  the program's `testsWorkers(count)`), no more than the selection's suites, and a selection of one suite in this
+  the program's `testsWorkers(count)`), no more than the selection's tests, and a selection of one test in this
   process. `--jobs 0` runs them one after another in this process (a crash ends the run and is reported as that
   test's; a debugger's breakpoints hold); `--jobs N` uses N processes of the same executable, no more than the
-  selection's suites either, and a crash fails only its test (the process is started again for the rest of its share).
+  selection's tests either, and a crash fails only its test (the process is started again for the rest of its share).
   No threads inside one process: tests may use globals. A suite does not wait for its dependencies: the processes
   share nothing, and the output is said in the suites' order, so `(after failures in: A)` and the root failures come
   out the same; with `--exit-on-failure` it waits, so that a failure in a dependency stops the run before its
   dependents.
-- **Scheduling.** Without `--durations` whole suites go, the most tests first. With `--durations FILE`, an earlier
-  run's `--report` (each line's `"test"`, `"suite"` and `"seconds"`), each test goes on its own, the longest first,
-  so a long suite's tests run in several processes at once; a test the file does not name counts its suite's seconds
-  per test the file names, else the file's seconds per test. With `--exit-on-failure` suites stay whole, the longest
-  first by the file's seconds for their tests plus their longest chain of dependents.
+- **Scheduling.** Each test goes on its own, so a long suite's tests run in several processes at once: the longest
+  first by the seconds of the last run, in the selection's order without them. Each run writes its tests' seconds to
+  `<executable>.durations` beside the test executable (the tests it left out keep theirs), and the next run reads
+  them; the file is a cache, and a run that cannot read or write it, or whose tests it does not name, goes without.
+  `--durations FILE`, an earlier run's `--report` (each line's `"test"`, `"suite"` and `"seconds"`), takes its
+  place. A test the seconds do not name counts its suite's seconds per test they name, else their seconds per test.
+  One worker runs the tests in the selection's order unless `--durations` is given, so what its tests print comes in
+  one order. With `--exit-on-failure` suites stay whole, the longest first by the seconds for their tests plus their
+  longest chain of dependents, the most tests first without them.
 - **How the processes work.** The first process runs `testsSetup` (the generators need it) and selects; then the N
   workers start once, with the program's `testsWorkerArguments()`, each runs its own `testsSetup`, and the first
-  process runs no test and gives each idle worker the first suite in that order that may start, over a pipe. A
-  worker ends, running its `testsTeardown`, once no suite is left to give it, while the others finish theirs. The
+  process runs no test and gives each idle worker the first test in that order (under `--exit-on-failure` the first
+  suite that may start), over a pipe. A worker ends, running its `testsTeardown`, once nothing is left to give it,
+  while the others finish theirs. The
   workers send back what each test said, and the first process says it in the order of the suites, `failed:` lines,
   report and summary, so the output is the same whichever finished first (what a test prints itself goes straight to
-  the shared stdout). A crash is `failed: S.t (it crashed: exit code 3)`, `"status":"crash"` in the report; a process
+  the shared stdout). A crash is `failed: S.t (it crashed: exit code 3)`, `"status":"crash"` in the report, and a test
+  ended by `--test-timeout` is `failed: S.t (timed out after 600 s)`, `"status":"timeout"`; a process
   that ends between tests with a suite in hand has nothing to blame, and the rest of the suite goes on. A process that
-  died starts again only while a suite is left; one that does not (more deaths outside a test than workers) leaves its
-  suite to a running worker, or with none running to one started again where a worker ended.
+  died starts again only while a test is left; one that does not (more deaths outside a test than workers) leaves its
+  share to a running worker, or with none running to one started again where a worker ended.
   `testWorker()` is the worker's number from 1, 0 in the first process and in a run in one process, for what
   processes must not share, such as a directory a hook writes to.
 - **Converted test suites.** The converter turns UnitTest++'s `SUITE`, `TEST`, the fixtures, `DEPENDENCY`, the
@@ -3924,7 +3944,7 @@ Editors drive the same command line and read the same machine-readable report; n
   test executable; `kpp query tests NAME` (docs/code-queries.md) answers from the front end which tests run a
   function, with the runner's arguments for just those.
 - **Running**: `--report FILE` (`-` for stdout) writes per test `{"test":...,"file":...,"line":...,"suite":...,
-  "status":"pass"|"fail"|"crash"|"not run","seconds":...,"failures":[{"file":...,"line":...,"column":...,
+  "status":"pass"|"fail"|"crash"|"timeout"|"not run","seconds":...,"failures":[{"file":...,"line":...,"column":...,
   "kind":"check"|"require"|"assert"|"exception","expression":"v.size() == 3","values":["2","3"]}]}` and last
   `{"summary":{"tests":12,"failed":1,"notRun":0,"seconds":0.004}}`. Running one test from an editor is `--filter`
   with its full name.

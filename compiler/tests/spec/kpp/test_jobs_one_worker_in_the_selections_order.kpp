@@ -1,0 +1,13 @@
+// spec: under --jobs 1 without --durations the tests go in the selection's order, whatever the last run's seconds (the order changes nothing of one worker's time): what the tests print shows it
+// test: --jobs 1
+// exit: 0
+suite Few
+{
+  test Only { std::println("Few.Only"); }
+}
+
+suite Many
+{
+  test First { std::println("Many.First"); }
+  test Second { std::println("Many.Second"); }
+}

@@ -485,6 +485,60 @@ auto GlobalScope::Impl::Walker::scopedEnumeratorNamed(uint32_t symbol) -> std::s
   return found;
 }
 
+auto GlobalScope::Impl::Walker::suiteHelperNamed(uint32_t symbol, uint32_t suite) -> std::string
+{
+  // A suite is a namespace of a name no program writes, in the scopes around (an error's message only, as
+  // scopedEnumeratorNamed: every shard, the first suite by spelling).
+  static const std::string_view prefix = "__kpp_suite_";
+  if (symbol == UINT32_MAX)
+    return {};
+  std::string found;
+  auto declares = [&](const Entry& e)
+  {
+    Scope* own = e.decl && e.decl->kind == NodeKind::NamespaceDecl ? (e.scope ? e.scope : e.decl->ownScope) : nullptr;
+    return own && own->find(symbol);
+  };
+  if (suite != UINT32_MAX)
+  {
+    uint32_t space = impl.symbols.intern(std::string(prefix) + std::string(symbols.name(suite)));
+    for (Scope* s = scope; s && found.empty(); s = s->parent)
+      if (const std::vector<Entry>* entries = s->find(space))
+        if (std::any_of(entries->begin(), entries->end(), declares))
+          found = symbols.name(suite);
+  }
+  else
+    for (Scope* s = scope; s && found.empty(); s = s->parent)
+      for (uint32_t i = 0; i < s->shardCount; ++i)
+      {
+        std::lock_guard lock(s->shards[i].mutex);
+        for (const auto& [entrySymbol, entries] : s->shards[i].map)
+          if (std::string_view spelled = symbols.name(entrySymbol); spelled.starts_with(prefix) && std::any_of(entries.begin(), entries.end(), declares) &&
+                                                                    (found.empty() || spelled.substr(prefix.size()) < found))
+            found = spelled.substr(prefix.size());
+      }
+  if (found.empty())
+    return {};
+  return std::string(symbols.name(symbol)) + " is a helper of suite " + found + ", seen only by its tests: write the test inside the suite";
+}
+
+auto GlobalScope::Impl::Walker::camelCaseNamed(Scope* in, std::string_view spelled) -> std::string
+{
+  // C++'s spelling of a name kpp's library writes in camel case: `to_string` is toString, `string_view` StringView.
+  if (!in || spelled.empty() || spelled.front() == '_' || spelled.back() == '_' || spelled.find("__") != std::string_view::npos)
+    return {};
+  auto upper = [](char c) { return c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; };
+  std::string lowerCamel;
+  for (size_t i = 0; i < spelled.size(); ++i)
+    if (spelled[i] != '_')
+      lowerCamel += i && spelled[i - 1] == '_' ? upper(spelled[i]) : spelled[i];
+  std::string upperCamel = lowerCamel;
+  upperCamel[0] = upper(upperCamel[0]);
+  for (const std::string& candidate : {lowerCamel, upperCamel})
+    if (candidate != spelled && in->find(impl.symbols.intern(candidate)))
+      return candidate;
+  return {};
+}
+
 auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at, bool dependentCall) -> void
 {
   if (probing && undeclaredSink && !(at && at == undeclaredLater) && !name.parts.empty() && name.parts[0].symbol != UINT32_MAX)
@@ -544,6 +598,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
           break;
       if (prefix.parts.count < name.parts.size())
       {
+        if (prefix.parts.count == 1 && name.parts.size() == 2)
+          if (std::string helper = suiteHelperNamed(name.parts[1].symbol, name.parts[0].symbol); !helper.empty())
+          {
+            reportCheck(token, helper);
+            return;
+          }
         reportUndeclared(prefix, token, nullptr, dependentCall);
         return;
       }
@@ -611,6 +671,9 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     for (size_t i = 0; i < name.parts.size(); ++i)
       spelledName += (i ? "::" : name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
     std::string message = "'" + spelledName + "' is not declared";
+    if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
+      if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
+        message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
     if (activeSubst)
       reportInInstance(token, message);
     else if (!(inGenericTemplate() && (dependentCall || inClassWithParameterBase())))
@@ -646,6 +709,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     message = "'" + std::string(spelled) + "' is private to " + owner->path;
   else if (std::string member = memberThroughBaseInstances(name.parts[0].symbol); !member.empty())
     message = member;
+  else if (std::string helper = suiteHelperNamed(name.parts[0].symbol, UINT32_MAX); !helper.empty())
+    message = helper;
   else
   {
     // A library's name first (`String(input)` is std::String, whatever enum has an enumerator String), else a scoped enumerator.
@@ -656,6 +721,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         message += "; did you mean " + std::string(symbols.name(library->name)) + "::" + std::string(spelled) + "?";
         suggested = true;
         break;
+      }
+    for (size_t i = 0; i < impl.libraryScopes.size() && !suggested; ++i)
+      if (std::string camel = camelCaseNamed(impl.libraryScopes[i], spelled); !camel.empty())
+      {
+        message += "; did you mean " + std::string(symbols.name(impl.libraryScopes[i]->name)) + "::" + camel + "?";
+        suggested = true;
       }
     if (!suggested)
       if (std::string scoped = scopedEnumeratorNamed(name.parts[0].symbol); !scoped.empty())
@@ -5234,7 +5305,13 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if (!probing && !Impl::mentionsUnknown(t) && symbols.name(symbol) != "operator=")
       {
         bool afterOperator = token + 1 < tokens.size() && (tokens[token].is(P::Dot) || tokens[token].is(P::Arrow)); // (the error marks the name)
-        reportCheck(afterOperator ? token + 1 : token, types.toString(types.unqualified(t), &impl.symbols) + " has no member '" + std::string(symbols.name(symbol)) + "'");
+        std::string said = types.toString(types.unqualified(t), &impl.symbols) + " has no member '" + std::string(symbols.name(symbol)) + "'";
+        // (`TransportBelt::runGrid` where a class and a suite share the name)
+        if (const Ty* u = types.unqualified(t); !afterOperator && u->kind == TyKind::Class && u->decl && u->decl->kind == NodeKind::ClassDecl)
+          if (const QualifiedName& n = static_cast<ClassDecl*>(u->decl)->name; !n.empty())
+            if (std::string helper = suiteHelperNamed(symbol, n.last().symbol); !helper.empty())
+              said = helper;
+        reportCheck(afterOperator ? token + 1 : token, said);
       }
     }
     return r;

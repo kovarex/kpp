@@ -1,0 +1,12 @@
+class Lamp
+{
+public:
+  i32 light() const
+  {
+    if (This::lamps > 0)
+      return brightness(Color{This::lamps, This::lamps, 1});
+    return This::lamps;
+  }
+
+  static i32 lamps = 3;
+};
