@@ -618,6 +618,22 @@ std::optional<std::pair<uint64_t, uint64_t>> GlobalScope::classLayout(const Ty* 
   return it == impl->classLayouts.end() ? std::nullopt : std::optional<std::pair<uint64_t, uint64_t>>(it->second);
 }
 
+std::optional<GlobalScope::ClassBytes> GlobalScope::classBytes(const Ty* t)
+{
+  Impl::ByteLayoutScope scope;
+  std::shared_ptr<const Impl::ByteLayout> l = impl->byteLayoutOf(t, 0);
+  if (!l)
+    return std::nullopt;
+  return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases};
+}
+
+std::optional<std::pair<int64_t, int64_t>> GlobalScope::fieldSizeAndAlign(const Ty* t)
+{
+  Impl::ByteLayoutScope scope;
+  std::optional<Impl::FieldBytes> f = impl->fieldBytes(t, 0);
+  return f ? std::optional<std::pair<int64_t, int64_t>>({f->size, f->align}) : std::nullopt;
+}
+
 std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);

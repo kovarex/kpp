@@ -23,6 +23,8 @@ struct FileStamp
 // one's stamp (the listing's: no file opened). A project's or library's build directory under root
 // (isBuildDirectory) is left out: it holds what kpp wrote, never sources.
 bool isBuildDirectory(const std::filesystem::path& directory);
+// Whether a path under root (relative to it) is in a build directory below root.
+bool underBuildDirectory(const std::filesystem::path& root, const std::filesystem::path& relative);
 std::vector<std::filesystem::path> collectFiles(const std::filesystem::path& root,
                                                 const std::vector<std::string>& extensions, std::vector<FileStamp>* stamps = nullptr);
 
@@ -37,6 +39,9 @@ std::vector<std::filesystem::path> collectFiles(const std::filesystem::path& roo
 // gives then): the tests' check that the watch misses nothing.
 std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::path& root, const std::vector<std::string>& extensions,
                                                        std::vector<FileStamp>& stamps, std::string& note, std::string& missed);
+// A file the server itself wrote (a query's edit): the watches that hold it stamp it again at the next build, as a
+// notification would, since that notification may come only after the next build has begun.
+void noteFileWritten(const std::filesystem::path& path);
 
 bool readFile(const std::filesystem::path& path, std::string& out);
 // Whether readFile gives an overlay's text for path (setFileOverlay), not the file's.

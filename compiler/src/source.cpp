@@ -28,8 +28,7 @@ bool isBuildDirectory(const std::filesystem::path& directory)
   return directory.filename() == "build" && std::filesystem::is_regular_file(directory.parent_path() / "build.kpp", ec);
 }
 
-// Whether a path under root (relative to it) is in a build directory below root.
-[[maybe_unused]] static bool underBuildDirectory(const std::filesystem::path& root, const std::filesystem::path& relative)
+bool underBuildDirectory(const std::filesystem::path& root, const std::filesystem::path& relative)
 {
   std::filesystem::path at = root;
   for (auto part = relative.begin(); part != relative.end() && std::next(part) != relative.end(); ++part)
@@ -99,6 +98,7 @@ namespace
     OVERLAPPED overlapped{};
     HANDLE armed = nullptr; // set once the first read is pending (or failed)
     std::string identity;  // the directory watched (a root renamed away and replaced is another): directoryIdentity's
+    std::filesystem::path absolute; // the directory watched, absolute and normal
     std::vector<DWORD> buffer = std::vector<DWORD>(16384); // 64 KB (DWORD-aligned, as the notifications need)
     // (the thread's and collectFilesWatched's, under watchMutex)
     std::vector<std::filesystem::path> files;
@@ -291,6 +291,7 @@ std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::pa
                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
     w->overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     w->armed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    w->absolute = absolute;
     if (w->directory != INVALID_HANDLE_VALUE)
       w->identity = directoryIdentity(w->directory);
     bool started = w->directory != INVALID_HANDLE_VALUE && w->overlapped.hEvent && w->armed && !w->identity.empty();
@@ -369,6 +370,20 @@ std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::pa
   note += "watch: " + root.string() + " listed again (a file or directory added, removed or renamed, or notifications lost); ";
   return give(w);
 }
+
+void noteFileWritten(const std::filesystem::path& path)
+{
+  std::error_code ec;
+  std::filesystem::path absolute = std::filesystem::absolute(path, ec).lexically_normal();
+  std::lock_guard lock(watchMutex);
+  for (auto& [key, w] : watches)
+  {
+    std::filesystem::path relative = absolute.lexically_relative(w->absolute);
+    if (relative.empty() || *relative.begin() == "..")
+      continue;
+    w->written.insert(relative.make_preferred().wstring()); // (a name under another case than the listing's lists again)
+  }
+}
 #else
 // No watch on POSIX yet (inotify, kqueue): a compile server's listing there is collectFiles', with its stamps,
 // appended to those of the roots listed before it as Windows' watched listing appends them (give), so that stamps[i]
@@ -382,6 +397,8 @@ std::vector<std::filesystem::path> collectFilesWatched(const std::filesystem::pa
 {
   return collectFiles(root, extensions, &stamps);
 }
+
+void noteFileWritten(const std::filesystem::path&) {}
 #endif
 namespace
 {

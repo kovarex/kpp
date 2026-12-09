@@ -1,0 +1,44 @@
+// What a scope's end runs: a seal's destructor counts it.
+i32 sealsBroken = 0;
+
+class Seal
+{
+public:
+  ~Seal() { ++sealsBroken; }
+
+  i32 strength = 1;
+};
+
+class Parcel
+{
+public:
+  Seal seal;
+  Box^ box;
+};
+
+// Destroys a parcel, and a seal of its own at its end.
+i32 unpack(Parcel* parcel)
+{
+  Seal own;
+  i32 strength = own.strength + parcel->seal.strength;
+  delete parcel;
+  return strength;
+}
+
+Parcel wrapped(i32 strength)
+{
+  Parcel parcel;
+  parcel.seal.strength = strength;
+  return parcel;
+}
+
+// A temporary's destructor runs here; nothing else of its own is written.
+i32 strengthOfNew() { return wrapped(2).seal.strength; }
+
+// What a parcel is addressed with: its members leave bytes unused.
+struct Label
+{
+  u8 kind = 0;
+  i64 id = 0;
+  u16 code = 0;
+};

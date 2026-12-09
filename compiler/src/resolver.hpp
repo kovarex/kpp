@@ -435,6 +435,20 @@ public:
   // server's hover of `sizeof(T)` (a check builds them; none until code generation ran). setClassLayouts replaces them.
   void setClassLayouts(std::unordered_map<const Ty*, std::pair<uint64_t, uint64_t>> layouts);
   std::optional<std::pair<uint64_t, uint64_t>> classLayout(const Ty* t) const;
+  // A class's layout as the front end has it for its constants (the code generator's, which checks each one a constant
+  // took against its own): its size and alignment, whether it has a vtable pointer, each data member's offset (not a bit
+  // field's) and each base's. None for a type that is no complete class, or one that depends on a template's parameter.
+  struct ClassBytes
+  {
+    int64_t size = 0;
+    int64_t align = 1;
+    bool polymorphic = false;
+    std::vector<std::pair<const Decl*, int64_t>> members;
+    std::vector<std::pair<const Ty*, int64_t>> bases;
+  };
+  std::optional<ClassBytes> classBytes(const Ty* t);
+  // A type's size and alignment as a field of a class's layout; none when it is not known.
+  std::optional<std::pair<int64_t, int64_t>> fieldSizeAndAlign(const Ty* t);
 
   size_t scopeCount() const;
   size_t entryCount() const;

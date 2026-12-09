@@ -3293,11 +3293,22 @@ namespace
               add(typeToken(file, e->type, e->token), classOf(e->ty->inner), args, false);
             return;
           }
+          case NodeKind::IndexExpr:
+          {
+            // `box[1]` of a class's operator[]
+            auto* i = static_cast<IndexExpr*>(n);
+            if (i->callee)
+              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : i->token, i->callee});
+            return;
+          }
           case NodeKind::CallExpr:
           {
+            auto* c = static_cast<CallExpr*>(n);
+            // `box(2)` of a class's operator()
+            if (c->callOperator)
+              out.operators.push_back({atFile ? atFile : &file, atFile ? atToken : c->token, c->callOperator});
             if (atFile)
               return;
-            auto* c = static_cast<CallExpr*>(n);
             Decl* callee = c->callee ? resolvedOf(c->callee) : nullptr;
             if (callee && callee->kind == NodeKind::ClassDecl)
             {
@@ -5584,6 +5595,10 @@ namespace
     fs::path folder;        // the project's: another project's query takes this one's place (one program a process)
     std::string buildStamp; // build.kpp's when the cell was chosen (chooseArguments)
     bool chosen = false;
+    // What each client's last `check --since-last` found, the client asked last at the back; the one asked longest ago
+    // goes when there are more than LAST_CHECKS (a client does not say when it ends).
+    static constexpr size_t LAST_CHECKS = 16;
+    std::vector<std::pair<std::string, std::vector<Queries::Checked>>> lastChecks;
   };
   QueryState* queryState = nullptr;
 
@@ -5731,10 +5746,76 @@ namespace
       open += c == '<' || c == '(' || c == '[' ? 1 : c == '>' || c == ')' || c == ']' ? -1 : 0;
     return open > 0;
   }
+
+  // A parameter's name as kpp query's command line writes it: sinceLast is --since-last.
+  std::string kebabCase(const std::string& name)
+  {
+    std::string out;
+    for (char c : name)
+      if (c >= 'A' && c <= 'Z')
+        out += '-', out += char(c - 'A' + 'a');
+      else
+        out += c;
+    return out;
+  }
 }
 
+namespace
+{
+  int answerWholeQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
+                       const std::string& arguments, std::string& answer);
+}
+
+// The answer, cut as the query's maxChars and cursor say (queryTools' withAnswerCut): its lines from the cursor's on, as
+// many as fit, then where the next ones start.
 int answerQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
                 const std::string& arguments, std::string& answer)
+{
+  int code = answerWholeQuery(compile, self, cell, tool, arguments, answer);
+  if (code != 0)
+    return code;
+  JsonParser parser{arguments.empty() ? std::string_view("{}") : std::string_view(arguments)};
+  Json args = parser.value();
+  if (!parser.ok || args.kind != Json::Object || (!args.has("maxChars") && !args.has("cursor")))
+    return 0;
+  size_t limit = args["maxChars"].kind == Json::Number && args["maxChars"].integer() > 0 ? size_t(args["maxChars"].integer()) : SIZE_MAX;
+  std::string cursor = args["cursor"].kind == Json::String ? args["cursor"].text : std::string();
+  while (!answer.empty() && answer.back() == '\n')
+    answer.pop_back(); // (an answer's last line break starts no line of its own)
+  std::vector<std::string_view> lines;
+  for (size_t from = 0; from <= answer.size();)
+  {
+    size_t end = answer.find('\n', from);
+    lines.push_back(std::string_view(answer).substr(from, end == std::string::npos ? std::string::npos : end - from));
+    if (end == std::string::npos)
+      break;
+    from = end + 1;
+  }
+  size_t first = 0;
+  if (!cursor.empty())
+  {
+    if (cursor.find_first_not_of("0123456789") != std::string::npos || cursor.size() > 9 || (first = size_t(std::stoul(cursor))) >= lines.size())
+    {
+      answer = tool + ": the cursor " + cursor + " is no place in the answer, which has " + std::to_string(lines.size()) +
+               (lines.size() == 1 ? " line" : " lines") + " now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)";
+      return 1;
+    }
+  }
+  std::string cut;
+  size_t next = first;
+  for (; next < lines.size() && (next == first || cut.size() + lines[next].size() + 1 <= limit); ++next)
+    cut += (next == first ? "" : "\n") + std::string(lines[next]);
+  if (next < lines.size())
+    cut += "\nnext: " + std::to_string(next) + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
+           "; the same query with cursor " + std::to_string(next) + " gives them)";
+  answer = std::move(cut);
+  return 0;
+}
+
+namespace
+{
+int answerWholeQuery(CompileFunction compile, const std::string& self, const std::vector<std::string>& cell, const std::string& tool,
+                     const std::string& arguments, std::string& answer)
 {
   transportOff = true; // (no editor here: what the server would tell one goes nowhere)
   answer.clear();
@@ -5793,7 +5874,22 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
   if (tool == "check" || everyDiagnostic)
   {
     KeptProgram none;
-    answer = Queries{server, none, folder}.check(everyDiagnostic ? SIZE_MAX : 200);
+    Queries q{server, none, folder};
+    if (everyDiagnostic || !args["sinceLast"].boolean)
+    {
+      answer = q.check(everyDiagnostic ? SIZE_MAX : 200);
+      return 0;
+    }
+    auto& clients = queryState->lastChecks;
+    std::string client = text("client").empty() ? std::string("kpp query") : text("client");
+    auto known = std::find_if(clients.begin(), clients.end(), [&](const auto& c) { return c.first == client; });
+    std::vector<Queries::Checked> now;
+    answer = q.check(200, known == clients.end() ? nullptr : &known->second, &now);
+    if (known != clients.end())
+      clients.erase(known);
+    clients.push_back({client, std::move(now)});
+    if (clients.size() > QueryState::LAST_CHECKS)
+      clients.erase(clients.begin());
     return 0;
   }
   std::string error;
@@ -5815,6 +5911,39 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       int64_t line = number("line", 0);
       std::string name = withoutLine(text("name"), line);
       answer = q.edit(tool, name, line, text("text"), text("from"), error);
+      return;
+    }
+    if (tool == "edit")
+    {
+      int64_t line = number("line", 0);
+      std::string name = withoutLine(text("name"), line);
+      answer = q.edit(tool, name, line, text("new"), text("newFrom"), error, text("old"), text("oldFrom"));
+      return;
+    }
+    if (tool == "path")
+    {
+      std::vector<std::string> ends = stringsOf(args["names"]);
+      if (ends.size() != 2)
+      {
+        error = "path: of two functions, the one the chain starts at and the one it ends at, not " + std::to_string(ends.size());
+        return;
+      }
+      int64_t fromLine = 0, toLine = 0;
+      std::string from = withoutLine(ends[0], fromLine), to = withoutLine(ends[1], toLine);
+      answer = q.path(from, fromLine, to, toLine, error);
+      return;
+    }
+    if (tool == "type")
+    {
+      answer = q.type(text("place"), error);
+      return;
+    }
+    if (tool == "tests" && (!text("changed").empty() || !args.has("names")))
+    {
+      if (text("changed").empty() || args.has("names"))
+        error = "tests: of names, or of what changed against a revision (changed): one of them";
+      else
+        answer = q.testsChanged(text("changed"), limit, error);
       return;
     }
     // Each value of the tool's strings parameter answered in turn, a blank line between; one that fails says why in its
@@ -5866,6 +5995,10 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
         one = q.tests(value, line, limit, wrong);
       else if (tool == "outline")
         one = q.outline(value, number("depth", -1), wrong);
+      else if (tool == "callees")
+        one = q.callees(value, line, limit, number("depth", 1), wrong);
+      else if (tool == "layout")
+        one = q.layout(value, wrong);
       else if (tool == "effects")
         one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong);
       if (!wrong.empty())
@@ -5890,6 +6023,7 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
     return 1;
   }
   return 0;
+}
 }
 
 int runQuery(int argc, char** argv, CompileFunction compile)
@@ -5932,11 +6066,12 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         std::string name = p.name;
         if (name == "rev" || name == "diff")
           value = "REV";
-        else if (name == "from")
+        else if (name == "from" || name == "oldFrom" || name == "newFrom")
           value = "FILE";
-        line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
-                : p.required ? std::string(" --") + p.name + " " + value
-                             : std::string(" [--") + p.name + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
+        std::string option = kebabCase(name);
+        line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : name == "place" ? "FILE:LINE [EXPRESSION]" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
+                : p.required ? " --" + option + " " + value
+                             : " [--" + option + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
       }
       fprintf(stderr, "%s\n", line.c_str());
     }
@@ -5945,6 +6080,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
   for (int i = 2; i < argc; ++i)
   {
     std::string a = argv[i];
+    std::error_code ec;
     if (a == "--target" || a == "--configuration" || a == "--set" || a == "--project")
     {
       if (i + 1 >= argc)
@@ -5977,7 +6113,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     {
       const QueryParameter* p = nullptr;
       for (const QueryParameter& q : tool->parameters)
-        if (a.substr(2) == q.name)
+        if (a.substr(2) == q.name || a.substr(2) == kebabCase(q.name))
           p = &q;
       if (!p)
         return usage(std::string(tool->name) + " has no parameter " + a.substr(2));
@@ -5998,7 +6134,7 @@ int runQuery(int argc, char** argv, CompileFunction compile)
           return usage(a + " needs a number, not " + value);
         put(p->name, Json(n));
       }
-      else if (std::string(p->name) == "from")
+      else if (std::string(p->name) == "from" || std::string(p->name) == "oldFrom" || std::string(p->name) == "newFrom")
       {
         // (a file from the current directory, which the server that answers is not in)
         std::error_code ec;
@@ -6029,7 +6165,10 @@ int runQuery(int argc, char** argv, CompileFunction compile)
       put(positional->name, std::move(list));
       continue;
     }
-    // (a name of several words: `test Stacking::Empty`, `operator ==`)
+    // (a name of several words: `test Stacking::Empty`, `operator ==`; type's place: its file from the current directory)
+    if (std::string(positional->name) == "place" && !arguments.has(positional->name))
+      if (size_t colon = a.rfind(':'); colon != std::string::npos && colon > 1)
+        a = fs::absolute(fs::path(a.substr(0, colon)), ec).lexically_normal().string() + a.substr(colon);
     std::string value = arguments.has(positional->name) ? arguments[positional->name].text + " " + a : a;
     put(positional->name, value);
   }
@@ -6265,10 +6404,14 @@ namespace
     "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
     "comments, body gives a function's text with its line numbers (a long class's as an overview, its longer functions "
     "folded), tests the tests that run a function and the runner's arguments for them, effects what a function and everything "
-    "it calls can write, references with as field what holds a type, rev a declaration's text at another revision (diff: "
-    "what changed since). rename renames a declaration in the files, and replace and insertAfter write a new text in a "
-    "declaration's place or after it, so a function is changed without reading its file (body's text is what replace "
-    "replaces). Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
+    "it calls can write, callees what a function calls and path a chain of calls from one function to another, type the "
+    "types and chosen overloads on a line, layout a class's offsets and padding, references with as field what holds a "
+    "type, rev a declaration's text at another revision (diff: what changed since), tests with changed the tests a change "
+    "against a revision reaches, check with sinceLast the errors new and gone since your last check. rename renames a "
+    "declaration in the files, replace and insertAfter write a new text in a declaration's place or after it, and edit "
+    "changes one text inside a declaration to another, so a function is changed without reading its file (body's text "
+    "is what replace replaces and edit looks in). A long answer ends with `next: CURSOR`: the same call with that cursor "
+    "gives the rest (maxChars sets where an answer is cut). Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
     "a test as `test Name`), and a tool takes several in one call (names: a list), each answered in turn: ask for all the "
     "names you need at once. Places are path:line, from the project's folder. Every answer is of the files as they are "
     "now: the first query checks the program (as long as a check of it takes), the next ones only what changed. The "
@@ -6414,6 +6557,12 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
         else
           asked = projectFolderOf(named.lexically_normal());
       }
+      // (an agent's context is small: a long answer comes in pieces unless the call says how long)
+      if (!queryToolNamed(tool)->writes && arguments.kind == Json::Object && !arguments.has("maxChars"))
+        arguments.set("maxChars", Json(static_cast<long long>(20000)));
+      // (check's sinceLast: this server is a client of its own)
+      if (tool == "check" && arguments.kind == Json::Object && !arguments.has("client"))
+        arguments.set("client", "kpp --mcp " + std::to_string(host::processId()));
       std::string request;
       write(arguments, request);
       if (code == 0 && (!server || !queryThroughServer(asked.string(), cell, tool, request, answer, code, why)))

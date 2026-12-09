@@ -26,6 +26,21 @@ struct QueryTool
   bool writes = false; // it changes files (rename): no read-only tool for kpp --mcp
 };
 
+// The tools, each that writes no file with the two parameters that cut a long answer: maxChars, after which the answer
+// ends with `next: CURSOR`, and cursor, with which the same query goes on from there. A cursor is a line of the answer,
+// which is in one order however often it is asked: nothing is kept between the two queries.
+std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
+{
+  for (QueryTool& t : tools)
+    if (!t.writes)
+    {
+      t.parameters.push_back({"maxChars", "integer", "At most about this many characters of the answer, cut at a line's end; the answer then ends with "
+                                                     "`next: CURSOR` (default: all of it; kpp --mcp: 20000)"});
+      t.parameters.push_back({"cursor", "string", "The CURSOR a cut answer ended with: the same query, with it, gives what follows"});
+    }
+  return tools;
+}
+
 const std::vector<QueryTool>& queryTools()
 {
   static const char* name = "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name "
@@ -36,7 +51,7 @@ const std::vector<QueryTool>& queryTools()
                              "one whose name is on that line, else whose text holds it (a use's line: the function it is in)";
   static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it), for each "
                             "name without a :LINE of its own";
-  static const std::vector<QueryTool> tools = {
+  static const std::vector<QueryTool> tools = withAnswerCut({
     {"find",
      "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
      "letters in order, each at a word's start or later in the word of the one before, only when none holds it: boxgr is BoxGrows), the program's "
@@ -109,9 +124,12 @@ const std::vector<QueryTool>& queryTools()
      "or suite uses it, with the test runner's arguments that run just them), then the test runner's arguments that run them. "
      "Those that reach it only through a call of a virtual function, which runs it only for some objects, are counted apart; of "
      "them, and of tests too many to list, those whose code or suite names its class are listed as the likeliest.",
-     {{"names", "strings", names, true, true, nullptr, "name"},
+     {{"names", "strings", names, true, false, nullptr, "name"},
       {"line", "integer", line},
-      {"limit", "integer", "At most this many tests of each listed, else their suites (default 50)"}}},
+      {"limit", "integer", "At most this many tests of each listed, else their suites (default 50)"},
+      {"changed", "string", "A revision (a commit, a branch, a tag), instead of names: the tests that run any function whose code the files "
+                            "as they are now change against it (git's diff of the .kpp files, new files too), as one answer; a line "
+                            "changed outside any function (a data member, a global) is named, and what it reaches is not looked for"}}},
     {"rename",
      "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
      "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
@@ -139,6 +157,18 @@ const std::vector<QueryTool>& queryTools()
       {"from", "string", "A file that holds the new text, instead of text"},
       {"line", "integer", line}},
      true},
+    {"edit",
+     "Writes a declaration's file with one text inside the declaration changed to another: old must be in the lines body shows (its "
+     "comment above it too) exactly once, and the new text takes its place, so a line of a function is changed without sending the "
+     "function whole. Nothing is written when old is there no times or several (the answer says how many), or under the checks of "
+     "replace. Answers the changed lines.",
+     {{"name", "string", name, true, true},
+      {"old", "string", "The text to change, as it is in the file: enough of it to be there once"},
+      {"new", "string", "The text in its place (none: old is removed)"},
+      {"oldFrom", "string", "A file that holds the old text, instead of old"},
+      {"newFrom", "string", "A file that holds the new text, instead of new"},
+      {"line", "integer", line}},
+     true},
     {"effects",
      "What a function can change: the data members and globals written by it and by every function it can call, at any depth, by "
      "class (Class::field), each with the first function found to write it. A call of a virtual function counts every override; "
@@ -149,6 +179,31 @@ const std::vector<QueryTool>& queryTools()
       {"limit", "integer", "At most this many data members and globals of each (default 200)"},
       {"reads", "boolean", "Those it only reads too"},
       {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"}}},
+    {"callees",
+     "The functions a function calls, each once with the place of the first call: those its own code names, the operators and "
+     "constructors it calls without a name, and the destructors it runs; a call of a virtual function lists every override. depth: "
+     "what those call too, by depth. Calls through a function pointer or a std::Function cannot be followed and are listed apart.",
+     {{"names", "strings", names, true, true, nullptr, "name"},
+      {"line", "integer", line},
+      {"limit", "integer", "At most this many functions of each (default 200)"},
+      {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"}}},
+    {"path",
+     "One shortest chain of calls from a function to another, each call with its place, or that the first cannot reach the second "
+     "through the calls that can be followed (a virtual call: every override; not those through a function pointer or a "
+     "std::Function, which are listed).",
+     {{"names", "strings", "Two functions' names as code writes them: the one the chain starts at, then the one it ends at", true, true}}},
+    {"type",
+     "The types on a line of a file, as the compiler resolved them: of each `auto` local declared there and of each call made there, a "
+     "call with the overload it resolved to and its place. With an expression after the place, as it is written on the line: that "
+     "expression's type (and the function it calls).",
+     {{"place", "string", "FILE:LINE (the file from the project's folder, or absolute), then the expression on that line when one is meant: "
+                          "src/Box.kpp:12, or src/Box.kpp:12 box.volume()",
+       true, true}}},
+    {"layout",
+     "A class's or struct's size and alignment, and each part's offset and size in its order in memory: its vtable pointer, its base "
+     "classes and its data members, with the bytes of padding after each. For the configuration checked. A template's instance is "
+     "named with its arguments (Pair<i32, f32>), one the program's data members, globals or aliases have.",
+     {{"names", "strings", names, true, true, nullptr, "name"}}},
     {"outline",
      "A file's declarations, nested as they are: each with its line, kind and declaration. rev: the file's at a revision.",
      {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
@@ -159,9 +214,13 @@ const std::vector<QueryTool>& queryTools()
                         "nothing resolved"}}},
     {"check",
      "The program's errors and warnings as its files are now (path:line:column: severity: message), and what was checked: the target, "
-     "the configuration, whether with its tests, the project's folder and its git branch.",
-     {}},
-  };
+     "the configuration, whether with its tests, the project's folder and its git branch. sinceLast: only what changed since this "
+     "client's last check with sinceLast: the errors and warnings that are new, where those that are gone were, and how many are as "
+     "before (one that only moved to another line is as before); the client's first answers as check does.",
+     {{"sinceLast", "boolean", "Only what is new and what is gone since this client's last check with sinceLast"},
+      {"client", "string", "With sinceLast: who asks, when several share one way of asking (default: kpp query's runs are one client, "
+                           "each kpp --mcp server its own)"}}},
+  });
   return tools;
 }
 
@@ -1673,6 +1732,13 @@ struct Queries
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
     if (found.empty())
       return std::string();
+    return this->testsReaching(found, this->named(found, name), name, limit, false);
+  }
+
+  // The tests that reach some declarations (target: what the answer calls them; name: as they were named, empty when by
+  // none). themselves: a test among them is one of its tests (a changed test runs itself).
+  std::string testsReaching(const std::vector<Decl*>& found, const std::string& target, const std::string& name, size_t limit, bool themselves)
+  {
     this->server.knowReferences(this->program);
     GlobalScope& global = this->global();
     // Each declaration reached: the one it uses that reached it (null for those named), how many calls of virtual
@@ -1700,6 +1766,10 @@ struct Queries
       size_t line;
     };
     std::map<std::string, Reached> reached; // by title
+    if (themselves)
+      for (const auto& [d, step] : steps)
+        if (TestName test; this->testNamed(d, test))
+          reached.try_emplace(test.title, Reached{test, d, 0, this->pathOf(d->file), hasTokens(d) ? this->lineOf(d->file, placeToken(d)) : 0});
     size_t functions = 0;
     // The uses in a global's initializer, which runs before the tests (or takes a function to call later), with no
     // virtual call between: the first's place and what it uses (a type's name there builds nothing: not counted).
@@ -1788,7 +1858,6 @@ struct Queries
       return text;
     };
     std::string out;
-    std::string target = this->named(found, name);
     if (reached.empty())
       out = "no test reaches " + target +
             (functions ? "; " + std::to_string(functions) + (functions == 1 ? " function uses" : " functions use") + " it, at any depth" : std::string());
@@ -1933,7 +2002,7 @@ struct Queries
       out += "\nnote: " + (startupUses == 1 ? std::string("a global's initializer uses") : std::to_string(startupUses) + " globals' initializers use") +
              (startupUsed == this->server.canonical(global, found[0]) ? " it" : " what reaches it") + ", before the tests run (" +
              (startupUses == 1 ? "" : "the first: ") + this->qualified(startupUsed) + ", " + startupPlace + ")";
-    if (size_t n = this->unresolvedNames(found).size())
+    if (size_t n = name.empty() ? 0 : this->unresolvedNames(found).size())
       out += "\nnote: " + nameParts(withoutWord(name)).back() + " appears in " + std::to_string(n) + (n == 1 ? " place" : " places") +
              " where the compiler resolved nothing (references lists " + (n == 1 ? "it)" : "them)");
     return out + this->errorsNote();
@@ -2533,23 +2602,9 @@ struct Queries
   // depth: the declarations nested that deep or less (a namespace's as deep as itself), -1 all.
   std::string outline(const std::string& path, int64_t depth, std::string& error)
   {
-    std::error_code ec;
-    fs::path wanted = fs::path(path).is_absolute() ? fs::path(path) : this->folder / path;
-    std::string key = overlayKey(fs::absolute(wanted, ec).lexically_normal());
-    const ParsedFile* file = nullptr;
-    for (const ParsedFile* f : this->program.files)
-      if (f->tokens && !f->path.empty() && f->path[0] != '<' && overlayKey(fs::absolute(fs::path(f->path), ec).lexically_normal()) == key)
-        file = f;
+    const ParsedFile* file = this->fileNamed(path, error);
     if (!file)
-    {
-      fs::path normal = fs::absolute(wanted, ec).lexically_normal(), relative = normal.lexically_relative(this->folder);
-      bool inside = !relative.empty() && relative.begin()->string() != "..";
-      if (inside)
-        error = relative.generic_string() + " is not a file of the program" + (fs::exists(wanted, ec) ? " (the cell checked does not compile it)" : " (there is no such file)");
-      else
-        error = normal.generic_string() + " is outside this project (" + this->project() + ")" + (fs::exists(wanted, ec) ? "" : ", and there is no such file");
       return std::string();
-    }
     return this->outlineOf(file, this->pathOf(file), depth);
   }
 
@@ -2643,8 +2698,8 @@ struct Queries
   }
 
   // What git writes for arguments, run in the project's folder, and its exit code (-1: it did not start, out says why).
-  // Through a file: a process's output otherwise passes to this one's, which a protocol may own.
-  int git(const std::vector<std::string>& arguments, std::string& out)
+  // Through a file: a process's output otherwise passes to this one's, which a protocol may own. input: what it reads.
+  int git(const std::vector<std::string>& arguments, std::string& out, const std::string* input = nullptr)
   {
     out.clear();
     static const fs::path program = gitProgram();
@@ -2662,10 +2717,21 @@ struct Queries
     all.insert(all.end(), arguments.begin(), arguments.end());
     host::Run how;
     how.appendTo = scratch;
+    if (input)
+    {
+      how.inputFrom = fs::path(scratch).concat(".in");
+      if (!writeText(how.inputFrom, *input))
+      {
+        out = "could not write " + how.inputFrom.generic_string();
+        return -1;
+      }
+    }
     std::string why;
     int code = host::run(program.string(), all, how, why);
     readFile(scratch, out);
     fs::remove(scratch, ec);
+    if (input)
+      fs::remove(how.inputFrom, ec);
     if (code == -1)
       out = "git could not be started: " + why;
     return code;
@@ -2714,6 +2780,44 @@ struct Queries
     if (this->git({"show", rev + ":./" + path}, text) != 0)
       return nullptr;
     return this->parsedAlone(path, std::move(text));
+  }
+
+  // Files' texts at a revision, read by one git process whatever their number: each path's, none for a path that is
+  // no file there.
+  std::vector<std::optional<std::string>> textsAt(const std::string& rev, const std::vector<std::string>& paths)
+  {
+    std::vector<std::optional<std::string>> texts(paths.size());
+    if (paths.empty())
+      return texts;
+    // (a revision's path is from the repository's folder)
+    std::string prefix, names, out;
+    if (this->git({"rev-parse", "--show-prefix"}, prefix) != 0)
+      return texts;
+    prefix.erase(prefix.find_last_not_of("\r\n") + 1);
+    for (const std::string& p : paths)
+      names += rev + ":" + prefix + p + "\n";
+    if (this->git({"cat-file", "--batch"}, out, &names) != 0)
+      return texts;
+    // Each answer: `OBJECT TYPE SIZE`, a line break, SIZE bytes and a line break; or `NAME missing`.
+    size_t at = 0;
+    for (size_t i = 0; i < paths.size() && at < out.size(); ++i)
+    {
+      size_t end = out.find('\n', at);
+      if (end == std::string::npos)
+        break;
+      std::string head = out.substr(at, end - at);
+      at = end + 1;
+      size_t space = head.rfind(' ');
+      if (space == std::string::npos || space + 1 >= head.size() || head.find_first_not_of("0123456789", space + 1) != std::string::npos)
+        continue; // (missing)
+      size_t size = size_t(std::stoull(head.substr(space + 1)));
+      if (at + size > out.size())
+        break;
+      if (head.find(" blob ") != std::string::npos)
+        texts[i] = out.substr(at, size);
+      at += size + 1;
+    }
+    return texts;
   }
 
   std::unique_ptr<RevisionFile> parsedAlone(const std::string& path, std::string text)
@@ -2819,14 +2923,16 @@ struct Queries
     size_t known = paths.size(), missing = 0;
     auto search = [&](size_t from)
     {
-      for (size_t i = from; i < paths.size() && i < from + REVISION_FILES; ++i)
+      std::vector<std::string> asked(paths.begin() + std::min(from, paths.size()), paths.begin() + std::min(from + REVISION_FILES, paths.size()));
+      std::vector<std::optional<std::string>> texts = this->textsAt(rev, asked);
+      for (size_t i = 0; i < asked.size(); ++i)
       {
-        std::unique_ptr<RevisionFile> file = this->fileAt(rev, paths[i]);
-        if (!file)
+        if (!texts[i])
         {
           ++missing;
           continue;
         }
+        std::unique_ptr<RevisionFile> file = this->parsedAlone(asked[i], std::move(*texts[i]));
         Queries at{this->server, file->program, this->folder};
         std::vector<RevisionDecl> all;
         this->declarationsOf(at, file.get(), file->parsed.decls, nullptr, all);
@@ -3132,11 +3238,13 @@ struct Queries
       std::string name, line;
     };
     std::vector<Row> rows;
-    for (size_t i = 0; i < paths.size() && i < REVISION_FILES; ++i)
+    std::vector<std::string> asked(paths.begin(), paths.begin() + std::min(paths.size(), REVISION_FILES));
+    std::vector<std::optional<std::string>> texts = this->textsAt(rev, asked);
+    for (size_t i = 0; i < asked.size(); ++i)
     {
-      std::unique_ptr<RevisionFile> file = this->fileAt(rev, paths[i]);
-      if (!file)
+      if (!texts[i])
         continue;
+      std::unique_ptr<RevisionFile> file = this->parsedAlone(asked[i], std::move(*texts[i]));
       Queries at{this->server, file->program, this->folder};
       std::vector<RevisionDecl> all;
       this->declarationsOf(at, file.get(), file->parsed.decls, nullptr, all);
@@ -3383,41 +3491,251 @@ struct Queries
             this->qualified(t->decl).compare(0, 13, "std::Function") == 0);
   }
 
+  // What a function's code calls, for the walks from a function down (effects, callees, path): the functions its text
+  // names, a virtual one's overrides, the operators and constructors its text calls without a name, and the destructors
+  // it runs: its locals', its by-value parameters', its temporaries', a delete's, and a destructor's own members' and
+  // bases'. Made for one answer and freed with it.
+  struct Calls
+  {
+    Queries& q;
+    GlobalScope& global;
+    // (the operators and constructions of each file, by token)
+    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Decl*>>> operators;
+    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Server::Cache::Construction*>>> constructions;
+    std::unordered_map<Decl*, Decl*> canonicals;
+
+    explicit Calls(Queries& q) : q(q), global(q.global())
+    {
+      q.server.knowReferences(q.program);
+      q.server.knowConstructions(q.program);
+      for (const Server::Cache::OperatorUse& u : q.server.cache.operatorUses)
+        this->operators[u.file].push_back({u.token, u.callee});
+      for (const Server::Cache::Construction& c : q.server.cache.constructions)
+        this->constructions[c.file].push_back({c.token, &c});
+      for (auto& [f, list] : this->operators)
+        std::sort(list.begin(), list.end());
+      for (auto& [f, list] : this->constructions)
+        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+
+    Decl* canonical(Decl* d)
+    {
+      auto [it, fresh] = this->canonicals.emplace(d, nullptr);
+      if (fresh)
+        it->second = this->q.server.canonical(this->global, d);
+      return it->second;
+    }
+
+    // A function's definition with its body, null when it has none here.
+    FunctionDecl* bodyOf(Decl* function)
+    {
+      Decl* defined = this->global.definitionOf(function);
+      if (!defined || !hasTokens(defined))
+        defined = function;
+      if (defined->kind != NodeKind::FunctionDecl || !static_cast<FunctionDecl*>(defined)->body || !hasTokens(defined))
+        return nullptr;
+      return static_cast<FunctionDecl*>(defined);
+    }
+
+    ClassDecl* classOf(const Ty* t)
+    {
+      while (t && t->kind == TyKind::Array)
+        t = t->inner;
+      if (!t || t->kind != TyKind::Class || t->isBraceList() || !t->decl)
+        return nullptr;
+      Decl* defined = this->global.definitionOf(t->decl);
+      Decl* cls = defined ? defined : t->decl;
+      return cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls) : nullptr;
+    }
+
+    // The destructors that destroying an object of a class runs first: the one it writes, else (it writes none) those
+    // of its data members and bases. A std::UniquePtr's (a `T^`'s) also what deleting its object runs.
+    template<class F>
+    void destructorsOf(const Ty* t, std::unordered_set<const Decl*>& seen, int depth, F&& found)
+    {
+      ClassDecl* c = this->classOf(t);
+      if (!c || depth > 16 || !seen.insert(c).second)
+        return;
+      while (t->kind == TyKind::Array)
+        t = t->inner;
+      if (!t->args.empty() && t->args[0] && this->q.qualified(c).compare(0, 14, "std::UniquePtr") == 0)
+        this->deleted(t->args[0], seen, depth + 1, found);
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
+        {
+          found(m);
+          return;
+        }
+      this->membersDestroyed(c, seen, depth, found);
+    }
+
+    template<class F>
+    void membersDestroyed(ClassDecl* c, std::unordered_set<const Decl*>& seen, int depth, F&& found)
+    {
+      if (!c->templateParams.empty())
+        return; // (a template's members have their types in its instances)
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::VariableDecl && !(m->flags & DF_Static))
+          this->destructorsOf(this->global.typeOfDecl(m), seen, depth + 1, found);
+      for (const ClassDecl::Base& b : c->bases)
+        if (b.type)
+          this->destructorsOf(this->global.typeOfAst(b.type, c), seen, depth + 1, found);
+    }
+
+    // `delete p` of a pointer to t: its class's destructors, and those of the classes derived from it, any of which the
+    // object may be.
+    template<class F>
+    void deleted(const Ty* t, std::unordered_set<const Decl*>& seen, int depth, F&& found)
+    {
+      ClassDecl* c = this->classOf(t);
+      if (!c)
+        return;
+      this->destructorsOf(t, seen, depth, found);
+      for (ClassDecl* x : this->q.server.derivedOf(this->q.program, this->canonical(c)))
+        if (seen.insert(x).second)
+        {
+          bool written = false;
+          for (Decl* m : x->members)
+            if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor))
+              found(m), written = true;
+          if (!written)
+            this->membersDestroyed(x, seen, depth, found);
+        }
+    }
+
+    // Each call in a function's code (defined: bodyOf's): call(callee, file, token, virtualFunction), the last the
+    // virtual function called when callee is an override that call may run instead; use(occurrence, variable) for each
+    // variable, data member or parameter its text names; unfollowed(file, token) for a call through a function's value.
+    template<class Call, class Use, class Unfollowed>
+    void each(FunctionDecl* defined, Call&& call, Use&& use, Unfollowed&& unfollowed)
+    {
+      const ParsedFile* f = defined->file;
+      const std::vector<Token>& tokens = *f->tokens;
+      uint32_t from = defined->token, to = std::min<uint32_t>(defined->endToken, uint32_t(tokens.size()));
+      const std::vector<Occurrence>& list = this->q.server.occurrencesOf(f);
+      for (auto o = std::lower_bound(list.begin(), list.end(), from, [](const Occurrence& x, uint32_t t) { return x.token < t; }); o != list.end() && o->token < to; ++o)
+      {
+        if (o->declaration || !o->decl)
+          continue;
+        Decl* used = this->canonical(o->decl);
+        if (used->kind == NodeKind::FunctionDecl)
+        {
+          call(used, f, o->token, static_cast<Decl*>(nullptr));
+          // (a virtual call runs any override)
+          if (used->flags & (DF_Virtual | DF_Override | DF_Pure))
+            if (Decl* owner = this->global.owningClass(used))
+              for (ClassDecl* x : this->q.server.derivedOf(this->q.program, this->canonical(owner)))
+                for (Decl* m : x->members)
+                  if (m->kind == NodeKind::FunctionDecl &&
+                      this->q.server.sameVirtualFunction(this->global, static_cast<FunctionDecl*>(used), static_cast<FunctionDecl*>(m)))
+                    call(m, f, o->token, used);
+          continue;
+        }
+        if (used->kind != NodeKind::VariableDecl && used->kind != NodeKind::ParamDecl)
+          continue;
+        // (a call through a function's value: `visit(x)`, `(*visit)(x)`)
+        uint32_t next = o->token + 1;
+        if (next < to && tokens[next].is(P::RParen))
+          ++next;
+        if (next < to && tokens[next].is(P::LParen) && this->q.isFunctionValue(this->global.typeOfDecl(used)))
+          unfollowed(f, o->token);
+        use(*o, used);
+      }
+      if (auto found = this->operators.find(f); found != this->operators.end())
+        for (auto u = std::lower_bound(found->second.begin(), found->second.end(), std::pair<uint32_t, const Decl*>{from, nullptr}); u != found->second.end() && u->first < to; ++u)
+          call(const_cast<Decl*>(u->second), f, u->first, static_cast<Decl*>(nullptr));
+      if (auto found = this->constructions.find(f); found != this->constructions.end())
+        for (auto c = std::lower_bound(found->second.begin(), found->second.end(), from, [](const auto& x, uint32_t t) { return x.first < t; });
+             c != found->second.end() && c->first < to; ++c)
+          if (c->second->cls && c->second->cls->decl)
+            if (Decl* chosen = this->global.chooseConstructor(c->second->cls, c->second->args, nullptr, nullptr, c->second->copyInit))
+              call(chosen, f, c->first, static_cast<Decl*>(nullptr));
+      // The destructors it runs.
+      if (!defined->templateParams.empty())
+        return; // (a template's own code has no types: its instances do)
+      std::unordered_set<const Decl*> seen;
+      uint32_t at = defined->token;
+      auto destroyed = [&](Decl* destructor) { call(destructor, f, at, static_cast<Decl*>(nullptr)); };
+      if (defined->flags & DF_Destructor)
+        if (Decl* owner = this->global.owningClass(defined))
+          if (Decl* cls = this->global.definitionOf(owner); cls && cls->kind == NodeKind::ClassDecl)
+            this->membersDestroyed(static_cast<ClassDecl*>(cls), seen, 0, destroyed);
+      for (Decl* p : defined->params)
+        if (p && p->kind == NodeKind::ParamDecl)
+          at = p->token, this->destructorsOf(this->global.typeOfDecl(p), seen, 0, destroyed);
+      // (a returned value is the caller's to destroy)
+      std::unordered_set<const Node*> returned;
+      auto resultOf = [&](Expr* e, Decl* callee) -> const Ty*
+      {
+        if (returned.count(e))
+          return nullptr;
+        if (callee && callee->kind == NodeKind::FunctionDecl && callee->templateParams.empty())
+          if (const Ty* ft = this->global.typeOfDecl(callee); ft && ft->kind == TyKind::Function)
+            return ft->inner;
+        return e->ty;
+      };
+      forEachNode(defined->body, [&](Node* n)
+      {
+        at = n->token;
+        switch (n->kind)
+        {
+        case NodeKind::ReturnStmt:
+          if (Expr* value = static_cast<ReturnStmt*>(n)->value)
+            returned.insert(value);
+          return;
+        case NodeKind::VariableDecl:
+          if (!(static_cast<Decl*>(n)->flags & DF_Static) && static_cast<Decl*>(n)->templateParams.empty())
+            this->destructorsOf(this->global.typeOfDecl(static_cast<Decl*>(n)), seen, 0, destroyed);
+          return;
+        case NodeKind::DeleteExpr:
+          if (Expr* operand = static_cast<DeleteExpr*>(n)->operand; operand && operand->ty)
+            if (const Ty* pointer = this->global.types().stripRef(operand->ty); pointer && pointer->kind == TyKind::Pointer)
+              this->deleted(pointer->inner, seen, 0, destroyed);
+          return;
+        case NodeKind::CallExpr:
+        {
+          auto* c = static_cast<CallExpr*>(n);
+          this->destructorsOf(resultOf(c, c->callOperator ? c->callOperator : c->callee ? resolvedOf(c->callee) : nullptr), seen, 0, destroyed);
+          return;
+        }
+        case NodeKind::FunctionalCastExpr:
+          if (!returned.count(n))
+            this->destructorsOf(static_cast<Expr*>(n)->ty, seen, 0, destroyed);
+          return;
+        case NodeKind::BinaryExpr:
+          if (auto* b = static_cast<BinaryExpr*>(n); b->call == OperatorCall::Function && b->callee)
+            this->destructorsOf(resultOf(b, b->callee), seen, 0, destroyed);
+          return;
+        case NodeKind::UnaryExpr:
+          if (auto* u = static_cast<UnaryExpr*>(n); u->call == OperatorCall::Function && u->callee)
+            this->destructorsOf(resultOf(u, u->callee), seen, 0, destroyed);
+          return;
+        case NodeKind::IndexExpr:
+          if (auto* i = static_cast<IndexExpr*>(n); i->callee)
+            this->destructorsOf(resultOf(i, i->callee), seen, 0, destroyed);
+          return;
+        default:
+          return;
+        }
+      });
+    }
+  };
+
   // The data members and globals a function and everything it can call write (reads: read too), by class. A walk over
-  // the uses in each function's text, from the one named; what it visited is freed with the answer.
+  // the calls in each function's code, from the one named; what it visited is freed with the answer.
   std::string effects(const std::string& name, int64_t line, size_t limit, bool reads, int64_t maxDepth, std::string& error)
   {
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
     if (found.empty())
       return std::string();
-    GlobalScope& global = this->global();
     for (Decl* d : found)
       if (d->kind != NodeKind::FunctionDecl)
       {
         error = "effects: of a function, not " + this->title(d) + "  " + this->place(d);
         return std::string();
       }
-    this->server.knowReferences(this->program);
-    this->server.knowConstructions(this->program);
-    // (the operators and constructions of each file, by token: what a function's text calls without a name)
-    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Decl*>>> operators;
-    for (const Server::Cache::OperatorUse& u : this->server.cache.operatorUses)
-      operators[u.file].push_back({u.token, u.callee});
-    std::unordered_map<const ParsedFile*, std::vector<std::pair<uint32_t, const Server::Cache::Construction*>>> constructions;
-    for (const Server::Cache::Construction& c : this->server.cache.constructions)
-      constructions[c.file].push_back({c.token, &c});
-    for (auto& [f, list] : operators)
-      std::sort(list.begin(), list.end());
-    for (auto& [f, list] : constructions)
-      std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::unordered_map<Decl*, Decl*> canonicals;
-    auto canonical = [&](Decl* d)
-    {
-      auto [it, fresh] = canonicals.emplace(d, nullptr);
-      if (fresh)
-        it->second = this->server.canonical(global, d);
-      return it->second;
-    };
+    Calls calls(*this);
+    auto canonical = [&](Decl* d) { return calls.canonical(d); };
     struct Effect
     {
       bool written = false;
@@ -3426,13 +3744,7 @@ struct Queries
       uint32_t token = 0;
     };
     std::unordered_map<Decl*, Effect> effects;
-    struct Unfollowed
-    {
-      Decl* in;
-      const ParsedFile* file;
-      uint32_t token;
-    };
-    std::vector<Unfollowed> unfollowed;
+    std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>> unfollowed;
     std::vector<Decl*> bodiless;
     std::unordered_map<Decl*, int64_t> visited; // each function with its depth
     std::deque<Decl*> pending;
@@ -3459,63 +3771,26 @@ struct Queries
       Decl* function = pending.front();
       pending.pop_front();
       int64_t depth = visited[function];
-      Decl* defined = global.definitionOf(function);
-      if (!defined || !hasTokens(defined))
-        defined = function;
-      if (defined->kind != NodeKind::FunctionDecl || !static_cast<FunctionDecl*>(defined)->body || !hasTokens(defined))
+      FunctionDecl* defined = calls.bodyOf(function);
+      if (!defined)
       {
         // (a pure virtual function's overrides are reached where it is called)
         if (!(function->flags & DF_Pure))
           bodiless.push_back(function);
         continue;
       }
-      const ParsedFile* f = defined->file;
-      const std::vector<Token>& tokens = *f->tokens;
-      uint32_t from = defined->token, to = std::min<uint32_t>(defined->endToken, uint32_t(tokens.size()));
-      const std::vector<Occurrence>& list = this->server.occurrencesOf(f);
-      for (auto o = std::lower_bound(list.begin(), list.end(), from, [](const Occurrence& x, uint32_t t) { return x.token < t; }); o != list.end() && o->token < to; ++o)
+      calls.each(defined, [&](Decl* callee, const ParsedFile*, uint32_t, Decl*) { reach(callee, depth + 1); }, [&](const Occurrence& o, Decl* used)
       {
-        if (o->declaration || !o->decl)
-          continue;
-        Decl* used = canonical(o->decl);
-        if (used->kind == NodeKind::FunctionDecl)
-        {
-          reach(used, depth + 1);
-          // (a virtual call runs any override)
-          if (used->flags & (DF_Virtual | DF_Override | DF_Pure))
-            if (Decl* owner = global.owningClass(used))
-              for (ClassDecl* x : this->server.derivedOf(this->program, canonical(owner)))
-                for (Decl* m : x->members)
-                  if (m->kind == NodeKind::FunctionDecl && this->server.sameVirtualFunction(global, static_cast<FunctionDecl*>(used), static_cast<FunctionDecl*>(m)))
-                    reach(m, depth + 1);
-          continue;
-        }
-        if (used->kind != NodeKind::VariableDecl && used->kind != NodeKind::ParamDecl)
-          continue;
-        // (a call through a function's value: `visit(x)`, `(*visit)(x)`)
-        uint32_t next = o->token + 1;
-        if (next < to && tokens[next].is(P::RParen))
-          ++next;
-        if (next < to && tokens[next].is(P::LParen) && this->isFunctionValue(global.typeOfDecl(used)))
-          unfollowed.push_back({function, f, o->token});
         bool member = used->parent && used->parent->kind == NodeKind::ClassDecl;
         bool atFileScope = !used->parent || used->parent->kind == NodeKind::NamespaceDecl;
         if (used->kind != NodeKind::VariableDecl || !(member || atFileScope) || (atFileScope && enclosingFunction(used->file->decls, used->token)))
-          continue; // (a local, a parameter)
-        if (!o->write && !reads)
-          continue;
+          return; // (a local, a parameter)
+        if (!o.write && !reads)
+          return;
         Effect& e = effects[used];
-        if (!e.in || (o->write && !e.written))
-          e = {e.written || o->write, function, f, o->token};
-      }
-      if (auto found2 = operators.find(f); found2 != operators.end())
-        for (auto u = std::lower_bound(found2->second.begin(), found2->second.end(), std::pair<uint32_t, const Decl*>{from, nullptr}); u != found2->second.end() && u->first < to; ++u)
-          reach(const_cast<Decl*>(u->second), depth + 1);
-      if (auto found2 = constructions.find(f); found2 != constructions.end())
-        for (auto c = std::lower_bound(found2->second.begin(), found2->second.end(), from, [](const auto& x, uint32_t t) { return x.first < t; });
-             c != found2->second.end() && c->first < to; ++c)
-          if (c->second->cls && c->second->cls->decl)
-            reach(global.chooseConstructor(c->second->cls, c->second->args, nullptr, nullptr, c->second->copyInit), depth + 1);
+        if (!e.in || (o.write && !e.written))
+          e = {e.written || o.write, function, defined->file, o.token};
+      }, [&](const ParsedFile* f, uint32_t token) { unfollowed.push_back({function, f, token}); });
     }
     // By class (globals first), each name once: `name  written in FUNCTION  place`.
     std::map<std::string, std::map<std::string, std::string>> byOwner;
@@ -3534,7 +3809,7 @@ struct Queries
       out += " and only reads " + std::to_string(read);
     out += ", itself and the " + std::to_string(visited.size() - found.size()) + (visited.size() - found.size() == 1 ? " function" : " functions") +
            " it can call" + (maxDepth >= 0 ? " through " + std::to_string(maxDepth) + (maxDepth == 1 ? " call" : " calls") + " or fewer" : "") +
-           " (a virtual call: every override; not followed: the destructors a scope's end runs)";
+           " (a virtual call: every override; the destructors it runs too)";
     size_t shown = 0, left = 0;
     for (const auto& [owner, names] : byOwner)
     {
@@ -3554,26 +3829,7 @@ struct Queries
       out += "\n... " + std::to_string(left) + " more (limit shows more)";
     if (beyond)
       out += "\ncalls deeper than depth " + std::to_string(maxDepth) + ", not followed (" + std::to_string(beyond) + ")";
-    if (!unfollowed.empty())
-    {
-      std::set<std::string> rows;
-      for (const Unfollowed& u : unfollowed)
-      {
-        size_t at = this->lineOf(u.file, u.token);
-        rows.insert(this->qualified(u.in) + "  " + this->pathOf(u.file) + ":" + std::to_string(at) + ": " + this->lineText(u.file, at, 100));
-      }
-      out += "\ncalls it cannot follow (" + std::to_string(rows.size()) + "): through a function pointer or a std::Function, whose target may write anything";
-      size_t k = 0;
-      for (const std::string& row : rows)
-      {
-        if (k++ == 20)
-        {
-          out += "\n  ... " + std::to_string(rows.size() - 20) + " more";
-          break;
-        }
-        out += "\n  " + row;
-      }
-    }
+    out += this->cannotFollow(unfollowed, "whose target may write anything");
     if (!bodiless.empty())
     {
       std::set<std::string> names;
@@ -3594,6 +3850,786 @@ struct Queries
     return out + this->errorsNote();
   }
 
+  // ---- what a function calls (callees, path) ----
+
+  struct CallStep
+  {
+    Decl* by = nullptr;            // the function whose code calls it (null: one of those named)
+    const ParsedFile* file = nullptr;
+    uint32_t token = 0;            // where it is called
+    Decl* overrides = nullptr;     // the virtual function called there, when this is an override that call may run
+    int64_t depth = 0;
+    bool body = true;
+  };
+
+  struct CallWalk
+  {
+    std::unordered_map<Decl*, CallStep> steps;
+    std::vector<Decl*> order; // as reached, breadth first: those named, then what they call
+    size_t beyond = 0;
+    std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>> unfollowed;
+    Decl* hit = nullptr;
+  };
+
+  // The functions reached from some through the calls that can be followed, breadth first, each with the call that
+  // reached it first; it ends where one of until is reached, when given.
+  CallWalk walkCalls(Calls& calls, const std::vector<Decl*>& from, int64_t maxDepth, const std::unordered_set<Decl*>* until)
+  {
+    CallWalk walk;
+    std::deque<Decl*> pending;
+    for (Decl* d : from)
+      if (Decl* c = calls.canonical(d); walk.steps.emplace(c, CallStep{}).second)
+      {
+        walk.order.push_back(c);
+        pending.push_back(c);
+      }
+    while (!pending.empty() && !walk.hit)
+    {
+      Decl* function = pending.front();
+      pending.pop_front();
+      int64_t depth = walk.steps[function].depth;
+      FunctionDecl* defined = calls.bodyOf(function);
+      if (!defined)
+      {
+        walk.steps[function].body = false;
+        continue;
+      }
+      calls.each(defined, [&](Decl* callee, const ParsedFile* f, uint32_t token, Decl* overrides)
+      {
+        if (!callee || callee->kind != NodeKind::FunctionDecl || walk.hit)
+          return;
+        callee = calls.canonical(callee);
+        if (walk.steps.count(callee))
+          return;
+        if (maxDepth >= 0 && depth + 1 > maxDepth)
+        {
+          ++walk.beyond;
+          return;
+        }
+        walk.steps.emplace(callee, CallStep{function, f, token, overrides, depth + 1, true});
+        walk.order.push_back(callee);
+        pending.push_back(callee);
+        if (until && until->count(callee))
+          walk.hit = callee;
+      }, [](const Occurrence&, Decl*) {}, [&](const ParsedFile* f, uint32_t token) { walk.unfollowed.push_back({function, f, token}); });
+    }
+    return walk;
+  }
+
+  // The calls a walk could not follow, as an answer lists them.
+  std::string cannotFollow(const std::vector<std::tuple<Decl*, const ParsedFile*, uint32_t>>& unfollowed, const char* why)
+  {
+    if (unfollowed.empty())
+      return std::string();
+    std::set<std::string> rows;
+    for (const auto& [in, file, token] : unfollowed)
+    {
+      size_t at = this->lineOf(file, token);
+      rows.insert(this->qualified(in) + "  " + this->pathOf(file) + ":" + std::to_string(at) + ": " + this->lineText(file, at, 100));
+    }
+    std::string out = "\ncalls it cannot follow (" + std::to_string(rows.size()) + "): through a function pointer or a std::Function, " + why;
+    size_t k = 0;
+    for (const std::string& row : rows)
+    {
+      if (k++ == 20)
+      {
+        out += "\n  ... " + std::to_string(rows.size() - 20) + " more";
+        break;
+      }
+      out += "\n  " + row;
+    }
+    return out;
+  }
+
+  // The functions of a name, for a tool that is of functions alone; empty, with error, when it names anything else.
+  std::vector<Decl*> functionsNamed(const char* tool, const std::string& name, int64_t line, std::string& error)
+  {
+    std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
+    for (Decl* d : found)
+      if (d->kind != NodeKind::FunctionDecl)
+      {
+        error = std::string(tool) + ": of a function, not " + this->title(d) + "  " + this->place(d);
+        return {};
+      }
+    return found;
+  }
+
+  // The functions a function calls, to a depth (1: its own code's), each once, by depth.
+  std::string callees(const std::string& name, int64_t line, size_t limit, int64_t maxDepth, std::string& error)
+  {
+    std::vector<Decl*> found = this->functionsNamed("callees", name, line, error);
+    if (found.empty())
+      return std::string();
+    Calls calls(*this);
+    CallWalk walk = this->walkCalls(calls, found, maxDepth, nullptr);
+    std::map<int64_t, std::vector<std::string>> byDepth;
+    size_t count = 0;
+    for (Decl* d : walk.order)
+    {
+      const CallStep& step = walk.steps[d];
+      if (!step.by)
+        continue;
+      ++count;
+      std::string row = this->qualified(d) + "  " + this->place(d) + "  (called " + (step.depth > 1 ? "in " + this->qualified(step.by) + " " : "") + "at " +
+                        this->pathOf(step.file) + ":" + std::to_string(this->lineOf(step.file, step.token));
+      if (step.overrides)
+        row += ", an override of " + this->qualified(step.overrides);
+      if (!step.body && !(d->flags & DF_Pure))
+        row += ", no body here";
+      byDepth[step.depth].push_back(row + ")");
+    }
+    std::string out = this->named(found, name) + " calls " + std::to_string(count) + (count == 1 ? " function" : " functions") +
+                      (maxDepth == 1 ? " in its own code" : maxDepth >= 0 ? " through " + std::to_string(maxDepth) + " calls or fewer" : " at any depth") +
+                      " (a virtual call: every override; the destructors it runs too)";
+    size_t shown = 0;
+    for (auto& [depth, rows] : byDepth)
+    {
+      std::sort(rows.begin(), rows.end());
+      if (byDepth.size() > 1 && shown < limit)
+        out += "\ndepth " + std::to_string(depth) + " (" + std::to_string(rows.size()) + "):";
+      for (const std::string& row : rows)
+        if (shown++ < limit)
+          out += "\n  " + row;
+    }
+    if (shown > limit)
+      out += "\n... " + std::to_string(shown - limit) + " more (limit shows more)";
+    if (walk.beyond)
+      out += "\ncalls deeper than depth " + std::to_string(maxDepth) + ", not followed (" + std::to_string(walk.beyond) + ")";
+    return out + this->cannotFollow(walk.unfollowed, "whose target is not listed") + this->errorsNote();
+  }
+
+  // One shortest chain of calls from a function to another.
+  std::string path(const std::string& from, int64_t fromLine, const std::string& to, int64_t toLine, std::string& error)
+  {
+    std::vector<Decl*> a = this->functionsNamed("path", from, fromLine, error);
+    if (a.empty())
+      return std::string();
+    std::vector<Decl*> b = this->functionsNamed("path", to, toLine, error);
+    if (b.empty())
+      return std::string();
+    Calls calls(*this);
+    std::unordered_set<Decl*> targets;
+    for (Decl* d : b)
+      targets.insert(calls.canonical(d));
+    std::string first = this->named(a, from), last = this->named(b, to);
+    for (Decl* d : a)
+      if (targets.count(calls.canonical(d)))
+        return first + " is " + last + ": no call between";
+    CallWalk walk = this->walkCalls(calls, a, -1, &targets);
+    if (!walk.hit)
+    {
+      size_t reached = walk.order.size() - a.size();
+      return first + " cannot reach " + last + " (through the calls that can be followed: " + std::to_string(reached) +
+             (reached == 1 ? " function" : " functions") + " reached, a virtual call's every override and the destructors run among them)" +
+             this->cannotFollow(walk.unfollowed, "any of which may call it") + this->errorsNote();
+    }
+    std::vector<Decl*> chain;
+    for (Decl* d = walk.hit; d; d = walk.steps[d].by)
+      chain.push_back(d);
+    std::reverse(chain.begin(), chain.end());
+    std::string out = first + " reaches " + last + " through " + std::to_string(chain.size() - 1) + (chain.size() == 2 ? " call" : " calls") + ", a shortest chain:";
+    for (Decl* d : chain)
+    {
+      const CallStep& step = walk.steps[d];
+      out += "\n  " + std::string(step.by ? "calls " : "") + this->qualified(d) + "  " + this->place(d);
+      if (step.by)
+        out += "  (at " + this->pathOf(step.file) + ":" + std::to_string(this->lineOf(step.file, step.token)) +
+               (step.overrides ? ", an override of " + this->qualified(step.overrides) : std::string()) + ")";
+    }
+    return out + this->errorsNote();
+  }
+
+  // ---- the tests of what changed (tests, changed) ----
+
+  // A file of the program by its path (from the project's folder, or absolute); null, with error, when it has none.
+  const ParsedFile* fileNamed(const std::string& path, std::string& error)
+  {
+    std::error_code ec;
+    fs::path wanted = fs::path(path).is_absolute() ? fs::path(path) : this->folder / path;
+    std::string key = overlayKey(fs::absolute(wanted, ec).lexically_normal());
+    for (const ParsedFile* f : this->program.files)
+      if (f->tokens && !f->path.empty() && f->path[0] != '<' && overlayKey(fs::absolute(fs::path(f->path), ec).lexically_normal()) == key)
+        return f;
+    fs::path normal = fs::absolute(wanted, ec).lexically_normal(), relative = normal.lexically_relative(this->folder);
+    bool inside = !relative.empty() && relative.begin()->string() != "..";
+    if (inside)
+      error = relative.generic_string() + " is not a file of the program" + (fs::exists(wanted, ec) ? " (the cell checked does not compile it)" : " (there is no such file)");
+    else
+      error = normal.generic_string() + " is outside this project (" + this->project() + ")" + (fs::exists(wanted, ec) ? "" : ", and there is no such file");
+    return nullptr;
+  }
+
+  // The tokens of a file's line (from 1): the first's index and one past the last's (equal: none).
+  std::pair<uint32_t, uint32_t> tokensOfLine(const ParsedFile* f, size_t line)
+  {
+    const LineStarts& starts = this->server.startsOf(f);
+    const std::vector<Token>& tokens = *f->tokens;
+    if (line == 0 || line > starts.size())
+      return {uint32_t(tokens.size()), uint32_t(tokens.size())};
+    size_t from = starts[line - 1], to = line < starts.size() ? size_t(starts[line]) : f->text.size() + 1;
+    auto before = [](const Token& t, size_t offset) { return t.offset < offset; };
+    return {uint32_t(std::lower_bound(tokens.begin(), tokens.end(), from, before) - tokens.begin()),
+            uint32_t(std::lower_bound(tokens.begin(), tokens.end(), to, before) - tokens.begin())};
+  }
+
+  // The tests that run a function whose code the working tree's files change against a revision. A changed line outside
+  // any function (a data member, a global, a class's head) is named, and what it reaches is not guessed at.
+  std::string testsChanged(const std::string& rev, size_t limit, std::string& error)
+  {
+    if (!this->revisionKnown(rev, error))
+      return std::string();
+    std::string diff, untracked;
+    if (this->git({"diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", "--relative", rev, "--", "*.kpp"}, diff) != 0)
+    {
+      error = "tests: git could not compare the files with " + rev + ": " + firstLine(diff);
+      return std::string();
+    }
+    this->git({"ls-files", "--others", "--exclude-standard", "--", "*.kpp"}, untracked);
+    // Each changed file's changed lines, as the file is now (first, last); removed: a place lines were removed at
+    // (the line before them).
+    struct Lines
+    {
+      size_t first, last;
+      bool removed;
+    };
+    std::map<std::string, std::vector<Lines>> changed;
+    std::vector<std::string> gone;
+    auto eachLine = [](const std::string& text, auto&& f)
+    {
+      for (size_t from = 0; from < text.size();)
+      {
+        size_t end = text.find('\n', from);
+        std::string line = text.substr(from, end == std::string::npos ? std::string::npos : end - from);
+        while (!line.empty() && line.back() == '\r')
+          line.pop_back();
+        f(line);
+        if (end == std::string::npos)
+          break;
+        from = end + 1;
+      }
+    };
+    std::string current, old;
+    eachLine(diff, [&](const std::string& line)
+    {
+      if (line.compare(0, 6, "--- a/") == 0)
+        old = line.substr(6);
+      else if (line.compare(0, 6, "+++ b/") == 0)
+        current = line.substr(6);
+      else if (line == "+++ /dev/null")
+      {
+        current.clear();
+        gone.push_back(old);
+      }
+      else if (line.compare(0, 3, "@@ ") == 0 && !current.empty())
+      {
+        size_t plus = line.find(" +");
+        if (plus == std::string::npos)
+          return;
+        size_t first = size_t(strtoull(line.c_str() + plus + 2, nullptr, 10)), count = 1;
+        size_t comma = line.find_first_not_of("0123456789", plus + 2);
+        if (comma != std::string::npos && line[comma] == ',')
+          count = size_t(strtoull(line.c_str() + comma + 1, nullptr, 10));
+        changed[current].push_back(count ? Lines{first, first + count - 1, false} : Lines{first, first, true});
+      }
+    });
+    eachLine(untracked, [&](const std::string& line)
+    {
+      if (!line.empty() && !underBuildDirectory(this->folder, fs::path(line))) // (what a build wrote is no source)
+        changed[line].push_back({1, SIZE_MAX, false});
+    });
+    std::map<std::string, const ParsedFile*> files;
+    for (const ParsedFile* f : this->program.files)
+      if (f->tokens && !f->path.empty() && f->path[0] != '<')
+        files.emplace(this->pathOf(f), f);
+    GlobalScope& global = this->global();
+    std::vector<Decl*> functions;
+    std::unordered_set<Decl*> listed;
+    std::vector<std::string> outside, elsewhere;
+    for (const auto& [path, ranges] : changed)
+    {
+      auto known = files.find(path);
+      if (known == files.end())
+      {
+        elsewhere.push_back(path);
+        continue;
+      }
+      const ParsedFile* f = known->second;
+      size_t lines = this->server.startsOf(f).size();
+      auto functionAt = [&](uint32_t token) -> FunctionDecl* { return token < f->tokens->size() ? enclosingFunction(f->decls, token) : nullptr; };
+      auto touched = [&](FunctionDecl* function)
+      {
+        if (Decl* c = this->server.canonical(global, function); listed.insert(c).second)
+          functions.push_back(c);
+      };
+      for (const Lines& r : ranges)
+      {
+        if (r.removed)
+        {
+          // (inside a function when the code before and after the place is one function's)
+          uint32_t after = this->tokensOfLine(f, r.first + 1).first;
+          FunctionDecl* a = after > 0 ? functionAt(after - 1) : nullptr;
+          if (a && a == functionAt(after))
+            touched(a);
+          else
+            outside.push_back(path + ":" + std::to_string(std::max<size_t>(r.first, 1)) + ": lines removed after it");
+          continue;
+        }
+        size_t from = 0, to = 0; // (a run of changed lines outside any function)
+        auto flush = [&]
+        {
+          if (from)
+            outside.push_back(path + ":" + lineRange(from, to) + ": " + this->lineText(f, from, 80));
+          from = 0;
+        };
+        for (size_t l = r.first; l <= r.last && l <= lines; ++l)
+        {
+          auto [first, end] = this->tokensOfLine(f, l);
+          if (first == end)
+            continue; // (a comment, an empty line)
+          FunctionDecl* function = functionAt(first);
+          if (FunctionDecl* at = functionAt(end - 1); !function)
+            function = at;
+          if (function)
+          {
+            touched(function);
+            flush();
+            continue;
+          }
+          from = from ? from : l;
+          to = l;
+        }
+        flush();
+      }
+    }
+    for (const std::string& path : gone)
+      outside.push_back(path + ": the file is removed");
+    std::string out = std::to_string(functions.size()) + (functions.size() == 1 ? " function's code is" : " functions' code is") + " changed in the files as they are now against " +
+                      rev + (functions.empty() ? "" : ":");
+    std::vector<std::string> rows;
+    for (Decl* d : functions)
+      rows.push_back(this->title(d) + "  " + this->place(d));
+    std::sort(rows.begin(), rows.end());
+    for (size_t k = 0; k < rows.size() && k < 30; ++k)
+      out += "\n  " + rows[k];
+    if (rows.size() > 30)
+      out += "\n  ... " + std::to_string(rows.size() - 30) + " more";
+    if (!outside.empty())
+    {
+      out += "\nchanged outside any function (" + std::to_string(outside.size()) + "), whose tests are not looked for: tests of what is declared there gives them";
+      for (size_t k = 0; k < outside.size() && k < 20; ++k)
+        out += "\n  " + outside[k];
+      if (outside.size() > 20)
+        out += "\n  ... " + std::to_string(outside.size() - 20) + " more";
+    }
+    if (!elsewhere.empty())
+    {
+      out += "\nchanged files the program checked does not compile (" + std::to_string(elsewhere.size()) + "):";
+      for (size_t k = 0; k < elsewhere.size() && k < 10; ++k)
+        out += " " + elsewhere[k];
+      if (elsewhere.size() > 10)
+        out += " ...";
+    }
+    if (functions.empty())
+      return out + this->errorsNote();
+    return out + "\n" + this->testsReaching(functions, "them", std::string(), limit, true);
+  }
+
+  // ---- an expression's type (type) ----
+
+  // A type as kpp code writes it: the number types by their kpp names, and a specialisation's class by the arguments its
+  // declaration writes (Pair<bool>; a partial one's with its parameters' values), not by its mark in the IR's names.
+  std::string typeText(const Ty* t)
+  {
+    TypeTable& types = this->global().types();
+    std::string s = types.toString(t, this->program.symbols, true);
+    std::vector<const Ty*> specialisations;
+    std::unordered_set<const Ty*> seen;
+    std::function<void(const Ty*, int)> collect = [&](const Ty* x, int depth)
+    {
+      if (!x || depth > 16 || !seen.insert(x).second)
+        return;
+      if (x->kind == TyKind::Class && x->decl && x->decl->kind == NodeKind::ClassDecl && (x->decl->flags & DF_Specialization))
+        specialisations.push_back(types.unqualified(x));
+      collect(x->inner, depth + 1);
+      for (const Ty* a : x->args)
+        collect(a, depth + 1);
+    };
+    collect(t, 0);
+    auto replaceAll = [&](const std::string& from, const std::string& to)
+    {
+      for (size_t at = 0; !from.empty() && (at = s.find(from, at)) != std::string::npos; at += to.size())
+        s.replace(at, from.size(), to);
+    };
+    // (the outermost first: an inner one's mark is inside an outer one's)
+    for (const Ty* c : specialisations)
+    {
+      auto* spec = static_cast<ClassDecl*>(c->decl);
+      if (spec->name.empty() || !spec->file || !spec->file->tokens)
+        continue;
+      const NamePart& last = spec->name.last();
+      uint32_t low = UINT32_MAX, high = 0;
+      for (Node* a : last.templateArgs)
+        forEachNode(a, [&](Node* x) { low = std::min(low, x->token), high = std::max(high, x->token); });
+      if (low == UINT32_MAX)
+        continue;
+      // (the last argument's tokens that are no node's, T*'s star: up to the `>` that closes the arguments)
+      const std::vector<Token>& specTokens = *spec->file->tokens;
+      std::string closed; // (`Pair<Box<i32>>`'s last `>>` closes one inner list and the arguments)
+      for (int angles = 0; high + 1 < specTokens.size();)
+      {
+        std::string_view next = std::string_view(spec->file->text).substr(specTokens[high + 1].offset, specTokens[high + 1].length);
+        int closes = next == ">" ? 1 : next == ">>" ? 2 : 0;
+        if (closes > angles)
+        {
+          closed = std::string(size_t(angles), '>');
+          break;
+        }
+        angles += next == "<" ? 1 : -closes;
+        ++high;
+      }
+      std::string written = this->qualified(spec) + "<" + spelled(spec->file, low, high, 200) + closed + ">";
+      for (size_t i = 0; i < spec->templateParams.size() && i < c->args.size(); ++i)
+        written += std::string(i ? ", " : " (") + declarationName(spec->templateParams[i], *this->program.symbols) + " = " + this->typeText(c->args[i]) +
+                   (i + 1 == std::min(spec->templateParams.size(), c->args.size()) ? ")" : "");
+      replaceAll(types.toString(c, this->program.symbols, true), written);
+    }
+    // (whole words only: int32 in Point3int32 is no type)
+    static const std::pair<const char*, const char*> numbers[] = {{"int8", "i8"},   {"int16", "i16"},   {"int32", "i32"},   {"int64", "i64"}, {"uint8", "u8"},
+                                                                 {"uint16", "u16"}, {"uint32", "u32"}, {"uint64", "u64"}, {"float", "f32"}, {"double", "f64"}};
+    std::string out;
+    for (size_t i = 0; i < s.size();)
+    {
+      auto word = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+      if (!word(s[i]))
+      {
+        out += s[i++];
+        continue;
+      }
+      size_t end = i;
+      while (end < s.size() && word(s[end]))
+        ++end;
+      std::string w = s.substr(i, end - i);
+      bool qualifiedName = (i >= 2 && s[i - 1] == ':' && s[i - 2] == ':') || (end + 1 < s.size() && s[end] == ':' && s[end + 1] == ':');
+      for (const auto& [from, to] : numbers)
+        if (!qualifiedName && w == from)
+        {
+          w = to;
+          break;
+        }
+      out += w;
+      i = end;
+    }
+    return out;
+  }
+
+  // The types on a file's line: with expr, of the expression so written there; without, of each `auto` local declared
+  // and each call made on it. A call, or an operator that calls a function, with the overload it resolved to.
+  std::string type(const std::string& place, std::string& error)
+  {
+    // (FILE:LINE, then the expression's words)
+    size_t space = place.find(' ');
+    std::string where = place.substr(0, space), expr = space == std::string::npos ? std::string() : place.substr(space + 1);
+    size_t colon = where.rfind(':');
+    if (colon == std::string::npos || colon + 1 >= where.size() || where.find_first_not_of("0123456789", colon + 1) != std::string::npos)
+    {
+      error = "type: of a place, FILE:LINE (src/Box.kpp:12), then the expression there when one is meant; not " + where;
+      return std::string();
+    }
+    size_t line = size_t(std::stoull(where.substr(colon + 1)));
+    const ParsedFile* f = this->fileNamed(where.substr(0, colon), error);
+    if (!f)
+      return std::string();
+    auto [first, end] = this->tokensOfLine(f, line);
+    std::string shown = this->pathOf(f) + ":" + std::to_string(line);
+    if (first == end)
+    {
+      error = shown + " has no code" + (line > this->server.startsOf(f).size() ? " (the file has " + std::to_string(this->server.startsOf(f).size()) + " lines)" : std::string());
+      return std::string();
+    }
+    const std::vector<Token>& tokens = *f->tokens;
+    GlobalScope& global = this->global();
+    auto spaceless = [](std::string_view text)
+    {
+      std::string out;
+      for (char c : text)
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+          out += c;
+      return out;
+    };
+    std::string wanted = spaceless(expr);
+    // (where the text from an offset, its spaces aside, has the expression: its end's offset, else none)
+    auto endOfExpression = [&](size_t from) -> size_t
+    {
+      size_t k = 0;
+      for (; from < f->text.size() && k < wanted.size(); ++from)
+      {
+        char c = f->text[from];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+          continue;
+        if (c != wanted[k++])
+          return std::string::npos;
+      }
+      return k == wanted.size() ? from : std::string::npos;
+    };
+    auto typeOf = [&](const Ty* t) { return t && t->isKnown() ? this->typeText(t) : std::string("not known here (a template's own code has its types in its instances)"); };
+    auto calls = [&](Decl* callee) { return callee ? "\n    calls " + this->title(callee) + "  " + this->place(callee) : std::string(); };
+    auto calleeOf = [&](Node* n) -> Decl*
+    {
+      switch (n->kind)
+      {
+      case NodeKind::CallExpr:
+      {
+        auto* c = static_cast<CallExpr*>(n);
+        Decl* d = c->callOperator ? c->callOperator : c->callee ? resolvedOf(c->callee) : nullptr;
+        return d && d->kind == NodeKind::FunctionDecl ? d : nullptr;
+      }
+      case NodeKind::BinaryExpr:
+        return static_cast<BinaryExpr*>(n)->call == OperatorCall::Function ? static_cast<BinaryExpr*>(n)->callee : nullptr;
+      case NodeKind::UnaryExpr:
+        return static_cast<UnaryExpr*>(n)->call == OperatorCall::Function ? static_cast<UnaryExpr*>(n)->callee : nullptr;
+      case NodeKind::IndexExpr:
+        return static_cast<IndexExpr*>(n)->callee;
+      default:
+        return nullptr;
+      }
+    };
+    auto extent = [&](Node* n)
+    {
+      uint32_t low = n->token, high = n->token;
+      forEachNode(n, [&](Node* x) { low = std::min(low, x->token), high = std::max(high, x->token); });
+      high = std::min<uint32_t>(high, uint32_t(tokens.size() - 1));
+      // (a call's closing parenthesis, an index's bracket, is no node's token: the brackets opened are closed)
+      int open = 0;
+      for (uint32_t i = low; i <= high; ++i)
+        if (tokens[i].length == 1)
+        {
+          char c = f->text[tokens[i].offset];
+          open += c == '(' || c == '[' || c == '{' ? 1 : c == ')' || c == ']' || c == '}' ? -1 : 0;
+        }
+      while (open > 0 && high + 1 < tokens.size())
+        if (tokens[++high].length == 1)
+        {
+          char c = f->text[tokens[high].offset];
+          open += c == '(' || c == '[' || c == '{' ? 1 : c == ')' || c == ']' || c == '}' ? -1 : 0;
+        }
+      return std::pair<uint32_t, uint32_t>(low, high);
+    };
+    std::vector<std::pair<uint32_t, std::string>> rows; // by token
+    // (with an expression: the node of the most tokens its text covers, the first so written on the line)
+    Node* best = nullptr;
+    uint32_t bestLow = UINT32_MAX, bestHigh = 0;
+    forEachNode(f->decls, [&](Node* n)
+    {
+      if (n->token < first || n->token >= end)
+        return;
+      if (!wanted.empty())
+      {
+        if (n->kind < NodeKind::NameExpr)
+          return;
+        auto [low, high] = extent(n);
+        size_t stop = endOfExpression(tokens[low].offset);
+        if (stop == std::string::npos || stop < tokens[high].offset + tokens[high].length)
+          return;
+        if (!best || low < bestLow || (low == bestLow && high > bestHigh))
+          best = n, bestLow = low, bestHigh = high;
+        return;
+      }
+      if (n->kind == NodeKind::VariableDecl)
+      {
+        auto* v = static_cast<VariableDecl*>(n);
+        bool placeholder = false;
+        if (v->type)
+          forEachNode(static_cast<Node*>(v->type), [&](Node* x) { placeholder = placeholder || x->kind == NodeKind::AutoType; });
+        if (placeholder && v->templateParams.empty())
+          rows.push_back({n->token, "auto " + declarationName(v, *this->program.symbols) + ": " + typeOf(global.typeOfDecl(v))});
+        return;
+      }
+      if (Decl* callee = calleeOf(n))
+      {
+        auto [low, high] = extent(n);
+        rows.push_back({low, spelled(f, low, high, 60) + ": " + typeOf(static_cast<Expr*>(n)->ty) + calls(callee)});
+      }
+    });
+    if (!wanted.empty())
+    {
+      if (!best)
+      {
+        error = "type: no expression on " + shown + " is written `" + expr + "` (the line: " + this->lineText(f, line, 120) + ")";
+        return std::string();
+      }
+      return shown + "  " + expr + ": " + typeOf(static_cast<Expr*>(best)->ty) + calls(calleeOf(best)) + this->errorsNote();
+    }
+    if (rows.empty())
+      return shown + " declares no auto local and calls no function (type " + shown + " EXPRESSION gives an expression's type): " + this->lineText(f, line, 120) +
+             this->errorsNote();
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::string out = shown + "  " + this->lineText(f, line, 120);
+    for (const auto& [token, row] : rows)
+      out += "\n  " + row;
+    return out + this->errorsNote();
+  }
+
+  // ---- a class's layout (layout) ----
+
+  // The class type a name means: a class's, an alias's of one, a template's instance as written with its arguments,
+  // which is one the program's data members, globals or aliases have. Null, with error, for anything else.
+  const Ty* classTypeNamed(const std::string& name, std::string& error)
+  {
+    GlobalScope& global = this->global();
+    TypeTable& types = global.types();
+    std::vector<Decl*> found = this->lookup(name, error);
+    if (found.empty())
+      return nullptr;
+    std::stable_sort(found.begin(), found.end(), [](const Decl* a, const Decl* b) { return (a->file && a->file->isLibrary) < (b->file && b->file->isLibrary); });
+    std::string arguments = argumentsWritten(withoutWord(name)), templateError;
+    auto complete = [&](const Ty* t) -> const Ty*
+    {
+      t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+      return t && t->kind == TyKind::Class && !t->isBraceList() && t->decl && !types.isDependent(t) ? t : nullptr;
+    };
+    for (Decl* d : found)
+    {
+      if (d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+        if (const Ty* t = complete(global.typeOfDecl(d)))
+          return t;
+      if (d->kind != NodeKind::ClassDecl)
+        continue;
+      Decl* defined = global.definitionOf(d);
+      Decl* cls = defined ? defined : d;
+      bool inTemplate = false;
+      for (Decl* p = cls; p; p = p->parent)
+        inTemplate = inTemplate || p->isTemplate || !p->templateParams.empty();
+      if (!inTemplate)
+        return types.classType(cls, Span<const Ty*>{});
+      // An instance: one a declaration of the program has in its type, written as the name is.
+      auto spaceless = [](std::string text)
+      {
+        std::erase_if(text, [](char c) { return c == ' ' || c == '\t'; });
+        return text;
+      };
+      std::string wanted = spaceless(withoutWord(name));
+      std::string own = this->qualified(cls);
+      const Ty* match = nullptr;
+      std::set<std::string> instances;
+      std::unordered_set<const Ty*> seen;
+      std::function<void(const Ty*, int)> visit = [&](const Ty* t, int depth)
+      {
+        if (!t || depth > 8 || match || !seen.insert(t).second)
+          return;
+        if (const Ty* c = complete(t); c && this->qualified(c->decl) == own)
+        {
+          std::string shown = this->typeText(c), full = types.toString(c, this->program.symbols, true);
+          if (!arguments.empty() && (spaceless(shown) == wanted || spaceless(full) == wanted || spaceless(argumentsWritten(shown)) == spaceless(arguments)))
+            match = c;
+          instances.insert(shown);
+        }
+        visit(t->inner, depth + 1);
+        for (const Ty* a : t->args)
+          visit(a, depth + 1);
+      };
+      this->eachSymbol([&](const Server::Cache::Symbol& s, const std::string&, const std::string&, const std::string&)
+      {
+        if (match || (s.decl->kind != NodeKind::VariableDecl && s.decl->kind != NodeKind::UsingAliasDecl) || !s.decl->templateParams.empty())
+          return;
+        visit(global.typeOfDecl(s.decl), 0);
+      });
+      if (match)
+        return match;
+      if (!templateError.empty())
+        continue; // (the template's other declarations: its specializations)
+      templateError = "layout: " + this->qualified(cls) + " is a template (" + this->place(cls) + "), whose layout is an instance's: " +
+              (arguments.empty() ? "name one with its arguments" : "the program's data members, globals and aliases have no " + withoutWord(name));
+      size_t k = 0;
+      for (const std::string& instance : instances)
+        if (k++ < 8)
+          templateError += std::string(k == 1 ? "; those they have: " : ", ") + instance;
+      if (instances.size() > 8)
+        templateError += ", ...";
+    }
+    if (!templateError.empty())
+    {
+      error = templateError;
+      return nullptr;
+    }
+    error = "layout: " + name + " is a " + this->server.kindWord(found[0]) + " (" + this->place(found[0]) + "), not a class or struct";
+    return nullptr;
+  }
+
+  // A class's size and alignment, and where each of its parts is: its vtable pointer, its bases and its data members,
+  // with the unused bytes after each.
+  std::string layout(const std::string& name, std::string& error)
+  {
+    GlobalScope& global = this->global();
+    const Ty* t = this->classTypeNamed(name, error);
+    if (!t)
+      return std::string();
+    std::string shown = this->typeText(t);
+    std::optional<GlobalScope::ClassBytes> bytes = global.classBytes(t);
+    if (!bytes)
+    {
+      error = "layout: " + shown + " has no layout here (a class only declared, one that holds itself, or a member whose type is not known)";
+      return std::string();
+    }
+    struct Part
+    {
+      int64_t offset, size;
+      int order;
+      std::string text;
+    };
+    std::vector<Part> parts;
+    bool baseHasPointer = false;
+    for (const auto& [base, offset] : bytes->bases)
+    {
+      std::optional<GlobalScope::ClassBytes> b = global.classBytes(base);
+      bool empty = b && b->members.empty() && b->bases.empty() && !b->polymorphic && b->size <= 1;
+      baseHasPointer = baseHasPointer || (b && b->polymorphic && offset == 0);
+      parts.push_back({offset, empty ? 0 : b ? b->size : 0, 1, "base " + this->typeText(base) + (empty ? "  (empty: no bytes of its own)" : b && b->polymorphic ? "  (its vtable pointer first)" : "")});
+    }
+    if (bytes->polymorphic && !baseHasPointer)
+      parts.push_back({0, 8, 0, "vtable pointer"});
+    Decl* definition = t->decl;
+    TemplateArgs arguments = global.classArgsOf(t);
+    std::unordered_set<const Decl*> placed;
+    for (const auto& [member, offset] : bytes->members)
+    {
+      placed.insert(member);
+      const Ty* type = nullptr;
+      if (member->kind == NodeKind::VariableDecl)
+        type = t->args.empty() ? global.typeOfDecl(const_cast<Decl*>(member))
+                               : global.typeOfAstIn(static_cast<const VariableDecl*>(member)->type, definition, arguments);
+      std::optional<std::pair<int64_t, int64_t>> size = type ? global.fieldSizeAndAlign(type) : std::nullopt;
+      parts.push_back({offset, size ? size->first : 0, 2,
+                       (type ? this->typeText(type) + " " : std::string()) + declarationName(const_cast<Decl*>(member), *this->program.symbols) + (size ? "" : "  (size not known)")});
+    }
+    std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return std::tie(a.offset, a.order) < std::tie(b.offset, b.order); });
+    std::string out = "class " + shown + "  " + this->place(definition) + ": size " + std::to_string(bytes->size) + ", alignment " + std::to_string(bytes->align);
+    // (the code generator's own, when it has laid the class out since the last change: the two must agree)
+    if (std::optional<std::pair<uint64_t, uint64_t>> generated = global.classLayout(t);
+        generated && (int64_t(generated->first) != bytes->size || int64_t(generated->second) != bytes->align))
+      out += "\nnote: the code generator laid it out with size " + std::to_string(generated->first) + ", alignment " + std::to_string(generated->second) +
+             ": the offsets below are the front end's, which differ from it (a compiler bug: report it)";
+    out += "\n  offset  size";
+    int64_t end = 0;
+    for (size_t k = 0; k < parts.size(); ++k)
+    {
+      const Part& p = parts[k];
+      end = std::max(end, p.offset + p.size);
+      int64_t next = k + 1 < parts.size() ? parts[k + 1].offset : bytes->size;
+      std::string offset = std::to_string(p.offset), size = std::to_string(p.size);
+      out += "\n  " + std::string(offset.size() < 6 ? 6 - offset.size() : 0, ' ') + offset + "  " + std::string(size.size() < 4 ? 4 - size.size() : 0, ' ') + size + "  " + p.text;
+      if (next > end)
+        out += "  (then " + std::to_string(next - end) + (next - end == 1 ? " byte" : " bytes") + " of padding)";
+    }
+    size_t unplaced = 0;
+    if (definition->kind == NodeKind::ClassDecl)
+      for (Decl* m : static_cast<ClassDecl*>(definition)->members)
+        unplaced += m->kind == NodeKind::VariableDecl && !(m->flags & DF_Static) && !placed.count(m);
+    if (unplaced)
+      out += "\n" + std::to_string(unplaced) + (unplaced == 1 ? " data member has" : " data members have") +
+             " no offset of its own (a bit field, in its storage unit; a member that is absent in this configuration)";
+    return out + this->errorsNote();
+  }
+
   // ---- edits by name (replace, insertAfter) ----
 
   static bool writeText(const fs::path& path, const std::string& text)
@@ -3602,23 +4638,63 @@ struct Queries
     bool written = file && fwrite(text.data(), 1, text.size(), file) == text.size();
     if (file)
       written = fclose(file) == 0 && written;
+    noteFileWritten(path);
     return written;
+  }
+
+  // The one writer of the edits by name: a file's changed text written when it parses as well as it did (a file's own
+  // errors, if any, are not the new text's), else nothing written and error says why.
+  bool writeChecked(const std::string& tool, const std::string& shownPath, const fs::path& path, const std::string& current, const std::string& changed,
+                    std::string& error)
+  {
+    if (std::unique_ptr<RevisionFile> parsed = this->parsedAlone(shownPath, changed); parsed->errors && parsed->errors > this->parsedAlone(shownPath, current)->errors)
+    {
+      error = tool + ": " + shownPath + " would not parse with the new text, nothing written: ";
+      if (parsed->parsed.diagnostics.empty())
+        error += "the lexer reports an error";
+      else
+      {
+        const auto& first = parsed->parsed.diagnostics.front();
+        uint32_t token = std::min<uint32_t>(first.token, uint32_t(parsed->tokens.size() - 1));
+        error += "line " + std::to_string(Queries{this->server, parsed->program, this->folder}.lineOf(&parsed->parsed, token)) + ": " + first.message;
+      }
+      return false;
+    }
+    if (!writeText(path, changed))
+    {
+      error = "could not write " + path.generic_string() + ": nothing written";
+      return false;
+    }
+    return true;
   }
 
   // Writes a declaration's file with new text in place of the declaration (replace: the lines body shows, its comment
   // too) or after its last line (insertAfter), when the file still parses with it; else nothing is written. The answer
   // is the new text's lines.
-  std::string edit(const std::string& tool, const std::string& name, int64_t line, std::string text, const std::string& from, std::string& error)
+  // edit: the one place old is at in those lines gets the new text instead (text; empty: old is removed).
+  std::string edit(const std::string& tool, const std::string& name, int64_t line, std::string text, const std::string& from, std::string& error,
+                   std::string old = std::string(), const std::string& oldFrom = std::string())
   {
-    bool replace = tool == "replace";
-    if (text.empty() == from.empty())
+    bool replace = tool == "replace", inside = tool == "edit";
+    if (inside ? !text.empty() && !from.empty() : text.empty() == from.empty())
     {
-      error = tool + " needs the new text: text, or from, a file that holds it (one of them)";
+      error = inside ? "edit: the new text is new, or newFrom, a file that holds it (one of them)"
+                     : tool + " needs the new text: text, or from, a file that holds it (one of them)";
+      return std::string();
+    }
+    if (inside && old.empty() == oldFrom.empty())
+    {
+      error = "edit needs the old text: old, or oldFrom, a file that holds it (one of them)";
       return std::string();
     }
     if (!from.empty() && !readFile(fs::path(from), text))
     {
       error = tool + ": could not read " + fs::path(from).generic_string();
+      return std::string();
+    }
+    if (!oldFrom.empty() && !readFile(fs::path(oldFrom), old))
+    {
+      error = tool + ": could not read " + fs::path(oldFrom).generic_string();
       return std::string();
     }
     std::vector<Decl*> found = this->atLine(this->lookup(name, error), line, name, error);
@@ -3662,6 +4738,42 @@ struct Queries
     auto offsetOfLine = [&](size_t l) { return l - 1 < starts.size() ? size_t(starts[l - 1]) : current.size(); };
     // (the text's lines, each ended as the file's are)
     std::string ending = current.find("\r\n") != std::string::npos ? "\r\n" : "\n", lines;
+    if (inside)
+    {
+      // (both texts with the file's line endings; a text from a file without the line break that ends the file)
+      auto asInFile = [&](std::string s, bool fromFile)
+      {
+        std::string out;
+        for (size_t k = 0; k < s.size(); ++k)
+          if (s[k] == '\n')
+            out += ending;
+          else if (s[k] != '\r' || k + 1 >= s.size() || s[k + 1] != '\n')
+            out += s[k];
+        if (fromFile && out.size() >= ending.size() && out.compare(out.size() - ending.size(), ending.size(), ending) == 0)
+          out.erase(out.size() - ending.size());
+        return out;
+      };
+      old = asInFile(old, !oldFrom.empty());
+      text = asInFile(text, !from.empty());
+      size_t first = this->commentStart(f, firstLine);
+      size_t a = offsetOfLine(first), b = offsetOfLine(lastLine + 1), times = 0, at = std::string::npos;
+      for (size_t k = current.find(old, a); !old.empty() && k != std::string::npos && k + old.size() <= b; k = current.find(old, k + 1))
+        at = times++ ? at : k;
+      if (times != 1)
+      {
+        error = "edit: the old text " + (times ? "occurs " + std::to_string(times) + " times" : std::string("does not occur")) + " in " + this->title(d) + " (" +
+                shownPath + ", lines " + lineRange(first, lastLine) + ", as body shows them): nothing written" +
+                (times ? "; give more of the text around the one meant" : "");
+        return std::string();
+      }
+      std::string changed = current.substr(0, at) + text + current.substr(at + old.size());
+      if (!this->writeChecked(tool, shownPath, path, current, changed, error))
+        return std::string();
+      size_t from1 = starts.line(uint32_t(at)), to1 = starts.line(uint32_t(at + old.size() - 1));
+      size_t now = from1 + size_t(std::count(text.begin(), text.end(), '\n'));
+      return "edited " + this->title(d) + " in " + shownPath + ": " + (from1 == to1 ? "line " : "lines ") + lineRange(from1, to1) +
+             (now == to1 ? (from1 == to1 ? " is changed" : " are changed") : (from1 == to1 ? " is now " : " are now ") + lineRange(from1, now));
+    }
     size_t count = 0;
     for (size_t at = 0; at <= text.size();)
     {
@@ -3687,32 +4799,25 @@ struct Queries
     if (!changed.empty() && changed.back() != '\n')
       changed += ending;
     changed += lines + current.substr(b);
-    // (it must parse as well as it did: a file's own errors, if any, are not the new text's)
-    if (std::unique_ptr<RevisionFile> parsed = this->parsedAlone(shownPath, changed); parsed->errors && parsed->errors > this->parsedAlone(shownPath, current)->errors)
-    {
-      error = tool + ": " + shownPath + " would not parse with the new text, nothing written: ";
-      if (parsed->parsed.diagnostics.empty())
-        error += "the lexer reports an error";
-      else
-      {
-        const auto& first = parsed->parsed.diagnostics.front();
-        uint32_t token = std::min<uint32_t>(first.token, uint32_t(parsed->tokens.size() - 1));
-        error += "line " + std::to_string(Queries{this->server, parsed->program, this->folder}.lineOf(&parsed->parsed, token)) + ": " + first.message;
-      }
+    if (!this->writeChecked(tool, shownPath, path, current, changed, error))
       return std::string();
-    }
-    if (!writeText(path, changed))
-    {
-      error = "could not write " + path.generic_string() + ": nothing written";
-      return std::string();
-    }
     if (replace)
       return "replaced " + this->title(d) + " in " + shownPath + ": lines " + lineRange(start, lastLine) + " are now " + lineRange(start, start + count - 1);
     return "inserted after " + this->title(d) + " in " + shownPath + (count == 1 ? ": line " : ": lines ") + lineRange(start, start + count - 1);
   }
 
-  // (limit: the diagnostics listed; `kpp fix` reads them all)
-  std::string check(size_t limit = 200)
+  // What a client's last check found, kept to say what changed since: each diagnostic's file, line and message's hash.
+  struct Checked
+  {
+    std::string path;
+    size_t line;
+    size_t hash;
+  };
+
+  // last: this client's last check's, null for none (its first); now: this one's, for its next. With last, the answer is
+  // what is new since and what is gone, a diagnostic that only moved to another line being neither. limit: the
+  // diagnostics listed (`kpp fix` reads them all).
+  std::string check(size_t limit = 200, const std::vector<Checked>* last = nullptr, std::vector<Checked>* now = nullptr)
   {
     const Server& s = this->server;
     std::string cell;
@@ -3724,6 +4829,7 @@ struct Queries
       cell = s.cellName(s.project);
     bool tests = std::find(s.checkArguments.begin(), s.checkArguments.end(), "--tests") != s.checkArguments.end();
     std::vector<std::string> rows;
+    std::vector<Checked> found;
     size_t errors = 0, warnings = 0;
     for (const auto& [key, entry] : s.checkedDiagnostics)
     {
@@ -3741,12 +4847,49 @@ struct Queries
         warnings += d.severity == 2;
         rows.push_back(path + ":" + std::to_string(d.line) + (d.column ? ":" + std::to_string(d.column) : "") + ": " +
                        (d.severity == 1 ? "error" : d.severity == 2 ? "warning" : "note") + ": " + d.message);
+        found.push_back({path, size_t(d.line), std::hash<std::string>()(std::to_string(d.severity) + d.message)});
       }
     }
     std::string out = "checked " + cell + (tests ? ", with its tests" : "") + ", in " + this->project() + ": ";
+    if (now)
+      *now = found;
     if (rows.empty() && !s.shownFailure.empty())
       return out + "the check failed with no diagnostic: " + s.shownFailure;
     out += rows.empty() ? "no errors" : std::to_string(errors) + (errors == 1 ? " error, " : " errors, ") + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
+    if (last)
+    {
+      // (by file and message, each as often as it is there)
+      auto key = [](const Checked& c) { return std::pair<std::string, size_t>(c.path, c.hash); };
+      std::map<std::pair<std::string, size_t>, int64_t> before;
+      for (const Checked& c : *last)
+        ++before[key(c)];
+      std::vector<size_t> fresh;
+      for (size_t k = 0; k < found.size(); ++k)
+        if (--before[key(found[k])] < 0)
+          fresh.push_back(k);
+      std::map<std::pair<std::string, size_t>, int64_t> left;
+      for (const auto& [k, n] : before)
+        if (n > 0)
+          left[k] = n;
+      std::vector<std::string> gone;
+      for (const Checked& c : *last)
+        if (auto it = left.find(key(c)); it != left.end() && it->second-- > 0)
+          gone.push_back(c.path + ":" + std::to_string(c.line));
+      size_t rest = found.size() - fresh.size();
+      if (fresh.empty() && gone.empty())
+        return out + "\nnothing changed since this client's last check";
+      out += "\nnew since this client's last check (" + std::to_string(fresh.size()) + ")" + (fresh.empty() ? "" : ":");
+      for (size_t k = 0; k < fresh.size() && k < limit; ++k)
+        out += "\n  " + rows[fresh[k]];
+      if (fresh.size() > limit)
+        out += "\n  ... " + std::to_string(fresh.size() - limit) + " more";
+      out += "\ngone since (" + std::to_string(gone.size()) + ")" + (gone.empty() ? "" : ", where they were:");
+      for (size_t k = 0; k < gone.size() && k < 50; ++k)
+        out += "\n  " + gone[k];
+      if (gone.size() > 50)
+        out += "\n  ... " + std::to_string(gone.size() - 50) + " more";
+      return out + "\nthe rest, as before: " + std::to_string(rest);
+    }
     for (size_t k = 0; k < rows.size() && k < limit; ++k)
       out += "\n" + rows[k];
     if (rows.size() > limit)

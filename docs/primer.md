@@ -210,20 +210,25 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
-| the tests that run it, and the test runner's arguments for just those | `kpp query tests Inserter::setHandPosition` |
+| the tests that run it, and the test runner's arguments for just those; those a change reaches | `kpp query tests Inserter::setHandPosition`, `kpp query tests --changed master` |
 | the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |
 | what a function can write: the fields and globals it and everything it calls change | `kpp query effects Inserter::update [--reads] [--depth 1]` |
+| what a function calls; how one function reaches another | `kpp query callees Inserter::update [--depth 2]`, `kpp query path Inserter::update Inserter::moveHandTo` |
+| the types and chosen overloads on a line, or an expression's type | `kpp query type src/Entity/Inserter.kpp:120 [hand.position()]` |
+| a class's size, offsets and padding | `kpp query layout Inserter` |
 | its code at another revision (a branch, without a checkout), or what changed in it since | `kpp query body Inserter::update --rev master`, `--diff master` (`--rev`: also members, outline, find) |
 | rename it, in every file that names it (the files are written) | `kpp query rename Inserter::handHeight --to handLift` |
-| change a function without reading its file: new text in its place, or after it (the file is written) | `kpp query replace Inserter::update --from new.txt`, `kpp query insertAfter Inserter::update --text "..."` |
+| change a function without reading its file: new text in its place, after it, or one text in it (the file is written) | `kpp query replace Inserter::update --from new.txt`, `kpp query insertAfter Inserter::update --text "..."`, `kpp query edit Inserter::update --old "..." --new "..."` |
 | a file's declarations; its classes and functions alone | `kpp query outline src/Entity/Inserter.kpp [--depth 0]` |
-| the program's errors now, without a build, and which folder and branch was asked | `kpp query check` |
+| the program's errors now, without a build, and which folder and branch was asked; those new and gone since the last | `kpp query check [--since-last]` |
 | the same of another checkout (a worktree) | `kpp query --project C:\work\fix check` |
 
 A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`; an operator function
 is `Inserter::operator==`, `operator[]`, `Inserter::operator new`; `NAME:LINE` picks one of several so named. The
 answers are of the project in the current folder: in a worktree, ask from the worktree, or with `--project` (the
-tools' `project`). Each query but rename, replace and insertAfter takes several names, each answered in turn: ask for all you need in one
-call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names` list). The first query starts the
-project's compile server, which checks the program (the game: up to a minute); the next ones check only what changed,
-so they follow your edits. grep stays the tool for text: strings, comments, file names, and code that is not kpp.
+tools' `project`). Each query but rename, replace, insertAfter, edit, path and type takes several names, each answered
+in turn: ask for all you need in one call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names`
+list). The first query starts the project's compile server, which checks the program (the game: up to a minute); the
+next ones check only what changed, so they follow your edits. A long answer ends with `next: CURSOR`: the same query
+with `--cursor CURSOR` gives the rest. grep stays the tool for text: strings, comments, file names, and code that is
+not kpp.

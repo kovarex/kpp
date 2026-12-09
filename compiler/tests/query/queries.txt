@@ -175,6 +175,44 @@ effects Depot::growAll --depth 2
 effects Depot::paint
 effects Depot::receive --depth 1 --limit 2
 effects Depot
+# The destructors a function runs are followed (Parcel.kpp): a local's at its scope's end and what a delete destroys,
+# a class's members' where it writes no destructor; a temporary's.
+effects unpack strengthOfNew
+# What a function calls (callees, path): its own code's calls, a lambda's among them, the destructors it runs; to a
+# depth, by depth; a virtual call's overrides; a class, refused. One shortest chain of calls from a function to another,
+# through a virtual call's override; none; what is refused (one name, a class).
+callees Depot::growAll
+callees Depot::receive unpack --depth 2
+callees Depot::paint strengthOfNew
+callees Depot
+path main Box::grow
+path Depot::paint geometry::Square::grow
+path strengthOfNew wrapped
+path Depot::note Depot::growAll
+path main
+path Depot main
+# The types on a line (type, Amount.kpp and Depot.kpp): its calls with the overloads they resolved to, an operator's among
+# them; an auto local's; an expression's as it is written there; a line with neither; what is refused (no such
+# expression, a line with no code, a file that is none of the program's, no line).
+type src/Amount.kpp:22
+type src/Amount.kpp:25
+type src/Depot.kpp:32
+type src/Amount.kpp:25 sum()
+type src/Amount.kpp:24 sum[0]
+type src/Amount.kpp:22 a + b
+type src/Amount.kpp:22 b
+type src/Amount.kpp:26
+type src/Amount.kpp:22 nothing
+type src/Amount.kpp:19
+type src/Nowhere.kpp:3
+type src/Amount.kpp
+# A class's layout (layout): padding after a member and at the end; a vtable pointer of its own; bases, the polymorphic
+# one first, and an empty one; a template's instance by its arguments, by an alias, a specialization; what is refused (a
+# template without arguments, an instance the program does not have, a function).
+layout Label Depot
+layout geometry::Shape geometry::Circle
+layout Sides Pair<i32> Pair<bool>
+layout Pair Pair<f64> Depot::note
 # What holds a type (references --as field, Depot.kpp): a pointer, a container of pointers, an owning pointer and the
 # type itself as data members; a lambda that captures a pointer to it, one that captures `this` of it; an alias of a
 # container; a type nothing holds; what is refused (a function, as with access).
@@ -208,10 +246,25 @@ body Box::isFlat --rev before
 body Box::grow --rev nowhere
 body Box::grow --rev before --diff before
 body Box::grow --diff before
+# The tests of what changed against a revision (tests --changed): the functions whose code changed, the lines changed
+# outside any function, and the tests that run those functions; what is refused (no such revision, names with it, neither).
+tests --changed before
+tests --changed before --limit 2
+tests --changed nowhere
+tests Box::grow --changed before
+tests
 # (the files as they were, for what follows)
 edit src/Box.kpp: void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; } => void grow() { this.grow(1); }
 edit src/Box.kpp: this.height += by; this.depth += by; => this.height += by;
 edit src/Stock.kpp: // (changes was here) => usize changes() const { return this.history.size(); }
+# A long answer cut (max-chars) and gone on with (cursor): its first lines and where the next start; from there, to the
+# end; from there, cut again; a cursor past its end; one that is no cursor.
+members Box --max-chars 300
+members Box --max-chars 300 --cursor 4
+members Box --cursor 4
+members Box --max-chars 120 --cursor 2
+members Box --cursor 400
+members Box --cursor x
 # What the command line refuses.
 frob x
 body
@@ -247,3 +300,14 @@ replace Box::grow --text "  void grow() {}"
 insertAfter Depot::nothing --text "  i32 x = 0;"
 replace std::Vector::size --text "  usize size() const { return 0; }"
 check
+# An edit inside a function by its old and new text (edit, which writes the file): what is refused, nothing written (an
+# old text there several times, one not there, a new text the file would not parse with, no old text); one line changed;
+# several lines changed to one, both texts from files. Then check's first answer for a client that asks what changed.
+edit Depot::note --old "t" --new "x"
+edit Depot::note --old "nothing" --new "x"
+edit Depot::twice --old "* 2;" --new "* ;"
+edit Depot::twice --new "x"
+edit Depot::twice --old "* 2" --new "* 3"
+edit Depot::note --old-from edits/old.txt --new-from edits/new.txt
+body Depot::note Depot::twice
+check --since-last --client first

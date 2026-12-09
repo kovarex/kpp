@@ -28,13 +28,20 @@ files. `kpp query --help` lists the tools:
 | `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
 | `body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
-| `tests NAME... [--line N] [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it") |
+| `tests NAME... [--line N] [--limit N]`, `tests --changed REV [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it"); `--changed`: those that reach the functions the files change against a revision ("The tests of a change") |
 | `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, or refuses and says why ("Rename") |
 | `replace NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text in its place, and answers the new lines' range ("Edits by name") |
 | `insertAfter NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text after its last line ("Edits by name") |
+| `edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]` | writes the declaration's file with the one place its lines hold `--old` changed to `--new` ("Edits by name") |
 | `effects NAME... [--line N] [--limit N] [--reads] [--depth N]` | the data members and globals a function and everything it can call write, by class ("What a function can write") |
+| `callees NAME... [--line N] [--limit N] [--depth N]` | the functions a function calls, each once with its first call's place, by depth ("Calls") |
+| `path FROM TO` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
+| `type FILE:LINE [EXPRESSION]` | the types of the `auto` locals declared on the line and of the calls made there, each call with the overload it resolved to; with an expression, its type ("Types and layouts") |
+| `layout NAME...` | a class's or struct's size and alignment and each part's offset, size and padding ("Types and layouts") |
 | `outline FILE... [--depth N] [--rev REV]` | a file's declarations nested as they are, each with its line, kind and declaration; `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it; `--rev`: the file's at a revision |
-| `check` | what was checked (target, configuration, with its tests), the project's folder and its git branch, and its errors and warnings, `path:line:column: severity: message` |
+| `check [--since-last] [--client NAME]` | what was checked (target, configuration, with its tests), the project's folder and its git branch, and its errors and warnings, `path:line:column: severity: message`; `--since-last`: only what changed since this client's last such check ("What a check changed") |
+
+Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers").
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
 `geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. `--line N`, or
@@ -75,7 +82,7 @@ under "also named".
 
 ### Several in one call
 
-Every tool but `rename`, `replace`, `insertAfter` and `check` takes several names (`find` several texts, `outline` several files), each
+Every tool but `rename`, `replace`, `insertAfter`, `edit`, `path`, `type` and `check` takes several names (`find` several texts, `outline` several files), each
 answered in turn as it would be alone, a blank line between. Each call of an agent's is a model turn that reads the
 conversation again, so one call that asks for all it needs (`kpp query body Ledger::add Ledger::total`) costs less
 than a call per name. A name that fails says why in its place, and the query fails (exit 1) only when all do.
@@ -126,8 +133,9 @@ function every override in the derived classes too, a written operator its opera
 constructor overload resolution gives it; a lambda written in a function is part of its text. The functions visited
 are freed with the answer. What the walk cannot see is said, never left out: calls through a function pointer or a
 `std::Function` are listed as "calls it cannot follow (N)" with their places, since their target may write anything;
-the functions reached that have no body in the program (imported C, built in) are listed by name; the destructors
-that run at a scope's end are not followed, and the answer's first line says so. The answer stops at `--limit` (200)
+the functions reached that have no body in the program (imported C, built in) are listed by name. The destructors a
+function runs are calls too: a local's or a temporary's at its scope's end, a member's and a base's after a
+destructor's body, and an owning pointer's (`T^`, `std::UniquePtr<T>`), whose destructor deletes what it owns. The answer stops at `--limit` (200)
 data members and globals and counts the rest; `--depth N` follows no more than N calls from the function (0: its own
 code) and counts the calls beyond.
 
@@ -158,8 +166,15 @@ The file is written (Queries::edit, with the writer `rename` uses) only when it 
 and parses with the new text; else nothing is written and the answer is why (the parse error's line and message).
 The answer is the new text's line range (`replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now
 14-19`), and the next query checks the file as written. Of several declarations so named, `--line` picks one;
-a file outside the project's folder (the standard library's) is not written. With `rename`, these are the tools of
-`kpp --mcp` that are not read-only.
+a file outside the project's folder (the standard library's) is not written.
+
+`edit NAME --old TEXT --new TEXT` changes one place in those lines instead of sending the declaration whole: `--old`
+must be in them exactly once, as the file has it (else nothing is written, and the answer says how many times it is
+there), and `--new` takes its place (none: the old text is removed); `--old-from` and `--new-from` read them from
+files, for texts of several lines. It writes under `replace`'s checks and answers the lines changed (`edited member
+function Depot::twice in src/Depot.kpp: line 19 is changed`). The compile server is told of each file a query
+writes, so the next query checks it, however soon after it comes. With `rename`, these are the tools of `kpp --mcp`
+that are not read-only.
 
 ### Which tests run it
 
@@ -188,6 +203,58 @@ tag (`--tag slow`), each in as many command lines as it takes, up to 4 of 7,900 
 past that the suites whole, and past that "run them all". The tests a filter takes besides are named. What the
 compiler cannot tell is which objects a test makes: a coverage run with `--coverage-tests` ([design.md](design.md)
 28) records which tests ran each place.
+
+### The tests of a change
+
+`tests --changed REV` takes no names: it gives the functions whose code the files as they are now change against
+the revision (git's diff of the `.kpp` files, the untracked ones whole, not those a build wrote), then the tests that
+reach any of them and the runner's arguments that run those, as `tests` of those functions would in one answer. A
+line changed outside any function (a data member, a global's initializer) is named, and what reaches it is not
+looked for; a changed file the program checked does not compile (another configuration's, a removed one) is named
+too.
+
+### Calls
+
+`callees FUNCTION` (Queries::walkCalls, the walk `effects` makes) gives the functions it calls, each once with the
+place of its first call: those its code names, the operators and constructors it calls without naming them, the
+destructors it runs, and every override of a virtual function it calls (marked `an override of`). `--depth N`
+follows N calls from it (default 1, its own code's), each function under the depth it is first reached at with the
+function and place of that call; the calls beyond the depth are counted, and those through a function pointer or a
+`std::Function` are listed apart. `--limit` (200) cuts each list.
+
+`path FROM TO` gives one shortest chain of calls from the first function to the second, each call with its place, by
+the same walk: a virtual call reaches every override. When there is none, the answer says so and how many functions
+the walk reached; a chain through a call it cannot follow is not looked for.
+
+### Types and layouts
+
+`type FILE:LINE` gives the types on a line as the compiler resolved them: of each `auto` local declared there, and of
+each call made there (a written operator's, an index's and a call operator's too) with the function its overload
+resolution chose. `type FILE:LINE EXPRESSION` gives the type of the expression written so on the line, spaces aside,
+and the function it calls. A type is written as kpp writes it (`i64`, `const Amount&`, a specialization's class with
+its arguments, `Pair<bool>`); a template's own code has no types to give, its instances do.
+
+`layout NAME` gives a class's or struct's size and alignment in the configuration checked, then its parts in their
+order in memory: its vtable pointer, its bases and its data members, each with its offset, its size and the bytes of
+padding after it. It is the front end's layout, the one the code generator's is checked against. A template's
+instance is named with its arguments (`layout Pair<i32>`, through an alias too), and it must be one a data member, a
+global or an alias of the program has: the answer for any other lists those.
+
+### What a check changed
+
+`check --since-last` answers what changed since the same client's last `--since-last` check: the errors and
+warnings that are new, the places of those that are gone, and how many are as before (one that only moved to
+another line is as before). The client's first such check answers as `check` does. Each `kpp --mcp` server is a
+client of its own; `kpp query`'s runs share one unless `--client NAME` names another. The compile server keeps the
+lists of the last 16 clients.
+
+### Long answers
+
+`--max-chars N` (kpp --mcp's `maxChars`) cuts an answer at the end of the line where it would pass N characters, and
+it then ends with `next: CURSOR (M more lines; the same query with cursor CURSOR gives them)`; `--cursor CURSOR`
+(`cursor`) gives the same query's answer from there. A cursor is a line of the answer, so nothing is kept between the
+two queries, and a cursor past the answer's end (the program changed since) is refused. `kpp --mcp` cuts at 20,000
+characters unless a call gives `maxChars`.
 
 ### Rename
 
@@ -237,7 +304,8 @@ answering text). `initialize` tells the agent what the tools are for and when to
 instructions). `tools/list` gives each tool with its parameters as a JSON Schema, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
-`access`, `as`, `rev`, `diff`, `reads` and `depth`; and on every tool `project`, another
+`access`, `as`, `rev`, `diff`, `reads`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
+type's `place`; check's `sinceLast` and `client`; `maxChars` and `cursor` on every tool that writes no file; and on every tool `project`, another
 project's folder (absolute, or from the server's), whose program that call asks: its own compile server answers,
 started when it has none, and this server's project stays as it is (with `--no-server`, or when no server answers,
 the one program this process keeps becomes that project's, and the next call's project is checked whole again).
@@ -266,11 +334,12 @@ and an edit made then, the release configuration, several names in one query, a 
 filter that matches none, letters at words' starts, a template with two specializations and aliases of it, a member
 another class has, a variable's writes beside a place that resolved nothing, operator functions of each kind,
 what a function writes through its calls, what holds a type, a revision's text and a diff against it (`commit TAG`
-makes the copy a git repository), edits by name,
+makes the copy a git repository), edits by name, the tests of a change, callees and paths, types and layouts, a
+cut answer and its cursor,
 the requests the command line refuses), each answer as `queries.expected` has it. `run_query.py` runs it through the
 compile servers and again with `--no-server` (each query in a copy of its own), and both must answer alike
 (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of messages to `kpp --mcp`
-(initialize, tools/list, calls of the tools, of several names too, of another project and of a folder that is none, a cancelled request's notification, arguments the
+(initialize, tools/list, calls of the tools, of several names too, of another project and of a folder that is none, a cancelled request's notification, an edit and checks since the last, the new tools, a cut answer, arguments the
 tools refuse, an unknown tool and method, a newer protocol version, a line that is no JSON, a message with no method,
 an answer to no request, a batch), sent one at a time, each followed by a ping whose answer ends what the server
 wrote back to it; `mcp.expected` has each line and those messages, and the session runs through the compile servers

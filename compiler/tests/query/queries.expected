@@ -1059,14 +1059,17 @@ src/Amount.kpp
   22 centsOfSum: Amount sum = a + b + 1;
 
 > references Amount::operator [] Amount::operator bool
-0 uses of Amount::operator[] in 0 files
+1 use of Amount::operator[] in 1 file
+src/Amount.kpp
+  24 centsOfSum: return sum[0];
 
 1 use of Amount::operator bool in 1 file
 src/Amount.kpp
   23 centsOfSum: if (sum == a || !sum)
 
 > callers Amount::operator()
-0 functions use Amount::operator()
+1 function uses Amount::operator()
+centsOfSum  src/Amount.kpp:25
 
 > body Amount::operator delete
 member function Amount::operator delete  src/Amount.kpp:15
@@ -1159,7 +1162,7 @@ where grow appears and the compiler resolved nothing (1):
   src/main.kpp:16: b.grow();
 
 > effects Depot::receive --depth 1
-Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  written in Depot::note  src/Depot.kpp:17
 Depot
@@ -1170,30 +1173,30 @@ std::Vector
   allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:276
   items  written in std::Vector::push_back  <std>/core/Vector.kpp:276
   length  written in std::Vector::push_back  <std>/core/Vector.kpp:293
-calls deeper than depth 1, not followed (8)
+calls deeper than depth 1, not followed (9)
 
 > effects Depot::receive --depth 0
-Depot::receive writes 2 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::receive writes 2 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
 Depot
   boxes  written in Depot::receive  src/Depot.kpp:10
   last  written in Depot::receive  src/Depot.kpp:9
 calls deeper than depth 0, not followed (2)
 
 > effects Depot::total Depot::note --reads
-Depot::total writes 0 data members and globals and only reads 2, itself and the 0 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::total writes 0 data members and globals and only reads 2, itself and the 0 functions it can call (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  read in Depot::total  src/Depot.kpp:20
 Depot
   received  read in Depot::total  src/Depot.kpp:20
 
-Depot::note writes 2 data members and globals and only reads 0, itself and the 0 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::note writes 2 data members and globals and only reads 0, itself and the 0 functions it can call (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  written in Depot::note  src/Depot.kpp:17
 Depot
   received  written in Depot::note  src/Depot.kpp:16
 
 > effects Depot::growAll --depth 2
-Depot::growAll writes 7 data members and globals, itself and the 9 functions it can call through 2 calls or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::growAll writes 7 data members and globals, itself and the 11 functions it can call through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  written in Depot::note  src/Depot.kpp:17
 Box
@@ -1205,37 +1208,226 @@ std::FunctionImpl
   invoke  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:60
   operations  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:62
   storage  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:59
-calls deeper than depth 2, not followed (1)
-calls it cannot follow (1): through a function pointer or a std::Function, whose target may write anything
+calls deeper than depth 2, not followed (4)
+calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
+  std::FunctionImpl::operator()  <std>/core/Function.kpp:128: return this.invoke((void*)&this.storage, forward<Args>(args)...);
+  std::FunctionImpl::~FunctionImpl  <std>/core/Function.kpp:94: this.operations->destroy(&this.storage);
 
 > effects Depot::paint
-Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
 geometry::Shape
   grown  written in geometry::Shape::grow  src/geometry/Shape.kpp:9
 geometry::Square
   side  written in geometry::Square::grow  src/geometry/Square.kpp:20
 
 > effects Depot::receive --depth 1 --limit 2
-Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  written in Depot::note  src/Depot.kpp:17
 Depot
   boxes  written in Depot::receive  src/Depot.kpp:10
 ... 5 more (limit shows more)
-calls deeper than depth 1, not followed (8)
+calls deeper than depth 1, not followed (9)
 
 > effects Depot
 effects: of a function, not class Depot  src/Depot.kpp:4
 [exit 1]
 
+> effects unpack strengthOfNew
+unpack writes 1 data member or global, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
+globals
+  sealsBroken  written in Seal::~Seal  src/Parcel.kpp:7
+
+strengthOfNew writes 3 data members and globals, itself and the 3 functions it can call (a virtual call: every override; the destructors it runs too)
+globals
+  sealsBroken  written in Seal::~Seal  src/Parcel.kpp:7
+Parcel
+  seal  written in wrapped  src/Parcel.kpp:31
+Seal
+  strength  written in wrapped  src/Parcel.kpp:31
+
+> callees Depot::growAll
+Depot::growAll calls 5 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Box::grow  src/Box.kpp:12  (called at src/Depot.kpp:34)
+  Box::grow  src/Box.kpp:15  (called at src/Depot.kpp:30)
+  Depot::each  src/Depot.kpp:22  (called at src/Depot.kpp:30)
+  Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:35)
+  std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:46  (called at src/Depot.kpp:30)
+calls deeper than depth 1, not followed (7)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target is not listed
+  Depot::each  src/Depot.kpp:25: visit(*box);
+
+> callees Depot::receive unpack --depth 2
+Depot::receive calls 10 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+depth 1 (2):
+  Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:11)
+  std::Vector::push_back  <std>/core/Vector.kpp:262  (called at src/Depot.kpp:10)
+depth 2 (8):
+  std::OwnedBlock::release  <std>/core/Utility.kpp:156  (called in std::Vector::push_back at <std>/core/Vector.kpp:285)
+  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:149  (called in std::Vector::push_back at <std>/core/Vector.kpp:283)
+  std::Vector::adoptBlock  <std>/core/Vector.kpp:943  (called in std::Vector::push_back at <std>/core/Vector.kpp:286)
+  std::Vector::moveToBlock  <std>/core/Vector.kpp:916  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
+  std::allocateElements  <std>/core/Sizes.kpp:125  (called in std::Vector::push_back at <std>/core/Vector.kpp:282)
+  std::growElementBytes  <std>/core/Vector.kpp:1056  (called in std::Vector::push_back at <std>/core/Vector.kpp:276)
+  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:277)
+  std::vectorCapacityFor  <std>/core/Vector.kpp:1027  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
+calls deeper than depth 2, not followed (8)
+
+unpack calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
+  Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:22)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:37  (called at src/Parcel.kpp:24)
+
+> callees Depot::paint strengthOfNew
+Depot::paint calls 2 functions in its own code (a virtual call: every override; the destructors it runs too)
+  geometry::Shape::grow  src/geometry/Shape.kpp:9  (called at src/Depot.kpp:40)
+  geometry::Square::grow  src/geometry/Square.kpp:10  (called at src/Depot.kpp:40, an override of geometry::Shape::grow)
+
+strengthOfNew calls 3 functions in its own code (a virtual call: every override; the destructors it runs too)
+  Seal::~Seal  src/Parcel.kpp:7  (called at src/Parcel.kpp:36)
+  std::UniquePtr::~UniquePtr  <std>/core/UniquePtr.kpp:37  (called at src/Parcel.kpp:36)
+  wrapped  src/Parcel.kpp:28  (called at src/Parcel.kpp:36)
+
+> callees Depot
+callees: of a function, not class Depot  src/Depot.kpp:4
+[exit 1]
+
+> path main Box::grow
+main reaches Box::grow through 1 call, a shortest chain:
+  main  src/main.kpp:19
+  calls Box::grow  src/Box.kpp:12  (at src/main.kpp:28)
+
+> path Depot::paint geometry::Square::grow
+Depot::paint reaches geometry::Square::grow through 1 call, a shortest chain:
+  Depot::paint  src/Depot.kpp:40
+  calls geometry::Square::grow  src/geometry/Square.kpp:10  (at src/Depot.kpp:40, an override of geometry::Shape::grow)
+
+> path strengthOfNew wrapped
+strengthOfNew reaches wrapped through 1 call, a shortest chain:
+  strengthOfNew  src/Parcel.kpp:36
+  calls wrapped  src/Parcel.kpp:28  (at src/Parcel.kpp:36)
+
+> path Depot::note Depot::growAll
+Depot::note cannot reach Depot::growAll (through the calls that can be followed: 0 functions reached, a virtual call's every override and the destructors run among them)
+
+> path main
+path: of two functions, the one the chain starts at and the one it ends at, not 1
+[exit 1]
+
+> path Depot main
+path: of a function, not class Depot  src/Depot.kpp:4
+[exit 1]
+
+> type src/Amount.kpp:22
+src/Amount.kpp:22  Amount sum = a + b + 1;
+  a + b + 1: Amount
+    calls member function Amount::operator+  src/Amount.kpp:9
+  a + b: Amount
+    calls member function Amount::operator+  src/Amount.kpp:7
+
+> type src/Amount.kpp:25
+src/Amount.kpp:25  Amount* kept = new Amount(sum());
+  sum(): i64
+    calls member function Amount::operator()  src/Amount.kpp:12
+
+> type src/Depot.kpp:32
+src/Depot.kpp:32  auto bump = [first, &this]()
+  auto bump: Depot::growAll::__lambda_362dbd0d_1
+
+> type src/Amount.kpp:25 sum()
+src/Amount.kpp:25  sum(): i64
+    calls member function Amount::operator()  src/Amount.kpp:12
+
+> type src/Amount.kpp:24 sum[0]
+src/Amount.kpp:24  sum[0]: i64
+    calls member function Amount::operator[]  src/Amount.kpp:11
+
+> type src/Amount.kpp:22 a + b
+src/Amount.kpp:22  a + b: Amount
+    calls member function Amount::operator+  src/Amount.kpp:7
+
+> type src/Amount.kpp:22 b
+src/Amount.kpp:22  b: const Amount&
+
+> type src/Amount.kpp:26
+src/Amount.kpp:26 declares no auto local and calls no function (type src/Amount.kpp:26 EXPRESSION gives an expression's type): i64 cents = kept->cents;
+
+> type src/Amount.kpp:22 nothing
+type: no expression on src/Amount.kpp:22 is written `nothing` (the line: Amount sum = a + b + 1;)
+[exit 1]
+
+> type src/Amount.kpp:19
+src/Amount.kpp:19 has no code
+[exit 1]
+
+> type src/Nowhere.kpp:3
+src/Nowhere.kpp is not a file of the program (there is no such file)
+[exit 1]
+
+> type src/Amount.kpp
+type: of a place, FILE:LINE (src/Box.kpp:12), then the expression there when one is meant; not src/Amount.kpp
+[exit 1]
+
+> layout Label Depot
+class Label  src/Parcel.kpp:39: size 24, alignment 8
+  offset  size
+       0     1  u8 kind  (then 7 bytes of padding)
+       8     8  i64 id
+      16     2  u16 code  (then 6 bytes of padding)
+
+class Depot  src/Depot.kpp:4: size 72, alignment 8
+  offset  size
+       0     8  Box* last
+       8    24  std::Vector<Box*> boxes
+      32     8  std::UniquePtr<Box, std::DefaultDelete<Box>> spare
+      40    20  Box sample
+      60     4  i32 received
+      64     4  i32 step  (then 4 bytes of padding)
+
+> layout geometry::Shape geometry::Circle
+class geometry::Shape  src/geometry/Shape.kpp:4: size 16, alignment 8
+  offset  size
+       0     8  vtable pointer
+       8     4  i32 grown  (then 4 bytes of padding)
+
+class geometry::Circle  src/geometry/Circle.kpp:3: size 24, alignment 8
+  offset  size
+       0    16  base geometry::Shape  (its vtable pointer first)
+      16     4  base geometry::Labelled
+      20     4  i32 radius
+
+> layout Sides Pair<i32> Pair<bool>
+class Pair<i32>  src/Pair.kpp:3: size 8, alignment 4
+  offset  size
+       0     4  i32 first
+       4     4  i32 second
+
+class Pair<i32>  src/Pair.kpp:3: size 8, alignment 4
+  offset  size
+       0     4  i32 first
+       4     4  i32 second
+
+class Pair<bool>  src/Pair.kpp:13: size 1, alignment 1
+  offset  size
+       0     1  u8 bits
+
+> layout Pair Pair<f64> Depot::note
+layout: Pair is a template (src/Pair.kpp:3), whose layout is an instance's: name one with its arguments; those they have: Pair<bool>, Pair<i32>
+
+layout: Pair is a template (src/Pair.kpp:3), whose layout is an instance's: the program's data members, globals and aliases have no Pair<f64>; those they have: Pair<bool>, Pair<i32>
+
+layout: Depot::note is a member function (src/Depot.kpp:14), not a class or struct
+[exit 1]
+
 > references Box --as field
-4 data members hold Box (itself, a pointer, a reference or an owning pointer to it, or a container of those) in 1 file
+5 data members hold Box (itself, a pointer, a reference or an owning pointer to it, or a container of those) in 2 files
 src/Depot.kpp
   42 Depot::last: Box* last = nullptr  (pointer)
   43 Depot::boxes: std::Vector<Box*> boxes  (pointer)
   44 Depot::spare: Box^ spare  (owning pointer)
   45 Depot::sample: Box sample  (by value)
+src/Parcel.kpp
+  16 Parcel::box: Box^ box  (owning pointer)
 1 lambda captures it by a capture written out (what a default capture, [&] or [=], takes is not listed)
 src/Depot.kpp
   32 Depot::growAll captures first  (pointer): auto bump = [first, &this]()
@@ -1395,11 +1587,85 @@ rev: not with diff (one revision)
   member function Box::grow  src/Box.kpp:15
 [exit 1]
 
+> tests --changed before
+2 functions' code is changed in the files as they are now against before:
+  member function Box::grow  src/Box.kpp:12
+  member function Box::grow  src/Box.kpp:15
+1 test reaches them
+test BoxGrows  src/BoxTests.kpp:1
+the runner's arguments that run them: --filter "> BoxGrows"
+
+> tests --changed before --limit 2
+2 functions' code is changed in the files as they are now against before:
+  member function Box::grow  src/Box.kpp:12
+  member function Box::grow  src/Box.kpp:15
+1 test reaches them
+test BoxGrows  src/BoxTests.kpp:1
+the runner's arguments that run them: --filter "> BoxGrows"
+
+> tests --changed nowhere
+nowhere is no revision of the repository of <project> (branch query-tests) (a commit, a branch or a tag is)
+[exit 1]
+
+> tests Box::grow --changed before
+tests: of names, or of what changed against a revision (changed): one of them
+[exit 1]
+
+> tests
+tests: of names, or of what changed against a revision (changed): one of them
+[exit 1]
+
 edit src/Box.kpp: void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; } => void grow() { this.grow(1); }
 
 edit src/Box.kpp: this.height += by; this.depth += by; => this.height += by;
 
 edit src/Stock.kpp: // (changes was here) => usize changes() const { return this.history.size(); }
+
+> members Box --max-chars 300
+struct Box  src/Box.kpp:3
+fields:
+  5 i32 width = 1  // in tiles
+  5 i32 height = 2  // in tiles
+  6 i32 depth = 3
+  7 i32 weight = 5  // in kilograms
+  9 i32 stacked = 0  // How many boxes are stacked.
+methods:
+  11 i32 volume() const
+  12 void grow()
+next: 10 (1 more line; the same query with cursor 10 gives them)
+
+> members Box --max-chars 300 --cursor 4
+  6 i32 depth = 3
+  7 i32 weight = 5  // in kilograms
+  9 i32 stacked = 0  // How many boxes are stacked.
+methods:
+  11 i32 volume() const
+  12 void grow()
+  15 void grow(i32 by)  // Grows each side by `by`.
+
+> members Box --cursor 4
+  6 i32 depth = 3
+  7 i32 weight = 5  // in kilograms
+  9 i32 stacked = 0  // How many boxes are stacked.
+methods:
+  11 i32 volume() const
+  12 void grow()
+  15 void grow(i32 by)  // Grows each side by `by`.
+
+> members Box --max-chars 120 --cursor 2
+  5 i32 width = 1  // in tiles
+  5 i32 height = 2  // in tiles
+  6 i32 depth = 3
+  7 i32 weight = 5  // in kilograms
+next: 6 (5 more lines; the same query with cursor 6 gives them)
+
+> members Box --cursor 400
+members: the cursor 400 is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
+[exit 1]
+
+> members Box --cursor x
+members: the cursor x is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
+[exit 1]
 
 > frob x
 kpp query: no tool is named frob
@@ -1410,20 +1676,25 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
   line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
   Box::operator bool); the tools (docs/code-queries.md):
-  find TEXT... [--limit N] [--rev REV]
-  declaration NAME... [--line N]
-  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV]
-  references NAME... [--line N] [--limit N] [--access read|write] [--as field]
-  callers NAME... [--line N] [--limit N] [--access read|write]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]
-  implementations NAME... [--line N]
-  tests NAME... [--line N] [--limit N]
+  find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
+  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
   replace NAME [--text TEXT] [--from FILE] [--line N]
   insertAfter NAME [--text TEXT] [--from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--depth N]
-  outline FILE... [--depth N] [--rev REV]
-  check
+  edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
+  effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--max-chars N] [--cursor TEXT]
+  callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
+  path NAME... [--max-chars N] [--cursor TEXT]
+  type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
+  layout NAME... [--max-chars N] [--cursor TEXT]
+  outline FILE... [--depth N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  check [--since-last] [--client TEXT] [--max-chars N] [--cursor TEXT]
 [exit 2]
 
 > body
@@ -1439,20 +1710,25 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
   line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
   Box::operator bool); the tools (docs/code-queries.md):
-  find TEXT... [--limit N] [--rev REV]
-  declaration NAME... [--line N]
-  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV]
-  references NAME... [--line N] [--limit N] [--access read|write] [--as field]
-  callers NAME... [--line N] [--limit N] [--access read|write]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]
-  implementations NAME... [--line N]
-  tests NAME... [--line N] [--limit N]
+  find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
+  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
   replace NAME [--text TEXT] [--from FILE] [--line N]
   insertAfter NAME [--text TEXT] [--from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--depth N]
-  outline FILE... [--depth N] [--rev REV]
-  check
+  edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
+  effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--max-chars N] [--cursor TEXT]
+  callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
+  path NAME... [--max-chars N] [--cursor TEXT]
+  type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
+  layout NAME... [--max-chars N] [--cursor TEXT]
+  outline FILE... [--depth N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  check [--since-last] [--client TEXT] [--max-chars N] [--cursor TEXT]
 [exit 2]
 
 > rename Box::grow --to enlarge
@@ -1565,4 +1841,40 @@ replace: <std>/core/Vector.kpp is outside the project (<project> (branch query-t
 [exit 1]
 
 > check
+checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+
+> edit Depot::note --old "t" --new "x"
+edit: the old text occurs 5 times in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written; give more of the text around the one meant
+[exit 1]
+
+> edit Depot::note --old "nothing" --new "x"
+edit: the old text does not occur in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written
+[exit 1]
+
+> edit Depot::twice --old "* 2;" --new "* ;"
+edit: src/Depot.kpp would not parse with the new text, nothing written: line 22: expected expression
+[exit 1]
+
+> edit Depot::twice --new "x"
+edit needs the old text: old, or oldFrom, a file that holds it (one of them)
+[exit 1]
+
+> edit Depot::twice --old "* 2" --new "* 3"
+edited member function Depot::twice in src/Depot.kpp: line 22 is changed
+
+> edit Depot::note --old-from edits/old.txt --new-from edits/new.txt
+edited member function Depot::note in src/Depot.kpp: lines 17-18 are now 17
+
+> body Depot::note Depot::twice
+member function Depot::note  src/Depot.kpp:15-18
+14   // Counts a box received.
+15   void note()
+16   {
+17     this.received += 3;
+18   }
+
+member function Depot::twice  src/Depot.kpp:21
+21   i32 twice() const { return this.total() * 3; }
+
+> check --since-last --client first
 checked every target, debug, with its tests, in <project> (branch query-tests): no errors

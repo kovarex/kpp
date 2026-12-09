@@ -93,7 +93,7 @@ namespace host
     {
       STARTUPINFOW si{};
       si.cb = sizeof si;
-      HANDLE log = nullptr, reads[2] = {nullptr, nullptr}, writes[2] = {nullptr, nullptr};
+      HANDLE log = nullptr, input = nullptr, reads[2] = {nullptr, nullptr}, writes[2] = {nullptr, nullptr};
       std::string seen[2];
       std::thread readers[2];
       if (!how.appendTo.empty())
@@ -105,8 +105,19 @@ namespace host
           why = "cannot open " + how.appendTo.string() + " (error " + std::to_string(GetLastError()) + ")";
           return -1;
         }
-        si.dwFlags = STARTF_USESTDHANDLES; // (and no stdin)
+        si.dwFlags = STARTF_USESTDHANDLES; // (and no stdin, but a file's)
         si.hStdOutput = si.hStdError = log;
+        if (!how.inputFrom.empty())
+        {
+          input = CreateFileW(how.inputFrom.c_str(), GENERIC_READ, FILE_SHARE_READ, &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+          if (input == INVALID_HANDLE_VALUE)
+          {
+            CloseHandle(log);
+            why = "cannot open " + how.inputFrom.string() + " (error " + std::to_string(GetLastError()) + ")";
+            return -1;
+          }
+          si.hStdInput = input;
+        }
       }
       else if (how.seen)
       {
@@ -157,6 +168,8 @@ namespace host
       for (std::thread& t : readers)
         if (t.joinable() && !started)
           t.join();
+      if (input)
+        CloseHandle(input);
       if (!started)
       {
         if (log)
@@ -543,7 +556,7 @@ namespace host
       int pipes[2][2] = {{-1, -1}, {-1, -1}};
       if (!how.appendTo.empty())
       {
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&actions, 0, how.inputFrom.empty() ? "/dev/null" : how.inputFrom.c_str(), O_RDONLY, 0);
         posix_spawn_file_actions_addopen(&actions, 1, how.appendTo.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
         posix_spawn_file_actions_adddup2(&actions, 1, 2);
       }

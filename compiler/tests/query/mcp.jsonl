@@ -39,3 +39,15 @@ this line is no JSON
 {"jsonrpc":"2.0","id":17,"result":{}}
 {"jsonrpc":"2.0","id":18}
 [{"jsonrpc":"2.0","id":19,"method":"ping"}]
+{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
+{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"edit","arguments":{"name":"Depot::twice","old":"this.total()","new":"this.missing"}}}
+{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
+{"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"edit","arguments":{"name":"Depot::twice","old":"this.missing","new":"this.total()"}}}
+{"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
+{"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
+{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"callees","arguments":{"name":"unpack"}}}
+{"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"path","arguments":{"names":["main","Box::grow"]}}}
+{"jsonrpc":"2.0","id":48,"method":"tools/call","params":{"name":"type","arguments":{"place":"src/Amount.kpp:25 sum()"}}}
+{"jsonrpc":"2.0","id":49,"method":"tools/call","params":{"name":"layout","arguments":{"names":["Label"]}}}
+{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"members","arguments":{"name":"Box","maxChars":200}}}
+{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"members","arguments":{"name":"Box","maxChars":200,"cursor":"3"}}}
